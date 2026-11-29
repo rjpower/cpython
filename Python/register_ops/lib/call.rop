@@ -209,6 +209,27 @@ macro fb.AdmittedValuesSlot(%f: Fb<Attr>)
   cf.Exit absent
 }
 
+// The instance-slot evidence of the hint arms, which only a type with a
+// managed dictionary nominates (specialize_dict_access): the recipe says so
+// (fb.ManagedDictRecipe)
+macro fb.AdmittedHintSlot(%f: Fb<Attr>)
+  cases(hit(%r: Recipe<Attr>), cold absent())
+  effects()
+  feedback(read(entry.type_version), read(entry.offset))
+{
+^entry:
+  %tv = fb.Load %f, type_version : U32
+  %live = arith.Ne %tv, 0 : Bool
+  cf.Branch %live -> ^Hit, cold ^Absent
+^Hit:
+  %slot = fb.Load %f, offset : U32
+  %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.offset = %slot,
+      AttrRecipe.managed_dict = true} : Recipe<Attr>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
+
 extern helper @discard_maybe_result(%z: Maybe<O>)
   -> Unit
   effects(releases)

@@ -423,6 +423,16 @@ class Fact(enum.Enum):
     # obj.IsHeapType(t): type t has the heap-type flag, so it is a
     # PyHeapTypeObject (layout HeapType's view)
     heap_type = "heap_type"
+    # fb.ManagedDictRecipe(r): recipe r was recorded on a type with a managed
+    # dictionary
+    managed_dict_recipe = "managed_dict_recipe"
+    # obj.UnicodeKeys(k): keys k have unicode entries; obj.CombinedKeys(k):
+    # they are a combined table's; obj.KeysAre(k, v): their version is v;
+    # obj.EntryIn(k, i): entry i is in use (obj.UnicodeEntry)
+    unicode_keys = "unicode_keys"
+    combined_keys = "combined_keys"
+    keys_are = "keys_are"
+    entry_in = "entry_in"
     tagged_index = "tagged_index"
     # frame.Space(t, fb): thread t's arena holds the frame of call entry fb's
     # callee (frame.Allocate)
@@ -455,7 +465,8 @@ class Fact(enum.Enum):
 
 # obj.InBounds(i, o): index i is within o's length; obj.TypeIs(o, r): o's
 # type has the version recipe r names
-FACT_ARITY = {Fact.in_bounds: 2, Fact.type_version: 2, Fact.has_space: 2, Fact.shape_is: 2}
+FACT_ARITY = {Fact.in_bounds: 2, Fact.type_version: 2, Fact.has_space: 2, Fact.shape_is: 2,
+              Fact.keys_are: 2, Fact.entry_in: 2}
 # obj.IsExact(v, T): v's type is exactly the builtin type T
 FACT_TYPED = frozenset({Fact.exact})
 # The facts that tests compute, written as the test: `obj.IsExact(v, T)`
@@ -470,6 +481,11 @@ FACT_TEST = {
     Fact.shape_read: "fb.ShapeRead",
     Fact.shape_is: "obj.ShapeIs",
     Fact.heap_type: "obj.IsHeapType",
+    Fact.managed_dict_recipe: "fb.ManagedDictRecipe",
+    Fact.unicode_keys: "obj.UnicodeKeys",
+    Fact.combined_keys: "obj.CombinedKeys",
+    Fact.keys_are: "obj.KeysAre",
+    Fact.entry_in: "obj.EntryIn",
     Fact.object: "val.IsObject",
     Fact.nonnull: "val.IsNonNull",
     Fact.present: "val.Present",

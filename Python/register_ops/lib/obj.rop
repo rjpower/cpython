@@ -3,6 +3,13 @@
 // Py_TPFLAGS_HEAPTYPE: Type.flags of a type that type_new made
 const obj.HeapTypeFlag: U64 c Py_TPFLAGS_HEAPTYPE = 512;
 
+// The kinds of a keys object (DictKeys.kind)
+const obj.DictKeysGeneral: U8 c DICT_KEYS_GENERAL = 0;
+const obj.DictKeysUnicode: U8 c DICT_KEYS_UNICODE = 1;
+// The watcher bits of Dict.watcher_tag: a watched dictionary notifies its
+// watchers of a store, which may run Python
+const obj.DictWatcherMask: U64 c DICT_WATCHER_MASK = 255;
+
 // The frame states of a generator (Gen.frame_state, PyFrameState)
 const obj.FrameCreated: I8 c FRAME_CREATED = 0;
 const obj.FrameSuspendedYieldFrom: I8 c FRAME_SUSPENDED_YIELD_FROM = 2;
@@ -175,6 +182,20 @@ macro obj.ExactFunctionObject(%o: Obj<Object>)
 ^entry:
   %type = obj.LoadField %o, Object.type : Obj<Type>
   %of = obj.TypeObject function : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+}
+
+// An object that is exactly a dict (the frame's builtins)
+macro obj.ExactDictObject(%o: Obj<Object>)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(o, dict))
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject dict : Obj<Type>
   %exact = arith.Eq %type, %of : Bool
   cf.Exit %exact
 }

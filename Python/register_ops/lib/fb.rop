@@ -31,3 +31,16 @@ macro fb.IsShapeRead(%r: Recipe<Attr>)
   %shape_read = arith.Eq %read, FbRead.SHAPE : Bool
   cf.Exit %shape_read
 }
+
+// The recipe was recorded on a type with a managed dictionary, which the
+// hint readers set as a constant
+macro fb.IsManagedDictRecipe(%r: Recipe<Attr>)
+  -> Bool
+  effects()
+  feedback()
+  test(fb.ManagedDictRecipe(r))
+{
+^entry:
+  %managed = fb.Load %r, managed_dict : Bool
+  cf.Exit %managed
+}

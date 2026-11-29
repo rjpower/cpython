@@ -31,58 +31,6 @@ extern int _PyGlobal_Classify(_PyInterpreterFrame *frame, _PyInstr *site,
                               const _PyFbGlobal *fb, PyObject *name,
                               _PyGlobalRecipe *recipe);
 
-/* Globals are always a dict in a word that these rows reach: a word of
-   another namespace has another keys object, whose version differs */
-static inline PyDictKeysObject *
-_PyGlobal_Keys(PyObject *dict)
-{
-    return FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)dict)->ma_keys);
-}
-
-static inline bool
-_PyGlobal_GlobalsCurrent(_PyInterpreterFrame *frame, _PyGlobalRecipe r)
-{
-    PyDictKeysObject *keys = _PyGlobal_Keys(frame->f_globals);
-    return FT_ATOMIC_LOAD_UINT32_RELAXED(keys->dk_version) == r.globals_version;
-}
-
-/* Builtins can be any object: only an exact dict has the keys */
-static inline bool
-_PyGlobal_BuiltinsCurrent(_PyInterpreterFrame *frame, _PyGlobalRecipe r)
-{
-    PyObject *builtins = frame->f_builtins;
-    if (!PyDict_CheckExact(builtins)) {
-        return false;
-    }
-    PyDictKeysObject *keys = _PyGlobal_Keys(builtins);
-    return FT_ATOMIC_LOAD_UINT32_RELAXED(keys->dk_version) == r.builtins_version;
-}
-
-/* The value at the recipe's index, NULL (absent) when it is past the
-   entries or deleted */
-static inline PyValueBorrow
-_PyGlobal_Slot(PyObject *dict, _PyGlobalRecipe r)
-{
-    PyDictKeysObject *keys = _PyGlobal_Keys(dict);
-    assert(keys->dk_kind == DICT_KEYS_UNICODE);
-    if (r.index >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(keys->dk_nentries)) {
-        return PyValue_Borrow(PyValue_NULL);
-    }
-    return PyValue_Borrow(DK_UNICODE_ENTRIES(keys)[r.index].me_value);
-}
-
-static inline PyValueBorrow
-_PyGlobal_GlobalsSlot(_PyInterpreterFrame *frame, _PyGlobalRecipe r)
-{
-    return _PyGlobal_Slot(frame->f_globals, r);
-}
-
-static inline PyValueBorrow
-_PyGlobal_BuiltinsSlot(_PyInterpreterFrame *frame, _PyGlobalRecipe r)
-{
-    return _PyGlobal_Slot(frame->f_builtins, r);
-}
-
 #ifdef __cplusplus
 }
 #endif

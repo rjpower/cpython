@@ -46,6 +46,12 @@ TYPE_OBJECT = "obj.TypeObject"
 # The inline values behind an object, at its type's basic size: a typed view
 # that a values recipe of the object's type admits
 INLINE_VALUES = "obj.InlineValues"
+# Entry i of unicode keys k, after the index table: `obj.UnicodeEntry %k, %i`,
+# which obj.UnicodeKeys(k) and obj.EntryIn(k, i) admit
+UNICODE_ENTRY = "obj.UnicodeEntry"
+# The dictionary in an object's managed dictionary pointer, 0 when it has
+# none: `obj.ManagedDict %o`, which a managed-dict recipe of o's type admits
+MANAGED_DICT = "obj.ManagedDict"
 # The ordered compares of two scalars, by the C type they compare as
 ORDERED = {"arith.Lt": "int64_t", "arith.LtU": "uint64_t"}
 COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
@@ -91,7 +97,8 @@ SLOT_VIEWS = {
 }
 
 FIELD_OPS = (frozenset((LOAD_FIELD, STORE_FIELD, INIT_FIELD, MAKE_RECIPE, AS, FB_LOAD,
-                        TYPE_OBJECT, INLINE_VALUES, *SLOT_VIEWS))
+                        TYPE_OBJECT, INLINE_VALUES, UNICODE_ENTRY, MANAGED_DICT,
+                        *SLOT_VIEWS))
              | COMPARES | frozenset(ARITH))
 # The typed views: no operation, the value's own identity.  `val.AsObject`
 # is a row of lib/val.rop (the untyped view of a word as an object).  A fact

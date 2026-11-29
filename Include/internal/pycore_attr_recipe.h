@@ -36,6 +36,7 @@ typedef struct {
     uint32_t read_kind;         // _Py_FB_READ_*
     uint32_t shape_to;          // a store that adds the attribute: the shape after it
     bool values_layout;         // a method row whose receiver has inline values
+    bool managed_dict;          // a hint row: the receiver's type has a managed dict
     _PyValueGuarded class_value;    // the cached method or class value
 } _PyAttrRecipe;
 
@@ -182,36 +183,7 @@ _PyAttr_StoreValuesReady(PyObject *o, _PyAttrRecipe r)
     return true;
 }
 
-/* The managed dict has an entry at the recipe's hint whose key is the name
-   and which holds a value, in split or combined keys, and the dict has no
-   watchers (their notification may run Python). */
-static inline bool
-_PyAttr_HintStoreReady(PyObject *o, PyObject *name, _PyAttrRecipe r)
-{
-    assert(Py_TYPE(o)->tp_flags & Py_TPFLAGS_MANAGED_DICT);
-    PyDictObject *dict = _PyObject_GetManagedDict(o);
-    if (dict == NULL) {
-        return false;
-    }
-    assert(PyDict_CheckExact((PyObject *)dict));
-    PyDictKeysObject *dk = dict->ma_keys;
-    if (r.offset >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(dk->dk_nentries) ||
-        dk->dk_kind == DICT_KEYS_GENERAL)
-    {
-        return false;
-    }
-    PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(dk) + r.offset;
-    if (FT_ATOMIC_LOAD_PTR_RELAXED(ep->me_key) != name) {
-        return false;
-    }
-    // A split table keeps its values, such as an object's inline values,
-    // apart from its keys.
-    PyValue *slot = dict->ma_values == NULL ?
-        &ep->me_value : &dict->ma_values->values[r.offset];
-    return !PyValue_IsNull(*slot) && !(dict->_ma_watcher_tag & DICT_WATCHER_MASK);
-}
-
-/* The slot of the hinted entry: the guards of _PyAttr_HintStoreReady hold */
+/* The slot of the hinted entry: the guards of obj.HintStoreReady hold */
 static inline PyValue *
 _PyAttr_HintedSlot(PyObject *o, _PyAttrRecipe r)
 {
@@ -281,52 +253,17 @@ _PyAttr_StoreMemberSlot(PyValueBorrow owner, _PyAttrRecipe r, PyValue x,
     return !PyValue_IsNull(previous);
 }
 
-/* The module's entry at the recipe's index while its keys have the recipe's
-   version; NULL (absent) otherwise */
-static inline PyValueBorrow
-_PyAttr_ModuleEntry(PyObject *o, _PyAttrRecipe r)
+/* Free-threaded: a dictionary that another thread owns is read without its
+   lock only once it is shared, as its keys are then freed through QSBR */
+static inline bool
+_PyDict_ReadableUnlocked(PyDictObject *dict)
 {
-    PyDictObject *dict = (PyDictObject *)((PyModuleObject *)o)->md_dict;
-    assert(dict != NULL);
-    PyDictKeysObject *keys = FT_ATOMIC_LOAD_PTR_ACQUIRE(dict->ma_keys);
-    if (FT_ATOMIC_LOAD_UINT32_RELAXED(keys->dk_version) != r.aux) {
-        return PyValue_Borrow(PyValue_NULL);
-    }
-    assert(keys->dk_kind == DICT_KEYS_UNICODE);
-    if (r.offset >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(keys->dk_nentries)) {
-        return PyValue_Borrow(PyValue_NULL);
-    }
-    return PyValue_Borrow(DK_UNICODE_ENTRIES(keys)[r.offset].me_value);
-}
-
-/* The managed dict's entry at the recipe's hint when its key is the name;
-   NULL (absent) otherwise */
-static inline PyValueBorrow
-_PyAttr_HintedEntry(PyObject *o, PyObject *name, _PyAttrRecipe r)
-{
-    PyValueBorrow none = PyValue_Borrow(PyValue_NULL);
-    assert(Py_TYPE(o)->tp_flags & Py_TPFLAGS_MANAGED_DICT);
-    PyDictObject *dict = _PyObject_GetManagedDict(o);
-    if (dict == NULL) {
-        return none;
-    }
-    PyDictKeysObject *dk = FT_ATOMIC_LOAD_PTR(dict->ma_keys);
-    assert(PyDict_CheckExact((PyObject *)dict));
 #ifdef Py_GIL_DISABLED
-    if (!_Py_IsOwnedByCurrentThread((PyObject *)dict) && !_PyObject_GC_IS_SHARED(dict)) {
-        return none;
-    }
+    return _Py_IsOwnedByCurrentThread((PyObject *)dict) || _PyObject_GC_IS_SHARED(dict);
+#else
+    (void)dict;
+    return true;
 #endif
-    if (r.offset >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(dk->dk_nentries)
-        || dk->dk_kind != DICT_KEYS_UNICODE)
-    {
-        return none;
-    }
-    PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(dk) + r.offset;
-    if (FT_ATOMIC_LOAD_PTR_RELAXED(ep->me_key) != name) {
-        return none;
-    }
-    return PyValue_Borrow(ep->me_value);
 }
 
 /* The owner is a class with the recipe's own version, and a metaclass with

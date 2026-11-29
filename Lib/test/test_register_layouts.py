@@ -25,7 +25,7 @@ LAYOUTS_ROP = rop_check.ROP_DIR / "lib" / "layouts.rop"
 LAYOUTS = rop_syntax.parse_file(LAYOUTS_ROP)
 # The fact definitions and the rows and test macros they and the fixtures use
 FACT_LIB = [rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / f"{name}.rop")
-            for name in ("facts", "val", "arith", "obj", "thread", "fb")]
+            for name in ("facts", "val", "arith", "obj", "thread", "fb", "dict")]
 ROOT = Path(test_tools.basepath)
 
 
@@ -411,6 +411,128 @@ class ViewTests(unittest.TestCase):
         self.assertIn("->shape", text)
         self.assertIn("FT_ATOMIC_LOAD_PTR_ACQUIRE(*(PyObject **)((char *)(o) + "
                       "MANAGED_DICT_OFFSET + (r).offset))", text)
+
+
+# An entry of a dictionary's keys under the recipe's keys version
+ENTRY_READ = """\
+macro obj.TestEntry(%d: Obj<Dict>, %v: U32, %i: U32)
+  -> Bool
+  effects(reads)
+  feedback()
+  c _PyTest_Entry
+{
+^entry:
+  %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %keys_current = obj.KeysCurrent %k, %v : Bool
+  cf.Branch %keys_current -> ^Current, ^No
+^Current:
+  %has_entry = obj.HasEntry %k, %i : Bool
+  cf.Branch %has_entry -> ^Read, ^No
+^Read:
+  %e = obj.UnicodeEntry %k, %i : Obj<UnicodeEntry>
+  %item = obj.LoadField %e, UnicodeEntry.value : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Exit %present
+^No:
+  cf.Exit false
+}
+"""
+
+# The managed dictionary of a hint recipe, and its entry's key against a name
+MANAGED_READ = """\
+macro obj.TestManaged(%o: Obj, %n: Name, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads)
+  feedback()
+  requires(obj.TypeIs(o, r))
+  c _PyTest_Managed
+{
+^entry:
+  %is_managed_dict_recipe = fb.IsManagedDictRecipe %r : Bool
+  cf.Branch %is_managed_dict_recipe -> ^Managed, ^No
+^Managed:
+  %d = obj.ManagedDict %o : Obj<Dict>
+  %has_dict = arith.Ne %d, 0 : Bool
+  cf.Branch %has_dict -> ^Dict, ^No
+^Dict:
+  %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %is_combined_keys = obj.IsCombinedKeys %k : Bool
+  cf.Branch %is_combined_keys -> ^Unicode, ^No
+^Unicode:
+  %i = fb.Load %r, offset : U32
+  %has_entry = obj.HasEntry %k, %i : Bool
+  cf.Branch %has_entry -> ^In, ^No
+^In:
+  %e = obj.UnicodeEntry %k, %i : Obj<UnicodeEntry>
+  %key = obj.LoadField %e, UnicodeEntry.key : Obj<Object>
+  %named = arith.Eq %key, %n : Bool
+  cf.Exit %named
+^No:
+  cf.Exit false
+}
+"""
+
+
+class DictViewTests(unittest.TestCase):
+    """obj.UnicodeEntry and obj.ManagedDict: the facts that admit them and
+    their C"""
+
+    def test_admitted_reads_verify(self):
+        self.assertEqual(verified(ENTRY_READ), [])
+        self.assertEqual(verified(MANAGED_READ), [])
+        # The kind test admits the entry as the keys version does
+        src = ENTRY_READ.replace("%keys_current = obj.KeysCurrent %k, %v",
+                                 "%is_unicode_keys = obj.IsUnicodeKeys %k")
+        src = src.replace("cf.Branch %keys_current", "cf.Branch %is_unicode_keys")
+        self.assertEqual(verified(src), [])
+
+    def test_an_entry_needs_to_be_in_use(self):
+        src = ENTRY_READ.replace("cf.Branch %has_entry -> ^Read, ^No",
+                                 "cf.Branch %has_entry -> ^No, ^Read")
+        self.assertIn("facts: obj.UnicodeEntry k, i requires obj.EntryIn(k, i), which no "
+                      "dominating fact proves", verified(src))
+
+    def test_an_entry_needs_unicode_keys(self):
+        src = ENTRY_READ.replace("cf.Branch %keys_current -> ^Current, ^No",
+                                 "cf.Branch %keys_current -> ^No, ^Current")
+        self.assertIn("facts: obj.UnicodeEntry k, i requires obj.UnicodeKeys(k), which no "
+                      "dominating fact proves", verified(src))
+
+    def test_the_managed_dict_needs_a_managed_dict_recipe(self):
+        src = MANAGED_READ.replace(
+            "cf.Branch %is_managed_dict_recipe -> ^Managed, ^No",
+            "cf.Branch %is_managed_dict_recipe -> ^No, ^Managed")
+        found = verified(src)
+        self.assertTrue(any("obj.ManagedDict o requires obj.TypeIs(o, r) and "
+                            "fb.ManagedDictRecipe(r) of one recipe r" in m for m in found), found)
+
+    def test_the_managed_dict_needs_the_type_version(self):
+        src = MANAGED_READ.replace("  requires(obj.TypeIs(o, r))\n", "")
+        found = verified(src)
+        self.assertTrue(any("obj.ManagedDict o requires obj.TypeIs(o, r)" in m
+                            for m in found), found)
+
+    def test_a_name_compares_only_with_a_pointer(self):
+        src = MANAGED_READ.replace("%named = arith.Eq %key, %n", "%named = arith.Eq %i, %n")
+        self.assertIn("arith.Eq: U32 and Name are not two scalars of one type or two pointers",
+                      [d.message for d in rop_check.check(
+                          [rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACT_LIB]).diagnostics])
+
+    def test_c(self):
+        text = view_c(ENTRY_READ)
+        self.assertIn("FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(d))->ma_keys)", text)
+        self.assertIn("FT_ATOMIC_LOAD_UINT32_RELAXED(", text)
+        self.assertIn("->dk_version", text)
+        self.assertIn("FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(k))->dk_nentries)",
+                      text)
+        self.assertIn("(DK_UNICODE_ENTRIES((PyDictKeysObject *)(k)) + (i))", text)
+        self.assertIn("->me_value", text)
+        text = view_c(MANAGED_READ)
+        self.assertIn("(r).managed_dict", text)
+        self.assertIn("_PyObject_GetManagedDict((PyObject *)(o))", text)
+        self.assertIn("((uint8_t)(DICT_KEYS_UNICODE))", text)
+        self.assertIn("FT_ATOMIC_LOAD_PTR_RELAXED(((PyDictUnicodeEntry *)(e))->me_key)", text)
+        self.assertIn("(key == n)", text)
 
 
 # The recipe's guarded word as a borrow, duplicated before anything can

@@ -506,25 +506,69 @@ macro obj.IsModule(%o: Obj)
   cf.Exit %exact
 }
 
-// The module dictionary's entry when its keys have the recipe's version
-extern primitive obj.ModuleEntry(%o: Obj, %r: Recipe<Attr>)
-  -> Maybe<B>
-  effects(reads)
+// The module dictionary's entry at the recipe's index, while its keys have
+// the recipe's version (aux)
+macro obj.ModuleEntry(%o: Obj, %r: Recipe<Attr>)
+  cases(hit(%value: B), cold absent())
+  effects(reads(Module.dict, Dict.keys, DictKeys.version, DictKeys.nentries,
+                DictKeys.index_bytes, UnicodeEntry.value))
+  feedback()
   requires(obj.IsExact(o, module))
-  c _PyAttr_ModuleEntry as borrow
-  evidence(
-    review: "pycore_attr_recipe.h: keys version, entry count and value of the module's dictionary.",
-    contract: "Reads the dictionary and its keys; NULL is absent.");
+{
+^entry:
+  %m = obj.As %o, Module : Obj<Module>
+  %d = obj.LoadField %m, Module.dict : Obj<Dict>
+  %v = fb.Load %r, aux : U32
+  %i = fb.Load %r, offset : U32
+  obj.VersionedValue %d, %v, %i -> hit ^Found, cold absent ^Absent
+^Found(%value: B):
+  cf.Exit hit(%value)
+^Absent:
+  cf.Exit absent
+}
 
-// The managed dictionary's entry at the recipe's hint when its key is the name
-extern primitive obj.HintedEntry(%o: Obj, %n: Name, %r: Recipe<Attr>)
-  -> Maybe<B>
-  effects(reads)
+// The managed dictionary's entry at the recipe's hint, when the keys are a
+// combined table's and the entry's key is the name
+macro obj.HintedEntry(%o: Obj, %n: Name, %r: Recipe<Attr>)
+  cases(hit(%value: B), cold absent())
+  effects(reads(Slot.*, Object.type, Dict.keys, DictKeys.nentries, DictKeys.kind,
+                DictKeys.index_bytes, UnicodeEntry.key, UnicodeEntry.value))
+  feedback()
   requires(obj.TypeIs(o, r))
-  c _PyAttr_HintedEntry as borrow
-  evidence(
-    review: "pycore_attr_recipe.h: the managed dict's combined keys at the hint, key identity.",
-    contract: "Reads the dictionary; NULL is absent.");
+{
+^entry:
+  %is_managed_dict_recipe = fb.IsManagedDictRecipe %r : Bool
+  cf.Branch %is_managed_dict_recipe -> ^Managed, cold ^Absent
+^Managed:
+  %d = obj.ManagedDict %o : Obj<Dict>
+  %has_dict = arith.Ne %d, 0 : Bool
+  cf.Branch %has_dict -> ^Dict, cold ^Absent
+^Dict:
+  %readable = obj.DictReadableUnlocked %d : Bool
+  cf.Branch %readable -> ^Readable, cold ^Absent
+^Readable:
+  %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %i = fb.Load %r, offset : U32
+  %has_entry = obj.HasEntry %k, %i : Bool
+  cf.Branch %has_entry -> ^In, cold ^Absent
+^In:
+  %is_combined_keys = obj.IsCombinedKeys %k : Bool
+  cf.Branch %is_combined_keys -> ^Combined, cold ^Absent
+^Combined:
+  %e = obj.UnicodeEntry %k, %i : Obj<UnicodeEntry>
+  %key = obj.LoadField %e, UnicodeEntry.key : Obj<Object>
+  %named = arith.Eq %key, %n : Bool
+  cf.Branch %named -> ^Named, cold ^Absent
+^Named:
+  %item = obj.LoadField %e, UnicodeEntry.value : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^Found, cold ^Absent
+^Found:
+  %value = val.Unwrap %item : B
+  cf.Exit hit(%value)
+^Absent:
+  cf.Exit absent
+}
 
 extern primitive obj.ClassCurrent(%o: Obj, %r: Recipe<Attr>)
   -> Bool
@@ -592,11 +636,9 @@ arm py.GetAttr.Module inline entry(module)
   %o = val.AsObject %v : Obj
   %is_module = obj.IsModule %o : Bool
   cf.Check %is_module
-  %item = obj.ModuleEntry %o, %r : Maybe<B>
-  %present = val.Present %item : Bool
-  cf.Check %present
-  %unwrap = val.Unwrap %item : B
-  %result = own.Dup %unwrap : O
+  obj.ModuleEntry %o, %r -> hit ^Found, absent miss
+^Found(%item: B):
+  %result = own.Dup %item : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -607,7 +649,7 @@ arm py.GetAttr.Hint inline entry(hint)
   exits(next, miss)
 {
 ^entry:
-  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
+  fb.AdmittedHintSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -615,11 +657,9 @@ arm py.GetAttr.Hint inline entry(hint)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %item = obj.HintedEntry %o, %name, %r : Maybe<B>
-  %present = val.Present %item : Bool
-  cf.Check %present
-  %unwrap = val.Unwrap %item : B
-  %result = own.Dup %unwrap : O
+  obj.HintedEntry %o, %name, %r -> hit ^Found, absent miss
+^Found(%item: B):
+  %result = own.Dup %item : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -948,11 +988,9 @@ arm py.GetMethod.Module inline entry(module)
   %o = val.AsObject %v : Obj
   %is_module = obj.IsModule %o : Bool
   cf.Check %is_module
-  %item = obj.ModuleEntry %o, %r : Maybe<B>
-  %present = val.Present %item : Bool
-  cf.Check %present
-  %unwrap = val.Unwrap %item : B
-  %method = own.Dup %unwrap : O
+  obj.ModuleEntry %o, %r -> hit ^Found, absent miss
+^Found(%item: B):
+  %method = own.Dup %item : O
   frame.Publish {callable = %method, self_dst = null} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
   cf.Exit next

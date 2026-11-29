@@ -247,18 +247,62 @@ macro obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
   cf.Exit false
 }
 
-// The managed dictionary has an unwatched entry at the recipe's hint whose
-// key is the name.  A dictionary with watchers declines: its notification
-// may run Python, which Generic runs.
-extern primitive obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
+// The managed dictionary has an entry at the recipe's hint whose key is the
+// name and which holds a value, in split or combined keys, and the dictionary
+// has no watchers (their notification may run Python, which Generic runs).
+// @store_hinted_locked checks it again under the dictionary's lock.
+macro obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
   -> Bool
-  effects(reads)
+  effects(reads(Slot.*, Object.type, Dict.keys, Dict.values, Dict.watcher_tag,
+                DictKeys.nentries, DictKeys.kind, DictKeys.index_bytes, UnicodeEntry.key,
+                UnicodeEntry.value, InlineValues.values))
+  feedback()
   requires(obj.TypeIs(o, r))
-  c _PyAttr_HintStoreReady as bool
-  evidence(
-    review: "The guards of the old _STORE_ATTR_WITH_HINT: the dict, the hinted entry's key, a"
-            "value in the slot, no watcher.",
-    contract: "Reads the dictionary; no memory write, no callee.");
+  c _PyAttr_HintStoreReady
+{
+^entry:
+  %is_managed_dict_recipe = fb.IsManagedDictRecipe %r : Bool
+  cf.Branch %is_managed_dict_recipe -> ^Managed, ^No
+^Managed:
+  %d = obj.ManagedDict %o : Obj<Dict>
+  %has_dict = arith.Ne %d, 0 : Bool
+  cf.Branch %has_dict -> ^Dict, ^No
+^Dict:
+  %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %i = fb.Load %r, offset : U32
+  %has_entry = obj.HasEntry %k, %i : Bool
+  cf.Branch %has_entry -> ^In, ^No
+^In:
+  %is_unicode_keys = obj.IsUnicodeKeys %k : Bool
+  cf.Branch %is_unicode_keys -> ^Unicode, ^No
+^Unicode:
+  %e = obj.UnicodeEntry %k, %i : Obj<UnicodeEntry>
+  %key = obj.LoadField %e, UnicodeEntry.key : Obj<Object>
+  %named = arith.Eq %key, %n : Bool
+  cf.Branch %named -> ^Named, ^No
+^Named:
+  // A split table keeps its values, such as an object's inline values,
+  // apart from its keys
+  %values = obj.LoadField %d, Dict.values : Obj<InlineValues>
+  %split = arith.Ne %values, 0 : Bool
+  cf.Branch %split -> ^Split, ^Combined
+^Split:
+  %split_item = obj.LoadField %values, InlineValues.values[%i] : Maybe<B>
+  %present = val.Present %split_item : Bool
+  cf.Branch %present -> ^Filled, ^No
+^Combined:
+  %item = obj.LoadField %e, UnicodeEntry.value : Maybe<B>
+  %present2 = val.Present %item : Bool
+  cf.Branch %present2 -> ^Filled, ^No
+^Filled:
+  %tag = obj.LoadField %d, Dict.watcher_tag : U64
+  %mask = obj.DictWatcherMask : U64
+  %watched = arith.And %tag, %mask : U64
+  %unwatched = arith.Eq %watched, 0 : Bool
+  cf.Exit %unwatched
+^No:
+  cf.Exit false
+}
 
 // The stores that the old handlers made under a lock: the owner's for the
 // inline values and the member slot, the dictionary's for a hinted entry.
@@ -408,7 +452,7 @@ arm py.AttrWrite.Hint inline entry(hint)
   exits(next, miss, raise)
 {
 ^entry:
-  fb.AdmittedInstanceSlot %fb -> hit ^Check, absent miss
+  fb.AdmittedHintSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src

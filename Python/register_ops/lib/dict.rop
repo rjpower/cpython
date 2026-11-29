@@ -1,0 +1,107 @@
+// Dictionaries: the tests of their keys and entries (jit.md §3.1-3.2).
+// obj.UnicodeEntry views an entry of unicode keys; hash probing stays in
+// leaves.
+
+macro obj.IsUnicodeKeys(%k: Obj<DictKeys>)
+  -> Bool
+  effects(reads(DictKeys.kind))
+  feedback()
+  test(obj.UnicodeKeys(k))
+{
+^entry:
+  %kind = obj.LoadField %k, DictKeys.kind : U8
+  %general = obj.DictKeysGeneral : U8
+  %unicode = arith.Ne %kind, %general : Bool
+  cf.Exit %unicode
+}
+
+macro obj.IsCombinedKeys(%k: Obj<DictKeys>)
+  -> Bool
+  effects(reads(DictKeys.kind))
+  feedback()
+  test(obj.CombinedKeys(k))
+{
+^entry:
+  %kind = obj.LoadField %k, DictKeys.kind : U8
+  %combined_kind = obj.DictKeysUnicode : U8
+  %combined = arith.Eq %kind, %combined_kind : Bool
+  cf.Exit %combined
+}
+
+// The keys have the version that a recipe recorded
+macro obj.KeysCurrent(%k: Obj<DictKeys>, %v: U32)
+  -> Bool
+  effects(reads(DictKeys.version))
+  feedback()
+  test(obj.KeysAre(k, v))
+{
+^entry:
+  %version = obj.LoadField %k, DictKeys.version : U32
+  %same = arith.Eq %version, %v : Bool
+  cf.Exit %same
+}
+
+macro obj.HasEntry(%k: Obj<DictKeys>, %i: U32)
+  -> Bool
+  effects(reads(DictKeys.nentries))
+  feedback()
+  test(obj.EntryIn(k, i))
+{
+^entry:
+  %n = obj.LoadField %k, DictKeys.nentries : Size
+  %index = arith.Add %i, 0 : Size
+  %in = arith.LtU %index, %n : Bool
+  cf.Exit %in
+}
+
+// The value of entry i of unicode keys k (vacant in SPLIT keys, whose values
+// live in the dictionary)
+macro obj.EntryValue(%k: Obj<DictKeys>, %i: U32)
+  -> Maybe<B>
+  effects(reads(DictKeys.index_bytes, UnicodeEntry.value))
+  feedback()
+  requires(obj.UnicodeKeys(k), obj.EntryIn(k, i))
+{
+^entry:
+  %e = obj.UnicodeEntry %k, %i : Obj<UnicodeEntry>
+  %value = obj.LoadField %e, UnicodeEntry.value : Maybe<B>
+  cf.Exit %value
+}
+
+// The value of entry i of the dictionary's keys when their version is v:
+// absent when another version, an entry not in use or a vacant value
+macro obj.VersionedValue(%d: Obj<Dict>, %v: U32, %i: U32)
+  cases(hit(%value: B), cold absent())
+  effects(reads(Dict.keys, DictKeys.version, DictKeys.nentries, DictKeys.index_bytes,
+                UnicodeEntry.value))
+  feedback()
+{
+^entry:
+  %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %keys_current = obj.KeysCurrent %k, %v : Bool
+  cf.Branch %keys_current -> ^Current, cold ^Absent
+^Current:
+  %has_entry = obj.HasEntry %k, %i : Bool
+  cf.Branch %has_entry -> ^In, cold ^Absent
+^In:
+  %item = obj.EntryValue %k, %i : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^Found, cold ^Absent
+^Found:
+  %value = val.Unwrap %item : B
+  cf.Exit hit(%value)
+^Absent:
+  cf.Exit absent
+}
+
+// Free-threaded: whether this thread may read the dictionary without its
+// lock (it owns it, or the dictionary is shared, so its keys are freed
+// through QSBR); always with the GIL
+extern primitive obj.DictReadableUnlocked(%d: Obj<Dict>)
+  -> Bool
+  effects()
+  c _PyDict_ReadableUnlocked as bool
+  evidence(
+    review: "pycore_attr_recipe.h: the free-threaded test of the old _PyAttr_HintedEntry.",
+    contract: "Reads the dictionary header's owner and GC bits, which no layout field"
+              "declares; no memory write, no callee. A constant with the GIL.");

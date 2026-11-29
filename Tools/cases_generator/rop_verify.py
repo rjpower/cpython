@@ -155,6 +155,10 @@ def implied(f: FactT) -> set[FactT]:
     elif f.fact == Fact.shape_is:
         # An owner has a shape only while its inline values are valid
         out |= implied(FactT(Fact.has_values, None, one))
+    elif f.fact in (Fact.combined_keys, Fact.keys_are):
+        # A combined table's keys are unicode keys; a keys version that a
+        # recipe holds was recorded on unicode keys (lib/facts.rop)
+        out.add(FactT(Fact.unicode_keys, None, one))
     elif f.fact in (Fact.object, Fact.tagged_index, Fact.present, Fact.inline_number):
         out.add(FactT(Fact.nonnull, None, one))
     return out
@@ -1252,10 +1256,34 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
         use_effect(w, st, Effect.reads, e.span, what, VIEW_READS)
         # A pointer into the object: it dies at any heap kill
         st.refs[vid] = Ref(RefKind.interior, e.span, what)
-        if args[0] is not None and values_recipe_of(st, st.canonical(args[0])) is None:
+        if args[0] is not None and recipe_of(st, st.canonical(args[0]),
+                                             Fact.values_recipe) is None:
             w.report(e.span, Rule.facts, f"{what} requires obj.TypeIs({expr_text(e.args[0])}, "
                      "r) and fb.ValuesRecipe(r) of one recipe r, which no dominating fact "
                      "proves")
+    elif e.callee == rop_layouts.UNICODE_ENTRY:
+        use_effect(w, st, Effect.reads, e.span, what, ENTRY_READS)
+        # A pointer into the keys: it dies at any heap kill
+        st.refs[vid] = Ref(RefKind.interior, e.span, what)
+        if None not in args:
+            k, i = (st.canonical(a) for a in args)
+            shown = [expr_text(a) for a in e.args]
+            for need in (FactT(Fact.unicode_keys, None, (k,)),
+                         FactT(Fact.entry_in, None, (k, i))):
+                if not st.has(need):
+                    text = fact_text(need.fact, None, shown[:need.fact.arity])
+                    w.report(e.span, Rule.facts, f"{what} requires {text}, which no "
+                             "dominating fact proves")
+    elif e.callee == rop_layouts.MANAGED_DICT:
+        use_effect(w, st, Effect.reads, e.span, what,
+                   frozenset((rop_layouts.SLOT_ALIAS, "Object.type")))
+        # A borrow of the dictionary the pointer holds: it dies at any heap kill
+        st.refs[vid] = Ref(RefKind.interior, e.span, what)
+        if args[0] is not None and recipe_of(st, st.canonical(args[0]),
+                                             Fact.managed_dict_recipe) is None:
+            w.report(e.span, Rule.facts, f"{what} requires obj.TypeIs({expr_text(e.args[0])}, "
+                     "r) and fb.ManagedDictRecipe(r) of one recipe r, which no dominating "
+                     "fact proves")
     elif e.callee == FB_LOAD:
         t = name_type(w, e.args[0].name) if isinstance(e.args[0], Name) else None
         lay = lays.of_schema_type(t) if isinstance(t, SchemaType) else None
@@ -1288,12 +1316,17 @@ def name_type(w: Walk, name: str) -> Type | None:
 VIEW_READS = frozenset(("Object.type", "Type.basicsize"))
 
 
-def values_recipe_of(st: State, o: str) -> str | None:
-    """A recipe r with obj.TypeIs(o, r) and fb.ValuesRecipe(r): a type
-    version of o recorded on a type with inline values"""
+# What obj.UnicodeEntry reads: the size of the index table before the entries
+ENTRY_READS = frozenset(("DictKeys.index_bytes",))
+
+
+def recipe_of(st: State, o: str, evidence: Fact) -> str | None:
+    """A recipe r with obj.TypeIs(o, r) and evidence(r): a type version of o
+    recorded on a type that the evidence fact describes (fb.ValuesRecipe,
+    fb.ManagedDictRecipe)"""
     for f in st.facts:
         if (f.fact == Fact.type_version and f.subjects[0] == o
-                and st.has(FactT(Fact.values_recipe, None, (f.subjects[1],)))):
+                and st.has(FactT(evidence, None, (f.subjects[1],)))):
             return f.subjects[1]
     return None
 

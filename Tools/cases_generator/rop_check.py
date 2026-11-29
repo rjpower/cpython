@@ -2726,14 +2726,20 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
         expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, Schema.Attr), block, i,
                outer=False)
         return rop_layouts.SLOT_VIEWS[e.callee].result
-    if e.callee == INLINE_VALUES:
+    if e.callee in (INLINE_VALUES, rop_layouts.MANAGED_DICT):
         if not arity(1):
             return None
         have = type_of(c, scope, e.args[0], None, block, i, outer=False)
         if have is not None and not lays.proves(have, rop_layouts.OBJECT):
             c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is {type_text(have)}, "
                      "not an object")
-        return LayoutType("InlineValues")
+        return LayoutType("InlineValues" if e.callee == INLINE_VALUES else "Dict")
+    if e.callee == rop_layouts.UNICODE_ENTRY:
+        if not arity(2):
+            return None
+        expect(c, scope, e.args[0], LayoutType("DictKeys"), block, i, outer=False)
+        expect(c, scope, e.args[1], ScalarType(Scalar.U32), block, i, outer=False)
+        return LayoutType("UnicodeEntry")
     if e.callee == FB_LOAD:
         if not arity(2):
             return None
@@ -2775,7 +2781,9 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
     second = type_of(c, scope, b, first, block, i, outer=False)
     if first is None and isinstance(a, Nat):
         first = type_of(c, scope, a, second, block, i, outer=False)
-    pointers = all(t == T(Handle.Obj) or isinstance(t, LayoutType) for t in (first, second))
+    # A name is its interned str object, which compares by identity
+    pointers = all(t in (T(Handle.Obj), T(Handle.Name)) or isinstance(t, LayoutType)
+                   for t in (first, second))
     # An enum member compares with an integer field as its C constant
     member = {type(first), type(second)} == {EnumType, ScalarType} and all(
         t.scalar in INTEGERS for t in (first, second) if isinstance(t, ScalarType))

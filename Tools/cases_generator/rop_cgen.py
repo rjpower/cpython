@@ -1121,6 +1121,10 @@ class ArmLowerer:
             return LayoutType(e.args[1].name)
         if e.callee == INLINE_VALUES:
             return LayoutType("InlineValues")
+        if e.callee == rop_layouts.UNICODE_ENTRY:
+            return LayoutType("UnicodeEntry")
+        if e.callee == rop_layouts.MANAGED_DICT:
+            return LayoutType("Dict")
         if e.callee in rop_layouts.SLOT_VIEWS:
             return rop_layouts.SLOT_VIEWS[e.callee].result
         if e.callee == FB_LOAD:
@@ -1204,6 +1208,12 @@ class ArmLowerer:
         if e.callee == INLINE_VALUES:
             (base,) = e.args
             return f"_PyObject_InlineValues((PyObject *)({self.expr_text(base)}))"
+        if e.callee == rop_layouts.UNICODE_ENTRY:
+            k, i = (self.expr_text(a) for a in e.args)
+            return f"(DK_UNICODE_ENTRIES((PyDictKeysObject *)({k})) + ({i}))"
+        if e.callee == rop_layouts.MANAGED_DICT:
+            (base,) = e.args
+            return f"_PyObject_GetManagedDict((PyObject *)({self.expr_text(base)}))"
         if e.callee == FB_LOAD:
             base, name = e.args
             assert isinstance(name, Name)

@@ -26,13 +26,33 @@ extern helper @load_name(%t: Thread, %fr: Frame, %n: U16)
     contract: "The result owned, or NULL with an exception set (NameError, SystemError for no"
               "locals). Callbacks: a mapping's __getitem__.");
 
-extern helper @load_locals(%t: Thread, %fr: Frame)
-  cases(ok(%z: O), err(%e: Err))
-  effects(reads, allocates, raises)
-  c _PyRop_LoadLocals as value_or_null
+extern helper @no_locals(%t: Thread)
+  cases(err(%e: Err))
+  effects(allocates, raises)
+  c _PyRop_NoLocals as raised
   evidence(
-    review: "ceval.c _PyRop_LoadLocals: a new owner of the frame's locals.",
-    contract: "The result owned, or NULL with SystemError when the frame has no locals. No Python.");
+    review: "ceval_normal.c _PyRop_NoLocals: SystemError, no locals found.",
+    contract: "Always sets the exception, unless one is already set. No Python.");
+
+// A new owner of the frame's locals; a frame without any raises
+macro frame.LoadLocals(%t: Thread, %fr: Frame)
+  cases(ok(%z: O), cold err(%e: Err))
+  effects(reads(Frame.locals), allocates, raises)
+  feedback()
+{
+^entry:
+  %l = obj.LoadField %fr, Frame.locals : Obj<Object>
+  %have = arith.Ne %l, 0 : Bool
+  cf.Branch %have -> ^Have, cold ^Missing
+^Have:
+  %w = val.FromObject %l : B
+  %z = own.Dup %w : O
+  cf.Exit ok(%z)
+^Missing:
+  call.Leaf @no_locals(%t) -> err ^Failed
+^Failed(%e: Err):
+  cf.Exit err(%e)
+}
 
 extern helper @load_build_class(%t: Thread, %fr: Frame)
   cases(ok(%z: O), err(%e: Err))
@@ -64,7 +84,7 @@ arm py.NamespaceRead.Locals shared select(locals_scope)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @load_locals(%thread, %frame) -> ok ^Done, cold err ^Failed
+  frame.LoadLocals %thread, %frame -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.NamespaceRead.Done
   cf.Exit next

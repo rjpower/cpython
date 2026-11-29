@@ -539,7 +539,8 @@ def field_type_text(k: FieldType | ArrayKind | LayoutRef) -> str:
     if isinstance(k, ScalarType):
         return k.scalar.value
     if isinstance(k, WordKind):
-        return "V" if k.owned else "B"
+        word = "V" if k.owned else "B"
+        return f"Maybe<{word}>" if k.optional else word
     if isinstance(k, LayoutRef):
         return k.name
     if isinstance(k, ArrayKind):

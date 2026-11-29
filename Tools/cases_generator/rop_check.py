@@ -37,7 +37,7 @@ from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, Boo
                        Guard, HandleType, Let, Macro, Name, Nat, Null, PairType, Param,
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
-                       Stmt, Target, Term, Type, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
+                       Stmt, Target, Term, Type, WordKind, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
                        retarget, term_edges, with_edges, FactDecl, FieldRef, Layout,
                        LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
 import rop_layouts
@@ -2317,6 +2317,9 @@ def expect(c: Checker, scope: Scope, e: Expr, want: Type, block: str, i: int,
     if want == SRC and have == PART:
         # A projection is a source home the instruction also writes
         return
+    if want == SRC and have == T(Handle.Cell):
+        # A cell home is a source home that holds a cell object
+        return
     if have is not None and have != want:
         c.report(e.span, scope.definition, f"{expr_text(e)} is {type_text(have)}, "
                  f"expected {type_text(want)}")
@@ -2640,6 +2643,11 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
             c.report(ref.span, d, f"{e.callee} {ref.path}: only a value word or a "
                      "scalar is stored")
             return None
+        kind = rop_layouts.element_kind(f.kind, indexed)
+        if (isinstance(kind, WordKind) and kind.optional and isinstance(e.args[2], Nat)
+                and e.args[2].value == 0):
+            # 0 empties an optional word (NULL)
+            return kinds[1]
         expect(c, scope, e.args[2], kinds[0], block, i, outer=False)
         return kinds[1]
     if e.callee == MAKE_RECIPE:

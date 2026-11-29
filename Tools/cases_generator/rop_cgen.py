@@ -845,6 +845,10 @@ class ArmLowerer:
                 return None
             if e.callee == "val.Count":
                 return ScalarType(Scalar.Size)
+            if e.callee == "val.Unwrap":
+                have = self.type_of(e.args[0])
+                assert isinstance(have, WrapType)
+                return have.arg
             if e.callee == FRAME_ALLOCATE:
                 return HandleType(Handle.NewFrame)
             if e.callee in rop_layouts.FIELD_OPS:
@@ -1164,6 +1168,8 @@ class ArmLowerer:
         if isinstance(kind, WordKind) and kind.owned:
             if f.mutability in (Mutability.atomic, Mutability.shared):
                 raise Unsupported(f"{self.arm.name}: an atomic owner word {ref.path}")
+            if isinstance(v, Nat) and v.value == 0:
+                value = "PyValue_NULL"
             self.declare(self.local(s.name), "PyValue")
             self.emit(f"{s.name} = {lvalue};")
             self.emit(f"{lvalue} = {value};")

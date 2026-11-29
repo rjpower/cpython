@@ -61,7 +61,7 @@ layout RangeIter : Object c _PyRangeIterObject exact(range_iterator) dealloc lea
 }
 
 layout Cell : Object c PyCellObject exact(cell) dealloc owns(ref) {
-  ref: V mutable c ob_ref;
+  ref: Maybe<V> mutable c ob_ref;
 }
 
 layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_dealloc) {

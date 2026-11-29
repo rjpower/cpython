@@ -141,14 +141,6 @@ _PyAttr_PolyMethod(const _PyInterpreterFrame *frame, const _PyFbAttr *fb,
     return true;
 }
 
-/* A method row that was observed on an inline-values receiver also needs
-   this receiver's values to be valid */
-static inline bool
-_PyAttr_ValidReceiver(PyObject *o, _PyAttrRecipe r)
-{
-    return !r.values_layout || _PyAttr_ValidInlineValues(o);
-}
-
 static inline bool
 _PyAttr_ShapeCurrent(PyObject *o, _PyAttrRecipe r)
 {
@@ -414,14 +406,14 @@ _PyAttr_ClassCurrent(PyObject *o, _PyAttrRecipe r)
         || FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag) == r.type_version;
 }
 
+/* Whether the build has the global interpreter lock (obj.GilBuilt) */
 static inline bool
-_PyAttr_BuiltinMetaclass(PyObject *o)
+_PyAttr_GilBuilt(void)
 {
 #ifdef Py_GIL_DISABLED
-    (void)o;
     return false;
 #else
-    return Py_TYPE(o) == &PyType_Type;
+    return true;
 #endif
 }
 

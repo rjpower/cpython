@@ -42,15 +42,36 @@ arm py.CellMake.Wrap shared
   cf.Exit next
 }
 
-// The contents of the cell in a home: a new owner, absent when it is empty
-extern helper @cell_contents(c: Cell)
-  cases(hit(%v: O), absent())
-  effects(reads)
-  c _PyRop_CellContents as bool_out_hit
+// Whether the owner that a cell's swap returned is not NULL
+extern primitive val.OwnerPresent(%m: Maybe<O>)
+  -> Bool
+  effects()
+  borrows(m)
+  test(val.Present(m))
+  c _PyRop_OwnerPresent as bool
   evidence(
-    review: "pycore_rop_rows.h _PyRop_CellContents: _PyCell_GetValue of the cell in the home.",
-    contract: "One load and a count: no memory, no Python, no failure. The home holds a cell"
-              "(MAKE_CELL or frame entry put it there).");
+    review: "pycore_rop_rows.h _PyRop_OwnerPresent: not NULL.",
+    contract: "A comparison of the word: no memory, no callee.");
+
+// The contents of the cell in a home: a new owner, absent when it is empty
+macro obj.CellContents(c: Cell)
+  cases(hit(%v: O), cold absent())
+  effects(reads(Cell.ref))
+  feedback()
+{
+^entry:
+  %h = frame.Use c : B
+  %cell = obj.As %h, Cell : Obj<Cell>
+  %item = obj.LoadField %cell, Cell.ref : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^Full, cold ^Empty
+^Full:
+  %unwrap = val.Unwrap %item : B
+  %v = own.Dup %unwrap : O
+  cf.Exit hit(%v)
+^Empty:
+  cf.Exit absent
+}
 
 // NameError for an empty free variable, UnboundLocalError for an empty cell
 // variable (below the first free slot)
@@ -77,7 +98,7 @@ arm py.CellRead.Get inline
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @cell_contents(cell) -> hit ^Full, cold absent ^Empty
+  obj.CellContents cell -> hit ^Full, cold absent ^Empty
 ^Full(%v: O):
   frame.Publish {dst = %v} retire [old dst] at py.CellRead.Done
   cf.Exit next
@@ -120,7 +141,7 @@ arm py.CellMapRead.Lookup shared
       missing ^Own,
       cold err ^Failed
 ^Own:
-  call.Leaf @cell_contents(cell) -> hit ^Done, cold absent ^Empty
+  obj.CellContents cell -> hit ^Done, cold absent ^Empty
 ^Empty:
   call.Leaf @unbound_cell(%frame, cell) -> err ^Failed
 ^Done(%z: O):
@@ -138,15 +159,23 @@ family py.CellStore(cell: Cell, value: Src)
 point py.CellStore.Done(current, next_head, clear) keep(cell) spent(value) defs();
 
 // v moves into the cell; its previous contents, if any, come out
-extern helper @cell_exchange(c: Cell, %v: O)
+macro obj.CellExchange(c: Cell, %v: O)
   cases(hit(%old: O), absent())
-  effects(reads, writes)
-  c _PyRop_CellExchange as bool_out_hit
-  evidence(
-    review: "pycore_rop_rows.h _PyRop_CellExchange: _PyCell_SwapValue, the previous contents"
-            "returned.",
-    contract: "v is consumed. The previous owner is the caller's to close; nothing runs here: no"
-              "Python, no failure.");
+  effects(reads(Cell.ref), writes(Cell.ref))
+  feedback()
+{
+^entry:
+  %h = frame.Use c : B
+  %cell = obj.As %h, Cell : Obj<Cell>
+  %old = obj.StoreField %cell, Cell.ref, %v : Maybe<O>
+  %owner_present = val.OwnerPresent %old : Bool
+  cf.Branch %owner_present -> ^Replaced, ^Filled
+^Replaced:
+  %previous = val.Unwrap %old : O
+  cf.Exit hit(%previous)
+^Filled:
+  cf.Exit absent
+}
 
 arm py.CellStore.Set inline
   effects(reads, writes, releases, runs_python)
@@ -155,7 +184,7 @@ arm py.CellStore.Set inline
 {
 ^entry:
   %v = own.Take value : O
-  call.Leaf @cell_exchange(cell, %v) -> hit ^Replaced, absent ^Filled
+  obj.CellExchange cell, %v -> hit ^Replaced, absent ^Filled
 ^Replaced(%old: O):
   frame.Publish {} retire [spent value, owned %old] at py.CellStore.Done
   cf.Exit next
@@ -172,15 +201,24 @@ point py.CellDelete.Unbound(current, site, pending) keep(cell) spent() defs();
 
 point py.CellDelete.Done(current, next_head, clear) keep(cell) spent() defs();
 
-extern helper @cell_take(c: Cell)
-  cases(hit(%old: O), absent())
-  effects(reads, writes)
-  c _PyRop_CellTake as bool_out_hit
-  evidence(
-    review: "pycore_rop_rows.h _PyRop_CellTake: _PyCell_SwapValue of NULL, the previous contents"
-            "returned.",
-    contract: "The previous owner is the caller's to close; nothing runs here: no Python, no"
-              "failure.");
+// The cell emptied, its previous contents, if any, come out
+macro obj.CellTake(c: Cell)
+  cases(hit(%old: O), cold absent())
+  effects(reads(Cell.ref), writes(Cell.ref))
+  feedback()
+{
+^entry:
+  %h = frame.Use c : B
+  %cell = obj.As %h, Cell : Obj<Cell>
+  %old = obj.StoreField %cell, Cell.ref, 0 : Maybe<O>
+  %owner_present = val.OwnerPresent %old : Bool
+  cf.Branch %owner_present -> ^Taken, cold ^Empty
+^Taken:
+  %previous = val.Unwrap %old : O
+  cf.Exit hit(%previous)
+^Empty:
+  cf.Exit absent
+}
 
 arm py.CellDelete.Unbind shared
   effects(reads, writes, allocates, raises, releases, runs_python)
@@ -188,7 +226,7 @@ arm py.CellDelete.Unbind shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @cell_take(cell) -> hit ^Taken, cold absent ^Empty
+  obj.CellTake cell -> hit ^Taken, cold absent ^Empty
 ^Taken(%old: O):
   frame.Publish {} retire [owned %old] at py.CellDelete.Done
   cf.Exit next

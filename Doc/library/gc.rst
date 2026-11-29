@@ -56,6 +56,12 @@ The :mod:`!gc` module provides the following functions:
    :exc:`ValueError` is raised if the generation number is invalid. The sum of
    collected objects and uncollectable objects is returned.
 
+   .. impl-detail::
+      The finalizers and weak reference callbacks of the objects that the
+      collection finds unreachable run before :func:`collect` returns, as
+      do those that were queued earlier by releases of the calling thread
+      (see :meth:`object.__del__`).
+
    The free lists maintained for a number of built-in types are cleared
    whenever a full collection or collection of the highest generation (2)
    is run.  Not all items in some free lists may be freed due to the

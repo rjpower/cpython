@@ -1721,6 +1721,13 @@ Special read-only attributes
        .. versionchanged:: 3.13
           Return a proxy for optimized scopes.
 
+       .. impl-detail::
+          When the proxy writes a local variable of a frame that is waiting
+          for a call to return, the frame sees the new value when it
+          resumes, and the call in flight keeps the value it has already
+          read.  The old value stays alive until the frame retires, so its
+          finalizer runs after that.
+
    * - .. attribute:: frame.f_globals
      - The dictionary used by the frame to look up
        :ref:`global variables <naming>`
@@ -1771,6 +1778,12 @@ Special writable attributes
        from within a trace function jumps to the given line (only for the bottom-most
        frame).  A debugger can implement a Jump command (aka Set Next Statement)
        by writing to this attribute.
+
+       .. impl-detail::
+          Writing to this attribute of a frame that is waiting for a call
+          to return, which includes every frame except the one that is
+          running the trace function, raises :exc:`ValueError` with the
+          message "can't jump during a call".
 
 Frame object methods
 ~~~~~~~~~~~~~~~~~~~~
@@ -2053,6 +2066,20 @@ Basic customization
       ``del x`` doesn't directly call ``x.__del__()`` --- the former decrements
       the reference count for ``x`` by one, and the latter is only called when
       ``x``'s reference count reaches zero.
+
+   .. impl-detail::
+      Releasing the last reference never runs Python code.  The release
+      queues the object, and :meth:`__del__` runs at the next drain point
+      of the same thread: the end of the operation that released the
+      reference (after a call into C code that released it, at the end of
+      that call), before an exception propagates, at the next check for
+      pending events on a loop's backward jump or a function's start, in
+      :func:`gc.collect`, and when the thread or interpreter is cleared.
+      Queued finalizers run in the order in which the reference counts
+      reached zero, and a finalizer that raises is reported through
+      :func:`sys.unraisablehook`.  C code that releases a reference
+      therefore never observes a finalizer's side effects before it
+      returns.
 
    .. impl-detail::
       It is possible for a reference cycle to prevent the reference count

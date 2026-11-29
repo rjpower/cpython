@@ -3616,13 +3616,6 @@ _PyRop_GetItemFrameReady(PyThreadState *tstate, PyValueBorrow owner)
         tstate, ((PyCodeObject *)getitem->func_code)->co_framesize);
 }
 
-static inline bool
-_PyRop_GetItemFrameClaimable(PyThreadState *tstate, PyValueBorrow owner)
-{
-    return !IS_PEP523_HOOKED(tstate) && _PyRop_RecursionBudget(tstate) &&
-        _PyRop_GetItemFrameReady(tstate, owner);
-}
-
 static inline _PyInterpreterFrame *
 _PyRop_PushGetItem(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    const _PyIRWord *site, PyValue *container, PyValue *sub)

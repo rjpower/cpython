@@ -89,15 +89,24 @@ extern helper @generic_step(%t: Thread, %f: Frame, %it: B, %c: B)
 // Whether the receiver is a generator that the evaluator can enter in place:
 // no PEP 523 hook, exactly a generator, one that is created or suspended (a
 // read of its state; the claim decides).  A cursor is vacant for a generator.
-extern helper @claimable_for_generator(%t: Thread, %g: B)
+macro obj.ClaimableForGenerator(%t: Thread, %g: B)
   -> Bool
-  effects(reads)
-  c _PyRop_ClaimableForGenerator as bool inline
-  evidence(
-    review: "FI. bytecodes.c _FOR_ITER_GEN_FRAME (684a98eb30e): _CHECK_PEP_523, the type is"
-            "PyGen_Type and gen_may_claim.",
-    contract: "Reads the receiver's type and frame state; no memory, no failure. The answer can be"
-              "stale: the claim decides.");
+  effects(reads(Thread.interp, Interp.eval_frame, Object.type, Gen.frame_state))
+  feedback()
+{
+^entry:
+  %default_eval_frame = frame.DefaultEvalFrame %t : Bool
+  cf.Branch %default_eval_frame -> ^Receiver, ^No
+^Receiver:
+  %exact_generator = obj.ExactGenerator %g : Bool
+  cf.Branch %exact_generator -> ^State, ^No
+^State:
+  %gen = obj.As %g, Gen : Obj<Gen>
+  %may_claim = obj.GenMayClaim %gen : Bool
+  cf.Exit %may_claim
+^No:
+  cf.Exit false
+}
 
 // Claim the generator and link its frame under this one, with None as the
 // value it resumes with.  Free-threaded, another thread can claim it first:
@@ -688,7 +697,7 @@ arm py.ForIter.Gen split
   %cursor_is_vacant = val.CursorIsVacant %pair_cursor_v : Bool
   cf.Check %cursor_is_vacant
   %pair_receiver_v = frame.Use pair.receiver : B
-  %claimable_for_generator = call.Leaf @claimable_for_generator(%thread, %pair_receiver_v) : Bool
+  %claimable_for_generator = obj.ClaimableForGenerator %thread, %pair_receiver_v : Bool
   cf.Check %claimable_for_generator
   %pair_receiver_v1 = frame.Use pair.receiver : B
   call.Leaf @enter_for_generator(%thread, %frame, %pair_receiver_v1) ->

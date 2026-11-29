@@ -260,17 +260,8 @@ macro frame.Unhooked(%t: Thread)
 
 
 # A cell's contents swapped for an owner: the old contents may be NULL
+# val.OwnerPresent is lib/val.rop's
 CELL_SWAP = """\
-extern primitive val.OwnerPresent(%m: Maybe<O>)
-  -> Bool
-  effects()
-  borrows(m)
-  test(val.Present(m))
-  c _PyTest_OwnerPresent as bool
-  evidence(
-    review: "r",
-    contract: "c");
-
 macro obj.Swap(c: Cell, %v: O)
   cases(hit(%old: O), absent())
   effects(reads(Cell.ref), writes(Cell.ref))
@@ -431,6 +422,101 @@ def verified(text: str) -> list[str]:
     program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACT_LIB])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return [d.message for d in rop_verify.verify(program)]
+
+
+# A generator or coroutine frame-state read: I8, an atomic field, and a
+# pointer to Coro passed where a pointer to its ancestor Gen is wanted
+GEN = """\
+family py.G(dst: Dst, x: Src)
+  exits(next, miss) generic(Any);
+
+point py.G.Done(current, next_head, clear) keep() spent(x) defs(dst);
+
+arm py.G.Any shared
+  effects(writes, releases on (dst))
+  feedback()
+  exits(next)
+{
+^entry:
+  %v = frame.Use x : B
+  %z = own.Dup %v : O
+  frame.Publish {dst = %z} retire [spent x, old dst] at py.G.Done
+  cf.Exit next
+}
+
+arm py.G.Claim shared
+  effects(reads(Object.type, Gen.frame_state), writes, releases on (dst))
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  %v = frame.Use x : B
+  %exact_generator = obj.ExactGenerator %v : Bool
+  cf.Branch %exact_generator -> ^Generator, ^Other
+^Generator:
+  %g = obj.As %v, Gen : Obj<Gen>
+  cf.Goto ^State(%g)
+^Other:
+  %exact_coroutine = obj.ExactCoroutine %v : Bool
+  cf.Check %exact_coroutine
+  %c = obj.As %v, Coro : Obj<Coro>
+  cf.Goto ^State(%c)
+^State(%s: Obj<Gen>):
+  %state = obj.LoadField %s, Gen.frame_state : I8
+  %small = arith.Lt %state, 3 : Bool
+  cf.Check %small
+  %z = own.Dup %v : O
+  frame.Publish {dst = %z} retire [spent x, old dst] at py.G.Done
+  cf.Exit next
+}
+"""
+
+
+def lib_program(text: str) -> "rop_check.Program":
+    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACT_LIB])
+    assert not program.diagnostics, [str(d) for d in program.diagnostics]
+    return program
+
+
+def lib_messages(text: str) -> list[str]:
+    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACT_LIB])
+    return [d.message for d in program.diagnostics]
+
+
+class NarrowScalarTests(unittest.TestCase):
+    def test_verified(self):
+        self.assertEqual(verified(GEN), [])
+
+    def test_c(self):
+        program = lib_program(GEN)
+        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        text = "\n".join(p.lowered["G.Claim"].body)
+        self.assertIn("state = FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)(s))->gi_frame_state);",
+                      text)
+        # The coroutine passes as the generator header it starts with
+        self.assertIn("s = ((PyGenObject *)(c));", text)
+        self.assertIn("((int64_t)(state) < (int64_t)(3))", text)
+
+    def test_the_binding(self):
+        self.assertIn("static_assert(_Generic(((PyGenObject *)0)->gi_frame_state, int8_t: 1, "
+                      "default: 0),", "\n".join(rop_layouts.layout_checks(rop_check.check([LAYOUTS]).layouts)))
+
+    def test_an_immediate_fits_the_width(self):
+        self.assertIn("200 does not fit I8",
+                      lib_messages(GEN.replace("%state, 3 : Bool", "%state, 200 : Bool")))
+
+    def test_an_ancestor_is_not_a_descendant(self):
+        bad = GEN.replace("^State(%s: Obj<Gen>)", "^State(%s: Obj<Coro>)")
+        self.assertIn("g is Obj<Gen>, expected Obj<Coro>", lib_messages(bad))
+
+
+class HomeCheckTests(unittest.TestCase):
+    def test_a_store_of_an_owner_word_is_checked(self):
+        program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        program, _ = rop_verify.derive_alloc_points(program)
+        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        text = "\n".join(p.lowered["CellStore.Set"].body)
+        self.assertRegex(text, r"->ob_ref = [^;]+;\n\s*_PyValue_CheckHome\(")
 
 
 class FactTests(unittest.TestCase):

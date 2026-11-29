@@ -72,6 +72,10 @@ static_assert(sizeof(((PyMethodObject *)0)->im_weakreflist) == sizeof(PyObject *
               "layout Method.weakrefs: PyMethodObject.im_weakreflist is not the size of PyObject *");
 static_assert(_Generic(((PyMethodObject *)0)->im_weakreflist, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Method.weakrefs: PyMethodObject.im_weakreflist is not PyObject *");
+static_assert(sizeof(((PyGenObject *)0)->gi_frame_state) == sizeof(int8_t),
+              "layout Gen.frame_state: PyGenObject.gi_frame_state is not the size of int8_t");
+static_assert(_Generic(((PyGenObject *)0)->gi_frame_state, int8_t: 1, default: 0),
+              "layout Gen.frame_state: PyGenObject.gi_frame_state is not int8_t");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->f_executable) == sizeof(PyCodeObject *),
               "layout Frame.executable: _PyInterpreterFrame.f_executable is not the size of PyCodeObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_executable, PyCodeObject *: 1, const PyCodeObject *: 1, default: 0),
@@ -289,6 +293,16 @@ static_assert(sizeof(((_PyGlobalRecipe *)0)->index) == sizeof(uint32_t),
 static_assert(_Generic(((_PyGlobalRecipe *)0)->index, uint32_t: 1, default: 0),
               "layout GlobalRecipe.index: _PyGlobalRecipe.index is not uint32_t");
 
+/* The constants with one value in every build (`const ... = N`) */
+static_assert((Py_TPFLAGS_HEAPTYPE) == 512,
+              "const obj.HeapTypeFlag: Py_TPFLAGS_HEAPTYPE is not 512");
+static_assert((FRAME_CREATED) == 0,
+              "const obj.FrameCreated: FRAME_CREATED is not 0");
+static_assert((FRAME_SUSPENDED_YIELD_FROM) == 2,
+              "const obj.FrameSuspendedYieldFrom: FRAME_SUSPENDED_YIELD_FROM is not 2");
+static_assert((FRAME_SUSPENDED_YIELD_FROM_LOCKED) == 3,
+              "const obj.FrameSuspendedYieldFromLocked: FRAME_SUSPENDED_YIELD_FROM_LOCKED is not 3");
+
 /* Rows declared inline: always inlined into every arm that calls them.
  * Each definition carries Py_ALWAYS_INLINE: clang ignores the attribute
  * when it only follows the definition, which is an error here. */
@@ -310,7 +324,6 @@ static Py_ALWAYS_INLINE int _PyRop_UnpackIterable(PyValue *, size_t, _PyRopItems
 static Py_ALWAYS_INLINE _PyRopItems _PyRop_UnpackTuple(PyValue *, size_t);
 static Py_ALWAYS_INLINE int _PyRop_UnpackList(PyValue *, size_t, _PyRopItems *);
 static Py_ALWAYS_INLINE int _PyRop_UnpackStar(PyValue *, uint16_t, _PyRopItems *);
-static Py_ALWAYS_INLINE bool _PyRop_ClaimableForGenerator(PyThreadState *, PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_FloatOperands(PyValueBorrow, PyValueBorrow);
 static Py_ALWAYS_INLINE PyValue PyValue_FromDouble(double);
 #ifdef __clang__

@@ -291,7 +291,7 @@ def required_inits(layouts: Layouts, layout: str) -> list[str]:
 
 SCALAR_CTYPE = {
     Scalar.Bool: "bool", Scalar.U8: "uint8_t", Scalar.U16: "uint16_t",
-    Scalar.U32: "uint32_t", Scalar.U64: "uint64_t", Scalar.I32: "int32_t",
+    Scalar.U32: "uint32_t", Scalar.U64: "uint64_t", Scalar.I8: "int8_t", Scalar.I32: "int32_t",
     Scalar.I64: "int64_t", Scalar.F64: "double", Scalar.Size: "Py_ssize_t",
 }
 
@@ -299,7 +299,7 @@ SCALAR_CTYPE = {
 # (pycore_pyatomic_ft_wrappers.h): plain accesses in the GIL build
 ATOMIC_WIDTH = {
     Scalar.U8: "UINT8", Scalar.U16: "UINT16", Scalar.U32: "UINT32",
-    Scalar.U64: "UINT64", Scalar.Size: "SSIZE", Scalar.I64: "INT64",
+    Scalar.U64: "UINT64", Scalar.Size: "SSIZE", Scalar.I64: "INT64", Scalar.I8: "INT8",
 }
 
 

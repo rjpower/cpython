@@ -74,6 +74,17 @@ layout Method : Object c PyMethodObject exact(method) dealloc owns(func, self) {
   weakrefs: Ptr<Object> mutable c im_weakreflist;
 }
 
+// A generator, and through the header that they share (_PyGenObject_HEAD)
+// a coroutine
+layout Gen : Object c PyGenObject exact(generator) dealloc custom(gen_dealloc) {
+  // A FRAME_* state; another thread may claim the generator by an atomic
+  // update of it (gen_try_set_executing, a leaf)
+  frame_state: I8 atomic c gi_frame_state;
+}
+
+layout Coro : Gen c PyCoroObject exact(coroutine) dealloc custom(gen_dealloc) {
+}
+
 layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
 }
 

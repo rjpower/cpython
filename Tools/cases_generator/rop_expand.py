@@ -17,7 +17,7 @@ from rop_model import (Arm, Block, Branch, Call, CallTerm, Cases, DISCARD, Each,
                        Expr, FieldRef, Freq, Goto, Guard, Let, MISS, Macro, Name, Param, Publish,
                        RESULT_CASE, Returns, SpanLit, Target, Type, flat_stmts, retarget,
                        term_edges)
-from rop_layouts import FB_LOAD
+from rop_layouts import FB_LOAD, TYPE_OBJECT
 
 
 class Unsupported(Exception):
@@ -79,6 +79,9 @@ def rename_expr(e: Expr, names: Mapping[str, Expr]) -> Expr:
     if isinstance(e, Call) and e.callee == FB_LOAD:
         # The second operand names a field of the entry, not a value
         return Call(e.callee, (rename_expr(e.args[0], names), *e.args[1:]), e.span)
+    if isinstance(e, Call) and e.callee == TYPE_OBJECT:
+        # The operand names a builtin type, not a value
+        return e
     if isinstance(e, Call):
         return Call(e.callee, tuple(rename_expr(a, names) for a in e.args), e.span)
     if isinstance(e, SpanLit):

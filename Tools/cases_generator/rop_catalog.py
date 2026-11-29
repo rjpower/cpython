@@ -18,6 +18,7 @@ class Scalar(enum.Enum):
     U16 = "U16"
     U32 = "U32"
     U64 = "U64"
+    I8 = "I8"
     I32 = "I32"
     I64 = "I64"
     F64 = "F64"
@@ -33,7 +34,7 @@ class Scalar(enum.Enum):
 
 SCALAR_BITS = {
     Scalar.Unit: 0, Scalar.Bool: 1, Scalar.U8: 8, Scalar.U16: 16, Scalar.U32: 32,
-    Scalar.U64: 64, Scalar.I32: 32, Scalar.I64: 64, Scalar.F64: 64, Scalar.I51: 51,
+    Scalar.U64: 64, Scalar.I8: 8, Scalar.I32: 32, Scalar.I64: 64, Scalar.F64: 64, Scalar.I51: 51,
     Scalar.Scaled51: 64, Scalar.Size: 64,
 }
 
@@ -262,9 +263,12 @@ class DebtKind(enum.Enum):
 class RowKind(enum.Enum):
     """`extern` kinds: a value primitive (has a leaf lowering) and an
     out-of-line helper (SysV call).  A row that leaves the word itself is a
-    helper bound with the `transfer` convention."""
+    helper bound with the `transfer` convention.  `constant` is a `const`
+    declaration: a named C constant expression, used as a nullary
+    operation."""
     primitive = "primitive"
     helper = "helper"
+    constant = "constant"
 
 
 # The arm exits and their payload types.  `again`'s ticket is over the
@@ -684,6 +688,9 @@ CONVENTIONS: dict[str, Convention] = {c.name: c for c in (
     _conv("int_as_bool", CReturn.int_status,
           COutcome(CTest.always, _RES, (CSource.nonzero,), False), single=True),
     _conv("scalar", CReturn.scalar, COutcome(CTest.always, _RES, (_RES,), False),
+          single=True),
+    # A `const` declaration: the C constant expression itself, no call
+    _conv("constant", CReturn.scalar, COutcome(CTest.always, _RES, (_RES,), False),
           single=True),
     _conv("value", CReturn.value, COutcome(CTest.always, _RES, (_RES,), False),
           single=True),

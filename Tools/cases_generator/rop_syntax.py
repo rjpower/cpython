@@ -337,8 +337,26 @@ class Parser:
             return self.layout()
         if word == "fact":
             return self.fact_decl()
+        if word == "const":
+            return self.constant()
         raise self.error(f"expected a declaration (enum, family, point, arm, macro, "
-                         f"extern, layout, fact), found '{word or 'end of file'}'")
+                         f"extern, layout, fact, const), found '{word or 'end of file'}'")
+
+    def constant(self) -> Extern:
+        """`const dialect.Name: T c SYM [= N];`: a named C constant
+        expression, a nullary operation of type T"""
+        start = self.take()
+        name = self.op_name("a constant name")
+        self.where = name.text
+        self.expect(":")
+        ty = self.type(())
+        c = self.expect("c")
+        symbol = self.ident("a C constant")
+        value = self.nat() if self.accept("=") else None
+        self.expect(";")
+        binding = CBinding(symbol.text, "constant", (), c.span, value=value)
+        return Extern(RowKind.constant, name.text, (), (), Returns(ty, start.span),
+                      Contract(), (), binding, start.span)
 
     def enum_decl(self) -> EnumDecl:
         start = self.take()
@@ -611,7 +629,13 @@ class Parser:
 
     def extern(self) -> Extern:
         start = self.take()
-        kind, _ = self.enum_word(RowKind, "a row kind")
+        tok = self.ident("a row kind")
+        if tok.text == RowKind.constant.value:
+            raise self.error("a constant is declared `const name: T c SYMBOL`", tok)
+        if tok.text not in (RowKind.primitive.value, RowKind.helper.value):
+            raise self.error(f"'{tok.text}' is not a row kind (one of: primitive, helper)",
+                             tok)
+        kind = RowKind(tok.text)
         name = self.op_name("a row name") if kind is RowKind.primitive else self.leaf_name()
         self.where = name.text
         schemas = self.schema_params()

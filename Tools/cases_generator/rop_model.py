@@ -735,6 +735,9 @@ class CBinding:
     span: SrcSpan = _span()
     # The arms always inline the body
     inline: bool = False
+    # A constant's value in every build (`const ... c SYM = N`), which a
+    # static assert checks against the C expression
+    value: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

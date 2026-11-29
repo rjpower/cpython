@@ -5,6 +5,7 @@ the register instruction definitions (pyjit/design/jit.md §3.3, §3.4):
 `obj.InitField`, the init fields of an unescaped allocation and their C;
 `fb.MakeRecipe` and the C of a macro that runtime C calls."""
 
+import io
 import re
 import unittest
 
@@ -504,6 +505,115 @@ class EachTests(unittest.TestCase):
             rop_syntax.parse(src, "l.rop")
         self.assertEqual(cm.exception.diagnostic.message,
                          "a cf.Each body holds lets and loops only: it has no exits")
+
+
+# A named C constant (`const`), used as a nullary operation, and a macro
+# whose local shares its name with the builtin type obj.TypeObject names
+CONST = """\
+family py.K(dst: Dst, x: Src)
+  exits(next) generic(Flags);
+
+point py.K.Done(current, next_head, clear) keep(x) spent() defs();
+
+// Py_TPFLAGS_HEAPTYPE
+const obj.TestHeapFlag: U64 c Py_TPFLAGS_HEAPTYPE = 512;
+
+const obj.TestBuilt: Bool c TEST_BUILT;
+
+extern helper @touch(%i: U64)
+  -> Unit
+  effects(writes)
+  c TOUCH as unit
+  evidence(
+    review: "r",
+    contract: "c");
+
+macro obj.TestIsTypeType(%o: Obj<Type>)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject type : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+}
+
+arm py.K.Flags shared
+  effects(reads(Object.type, Type.flags), writes)
+  feedback()
+  exits(next)
+{
+^entry:
+  %built = obj.TestBuilt : Bool
+  %t = obj.TypeObject tuple : Obj<Type>
+  %flags = obj.LoadField %t, Type.flags : U64
+  %flag = obj.TestHeapFlag : U64
+  %heap = arith.And %flags, %flag : U64
+  call.Leaf @touch(%heap) : Unit
+  %is_type = obj.TestIsTypeType %t : Bool
+  cf.Branch %is_type -> ^Done, ^Done
+^Done:
+  frame.Publish {} retire [] at py.K.Done
+  cf.Exit next
+}
+"""
+
+
+def const_messages(src: str) -> list[str]:
+    program = rop_check.check([rop_syntax.parse(src, "k.rop"), LAYOUTS])
+    return [d.message for d in program.diagnostics]
+
+
+class ConstantTests(unittest.TestCase):
+    def test_round_trip(self):
+        self.assertEqual(rop_print.print_file(rop_syntax.parse(CONST, "k.rop")), CONST)
+
+    def test_verified(self):
+        self.assertEqual(diagnostics(CONST), [])
+
+    def test_c(self):
+        c = lowered(checked(CONST), "K.Flags")
+        self.assertIn("((uint64_t)(Py_TPFLAGS_HEAPTYPE))", c)
+        self.assertIn("((bool)(TEST_BUILT))", c)
+
+    def test_static_assert(self):
+        out = io.StringIO()
+        rop_generator.write_constant_checks(out, checked(CONST))
+        self.assertIn("static_assert((Py_TPFLAGS_HEAPTYPE) == 512,", out.getvalue())
+        self.assertNotIn("TEST_BUILT", out.getvalue())
+
+    def test_not_a_scalar(self):
+        src = CONST.replace("const obj.TestBuilt: Bool", "const obj.TestBuilt: B")
+        self.assertIn("const obj.TestBuilt: B is not Bool or an integer",
+                      const_messages(src))
+
+    def test_value_does_not_fit(self):
+        src = CONST.replace("= 512;", "= 512;\n\nconst obj.TestSmall: U8 c X = 256;")
+        self.assertEqual(const_messages(src), ["const obj.TestSmall: 256 does not fit U8"])
+
+    def test_use_of_another_type(self):
+        src = CONST.replace("%flag = obj.TestHeapFlag : U64", "%flag = obj.TestHeapFlag : U32")
+        self.assertTrue(const_messages(src))
+
+    def test_no_operands(self):
+        src = CONST.replace("%built = obj.TestBuilt : Bool", "%built = obj.TestBuilt %x : Bool")
+        self.assertIn("obj.TestBuilt takes 0 arguments, not 1", const_messages(src))
+
+    def test_not_an_extern(self):
+        src = CONST.replace("const obj.TestBuilt: Bool c TEST_BUILT;",
+                            "extern constant obj.TestBuilt() -> Bool effects() c X as bool;")
+        with self.assertRaises(rop_model.RopError) as cm:
+            rop_syntax.parse(src, "k.rop")
+        self.assertEqual(cm.exception.diagnostic.message,
+                         "a constant is declared `const name: T c SYMBOL`")
+
+    def test_expansion_keeps_a_type_operand(self):
+        # The macro's local %type is renamed in its expansion; the builtin
+        # type that obj.TypeObject names is not
+        c = lowered(checked(CONST), "K.Flags")
+        self.assertIn("test_is_type_type1_of = (&PyType_Type);", c)
 
 
 if __name__ == "__main__":

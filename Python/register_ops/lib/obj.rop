@@ -1,3 +1,16 @@
+// Constants of the object model
+
+// Py_TPFLAGS_HEAPTYPE: Type.flags of a type that type_new made
+const obj.HeapTypeFlag: U64 c Py_TPFLAGS_HEAPTYPE = 512;
+
+// The frame states of a generator (Gen.frame_state, PyFrameState)
+const obj.FrameCreated: I8 c FRAME_CREATED = 0;
+const obj.FrameSuspendedYieldFrom: I8 c FRAME_SUSPENDED_YIELD_FROM = 2;
+const obj.FrameSuspendedYieldFromLocked: I8 c FRAME_SUSPENDED_YIELD_FROM_LOCKED = 3;
+// The states below it can be claimed: created or suspended, and
+// free-threaded, not locked by a reader of the delegation (gen_may_claim)
+const obj.GenClaimBound: I8 c _PyGen_CLAIM_BOUND;
+
 // Text rows
 
 macro obj.BothExactStr(%a: B, %b: B)
@@ -188,4 +201,56 @@ macro obj.HasIterItem(%v: B)
   cf.Exit %has
 ^No:
   cf.Exit false
+}
+
+macro obj.ExactGenerator(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(v, generator))
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject generator : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
+macro obj.ExactCoroutine(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(v, coroutine))
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject coroutine : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
+// A generator that is created or suspended, which no other thread holds (a
+// read of its state: the claim decides)
+macro obj.GenMayClaim(%g: Obj<Gen>)
+  -> Bool
+  effects(reads(Gen.frame_state))
+  feedback()
+{
+^entry:
+  %state = obj.LoadField %g, Gen.frame_state : I8
+  %bound = obj.GenClaimBound : I8
+  %claimable = arith.Lt %state, %bound : Bool
+  cf.Exit %claimable
 }

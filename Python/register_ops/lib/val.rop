@@ -148,3 +148,14 @@ extern primitive val.FromInlineInt(%v: I64)
   evidence(
     review: "pycore_value.h: PyValue_FromInlineInt, for v within int51 (asserted).",
     contract: "An inline word: no memory, no count, no failure.");
+
+// Whether an owner that may be absent (a swap's old owner) is not NULL
+extern primitive val.OwnerPresent(%m: Maybe<O>)
+  -> Bool
+  effects()
+  borrows(m)
+  test(val.Present(m))
+  c _PyRop_OwnerPresent as bool
+  evidence(
+    review: "pycore_rop_rows.h _PyRop_OwnerPresent: not NULL.",
+    contract: "A comparison of the word: no memory, no callee.");

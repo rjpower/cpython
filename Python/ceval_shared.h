@@ -1707,12 +1707,12 @@ _PyRop_GetANext(PyValue *aiter_home);
 
 /* The rows of Send (Python/register_ops/suspend.rop) */
 
-/* Whether the receiver can be entered in place.  The guards of the old
- * _SEND: a generator or coroutine of the exact types, a created one given
- * None only, and the relaxed load of its frame state that gen_may_claim
- * makes.  The answer can be stale on the free-threaded build: the claim in
- * _PyRop_EnterGenerator decides.  _PyRop_ClaimableUnhooked is the test less
- * the PEP 523 hook, which a chain walk's entry has tested. */
+/* Whether a chain walk's next receiver can be entered in place: the test of
+ * obj.ClaimableGenerator (Python/register_ops/suspend.rop) less the PEP 523
+ * hook, which the chain's entry has tested.  A generator or coroutine of
+ * the exact types, a created one given None only, and the relaxed load of
+ * its frame state that gen_may_claim makes.  The answer can be stale on the
+ * free-threaded build: the claim in _PyRop_EnterGenerator decides. */
 static inline bool
 _PyRop_ClaimableUnhooked(PyValueBorrow receiver, PyValueBorrow sent)
 {
@@ -1729,13 +1729,6 @@ _PyRop_ClaimableUnhooked(PyValueBorrow receiver, PyValueBorrow sent)
         return false;
     }
     return gen_may_claim(gen);
-}
-
-static inline bool
-_PyRop_ClaimableGenerator(PyThreadState *tstate, PyValueBorrow receiver,
-                          PyValueBorrow sent)
-{
-    return !IS_PEP523_HOOKED(tstate) && _PyRop_ClaimableUnhooked(receiver, sent);
 }
 
 /* Link the claimed generator's frame under frame, which returns it: the
@@ -1920,7 +1913,7 @@ _PyRop_SuspendChain(PyThreadState *tstate, _PyInterpreterFrame *frame)
     }
 }
 
-/* Send.Gen: claim the generator that _PyRop_ClaimableGenerator accepted, as
+/* Send.Gen: claim the generator that obj.ClaimableGenerator accepted, as
  * SEND_GEN did, link its frame, and enter the chain below it.
  * Free-threaded, another thread can claim it first, and the send raises
  * what the generic send raises for an executing generator. */
@@ -1974,16 +1967,6 @@ _PyRop_ExactGeneratorIter(PyValueBorrow receiver)
         Py_TYPE(PyValue_AsKnownObjectBorrow(receiver)) == &PyGen_Type;
 }
 
-static inline Py_ALWAYS_INLINE bool
-_PyRop_ClaimableForGenerator(PyThreadState *tstate, PyValueBorrow receiver)
-{
-    if (IS_PEP523_HOOKED(tstate) || !_PyRop_IsObject(receiver)) {
-        return false;
-    }
-    PyObject *object = PyValue_AsKnownObjectBorrow(receiver);
-    return Py_TYPE(object) == &PyGen_Type && gen_may_claim((PyGenObject *)object);
-}
-
 /* ForIter.Generic's claim: the guards of the old _FOR_ITER_GEN_FRAME, with
  * the claim of gen_try_set_executing.  A generator that is running, or that
  * another thread holds, is stepped. */
@@ -2006,7 +1989,7 @@ _PyRop_EnterForClaimed(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return _PyRop_LinkGenerator(tstate, frame, gen, PyValue_None);
 }
 
-/* Claim the generator that _PyRop_ClaimableForGenerator accepted and link its
+/* Claim the generator that obj.ClaimableForGenerator accepted and link its
  * frame under frame, with None to resume with, and enter the chain below
  * it.  NULL: another thread claimed it first, and ValueError is set. */
 static inline _PyInterpreterFrame *

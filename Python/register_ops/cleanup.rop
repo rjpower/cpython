@@ -36,7 +36,7 @@ extern helper @is_stop_iteration(%e: B)
 // The value of a StopIteration, a new owner (None when it has none)
 extern helper @stop_iteration_value(%e: B)
   -> O
-  effects(reads, allocates)
+  effects(reads)
   c _PyRop_StopIterationValue as value
   evidence(
     review: "the former CLEANUP_THROW: _PyStopIteration_GetValue.",

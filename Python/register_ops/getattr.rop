@@ -87,7 +87,7 @@ extern helper @value_getattr(%v: B, %n: Name)
 // stands for.  Arms that are not written nominate "none".
 extern helper @classify_getattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(instance(%r: Recipe<Attr>), shape(%r: Recipe<Attr>), module(%r: Recipe<Attr>), hint(%r: Recipe<Attr>), value_slot(%r: Recipe<Attr>), pointer_slot(%r: Recipe<Attr>), class_(%r: Recipe<Attr>), nondescriptor_values(%r: Recipe<Attr>), nondescriptor_no_dict(%r: Recipe<Attr>), getset(%r: Recipe<Attr>), property(%r: Recipe<Attr>), getattribute_overridden(%r: Recipe<Attr>), none())
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry))
   c _PyAttr_ClassifyGetAttr as case_index
   evidence(
@@ -110,7 +110,7 @@ extern helper @poly_shape_ready(%at: Site, %f: Fb<Attr>)
 // nominate by evidence, and select poly when the site's table is ready.
 macro fb.AdaptBeforeUseGetattr(%f: Fb<Attr>, o: Src, %n: Name)
   cases(run(), cold changed(%t: Ticket<Attr>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -794,7 +794,7 @@ extern helper @value_getmethod(%v: B, %n: Name)
 
 extern helper @classify_getmethod(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(method_values(%r: Recipe<Attr>), no_dict(%r: Recipe<Attr>), lazy_dict(%r: Recipe<Attr>), classmethod(%r: Recipe<Attr>), module(%r: Recipe<Attr>), none())
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry))
   c _PyAttr_ClassifyGetMethod as case_index
   evidence(
@@ -812,7 +812,7 @@ extern helper @poly_method_ready(%at: Site, %f: Fb<Attr>)
 
 macro fb.AdaptBeforeUseGetmethod(%f: Fb<Attr>, o: Src, %n: Name)
   cases(run(), cold changed(%t: Ticket<Attr>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

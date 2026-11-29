@@ -415,7 +415,7 @@ extern helper @send_exit_event(%t: Thread, %f: Frame, %at: Site)
 // _Py_Specialize_Send chose: SEND_GEN, SEND_VIRTUAL or SEND_ASYNC_GEN
 macro fb.AdaptBeforeUseSend(%f: Fb<Iter>, %g: B, %v: B, %c: B)
   cases(run(), cold changed(%tk: Ticket<Iter>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

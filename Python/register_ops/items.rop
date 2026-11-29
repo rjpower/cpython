@@ -44,8 +44,6 @@ point py.SliceWrite.Failed(current, site, pending) keep() spent(stop, start, obj
 
 point py.SliceWrite.Done(current, next_head, clear) keep() spent(stop, start, obj, value) defs();
 
-point py.BuildSlice.Failed(current, site, pending) keep() spent(parts) defs();
-
 point py.BuildSlice.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
 // The protocol rows.  Every operand is borrowed on every path.
@@ -98,8 +96,8 @@ extern helper @value_store_slice(%c: B, %a: B, %b: B, %v: B)
 // The slice of two or three parts; each temporary part is taken out of its
 // home and closed on every path, a local is left as it is.
 extern helper @slice_from_parts(parts: Span<Src>)
-  cases(ok(%z: O), err(%e: Err))
-  effects(allocates, writes, releases, runs_python, raises)
+  -> O
+  effects(allocates, writes, releases)
   spends(parts)
   c _PyRop_SliceFromParts as value_or_null
   evidence(
@@ -327,17 +325,16 @@ arm py.SliceWrite.Generic shared
 }
 
 arm py.BuildSlice.Generic shared
-  effects(allocates, writes, runs_python, raises, releases on (dst))
+  effects(allocates, writes, releases on (dst))
   feedback()
-  exits(next, raise)
+  exits(next)
 {
 ^entry:
-  call.Leaf @slice_from_parts(parts) -> ok ^Result, cold err ^Failed
+  %slice_from_parts = call.Leaf @slice_from_parts(parts) : O
+  cf.Goto ^Result(%slice_from_parts)
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.BuildSlice.Done
   cf.Exit next
-^Failed(%e: Err):
-  cf.Raise py.BuildSlice.Failed, %e
 }
 
 // Tests and reads of the admitted kinds
@@ -432,7 +429,8 @@ extern primitive obj.StrInBounds(%v: B, %k: B)
   test(in_bounds(k, v))
   c _PyRop_StrInBounds as bool
   evidence(
-    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT bounds test. Establishes in_bounds(k, v) over the length, which no layout field holds.",
+    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT bounds test. Establishes in_bounds(k,"
+            "v) over the length, which no layout field holds.",
     contract: "Reads the string's length: no memory, no failure, no callback.");
 
 extern primitive obj.ListItem(%v: B, %k: B)
@@ -563,7 +561,7 @@ macro frame.DictStoreAtOrigin(%a0: B, %a1: B, %a2: B)
 // Adaptation (specialize.c): the evidence is the old nomination, collected
 extern helper @classify_getitem(%f: Fb<Item>, %v: B, %k: B)
   cases(list_index(), tuple_index(), ascii(), unicode_char(), dict(), list_slice(), getitem(), none())
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyGetItem as case_index
   evidence(
@@ -574,7 +572,7 @@ extern helper @classify_getitem(%f: Fb<Item>, %v: B, %k: B)
 
 extern helper @classify_setitem(%f: Fb<Item>, %v: B, %k: B)
   cases(list_index(), dict(), none())
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry))
   c _PyRop_ClassifySetItem as case_index
   evidence(
@@ -583,7 +581,7 @@ extern helper @classify_setitem(%f: Fb<Item>, %v: B, %k: B)
 
 macro fb.AdaptBeforeUseGetitem(%f: Fb<Item>, o: Src, k: Src)
   cases(run(), cold changed(%t: Ticket<Item>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -632,7 +630,7 @@ macro fb.AdaptBeforeUseGetitem(%f: Fb<Item>, o: Src, k: Src)
 
 macro fb.AdaptBeforeUseSetitem(%f: Fb<Item>, o: Src, k: Src)
   cases(run(), cold changed(%t: Ticket<Item>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

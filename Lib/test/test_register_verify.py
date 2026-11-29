@@ -1164,7 +1164,7 @@ arm py.F.Bad shared
     ('owners binding values', """\
 extern helper @split(%v: B)
   -> Span<O>
-  effects(allocates)
+  effects()
   pending;
 
 family py.F(dsts: Span<Dst>, srcs: Span<Src>, x: Src)
@@ -1208,7 +1208,7 @@ arm py.F.Bad inline
     ('owners binding retires', """\
 extern helper @split(%v: B)
   -> Span<O>
-  effects(allocates)
+  effects()
   pending;
 
 family py.F(dsts: Span<Dst>, x: Src)
@@ -1783,7 +1783,7 @@ extern helper @next_item(%r: B, %c: B)
 
 extern helper @next_index(%c: B)
   -> O
-  effects(allocates)
+  effects()
   c NEXT_INDEX as value
   evidence(
     review: "r",
@@ -2210,6 +2210,7 @@ class PilotTests(unittest.TestCase):
         # last block, Add.Generic's
         raise_ = at("add.rop", "cf.Raise py.Add.OpFailed, %saved", 3, last=True)
         retire = at("add.rop", "%saved = call.Leaf @retire_failed_call(", last=True)
+        retire_ext = at("add.rop", "%saved = call.Leaf @retire_failed_call(")
         raise_ext = at("add.rop", "cf.Raise py.Add.OpFailed, %saved", 3)
         cell_map = at("cells.rop", "cf.Raise py.CellMapRead.Failed, %saved", 3)
         # The mutation moves unwrap and dup up over the present test, which
@@ -2295,16 +2296,21 @@ class PilotTests(unittest.TestCase):
         branch_generic = at("truth.rop", "cf.Raise py.BranchTruth.Failed, %saved", 3, index=-2)
         branch_observed = at("truth.rop", "cf.Raise py.BranchTruth.Failed, %saved", 3, last=True)
         mutations = [
-            ("add.rop", "  effects(writes, allocates, raises, releases on (dst))\n",
-             "  effects(writes, raises, releases on (dst))\n",
+            # The call and its generated failure edge both allocate
+            ("add.rop", "  effects(writes, allocates, releases on (dst))\n",
+             "  effects(writes, releases on (dst))\n",
              [f"{box}: Add.Int: effects: call.Leaf @box_i64 may allocates, which "
-              "effects(writes, raises, releases on (dst)) does not declare"]),
-            ("add.rop", "  cf.Raise py.Add.OpFailed, %saved",
-             "  cf.Raise py.Add.BoxFailed, %saved",
-             [f"{raise_}: Add.Generic: points: raise at Add.BoxFailed: Add.BoxFailed "
-              f"lists x in keep, but x is spent by call.Leaf @retire_failed_call at {retire}",
-              f"{raise_}: Add.Generic: points: raise at Add.BoxFailed: Add.BoxFailed "
-              f"lists y in keep, but y is spent by call.Leaf @retire_failed_call at {retire}"]),
+              "effects(writes, releases on (dst)) does not declare",
+              f"{box}: Add.Int: effects: cf.Raise may allocates, which "
+              "effects(writes, releases on (dst)) does not declare"]),
+            ("add.rop", "point py.Add.OpFailed(current, site, pending) keep() spent(y, x) defs();",
+             "point py.Add.OpFailed(current, site, pending) keep(x, y) spent() defs();",
+             [f"{raise_ext}: Add.Extended: points: raise at Add.OpFailed: Add.OpFailed "
+              f"lists {name} in keep, but {name} is spent by call.Leaf "
+              f"@retire_failed_call at {retire_ext}" for name in ("x", "y")]
+             + [f"{raise_}: Add.Generic: points: raise at Add.OpFailed: Add.OpFailed "
+                f"lists {name} in keep, but {name} is spent by call.Leaf "
+                f"@retire_failed_call at {retire}" for name in ("x", "y")]),
             # The swap moves dup's line up to the guard's, and the guard's down
             ("getattr.rop", "  %present = val.Present %item : Bool\n"
              "  cf.Check %present\n"

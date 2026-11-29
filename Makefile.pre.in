@@ -2252,13 +2252,15 @@ regen-rop:
 	    --inline $(srcdir)/Python/generated_rop_inline.h.new \
 	    --targets $(srcdir)/Python/ir_targets.h.new \
 	    --metadata $(srcdir)/Include/internal/pycore_rop_metadata.h.new \
-	    --stencil-decls $(srcdir)/Python/generated_jit_stencil_decls.h.new
+	    --stencil-decls $(srcdir)/Python/generated_jit_stencil_decls.h.new \
+	    --eval-table $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_cases.c.h $(srcdir)/Python/generated_rop_cases.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_completions.c.h $(srcdir)/Python/generated_rop_completions.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_inline.h $(srcdir)/Python/generated_rop_inline.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/ir_targets.h $(srcdir)/Python/ir_targets.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_rop_metadata.h $(srcdir)/Include/internal/pycore_rop_metadata.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_jit_stencil_decls.h $(srcdir)/Python/generated_jit_stencil_decls.h.new
+	$(UPDATE_FILE) --create $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h.new
 
 .PHONY: regen-ir-metadata
 regen-ir-metadata:

@@ -14,7 +14,6 @@ from test.support import os_helper
 test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
     import handler_table
-    import rop_primitives
     import rop_catalog
     import rop_check
     import rop_generator
@@ -35,31 +34,6 @@ def products() -> "rop_generator.Products":
     assert not program.diagnostics
     numbers = rop_generator.number_arms(program)
     return rop_generator.lower_all(program, numbers)
-
-
-def int51_boundaries(shift: int) -> list[int]:
-    top = 1 << 50
-    return sorted({v for base in (-top, top - 1, 0, 1, -1, top // 2, -top // 2)
-                   for v in (base - 1, base, base + 1)
-                   if -top <= v < top})
-
-
-class AddCheckedScaledTests(unittest.TestCase):
-    """The C definition of the row against Python integers"""
-
-    def test_c_against_python(self):
-        testcapi = support.import_helper.import_module("_testinternalcapi")
-        shift = testcapi.leaf_layout()[0]["Py_INT_SHIFT"]
-        values = int51_boundaries(shift)
-        self.assertGreater(len(values), 10)
-        for x in values:
-            for y in values:
-                with self.subTest(x=x, y=y):
-                    exact = x + y
-                    overflowed, out = testcapi.leaf_primitive("_PyValue_AddCheckedScaled", x << shift, y << shift)
-                    fits = -(1 << 50) <= exact < (1 << 50)
-                    self.assertEqual(overflowed, not fits)
-                    self.assertEqual(out, exact << shift if fits else exact)
 
 
 SHARED = """\

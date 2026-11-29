@@ -6083,7 +6083,7 @@ module_exec(PyObject *module)
     if (_PyTestInternalCapi_Init_ValueCall(module) < 0) {
         return 1;
     }
-    if (_PyTestInternalCapi_Init_Leaf(module) < 0) {
+    if (_PyTestInternalCapi_Init_RopEval(module) < 0) {
         return 1;
     }
     if (_PyTestInternalCapi_Init_JitMemory(module) < 0) {

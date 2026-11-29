@@ -2039,20 +2039,6 @@ _PyRop_CloseCompletedReceiver(PyValue receiver)
 }
 
 static inline bool
-_PyRop_HasIterItem(PyValueBorrow receiver)
-{
-    return _PyRop_IsObject(receiver) &&
-           Py_TYPE(PyValue_AsKnownObjectBorrow(receiver))->_tp_iteritem != NULL;
-}
-
-static inline bool
-_PyRop_IsAsyncGenASend(PyValueBorrow receiver)
-{
-    return _PyRop_IsObject(receiver) &&
-           PyAsyncGenASend_CheckExact(PyValue_AsKnownObjectBorrow(receiver));
-}
-
-static inline bool
 _PyRop_CursorPresent(PyValueBorrow cursor)
 {
     return !PyValue_IsNull(cursor);

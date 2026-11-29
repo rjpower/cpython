@@ -12,6 +12,12 @@ static_assert(sizeof(((PyTypeObject *)0)->tp_version_tag) == sizeof(uint32_t),
               "layout Type.version: PyTypeObject.tp_version_tag is not the size of uint32_t");
 static_assert(_Generic(((PyTypeObject *)0)->tp_version_tag, uint32_t: 1, default: 0),
               "layout Type.version: PyTypeObject.tp_version_tag is not uint32_t");
+static_assert(sizeof(((PyTypeObject *)0)->tp_flags) == sizeof(uint64_t),
+              "layout Type.flags: PyTypeObject.tp_flags is not the size of uint64_t");
+static_assert(_Generic(((PyTypeObject *)0)->tp_flags, uint64_t: 1, default: 0),
+              "layout Type.flags: PyTypeObject.tp_flags is not uint64_t");
+static_assert(sizeof(((PyTypeObject *)0)->_tp_iteritem) == sizeof(void *),
+              "layout Type.iteritem: PyTypeObject._tp_iteritem is a pointer");
 static_assert(sizeof(((PyListObject *)0)->ob_base.ob_size) == sizeof(Py_ssize_t),
               "layout List.size: PyListObject.ob_base.ob_size is not the size of Py_ssize_t");
 static_assert(_Generic(((PyListObject *)0)->ob_base.ob_size, Py_ssize_t: 1, default: 0),
@@ -112,6 +118,8 @@ static_assert(sizeof(((PyThreadState *)0)->py_recursion_remaining) == sizeof(int
               "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not the size of int32_t");
 static_assert(_Generic(((PyThreadState *)0)->py_recursion_remaining, int32_t: 1, default: 0),
               "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not int32_t");
+static_assert(sizeof(((PyInterpreterState *)0)->common_consts[0]) == sizeof(PyValue),
+              "layout Interp.common_consts: PyInterpreterState.common_consts holds PyValue elements");
 static_assert(sizeof(((PyInterpreterState *)0)->eval_frame) == sizeof(void *),
               "layout Interp.eval_frame: PyInterpreterState.eval_frame is a pointer");
 static_assert(sizeof(((_PyFbCallee *)0)->nslots) == sizeof(uint16_t),

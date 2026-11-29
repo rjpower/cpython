@@ -306,7 +306,7 @@ class Program:
     # The slot-class member sets (`over(locals: ...)`), by the arm they are
     # of (a declared arm or a member arm of `over(...)`)
     locals_sets: Mapping[str, "LocalsSet"] = field(default_factory=dict)
-    # The declared layouts and fact definitions (lib/layouts.rop)
+    # The declared layouts and fact definitions (lib/layouts.rop, lib/facts.rop)
     layouts: Layouts = field(default_factory=lambda: Layouts({}))
 
     @property
@@ -2475,7 +2475,7 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
             first != second or not isinstance(first, ScalarType)):
         c.report(e.span, d, f"{e.callee}: {type_text(first)} and {type_text(second)} "
                  "are not two scalars of one type or two pointers")
-    if pointers and e.callee == "arith.LtU":
+    if pointers and e.callee in rop_layouts.ORDERED:
         c.report(e.span, d, f"{e.callee} compares scalars")
     return BOOL
 

@@ -139,7 +139,7 @@ extern primitive obj.TextBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
   c _PyRop_TextBinaryApplies as bool
   evidence(
     review: "Reviewed BN. pycore_rop_rows.h: the in-place add, and both words objects of exact"
-            "type str.",
+            "type str. Establishes exact<str>(a) and exact<str>(b).",
     contract: "Reads the type words and the operator: no memory, no failure, no callback.");
 
 // Records the operand types of the sampled pair as type versions, and clears

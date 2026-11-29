@@ -35,7 +35,9 @@ STORE_FIELD = "obj.StoreField"
 AS = "obj.As"
 FB_LOAD = "fb.Load"
 TYPE_OBJECT = "obj.TypeObject"
-COMPARES = frozenset(("arith.Eq", "arith.Ne", "arith.LtU"))
+# The ordered compares of two scalars, by the C type they compare as
+ORDERED = {"arith.Lt": "int64_t", "arith.LtU": "uint64_t"}
+COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
 FIELD_OPS = frozenset((LOAD_FIELD, STORE_FIELD, AS, FB_LOAD, TYPE_OBJECT)) | COMPARES
 # The typed views: no operation, the value's own identity.  `val.AsObject`
 # is a row of lib/val.rop (the untyped view of a word as an object).
@@ -413,7 +415,7 @@ class Evaluator:
             return args[0]
         if e.callee in COMPARES:
             a, b = args
-            if e.callee != "arith.LtU":
+            if e.callee not in ORDERED:
                 a, b = sorted((a, b), key=repr)
             return ("cmp", e.callee, a, b)
         m = self.macros.get(e.callee)
@@ -477,10 +479,18 @@ def definition_terms(layouts: Layouts, macros: Mapping[str, Macro], fact: Fact,
     return out
 
 
+# The tag test that an object-typed value passes by its type
+IS_OBJECT = "val.IsObject"
+
+
 def body_conjuncts(macros: Mapping[str, Macro], m: Macro) -> frozenset:
+    """The conjuncts a test macro's body computes, with the tag test that
+    each `Obj` or `Obj<L>` parameter passes by its type"""
     assert m.graph is not None
     env = {p.name: ("arg", p.name) for p in m.params}
-    return conjuncts(Evaluator(macros).graph(m.graph, env))
+    typed = {("prim", IS_OBJECT, ("arg", p.name)) for p in m.params
+             if p.type == HandleType(Handle.Obj) or isinstance(p.type, LayoutType)}
+    return conjuncts(Evaluator(macros).graph(m.graph, env)) | typed
 
 
 def term_fields(layouts: Layouts, t: object) -> frozenset[str]:
@@ -514,12 +524,11 @@ def kill_fields(layouts: Layouts, macros: Mapping[str, Macro], fact: Fact
     fact with no definition"""
     if fact not in layouts.facts:
         return None
+    subjects = tuple(f"s{i}" for i in range(fact.arity))
     out: frozenset[str] = frozenset()
-    for d in layouts.facts[fact]:
-        params = tuple(p.name for p in d.params)
-        for _, cs in definition_terms(layouts, macros, fact, params, None):
-            for c in cs:
-                out |= term_fields(layouts, c)
+    for _, cs in definition_terms(layouts, macros, fact, subjects, None):
+        for c in cs:
+            out |= term_fields(layouts, c)
     return out
 
 

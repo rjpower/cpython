@@ -28,9 +28,11 @@ layout Dict : Object c PyDictObject exact(dict) dealloc custom(dict_dealloc) {
 layout DictKeys c PyDictKeysObject dealloc custom(free_keys_object) {
 }
 
+// Resized and reallocated under the list's lock; readers without it load
+// relaxed in the free-threaded build (PyList_GET_SIZE)
 layout List : Object c PyListObject exact(list) dealloc owns(items) {
-  size: Size mutable c ob_base.ob_size;
-  items: Ptr<Array<V>> mutable c ob_item;
+  size: Size atomic c ob_base.ob_size;
+  items: Ptr<Array<V>> atomic c ob_item;
 }
 
 layout Tuple : Object c PyTupleObject exact(tuple) dealloc owns(items) {

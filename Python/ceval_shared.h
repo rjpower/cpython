@@ -2374,18 +2374,6 @@ _PyRop_StoreSlice(PyValueBorrow container, PyValueBorrow start, PyValueBorrow st
 }
 
 static inline bool
-_PyRop_ExactTuple(PyValueBorrow v)
-{
-    return _PyRop_IsObject(v) && PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(v));
-}
-
-static inline bool
-_PyRop_ExactSlice(PyValueBorrow v)
-{
-    return _PyRop_IsObject(v) && PySlice_Check(PyValue_AsKnownObjectBorrow(v));
-}
-
-static inline bool
 _PyRop_CompactAsciiStr(PyValueBorrow v)
 {
     if (!_PyRop_IsObject(v)) {
@@ -2395,20 +2383,23 @@ _PyRop_CompactAsciiStr(PyValueBorrow v)
     return PyUnicode_CheckExact(o) && PyUnicode_IS_COMPACT_ASCII(o);
 }
 
+static inline Py_ssize_t
+_PyRop_IntIndex(PyValueBorrow k)
+{
+    return PyValue_InlineInt64(k);
+}
+
+static inline Py_ssize_t
+_PyRop_FoldFromEnd(Py_ssize_t index, Py_ssize_t size)
+{
+    return index < 0 ? index + size : index;
+}
+
 /* The index of a list folds from the end, as the old FROM_END guard did */
 static inline Py_ssize_t
 _PyRop_ListIndex(PyObject *list, PyValueBorrow k)
 {
-    Py_ssize_t index = PyValue_InlineInt64(k);
-    return index < 0 ? index + PyList_GET_SIZE(list) : index;
-}
-
-static inline bool
-_PyRop_ListInBounds(PyValueBorrow v, PyValueBorrow k)
-{
-    PyObject *list = PyValue_AsKnownObjectBorrow(v);
-    Py_ssize_t index = _PyRop_ListIndex(list, k);
-    return 0 <= index && index < PyList_GET_SIZE(list);
+    return _PyRop_FoldFromEnd(PyValue_InlineInt64(k), PyList_GET_SIZE(list));
 }
 
 static inline PyValueBorrow
@@ -2416,13 +2407,6 @@ _PyRop_ListItem(PyValueBorrow v, PyValueBorrow k)
 {
     PyObject *list = PyValue_AsKnownObjectBorrow(v);
     return PyValue_Borrow(_PyList_ITEMS(list)[_PyRop_ListIndex(list, k)]);
-}
-
-static inline bool
-_PyRop_TupleInBounds(PyValueBorrow v, PyValueBorrow k)
-{
-    Py_ssize_t index = PyValue_InlineInt64(k);
-    return 0 <= index && index < PyTuple_GET_SIZE(PyValue_AsKnownObjectBorrow(v));
 }
 
 static inline PyValueBorrow

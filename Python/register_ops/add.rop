@@ -178,7 +178,7 @@ arm py.Add.Float shared over(locals: TTT; rest)
 
 // Two exact strings
 arm py.Add.Text shared
-  effects(writes, allocates, raises, releases on (dst))
+  effects(reads(Object.type), writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, miss, raise)
   ensures(next.exact<str>(dst))

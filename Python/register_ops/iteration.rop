@@ -198,7 +198,7 @@ extern primitive obj.ExactListIter(%v: B)
   c _PyRop_ExactListIter as bool
   evidence(
     review: "FI. _ITER_CHECK_LIST (6027eeaedf4): PyList_CheckExact, and under Py_GIL_DISABLED"
-            "_Py_IsOwnedByCurrentThread or _PyObject_GC_IS_SHARED.",
+            "_Py_IsOwnedByCurrentThread or _PyObject_GC_IS_SHARED. Establishes exact<list>(v).",
     contract: "Reads the type and the owner: no memory, no failure.");
 
 extern primitive obj.ExactRangeIter(%v: B)

@@ -1364,8 +1364,9 @@ class ArmLowerer:
             assert isinstance(arg, Name)
             return f"(&{BuiltinType[arg.name].value})"
         a, b = (self.expr_text(x) for x in e.args)
-        if e.callee == "arith.LtU":
-            return f"((uint64_t)({a}) < (uint64_t)({b}))"
+        if e.callee in rop_layouts.ORDERED:
+            ctype = rop_layouts.ORDERED[e.callee]
+            return f"(({ctype})({a}) < ({ctype})({b}))"
         return f"({a} {'==' if e.callee == 'arith.Eq' else '!='} {b})"
 
     def lower_store_field(self, s: Let) -> None:

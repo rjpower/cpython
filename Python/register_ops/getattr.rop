@@ -474,14 +474,18 @@ extern helper @admitted_recipe(%f: Fb<Attr>, %n: Name)
             "version.",
     contract: "Reads the entry only; no callee, no failure.");
 
-extern primitive obj.IsModule(%o: Obj)
+macro obj.IsModule(%o: Obj)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type))
+  feedback()
   test(exact<module>(o))
-  c _PyAttr_IsModule as bool
-  evidence(
-    review: "pycore_attr_recipe.h: PyModule_CheckExact.",
-    contract: "One load of the type.");
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject module : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+}
 
 // The module dictionary's entry when its keys have the recipe's version
 extern primitive obj.ModuleEntry(%o: Obj, %r: Recipe<Attr>)

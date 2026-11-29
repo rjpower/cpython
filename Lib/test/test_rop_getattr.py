@@ -93,7 +93,7 @@ class GeneratedCTests(unittest.TestCase):
 
     def test_instance_guards_precede_the_duplicate(self):
         body = arm_text(self.text, "GetAttr.Instance")
-        order = ["_PyAttr_InstanceVersion", "_PyAttr_ValidInlineValues",
+        order = ["->tp_version_tag", "_PyAttr_ValidInlineValues",
                  "_PyAttr_BorrowValueSlot", "_PyValue_BorrowPresent", "PyValue_DUP"]
         positions = [body.index(name) for name in order]
         self.assertEqual(positions, sorted(positions))

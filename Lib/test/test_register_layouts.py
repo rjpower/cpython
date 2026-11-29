@@ -12,6 +12,7 @@ from test.support import os_helper
 
 test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
+    import rop_catalog
     import rop_cgen
     import rop_check
     import rop_generator
@@ -22,6 +23,9 @@ with test_tools.imports_under_tool("cases_generator"):
 
 LAYOUTS_ROP = rop_check.ROP_DIR / "lib" / "layouts.rop"
 LAYOUTS = rop_syntax.parse_file(LAYOUTS_ROP)
+# The fact definitions and the rows and test macros they and the fixtures use
+FACT_LIB = [rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / f"{name}.rop")
+            for name in ("facts", "val", "arith", "obj")]
 ROOT = Path(test_tools.basepath)
 
 
@@ -209,8 +213,9 @@ class FieldOperationTests(unittest.TestCase):
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         text = "\n".join(p.lowered["F.Size"].body)
         self.assertIn("l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(v)));\n"
-                      "n = ((PyListObject *)(l))->ob_base.ob_size;\n"
-                      "((PyListObject *)(l))->ob_base.ob_size = n;\n", text)
+                      "n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);\n"
+                      "FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, n);\n",
+                      text)
 
 
 class FeedbackEntryTests(unittest.TestCase):
@@ -236,6 +241,162 @@ class FeedbackEntryTests(unittest.TestCase):
             with self.subTest(row=name):
                 self.assertTrue(any(t.startswith("const _PyFb") for t in self.signature(name)))
 
+
+
+# A list item read after an in-bounds test, with a leaf between them that
+# writes the fields it declares
+ITEM = """\
+family py.F(dst: Dst, x: Src, y: Src)
+  exits(next, miss);
+
+point py.F.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
+
+extern primitive val.IsInt(%v: B)
+  -> Bool
+  effects()
+  test(inline_int(v))
+  c PyValue_IsInlineInt as bool
+  evidence(
+    review: "r",
+    contract: "c");
+
+macro obj.ListInBounds(%v: B, %k: B)
+  -> Bool
+  effects(reads(List.size))
+  feedback()
+  requires(exact<list>(v), inline_int(k))
+  test(in_bounds(k, v))
+{
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %index = val.IntIndex %k : Size
+  %folded = arith.FoldFromEnd %index, %size : Size
+  %negative = arith.Lt %folded, 0 : Bool
+  cf.Branch %negative -> ^Out, ^Front
+^Front:
+  %in = arith.Lt %folded, %size : Bool
+  cf.Exit %in
+^Out:
+  cf.Exit false
+}
+
+extern helper @poke()
+  -> Unit
+  effects(writes(Function.version))
+  c _poke as unit
+  evidence(
+    review: "r",
+    contract: "c");
+
+extern primitive obj.ListItem(%v: B, %k: B)
+  -> B
+  effects(reads)
+  requires(exact<list>(v), in_bounds(k, v))
+  c _PyRop_ListItem as borrow
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.F.Item shared
+  effects(reads, writes, releases on (dst))
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  %l = frame.Use x : B
+  %i = frame.Use y : B
+  %exact_list = obj.ExactList %l : Bool
+  cf.Check %exact_list
+  %is_int = val.IsInt %i : Bool
+  cf.Check %is_int
+  %list_in_bounds = obj.ListInBounds %l, %i : Bool
+  cf.Check %list_in_bounds
+  call.Leaf @poke() : Unit
+  %item = obj.ListItem %l, %i : B
+  %z = own.Dup %item : O
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.F.Done
+  cf.Exit next
+}
+"""
+
+IN_BOUNDS_MACRO = ITEM[ITEM.index("macro obj.ListInBounds"):ITEM.index("extern helper @poke")]
+
+# The in-bounds test as a leaf
+IN_BOUNDS_LEAF = """\
+extern primitive obj.ListInBounds(%v: B, %k: B)
+  -> Bool
+  effects(reads)
+  requires(exact<list>(v), inline_int(k))
+  test(in_bounds(k, v))
+  c _PyRop_ListInBounds as bool
+  evidence(
+    review: "r",
+    contract: "c");
+
+"""
+
+
+def verified(text: str) -> list[str]:
+    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACT_LIB])
+    assert not program.diagnostics, [str(d) for d in program.diagnostics]
+    return [d.message for d in rop_verify.verify(program)]
+
+
+class FactTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_check.check([LAYOUTS, *FACT_LIB])
+        assert not cls.program.diagnostics
+
+    def kills(self, fact: "rop_catalog.Fact") -> frozenset[str] | None:
+        return rop_layouts.kill_fields(self.program.layouts, self.program.macros, fact)
+
+    def test_kill_sets_are_the_fields_a_definition_reads(self):
+        Fact = rop_catalog.Fact
+        self.assertEqual(self.kills(Fact.in_bounds), {"List.size", "Tuple.size"})
+        self.assertEqual(self.kills(Fact.type_version), {"Object.type", "Type.version"})
+        # Object.type compared with a static type object is kept (keeps(static))
+        self.assertEqual(self.kills(Fact.exact), frozenset())
+        self.assertIsNone(self.kills(Fact.has_values))
+
+    def test_a_write_of_an_unrelated_field_keeps_the_fact(self):
+        self.assertEqual(verified(ITEM), [])
+
+    def test_a_write_of_a_definition_field_kills_the_fact(self):
+        for effect in ("writes(List.size)", "writes(List.*)", "writes"):
+            with self.subTest(effect=effect):
+                found = verified(ITEM.replace("effects(writes(Function.version))",
+                                              f"effects({effect})"))
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("in_bounds(i, l)", found[0])
+
+    def test_a_test_macro_computes_its_definition(self):
+        wrong = ITEM.replace("%in = arith.Lt %folded, %size : Bool",
+                             "%in = arith.Lt %index, %size : Bool")
+        found = verified(wrong)
+        self.assertTrue(any("does not compute in_bounds(k, v)" in m for m in found), found)
+
+    def test_a_test_macro_may_test_more(self):
+        more = ITEM.replace("^Front:\n  %in = arith.Lt %folded, %size : Bool\n  cf.Exit %in\n",
+                            "^Front:\n"
+                            "  %in = arith.Lt %folded, %size : Bool\n"
+                            "  cf.Branch %in -> ^In, ^Out\n"
+                            "^In:\n"
+                            "  %front = arith.Lt %index, %size : Bool\n"
+                            "  cf.Exit %front\n")
+        self.assertNotEqual(more, ITEM)
+        self.assertEqual(verified(more), [])
+
+    def test_a_leaf_that_establishes_a_defined_fact_names_it(self):
+        leaf = ITEM.replace(IN_BOUNDS_MACRO, IN_BOUNDS_LEAF)
+        found = verified(leaf)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("establishes in_bounds(k, v), which is defined over fields", found[0])
+        named = leaf.replace('review: "r",\n    contract: "c");\n\nextern helper @poke',
+                             'review: "Establishes in_bounds(k, v).",\n'
+                             '    contract: "c");\n\nextern helper @poke')
+        self.assertEqual(verified(named), [])
 
 if __name__ == "__main__":
     unittest.main()

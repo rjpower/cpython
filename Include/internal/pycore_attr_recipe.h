@@ -62,16 +62,13 @@ extern int _PyAttr_ClassifySetAttr(PyValueBorrow owner, _PyInstr *site,
 extern bool _PyAttr_PolyShapeReady(_PyInstr *site, const _PyFbAttr *fb);
 extern bool _PyAttr_PolyMethodReady(_PyInstr *site, const _PyFbAttr *fb);
 
-/* Whether the build guards instance attributes on shapes (obj.ShapesBuilt) */
-static inline bool
-_PyAttr_ShapesBuilt(void)
-{
+/* Whether the build guards instance attributes on shapes (the constant
+ * obj.ShapesBuilt) */
 #ifdef Py_SHAPES
-    return true;
+#  define _PyAttr_SHAPES_BUILT 1
 #else
-    return false;
+#  define _PyAttr_SHAPES_BUILT 0
 #endif
-}
 
 /* The row of a poly table that records the type version, or -1.  A row
    holds one observation: version, auxiliary word, index and payload. */

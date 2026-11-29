@@ -19,6 +19,7 @@ static const _RopNumber rop_constants[] = {
     {"Py_OWNED_MASK", (int64_t)(Py_OWNED_MASK)},
     {"Py_TAG_REFCNT", (int64_t)(Py_TAG_REFCNT)},
     {"_PY_EVAL_EVENTS_MASK", (int64_t)(_PY_EVAL_EVENTS_MASK)},
+    {"UNREACHABLE_BACKOFF", (int64_t)(UNREACHABLE_BACKOFF)},
 };
 
 static const _RopNumber rop_enum_members[] = {
@@ -261,6 +262,7 @@ static const _RopMember rop_members[] = {
     {"GlobalRecipe.builtins_version", (int64_t)offsetof(_PyGlobalRecipe, builtins_version), (int64_t)sizeof(((_PyGlobalRecipe *)0)->builtins_version)},
     {"GlobalRecipe.index", (int64_t)offsetof(_PyGlobalRecipe, index), (int64_t)sizeof(((_PyGlobalRecipe *)0)->index)},
     {"Object.refcnt", (int64_t)offsetof(PyObject, ob_refcnt), (int64_t)sizeof(((PyObject *)0)->ob_refcnt)},
+    {"FbHeader.counter", (int64_t)offsetof(_PyFbHeader, counter), (int64_t)sizeof(((_PyFbHeader *)0)->counter)},
 };
 
 static int rop_leaf_0(const uint64_t *in, uint64_t *out)
@@ -2168,7 +2170,7 @@ static int rop_leaf_163(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_164(const uint64_t *in, uint64_t *out)
 {
-    bool r = _PyAttr_ShapesBuilt();
+    bool r = ((bool)(_PyAttr_SHAPES_BUILT));
     if (1) {
         out[0] = (uint64_t)(r);
         return 0;
@@ -3389,7 +3391,7 @@ static const _RopLeaf rop_leaves[] = {
     {"obj.FrameSuspendedYieldFrom", rop_leaf_161, 0},
     {"obj.FrameSuspendedYieldFromLocked", rop_leaf_162, 0},
     {"obj.GenClaimBound", rop_leaf_163, 0},
-    {"shapes_built", rop_leaf_164, 0},
+    {"obj.ShapesBuilt", rop_leaf_164, 0},
     {"frame.HeaderWords", rop_leaf_165, 0},
     {"val.BothInlineInt", rop_leaf_166, 2},
     {"val.BothInlineFloat", rop_leaf_167, 2},

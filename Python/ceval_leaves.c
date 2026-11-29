@@ -683,7 +683,7 @@ _PyRop_SliceFromParts(const _PyRopSpan *parts)
     _PyInterpreterFrame *frame = parts->frame;
     int n = parts->count;
     assert(n == 2 || n == 3);
-    PyValue *home[3];
+    PyValue *home[3] = {NULL, NULL, NULL};
     for (int i = 0; i < n; i++) {
         int slot = _PyRopSpan_Slot(parts, i);
         home[i] = &frame->base[slot];

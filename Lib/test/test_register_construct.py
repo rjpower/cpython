@@ -752,10 +752,12 @@ class LockedTests(unittest.TestCase):
         self.assertIn("if (Py_UNLIKELY(!(test_swap_first1_held))) {\n"
                       "    goto rop_X_Any_Done;", c)
         # Each exit of the body unlocks, the store's before the close of
-        # the displaced owner
+        # the displaced owner.  The element of the atomic array pointer is
+        # published with a release store, for readers without the lock
         self.assertEqual(c.count("UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(v));"), 2)
-        self.assertLess(c.index("UNLOCK_OBJECT", c.index("ob_item)[0] = ")),
-                        c.index("ROP_TAIL_CLOSE(old"))
+        store = c.index("_PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(")
+        self.assertLess(store, c.index("UNLOCK_OBJECT", store))
+        self.assertLess(c.index("UNLOCK_OBJECT", store), c.index("ROP_TAIL_CLOSE(old"))
         self.assertLess(c.index(lock), c.index("test_swap_first1_size = "))
 
     def check_refused(self, src: str, message: str):

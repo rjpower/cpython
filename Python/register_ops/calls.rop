@@ -235,7 +235,7 @@ macro obj.NoWeakrefs(%fn: B)
 // its parts
 macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
-  effects(reads, writes, releases)
+  effects(reads, writes, releases(nodrain))
   feedback(read(entry.callee))
   spends(fn, a)
   requires(obj.IsExact(fn, method), frame.Space(t, fb))
@@ -273,7 +273,7 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
 // closed, a local keeps its binding and its count
 extern helper @release_callable(%f: Frame, fn: Src, a: Args)
   -> Unit
-  effects(writes, releases)
+  effects(writes, releases(nodrain))
   spends(fn)
   c _PyRop_ReleaseCallable as unit inline
   evidence(
@@ -380,14 +380,15 @@ extern helper @call_native(%t: Thread, %f: Frame, fn: Src, a: Args)
 
 extern helper @retire_failed_args(%f: Frame, fn: Src, a: Args, %e: Err)
   -> Err
-  effects(writes, releases)
+  effects(writes, releases(nodrain))
   spends(fn, a)
   c _PyRop_RetireFailedArgs as handle
   evidence(
     review: "P4. ceval.c: _PyEval_call_release_rest over every operand and the callable, with the"
             "pending exception set aside.",
     contract: "Closes each temporary operand and the callable; their finalizers are queued.  The"
-              "exception is pending again on return.");
+              "exception is pending again on return."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 // Whether the word polls after its call: a flag of the word, folded where the
 // word is compiled
@@ -870,12 +871,13 @@ extern helper @depart(%t: Thread, %f: Frame)
 
 extern helper @retire_frame(%t: Thread, %d: DeadFrame)
   -> Unit
-  effects(releases)
+  effects(releases(nodrain))
   c _PyRop_RetireFrame as unit inline
   evidence(
     review: "P4. ceval.c: _PyEval_FrameClearAndPopGeneralWithResult without a result.",
     contract: "Closes every owner of the frame in turn, then pops it; the finalizers are queued,"
-              "for drain_finalizers.");
+              "for drain_finalizers."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 // Whether no frame object sees the returning frame and it is not the
 // thread's last profiled frame; the other case, which retire_frame
@@ -920,17 +922,19 @@ extern helper @retire_frame_empty(%t: Thread, %d: DeadFrame)
 // The value goes to the caller's return slot (_PyFrame_SetReturnValue),
 // and the caller goes on at its return head.  The slot's old value is
 // closed after the write, as STORE_FAST does; a close that deallocates
-// drains the finalizer queue, before the caller goes on
+// drains the finalizer queue, before the caller goes on.  A finalizer can
+// change the caller's tracing, which moves its return head: the head is
+// read after the close
 macro frame.Deliver(%c: Frame, %v: O)
   -> Head
   effects(reads(Frame.return_slot, Frame.return_pc), writes(Frame.slots), releases)
   feedback()
 {
 ^entry:
-  %head = obj.LoadField %c, Frame.return_pc : Head
   %slot = obj.LoadField %c, Frame.return_slot : U16
   %old = obj.StoreField %c, Frame.slots[%slot], %v : O
   own.Close %old
+  %head = obj.LoadField %c, Frame.return_pc : Head
   cf.Exit %head
 }
 
@@ -1388,12 +1392,13 @@ extern helper @call_native_observed_held(%t: Thread, %f: Frame, %at: Site, fn: S
 
 extern helper @retire_failed_held(%f: Frame, fn: Src, %fo: O, a: Args, %e: Err)
   -> Err
-  effects(writes, releases)
+  effects(writes, releases(nodrain))
   spends(fn, a)
   c _PyRop_RetireFailedHeld as handle
   evidence(
     review: "2A. ceval.c: _PyRop_RetireFailedArgs, and the held callable closed.",
-    contract: "As retire_failed_args; closes the held callable.");
+    contract: "As retire_failed_args; closes the held callable."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 extern helper @hold_kwargs(%f: Frame, a: Args)
   -> O
@@ -1405,12 +1410,13 @@ extern helper @hold_kwargs(%f: Frame, a: Args)
 
 extern helper @retire_failed_held_ex(%f: Frame, fn: Src, %fo: O, %ko: O, a: Args, %e: Err)
   -> Err
-  effects(writes, releases)
+  effects(writes, releases(nodrain))
   spends(fn, a)
   c _PyRop_RetireFailedHeldEx as handle
   evidence(
     review: "2A. ceval.c: _PyRop_RetireFailedArgs, and the held callable and kwargs closed.",
-    contract: "As retire_failed_args; closes the held callable and kwargs.");
+    contract: "As retire_failed_args; closes the held callable and kwargs."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 // CallEx rows
 

@@ -24,7 +24,7 @@ point py.Function.Done(current, next_head, clear) keep() spent(code, fields) def
 // around the closes.  Watchers can run Python.
 extern helper @function_make(%f: Frame, %code: O, fields: Span<Src>, %present: U8)
   -> O
-  effects(allocates, writes, releases)
+  effects(allocates, writes, releases(nodrain))
   spends(fields)
   c _PyRop_FunctionMake as value_or_null
   evidence(
@@ -33,7 +33,8 @@ extern helper @function_make(%f: Frame, %code: O, fields: Span<Src>, %present: U
             "_PyFunction_StoreAttribute.",
     contract: "The code is a code object. Each attribute moves into the function (a local's"
               "binding gets a count of its own). The result is a new owner; a function watcher may"
-              "run Python and raise.");
+              "run Python and raise."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 arm py.Function.Make split
   effects(allocates, writes, releases on (dst))

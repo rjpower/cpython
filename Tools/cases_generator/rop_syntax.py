@@ -816,12 +816,17 @@ class Parser:
     def effect(self) -> EffectDecl:
         effect, tok = self.enum_word(Effect, "an effect")
         fields: tuple[str, ...] = ()
-        if self.accept("("):
+        nodrain = False
+        if effect is Effect.releases and self.accept("("):
+            self.expect("nodrain")
+            self.expect(")")
+            nodrain = True
+        elif self.accept("("):
             fields = self.nonempty(")", self.alias_class)
         on: tuple[str, ...] = ()
         if self.accept("on"):
             on = self.names()
-        return EffectDecl(effect, on, tok.span, fields)
+        return EffectDecl(effect, on, tok.span, fields, nodrain)
 
     def alias_class(self) -> str:
         """`L.f` or `L.*`"""

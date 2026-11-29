@@ -228,11 +228,17 @@ RESULT_CASE = "result"
 @dataclass(frozen=True, slots=True)
 class EffectDecl:
     """An effect; `fields` are the alias classes of `reads(...)` and
-    `writes(...)`, each `L.f` or `L.*`, and none means every field"""
+    `writes(...)`, each `L.f` or `L.*`, and none means every field.  A
+    release may drain the finalizer queue, which runs Python
+    (pyjit/design/jit.md 2.5), unless it is `releases(nodrain)`: a release
+    whose evidence states that it drains nothing (it closes values whose
+    finalizers wait in the queue for a later drain point, or that no
+    finalizer can reach)."""
     effect: Effect
     on: tuple[str, ...] = ()
     span: SrcSpan = _span()
     fields: tuple[str, ...] = ()
+    nodrain: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +287,12 @@ class Contract:
     @property
     def effect_set(self) -> frozenset[Effect]:
         return frozenset(e.effect for e in self.effects)
+
+    @property
+    def drains(self) -> bool:
+        """Whether a release that the contract declares may drain the
+        finalizer queue: `releases` without `(nodrain)`"""
+        return any(e.effect is Effect.releases and not e.nodrain for e in self.effects)
 
 
 # Graph

@@ -112,13 +112,14 @@ extern helper @match_class(%count: U16, parts: Span<Src>)
 // taken out of its home and closed, in the order listed
 extern helper @retire_sources(s: Span<Src>)
   -> Unit
-  effects(writes, releases)
+  effects(writes, releases(nodrain))
   spends(s)
   c _PyRop_RetireSources as unit
   evidence(
     review: "pycore_rop_rows.h: the closes of the sources that the bytecode popped.",
-    contract: "Takes each temporary source out of its home and closes it; a local is left. A"
-              "finalizer may run Python. It does not fail.");
+    contract: "Takes each temporary source out of its home and closes it; a local is left."
+              "It does not fail."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 arm py.PatternClass.Match shared
   effects(runs_python, writes, allocates, raises, releases on (dst))

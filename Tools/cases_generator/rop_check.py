@@ -1150,6 +1150,18 @@ def check_contract(c: Checker, contract: Contract, definition: str,
         c.report(contract.span, definition, f"releases on ({', '.join(on_other)}) "
                  "closes an operand's binding, which may run Python: declare "
                  "runs_python")
+    # `releases(nodrain)` states, with the row's evidence, that its closes
+    # drain nothing (rop_model.EffectDecl): not a row that runs Python, which
+    # drains where it returns, nor the release of a local's binding
+    for e in contract.effects:
+        if not e.nodrain:
+            continue
+        if Effect.runs_python in effects:
+            c.report(e.span, definition, "releases(nodrain) beside runs_python: a row "
+                     "that runs Python drains the finalizer queue")
+        if e.on:
+            c.report(e.span, definition, f"releases(nodrain) on ({', '.join(e.on)}): "
+                     "the release of a local's binding may drain")
     # An arm that switches frames (pushes a frame or suspends) runs Python: running the frame
     # is an escape.  The checker verifies the declaration, it never adds it.
     if Effect.switches_frame in effects and Effect.runs_python not in effects:
@@ -2080,7 +2092,11 @@ def check_publish(c: Checker, scope: Scope, s: Publish, block: str, i: int) -> N
                 c.report(d.span, scope.definition, f"old({d.subject}): {d.subject} is "
                          "not a destination operand")
         else:
-            expect(c, scope, Name(d.subject, d.span), O, block, i, outer=False)
+            # An owner, or an optional owner whose absence closes nothing
+            have = type_of(c, scope, Name(d.subject, d.span), O, block, i, False)
+            if have is not None and have not in (O, WrapType(Wrap.Maybe, O)):
+                c.report(d.span, scope.definition, f"owned({d.subject}): {d.subject} "
+                         f"is {type_text(have)}, expected {type_text(O)}")
     check_point_ref(c, scope, s.point, s.span, block, i)
 
 

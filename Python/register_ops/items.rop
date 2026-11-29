@@ -97,14 +97,15 @@ extern helper @value_store_slice(%c: B, %a: B, %b: B, %v: B)
 // home and closed on every path, a local is left as it is.
 extern helper @slice_from_parts(parts: Span<Src>)
   -> O
-  effects(allocates, writes, releases)
+  effects(allocates, writes, releases(nodrain))
   spends(parts)
   c _PyRop_SliceFromParts as value_or_null
   evidence(
     review: "Reviewed IT. sliceobject.c _PySlice_FromValues, then the closes of the old"
             "BUILD_SLICE's DECREF_INPUTS, before the error is raised.",
-    contract: "Two or three parts. The slice takes counts of its own; a finalizer may run when a"
-              "temporary closes. The pending error is set aside while it does.");
+    contract: "Two or three parts. The slice takes counts of its own; a finalizer may be queued"
+              "when a temporary closes. The pending error is set aside while it does."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 // Each macro runs its row once on the operands as read before the call
 macro frame.GetitemAtOrigin(%a0: B, %a1: B)
@@ -236,13 +237,14 @@ macro obj.GetItemFrameClaimable(%t: Thread, %o: B)
 
 extern helper @push_getitem(%t: Thread, %f: Frame, %at: Site, o: Src, k: Src)
   -> NewFrame
-  effects(reads, writes, releases)
+  effects(reads, writes, releases(nodrain))
   spends(o, k)
   c _PyRop_PushGetItem as pointer
   evidence(
     review: "bytecodes.c _BINARY_OP_SUBSCR_INIT_CALL: the frame of the cached __getitem__, with"
             "the container and the subscript moved into its first two slots.",
-    contract: "Infallible after the guards. A local operand is counted.");
+    contract: "Infallible after the guards. A local operand is counted."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 arm py.GetItem.Getitem split
   effects(runs_python, reads, writes, releases, switches_frame)

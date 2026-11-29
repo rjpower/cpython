@@ -137,24 +137,26 @@ extern helper @install<K>(%at: Site, %f: Fb<K>, %c: Candidate<K>)
 
 extern helper @retire_failed_call(s: Span<Src>, %e: Err)
   -> Err
-  effects(writes, releases)
+  effects(writes, releases(nodrain))
   spends(s)
   c _PyRop_RetireFailedCall as handle
   evidence(
     review: "Reviewed P2. pycore_rop_rows.h: the closes of the old BINARY_OP error path, with the"
             "pending exception set aside around them.",
     contract: "Takes each temporary source out of its home in the order listed and closes it. The"
-              "exception that was pending is pending again on return. A finalizer may run Python.");
+              "exception that was pending is pending again on return."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 extern helper @list_append(list: Src, %item: O)
   -> Unit
-  effects(writes, allocates, releases)
+  effects(writes, allocates, releases(nodrain))
   c _PyRop_ListAppend as int_zero_ok
   evidence(
     review: "ceval.c _PyRop_ListAppend: _PyList_AppendTakeValueInline: the store is in line while"
             "the list has room. The container is the word's home.",
     contract: "The item is taken on every outcome. The container is read and kept. Growth may"
-              "allocate; a finalizer may run when a failed append closes the item.");
+              "allocate; a finalizer may be queued when a failed append closes the item."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 // The pending exception becomes a new reference to the exception in its home,
 // then the RERAISE event fires; always leaves the word with it pending.  The
@@ -188,14 +190,6 @@ macro fb.AdmittedInstanceSlot(%f: Fb<Attr>)
 ^Absent:
   cf.Exit absent
 }
-
-extern helper @discard_maybe_result(%z: Maybe<O>)
-  -> Unit
-  effects(releases)
-  c _PyRop_DiscardMaybe as unit
-  evidence(
-    review: "pycore_attr_recipe.h: PyValue_XCLOSE of an optional owner.",
-    contract: "Takes the owner if there is one. A finalizer may run Python. It does not fail.");
 
 // The float of an admitted result, boxed only when it is NaN
 extern helper @box_float(%z: F64)

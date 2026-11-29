@@ -73,23 +73,10 @@ ESCAPING = frozenset({Effect.runs_python, Effect.polls})
 # The statements that release owners inline.  Their closes drain the
 # finalizer queue on the zero path (_PyValue_XCloseDraining(),
 # pycore_finalizer_queue.h), as close_dispatch does after tail closes: the
-# normal path pays nothing (pyjit/design/jit.md 2.5)
+# normal path pays nothing (pyjit/design/jit.md 2.5).  The verifier treats
+# such a release as a reentry for what follows it (rop_verify.kill)
 INLINE_RELEASES = ("_PyValue_XCloseDraining(", "_PyRop_SpendArgs(", "_PyRop_CloseSpan(",
-                   "_PyRop_PublishItems(")
-# The statements that may stand in a run of such releases
-RELEASE_RUN = INLINE_RELEASES + ("ROP_TAIL_CLOSE(", "IR_STUB_ESCAPE();",
-                                 "ROP_EXIT_DRAIN", "if (!(ir_word & ", "    ", "}")
-# A copy of one C local to another, which a macro's result makes on its way
-# to the exit, and the label of the macro's rest use nothing that a release
-# can invalidate: they may stand in a run too
-RELEASE_RUN_COPY = re.compile(r"\s*(\w+ = \w+;|\w+:)$")
-# The statements that may end a run of releases: the word's exit, or an
-# event or poll that runs Python itself.  The verifier lets borrows and facts
-# cross a release (rop_verify.REENTRY), which holds only while a drain
-# comes after the arm's last use of them: a run is the end of its arm.
-AFTER_RELEASE_RUN = re.compile(
-    r"(DISPATCH\(\);|IR_OUTLINE_DISPATCH\(\);|IR_REDIRECT\(\);|ROP_RETURN\(|PROCESS_ERROR_AT\("
-    r"|if \(_PyRop_Polls\(|\w+ = _PyRop_(EndPoll|BranchEvent|SendExitEvent)\()")
+                   "_PyRop_PublishItems(", "ROP_TAIL_CLOSE(")
 
 
 # The row that is a drain of the finalizer queue (Python/register_ops/calls.rop)
@@ -706,8 +693,8 @@ class ArmLowerer:
         # The closes emitted last, which a dispatching exit takes as its
         # tail closes (lower_tail_closes); any other line emits them first
         self.pending_closes: list[str] = []
-        # An inline release was emitted and no drain has followed it
-        self.released_inline = False
+        # An exit's drain mark was emitted, and its exit not yet
+        self.drain_marked = False
         self.tails = 0
         self.cold: list[ColdRegion] = []
         # A slot-class member arm (`over(locals: ...)`): each locals
@@ -754,22 +741,25 @@ class ArmLowerer:
         self.escaped.add(self.cur_label)
         self.lines.append(PUBLISH_MARK + self.cur_label)
 
-    def emit(self, line: str) -> None:
+    def flush_closes(self) -> None:
+        """Emit the pending closes as inline closes"""
         if self.pending_closes:
             # A close may deallocate, and a finalizer may read the pc
             self.escape()
-            self.released_inline = True
         self.lines += [f"_PyValue_XCloseDraining({v});" for v in self.pending_closes]
         self.pending_closes = []
-        if self.released_inline and not (line.startswith(RELEASE_RUN)
-                                         or RELEASE_RUN_COPY.match(line)):
-            if not AFTER_RELEASE_RUN.match(line):
-                raise AssertionError(f"{self.arm.name}: an inline release, which "
-                                     f"may drain, precedes {line!r}, not the word's exit")
-            self.released_inline = False
+
+    def emit(self, line: str) -> None:
+        if self.drain_marked:
+            # The line after an exit's drain is the exit: a release after
+            # the drain would queue entries that nothing drains, and the
+            # drain's tail call would skip it
+            if self.pending_closes or line.startswith(INLINE_RELEASES):
+                raise AssertionError(f"{self.arm.name}: {line!r} releases after "
+                                     "the exit's drain")
+            self.drain_marked = False
+        self.flush_closes()
         self.lines.append(line)
-        if line.startswith(INLINE_RELEASES):
-            self.released_inline = True
 
     def close(self, value: str) -> None:
         """Close an owned value: at once, or as a tail close if a
@@ -1242,9 +1232,13 @@ class ArmLowerer:
         kind = rop_layouts.element_kind(f.kind, ref.index is not None)
         value = self.expr(v)
         if isinstance(kind, WordKind) and kind.owned:
-            if f.mutability is Mutability.atomic and ref.index is not None:
-                # The array pointer is the atomic field; its elements are
-                # written plainly, as the list's own stores do
+            element = f.mutability is Mutability.atomic and ref.index is not None
+            if element:
+                # The array pointer is the atomic field.  A writer holds the
+                # owner's lock, so the displaced word is read plainly; the new
+                # word is published with a release store, for the readers
+                # that load the elements without the lock (upstream's
+                # FT_ATOMIC_STORE_PTR_RELEASE of _STORE_SUBSCR_LIST_INT)
                 member = self.field_lvalue(replace(ref, index=None), base)
                 lvalue = (f"{rop_layouts.atomic_macro(f.kind, 'LOAD')}({member})"
                           f"[{self.expr_text(ref.index)}]")
@@ -1254,7 +1248,10 @@ class ArmLowerer:
                 value = "PyValue_NULL"
             self.declare(self.local(s.name), "PyValue")
             self.emit(f"{s.name} = {lvalue};")
-            self.emit(f"{lvalue} = {value};")
+            if element:
+                self.emit(f"_PyValueSlot_StoreRelease(&{lvalue}, {value});")
+            else:
+                self.emit(f"{lvalue} = {value};")
             # The store check of a home (Py_DEBUG only)
             self.emit(f"_PyValue_CheckHome({lvalue});")
             return
@@ -1780,7 +1777,9 @@ class ArmLowerer:
         a leaf may precede"""
         if self.drain_exits is None or self.cur_label not in self.drain_exits.exits:
             return
+        self.flush_closes()
         self.lines.append(f"{DRAIN_MARK}{self.cur_label}\t{target or ''}")
+        self.drain_marked = True
 
     def resolve_drains(self, lines: list[str], region: set[str], stop: set[str],
                        start: str | None, succs: Mapping[str, list[str]]) -> list[str]:
@@ -2325,7 +2324,7 @@ class MacroFunction(ArmLowerer):
         self.declared = set()
         self.temp = 0
         self.pending_closes = []
-        self.released_inline = False
+        self.drain_marked = False
         self.cur_label = None
         self.escaped = set()
         self.sets_pc = set()

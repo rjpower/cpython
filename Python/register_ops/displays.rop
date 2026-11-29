@@ -63,7 +63,7 @@ arm py.Build.Tuple shared select(tuple)
 
 extern helper @build_list(items: Span<Src>)
   -> O
-  effects(writes, allocates, releases)
+  effects(writes, allocates, releases(nodrain))
   spends(items)
   ensures(result.obj.IsExact(result, list))
   c _PyRop_BuildList as value_or_null
@@ -71,7 +71,8 @@ extern helper @build_list(items: Span<Src>)
     review: "ceval.c _PyRop_BuildList: each item's owner is taken out of its home (a local's gets"
             "a count of its own), then _PyList_FromValueStealOnSuccess.",
     contract: "Every item is spent on every outcome: it moves into the new object or, on failure,"
-              "is closed (which may run a finalizer). NULL with an exception set on failure.");
+              "is closed (which may queue a finalizer). NULL with an exception set on failure."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 arm py.Build.List shared select(list)
   effects(writes, allocates, releases on (dst))

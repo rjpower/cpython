@@ -316,8 +316,7 @@ arm py.AttrWrite.Instance inline entry(instance)
   %w = frame.Use value : B
   call.Leaf @store_instance_locked(%v, %r, %w) -> hit ^Stored, absent ^Slow
 ^Stored(%old: Maybe<O>):
-  call.Leaf @discard_maybe_result(%old) : Unit
-  frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
+  frame.Publish {} retire [owned %old, spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
 ^Slow:
   %a0 = frame.Use obj : B
@@ -433,8 +432,7 @@ arm py.AttrWrite.Slot inline over(locals: LT, TT; rest) entry(slot)
   %w = frame.Use value : B
   call.Leaf @store_member_locked(%v, %r, %w) -> hit ^Stored, absent ^Slow
 ^Stored(%old: Maybe<O>):
-  call.Leaf @discard_maybe_result(%old) : Unit
-  frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
+  frame.Publish {} retire [owned %old, spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
 ^Slow:
   %a0 = frame.Use obj : B

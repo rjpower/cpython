@@ -18,7 +18,8 @@ from pathlib import Path
 from typing import TextIO
 
 from generators_common import write_header
-from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Handle, SchemaCtor, Scalar)
+from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Handle, RowKind,
+                         SchemaCtor, Scalar)
 from rop_cgen import TOKENS, Unsupported, c_type, row_signature
 from rop_check import Program, enum_c_name
 from rop_model import (Cases, Extern, HandleType, Param, ScalarType, SchemaType,
@@ -139,7 +140,11 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
     if out_ctype is not None:
         lines.append(f"    {out_ctype} o;")
         args.append("&o")
-    call = f"{x.c.symbol}({', '.join(args)})"
+    if x.kind is RowKind.constant:
+        # a `const` row names a C constant expression, not a function
+        call = f"(({ret})({x.c.symbol}))"
+    else:
+        call = f"{x.c.symbol}({', '.join(args)})"
     if conv.returns is CReturn.void:
         lines.append(f"    {call};")
         subject = None

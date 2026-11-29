@@ -1550,7 +1550,7 @@ static int rop_leaf_111(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_112(const uint64_t *in, uint64_t *out)
 {
-    bool r = _PyAttr_GIL_BUILT();
+    bool r = ((bool)(_PyAttr_GIL_BUILT));
     if (1) {
         out[0] = (uint64_t)(r);
         return 0;
@@ -2197,7 +2197,7 @@ static int rop_leaf_168(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_169(const uint64_t *in, uint64_t *out)
 {
-    uint64_t r = Py_TPFLAGS_HEAPTYPE();
+    uint64_t r = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
     if (1) {
         out[0] = (uint64_t)(r);
         return 0;
@@ -2207,7 +2207,7 @@ static int rop_leaf_169(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_170(const uint64_t *in, uint64_t *out)
 {
-    int8_t r = FRAME_CREATED();
+    int8_t r = ((int8_t)(FRAME_CREATED));
     if (1) {
         out[0] = (uint64_t)(r);
         return 0;
@@ -2217,7 +2217,7 @@ static int rop_leaf_170(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_171(const uint64_t *in, uint64_t *out)
 {
-    int8_t r = FRAME_SUSPENDED_YIELD_FROM();
+    int8_t r = ((int8_t)(FRAME_SUSPENDED_YIELD_FROM));
     if (1) {
         out[0] = (uint64_t)(r);
         return 0;
@@ -2227,7 +2227,7 @@ static int rop_leaf_171(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_172(const uint64_t *in, uint64_t *out)
 {
-    int8_t r = FRAME_SUSPENDED_YIELD_FROM_LOCKED();
+    int8_t r = ((int8_t)(FRAME_SUSPENDED_YIELD_FROM_LOCKED));
     if (1) {
         out[0] = (uint64_t)(r);
         return 0;
@@ -2237,7 +2237,7 @@ static int rop_leaf_172(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_173(const uint64_t *in, uint64_t *out)
 {
-    int8_t r = _PyGen_CLAIM_BOUND();
+    int8_t r = ((int8_t)(_PyGen_CLAIM_BOUND));
     if (1) {
         out[0] = (uint64_t)(r);
         return 0;
@@ -2257,7 +2257,7 @@ static int rop_leaf_174(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_175(const uint64_t *in, uint64_t *out)
 {
-    size_t r = FRAME_SPECIALS_SIZE();
+    size_t r = ((size_t)(FRAME_SPECIALS_SIZE));
     if (1) {
         out[0] = (uint64_t)(r);
         return 0;

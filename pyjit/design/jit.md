@@ -246,9 +246,9 @@ either:
 
 | Point | Tier | When | Normal-path cost |
 |---|---|---|---|
-| The zero path of an `own.Close` | interpreter, baseline | a close in an arm's `frame.Publish` reached zero; the arm leaves through `close_dispatch`, which drains | none: `close_dispatch` runs only when a close reached zero |
+| The zero path of an `own.Close` | interpreter, baseline | a close in an arm's `frame.Publish` reached zero; the arm leaves through `close_dispatch`, which drains.  Inline closes, `frame.Deliver` and `frame.RetireEmpty` drain on their own zero paths | none: only a close that reached zero drains |
 | `process_error` | all | every raise, after the frame is published | none on the normal path |
-| The end of a `runs_python` leaf | all | the leaf drains before it returns to its arm | one load and one branch inside each such leaf |
+| After a `runs_python` leaf | interpreter, baseline | the arm's exits that every path reaches through such a leaf test the queue and tail-call `drain_dispatch`, which drains and dispatches; a leaf whose path rejoins the hot path, and arms that leave by entering, returning, yielding or a transfer row, drain where the leaf returns | one compare and one branch at each such exit; a drain placed mid-arm stops the C compiler keeping paths apart, so the exit is the place |
 | Polls | all | pushing an entry sets an eval-breaker bit; the next backedge or function start drains | none: polls already test the eval breaker |
 | `gc.collect()`, `PyThreadState_Clear`, interpreter finalization | all | explicit | none |
 | A trace's `own.Close` | tracing | the zero path calls the C deallocator, then tests the queue; if something was queued, the trace exits at the word's point, and the interpreter drains in `close_dispatch` | none: only on the zero path |
@@ -311,8 +311,8 @@ the finalizer stored the object somewhere, the object lives on.
   upstream tests with a `__del__` class, 107 call `gc.collect()` or run a
   subprocess.  Of the remaining 66, all read by hand:
   - 14 release in a Python statement;
-  - 28 release inside a C call (drained at the end of the
-    `runs_python` leaf);
+  - 28 release inside a C call (drained after the `runs_python`
+    leaf, at the word);
   - 4 need the drain at thread or interpreter clear;
   - about 15 are false positives.
 
@@ -453,8 +453,8 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
 - **Operations.**  `obj.LoadField %o, L.f` and `obj.LoadField %o,
   L.f[%i]`; `obj.StoreField` with the same operands and a value; and
   `fb.Load %f, field` for feedback.
-  - An `Obj<L>` value comes only from `obj.As %v, L`, which requires a
-    fact that maps to `L`: `obj.IsExact(v, list)` gives `List`, and
+  - An `Obj<L>` value comes from a load of a `Ptr<L>` field, or from
+    `obj.As %v, L`, which requires a fact that maps to `L`: `obj.IsExact(v, list)` gives `List`, and
     `obj.TypeIs(o, r)` with a values recipe gives `InlineValues` through
     `obj.InlineValues %o`.
   - Reference counts are not fields.  Only `own.Dup` and `own.Close`
@@ -1905,7 +1905,7 @@ Each item leaves the interpreter and the baseline passing.
 | 7 | **Refuse jumps of a caller with a call in flight** | The frame-jump setter refuses them.  Delete `pending_redirect`, the 43 post-call `frame.RedirectStatus` checks, the `redirected` cases, `frame.RetireAbandoned`, and the pending-redirect completion in `frame.Deliver`.  Update `test_ir_debugger_entry` and the redirect tests. | S-M (Sonnet, Opus review of the setter) | — | 10 |
 | 8 | **Parked frame-locals writes** | The parked list on the frame object, the `disturbed` bit, and every frame-local writer on the parking path. | M (Opus) | — | 9; the trace's `disturbed` guard |
 | 9 | **Remove the call anchors** | Delete `frame.AnchorForCall`, `frame.Arg`, the anchor part of `frame.RetireFailedCall`, and the `roots(...)` debts at 60 sites.  The verifier lets home borrows cross `runs_python`.  Rewrite the anchor tests and record per-arm deltas. | M (Opus checker change, Sonnet fan-out) | 8 | traces running program code |
-| 10 | **Finalizer queue** | The queue, its entries and its hooks (§2.5); the drains at `close_dispatch`, `process_error`, the end of `runs_python` leaves, polls, `gc.collect()` and teardown; the collector's finalizers through the queue; `frame.Push*` declared `spends` without `releases`; `releases` out of the reentry set.  Rewrite `test_sort::test_key_with_mutating_del` and the project's reentrancy tests.  Full suites at the end. | L (Opus) | 7 | traces running program code |
+| 10 | **Finalizer queue** | The queue, its entries and its hooks (§2.5); the drains at `close_dispatch`, `process_error`, after `runs_python` leaves, polls, `gc.collect()` and teardown; the collector's finalizers through the queue; `frame.Push*` declared `spends` without `releases`; `releases` out of the reentry set.  Rewrite `test_sort::test_key_with_mutating_del` and the project's reentrancy tests.  Full suites at the end. | L (Opus) | 7 | traces running program code |
 | 11 | **Generic-site call feedback** | The callable's identity or function version, and a saturating count, at `py.Call.Generic` and `py.CallKw.Generic`. | S (Sonnet) | — | inlining at generic sites |
 | 12 | **Documentation** | `register-ir.md`, `call-and-frame-lifetimes.md`, `lifetimes-and-language-semantics.md`, the language reference. | S (Sonnet) | each landing | — |
 

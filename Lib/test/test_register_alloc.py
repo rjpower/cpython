@@ -211,8 +211,9 @@ class AllocationTest(unittest.TestCase):
         text = "\n".join(low.body + [line for c in low.cold for line in c.body])
         self.assertIn("if (Py_UNLIKELY(PyValue_IsNull(", text)
         number = products.points["A.AllocFailed"]
-        # The owner the arm holds is released, then the word raises
-        self.assertIn(f"PyValue_XCLOSE(d);\nPROCESS_ERROR_AT(RAISE, {number}, this_instr);",
+        # The owner the arm holds is released (a close whose zero path drains
+        # the finalizer queue), then the word raises
+        self.assertIn(f"_PyValue_XCloseDraining(d);\nPROCESS_ERROR_AT(RAISE, {number}, this_instr);",
                       text)
 
 

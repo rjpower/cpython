@@ -133,7 +133,7 @@ extern primitive obj.EqualStrings(%r: Enum<Relation>, %a: B, %b: B)
               "no callback.");
 
 // The rich comparison of any two values: the object it returns
-extern helper @value_compare(%r: Enum<Relation>, %a: B, %b: B)
+leaf @value_compare(%r: Enum<Relation>, %a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_RichCompare as value_or_null
@@ -144,7 +144,7 @@ extern helper @value_compare(%r: Enum<Relation>, %a: B, %b: B)
 
 // The rich comparison converted to a truth value; the object it returns is
 // closed inside, before its conversion's error is raised, as _COMPARE_OP did
-extern helper @value_compare_truth(%r: Enum<Relation>, %a: B, %b: B)
+leaf @value_compare_truth(%r: Enum<Relation>, %a: B, %b: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_CompareTruth as int_truth
@@ -182,7 +182,7 @@ extern primitive obj.ExactSequence(%c: B)
 
 // The membership tests; each reports yes, no or the exception.  The
 // container is the first parameter, as in the C functions.
-extern helper @set_contains(%c: B, %item: B)
+leaf @set_contains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SetContains as int_truth
@@ -191,7 +191,7 @@ extern helper @set_contains(%c: B, %item: B)
     contract: "The container is an exact set or frozenset (asserted), both borrowed. Callbacks:"
               "the item's __hash__ and __eq__.");
 
-extern helper @dict_contains(%c: B, %item: B)
+leaf @dict_contains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_DictContains as int_truth
@@ -200,7 +200,7 @@ extern helper @dict_contains(%c: B, %item: B)
     contract: "The container is an exact dict (asserted), both borrowed. Callbacks: the item's"
               "__hash__ and __eq__.");
 
-extern helper @sequence_contains(%c: B, %item: B)
+leaf @sequence_contains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SequenceContains as int_truth
@@ -210,7 +210,7 @@ extern helper @sequence_contains(%c: B, %item: B)
     contract: "The container is an exact str, tuple or list (asserted), both borrowed. Callbacks:"
               "the items' __eq__.");
 
-extern helper @value_contains(%c: B, %item: B)
+leaf @value_contains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_ValueContains as int_truth

@@ -22,7 +22,7 @@ point py.BuildText.Failed(current, site, pending) keep() spent(parts) defs();
 
 point py.BuildText.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
-extern helper @join_text(parts: Span<Src>)
+leaf @join_text(parts: Span<Src>)
   -> O
   effects(writes, allocates, releases(nodrain))
   spends(parts)
@@ -36,7 +36,7 @@ extern helper @join_text(parts: Span<Src>)
               "finalizer. NULL with an exception set when a piece is not a str or memory runs out."
               "Drains nothing: its closes queue finalizers for a later drain point.");
 
-extern helper @build_interpolation(parts: Span<Src>, %flags: U8)
+leaf @build_interpolation(parts: Span<Src>, %flags: U8)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   spends(parts)
@@ -48,7 +48,7 @@ extern helper @build_interpolation(parts: Span<Src>, %flags: U8)
     contract: "Every part is spent on every outcome. The value may be an inline number: the"
               "interpolation holds its box. NULL with an exception set on failure.");
 
-extern helper @build_template(parts: Span<Src>)
+leaf @build_template(parts: Span<Src>)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   spends(parts)
@@ -110,7 +110,7 @@ point py.Convert.Failed(current, site, pending) keep() spent(value) defs();
 
 point py.Convert.Done(current, next_head, clear) keep() spent(value) defs(dst);
 
-extern helper @convert_value(%kind: Enum<ConvertKind>, %v: B)
+leaf @convert_value(%kind: Enum<ConvertKind>, %v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, str))
@@ -167,7 +167,7 @@ point py.FormatSpec.Failed(current, site, pending) keep() spent(value, spec) def
 
 point py.FormatSpec.Done(current, next_head, clear) keep() spent(value, spec) defs(dst);
 
-extern helper @format_plain(%v: B)
+leaf @format_plain(%v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, str))
@@ -178,7 +178,7 @@ extern helper @format_plain(%v: B)
     contract: "v is borrowed on every path; the result is a new owner, or NULL with an exception"
               "set. A __format__ may run Python.");
 
-extern helper @format_value(%v: B, %s: B)
+leaf @format_value(%v: B, %s: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, str))

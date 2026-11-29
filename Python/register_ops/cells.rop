@@ -18,7 +18,7 @@ point py.CellMake.Done(current, next_head, clear) keep() spent(local) defs(local
 // The binding taken out of x moves into a new cell, which comes out as an
 // owner; x is left vacant.  An allocation failure closes the binding, so
 // the home is vacant on both cases.
-extern helper @make_cell(%fr: Frame, x: Local)
+leaf @make_cell(%fr: Frame, x: Local)
   -> O
   effects(reads, writes, allocates, releases(nodrain))
   spends(x)
@@ -94,7 +94,7 @@ macro obj.CellContents(c: Cell)
 
 // NameError for an empty free variable, UnboundLocalError for an empty cell
 // variable (below the first free slot)
-extern helper @unbound_cell(%fr: Frame, c: Cell)
+leaf @unbound_cell(%fr: Frame, c: Cell)
   cases(err(%e: Err))
   effects(allocates, raises)
   c _PyRop_UnboundCell as raised
@@ -137,7 +137,7 @@ point py.CellMapRead.Failed(current, site, pending) keep(cell) spent(mapping) de
 
 point py.CellMapRead.Done(current, next_head, clear) keep(cell) spent(mapping) defs(dst);
 
-extern helper @load_from_dict_cell(%t: Thread, %fr: Frame, %d: B, c: Cell)
+leaf @load_from_dict_cell(%t: Thread, %fr: Frame, %d: B, c: Cell)
   cases(found(%z: O), missing(), err(%e: Err))
   effects(reads, allocates, raises, runs_python)
   c _PyRop_LoadFromDictCell as status_optional

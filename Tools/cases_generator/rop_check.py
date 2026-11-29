@@ -740,7 +740,7 @@ def allocator_row(lay: Layout) -> Extern:
     """The row of a layout's allocator: allocation-only (its failure is
     AF's implicit edge), a value of the layout's exact type"""
     ensures = f"  ensures(result.obj.IsExact(result, {lay.exact.name}))\n" if lay.exact else ""
-    src = (f"extern helper @{allocator_name(lay.name)}(%n: Size)\n"
+    src = (f"leaf @{allocator_name(lay.name)}(%n: Size)\n"
            "  -> O\n"
            "  effects(allocates)\n"
            f"{ensures}"
@@ -1249,6 +1249,8 @@ def check_extern(c: Checker, x: Extern) -> None:
     check_contract(c, x.contract, x.name, x.params, result_cases(x.result), False)
     check_no_dst(c, x.params, x.name)
     check_declared_cases(c, x.name, x.result)
+    if x.pure:
+        check_pure_leaf(c, x)
     for why in rop_alloc.declaration_errors(x):
         if not rop_alloc.allocation_only(x.contract):
             c.report(x.span, x.name, f"{x.name} {why}")
@@ -1307,6 +1309,31 @@ def check_extern(c: Checker, x: Extern) -> None:
     if missing:
         c.report(x.c.span, x.name, f"c {x.c.symbol} needs evidence: "
                  f"{', '.join(missing)}")
+
+
+PURE_REFUSED = (Effect.runs_python, Effect.polls, Effect.switches_frame, Effect.releases,
+                Effect.writes)
+
+
+def check_pure_leaf(c: Checker, x: Extern) -> None:
+    """A `pure leaf` folds on constants (jit.md 3.7): it may allocate and
+    read `init` fields, which no other code changes once the object is
+    published, and does nothing else that another operation could see"""
+    for e in x.contract.effects:
+        if e.effect in PURE_REFUSED:
+            c.report(e.span, x.name, f"a pure leaf cannot declare {e.effect.value}")
+        elif e.effect is Effect.reads:
+            if not e.fields:
+                c.report(e.span, x.name, "a pure leaf reads init fields only: name them "
+                         "in reads(...)")
+            for path in e.fields:
+                f = c.layouts.field_of(path)
+                if f is None or f.mutability is not Mutability.init:
+                    c.report(e.span, x.name, f"a pure leaf reads init fields only; "
+                             f"{path} is not one")
+    for a in x.contract.feedback:
+        if a.mode is AccessMode.write:
+            c.report(a.span, x.name, f"a pure leaf cannot write feedback ({a.field})")
 
 
 def check_declared_cases(c: Checker, definition: str, result: Result) -> None:

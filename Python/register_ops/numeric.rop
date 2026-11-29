@@ -47,7 +47,7 @@ extern primitive arith.IntOpAdmits(%op: Enum<Numeric>, %b: Scaled51)
             "is zero or negative exactly when its int is.",
     contract: "Reads the operator and the value: no memory, no failure.");
 
-extern helper @int_binary(%op: Enum<Numeric>, %a: Scaled51, %b: Scaled51)
+pure leaf @int_binary(%op: Enum<Numeric>, %a: Scaled51, %b: Scaled51)
   -> O
   effects(allocates)
   ensures(result.obj.IsExact(result, int))
@@ -142,7 +142,7 @@ extern primitive obj.TextBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
 
 // Records the operand types of the sampled pair as type versions, and clears
 // the rest of the entry.  Evidence only: every arm guards what it relies on.
-extern helper @record_operands(%f: Fb<Binary>, %a: B, %b: B)
+leaf @record_operands(%f: Fb<Binary>, %a: B, %b: B)
   -> Unit
   effects(reads, writes)
   feedback(read(entry), write(entry))
@@ -335,7 +335,7 @@ arm py.Binary.Generic shared
 
 // Negation, inversion and unary plus: the operand is consumed.  Inline ints
 // and floats negate without a call.
-extern helper @unary_op(%op: Enum<UnaryOp>, %x: O)
+leaf @unary_op(%op: Enum<UnaryOp>, %x: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises, releases)
   c _PyRop_UnaryOp as value_or_null
@@ -379,7 +379,7 @@ point py.AppendText.Done(current, next_head, clear) keep() spent(y, x) defs(dst)
 // appends r to it.  The result is the grown string, which is the same object
 // when nothing else holds it.  On failure the home stays vacant, as the old
 // handler left it.
-extern helper @append_text(x: Src, %r: B)
+leaf @append_text(x: Src, %r: B)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, writes, allocates, raises, runs_python)
   spends(x)

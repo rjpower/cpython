@@ -72,7 +72,7 @@ point py.LocalRead.Unbound(current, site, pending) keep(local) spent() defs();
 
 point py.LocalRead.Done(current, next_head, clear) keep(local) spent() defs(dst);
 
-extern helper @unbound_local(%fr: Frame, x: Src)
+leaf @unbound_local(%fr: Frame, x: Src)
   cases(err(%e: Err))
   effects(allocates, raises)
   c _PyRop_UnboundLocal as raised
@@ -152,7 +152,7 @@ point py.SaveLocal.Done(current, next_head, clear) keep() spent(local) defs(dst)
 
 // The local's binding, absent or not, taken out of its home: the local is
 // left vacant
-extern helper @save_local(x: Src)
+leaf @save_local(x: Src)
   -> Maybe<O>
   effects(reads, writes)
   spends(x)
@@ -183,7 +183,7 @@ point py.LocalDelete.Done(current, next_head, clear) keep() spent(local) defs(lo
 
 // The local's binding taken out of its home, or UnboundLocalError when it
 // is unbound (the home was vacant and stays so)
-extern helper @delete_local(%fr: Frame, x: Local)
+leaf @delete_local(%fr: Frame, x: Local)
   cases(ok(%old: O), err(%e: Err))
   effects(reads, writes, allocates, raises)
   spends(x)
@@ -253,7 +253,7 @@ family py.Rotate(homes: Span<Src>)
 
 point py.Rotate.Done(current, next_head, clear) keep(homes) spent() defs();
 
-extern helper @rotate_homes(%f: Frame, homes: Span<Src>)
+leaf @rotate_homes(%f: Frame, homes: Span<Src>)
   -> Unit
   effects(reads, writes)
   c _PyRop_RotateHomes as unit

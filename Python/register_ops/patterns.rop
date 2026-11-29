@@ -15,7 +15,7 @@ point py.Length.Failed(current, site, pending) keep(value) spent() defs();
 
 point py.Length.Done(current, next_head, clear) keep(value) spent() defs(dst);
 
-extern helper @value_length(%v: B)
+leaf @value_length(%v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, int))
@@ -98,7 +98,7 @@ point py.PatternClass.Failed(current, site, pending) keep() spent(parts) defs();
 point py.PatternClass.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
 // The subject, the class and the attribute names, read in their homes
-extern helper @match_class(%count: U16, parts: Span<Src>)
+leaf @match_class(%count: U16, parts: Span<Src>)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchClass as value_or_null
@@ -110,7 +110,7 @@ extern helper @match_class(%count: U16, parts: Span<Src>)
 
 // The sources of a span, retired where the call is over: each temporary is
 // taken out of its home and closed, in the order listed
-extern helper @retire_sources(s: Span<Src>)
+leaf @retire_sources(s: Span<Src>)
   -> Unit
   effects(writes, releases(nodrain))
   spends(s)
@@ -147,7 +147,7 @@ point py.PatternKeys.Failed(current, site, pending) keep(subject, keys) spent() 
 
 point py.PatternKeys.Done(current, next_head, clear) keep(subject, keys) spent() defs(dst);
 
-extern helper @match_keys(%s: B, %k: B)
+leaf @match_keys(%s: B, %k: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchKeys as value_or_null

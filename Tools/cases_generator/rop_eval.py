@@ -7,7 +7,7 @@ operands, its homes and its feedback entry.  It has three parts.
 - Models: `MODELS` maps a `.rop` row name to the Python statement of what
   that primitive computes.  Signatures, types and effects are the checked
   program's; a model states only the computation.  A primitive with no
-  model, and every helper (`call.Leaf @row`), is called in the build
+  model, and every leaf (`call.Leaf @row`), is called in the build
   through a `Leaves` implementation.
 - Memory: `RealMemory` reads and writes the process's memory with ctypes,
   `Overlay` keeps writes apart.  An object's reference count is the real

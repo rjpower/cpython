@@ -478,7 +478,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         value = "" if d.c.value is None else f" = {d.c.value}"
         return [f"const {d.name}: {type_text(d.result.type)} c {d.c.symbol}{value};"]
     name = d.name if "." in d.name else "@" + d.name
-    lines = [f"extern {d.kind.value} {name}{_schemas(d.schema_params)}"
+    head = ("pure leaf" if d.pure else "leaf") if d.kind is RowKind.leaf else "extern primitive"
+    lines = [f"{head} {name}{_schemas(d.schema_params)}"
              f"{_params(d.params)}", f"  {_result(d.result)}"]
     lines += _contract(d.contract, False, False)
     if d.test:

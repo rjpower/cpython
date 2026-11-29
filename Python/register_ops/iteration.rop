@@ -59,7 +59,7 @@ point py.IterClose.Event(current, site, pending) keep() spent(pair) defs();
 // (a tagged cursor) or not (no cursor).  The source is borrowed from its
 // home; the iterator is a new owner, which for a source that
 // is its own iterator, or is indexed, is a second owner of the source.
-extern helper @open_iter(%f: Frame, %s: B, %mode: Enum<IterMode>)
+leaf @open_iter(%f: Frame, %s: B, %mode: Enum<IterMode>)
   cases(plain(%r: O), indexed(%r: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_OpenIter as status_value
@@ -75,7 +75,7 @@ extern helper @open_iter(%f: Frame, %s: B, %mode: Enum<IterMode>)
 // StopIteration is the end (and is reported to monitoring as RAISE).  The
 // cursor is read, not taken: it stays in its home until the arm publishes
 // the next one.
-extern helper @generic_step(%t: Thread, %f: Frame, %it: B, %c: B)
+leaf @generic_step(%t: Thread, %f: Frame, %it: B, %c: B)
   cases(item(%v: O, %next: O), end(%v: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_ForIterStep as step_out
@@ -113,7 +113,7 @@ macro obj.ClaimableForGenerator(%t: Thread, %g: B)
 // that is the ValueError of an executing generator.  A chain entry, as
 // enter_generator (Python/register_ops/suspend.rop) is, with None sent; the
 // free-threaded build enters one level, for enter_generator's reason.
-extern helper @enter_for_generator(%t: Thread, %f: Frame, %g: B)
+leaf @enter_for_generator(%t: Thread, %f: Frame, %g: B)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes, raises)
   ensures(entered.generator_frame(c))
@@ -131,7 +131,7 @@ extern helper @enter_for_generator(%t: Thread, %f: Frame, %g: B)
 // gen_try_set_executing.  A receiver that is not claimed, because it is of
 // another kind or another thread has it, is stepped, which reports a
 // generator that is running.
-extern helper @claim_for_generator(%t: Thread, %g: B)
+leaf @claim_for_generator(%t: Thread, %g: B)
   -> Bool
   effects(reads, writes)
   c _PyRop_ClaimForGenerator as bool
@@ -141,7 +141,7 @@ extern helper @claim_for_generator(%t: Thread, %g: B)
     contract: "True: the receiver is claimed (FRAME_EXECUTING). False: nothing changed.");
 
 // Link the frame of a generator that claim_for_generator claimed
-extern helper @enter_for_claimed(%t: Thread, %f: Frame, %g: B)
+leaf @enter_for_claimed(%t: Thread, %f: Frame, %g: B)
   -> NewFrame
   effects(reads, writes)
   ensures(result.generator_frame(result))
@@ -154,7 +154,7 @@ extern helper @enter_for_claimed(%t: Thread, %f: Frame, %g: B)
 
 // The STOP_ITERATION event of a generator or coroutine receiver, before the
 // loop is retired.  A receiver of another kind reports nothing.
-extern helper @stop_iteration_event(%t: Thread, %f: Frame, %at: Site, %receiver: B, %v: O)
+leaf @stop_iteration_event(%t: Thread, %f: Frame, %at: Site, %receiver: B, %v: O)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, releases)
   requires(instrumented(at))
@@ -341,7 +341,7 @@ macro obj.RangeStep(%it: B)
 }
 
 // The step of an index-protocol iterator that is not a list or tuple
-extern helper @indexed_step(%it: B, %c: B)
+leaf @indexed_step(%it: B, %c: B)
   cases(item(%v: O, %next: O), end(%v: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_IndexedStep as step_out
@@ -351,7 +351,7 @@ extern helper @indexed_step(%it: B, %c: B)
 
 // The step of an iterator with the iternext value slot, or the generic
 // iterator step; a StopIteration is the end
-extern helper @slot_step(%t: Thread, %f: Frame, %it: B)
+leaf @slot_step(%t: Thread, %f: Frame, %it: B)
   cases(item(%v: O), end(%v: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_SlotStep as status_value
@@ -391,7 +391,7 @@ macro obj.IterGenMethod(%v: B)
   cf.Exit false
 }
 
-extern helper @validate_gen_method(%v: B)
+leaf @validate_gen_method(%v: B)
   cases(hit(), absent())
   effects(reads, writes)
   c _PyRop_ValidateGenMethod as bool_cases
@@ -402,7 +402,7 @@ extern helper @validate_gen_method(%v: B)
 
 // The generator for the source: the source is borrowed and the generator's
 // frame holds a new owner of it; a failed prologue discards the generator
-extern helper @new_iter_generator(%t: Thread, %f: Frame, %s: B)
+leaf @new_iter_generator(%t: Thread, %f: Frame, %s: B)
   cases(ok(%g: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_NewIterGenerator as value_or_null
@@ -746,7 +746,7 @@ arm py.ForIter.Gen split
 // cleared: when the loop holds its last count, it is freed without its
 // finalizer, which has nothing left to do (_PyGen_TryCloseClearedNoReentry),
 // as golden87's gen_return closed it; otherwise it is closed
-extern helper @close_completed_receiver(%r: O)
+leaf @close_completed_receiver(%r: O)
   -> Unit
   effects(releases)
   c _PyRop_CloseCompletedReceiver as unit

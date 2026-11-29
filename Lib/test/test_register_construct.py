@@ -32,7 +32,7 @@ family py.L(dst: Dst, x: Src, fb: Fb<Binary>)
 
 point py.L.Done(current, next_head, clear) keep(x) spent() defs();
 
-extern helper @touch(%i: Size)
+leaf @touch(%i: Size)
   -> Unit
   effects(writes)
   c TOUCH as unit
@@ -97,7 +97,7 @@ point py.C.Next(current, next_head, clear) keep(fn, args) spent() defs();
 
 point py.C.Done(current, next_head, clear) keep() spent(fn, args) defs();
 
-extern helper @code_of(%v: O)
+leaf @code_of(%v: O)
   -> O
   effects(reads)
   c CODE_OF as value
@@ -105,7 +105,7 @@ extern helper @code_of(%v: O)
     review: "r",
     contract: "c");
 
-extern helper @init_header(%c: NewFrame, %f: Frame)
+leaf @init_header(%c: NewFrame, %f: Frame)
   -> Unit
   effects(writes)
   borrows(c)
@@ -134,7 +134,7 @@ macro frame.Push(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   cf.Exit %c
 }
 
-extern helper @run_frame(%c: NewFrame)
+leaf @run_frame(%c: NewFrame)
   -> Unit
   effects(writes)
   c RUN_FRAME as unit
@@ -297,7 +297,7 @@ class ObjectAllocateTests(unittest.TestCase):
 TAKE_INTO_FIELD = BIND.replace("exits(next, raise)", "exits(next, miss, raise)") + """
 point py.M.Taken(current, next_head, clear) keep(s) spent(f) defs(dst);
 
-extern helper @run_python()
+leaf @run_python()
   -> Unit
   effects(runs_python)
   c RUN_PYTHON as unit
@@ -353,7 +353,7 @@ class FactsInTheLoweringTests(unittest.TestCase):
 
 
 DROP = """
-extern helper @drop(%v: O)
+leaf @drop(%v: O)
   -> Unit
   effects(releases)
   c DROP as unit
@@ -395,10 +395,10 @@ class AllocateTests(unittest.TestCase):
     def test_init_unset(self):
         src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
                             "  call.Leaf @drop(%code) : Unit\n")
-        src = src.replace("extern helper @code_of", "extern helper @drop(%v: O)\n"
+        src = src.replace("leaf @code_of", "leaf @drop(%v: O)\n"
                           "  -> Unit\n  effects(releases)\n  c DROP as unit\n"
                           "  evidence(\n    review: \"r\",\n    contract: \"c\");\n\n"
-                          "extern helper @code_of")
+                          "leaf @code_of")
         self.assertIn(
             (50, 3, "allocation: cf.Exit result: c (made by frame.Allocate t, n at "
                     "a.rop:45) escapes with Frame.executable unset"),
@@ -428,11 +428,11 @@ class AllocateTests(unittest.TestCase):
         src = ALLOC.replace("  obj.InitField %c, Frame.previous, %f\n",
                             "  call.Leaf @publish_frame(%c) : Unit\n"
                             "  obj.InitField %c, Frame.previous, %f\n")
-        src = src.replace("extern helper @code_of", "extern helper @publish_frame(%c: NewFrame)\n"
+        src = src.replace("leaf @code_of", "leaf @publish_frame(%c: NewFrame)\n"
                           "  -> Unit\n  effects(writes)\n  borrows(c)\n"
                           "  c PUBLISH as unit\n"
                           "  evidence(\n    review: \"r\",\n    contract: \"c\");\n\n"
-                          "extern helper @code_of")
+                          "leaf @code_of")
         self.assertEqual(alloc_diagnostics(src), [
             (50, 3, "allocation: obj.InitField c, Frame.previous, f: c is not an "
                     "unescaped allocation"),
@@ -550,7 +550,7 @@ const obj.TestHeapFlag: U64 c Py_TPFLAGS_HEAPTYPE = 512;
 
 const obj.TestBuilt: Bool c TEST_BUILT;
 
-extern helper @touch(%i: U64)
+leaf @touch(%i: U64)
   -> Unit
   effects(writes)
   c TOUCH as unit
@@ -737,7 +737,7 @@ arm py.X.Any shared
 
 
 RUN_ROW = """
-extern helper @test_run(%v: B)
+leaf @test_run(%v: B)
   -> Unit
   effects(runs_python)
   c TEST_RUN as unit
@@ -919,7 +919,7 @@ macro obj.TestStoreMember(%v: B, %r: Recipe<Attr>, %x: B)
   cf.Exit absent
 }
 
-extern helper @test_discard(%z: Maybe<O>)
+leaf @test_discard(%z: Maybe<O>)
   -> Unit
   effects(releases)
   c TEST_DISCARD as unit

@@ -51,7 +51,7 @@ macro frame.GetattrAtOrigin(%n: Name, %a0: B)
   cf.Exit err(%e)
 }
 
-extern helper @value_getattr(%v: B, %n: Name)
+leaf @value_getattr(%v: B, %n: Name)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyValue_GetAttr as value_or_null
@@ -65,7 +65,7 @@ extern helper @value_getattr(%v: B, %n: Name)
 // collecting mode fills the site's entry, records the observation in the
 // site's poly table and answers with the arm family that the receiver
 // stands for.  Arms that are not written nominate "none".
-extern helper @classify_getattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
+leaf @classify_getattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(instance(%r: Recipe<Attr>), shape(%r: Recipe<Attr>), module(%r: Recipe<Attr>), hint(%r: Recipe<Attr>), value_slot(%r: Recipe<Attr>), pointer_slot(%r: Recipe<Attr>), class_(%r: Recipe<Attr>), nondescriptor_values(%r: Recipe<Attr>), nondescriptor_no_dict(%r: Recipe<Attr>), getset(%r: Recipe<Attr>), property(%r: Recipe<Attr>), getattribute_overridden(%r: Recipe<Attr>), none())
   effects(reads, writes)
   feedback(read(entry), write(entry))
@@ -76,7 +76,7 @@ extern helper @classify_getattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
     contract: "Writes the site's entry and poly table and sets no handler. No Python runs: the"
               "lookups are NoAlloc.");
 
-extern helper @poly_shape_ready(%at: Site, %f: Fb<Attr>)
+leaf @poly_shape_ready(%at: Site, %f: Fb<Attr>)
   -> Bool
   effects(reads)
   feedback(read(entry))
@@ -186,7 +186,7 @@ macro frame.GetsetAtOrigin(%recipe: Recipe<Attr>, %a0: B)
   cf.Exit err(%e)
 }
 
-extern helper @value_getset_read(%recipe: Recipe<Attr>, %v: B)
+leaf @value_getset_read(%recipe: Recipe<Attr>, %v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyAttr_GetSetRead as value_or_null
@@ -224,7 +224,7 @@ arm py.GetAttr.GetSet inline entry(getset)
 // of the loading activation, as golden87's LOAD_ATTR_PROPERTY and
 // LOAD_ATTR_GETATTRIBUTE_OVERRIDDEN pushed it.  The recipe holds the type
 // version, the function's version and the function itself.
-extern helper @attr_frame_ready(%t: Thread, %r: Recipe<Attr>)
+leaf @attr_frame_ready(%t: Thread, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
   c _PyAttr_FrameReady as bool
@@ -233,7 +233,7 @@ extern helper @attr_frame_ready(%t: Thread, %r: Recipe<Attr>)
             "the function's version is the recipe's and the thread has frame space for its frame.",
     contract: "Reads the function and its code; no memory, no failure.");
 
-extern helper @push_property(%t: Thread, %f: Frame, %at: Site, o: Src, %r: Recipe<Attr>)
+leaf @push_property(%t: Thread, %f: Frame, %at: Site, o: Src, %r: Recipe<Attr>)
   -> NewFrame
   effects(reads, writes, releases)
   spends(o)
@@ -244,7 +244,7 @@ extern helper @push_property(%t: Thread, %f: Frame, %at: Site, o: Src, %r: Recip
     contract: "Infallible: the guards checked the version and the frame space. A local owner is"
               "counted.");
 
-extern helper @push_getattribute(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name, %r: Recipe<Attr>)
+leaf @push_getattribute(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name, %r: Recipe<Attr>)
   -> NewFrame
   effects(reads, writes, releases)
   spends(o)
@@ -303,7 +303,7 @@ arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden)
 // property with a Python getter or a Python __getattribute__ that
 // the specializer would take (the guards of the two arms above, found by the
 // lookup of the specializer's)
-extern helper @attr_frame_claimable(%t: Thread, %o: B, %n: Name)
+leaf @attr_frame_claimable(%t: Thread, %o: B, %n: Name)
   -> Bool
   effects(reads)
   c _PyAttr_FrameClaimable as bool
@@ -314,7 +314,7 @@ extern helper @attr_frame_claimable(%t: Thread, %o: B, %n: Name)
     contract: "Reads the owner's type and the function; no memory, no failure. The answer holds"
               "until Python runs.");
 
-extern helper @push_attr_frame(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name)
+leaf @push_attr_frame(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name)
   -> NewFrame
   effects(reads, writes, releases)
   spends(o)
@@ -385,7 +385,7 @@ macro fb.AdmittedShape(%f: Fb<Attr>)
 
 // The row of a poly table for the owner's type and shape: the whole
 // recipe of that observation.
-extern helper @poly_shape(%fr: Frame, %f: Fb<Attr>, %o: Obj)
+leaf @poly_shape(%fr: Frame, %f: Fb<Attr>, %o: Obj)
   cases(hit(%r: Recipe<Attr>), absent())
   effects(reads)
   feedback(read(entry.rows))
@@ -843,7 +843,7 @@ macro obj.ReceiverValid(%o: Obj, %r: Recipe<Attr>)
   cf.Exit true
 }
 
-extern helper @poly_method(%fr: Frame, %f: Fb<Attr>, %o: Obj)
+leaf @poly_method(%fr: Frame, %f: Fb<Attr>, %o: Obj)
   cases(hit(%r: Recipe<Attr>), absent())
   effects(reads)
   feedback(read(entry.rows))
@@ -870,7 +870,7 @@ macro frame.GetmethodAtOrigin(%n: Name, %a0: B)
 
 // The callable, and the receiver as an owner when the callable is an unbound
 // method (absent when the attribute itself was found)
-extern helper @value_getmethod(%v: B, %n: Name)
+leaf @value_getmethod(%v: B, %n: Name)
   cases(ok(%f: O, %s: Maybe<O>), err(%e: Err))
   effects(runs_python, raises)
   c _PyAttr_GetMethod as value_out_or_null
@@ -880,7 +880,7 @@ extern helper @value_getmethod(%v: B, %n: Name)
     contract: "The receiver is borrowed; the callable owned and the self owned or absent, or NULL"
               "with an exception set. Callbacks: arbitrary Python.");
 
-extern helper @classify_getmethod(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
+leaf @classify_getmethod(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(method_values(%r: Recipe<Attr>), no_dict(%r: Recipe<Attr>), lazy_dict(%r: Recipe<Attr>), classmethod(%r: Recipe<Attr>), module(%r: Recipe<Attr>), none())
   effects(reads, writes)
   feedback(read(entry), write(entry))
@@ -889,7 +889,7 @@ extern helper @classify_getmethod(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
     review: "specialize.c attr_classify: as classify_getattr, for a word with the method bit.",
     contract: "Writes the site's entry and poly table and sets no handler.");
 
-extern helper @poly_method_ready(%at: Site, %f: Fb<Attr>)
+leaf @poly_method_ready(%at: Site, %f: Fb<Attr>)
   -> Bool
   effects(reads)
   feedback(read(entry))

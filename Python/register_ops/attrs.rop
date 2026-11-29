@@ -21,7 +21,7 @@ point py.AttrWrite.DeleteDone(current, next_head, clear) keep(value) spent(obj) 
 
 point py.AttrWrite.DeleteFailed(current, site, pending) keep(value) spent(obj) defs();
 
-extern helper @value_setattr(%o: B, %n: Name, %v: B)
+leaf @value_setattr(%o: B, %n: Name, %v: B)
   cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SetAttr as int_zero_ok
@@ -31,7 +31,7 @@ extern helper @value_setattr(%o: B, %n: Name, %v: B)
               "set. Callbacks: arbitrary Python (a descriptor, __setattr__, a finalizer of the old"
               "value).");
 
-extern helper @value_delattr(%o: B, %n: Name)
+leaf @value_delattr(%o: B, %n: Name)
   cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_DelAttr as int_zero_ok
@@ -69,7 +69,7 @@ macro frame.DelattrAtOrigin(%n: Name, %a0: B)
 // The kind of store the site's receiver stands for, nominated by the same
 // analysis as the loads (specialize.c attr_classify, with the store's
 // descriptor rules) and installed by the macro below.
-extern helper @classify_setattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
+leaf @classify_setattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(instance(%r: Recipe<Attr>), shape(%r: Recipe<Attr>), shape_add(%r: Recipe<Attr>), hint(%r: Recipe<Attr>), slot(%r: Recipe<Attr>), none())
   effects(reads, writes)
   feedback(read(entry), write(entry))
@@ -398,7 +398,7 @@ macro obj.StoreInstanceLocked(%v: B, %r: Recipe<Attr>, %x: B)
 // A store that filled a vacant inline value: the slot joins the insertion
 // order, and under shapes the owner follows the transition that
 // obj.StoreValuesReady found
-extern helper @append_values_slot(%v: B, %r: Recipe<Attr>)
+leaf @append_values_slot(%v: B, %r: Recipe<Attr>)
   -> Unit
   effects(reads, writes)
   c _PyAttr_AppendValuesSlot as unit
@@ -431,7 +431,7 @@ macro obj.StoreMemberLocked(%v: B, %r: Recipe<Attr>, %x: B)
 // The hinted entry of the managed dictionary.  The lock is the dictionary's,
 // which the owner holds: a borrow of it cannot cross the store's writes into
 // a locked macro, so the row stays C.
-extern helper @store_hinted_locked(%v: B, %n: Name, %r: Recipe<Attr>, %x: B)
+leaf @store_hinted_locked(%v: B, %n: Name, %r: Recipe<Attr>, %x: B)
   cases(hit(%old: O), absent())
   effects(reads, writes)
   c _PyRop_StoreHintedLocked as bool_out_hit
@@ -445,7 +445,7 @@ extern helper @store_hinted_locked(%v: B, %n: Name, %r: Recipe<Attr>, %x: B)
 // inline values, and the owner takes the recipe's shape (shape_to).  The slot
 // is filled before the shape names it, so a reader that sees the new shape
 // reads a filled slot.
-extern helper @append_shape_slot(%v: B, %r: Recipe<Attr>)
+leaf @append_shape_slot(%v: B, %r: Recipe<Attr>)
   -> Unit
   effects(reads, writes)
   c _PyAttr_AppendShapeSlot as unit
@@ -627,7 +627,7 @@ point py.SuperAttrExplicit.Done(current, next_head, clear) keep() spent(parts) d
 
 point py.SuperAttrExplicit.Failed(current, site, pending) keep() spent(parts) defs();
 
-extern helper @super_lookup(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_lookup(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, allocates, writes, releases)
   spends(parts)
@@ -638,7 +638,7 @@ extern helper @super_lookup(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, 
     contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor).");
 
-extern helper @super_lookup_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_lookup_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, allocates, writes, releases)
   spends(parts)
@@ -651,7 +651,7 @@ extern helper @super_lookup_observed(%t: Thread, %f: Frame, %at: Site, parts: Sp
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor); a callback that"
               "raises in C_RETURN closes the super object.");
 
-extern helper @super_lookup_explicit(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_lookup_explicit(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, allocates, writes, releases)
   spends(parts)
@@ -662,7 +662,7 @@ extern helper @super_lookup_explicit(%t: Thread, %f: Frame, %at: Site, parts: Sp
     contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor).");
 
-extern helper @super_lookup_explicit_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_lookup_explicit_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, allocates, writes, releases)
   spends(parts)
@@ -686,7 +686,7 @@ extern primitive obj.SuperBuiltinReady(parts: Span<Src>)
             "is PySuper_Type, the class is a type.",
     contract: "Reads the first two parts; no memory write, no callee.");
 
-extern helper @super_lookup_builtin(parts: Span<Src>, %n: Name)
+leaf @super_lookup_builtin(parts: Span<Src>, %n: Name)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, allocates, writes, releases)
   spends(parts)
@@ -699,7 +699,7 @@ extern helper @super_lookup_builtin(parts: Span<Src>, %n: Name)
 
 // Whether the site's operands are the builtin super and a class, as the
 // old _Py_Specialize_LoadSuperAttr tested them
-extern helper @classify_super(parts: Span<Src>, %at: Site, %f: Fb<Super>)
+leaf @classify_super(parts: Span<Src>, %at: Site, %f: Fb<Super>)
   cases(builtin(), none())
   effects(reads)
   c _PyRop_ClassifySuper as case_index
@@ -871,7 +871,7 @@ point py.SuperMethodExplicit.Failed(current, site, pending) keep() spent(parts) 
 
 // The generic and observed lookups bind the result, so they have no receiver
 // to publish
-extern helper @super_method(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_method(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
   cases(ok(%z: O, %s: Maybe<O>), err(%e: Err))
   effects(runs_python, raises, allocates, writes, releases)
   spends(parts)
@@ -882,7 +882,7 @@ extern helper @super_method(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, 
     contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor).");
 
-extern helper @super_method_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_method_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
   cases(ok(%z: O, %s: Maybe<O>), err(%e: Err))
   effects(runs_python, raises, allocates, writes, releases)
   spends(parts)
@@ -895,7 +895,7 @@ extern helper @super_method_observed(%t: Thread, %f: Frame, %at: Site, parts: Sp
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor); a callback that"
               "raises in C_RETURN closes the super object.");
 
-extern helper @super_method_explicit(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_method_explicit(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
   cases(ok(%z: O, %s: Maybe<O>), err(%e: Err))
   effects(runs_python, raises, allocates, writes, releases)
   spends(parts)
@@ -905,7 +905,7 @@ extern helper @super_method_explicit(%t: Thread, %f: Frame, %at: Site, parts: Sp
     contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor).");
 
-extern helper @super_method_explicit_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_method_explicit_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
   cases(ok(%z: O, %s: Maybe<O>), err(%e: Err))
   effects(runs_python, raises, allocates, writes, releases)
   spends(parts)
@@ -921,7 +921,7 @@ extern helper @super_method_explicit_observed(%t: Thread, %f: Frame, %at: Site, 
 // The old LOAD_SUPER_ATTR_METHOD: the lookup asks for an unbound method when
 // the receiver's type has the generic getattro, and then the receiver moves
 // from the parts to the second output
-extern helper @super_lookup_builtin_method(parts: Span<Src>, %n: Name)
+leaf @super_lookup_builtin_method(parts: Span<Src>, %n: Name)
   cases(ok(%f: O, %s: Maybe<O>), err(%e: Err))
   effects(runs_python, raises, allocates, writes, releases)
   spends(parts)
@@ -1097,7 +1097,7 @@ point py.SpecialLookup.Failed(current, site, pending) keep() spent(obj) defs();
 // The method and the receiver as an owner when the method is unbound.  A
 // missing method raises the protocol's TypeError, with the suggestion of the
 // asynchronous protocol when the type has that one.
-extern helper @value_lookup_special(%o: B, %which: Enum<Special>)
+leaf @value_lookup_special(%o: B, %which: Enum<Special>)
   cases(ok(%f: O, %s: Maybe<O>), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_LookupSpecial as value_out_or_null

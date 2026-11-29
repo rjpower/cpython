@@ -349,6 +349,8 @@ class Parser:
             return self.macro()
         if word == "extern":
             return self.extern()
+        if word == "leaf" or word == "pure":
+            return self.leaf()
         if word == "layout":
             return self.layout()
         if word == "fact":
@@ -356,7 +358,7 @@ class Parser:
         if word == "const":
             return self.constant()
         raise self.error(f"expected a declaration (enum, family, point, arm, macro, "
-                         f"extern, layout, fact, const), found '{word or 'end of file'}'")
+                         f"extern, leaf, pure leaf, layout, fact, const), found '{word or 'end of file'}'")
 
     def constant(self) -> Extern:
         """`const dialect.Name: T c SYM [= N];`: a named C constant
@@ -688,11 +690,23 @@ class Parser:
         tok = self.ident("a row kind")
         if tok.text == RowKind.constant.value:
             raise self.error("a constant is declared `const name: T c SYMBOL`", tok)
-        if tok.text not in (RowKind.primitive.value, RowKind.helper.value):
-            raise self.error(f"'{tok.text}' is not a row kind (one of: primitive, helper)",
-                             tok)
-        kind = RowKind(tok.text)
-        name = self.op_name("a row name") if kind is RowKind.primitive else self.leaf_name()
+        if tok.text == "helper":
+            raise self.error("an opaque C function is declared `leaf @row(...)`, or "
+                             "`pure leaf @row(...)` if it folds on constants", tok)
+        if tok.text != RowKind.primitive.value:
+            raise self.error(f"'{tok.text}' is not an extern kind (`extern primitive`; "
+                             "a C function is a `leaf`)", tok)
+        return self.row(start, RowKind.primitive, self.op_name("a row name"), False)
+
+    def leaf(self) -> Extern:
+        """`leaf @row(...)` or `pure leaf @row(...)`"""
+        start = self.take()
+        pure = start.text == "pure"
+        if pure:
+            self.expect("leaf")
+        return self.row(start, RowKind.leaf, self.leaf_name(), pure)
+
+    def row(self, start: Tok, kind: RowKind, name: Tok, pure: bool) -> Extern:
         self.where = name.text
         schemas = self.schema_params()
         params = self.params(schemas)
@@ -716,7 +730,7 @@ class Parser:
             binding = CBinding(symbol.text, convention.text, evidence, c.span, inline)
         self.expect(";")
         return Extern(kind, name.text, schemas, params, result, contract, test,
-                      binding, start.span)
+                      binding, start.span, pure)
 
     def op_name(self, what: str) -> Tok:
         """`dialect.Name` of an operation row or macro"""

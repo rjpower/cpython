@@ -163,7 +163,7 @@ class ParseTests(unittest.TestCase):
         # d[] = s[] and d[] = dup(s[]) bind span operands; d[] = v binds the
         # items of a Span<O> value
         text = """\
-extern helper @h() -> Span<O>
+leaf @h() -> Span<O>
   effects()
   pending;
 
@@ -186,6 +186,26 @@ arm py.F.A shared
         self.assertIn("frame.Publish {d[] = s[], e[] = own.Dup t[], f[] = %v}", printed)
         self.assertEqual(rop_syntax.parse(printed, "t.rop"), rop_syntax.parse(text, "t.rop"))
 
+    def test_leaf_forms(self):
+        text = """\
+leaf @a(%v: B)
+  -> Unit
+  effects(reads)
+  pending;
+
+pure leaf @b(%v: I64)
+  -> O
+  effects(allocates)
+  pending;
+"""
+        a, b = rop_syntax.parse(text, "t.rop").decls
+        self.assertEqual((a.kind, a.pure), (rop_model.RowKind.leaf, False))
+        self.assertEqual((b.kind, b.pure), (rop_model.RowKind.leaf, True))
+        printed = rop_print.print_file(rop_syntax.parse(text, "t.rop"))
+        self.assertIn("\nleaf @a(%v: B)\n", "\n" + printed)
+        self.assertIn("\npure leaf @b(%v: I64)\n", "\n" + printed)
+        self.assertEqual(rop_syntax.parse(printed, "t.rop"), rop_syntax.parse(text, "t.rop"))
+
     def test_family_clause(self):
         text = """family py.F(x: Src)
   exits(next) events(CALL, C_RETURN);
@@ -203,10 +223,13 @@ arm py.F.A shared
          "expected a statement or a terminator, found 'tail'"),
         ("point py.F.P(current, site, pending) keep() spent() defs() held(x);", 1, 60,
          "expected ';', found 'held'"),
-        ("extern helper @h() -> Unit effects() exits(next) pending;", 1, 38,
+        ("leaf @h() -> Unit effects() exits(next) pending;", 1, 29,
          "a row's exits are its cases: no 'exits' clause"),
         ("extern routine r() -> Unit effects() pending;", 1, 8,
-         "'routine' is not a row kind (one of: primitive, helper)"),
+         "'routine' is not an extern kind (`extern primitive`; a C function is a `leaf`)"),
+        ("extern helper @h() -> Unit effects() pending;", 1, 8,
+         "an opaque C function is declared `leaf @row(...)`, or `pure leaf @row(...)` if it "
+         "folds on constants"),
         ("family py.F(x: Src) exits(next) events(CALLS);", 1, 40,
          "'CALLS' is not a monitoring event (one of: PY_START, PY_RESUME, PY_RETURN, "
          "PY_YIELD, CALL, JUMP, BRANCH, BRANCH_LEFT, BRANCH_RIGHT, STOP_ITERATION, "
@@ -236,14 +259,14 @@ arm py.F.A shared
         ("point py.F.P(current, here, clear) keep() spent() defs();", 1, 23,
          "'here' is not a pc role (one of: site, next_head, target, resume_head, "
          "saved_origin, left)"),
-        ("extern helper @h() -> Unit effects() c h as value evidence();", 1, 60,
+        ("leaf @h() -> Unit effects() c h as value evidence();", 1, 51,
          "expected at least one item"),
         # A loop body is straight-line: it has no exits
         ("arm py.F.A inline effects() feedback() exits(next) { ^entry:\n"
          "  cf.Each %k = 0 to 2 {\n    cf.Exit next\n  }\n  cf.Exit next\n}", 3, 5,
          "a cf.Each body holds lets and loops only: it has no exits"),
         ("frobnicate", 1, 1, "expected a declaration (enum, family, point, arm, macro, "
-         "extern, layout, fact, const), found 'frobnicate'"),
+         "extern, leaf, pure leaf, layout, fact, const), found 'frobnicate'"),
     ]
 
     def test_syntax_errors(self):
@@ -277,18 +300,18 @@ extern primitive val.Scale(%v: B)
   effects()
   pending;
 
-extern helper @box(%v: Scaled51)
+leaf @box(%v: Scaled51)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises)
   pending;
 
-extern helper @tick<K>(%f: Fb<K>)
+leaf @tick<K>(%f: Fb<K>)
   cases(quiet(), due(%t: Ticket<K>))
   effects(reads, writes)
   feedback(read(counter))
   pending;
 
-extern helper @op(%o: Enum<Op>, s: Span<Src>)
+leaf @op(%o: Enum<Op>, s: Span<Src>)
   -> Unit
   effects(writes)
   pending;
@@ -348,7 +371,7 @@ arm py.F.G shared
 CHECK_CASES = [
     ('enum', '%o: Enum<Op>',
      '%o: Enum<Opp>', [
-         (32, 20, 'Enum<Opp>: no enum Opp is declared'),
+         (32, 11, 'Enum<Opp>: no enum Opp is declared'),
          (60, 17, 'op: argument o is Enum<Opp>; PLUS is Enum<Op>'),
          (81, 19, 'op: argument o is Enum<Opp>; MINUS is Enum<Op>'),
      ]),
@@ -878,7 +901,7 @@ arm py.F.A inline
 }
 """,
          []),
-        ("""extern helper @h(%v: B)
+        ("""leaf @h(%v: B)
   -> O
   effects()
   ensures(result.val.IsObject(result, int))
@@ -886,7 +909,7 @@ arm py.F.A inline
 """,
          [(4, 18, "fact val.IsObject takes no type argument")]),
         # The declaration gives a fact's subjects and type parameter
-        ("""extern helper @h(%v: B)
+        ("""leaf @h(%v: B)
   -> Unit
   effects()
   requires(obj.IsExact(v, long))
@@ -895,7 +918,7 @@ arm py.F.A inline
          [(4, 12, "fact obj.IsExact names a builtin type last"),
           (4, 12, "fact obj.IsExact takes 1 subject, not 2"),
           (4, 12, "fact obj.IsExact(v, long): no operand long")]),
-        ("""extern helper @h(%v: B)
+        ("""leaf @h(%v: B)
   -> Unit
   effects()
   requires(obj.IsExact(), exact(v))
@@ -904,7 +927,7 @@ arm py.F.A inline
          [(4, 12, "fact obj.IsExact names a builtin type last"),
           (4, 12, "fact obj.IsExact takes 1 subject, not 0"),
           (4, 27, "fact exact is not a declared fact (lib/facts.rop)")]),
-        ("""extern helper @h(%v: B)
+        ("""leaf @h(%v: B)
   -> O
   effects()
   ensures(result.obj.IsExact(result, frozenset))
@@ -917,7 +940,7 @@ arm py.F.A inline
 
 point py.F.Done(current, next_head, clear) keep() spent(x) defs(d, e);
 
-extern helper @h(%v: B)
+leaf @h(%v: B)
   -> Maybe<O>
   effects()
   pending;
@@ -940,7 +963,7 @@ arm py.F.A inline
 
 point py.F.Done(current, next_head, clear) keep() spent(x) defs(d);
 
-extern helper @h(%v: B)
+leaf @h(%v: B)
   -> Maybe<O>
   effects()
   pending;
@@ -960,14 +983,14 @@ arm py.F.A inline
          []),
         # Parameter modes: borrows names a linear parameter, spends a source
         # one, and spending takes the source out of its home (writes)
-        ("""extern helper @h(%a: Pin, s: Span<Src>, %e: Err)
+        ("""leaf @h(%a: Pin, s: Span<Src>, %e: Err)
   -> Err
   effects(writes, releases)
   borrows(a)
   spends(s)
   pending;
 """, []),
-        ("""extern helper @h(%v: B, s: Src)
+        ("""leaf @h(%v: B, s: Src)
   -> Unit
   effects(writes, releases)
   borrows(v)

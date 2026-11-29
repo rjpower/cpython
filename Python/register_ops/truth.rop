@@ -193,7 +193,7 @@ macro fb.SlotApplies(%f: Fb<Truth>, %v: B)
 }
 
 // The truth of any value: yes, no, or the exception
-extern helper @value_truth(%v: B)
+leaf @value_truth(%v: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_ValueTruth as int_truth
@@ -202,7 +202,7 @@ extern helper @value_truth(%v: B)
             "the type's nb_bool, mp_length and sq_length.",
     contract: "The operand is borrowed on every path. Callbacks: __bool__ or __len__.");
 
-extern helper @slot_truth(%v: B)
+leaf @slot_truth(%v: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SlotTruth as int_truth
@@ -231,7 +231,7 @@ extern primitive arith.BranchKeeps(%mode: Enum<BranchMode>)
 // Adaptation (addendum section 2)
 
 // Records the operand's type version in the entry, as specialize_truth begins
-extern helper @begin_truth(%f: Fb<Truth>, %v: B)
+leaf @begin_truth(%f: Fb<Truth>, %v: B)
   -> Unit
   effects(writes)
   feedback(write(entry.type_version))
@@ -242,7 +242,7 @@ extern helper @begin_truth(%f: Fb<Truth>, %v: B)
 
 // A heap type with no __bool__ or __len__ (its version is then the guard), or
 // a type whose slots decide: hit stores the validated version in the entry
-extern helper @validate_plain(%f: Fb<Truth>, %v: B)
+leaf @validate_plain(%f: Fb<Truth>, %v: B)
   cases(hit(), absent())
   effects(reads, writes)
   feedback(write(entry.type_version))
@@ -253,7 +253,7 @@ extern helper @validate_plain(%f: Fb<Truth>, %v: B)
             "accepts, through _PyType_Validate.",
     contract: "No Python. May assign a type version. hit: the entry holds it.");
 
-extern helper @validate_slot(%f: Fb<Truth>, %v: B)
+leaf @validate_slot(%f: Fb<Truth>, %v: B)
   cases(hit(), absent())
   effects(reads, writes)
   feedback(write(entry.type_version))
@@ -935,7 +935,7 @@ point py.Jump.PollFailed(current, site, pending) keep() spent() defs();
 point py.Jump.EventFailed(current, site, pending) keep() spent() defs();
 
 // The word's JUMP event, which a callback may raise from or move the frame
-extern helper @jump_event(%t: Thread, %f: Frame, %at: Site)
+leaf @jump_event(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))

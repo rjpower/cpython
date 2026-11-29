@@ -25,7 +25,7 @@ point py.CleanupThrow.Done(current, target, clear) keep() spent(send, exc) defs(
 point py.CleanupThrow.Raised(current, site, pending) keep(send, exc) spent() defs();
 
 // Whether the exception is a StopIteration
-extern helper @is_stop_iteration(%e: B)
+leaf @is_stop_iteration(%e: B)
   -> Bool
   effects(reads)
   c _PyRop_IsStopIteration as bool
@@ -34,7 +34,7 @@ extern helper @is_stop_iteration(%e: B)
     contract: "A subtype test of the exception's class; no allocation, no callback.");
 
 // The value of a StopIteration, a new owner (None when it has none)
-extern helper @stop_iteration_value(%e: B)
+leaf @stop_iteration_value(%e: B)
   -> O
   effects(reads)
   c _PyRop_StopIterationValue as value
@@ -81,7 +81,7 @@ point py.EndAsyncFor.Raised(current, site, pending) keep(iter, exc) spent() defs
 point py.EndAsyncFor.EventFailed(current, site, pending) keep(iter, exc) spent() defs();
 
 // Whether the exception is a StopAsyncIteration
-extern helper @is_stop_async_iteration(%e: B)
+leaf @is_stop_async_iteration(%e: B)
   -> Bool
   effects(reads)
   c _PyRop_IsStopAsyncIteration as bool
@@ -91,7 +91,7 @@ extern helper @is_stop_async_iteration(%e: B)
 
 // The BRANCH_RIGHT event of the word, reported at the SEND that it names.
 // The callbacks run Python, may fail, and may move the frame.
-extern helper @end_async_for_event(%t: Thread, %f: Frame, %at: Site)
+leaf @end_async_for_event(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
@@ -163,7 +163,7 @@ point py.WithExit.Failed(current, site, pending) keep(exit_fn, self, exc) spent(
 // __exit__(type(exc), exc, exc.__traceback__), unbound when `self` is there;
 // None for a missing traceback.  The call rejects a value that is no callable
 // with upstream's TypeError.  The operands are borrowed.
-extern helper @with_exit_call(%fn: B, %self: B, %exc: B)
+leaf @with_exit_call(%fn: B, %self: B, %exc: B)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, allocates, runs_python, raises)
   c _PyRop_WithExitCall as value_or_null
@@ -173,7 +173,7 @@ extern helper @with_exit_call(%fn: B, %self: B, %exc: B)
               "result, or the exception set.");
 
 // The same for a bound method: no `self`
-extern helper @with_exit_bound(%fn: B, %exc: B)
+leaf @with_exit_bound(%fn: B, %exc: B)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, allocates, runs_python, raises)
   c _PyRop_WithExitBound as value_or_null

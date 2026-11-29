@@ -264,13 +264,13 @@ class DebtKind(enum.Enum):
 
 
 class RowKind(enum.Enum):
-    """`extern` kinds: a value primitive (has a leaf lowering) and an
-    out-of-line helper (SysV call).  A row that leaves the word itself is a
-    helper bound with the `transfer` convention.  `constant` is a `const`
-    declaration: a named C constant expression, used as a nullary
-    operation."""
+    """Row kinds: `extern primitive`, a value primitive (has a leaf
+    lowering), and `leaf`, an opaque out-of-line C function (SysV call;
+    jit.md 3.7).  A row that leaves the word itself is a leaf bound with the
+    `transfer` convention.  `constant` is a `const` declaration: a named C
+    constant expression, used as a nullary operation."""
     primitive = "primitive"
-    helper = "helper"
+    leaf = "leaf"
     constant = "constant"
 
 

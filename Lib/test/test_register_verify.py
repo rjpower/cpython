@@ -30,7 +30,7 @@ def verify_source(src: str, filename: str = "base.rop") -> list[tuple[int, int, 
 
 
 # A release row of the fixture: one that may drain the finalizer queue
-CLOSE_ONE = """extern helper @close_one()
+CLOSE_ONE = """leaf @close_one()
   -> Unit
   effects(releases)
   pending;"""
@@ -74,14 +74,14 @@ extern primitive val.Add(%a: Scaled51, %b: Scaled51)
   ensures(over.val.IntOutsideInline(w))
   pending;
 
-extern helper @box(%v: I64)
+leaf @box(%v: I64)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises)
   requires(val.IntOutsideInline(v))
   ensures(ok.obj.IsExact(z, int))
   pending;
 
-extern helper @op(%a: B, %b: B)
+leaf @op(%a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   pending;
@@ -98,7 +98,7 @@ extern primitive val.AsObj(%v: B)
   requires(val.IsObject(v))
   pending;
 
-extern helper @slot_recipe(%f: Fb<Binary>)
+leaf @slot_recipe(%f: Fb<Binary>)
   cases(hit(%r: Recipe<Binary>), absent())
   effects(reads)
   feedback(read(entry.descr))
@@ -128,7 +128,7 @@ extern primitive val.Slot(%o: Obj, %r: Recipe<Binary>)
 // that name would declare it twice.
 //
 
-extern helper @scribble()
+leaf @scribble()
   -> Unit
   effects(writes)
   pending;
@@ -138,59 +138,59 @@ extern primitive val.Peek(%v: B)
   effects(reads)
   pending;
 
-extern helper @op3(%a: B, %b: B)
+leaf @op3(%a: B, %b: B)
   cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
   effects(runs_python, raises)
   pending;
 
-extern helper @alloc()
+leaf @alloc()
   -> Unit
   effects(allocates)
   pending;
 
-extern helper @unpin(%a: Pin)
+leaf @unpin(%a: Pin)
   -> Unit
   effects(releases)
   pending;
 
-extern helper @close_one()
+leaf @close_one()
   -> Unit
   effects(releases)
   pending;
 
-extern helper @tick<K>(%f: Fb<K>)
+leaf @tick<K>(%f: Fb<K>)
   cases(quiet(), due())
   effects(reads, writes)
   feedback(read(counter), write(counter))
   pending;
 
-extern helper @install<K>(%f: Fb<K>, %c: Candidate<K>)
+leaf @install<K>(%f: Fb<K>, %c: Candidate<K>)
   cases(changed(%t: Ticket<K>), same())
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
   pending;
 
-extern helper @commit<K>(%t: Ticket<K>)
+leaf @commit<K>(%t: Ticket<K>)
   -> Unit
   effects(writes)
   pending;
 
-extern helper @finish(%f: Fb<Binary>)
+leaf @finish(%f: Fb<Binary>)
   cases(done(%h: Head), err(%e: Err))
   effects(reads, raises)
   pending;
 
-extern helper @fill(%n: Size)
+leaf @fill(%n: Size)
   cases(ok(%s: Span<O>), err(%e: Err, %part: Span<O>))
   effects(allocates, raises)
   pending;
 
-extern helper @drop_all(%s: Span<O>)
+leaf @drop_all(%s: Span<O>)
   -> Unit
   effects(releases)
   pending;
 
-extern helper @new_frame()
+leaf @new_frame()
   cases(ok(%f: NewFrame), err(%e: Err))
   effects(allocates, raises)
   pending;
@@ -428,7 +428,7 @@ arm py.Two.Both inline
   cf.Exit next
 }
 
-extern helper @reenter()
+leaf @reenter()
   -> Unit
   effects(runs_python)
   pending;
@@ -692,7 +692,7 @@ extern primitive val.Scaled(%v: B)
   requires(val.IsInlineInt(v))
   pending;
 
-extern helper @reenter()
+leaf @reenter()
   -> Unit
   effects(runs_python)
   pending;
@@ -720,19 +720,19 @@ arm py.F.Bad split
         (28, 7, 'F.Bad', 'block parameter h: Src is a home; a block takes values'),
     ]),
     ('h02 unwrap moves the token', """\
-extern helper @is_present(%m: Maybe<O>)
+leaf @is_present(%m: Maybe<O>)
   -> Bool
   effects()
   borrows(m)
   test(val.Present(m))
   pending;
 
-extern helper @drop(%o: O)
+leaf @drop(%o: O)
   -> Unit
   effects(releases)
   pending;
 
-extern helper @drop_maybe(%o: Maybe<O>)
+leaf @drop_maybe(%o: Maybe<O>)
   -> Unit
   effects(releases)
   pending;
@@ -758,7 +758,7 @@ macro val.Bad(%m: Maybe<O>)
         (29, 3, 'val.Bad', 'ownership: call.Leaf @drop_maybe: m was already consumed by unwrap(m) at t.rop:27'),
     ]),
     ('h03 each consumes an owner made before it', """\
-extern helper @drop(%o: O)
+leaf @drop(%o: O)
   -> Unit
   effects(releases(nodrain))
   pending;
@@ -778,7 +778,7 @@ macro val.Bad(%o: O)
         (12, 3, 'val.Bad', 'each: cf.Each %i: o, made before the loop, is consumed by call.Leaf @drop at t.rop:13, once per iteration'),
     ]),
     ('h03 each body drains', """\
-extern helper @drop(%o: O)
+leaf @drop(%o: O)
   -> Unit
   effects(releases)
   pending;
@@ -858,7 +858,7 @@ macro val.TakeSlot(x: Src)
         (7, 3, 'val.TakeOne', 'effects: own.Take x may writes Frame.slots, which effects(writes(Tuple.size)) does not declare'),
     ]),
     ('releases(nodrain) beside runs_python', """\
-extern helper @call_and_drop(%o: O)
+leaf @call_and_drop(%o: O)
   -> Unit
   effects(runs_python, releases(nodrain))
   pending;
@@ -899,7 +899,7 @@ macro val.Bad(%v: B)
         (7, 3, 'val.Bad', 'each: cf.Each %i: d (made by own.Dup v at t.rop:8) is live at the end of the iteration'),
     ]),
     ('h03 each body runs Python', """\
-extern helper @call_out(%v: B)
+leaf @call_out(%v: B)
   -> Unit
   effects(runs_python)
   pending;
@@ -935,13 +935,13 @@ macro val.Bad(%l: Obj<List>)
         (8, 3, 'val.Bad', 'each: cf.Each %i = 0 to n: the bound is List.size, a atomic field; it is read from an init field, a feedback field or an immediate'),
     ]),
     ('h04 completion at redirect', """\
-extern helper @eat(s: Src)
+leaf @eat(s: Src)
   -> Unit
   effects(writes, releases)
   spends(s)
   pending;
 
-extern helper @frame_moved(%f: Frame)
+leaf @frame_moved(%f: Frame)
   cases(running(), redirected(%r: Route))
   effects(reads)
   pending;
@@ -967,12 +967,12 @@ arm py.F.Bad split
         (26, 3, 'F.Bad', 'points: cf.Exit redirect: x is spent by call.Leaf @eat at t.rop:21, but no publish names a point for it'),
     ]),
     ('h05 span of borrows', """\
-extern helper @call_all(%s: Span<B>)
+leaf @call_all(%s: Span<B>)
   -> Unit
   effects(runs_python)
   pending;
 
-extern helper @call_one(%b: B)
+leaf @call_one(%b: B)
   -> Unit
   effects(runs_python, switches_frame)
   pending;
@@ -1005,7 +1005,7 @@ arm py.F.Refused split
         (32, 3, 'F.Refused', 'borrow: v (read from home by use(x) at t.rop:31) crosses call.Leaf @call_one (switches_frame), which can invalidate it; pass an owner'),
     ]),
     ('h06 feedback write writes', """\
-extern helper @note(%f: Fb<Binary>)
+leaf @note(%f: Fb<Binary>)
   -> Unit
   effects(reads)
   feedback(write(entry))
@@ -1053,7 +1053,7 @@ arm py.F.Bad split
         (10, 3, 'F.Bad', 'effects: own.Take x may writes Frame.slots, which effects() does not declare'),
     ]),
     ('h10 feedback through a block parameter', """\
-extern helper @write(%f: Fb<Binary>)
+leaf @write(%f: Fb<Binary>)
   -> Unit
   effects(writes)
   feedback(write(entry))
@@ -1077,7 +1077,7 @@ arm py.F.Bad shared
         (18, 3, 'F.Bad', 'feedback: call.Leaf @write may write entry, which feedback() does not declare'),
     ]),
     ('lead1 one owner twice in a span', """\
-extern helper @drop(%s: Span<O>)
+leaf @drop(%s: Span<O>)
   -> Unit
   effects(releases)
   pending;
@@ -1096,7 +1096,7 @@ macro val.Bad(%o: O)
     ]),
     ('lead2 a let is bound to an operation',
      """\
-extern helper @write(%f: Fb<Binary>)
+leaf @write(%f: Fb<Binary>)
   -> Unit
   effects(writes)
   feedback(write(entry))
@@ -1154,7 +1154,7 @@ arm py.F.Bad inline
         (30, 3, 'F.Bad', 'points: cf.Exit next: the paths into it published different points (F.A, F.B); a joined exit needs a fresh checkpoint on each path'),
     ]),
     ('event row needs instrumented', """\
-extern helper @event(%at: Site)
+leaf @event(%at: Site)
   cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
@@ -1181,7 +1181,7 @@ arm py.F.Bad split
         (18, 3, 'F.Bad', 'facts: call.Leaf @event requires instrumented(site), which no dominating fact proves'),
     ]),
     ('row takes no destination', """\
-extern helper @put(d: Dst, %v: O)
+leaf @put(d: Dst, %v: O)
   -> Unit
   effects(writes)
   pending;
@@ -1192,11 +1192,11 @@ macro val.M(d: Span<Dst>)
   feedback()
   pending;
 """, [
-        (1, 20, 'put', 'parameter d:Dst: a row cannot write a home; return the value and publish it'),
+        (1, 11, 'put', 'parameter d:Dst: a row cannot write a home; return the value and publish it'),
         (6, 13, 'val.M', 'parameter d:Span<Dst>: a row cannot write a home; return the value and publish it'),
     ]),
     ('old of a local runs python', """\
-extern helper @take(%fr: Frame, x: Local)
+leaf @take(%fr: Frame, x: Local)
   cases(ok(%old: O), err(%e: Err))
   effects(reads, writes, raises)
   spends(x)
@@ -1301,13 +1301,13 @@ arm py.F.Read inline
         (19, 3, 'F.Read', 'facts: val.Peek requires val.Present(v), which no dominating fact proves'),
     ]),
     ('optional operand', """\
-extern helper @eat(s: Src)
+leaf @eat(s: Src)
   -> Unit
   effects(writes, releases)
   spends(s)
   pending;
 
-extern helper @present_src(x: Maybe<Src>)
+leaf @present_src(x: Maybe<Src>)
   -> Bool
   effects(reads)
   test(val.Present(x))
@@ -1336,7 +1336,7 @@ arm py.F.Bad shared
         (26, 3, 'F.Bad', 'facts: call.Leaf @eat reads the optional operand x: it requires val.Present(x), which no dominating fact proves'),
     ]),
     ('owners binding values', """\
-extern helper @split(%v: B)
+leaf @split(%v: B)
   -> Span<O>
   effects()
   pending;
@@ -1380,7 +1380,7 @@ arm py.F.Bad inline
         (11, 3, 'F.Bad', 'count takes one argument'),
     ]),
     ('owners binding retires', """\
-extern helper @split(%v: B)
+leaf @split(%v: B)
   -> Span<O>
   effects()
   pending;
@@ -1574,7 +1574,7 @@ point py.H.Held(current, site, pending) keep() spent() defs();
 
 point py.H.Done(current, next_head, clear) keep() spent(x) defs();
 
-extern helper @keep_o(%o: O)
+leaf @keep_o(%o: O)
   cases(ok(), err(%e: Err))
   effects(raises, releases)
   pending;
@@ -1594,7 +1594,7 @@ arm py.H.A inline
   cf.Raise py.H.Held, %e
 }
 
-extern helper @check(%f: Fb<Binary>)
+leaf @check(%f: Fb<Binary>)
   cases(ok(), err(%e: Err))
   effects(raises)
   pending;
@@ -1617,7 +1617,7 @@ extern primitive val.Admits(%v: B)
   effects()
   pending;
 
-extern helper @push(%t: Thread, fn: Src, a: Args)
+leaf @push(%t: Thread, fn: Src, a: Args)
   -> NewFrame
   effects(writes, releases)
   spends(fn, a)
@@ -1643,7 +1643,7 @@ point py.R.Delivered(caller, resume_head, clear) keep() spent(value) defs();
 
 point py.R.ConsumerFailed(consumer, saved_origin, pending) keep() spent(value) defs();
 
-extern helper @mark_departure()
+leaf @mark_departure()
   -> Unit
   effects(writes)
   pending;
@@ -1653,22 +1653,22 @@ extern primitive val.CallerOf(%f: Frame)
   effects(reads)
   pending;
 
-extern helper @unlink(%t: Thread, %f: Frame)
+leaf @unlink(%t: Thread, %f: Frame)
   -> DeadFrame
   effects(writes)
   pending;
 
-extern helper @retire_frame(%t: Thread, %d: DeadFrame)
+leaf @retire_frame(%t: Thread, %d: DeadFrame)
   -> Unit
   effects(releases)
   pending;
 
-extern helper @deliver(%c: Frame, %v: O)
+leaf @deliver(%c: Frame, %v: O)
   -> Head
   effects(writes)
   pending;
 
-extern helper @gen_return(%t: Thread, %v: O)
+leaf @gen_return(%t: Thread, %v: O)
   cases(return(%f: Frame, %h: Head), raise(%e: Err))
   effects(runs_python, writes, releases, raises, switches_frame)
   c GEN_RETURN as transfer
@@ -1932,7 +1932,7 @@ family py.U(exc: Src)
 
 point py.U.Raised(current, site, pending) keep(exc) spent() defs();
 
-extern helper @restore(%t: Thread, e: Src)
+leaf @restore(%t: Thread, e: Src)
   cases(err(%x: Err))
   effects(runs_python, raises)
   c RESTORE as raised
@@ -2002,7 +2002,7 @@ point py.G.Stepped(current, next_head, clear) keep(pair.receiver) spent(pair.cur
 
 point py.G.Done(current, next_head, clear) keep() spent(pair) defs();
 
-extern helper @next_item(%r: B, %c: B)
+leaf @next_item(%r: B, %c: B)
   cases(hit(%v: O), absent())
   effects(reads)
   c NEXT_ITEM as bool_out_hit
@@ -2010,7 +2010,7 @@ extern helper @next_item(%r: B, %c: B)
     review: "r",
     contract: "c");
 
-extern helper @next_index(%c: B)
+leaf @next_index(%c: B)
   -> O
   effects()
   c NEXT_INDEX as value
@@ -2106,9 +2106,9 @@ GROUPS_CASES = [
          (53, 3, 'W.Drop', 'points: frame.Publish at py.W.Done: W.Done does not list window.value, but window.value is spent by frame.Publish at py.W.Done at t.rop:53'),
      ]),
     ('row takes a group',
-     'extern helper @next_index(%c: B)',
-     'extern helper @next_index(%c: B, w: SendWindow)', [
-         (16, 34, 'next_index', 'parameter w:SendWindow: a row takes one home of a group, a projection g.p, as a Src'),
+     'leaf @next_index(%c: B)',
+     'leaf @next_index(%c: B, w: SendWindow)', [
+         (16, 25, 'next_index', 'parameter w:SendWindow: a row takes one home of a group, a projection g.p, as a Src'),
          (34, 3, 'G.Step', 'next_index takes 2 arguments, not 1'),
      ]),
     ('spent twice by group',
@@ -2196,7 +2196,7 @@ point py.S.Completed(current, next_head, clear) keep() spent(window) defs(comple
 
 point py.S.Failed(current, site, pending) keep(window.receiver, window.cursor) spent(window.value) defs();
 
-extern helper @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
+leaf @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes, raises)
   ensures(entered.generator_frame(c))
@@ -2333,7 +2333,7 @@ family py.Y(value: Src, resume: Dst)
 
 point py.Y.Resumed(current, next_head, clear) keep() spent(value) defs(resume);
 
-extern helper @mark_departure()
+leaf @mark_departure()
   -> Unit
   effects()
   c PIN as unit

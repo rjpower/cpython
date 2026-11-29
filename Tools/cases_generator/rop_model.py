@@ -880,6 +880,8 @@ class Extern:
     test: tuple[FactUse, ...]
     c: CBinding | None
     span: SrcSpan = _span()
+    # `pure leaf`: foldable on constants (jit.md 3.7)
+    pure: bool = False
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)

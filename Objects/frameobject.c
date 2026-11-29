@@ -315,7 +315,7 @@ frame_write_home(PyFrameObject *f, PyValue *home, PyObject *value)
     }
     *home = PyValue_XDUP(PyValue_FromObjectBorrow(value));
     if (waiting) {
-        f->f_frame->disturbed = 1;
+        _Py_atomic_store_uint8_relaxed(&f->f_frame->disturbed, 1);
     }
     /* Parked: not the last count.  Otherwise the home's write is done before
      * a finalizer can look at the frame. */

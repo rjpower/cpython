@@ -214,7 +214,7 @@ arm py.F.A shared
         ("arm py.F.A inline effects() feedback() exits() requires(obj.IsExact(x, long)) "
          "{ ^entry: cf.Exit next }", 1, 72,
          "'long' is not a builtin type (one of: int, float, complex, bool, NoneType, "
-         "str, bytes, bytearray, list, tuple, dict, set, frozenset, range, "
+         "str, bytes, bytearray, list, tuple, dict, frozendict, set, frozenset, range, "
          "range_iterator, list_iterator, tuple_iterator, slice, function, method, "
          "builtin_function, method_descriptor, classmethod, property, cell, code, "
          "generator, coroutine, async_generator, async_generator_asend, type, module, super, object)"),

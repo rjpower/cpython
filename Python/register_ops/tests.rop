@@ -363,15 +363,63 @@ macro frame.ContainsTestAtOrigin(%a0: B, %a1: B)
 
 // Adaptation (addendum section 2)
 
-// The kind of a container, from its type alone
-extern helper @classify_contains(%c: B)
+// The kind of a container, from its type alone: an exact dict or frozendict,
+// an exact set or frozenset, or an exact str, tuple or list
+macro obj.ClassifyContains(%c: B)
   cases(set(), dict(), sequence(), none())
-  effects(reads)
-  c _PyRop_ClassifyContains as case_index
-  evidence(
-    review: "Reviewed CP. specialize.c _Py_Specialize_ContainsOp: an exact dict, set or frozenset,"
-            "or an exact str, tuple or list.",
-    contract: "Reads the container's type. No memory, no Python, no failure.");
+  effects(reads(Object.type))
+  feedback()
+{
+^entry:
+  %is_object = val.IsObject %c : Bool
+  cf.Branch %is_object -> ^Object, ^None
+^Object:
+  %o = val.AsObject %c : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of_dict = obj.TypeObject dict : Obj<Type>
+  %is_dict = arith.Eq %type, %of_dict : Bool
+  cf.Branch %is_dict -> ^Kdict, ^Tfrozendict
+^Tfrozendict:
+  %of_frozendict = obj.TypeObject frozendict : Obj<Type>
+  %is_frozendict = arith.Eq %type, %of_frozendict : Bool
+  cf.Branch %is_frozendict -> ^Kfrozendict, ^Tset
+^Tset:
+  %of_set = obj.TypeObject set : Obj<Type>
+  %is_set = arith.Eq %type, %of_set : Bool
+  cf.Branch %is_set -> ^Kset, ^Tfrozenset
+^Tfrozenset:
+  %of_frozenset = obj.TypeObject frozenset : Obj<Type>
+  %is_frozenset = arith.Eq %type, %of_frozenset : Bool
+  cf.Branch %is_frozenset -> ^Kfrozenset, ^Tstr
+^Tstr:
+  %of_str = obj.TypeObject str : Obj<Type>
+  %is_str = arith.Eq %type, %of_str : Bool
+  cf.Branch %is_str -> ^Kstr, ^Ttuple
+^Ttuple:
+  %of_tuple = obj.TypeObject tuple : Obj<Type>
+  %is_tuple = arith.Eq %type, %of_tuple : Bool
+  cf.Branch %is_tuple -> ^Ktuple, ^Tlist
+^Tlist:
+  %of_list = obj.TypeObject list : Obj<Type>
+  %is_list = arith.Eq %type, %of_list : Bool
+  cf.Branch %is_list -> ^Klist, ^None
+^Kdict:
+  cf.Exit dict
+^Kfrozendict:
+  cf.Exit dict
+^Kset:
+  cf.Exit set
+^Kfrozenset:
+  cf.Exit set
+^Kstr:
+  cf.Exit sequence
+^Ktuple:
+  cf.Exit sequence
+^Klist:
+  cf.Exit sequence
+^None:
+  cf.Exit none
+}
 
 macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<Relation>)
   cases(run(), cold changed(%t: Ticket<Compare>))
@@ -425,7 +473,7 @@ macro fb.AdaptBeforeUseContains(%f: Fb<Contains>, item: Src, container: Src)
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
 ^Sample:
   %container_v = frame.Use container : B
-  call.Leaf @classify_contains(%container_v) ->
+  obj.ClassifyContains %container_v ->
       set ^ChosenSet,
       dict ^ChosenDict,
       sequence ^NoArm,
@@ -458,7 +506,7 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
   cf.Branch %test_is_contains -> ^Contained, ^Compared
 ^Contained:
   %y_v = frame.Use y : B
-  call.Leaf @classify_contains(%y_v) ->
+  obj.ClassifyContains %y_v ->
       set ^ChosenSet,
       dict ^ChosenDict,
       sequence ^ChosenSequence,

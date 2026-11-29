@@ -502,6 +502,7 @@ class BuiltinType(enum.Enum):
     list = "PyList_Type"
     tuple = "PyTuple_Type"
     dict = "PyDict_Type"
+    frozendict = "PyFrozenDict_Type"
     set = "PySet_Type"
     frozenset = "PyFrozenSet_Type"
     range = "PyRange_Type"

@@ -6925,12 +6925,28 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     PyValue own_container = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow classify_contains3_c;
+    PyObject * classify_contains3_o;
+    PyTypeObject * classify_contains3_type;
+    PyTypeObject * classify_contains3_of_dict;
+    bool classify_contains3_is_dict;
+    int adapt_before_use_contains2_cd;
     int ret2;
+    PyTypeObject * classify_contains3_of_frozendict;
+    bool classify_contains3_is_frozendict;
+    PyTypeObject * classify_contains3_of_set;
+    bool classify_contains3_is_set;
     int adapt_before_use_contains2_cs;
     int ret3;
-    int adapt_before_use_contains2_cd;
-    int ret4;
-    _PyRopSrcs srcs5;
+    PyTypeObject * classify_contains3_of_frozenset;
+    bool classify_contains3_is_frozenset;
+    PyTypeObject * classify_contains3_of_str;
+    bool classify_contains3_is_str;
+    PyTypeObject * classify_contains3_of_tuple;
+    bool classify_contains3_is_tuple;
+    PyTypeObject * classify_contains3_of_list;
+    bool classify_contains3_is_list;
+    _PyRopSrcs srcs4;
     PyValue z;
     bool contains_test_at_origin1_hit;
     goto rop_Contains_Generic_adapt_before_use_contains2_Sample;
@@ -6986,40 +7002,100 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     rop_Contains_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Contains_Generic_adapt_before_use_contains2_Sample:
-    ret2 = _PyRop_ClassifyContains(PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0)));
-    if (ret2 == 1) {
-        goto rop_Contains_Generic_adapt_before_use_contains2_ChosenDict;
+    classify_contains3_c = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
+    if (PyValue_IsPointerSpace(classify_contains3_c)) {
+        goto rop_Contains_Generic_classify_contains3_Object;
     }
-    if (ret2 == 2) {
-        goto rop_Contains_Generic_adapt_before_use_contains2_NoArm;
+    goto rop_Contains_Generic_classify_contains3_None;
+    rop_Contains_Generic_classify_contains3_Object:
+    classify_contains3_o = PyValue_AsKnownObjectBorrow(classify_contains3_c);
+    classify_contains3_type = ((PyObject *)(classify_contains3_o))->ob_type;
+    classify_contains3_of_dict = (&PyDict_Type);
+    classify_contains3_is_dict = (classify_contains3_type == classify_contains3_of_dict);
+    if (classify_contains3_is_dict) {
+        goto rop_Contains_Generic_classify_contains3_Kdict;
     }
-    if (ret2 == 3) {
-        goto rop_Contains_Generic_adapt_before_use_contains2_NoArm;
-    }
-    adapt_before_use_contains2_cs = ROP_HANDLER_Contains_Set;
-    ret3 = _PyRop_Install(this_instr, &((_PyFbContains *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_contains2_cs);
-    if (ret3 == 0) {
+    goto rop_Contains_Generic_classify_contains3_Tfrozendict;
+    rop_Contains_Generic_classify_contains3_Kdict:
+    rop_Contains_Generic_adapt_before_use_contains2_ChosenDict:
+    adapt_before_use_contains2_cd = ROP_HANDLER_Contains_Dict;
+    ret2 = _PyRop_Install(this_instr, &((_PyFbContains *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_contains2_cd);
+    if (ret2 == 0) {
         goto rop_Contains_Generic_adapt_before_use_contains2_Run;
     }
-    if (ret3 < 0) {
+    if (ret2 < 0) {
         goto rop_Contains_Generic_adapt_before_use_contains2_Run;
     }
     rop_Contains_Generic_adapt_before_use_contains2_Changed:
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
-    rop_Contains_Generic_adapt_before_use_contains2_NoArm:
-    _PyRop_Backoff(&((_PyFbContains *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
-    goto rop_Contains_Generic_Run;
-    rop_Contains_Generic_adapt_before_use_contains2_ChosenDict:
-    adapt_before_use_contains2_cd = ROP_HANDLER_Contains_Dict;
-    ret4 = _PyRop_Install(this_instr, &((_PyFbContains *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_contains2_cd);
-    if (Py_UNLIKELY(ret4 > 0)) {
+    rop_Contains_Generic_classify_contains3_Tfrozendict:
+    classify_contains3_of_frozendict = (&PyFrozenDict_Type);
+    classify_contains3_is_frozendict = (classify_contains3_type == classify_contains3_of_frozendict);
+    if (classify_contains3_is_frozendict) {
+        goto rop_Contains_Generic_classify_contains3_Kfrozendict;
+    }
+    goto rop_Contains_Generic_classify_contains3_Tset;
+    rop_Contains_Generic_classify_contains3_Kfrozendict:
+    goto rop_Contains_Generic_adapt_before_use_contains2_ChosenDict;
+    rop_Contains_Generic_classify_contains3_Tset:
+    classify_contains3_of_set = (&PySet_Type);
+    classify_contains3_is_set = (classify_contains3_type == classify_contains3_of_set);
+    if (classify_contains3_is_set) {
+        goto rop_Contains_Generic_classify_contains3_Kset;
+    }
+    goto rop_Contains_Generic_classify_contains3_Tfrozenset;
+    rop_Contains_Generic_classify_contains3_Kset:
+    rop_Contains_Generic_adapt_before_use_contains2_ChosenSet:
+    adapt_before_use_contains2_cs = ROP_HANDLER_Contains_Set;
+    ret3 = _PyRop_Install(this_instr, &((_PyFbContains *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_contains2_cs);
+    if (Py_UNLIKELY(ret3 > 0)) {
         goto rop_Contains_Generic_adapt_before_use_contains2_Changed;
     }
-    if (ret4 == 0) {
+    if (ret3 == 0) {
         goto rop_Contains_Generic_adapt_before_use_contains2_Run;
     }
     goto rop_Contains_Generic_adapt_before_use_contains2_Run;
+    rop_Contains_Generic_classify_contains3_Tfrozenset:
+    classify_contains3_of_frozenset = (&PyFrozenSet_Type);
+    classify_contains3_is_frozenset = (classify_contains3_type == classify_contains3_of_frozenset);
+    if (classify_contains3_is_frozenset) {
+        goto rop_Contains_Generic_classify_contains3_Kfrozenset;
+    }
+    goto rop_Contains_Generic_classify_contains3_Tstr;
+    rop_Contains_Generic_classify_contains3_Kfrozenset:
+    goto rop_Contains_Generic_adapt_before_use_contains2_ChosenSet;
+    rop_Contains_Generic_classify_contains3_Tstr:
+    classify_contains3_of_str = (&PyUnicode_Type);
+    classify_contains3_is_str = (classify_contains3_type == classify_contains3_of_str);
+    if (classify_contains3_is_str) {
+        goto rop_Contains_Generic_classify_contains3_Kstr;
+    }
+    goto rop_Contains_Generic_classify_contains3_Ttuple;
+    rop_Contains_Generic_classify_contains3_Kstr:
+    rop_Contains_Generic_adapt_before_use_contains2_NoArm:
+    _PyRop_Backoff(&((_PyFbContains *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
+    goto rop_Contains_Generic_Run;
+    rop_Contains_Generic_classify_contains3_Ttuple:
+    classify_contains3_of_tuple = (&PyTuple_Type);
+    classify_contains3_is_tuple = (classify_contains3_type == classify_contains3_of_tuple);
+    if (classify_contains3_is_tuple) {
+        goto rop_Contains_Generic_classify_contains3_Ktuple;
+    }
+    goto rop_Contains_Generic_classify_contains3_Tlist;
+    rop_Contains_Generic_classify_contains3_Ktuple:
+    goto rop_Contains_Generic_adapt_before_use_contains2_NoArm;
+    rop_Contains_Generic_classify_contains3_Tlist:
+    classify_contains3_of_list = (&PyList_Type);
+    classify_contains3_is_list = (classify_contains3_type == classify_contains3_of_list);
+    if (classify_contains3_is_list) {
+        goto rop_Contains_Generic_classify_contains3_Klist;
+    }
+    goto rop_Contains_Generic_classify_contains3_None;
+    rop_Contains_Generic_classify_contains3_Klist:
+    goto rop_Contains_Generic_adapt_before_use_contains2_NoArm;
+    rop_Contains_Generic_classify_contains3_None:
+    goto rop_Contains_Generic_adapt_before_use_contains2_NoArm;
     rop_Contains_Generic_contains_test_at_origin1_Failed:
     IR_OUTLINE_GOTO(Cold_Contains_Generic_contains_test_at_origin1_Failed);
     rop_Contains_Generic_contains_test_at_origin1_No:
@@ -7049,18 +7125,34 @@ IR_OUTLINED_FN(Cold_Contains_Generic_contains_test_at_origin1_Failed) {
     PyValue own_container = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow classify_contains3_c;
+    PyObject * classify_contains3_o;
+    PyTypeObject * classify_contains3_type;
+    PyTypeObject * classify_contains3_of_dict;
+    bool classify_contains3_is_dict;
+    int adapt_before_use_contains2_cd;
     int ret2;
+    PyTypeObject * classify_contains3_of_frozendict;
+    bool classify_contains3_is_frozendict;
+    PyTypeObject * classify_contains3_of_set;
+    bool classify_contains3_is_set;
     int adapt_before_use_contains2_cs;
     int ret3;
-    int adapt_before_use_contains2_cd;
-    int ret4;
-    _PyRopSrcs srcs5;
+    PyTypeObject * classify_contains3_of_frozenset;
+    bool classify_contains3_is_frozenset;
+    PyTypeObject * classify_contains3_of_str;
+    bool classify_contains3_is_str;
+    PyTypeObject * classify_contains3_of_tuple;
+    bool classify_contains3_is_tuple;
+    PyTypeObject * classify_contains3_of_list;
+    bool classify_contains3_is_list;
+    _PyRopSrcs srcs4;
     PyValue z;
     bool contains_test_at_origin1_hit;
     goto rop_Contains_Generic_contains_test_at_origin1_Failed;
     rop_Contains_Generic_contains_test_at_origin1_Failed:
-    srcs5 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_container, home_item}};
-    _PyRop_RetireFailedCall(&srcs5);
+    srcs4 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_container, home_item}};
+    _PyRop_RetireFailedCall(&srcs4);
     PROCESS_ERROR_AT(RAISE, 70, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
@@ -7084,12 +7176,28 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
             PyValue own_container = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow classify_contains3_c;
+            PyObject * classify_contains3_o;
+            PyTypeObject * classify_contains3_type;
+            PyTypeObject * classify_contains3_of_dict;
+            bool classify_contains3_is_dict;
+            int adapt_before_use_contains2_cd;
             int ret2;
+            PyTypeObject * classify_contains3_of_frozendict;
+            bool classify_contains3_is_frozendict;
+            PyTypeObject * classify_contains3_of_set;
+            bool classify_contains3_is_set;
             int adapt_before_use_contains2_cs;
             int ret3;
-            int adapt_before_use_contains2_cd;
-            int ret4;
-            _PyRopSrcs srcs5;
+            PyTypeObject * classify_contains3_of_frozenset;
+            bool classify_contains3_is_frozenset;
+            PyTypeObject * classify_contains3_of_str;
+            bool classify_contains3_is_str;
+            PyTypeObject * classify_contains3_of_tuple;
+            bool classify_contains3_is_tuple;
+            PyTypeObject * classify_contains3_of_list;
+            bool classify_contains3_is_list;
+            _PyRopSrcs srcs4;
             PyValue z;
             bool contains_test_at_origin1_hit;
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbContains *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h))) {
@@ -7199,13 +7307,17 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret1;
+    PyValueBorrow classify_contains7_c;
+    PyObject * classify_contains7_o;
+    PyTypeObject * classify_contains7_type;
+    PyTypeObject * classify_contains7_of_dict;
+    bool classify_contains7_is_dict;
+    int adapt_before_use_test3_cd;
     int ret2;
-    int adapt_before_use_test3_cs;
-    int ret3;
     int adapt_before_use_test3_ci;
-    int ret4;
+    int ret3;
     int adapt_before_use_test3_cf;
-    int ret5;
+    int ret4;
     PyValueBorrow both_exact_str4_a;
     PyValueBorrow both_exact_str4_b;
     PyObject * exact_str6_o;
@@ -7217,14 +7329,26 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
     int adapt_before_use_test3_cs2;
+    int ret5;
+    PyTypeObject * classify_contains7_of_frozendict;
+    bool classify_contains7_is_frozendict;
+    PyTypeObject * classify_contains7_of_set;
+    bool classify_contains7_is_set;
+    int adapt_before_use_test3_cs;
     int ret6;
+    PyTypeObject * classify_contains7_of_frozenset;
+    bool classify_contains7_is_frozenset;
+    PyTypeObject * classify_contains7_of_str;
+    bool classify_contains7_is_str;
     int adapt_before_use_test3_cq;
     int ret7;
-    int adapt_before_use_test3_cd;
-    int ret8;
+    PyTypeObject * classify_contains7_of_tuple;
+    bool classify_contains7_is_tuple;
+    PyTypeObject * classify_contains7_of_list;
+    bool classify_contains7_is_list;
     uint32_t rel;
-    int ret9;
-    _PyRopSrcs srcs10;
+    int ret8;
+    _PyRopSrcs srcs9;
     bool same;
     bool hit;
     bool contains_test_at_origin1_hit;
@@ -7293,11 +7417,11 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     rel = _PyRop_RelationOf((((uint32_t)IR_C(ir_word) >> 0) & 0x7));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret9 = _PyRop_CompareTruth(rel, a0, a1);
-    if (Py_UNLIKELY(ret9 < 0)) {
+    ret8 = _PyRop_CompareTruth(rel, a0, a1);
+    if (Py_UNLIKELY(ret8 < 0)) {
         goto rop_TestBranch_Generic_compare_test_at_origin2_Failed;
     }
-    if (ret9 == 0) {
+    if (ret8 == 0) {
         goto rop_TestBranch_Generic_compare_test_at_origin2_No;
     }
     compare_test_at_origin2_hit = true;
@@ -7366,13 +7490,17 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret1;
+    PyValueBorrow classify_contains7_c;
+    PyObject * classify_contains7_o;
+    PyTypeObject * classify_contains7_type;
+    PyTypeObject * classify_contains7_of_dict;
+    bool classify_contains7_is_dict;
+    int adapt_before_use_test3_cd;
     int ret2;
-    int adapt_before_use_test3_cs;
-    int ret3;
     int adapt_before_use_test3_ci;
-    int ret4;
+    int ret3;
     int adapt_before_use_test3_cf;
-    int ret5;
+    int ret4;
     PyValueBorrow both_exact_str4_a;
     PyValueBorrow both_exact_str4_b;
     PyObject * exact_str6_o;
@@ -7384,14 +7512,26 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
     int adapt_before_use_test3_cs2;
+    int ret5;
+    PyTypeObject * classify_contains7_of_frozendict;
+    bool classify_contains7_is_frozendict;
+    PyTypeObject * classify_contains7_of_set;
+    bool classify_contains7_is_set;
+    int adapt_before_use_test3_cs;
     int ret6;
+    PyTypeObject * classify_contains7_of_frozenset;
+    bool classify_contains7_is_frozenset;
+    PyTypeObject * classify_contains7_of_str;
+    bool classify_contains7_is_str;
     int adapt_before_use_test3_cq;
     int ret7;
-    int adapt_before_use_test3_cd;
-    int ret8;
+    PyTypeObject * classify_contains7_of_tuple;
+    bool classify_contains7_is_tuple;
+    PyTypeObject * classify_contains7_of_list;
+    bool classify_contains7_is_list;
     uint32_t rel;
-    int ret9;
-    _PyRopSrcs srcs10;
+    int ret8;
+    _PyRopSrcs srcs9;
     bool same;
     bool hit;
     bool contains_test_at_origin1_hit;
@@ -7417,22 +7557,28 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_Compared;
     rop_TestBranch_Generic_adapt_before_use_test3_Contained:
-    ret2 = _PyRop_ClassifyContains(PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0)));
-    if (ret2 == 1) {
-        goto rop_TestBranch_Generic_adapt_before_use_test3_ChosenDict;
+    classify_contains7_c = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
+    if (PyValue_IsPointerSpace(classify_contains7_c)) {
+        goto rop_TestBranch_Generic_classify_contains7_Object;
     }
-    if (ret2 == 2) {
-        goto rop_TestBranch_Generic_adapt_before_use_test3_ChosenSequence;
+    goto rop_TestBranch_Generic_classify_contains7_None;
+    rop_TestBranch_Generic_classify_contains7_Object:
+    classify_contains7_o = PyValue_AsKnownObjectBorrow(classify_contains7_c);
+    classify_contains7_type = ((PyObject *)(classify_contains7_o))->ob_type;
+    classify_contains7_of_dict = (&PyDict_Type);
+    classify_contains7_is_dict = (classify_contains7_type == classify_contains7_of_dict);
+    if (classify_contains7_is_dict) {
+        goto rop_TestBranch_Generic_classify_contains7_Kdict;
     }
-    if (ret2 == 3) {
-        goto rop_TestBranch_Generic_adapt_before_use_test3_NoArm;
-    }
-    adapt_before_use_test3_cs = ROP_HANDLER_TestBranch_Set;
-    ret3 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test3_cs);
-    if (ret3 == 0) {
+    goto rop_TestBranch_Generic_classify_contains7_Tfrozendict;
+    rop_TestBranch_Generic_classify_contains7_Kdict:
+    rop_TestBranch_Generic_adapt_before_use_test3_ChosenDict:
+    adapt_before_use_test3_cd = ROP_HANDLER_TestBranch_Dict;
+    ret2 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test3_cd);
+    if (ret2 == 0) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
     }
-    if (ret3 < 0) {
+    if (ret2 < 0) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
     }
     rop_TestBranch_Generic_adapt_before_use_test3_Changed:
@@ -7445,11 +7591,11 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     goto rop_TestBranch_Generic_adapt_before_use_test3_TryFloat;
     rop_TestBranch_Generic_adapt_before_use_test3_ChosenInt:
     adapt_before_use_test3_ci = _PyRop_Members_TestBranch_Int[(((uint32_t)IR_C(ir_word) >> 0) & 0x7)];
-    ret4 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test3_ci);
-    if (Py_UNLIKELY(ret4 > 0)) {
+    ret3 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test3_ci);
+    if (Py_UNLIKELY(ret3 > 0)) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_Changed;
     }
-    if (ret4 == 0) {
+    if (ret3 == 0) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
@@ -7460,11 +7606,11 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     goto rop_TestBranch_Generic_adapt_before_use_test3_TryStr;
     rop_TestBranch_Generic_adapt_before_use_test3_ChosenFloat:
     adapt_before_use_test3_cf = _PyRop_Members_TestBranch_Float[(((uint32_t)IR_C(ir_word) >> 0) & 0x7)];
-    ret5 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test3_cf);
-    if (Py_UNLIKELY(ret5 > 0)) {
+    ret4 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test3_cf);
+    if (Py_UNLIKELY(ret4 > 0)) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_Changed;
     }
-    if (ret5 == 0) {
+    if (ret4 == 0) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
@@ -7511,11 +7657,11 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     goto rop_TestBranch_Generic_adapt_before_use_test3_NoArm;
     rop_TestBranch_Generic_adapt_before_use_test3_ChosenStr:
     adapt_before_use_test3_cs2 = _PyRop_Members_TestBranch_Str[(((uint32_t)IR_C(ir_word) >> 0) & 0x7)];
-    ret6 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test3_cs2);
-    if (Py_UNLIKELY(ret6 > 0)) {
+    ret5 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test3_cs2);
+    if (Py_UNLIKELY(ret5 > 0)) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_Changed;
     }
-    if (ret6 == 0) {
+    if (ret5 == 0) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
@@ -7528,9 +7674,50 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     rop_TestBranch_Generic_exact_str5_No:
     both_exact_str4_b_str = false;
     goto rop_TestBranch_Generic_exact_str5_rest;
-    rop_TestBranch_Generic_adapt_before_use_test3_NoArm:
-    _PyRop_Backoff(&((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
-    goto rop_TestBranch_Generic_Run;
+    rop_TestBranch_Generic_classify_contains7_Tfrozendict:
+    classify_contains7_of_frozendict = (&PyFrozenDict_Type);
+    classify_contains7_is_frozendict = (classify_contains7_type == classify_contains7_of_frozendict);
+    if (classify_contains7_is_frozendict) {
+        goto rop_TestBranch_Generic_classify_contains7_Kfrozendict;
+    }
+    goto rop_TestBranch_Generic_classify_contains7_Tset;
+    rop_TestBranch_Generic_classify_contains7_Kfrozendict:
+    goto rop_TestBranch_Generic_adapt_before_use_test3_ChosenDict;
+    rop_TestBranch_Generic_classify_contains7_Tset:
+    classify_contains7_of_set = (&PySet_Type);
+    classify_contains7_is_set = (classify_contains7_type == classify_contains7_of_set);
+    if (classify_contains7_is_set) {
+        goto rop_TestBranch_Generic_classify_contains7_Kset;
+    }
+    goto rop_TestBranch_Generic_classify_contains7_Tfrozenset;
+    rop_TestBranch_Generic_classify_contains7_Kset:
+    rop_TestBranch_Generic_adapt_before_use_test3_ChosenSet:
+    adapt_before_use_test3_cs = ROP_HANDLER_TestBranch_Set;
+    ret6 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test3_cs);
+    if (Py_UNLIKELY(ret6 > 0)) {
+        goto rop_TestBranch_Generic_adapt_before_use_test3_Changed;
+    }
+    if (ret6 == 0) {
+        goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
+    }
+    goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
+    rop_TestBranch_Generic_classify_contains7_Tfrozenset:
+    classify_contains7_of_frozenset = (&PyFrozenSet_Type);
+    classify_contains7_is_frozenset = (classify_contains7_type == classify_contains7_of_frozenset);
+    if (classify_contains7_is_frozenset) {
+        goto rop_TestBranch_Generic_classify_contains7_Kfrozenset;
+    }
+    goto rop_TestBranch_Generic_classify_contains7_Tstr;
+    rop_TestBranch_Generic_classify_contains7_Kfrozenset:
+    goto rop_TestBranch_Generic_adapt_before_use_test3_ChosenSet;
+    rop_TestBranch_Generic_classify_contains7_Tstr:
+    classify_contains7_of_str = (&PyUnicode_Type);
+    classify_contains7_is_str = (classify_contains7_type == classify_contains7_of_str);
+    if (classify_contains7_is_str) {
+        goto rop_TestBranch_Generic_classify_contains7_Kstr;
+    }
+    goto rop_TestBranch_Generic_classify_contains7_Ttuple;
+    rop_TestBranch_Generic_classify_contains7_Kstr:
     rop_TestBranch_Generic_adapt_before_use_test3_ChosenSequence:
     adapt_before_use_test3_cq = ROP_HANDLER_TestBranch_Sequence;
     ret7 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test3_cq);
@@ -7541,16 +7728,28 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
-    rop_TestBranch_Generic_adapt_before_use_test3_ChosenDict:
-    adapt_before_use_test3_cd = ROP_HANDLER_TestBranch_Dict;
-    ret8 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test3_cd);
-    if (Py_UNLIKELY(ret8 > 0)) {
-        goto rop_TestBranch_Generic_adapt_before_use_test3_Changed;
+    rop_TestBranch_Generic_classify_contains7_Ttuple:
+    classify_contains7_of_tuple = (&PyTuple_Type);
+    classify_contains7_is_tuple = (classify_contains7_type == classify_contains7_of_tuple);
+    if (classify_contains7_is_tuple) {
+        goto rop_TestBranch_Generic_classify_contains7_Ktuple;
     }
-    if (ret8 == 0) {
-        goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
+    goto rop_TestBranch_Generic_classify_contains7_Tlist;
+    rop_TestBranch_Generic_classify_contains7_Ktuple:
+    goto rop_TestBranch_Generic_adapt_before_use_test3_ChosenSequence;
+    rop_TestBranch_Generic_classify_contains7_Tlist:
+    classify_contains7_of_list = (&PyList_Type);
+    classify_contains7_is_list = (classify_contains7_type == classify_contains7_of_list);
+    if (classify_contains7_is_list) {
+        goto rop_TestBranch_Generic_classify_contains7_Klist;
     }
-    goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
+    goto rop_TestBranch_Generic_classify_contains7_None;
+    rop_TestBranch_Generic_classify_contains7_Klist:
+    goto rop_TestBranch_Generic_adapt_before_use_test3_ChosenSequence;
+    rop_TestBranch_Generic_classify_contains7_None:
+    rop_TestBranch_Generic_adapt_before_use_test3_NoArm:
+    _PyRop_Backoff(&((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
+    goto rop_TestBranch_Generic_Run;
 }
 IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Generic_adapt_before_use_test3_Sample)
 #endif
@@ -7570,13 +7769,17 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_compare_test_at_origin2_Failed) {
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret1;
+    PyValueBorrow classify_contains7_c;
+    PyObject * classify_contains7_o;
+    PyTypeObject * classify_contains7_type;
+    PyTypeObject * classify_contains7_of_dict;
+    bool classify_contains7_is_dict;
+    int adapt_before_use_test3_cd;
     int ret2;
-    int adapt_before_use_test3_cs;
-    int ret3;
     int adapt_before_use_test3_ci;
-    int ret4;
+    int ret3;
     int adapt_before_use_test3_cf;
-    int ret5;
+    int ret4;
     PyValueBorrow both_exact_str4_a;
     PyValueBorrow both_exact_str4_b;
     PyObject * exact_str6_o;
@@ -7588,14 +7791,26 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_compare_test_at_origin2_Failed) {
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
     int adapt_before_use_test3_cs2;
+    int ret5;
+    PyTypeObject * classify_contains7_of_frozendict;
+    bool classify_contains7_is_frozendict;
+    PyTypeObject * classify_contains7_of_set;
+    bool classify_contains7_is_set;
+    int adapt_before_use_test3_cs;
     int ret6;
+    PyTypeObject * classify_contains7_of_frozenset;
+    bool classify_contains7_is_frozenset;
+    PyTypeObject * classify_contains7_of_str;
+    bool classify_contains7_is_str;
     int adapt_before_use_test3_cq;
     int ret7;
-    int adapt_before_use_test3_cd;
-    int ret8;
+    PyTypeObject * classify_contains7_of_tuple;
+    bool classify_contains7_is_tuple;
+    PyTypeObject * classify_contains7_of_list;
+    bool classify_contains7_is_list;
     uint32_t rel;
-    int ret9;
-    _PyRopSrcs srcs10;
+    int ret8;
+    _PyRopSrcs srcs9;
     bool same;
     bool hit;
     bool contains_test_at_origin1_hit;
@@ -7605,8 +7820,8 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_compare_test_at_origin2_Failed) {
     bool both_exact_str4_a_str;
     goto rop_TestBranch_Generic_compare_test_at_origin2_Failed;
     rop_TestBranch_Generic_compare_test_at_origin2_Failed:
-    srcs10 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&srcs10);
+    srcs9 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs9);
     PROCESS_ERROR_AT(RAISE, 193, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Generic_compare_test_at_origin2_Failed)
@@ -7627,13 +7842,17 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_contains_test_at_origin1_Failed) {
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret1;
+    PyValueBorrow classify_contains7_c;
+    PyObject * classify_contains7_o;
+    PyTypeObject * classify_contains7_type;
+    PyTypeObject * classify_contains7_of_dict;
+    bool classify_contains7_is_dict;
+    int adapt_before_use_test3_cd;
     int ret2;
-    int adapt_before_use_test3_cs;
-    int ret3;
     int adapt_before_use_test3_ci;
-    int ret4;
+    int ret3;
     int adapt_before_use_test3_cf;
-    int ret5;
+    int ret4;
     PyValueBorrow both_exact_str4_a;
     PyValueBorrow both_exact_str4_b;
     PyObject * exact_str6_o;
@@ -7645,14 +7864,26 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_contains_test_at_origin1_Failed) {
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
     int adapt_before_use_test3_cs2;
+    int ret5;
+    PyTypeObject * classify_contains7_of_frozendict;
+    bool classify_contains7_is_frozendict;
+    PyTypeObject * classify_contains7_of_set;
+    bool classify_contains7_is_set;
+    int adapt_before_use_test3_cs;
     int ret6;
+    PyTypeObject * classify_contains7_of_frozenset;
+    bool classify_contains7_is_frozenset;
+    PyTypeObject * classify_contains7_of_str;
+    bool classify_contains7_is_str;
     int adapt_before_use_test3_cq;
     int ret7;
-    int adapt_before_use_test3_cd;
-    int ret8;
+    PyTypeObject * classify_contains7_of_tuple;
+    bool classify_contains7_is_tuple;
+    PyTypeObject * classify_contains7_of_list;
+    bool classify_contains7_is_list;
     uint32_t rel;
-    int ret9;
-    _PyRopSrcs srcs10;
+    int ret8;
+    _PyRopSrcs srcs9;
     bool same;
     bool hit;
     bool contains_test_at_origin1_hit;
@@ -7662,8 +7893,8 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_contains_test_at_origin1_Failed) {
     bool both_exact_str4_a_str;
     goto rop_TestBranch_Generic_contains_test_at_origin1_Failed;
     rop_TestBranch_Generic_Failed:
-    srcs10 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&srcs10);
+    srcs9 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs9);
     PROCESS_ERROR_AT(RAISE, 193, this_instr);
     rop_TestBranch_Generic_contains_test_at_origin1_Failed:
     goto rop_TestBranch_Generic_Failed;
@@ -7687,13 +7918,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Generic_contains_test_at_origin1_Failed)
             PyValueBorrow a0;
             PyValueBorrow a1;
             int ret1;
+            PyValueBorrow classify_contains7_c;
+            PyObject * classify_contains7_o;
+            PyTypeObject * classify_contains7_type;
+            PyTypeObject * classify_contains7_of_dict;
+            bool classify_contains7_is_dict;
+            int adapt_before_use_test3_cd;
             int ret2;
-            int adapt_before_use_test3_cs;
-            int ret3;
             int adapt_before_use_test3_ci;
-            int ret4;
+            int ret3;
             int adapt_before_use_test3_cf;
-            int ret5;
+            int ret4;
             PyValueBorrow both_exact_str4_a;
             PyValueBorrow both_exact_str4_b;
             PyObject * exact_str6_o;
@@ -7705,14 +7940,26 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Generic_contains_test_at_origin1_Failed)
             PyTypeObject * exact_str5_of;
             bool exact_str5_exact;
             int adapt_before_use_test3_cs2;
+            int ret5;
+            PyTypeObject * classify_contains7_of_frozendict;
+            bool classify_contains7_is_frozendict;
+            PyTypeObject * classify_contains7_of_set;
+            bool classify_contains7_is_set;
+            int adapt_before_use_test3_cs;
             int ret6;
+            PyTypeObject * classify_contains7_of_frozenset;
+            bool classify_contains7_is_frozenset;
+            PyTypeObject * classify_contains7_of_str;
+            bool classify_contains7_is_str;
             int adapt_before_use_test3_cq;
             int ret7;
-            int adapt_before_use_test3_cd;
-            int ret8;
+            PyTypeObject * classify_contains7_of_tuple;
+            bool classify_contains7_is_tuple;
+            PyTypeObject * classify_contains7_of_list;
+            bool classify_contains7_is_list;
             uint32_t rel;
-            int ret9;
-            _PyRopSrcs srcs10;
+            int ret8;
+            _PyRopSrcs srcs9;
             bool same;
             bool hit;
             bool contains_test_at_origin1_hit;

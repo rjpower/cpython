@@ -1049,19 +1049,6 @@ _PyRop_ValueContains(PyValueBorrow c, PyValueBorrow item)
     return _PyValue_Contains(c, item);
 }
 
-/* The case of cases(set, dict, sequence, none) */
-static inline int
-_PyRop_ClassifyContains(PyValueBorrow c)
-{
-    if (_PyRop_ExactAnyDict(c)) {
-        return 1;
-    }
-    if (_PyRop_ExactAnySet(c)) {
-        return 0;
-    }
-    return _PyRop_ExactSequence(c) ? 2 : 3;
-}
-
 /* Python/specialize.c: the adaptation rows */
 bool _PyRop_FindExtension(_PyFbBinary *fb, uint32_t op, PyValueBorrow a, PyValueBorrow b);
 void _PyRop_Backoff(_PyFbHeader *fb);

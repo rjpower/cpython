@@ -78,7 +78,7 @@ extern helper _PyEval_value_binary_op(op:Enum<Numeric>, a:B, b:B)
 // won while Python ran discharges the result that was not committed and
 // hands the route back.
 macro binary_at_origin(op:Enum<Numeric>, a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -89,15 +89,7 @@ macro binary_at_origin(op:Enum<Numeric>, a:Anchors)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
@@ -182,7 +174,7 @@ extern helper run_extension(f:Fb<Binary>, a:B, b:B)
 // Records the descriptor's action once on the anchored operands, as
 // binary_at_origin does for the generic operation.
 macro extension_at_origin(f:Fb<Binary>, a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback(read(entry.descr))
   borrows(a)
@@ -193,15 +185,7 @@ macro extension_at_origin(f:Fb<Binary>, a:Anchors)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
@@ -363,7 +347,7 @@ arm Add.Text shared
 arm Add.Extended shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback(read(entry.descr))
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
   entry():
     let l:B = use(x);
@@ -373,7 +357,6 @@ arm Add.Extended shared
     call extension_at_origin(fb, a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result(z:O):
     publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Add.Done;
@@ -381,15 +364,12 @@ arm Add.Extended shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [y, x], e);
     exit raise(Add.OpFailed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm Add.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
   entry():
     call adapt_before_use_add(fb, x, y) {
@@ -403,7 +383,6 @@ arm Add.Generic shared
     call binary_at_origin(NB_ADD, a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result(z:O):
     publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Add.Done;
@@ -411,7 +390,4 @@ arm Add.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [y, x], e);
     exit raise(Add.OpFailed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }

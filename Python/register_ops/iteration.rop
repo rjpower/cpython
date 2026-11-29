@@ -465,7 +465,7 @@ arm IterOpen.Generic shared
 arm ForIter.Generic split
   effects(reads, writes, allocates, runs_python, raises, releases on (item), switches_frame)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, branch, enter, raise, again, redirect)
+  exits(next, branch, enter, raise, again)
 {
   entry():
     call adapt_before_use_for_iter(fb, use(pair.receiver), use(pair.cursor)) {
@@ -489,30 +489,11 @@ arm ForIter.Generic split
       err -> Failed();
     }
   Item(iv:O, nc:O):
-    call redirect_status(frame) {
-      running -> Stepped();
-      redirected -> ItemGone();
-    }
-  Stepped():
     publish [item = iv, pair.cursor = nc] retire [roots(a), old(item), old(pair.cursor)] at ForIter.Stepped;
     exit next();
-  ItemGone(ir:Route):
-    let _:Unit = discard_result(iv);
-    let _:Unit = discard_result(nc);
-    let item_route:Route = retire_abandoned(a, ir);
-    exit redirect(item_route);
   Exhausted(ev:O):
-    call redirect_status(frame) {
-      running -> Finished();
-      redirected -> EndGone();
-    }
-  Finished():
     publish [] retire [roots(a), spent(pair), owned(ev)] at ForIter.Exhausted;
     exit branch(done);
-  EndGone(er:Route):
-    let _:Unit = discard_result(ev);
-    let current_route:Route = retire_abandoned(a, er);
-    exit redirect(current_route);
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [], e);
     exit raise(ForIter.Failed, saved);

@@ -22,7 +22,7 @@ extern helper value_length(v:B)
     contract: "v is borrowed on every path; the result is a new owner (a box above the inline range), or NULL with an exception set. A __len__ may run Python.");
 
 macro length_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -33,15 +33,7 @@ macro length_at_origin(a:Anchors)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
@@ -49,14 +41,13 @@ macro length_at_origin(a:Anchors)
 arm Length.Size shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
   entry():
     let a:Anchors = anchor_for_call([value]);
     call length_at_origin(a) {
       ok -> Finish();
       err -> Failed();
-      redirected -> Gone();
     }
   Finish(z:O):
     publish [dst = z] retire [roots(a), old(dst)] at Length.Done;
@@ -64,9 +55,6 @@ arm Length.Size shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [], e);
     exit raise(Length.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 // Pattern: whether the subject's type is a mapping or a sequence.  The
@@ -128,7 +116,7 @@ extern helper retire_sources(s:Span<Src>) -> Unit
     contract: "Takes each temporary source out of its home and closes it; a local is left. A finalizer may run Python. It does not fail.");
 
 macro match_class_at_origin(count:U16, a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -139,15 +127,7 @@ macro match_class_at_origin(count:U16, a:Anchors)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
@@ -155,14 +135,13 @@ macro match_class_at_origin(count:U16, a:Anchors)
 arm PatternClass.Match shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
   entry():
     let a:Anchors = anchor_for_call(parts);
     call match_class_at_origin(count, a) {
       ok -> Finish();
       err -> Failed();
-      redirected -> Gone();
     }
   Finish(z:O):
     let _:Unit = retire_sources(parts);
@@ -171,9 +150,6 @@ arm PatternClass.Match shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, parts, e);
     exit raise(PatternClass.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 // PatternKeys: the values of a mapping pattern's keys as a tuple, or None.
@@ -194,7 +170,7 @@ extern helper match_keys(s:B, k:B)
     contract: "Both are borrowed on every path and are objects (MATCH_MAPPING accepted the subject; the compiler built the keys); the result is a new owner, or NULL with an exception set. A mapping's get may run Python.");
 
 macro match_keys_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -205,15 +181,7 @@ macro match_keys_at_origin(a:Anchors)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
@@ -221,14 +189,13 @@ macro match_keys_at_origin(a:Anchors)
 arm PatternKeys.Match shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
   entry():
     let a:Anchors = anchor_for_call([subject, keys]);
     call match_keys_at_origin(a) {
       ok -> Finish();
       err -> Failed();
-      redirected -> Gone();
     }
   Finish(z:O):
     publish [dst = z] retire [roots(a), old(dst)] at PatternKeys.Done;
@@ -236,7 +203,4 @@ arm PatternKeys.Match shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [], e);
     exit raise(PatternKeys.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }

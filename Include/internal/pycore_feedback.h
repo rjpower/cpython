@@ -226,6 +226,28 @@ typedef struct {
 static_assert(sizeof(_PyFbCallee) == sizeof(_PyBindPlan),
               "the callee's facts share the plan's storage");
 
+/* What the generic call arms (Call.Generic, CallKw.Generic) saw called at a
+ * site, kept apart from the fields above: a specialised arm that misses runs
+ * the generic arm on the same entry and still needs them.
+ *
+ * target is 0 (nothing seen yet), _PyFbCallTarget_MEGA (two different
+ * targets were seen), the function version of a Python function that has
+ * one, tagged by _PyFbCallTarget_VERSION_TAG so that two closures of one code
+ * count as one target, or else the address of the callable.  An address is
+ * only ever compared, never dereferenced, and the entry holds no reference:
+ * the callable may be freed and its address reused, which makes the entry
+ * name a target that is not the one it saw.  The entry is a hint, so a
+ * consumer guards what it relies on (the function version, the type) at the
+ * site, as every specialised arm does.  count saturates. */
+typedef struct {
+    uintptr_t target;
+    uint32_t count;
+    uint32_t _pad;
+} _PyFbCallTarget;
+
+#define _PyFbCallTarget_MEGA ((uintptr_t)2)
+#define _PyFbCallTarget_VERSION_TAG ((uintptr_t)1)
+
 typedef struct {
     _PyFbHeader h;
     union {
@@ -238,7 +260,15 @@ typedef struct {
         _PyBindPlan plan;
         _PyFbCallee callee;
     };
+    _PyFbCallTarget seen;           // the generic arms' record; kept by a respecialisation
 } _PyFbCall;
+
+// The first target of a site, or a different one (Python/specialize.c)
+extern void _PyRop_RecordCallTargetChange(_PyFbCallTarget *seen, uintptr_t id);
+
+// The part of the entry that a specialiser rewrites: all but `seen`
+#define _PyFbCall_SPECIALISED_SIZE \
+    (offsetof(_PyFbCall, seen) - sizeof(_PyFbHeader))
 
 // COMPARE_OP: the arm the operand types selected (Python/register_ops/tests.rop)
 typedef struct {
@@ -254,7 +284,7 @@ typedef struct {
     uint32_t type_version;
 } _PyFbContains;
 
-static_assert(sizeof(_PyFbCall) == sizeof(_PyFbHeader) + 24,
+static_assert(sizeof(_PyFbCall) == sizeof(_PyFbHeader) + 24 + sizeof(_PyFbCallTarget),
               "call feedback size changed");
 
 /* Describe a call of code that passes positional operands (the receiver of

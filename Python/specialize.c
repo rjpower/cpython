@@ -483,7 +483,7 @@ fb_begin_ex(_PyInstr *instr, bool may_allocate)
             memset(h + 1, 0, sizeof(_PyFbAttr) - sizeof(_PyFbHeader));
             break;
         case FB_CALL:
-            memset(h + 1, 0, sizeof(_PyFbCall) - sizeof(_PyFbHeader));
+            memset(h + 1, 0, _PyFbCall_SPECIALISED_SIZE);
             break;
         default:
             Py_UNREACHABLE();
@@ -3010,6 +3010,18 @@ call_record_operands(_PyFbCall *fb, int nargs, int self_slot, int self_present)
     fb->callee.self_present = (uint8_t)self_present;
 }
 
+void
+_PyRop_RecordCallTargetChange(_PyFbCallTarget *seen, uintptr_t id)
+{
+    if (seen->target == 0) {
+        seen->target = id;
+    }
+    else {
+        seen->target = _PyFbCallTarget_MEGA;
+    }
+    seen->count += seen->count != UINT32_MAX;
+}
+
 int
 _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
                     const _PyIRWord *head)
@@ -3019,7 +3031,7 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
     if (is_shared_entry(&fb->h) || !PyValue_IsObject(fn)) {
         return CALL_CASE_OTHER;
     }
-    memset(&fb->h + 1, 0, sizeof(_PyFbCall) - sizeof(_PyFbHeader));
+    memset(&fb->h + 1, 0, _PyFbCall_SPECIALISED_SIZE);
     _PyIRWord word = head[0];
     // The arguments the callee receives, a self that is present among them
     int self_slot = (word & IR_F_NO_SELF) == 0;
@@ -3126,7 +3138,7 @@ _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         return CALLKW_CASE_OTHER;
     }
     PyObject *callable = PyValue_AsKnownObjectBorrow(fn);
-    memset(&fb->h + 1, 0, sizeof(_PyFbCall) - sizeof(_PyFbHeader));
+    memset(&fb->h + 1, 0, _PyFbCall_SPECIALISED_SIZE);
     fb->callable_type_version = fb_type_version(Py_TYPE(callable));
     if (PyMethod_Check(callable)) {
         PyObject *func = ((PyMethodObject *)callable)->im_func;
@@ -3180,7 +3192,7 @@ _PyRop_ClassifyCallEx(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         return CALLEX_CASE_OTHER;
     }
     PyObject *func = PyValue_AsKnownObjectBorrow(fn);
-    memset(&fb->h + 1, 0, sizeof(_PyFbCall) - sizeof(_PyFbHeader));
+    memset(&fb->h + 1, 0, _PyFbCall_SPECIALISED_SIZE);
     fb->callable_type_version = fb_type_version(Py_TYPE(func));
     PyObject *target = func;
     int lead = 0;

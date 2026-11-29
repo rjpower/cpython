@@ -154,7 +154,7 @@ SCHEMA_FIELDS: dict[Schema, tuple[str, ...]] = {
     Schema.Iter: ("kind", "type_version", "func_version"),
     Schema.Send: ("kind", "func_version"),
     Schema.Call: ("kind", "func_version", "type_version", "argcount", "convention",
-                  "plan", "callee"),
+                  "plan", "callee", "target", "count"),
     Schema.Super: ("kind", "type_version"),
 }
 
@@ -254,7 +254,10 @@ FB_LAYOUT: dict[Schema, CLayout] = {
         "type_version": CField("type_version", _U32),
         "argcount": _NONE, "convention": _NONE,
         "plan": CField("plan", "_PyBindPlan"),
-        "callee": CField("callee", "_PyFbCallee")},
+        "callee": CField("callee", "_PyFbCallee"),
+        # What the generic arms saw called (_PyFbCallTarget)
+        "target": CField("seen.target", "uintptr_t"),
+        "count": CField("seen.count", _U32)},
         # A general call's plan, or an exact call's callee
         unions=(CUnion(("plan", "callee"), ("plan", "callee")),)),
 }

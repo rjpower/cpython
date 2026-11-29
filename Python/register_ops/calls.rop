@@ -57,6 +57,20 @@ extern helper function_version(fn:B, f:Fb<Call>) -> Bool
             "is the site's (_CHECK_FUNCTION_VERSION).",
     contract: "Reads the word, the type and func_version; no memory, no failure.");
 
+// What a generic call site calls (`entry.target`, `entry.count`): the
+// function version of a Python function, else the callable's address, with
+// a saturating count and a megamorphic mark for a second target.  The entry
+// holds no reference; the address is compared, never dereferenced.
+extern helper record_call_target(fn:B, f:Fb<Call>) -> Unit
+  effects(writes)
+  feedback(write(entry.target), write(entry.count))
+  c _PyRop_RecordCallTarget as unit inline
+  evidence(
+    review: "Item 11. A function's identity is its version, so closures of one"
+            "code are one target; a shared entry is skipped.",
+    contract: "Reads the callable's type and function version, writes the two"
+              "fields. No memory, no Python, no failure, no reference kept.");
+
 // The callee's facts (`entry.callee`) follow from the code that the version
 // guard pins: classification checked co_argcount against the site's
 // operands, with the self operand present or not, and cached the frame's
@@ -958,6 +972,7 @@ arm Call.Generic split
   exits(next, enter, raise, again, redirect)
 {
   entry():
+    let _:Unit = record_call_target(use(fn), fb);
     call adapt_before_use_call(fb, fn, args) {
       run -> Run();
       changed -> Retry();
@@ -2127,6 +2142,7 @@ arm CallKw.Generic split
   exits(next, enter, raise, again, redirect)
 {
   entry():
+    let _:Unit = record_call_target(use(fn), fb);
     call adapt_before_use_call_kw(fb, fn, args) {
       run -> Run();
       changed -> Retry();

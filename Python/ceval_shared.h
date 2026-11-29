@@ -871,6 +871,41 @@ _PyRop_FunctionVersion(PyValueBorrow fn, const _PyFbCall *fb)
         ((PyFunctionObject *)object)->func_version == fb->func_version;
 }
 
+/* The identity that a generic call site records for fn (_PyFbCallTarget) */
+static inline uintptr_t
+_PyRop_CallTargetId(PyValueBorrow fn)
+{
+    if (!_PyRop_IsObject(fn)) {
+        return _PyFbCallTarget_MEGA;
+    }
+    PyObject *object = PyValue_AsKnownObjectBorrow(fn);
+    if (PyFunction_Check(object)) {
+        uint32_t version = ((PyFunctionObject *)object)->func_version;
+        if (version != 0) {
+            return ((uintptr_t)version << 1) | _PyFbCallTarget_VERSION_TAG;
+        }
+    }
+    return (uintptr_t)object;
+}
+
+/* The generic call arms record what they call.  The shared entry has no
+ * fields of its own to write. */
+static inline void
+_PyRop_RecordCallTarget(PyValueBorrow fn, const _PyFbCall *entry)
+{
+    // The generated signature takes every entry as const; this one writes
+    if (entry->h.kind != FB_CALL) {
+        return;
+    }
+    _PyFbCallTarget *seen = &((_PyFbCall *)entry)->seen;
+    uintptr_t id = _PyRop_CallTargetId(fn);
+    if (seen->target != id) {
+        _PyRop_RecordCallTargetChange(seen, id);
+        return;
+    }
+    seen->count += seen->count != UINT32_MAX;
+}
+
 /* The call_state of the call at head: whether its self is present at run
  * time (IR_CALL_SELF_STATE) */
 static inline int

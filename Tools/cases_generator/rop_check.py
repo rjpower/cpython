@@ -1853,7 +1853,9 @@ def check_term(c: Checker, scope: Scope, b: Block, i: int) -> None:
     elif isinstance(t, Branch):
         expect(c, scope, t.cond, BOOL, b.label, i, outer=False)
         for e in term_edges(t):
-            if e.target is not None:
+            if e.target is None:
+                check_miss_edge(c, scope, e)
+            else:
                 check_target(c, scope, e.target, (), b.label, i, "branch to")
         check_likely(c, scope, t)
     elif isinstance(t, CallTerm):
@@ -1903,6 +1905,7 @@ def check_status_call(c: Checker, scope: Scope, t: CallTerm, block: str, i: int)
             if transfer:
                 c.report(e.span, scope.definition, f"{where}: edge {e.case} of a "
                          "transfer row goes to the exit block of its case, not to miss")
+            check_miss_edge(c, scope, e)
             continue
         check_target(c, scope, e.target, payload, block, i, f"edge {e.case} ->")
         if transfer:
@@ -1911,6 +1914,17 @@ def check_status_call(c: Checker, scope: Scope, t: CallTerm, block: str, i: int)
         if name not in seen:
             c.report(t.span, scope.definition, f"{where} has no edge for {name}")
     check_likely(c, scope, t)
+
+
+def check_miss_edge(c: Checker, scope: Scope, e: Edge) -> None:
+    """An edge to miss takes the arm's miss exit"""
+    if scope.family is None:
+        c.report(e.span, scope.definition, f"edge {e.case} -> miss in a macro, whose "
+                 "exits are its cases")
+    elif "miss" not in scope.exits:
+        c.report(e.span, scope.definition, f"edge {e.case} -> miss where miss is not "
+                 "a declared exit")
+    scope.used_exits.add("miss")
 
 
 def check_likely(c: Checker, scope: Scope, t: Branch | CallTerm) -> None:

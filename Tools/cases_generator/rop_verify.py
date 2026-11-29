@@ -10,7 +10,13 @@ postorder with an abstract state:
 - borrowed references and control values, with what invalidates them;
 - facts, closed under their implications, with heap kills;
 - the first action and the last published point, for restartability and
-  the checkpoints.
+  the checkpoints;
+- the post-action edges taken with no action since, for the point each
+  edge's paths reach.
+
+It labels every edge of a cf.Branch or case terminator restartable or
+post-action (label_edge), and requires cold on an edge that leads only to
+cold exits (check_cold_edges).
 
 Rows and macros are taken at their declarations, pending or not.  The
 checker refuses a declaration that the graph does not satisfy; it never
@@ -18,8 +24,8 @@ infers, extends or grants an effect, fact, exit or permission.
 
 `verify(program)` returns the diagnostics; `load(paths)` parses, runs the
 structural checks and then this checker over the definitions that passed
-them, and records the point in force at each arm's normal edges
-(`Program.exit_points`).  The rules and their fixtures are in R/f1/checker.md.
+them, records the point in force at each arm's normal edges
+(`Program.exit_points`) and returns the graphs with their edges' labels.  The rules and their fixtures are in R/f1/checker.md.
 """
 
 import argparse
@@ -1721,14 +1727,39 @@ def check_coverage(w: Walk) -> None:
                      f"feedback({fshown}) does not declare")
 
 
+def edge_lines(program: Program) -> list[str]:
+    """One line per edge of each cf.Branch and case terminator, by
+    definition and block: `Add.Int entry: arith.AddChecked overflow ->
+    ^Overflow cold restartable`"""
+    lines = []
+    tables = (program.macros, program.arms, program.completions)
+    for name, d in sorted((n, d) for t in tables for n, d in t.items()):
+        if d.graph is None:
+            continue
+        for b in d.graph.blocks:
+            op = (op_label(b.term.callee) if isinstance(b.term, CallTerm)
+                  else "cf.Branch")
+            for e in term_edges(b.term):
+                target = "miss" if e.target is None else f"^{e.target.label}"
+                freq = e.freq.value if e.freq is not None else "unresolved"
+                label = e.label.text() if e.label is not None else "unreached"
+                lines.append(f"{name} {b.label}: {op} {e.case} -> {target} {freq} {label}")
+    return lines
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("files", nargs="*", type=Path)
+    parser.add_argument("--edges", action="store_true",
+                        help="print every speculation edge with its frequency and label")
     args = parser.parse_args(argv)
     files = args.files or source_files()
     program = load(files)
     for d in program.diagnostics:
         print(d, file=sys.stderr)
+    if args.edges:
+        for line in edge_lines(program):
+            print(line)
     if not program.diagnostics:
         print(f"{len(program.arms)} arms and "
               f"{sum(m.graph is not None for m in program.macros.values())} macros "

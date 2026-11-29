@@ -1081,7 +1081,14 @@ class ArmLowerer:
             kind = rop_layouts.element_kind(f.kind, ref.index is not None)
             if isinstance(kind, InlineKind):
                 return f"(&{lvalue})"
-            if f.mutability is Mutability.atomic:
+            if f.mutability is Mutability.atomic and ref.index is not None:
+                # The array pointer is the atomic field; its elements are
+                # read plainly, as PyList_GET_VALUE does
+                assert isinstance(f.kind, PtrKind)
+                member = self.field_lvalue(replace(ref, index=None), base)
+                lvalue = (f"{rop_layouts.atomic_macro(f.kind, 'LOAD')}({member})"
+                          f"[{self.expr_text(ref.index)}]")
+            elif f.mutability is Mutability.atomic:
                 macro = rop_layouts.atomic_macro(kind, "LOAD")
                 if macro is None:
                     raise Unsupported(f"{self.arm.name}: no relaxed load of {ref.path}")

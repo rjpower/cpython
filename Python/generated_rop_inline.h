@@ -34,6 +34,18 @@ static_assert(sizeof(((_PyTupleIterObject *)0)->it_seq) == sizeof(PyTupleObject 
               "layout TupleIter.seq: _PyTupleIterObject.it_seq is not the size of PyTupleObject *");
 static_assert(_Generic(((_PyTupleIterObject *)0)->it_seq, PyTupleObject *: 1, const PyTupleObject *: 1, default: 0),
               "layout TupleIter.seq: _PyTupleIterObject.it_seq is not PyTupleObject *");
+static_assert(sizeof(((_PyRangeIterObject *)0)->start) == sizeof(int64_t),
+              "layout RangeIter.start: _PyRangeIterObject.start is not the size of int64_t");
+static_assert(_Generic(((_PyRangeIterObject *)0)->start, int64_t: 1, default: 0),
+              "layout RangeIter.start: _PyRangeIterObject.start is not int64_t");
+static_assert(sizeof(((_PyRangeIterObject *)0)->step) == sizeof(int64_t),
+              "layout RangeIter.step: _PyRangeIterObject.step is not the size of int64_t");
+static_assert(_Generic(((_PyRangeIterObject *)0)->step, int64_t: 1, default: 0),
+              "layout RangeIter.step: _PyRangeIterObject.step is not int64_t");
+static_assert(sizeof(((_PyRangeIterObject *)0)->len) == sizeof(int64_t),
+              "layout RangeIter.len: _PyRangeIterObject.len is not the size of int64_t");
+static_assert(_Generic(((_PyRangeIterObject *)0)->len, int64_t: 1, default: 0),
+              "layout RangeIter.len: _PyRangeIterObject.len is not int64_t");
 static_assert(sizeof(((PyCellObject *)0)->ob_ref) == sizeof(PyValue),
               "layout Cell.ref: PyCellObject.ob_ref is not the size of PyValue");
 static_assert(_Generic(((PyCellObject *)0)->ob_ref, PyValue: 1, default: 0),

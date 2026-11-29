@@ -48,7 +48,11 @@ layout TupleIter : Object c _PyTupleIterObject exact(tuple_iterator) dealloc own
   seq: Own<Ptr<Tuple>> mutable c it_seq;
 }
 
+// The thread that steps it is its only user (obj.ExactRangeIter)
 layout RangeIter : Object c _PyRangeIterObject exact(range_iterator) dealloc leaf {
+  start: I64 mutable c start;
+  step: I64 init c step;
+  len: I64 mutable c len;
 }
 
 layout Cell : Object c PyCellObject exact(cell) dealloc owns(ref) {

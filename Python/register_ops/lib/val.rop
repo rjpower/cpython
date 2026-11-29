@@ -93,3 +93,49 @@ extern primitive val.TruthObject(%t: Bool, %invert: Bool)
   evidence(
     review: "Reviewed P5. bytecodes.c _TO_BOOL and UNARY_NOT: PyValue_True or False.",
     contract: "True and False are immortal: no count, no memory, no failure.");
+
+// Tagged indices: the cursor of a list or tuple iteration
+
+extern primitive val.UntagIndex(%c: B)
+  -> Size
+  effects()
+  c PyValue_UntagIndex as scalar
+  evidence(
+    review: "pycore_value.h: PyValue_UntagIndex, the index a tagged word holds (asserted).",
+    contract: "Bit arithmetic on the word: no memory, no failure.");
+
+extern primitive val.TagIndex(%i: Size)
+  -> O
+  effects()
+  c PyValue_TagIndex as value
+  evidence(
+    review: "pycore_value.h: PyValue_TagIndex, for -1 <= i < 2**47 (asserted).",
+    contract: "An inline word: no memory, no count, so closing it is a no-op.");
+
+// None, which is immortal
+extern primitive val.None()
+  -> O
+  effects()
+  c _PyRop_None as value
+  evidence(
+    review: "pycore_value.h: PyValue_None.",
+    contract: "No memory, no count, no failure.");
+
+// An int64 as an int: inline within int51, else boxed (box_i64)
+extern primitive val.IntOutsideInline(%v: I64)
+  -> Bool
+  effects()
+  test(outside_i51(v))
+  c _PyRop_IntOutsideInline as bool
+  evidence(
+    review: "pycore_value.h: !_PyValue_IntFitsInline(v), the test of PyValue_FromInt64.",
+    contract: "A comparison: no memory, no failure.");
+
+extern primitive val.FromInlineInt(%v: I64)
+  -> O
+  effects()
+  ensures(result.inline_int(result))
+  c PyValue_FromInlineInt as value
+  evidence(
+    review: "pycore_value.h: PyValue_FromInlineInt, for v within int51 (asserted).",
+    contract: "An inline word: no memory, no count, no failure.");

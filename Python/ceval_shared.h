@@ -1417,6 +1417,18 @@ _PyRop_TaggedZero(void)
     return PyValue_TagIndex(0);
 }
 
+static inline PyValue
+_PyRop_None(void)
+{
+    return PyValue_None;
+}
+
+static inline bool
+_PyRop_IntOutsideInline(int64_t v)
+{
+    return !_PyValue_IntFitsInline(v);
+}
+
 Py_NO_INLINE _PyStatusValue
 _PyRop_ForIterStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    PyValueBorrow iter, PyValueBorrow cursor, PyValue *next);
@@ -1505,56 +1517,6 @@ _PyRop_IterGenMethod(PyValueBorrow v)
     assert(PyFunction_Check(iter_o));
     return ((PyFunctionObject *)iter_o)->func_version ==
            FT_ATOMIC_LOAD_UINT32_RELAXED(ht->_spec_cache.iter_version);
-}
-
-/* One step of an exact list at its tagged cursor: 1 an item (the next cursor
- * in *next), 0 the end, whose value is None */
-static inline _PyStatusValue
-_PyRop_ListStep(PyValueBorrow it, PyValueBorrow cursor, PyValue *next)
-{
-    PyObject *list_o = PyValue_AsKnownObjectBorrow(it);
-    assert(PyList_CheckExact(list_o));
-    intptr_t i = PyValue_UntagIndex(cursor);
-    if ((size_t)i >= (size_t)PyList_GET_SIZE(list_o)) {
-        return (_PyStatusValue){0, PyValue_None};
-    }
-    *next = PyValue_TagIndex(i + 1);
-    return (_PyStatusValue){1, PyValue_DUP(_PyValue_PublishedItem(
-        PyList_GET_VALUE(list_o, i)))};
-}
-
-static inline _PyStatusValue
-_PyRop_TupleStep(PyValueBorrow it, PyValueBorrow cursor, PyValue *next)
-{
-    PyObject *tuple_o = PyValue_AsKnownObjectBorrow(it);
-    assert(PyTuple_CheckExact(tuple_o));
-    intptr_t i = PyValue_UntagIndex(cursor);
-    if ((size_t)i >= (size_t)PyTuple_GET_SIZE(tuple_o)) {
-        return (_PyStatusValue){0, PyValue_None};
-    }
-    *next = PyValue_TagIndex(i + 1);
-    return (_PyStatusValue){1, PyValue_DUP(_PyValue_PublishedItem(
-        PyTuple_GET_VALUE(tuple_o, i)))};
-}
-
-/* A range iterator's step: status 0 the int, 1 the end (None), -1 raised.
- * start and len change before the int is made. */
-static inline _PyStatusValue
-_PyRop_RangeStep(PyValueBorrow it)
-{
-    _PyRangeIterObject *r = (_PyRangeIterObject *)PyValue_AsKnownObjectBorrow(it);
-    assert(Py_TYPE(r) == &PyRangeIter_Type);
-    if (r->len <= 0) {
-        return (_PyStatusValue){1, PyValue_None};
-    }
-    long value = r->start;
-    r->start = value + r->step;
-    r->len--;
-    PyValue next = PyValue_FromInt64(value);
-    if (PyValue_IsNull(next)) {
-        return (_PyStatusValue){-1, PyValue_NULL};
-    }
-    return (_PyStatusValue){0, next};
 }
 
 Py_NO_INLINE _PyStatusValue

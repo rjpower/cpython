@@ -96,7 +96,7 @@ _PyFinalizerQueue_DrainPending(PyThreadState *tstate)
 
 /* The zero path of a draining close: deallocate op, then drain what that
  * queued.  Out of line and cold. */
-extern void _PyFinalizerQueue_DeallocDrain(PyObject *op) _Py_COLD_FUNCTION;
+PyAPI_FUNC(void) _PyFinalizerQueue_DeallocDrain(PyObject *op) _Py_COLD_FUNCTION;
 
 /* Close an owner where the evaluator may drain: the end of an arm, once
  * the publication is done and nothing borrowed is used again (the release

@@ -36,12 +36,11 @@ struct _frame {
        PyEval_GetLocals requires a borrowed reference so the actual reference
        is stored here */
     PyObject *f_locals_cache;
-    /* A tuple containing strong references to fast locals that were overwritten
-     * via f_locals. Borrowed references to these locals may exist in frames
-     * closer to the top of the stack. The references in this tuple act as
-     * "support" for the borrowed references, ensuring that they remain valid.
-     */
-    PyObject *f_overwritten_fast_locals;
+    /* The parked owners: a list of the old values of homes that a write
+     * through f_locals replaced while the frame waited on an operation, or
+     * NULL.  The operation in flight may still read them; they are closed
+     * when the frame retires (_PyFrame_ClearExceptCode()). */
+    PyObject *f_parked;
     PyObject *f_weakreflist;    /* List of weak references */
     /* The frame data, if this frame object owns the frame */
     PyObject *_f_frame_data[1];

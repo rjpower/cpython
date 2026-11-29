@@ -105,7 +105,7 @@
 /* The generator transfers.  The plain send, yield and return of a delegation
  * chain run in the VM routine gen_return (Python/ceval_routines.h): a
  * handler passes the routine its operands, in the activation.  A transfer
- * that is not plain, because a callback, a hook or a pending redirect must
+ * that is not plain, because a callback or a hook must
  * observe it, runs the steps of
  * Python/ceval_generator.h (rule 13): functions that take the value that
  * they transfer as the word of their call, and return the frame and next
@@ -234,14 +234,11 @@
 #  define IR_PUBLISH_IP() (frame->instr_ptr = this_instr)
 #  define IR_PUBLISH_IP_ENTRY() ((void)0)
 #endif
-/* The word's frame had its control moved while it ran (a debugger's jump:
- * pending_redirect and the continuation in return_pc): commit the jump and
- * go on there.  The word's results were discarded before. */
+/* The word's frame had its control moved while it ran (a callback's jump of
+ * the frame, with the continuation in return_pc): go on there.  The word's
+ * results were discarded before. */
 #define IR_REDIRECT() \
     do { \
-        if (frame->pending_redirect) { \
-            _PyFrame_CompleteRedirect(frame); \
-        } \
         next_instr = frame->return_pc; \
         IR_DISPATCH_REDIRECTED(); \
     } while (0)
@@ -1018,9 +1015,7 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #define IR_STORE_RETURN(V) \
     do { \
         assert(_PyValue_IsHome(V)); \
-        if (_PyFrame_SetReturnValue(frame, (V))) { \
-            next_instr = frame->return_pc; \
-        } \
+        _PyFrame_SetReturnValue(frame, (V)); \
         IR_JIT_SWITCH(); \
     } while (0)
 

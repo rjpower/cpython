@@ -61,7 +61,7 @@ IR_ROUTINE(gen_return)
         LLTRACE_RESUME_FRAME();
         GEN_DISPATCH();
     }
-    if (frame->pending_redirect || frame->instr_ptr != site ||
+    if (frame->instr_ptr != site ||
         generator_control_generation(frame) != generation) {
         GEN_STEP_JUMP(GEN_REDIRECT_EFFECT, frame, frame->instr_ptr, value);
     }

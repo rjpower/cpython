@@ -596,8 +596,8 @@ _PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * to the end of the call's operand list, copied to a C array that the callee
  * borrows for the call.  The copy is made before the callee runs, so the
  * callee sees the operands as they stood at entry (the old value of a local
- * that the callee rebinds through its frame's proxy stays alive in
- * f_overwritten_fast_locals, and a temporary cannot change).  The handler
+ * that the callee rebinds through its frame's proxy is parked on the frame
+ * object, and a temporary cannot change).  The handler
  * publishes the result and releases the temporaries, as after _PyEval_call_vector().
  *
  * A callee written against the value API (METH_VALUE) is called through its
@@ -1655,7 +1655,7 @@ static inline Py_ALWAYS_INLINE _PyInstr *
 _PyRop_Deliver(_PyInterpreterFrame *caller, PyValue v)
 {
     assert(_PyValue_IsHome(v));
-    (void)_PyFrame_SetReturnValue(caller, v);
+    _PyFrame_SetReturnValue(caller, v);
     return caller->return_pc;
 }
 
@@ -1842,7 +1842,7 @@ _PyRop_LinkGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      PyGenObject *gen, PyValue sent)
 {
     _PyInterpreterFrame *resumed = _PyRop_LinkFrame(tstate, frame, gen);
-    _PyFrame_SetResumeValue(resumed, sent);
+    _PyFrame_SetReturnValue(resumed, sent);
     return resumed;
 }
 
@@ -1890,8 +1890,7 @@ _PyRop_ChainSend(PyThreadState *tstate, _PyInterpreterFrame *level,
                  PyValueBorrow sent)
 {
     _PyInstr *resume = level->instr_ptr;
-    if (level->pending_redirect ||
-        !_PyRop_ChainResumes(IR_HANDLER(resume[-1])) ||
+    if (!_PyRop_ChainResumes(IR_HANDLER(resume[-1])) ||
         tstate->py_recursion_remaining <= 0) {
         return NULL;
     }
@@ -1957,8 +1956,8 @@ _PyRop_EnterChain(PyThreadState *tstate, _PyInterpreterFrame *child,
  * do: suspend frame too, in the delegating state, and go on to its
  * consumer.  The value stays with the caller, for the last consumer: each
  * level's value home stays vacant, as the word that took it left it.  The
- * walk stops at a frame that is not a generator's, has a pending redirect
- * (or a switch of evaluator: its return_pc is the switch word), runs
+ * walk stops at a frame that is not a generator's, has a switch of evaluator
+ * (its return_pc is the switch word), runs
  * observed code (the word would be its observer, which reports PY_YIELD),
  * and at any other word (a relaxed loop's
  * trailing jump, a for loop).  The free-threaded build suspends one level
@@ -1971,7 +1970,7 @@ _PyRop_SuspendChain(PyThreadState *tstate, _PyInterpreterFrame *frame)
         return frame;
     }
     for (;;) {
-        if (frame->owner != FRAME_OWNED_BY_GENERATOR || frame->pending_redirect ||
+        if (frame->owner != FRAME_OWNED_BY_GENERATOR ||
             _PyCode_IsObserved(_PyFrame_GetCode(frame))) {
             return frame;
         }
@@ -2022,7 +2021,7 @@ _PyRop_EnterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     _PyInterpreterFrame *child = _PyRop_EnterChain(
         tstate, _PyRop_LinkFrame(tstate, frame, gen), PyValue_Borrow(sent));
-    _PyFrame_SetResumeValue(child, sent);
+    _PyFrame_SetReturnValue(child, sent);
     return child;
 }
 
@@ -2104,7 +2103,7 @@ _PyRop_EnterForGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     _PyInterpreterFrame *child = _PyRop_EnterChain(
         tstate, _PyRop_LinkFrame(tstate, frame, gen), PyValue_Borrow(PyValue_None));
-    _PyFrame_SetResumeValue(child, PyValue_None);
+    _PyFrame_SetReturnValue(child, PyValue_None);
     return child;
 }
 
@@ -2314,15 +2313,6 @@ generator_control_generation(_PyInterpreterFrame *frame)
 
 /* The caller holds value in C, which is an external reference to the cyclic
  * collector. Every frame write precedes the first close. */
-static inline void
-generator_publish_redirected(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                             PyValue value)
-{
-    if (frame->pending_redirect) {
-        _PyFrame_CompleteRedirect(frame);
-    }
-    _PyFrame_PublishReturnSlot(frame, value);
-}
 /* The helpers of two outlined handlers (BINARY_SLICE, CALL_INTRINSIC_1), in
  * line in the functions that run them: the handler is a function of its own
  * already, and a second call in front of the work only adds a frame. They

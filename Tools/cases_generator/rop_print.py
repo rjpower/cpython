@@ -10,10 +10,12 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Iterable
 
-from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, Wrap, fact_text
+from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, Wrap
+from rop_facts import fact_text
 from rop_model import (RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Operand, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
+                       Implication,
                        Let, Macro, NOWHERE, Name, Nat, Null, PairType, Param, Point, Publish,
                        Result, Returns, RopError, ScalarType, SchemaType, SchemaVar,
                        SourceFile, SpanLit, Stmt, Target, Term, Type, WrapType, ArrayKind,
@@ -199,6 +201,11 @@ def _schemas(schemas: tuple[str, ...]) -> str:
 
 def _fact(f: FactUse) -> str:
     return fact_text(f.fact, f.type_arg, f.subjects)
+
+
+def _implication(i: Implication) -> str:
+    unless = f" unless inline({i.unless_inline})" if i.unless_inline else ""
+    return _fact(i.fact) + unless
 
 
 def _result(r: Result) -> str:
@@ -457,8 +464,13 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
     if isinstance(d, Layout):
         return _layout(d)
     if isinstance(d, FactDecl):
-        return ([f"fact {d.fact.spelling}{_schemas(d.type_params)}{_params(d.params)}"]
-                + _graph_lines(d.name, sigs, d.params, d.graph, False))
+        lines = [f"fact {d.fact}{_schemas(d.type_params)}{_params(d.params)}"]
+        if d.implies:
+            lines.append(f"  implies({', '.join(_implication(i) for i in d.implies)})")
+        if d.graph is None:
+            lines[-1] += ";"
+            return lines
+        return lines + _graph_lines(d.name, sigs, d.params, d.graph, False)
     assert isinstance(d, Extern)
     if d.kind is RowKind.constant:
         assert d.c is not None and isinstance(d.result, Returns)
@@ -507,7 +519,7 @@ def _layout(d: Layout) -> list[str]:
     if d.exact is not None:
         head += f" exact({d.exact.name})"
     if d.view is not None:
-        head += f" view({d.view.spelling})"
+        head += f" view({d.view})"
     if d.role is not None:
         head += f" {d.role.value}({d.schema.value})"
     if d.dealloc is not None:

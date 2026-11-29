@@ -16,15 +16,16 @@ from typing import TypeVar
 
 import lexer
 from lexer import Token
-from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
+from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
-                         SchemaCtor, Wrap, FACT_TEST, TEST_FACT)
+                         SchemaCtor, Wrap)
 from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
-                       Goto, Graph, Guard, HandleType, Let, Locked, Macro, Name, Nat, Null,
+                       Goto, Graph, Guard, HandleType, Implication, Let, Locked, Macro, Name,
+                       Nat, Null,
                        Param, PairType, Point, Publish, Result, Returns, RopError,
                        ScalarType, SchemaType, SchemaVar, SourceFile, SpanLit,
                        SrcSpan, Stmt, Target, Term, Type, WrapType, BRANCH_FALSE,
@@ -536,7 +537,7 @@ class Parser:
         view = None
         if self.accept("view"):
             self.expect("(")
-            view, _ = self.fact_word()
+            view = self.qname().text
             self.expect(")")
         if self.peek("dealloc"):
             dealloc = self.dealloc()
@@ -653,32 +654,34 @@ class Parser:
         raise self.error(f"'{word}' is not a field kind (a scalar, V, B, Head, Ptr<...>, "
                          "G, Own<Ptr<...>> or Inline<...>)", tok)
 
-    def fact_word(self) -> tuple[Fact, Tok]:
-        """A fact's name: the test that computes it (FACT_TEST), or a
-        context fact's own"""
-        tok = self.qname()
-        fact = TEST_FACT.get(tok.text)
-        if fact is not None:
-            return fact, tok
-        try:
-            fact = Fact(tok.text)
-        except ValueError:
-            known = ", ".join([*TEST_FACT, *(f.value for f in Fact if f not in FACT_TEST)])
-            raise self.error(f"'{tok.text}' is not a fact (one of: {known})", tok) from None
-        if fact in FACT_TEST:
-            raise self.error(f"fact {tok.text} is written {fact.spelling}(...)", tok)
-        return fact, tok
-
     def fact_decl(self) -> FactDecl:
         start = self.take()
-        fact, tok = self.fact_word()
+        tok = self.qname()
         self.where = f"fact {tok.text}"
         type_params: tuple[str, ...] = ()
         if self.accept("<"):
             type_params = self.nonempty(">", lambda: self.ident("a type parameter").text)
         params = self.params()
-        graph = self.graph()
-        return FactDecl(fact, type_params, params, graph, start.span)
+        implies: tuple[Implication, ...] = ()
+        if self.accept("implies"):
+            self.expect("(")
+            implies = self.nonempty(")", self.implication)
+        if self.accept(";"):
+            graph = None
+        else:
+            graph = self.graph()
+        return FactDecl(tok.text, type_params, params, graph, implies, start.span)
+
+    def implication(self) -> Implication:
+        """`F(subjects)`, or `F(subjects) unless inline(T)`"""
+        fact = self.fact()
+        if not self.accept("unless"):
+            return Implication(fact)
+        self.expect("inline")
+        self.expect("(")
+        param = self.ident("a type parameter").text
+        self.expect(")")
+        return Implication(fact, param)
 
     def extern(self) -> Extern:
         start = self.take()
@@ -862,23 +865,17 @@ class Parser:
         return Access(mode, field.text, tok.span)
 
     def fact(self) -> FactUse:
-        """`obj.IsExact(v, T)`, the type argument last; `thread_frame(f)`"""
-        fact, tok = self.fact_word()
+        """`obj.IsExact(v, T)`, a builtin type last as the type argument;
+        `thread_frame(f)`.  The declaration gives the fact's subjects and
+        type parameter (rop_check.check_fact)."""
+        tok = self.qname()
         self.expect("(")
         args = self.comma_list(")", lambda: self.qname())
         type_arg: BuiltinType | None = None
-        if fact.typed:
-            if not args:
-                raise self.error(f"{fact.spelling} names a builtin type last: "
-                                 f"{fact.spelling}(v, T)", tok)
-            name = args[-1]
-            if name.text not in BuiltinType.__members__:
-                known = ", ".join(BuiltinType.__members__)
-                raise self.error(f"'{name.text}' is not a builtin type (one of: "
-                                 f"{known})", name)
-            type_arg = BuiltinType[name.text]
+        if args and args[-1].text in BuiltinType.__members__:
+            type_arg = BuiltinType[args[-1].text]
             args = args[:-1]
-        return FactUse(fact, tuple(a.text for a in args), type_arg, tok.span)
+        return FactUse(tok.text, tuple(a.text for a in args), type_arg, tok.span)
 
     def edge_fact(self) -> EdgeFact:
         edge = self.ident("an exit or case")

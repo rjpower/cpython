@@ -25,16 +25,15 @@ with test_tools.imports_under_tool("cases_generator"):
 # The declared layouts, which a fixture's feedback clauses and field
 # operations name
 LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+# The fact declarations, and the rows they use
+FACTS = [rop_syntax.parse_file(p) for p in rop_check.FACT_FILES]
 
 ROOT = Path(test_tools.basepath)
 
 
 def products() -> "rop_generator.Products":
-    program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+    program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
     assert not program.diagnostics
-    # The C lowering takes the derived points of the implicit failure edges
-    program, derived = rop_verify.derive_alloc_points(program)
-    assert not derived
     numbers = rop_generator.number_arms(program)
     return rop_generator.lower_all(program, numbers)
 
@@ -120,9 +119,9 @@ class LayoutOrderTests(unittest.TestCase):
     evaluator's layout (IR_TARGET_LAYOUT), the others after"""
 
     def lowered(self, text):
-        program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        return program, rop_generator.lower_all(program, rop_generator.number_arms(program))
+        return program, rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
 
     def test_hot_family_arms_come_first_and_its_generic_last(self):
         hot = SHARED.replace("generic(Any);", "generic(Any) hot;")
@@ -144,9 +143,9 @@ class InlineRowTests(unittest.TestCase):
 
     def generated(self, text=INLINE):
         import io
-        program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         out = {}
         for name in ("cases", "inline"):
             out[name] = io.StringIO()
@@ -168,7 +167,7 @@ class InlineRowTests(unittest.TestCase):
     def test_a_primitive_row_cannot_be_inline(self):
         bad = SHARED.replace("c PyValue_IsInlineInt as bool\n",
                              "c PyValue_IsInlineInt as bool inline\n")
-        program = rop_check.check([rop_syntax.parse(bad, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(bad, "t.rop"), LAYOUTS, *FACTS])
         self.assertTrue(any("cannot be inline" in d.message
                             for d in program.diagnostics), program.diagnostics)
 
@@ -177,7 +176,7 @@ class FailClosedTests(unittest.TestCase):
     def test_the_generator_writes_nothing_for_an_arm_the_checker_refuses(self):
         import contextlib
         import io
-        program = rop_check.check([rop_syntax.parse(UNVERIFIED, "leak.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(UNVERIFIED, "leak.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
         with os_helper.temp_dir() as tmp:
             src = Path(tmp) / "leak.rop"
@@ -196,9 +195,9 @@ class ArmLoweringTests(unittest.TestCase):
         # A publish home may be a spent input's home (dst and x name the same
         # slot): the home is emptied first, so the old value read after it is
         # empty and the input is released once, after the output is written
-        program = rop_check.check([rop_syntax.parse(COUNTED, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(COUNTED, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         text = "\n".join(p.lowered["F.Copy"].body)
         order = [text.index(mark) for mark in (
             "own_x = IR_HOME_TAKE(home_x,", "old_dst = IR_HOME_LOAD(home_dst,",
@@ -211,9 +210,9 @@ class ArmLoweringTests(unittest.TestCase):
         # Each close drops its count inline; close k's cold block parks its
         # value, then the later closes' values in parking mode, and leaves
         # through close_dispatch (lower_tail_closes)
-        program = rop_check.check([rop_syntax.parse(COUNTED, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(COUNTED, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         text = "\n".join(p.lowered["F.Copy"].body)
         self.assertNotIn("PyValue_XCLOSE(", text)
         tail = "rop_F_Copy_Tail0"
@@ -232,9 +231,9 @@ class ArmLoweringTests(unittest.TestCase):
     def test_a_guarded_uncounted_input_is_cleared_and_not_closed(self):
         # The guard in the publish's own block proves x an inline int, which
         # owns no count: a temporary's home is cleared, nothing is closed
-        program = rop_check.check([rop_syntax.parse(SHARED, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(SHARED, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         text = "\n".join(p.lowered["F.Copy"].body)
         self.assertIn("IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);", text)
         self.assertNotIn("own_x", text)
@@ -244,9 +243,9 @@ class ArmLoweringTests(unittest.TestCase):
         # d[] = v writes every item into its home before any displaced value
         # is closed (_PyRop_PublishItems), which discharges old(d); the span
         # carries the layout's constant geometry
-        program = rop_check.check([rop_syntax.parse(OWNERS, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(OWNERS, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         self.assertIn("_PyRopItems v;", p.lowered["F.Split"].decls)
         text = "\n".join(p.lowered["F.Split"].body)
         self.assertIn("v = _PyRop_Split(", text)
@@ -283,9 +282,9 @@ class ArmLoweringTests(unittest.TestCase):
                       "(int64_t)(ir_word << 24), 40)", text)
 
     def test_unwind_enters_the_unwinder_without_a_raise_event(self):
-        program = rop_check.check([rop_syntax.parse(UNWIND, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(UNWIND, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         self.assertEqual(p.left_out, {})
         text = "\n".join(p.lowered["U.Restore"].body)
         self.assertIn("PROCESS_ERROR_AT(UNWIND, ", text)
@@ -293,9 +292,9 @@ class ArmLoweringTests(unittest.TestCase):
 
     def test_a_projection_is_its_groups_home_plus_its_index(self):
         from test.test_register_verify import GROUPS
-        program = rop_check.check([rop_syntax.parse(GROUPS, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(GROUPS, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         self.assertEqual(p.left_out, {})
         decls = "\n".join(p.lowered["W.Drop"].decls)
         self.assertIn("home_window_cursor = &IR_SLOT((IR_A(ir_word) + 1));", decls)
@@ -314,11 +313,11 @@ class ArmLoweringTests(unittest.TestCase):
     def test_a_completion_is_a_function_every_handler_of_its_family_finds(self):
         import io
         from test.test_register_verify import COMPLETE
-        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
         numbers = rop_generator.number_arms(program)
         self.assertNotIn("S.Complete", numbers)
-        p = rop_generator.lower_all(program, numbers)
+        p = rop_generator.lower_all(rop_verify.verified(program), numbers)
         self.assertEqual(p.left_out, {})
         self.assertIn("ROP_ENTER(c, (IR_B(ir_word) + 2));",
                       "\n".join(p.lowered["S.Generator"].body))
@@ -334,9 +333,9 @@ class ArmLoweringTests(unittest.TestCase):
 
     def test_a_yield_names_the_home_the_sent_value_resumes_into(self):
         from test.test_register_verify import YIELD
-        program = rop_check.check([rop_syntax.parse(YIELD, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(YIELD, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         self.assertEqual(p.left_out, {})
         self.assertIn("ROP_YIELD(v, IR_B(ir_word));", "\n".join(p.lowered["Y.Value"].body))
 
@@ -773,7 +772,7 @@ class HomeStateTests(unittest.TestCase):
 
 
 def wrapped_entries():
-    program = rop_check.check([rop_syntax.parse(WRAPPED, "t.rop"), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(WRAPPED, "t.rop"), LAYOUTS, *FACTS])
     assert program.diagnostics == (), program.diagnostics
     p = rop_generator.Products(program, rop_generator.number_arms(program), {}, {}, {}, {})
     return rop_generator.arm_entries(p)
@@ -797,7 +796,7 @@ class ArmRowTests(unittest.TestCase):
 
     def test_the_handler_ids_are_the_arms(self):
         import io
-        program = rop_check.check([rop_syntax.parse(WRAPPED, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(WRAPPED, "t.rop"), LAYOUTS, *FACTS])
         p = rop_generator.Products(program, rop_generator.number_arms(program), {}, {}, {}, {})
         out = io.StringIO()
         rop_generator.write_metadata(out, p, [])
@@ -898,7 +897,7 @@ arm py.F.Fast shared OVER effects() feedback() exits(next, miss)
 
 
 def members_program(over: str) -> "rop_check.Program":
-    return rop_check.check([rop_syntax.parse(MEMBERS.replace("OVER", over), "m.rop"), LAYOUTS])
+    return rop_check.check([rop_syntax.parse(MEMBERS.replace("OVER", over), "m.rop"), LAYOUTS, *FACTS])
 
 
 def guard_args(arm: "rop_model.Arm") -> tuple:
@@ -1030,7 +1029,7 @@ arm py.F.Fast shared OVERS effects() feedback() exits(next, miss)
 
 
 def locals_program(overs: str) -> "rop_check.Program":
-    return rop_check.check([rop_syntax.parse(LOCALS.replace("OVERS", overs), "m.rop"), LAYOUTS])
+    return rop_check.check([rop_syntax.parse(LOCALS.replace("OVERS", overs), "m.rop"), LAYOUTS, *FACTS])
 
 
 class LocalsArmTests(unittest.TestCase):
@@ -1136,9 +1135,9 @@ class EnvironmentTests(unittest.TestCase):
 
     def test_each_name_has_its_c_expression_in_the_cases(self):
         import io
-        program = rop_check.check([rop_syntax.parse(ENVIRONMENT, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(ENVIRONMENT, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         self.assertEqual(p.left_out, {})
         out = io.StringIO()
         rop_generator.write_cases(out, p, [])
@@ -1177,9 +1176,9 @@ arm py.F.Sort shared
 
 class IndexedConventionTests(unittest.TestCase):
     def test_case_index_row_switches_on_the_result(self):
-        program = rop_check.check([rop_syntax.parse(INDEXED, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(INDEXED, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         self.assertEqual(p.left_out, {})
         text = "\n".join(p.lowered["F.Sort"].body)
         self.assertIn("classify_c(", text)

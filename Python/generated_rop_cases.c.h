@@ -24341,6 +24341,7 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed) {
     PyValueBorrow a2;
     int ret1;
     PyValue own_obj = PyValue_NULL;
+    PyValue own_key = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
     bool list_in_bounds3_in;
     bool list_exchange_locked4_in;
@@ -24396,6 +24397,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             PyValueBorrow a2;
             int ret1;
             PyValue own_obj = PyValue_NULL;
+            PyValue own_key = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
             bool list_in_bounds3_in;
             bool list_exchange_locked4_in;
@@ -24469,21 +24471,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
                 goto rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed;
             }
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
-            IR_HOME_WRITE(home_key, B, 0, PyValue_NULL);
+            own_key = IR_HOME_TAKE(home_key, B, 0);
             own_value = IR_HOME_TAKE(home_value, C, 0);
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TTT_Tail0_0);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TTT_Tail0_1);
+            ROP_TAIL_CLOSE(own_key, rop_SetItem_ListIndex_TTT_Tail0_0);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TTT_Tail0_1);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TTT_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_ListIndex_TTT_Tail0_0:
-            ROP_TAIL_PARK_FIRST(own_obj);
+            ROP_TAIL_PARK_FIRST(own_key);
             goto rop_SetItem_ListIndex_TTT_Tail0_Rest1;
             rop_SetItem_ListIndex_TTT_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_ListIndex_TTT_Tail0_Rest2;
+            rop_SetItem_ListIndex_TTT_Tail0_2:
+            ROP_TAIL_PARK_FIRST(own_value);
+            goto rop_SetItem_ListIndex_TTT_Tail0_Rest3;
             rop_SetItem_ListIndex_TTT_Tail0_Rest1:
-            ROP_TAIL_PARK(own_value);
+            ROP_TAIL_PARK(own_obj);
             rop_SetItem_ListIndex_TTT_Tail0_Rest2:
+            ROP_TAIL_PARK(own_value);
+            rop_SetItem_ListIndex_TTT_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_TTT_exact_list2_No:
             exact_list = false;
@@ -24574,6 +24582,7 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_setitem_at_origin1_Failed) {
     PyValueBorrow a2;
     int ret1;
     PyValue own_obj = PyValue_NULL;
+    PyValue own_key = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
     bool list_in_bounds3_in;
     bool list_exchange_locked4_in;
@@ -24629,6 +24638,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             PyValueBorrow a2;
             int ret1;
             PyValue own_obj = PyValue_NULL;
+            PyValue own_key = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
             bool list_in_bounds3_in;
             bool list_exchange_locked4_in;
@@ -24704,24 +24714,30 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
                 own_obj = IR_HOME_TAKE(home_obj, A, 0);
             }
             if (!(ir_word & IR_F_LOCAL_B)) {
-                IR_HOME_WRITE(home_key, B, 0, PyValue_NULL);
+                own_key = IR_HOME_TAKE(home_key, B, 0);
             }
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_value = IR_HOME_TAKE(home_value, C, 0);
             }
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_Tail0_0);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_Tail0_1);
+            ROP_TAIL_CLOSE(own_key, rop_SetItem_ListIndex_Tail0_0);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_Tail0_1);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_ListIndex_Tail0_0:
-            ROP_TAIL_PARK_FIRST(own_obj);
+            ROP_TAIL_PARK_FIRST(own_key);
             goto rop_SetItem_ListIndex_Tail0_Rest1;
             rop_SetItem_ListIndex_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_value);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_ListIndex_Tail0_Rest2;
+            rop_SetItem_ListIndex_Tail0_2:
+            ROP_TAIL_PARK_FIRST(own_value);
+            goto rop_SetItem_ListIndex_Tail0_Rest3;
             rop_SetItem_ListIndex_Tail0_Rest1:
-            ROP_TAIL_PARK(own_value);
+            ROP_TAIL_PARK(own_obj);
             rop_SetItem_ListIndex_Tail0_Rest2:
+            ROP_TAIL_PARK(own_value);
+            rop_SetItem_ListIndex_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_exact_list2_No:
             exact_list = false;

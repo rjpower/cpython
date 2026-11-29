@@ -23,14 +23,15 @@ from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CRe
                          PcRole, Slot, Wrap)
 from rop_check import COLD_EXITS, FRAME_ALLOCATE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
 from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
+                       flat_stmts, successors,
                        Cases, Debt, Each, Edge, Exit, Operand, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
                        Returns, WrapType, Freq, term_edges, FieldRef,
                        InlineKind, LayoutRef, LayoutType, PtrKind, WordKind, Macro, Term,
                        DISCARD, RESULT_CASE)
-from rop_expand import (LOCK, UNLOCK, Facts, FlatGraph, Unsupported, arm_facts, edges_of, facts_at, flatten,
-                        successors, value_macro)
+import rop_facts
+from rop_expand import LOCK, UNLOCK, FlatGraph, Unsupported, flatten, value_macro
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, INLINE_VALUES, LOAD_FIELD,
                          MAKE_RECIPE, STORE_FIELD, TYPE_OBJECT,
@@ -361,8 +362,7 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     while work:
         label = work.pop()
         out = result[label] | taken[label]
-        for target, _ in edges_of(program, blocks, blocks[label]):
-            key = target if isinstance(target, str) else target.label
+        for key in successors(blocks[label].term):
             known = result.get(key)
             if known is None:
                 result[key] = out
@@ -522,18 +522,6 @@ def pending_blockers(program: Program, arm: Arm) -> list[str]:
     return sorted(found)
 
 
-def home_views(flat: FlatGraph) -> dict[str, str]:
-    """The value each `let v = use(x)` binds, by home operand"""
-    views: dict[str, str] = {}
-    for b in flat.blocks.values():
-        for s in b.stmts:
-            if isinstance(s, Let) and s.value.callee == "frame.Use":
-                (arg,) = s.value.args
-                assert isinstance(arg, Name)
-                views.setdefault(arg.name, s.name)
-    return views
-
-
 @dataclass
 class Lowering:
     """The statements of one arm, with its decoding and labels"""
@@ -655,13 +643,14 @@ class ArmLowerer:
         self.decl_list: list[Decl] = []
         self.declared: set[str] = set()
         self.homes: dict[str, str] = {}      # operand -> its home pointer
-        self.views: dict[str, str] = {}      # operand -> value bound by use()
         self.temp = 0
-        self.facts_in: dict[str, Facts] = {}
         self.targeted: set[str] = set()      # blocks reached by a goto
         self.next_label: str | None = None
         self.acquired: set[str] = set()      # operands whose owner acquire() took
         self.acquired_in: dict[str, frozenset[str]] = {}  # ... on every path into a block
+        # The point being lowered and the facts the verifier proved there
+        self.at: rop_facts.Point = ("", ())
+        self.current_facts = rop_facts.NO_FACTS
         # The closes emitted last, which a dispatching exit takes as its
         # tail closes (lower_tail_closes); any other line emits them first
         self.pending_closes: list[str] = []
@@ -1299,7 +1288,8 @@ class ArmLowerer:
         if isinstance(kind, PtrKind) and isinstance(v, Nat):
             value = "NULL"
         elif isinstance(kind, PtrKind):
-            if kind.own and isinstance(v, Name) and self.current_facts.is_object(v.name):
+            if kind.own and isinstance(v, Name) and self.current_facts.holds(
+                    rop_facts.IS_OBJECT, v.name):
                 # The owner's count moves into the pointer; an owner that is
                 # proven an object needs no test of its word
                 value = f"_PyValue_ObjectOwnerSteal({value})"
@@ -1406,8 +1396,6 @@ class ArmLowerer:
     # Statements
 
     def lower(self) -> Lowering:
-        self.facts_in = arm_facts(self.program, self.info)
-        self.views = home_views(self.info)
         # A transfer row's callee performs the exits of its edges' blocks
         self.transfer_blocks = {
             e.target.label for b in self.blocks.values()
@@ -1449,8 +1437,8 @@ class ArmLowerer:
         if self.cold_heads:
             self.lines = self.outline_cold(order, spans)
         else:
-            succs = {label: [t.label for t, _ in edges_of(self.program, self.blocks, b)
-                             if t.label not in self.transfer_blocks]
+            succs = {label: [t for t in successors(b.term)
+                             if t not in self.transfer_blocks]
                      for label, b in self.blocks.items()}
             self.lines = self.resolve_drains(self.lines, set(self.blocks), set(),
                                              None, succs)
@@ -1488,7 +1476,7 @@ class ArmLowerer:
         completion runs with the pc at its site already.  The marks become
         IR_PUBLISH_IP() or empty lines, which keeps the block spans of
         outline_cold."""
-        succs = {label: [t.label for t, _ in edges_of(self.program, self.blocks, b)]
+        succs = {label: successors(b.term)
                  for label, b in self.blocks.items()}
         preds: dict[str, list[str]] = {label: [] for label in self.blocks}
         for label, ss in succs.items():
@@ -1533,8 +1521,8 @@ class ArmLowerer:
         region that reaches another region's head tail-calls that one's
         function there, as the arm does.  The blocks after a transfer run
         in the arm's completions, not in the arm: no region holds them."""
-        succs = {label: [t.label for t, _ in edges_of(self.program, self.blocks, b)
-                         if t.label not in self.transfer_blocks]
+        succs = {label: [t for t in successors(b.term)
+                         if t not in self.transfer_blocks]
                  for label, b in self.blocks.items()}
         heads = self.cold_heads
 
@@ -1657,10 +1645,10 @@ class ArmLowerer:
         done: list[str] = []
         seen: set[str] = set()
 
-        def successors(label: str) -> list[str]:
+        def ways_out(label: str) -> list[str]:
             t = self.blocks[label].term
             if not isinstance(t, (Branch, CallTerm)):
-                return [x.label for x, _ in edges_of(self.program, self.blocks, self.blocks[label])]
+                return successors(t)
             ways = [e for e in term_edges(t) if e.target is not None]
             ways.sort(key=lambda e: (e.freq is not Freq.likely,
                                      is_cold_edge(e) or e.target.label in self.cold_blocks))
@@ -1670,7 +1658,7 @@ class ArmLowerer:
             while label not in seen:
                 seen.add(label)
                 done.append(label)
-                nxt = [s for s in successors(label) if s not in seen]
+                nxt = [s for s in ways_out(label) if s not in seen]
                 if not nxt:
                     return
                 label = nxt[0]
@@ -1686,8 +1674,8 @@ class ArmLowerer:
         # An acquire() takes the owner on its own path only
         self.acquired = set(self.acquired_in[label])
         for i, s in enumerate(block.stmts):
-            self.current_facts = facts_at(self.program, self.facts_in[label], block, i,
-                                          self.info)
+            self.at = (label, (i,))
+            self.current_facts = self.info.facts_at(self.at)
             self.lower_stmt(s)
         self.lower_term(block, label)
 
@@ -1720,11 +1708,15 @@ class ArmLowerer:
         k = self.local(s.index)
         self.declare(k, "Py_ssize_t")
         self.emit(f"for ({k} = {lo}; {k} < (Py_ssize_t)({hi}); {k}++) {{")
-        for b in s.body:
+        label, path = self.at
+        for j, b in enumerate(s.body):
             if isinstance(b, Let) and value_macro(self.program, b.value) is not None:
                 raise Unsupported(f"{self.arm.name}: the macro {b.value.callee} in a "
                                   "cf.Each body")
+            self.at = (label, path + (j,))
+            self.current_facts = self.info.facts_at(self.at)
             self.lower_stmt(b)
+        self.at = (label, path)
         self.emit("}")
 
     def lower_take_range(self, move: "TakeRange", lo: str, hi: str) -> None:
@@ -1895,8 +1887,7 @@ class ArmLowerer:
                 owners[d.subject] = None
                 continue
             flag = self.local_flag(d.subject)
-            view = self.views.get(d.subject)
-            if view is not None and facts.uncounted(view):
+            if facts.uncounted(d.subject):
                 # A value that owns no count: clearing the home retires it
                 owners[d.subject] = None
                 self.emit_temporary(flag, self.home_write(d.subject, "PyValue_NULL"))
@@ -2332,7 +2323,6 @@ class MacroFunction(ArmLowerer):
         self.index_parts = set()
         self.fixed_local = {}
         self.homes = {}
-        self.views = {}
         self.lines = []
         self.decls = []
         self.decl_list = []

@@ -21,6 +21,8 @@ with test_tools.imports_under_tool("cases_generator"):
 # The declared layouts, which a fixture's feedback clauses and field
 # operations name
 LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+# The fact declarations, and the rows they use
+FACTS = [rop_syntax.parse_file(p) for p in rop_check.FACT_FILES]
 
 ROP_DIR = Path(test_tools.basepath) / "Python" / "register_ops"
 
@@ -236,20 +238,6 @@ arm py.F.A shared
          "saved_origin, left)"),
         ("extern helper @h() -> Unit effects() c h as value evidence();", 1, 60,
          "expected at least one item"),
-        ("arm py.F.A inline effects() feedback() exits() requires(obj.IsExact(x, long)) "
-         "{ ^entry: cf.Exit next }", 1, 72,
-         "'long' is not a builtin type (one of: int, float, complex, bool, NoneType, "
-         "str, bytes, bytearray, list, tuple, dict, frozendict, set, frozenset, range, "
-         "range_iterator, list_iterator, tuple_iterator, slice, function, method, "
-         "builtin_function, method_descriptor, classmethod, property, cell, code, "
-         "generator, coroutine, async_generator, async_generator_asend, type, module, super, object)"),
-        ("arm py.F.A inline effects() feedback() exits() requires(obj.IsExact()) "
-         "{ ^entry: cf.Exit next }", 1, 57,
-         "obj.IsExact names a builtin type last: obj.IsExact(v, T)"),
-        # A fact is written as the test that computes it
-        ("arm py.F.A inline effects() feedback() exits() requires(exact<int>(x)) "
-         "{ ^entry: cf.Exit next }", 1, 57,
-         "fact exact is written obj.IsExact(...)"),
         # A loop body is straight-line: it has no exits
         ("arm py.F.A inline effects() feedback() exits(next) { ^entry:\n"
          "  cf.Each %k = 0 to 2 {\n    cf.Exit next\n  }\n  cf.Exit next\n}", 3, 5,
@@ -614,7 +602,7 @@ CHECK_CASES = [
 
 
 def check_source(src: str) -> list[tuple[int, str]]:
-    program = rop_check.check([rop_syntax.parse(src, "base.rop"), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, "base.rop"), LAYOUTS, *FACTS])
     return [(d.span.line, d.span.column, d.message) for d in program.diagnostics]
 
 
@@ -862,7 +850,7 @@ class CheckTests(unittest.TestCase):
 
     def test_diagnostic_format(self):
         src = CHECK_BASE.replace(", err ^Failed\n", "\n", 1)
-        program = rop_check.check([rop_syntax.parse(src, "add.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(src, "add.rop"), LAYOUTS, *FACTS])
         self.assertIn("add.rop:62:3: F.A: call.Leaf @box at add.rop:62 has no edge for err",
                       [str(d) for d in program.diagnostics])
 
@@ -896,8 +884,26 @@ arm py.F.A inline
   ensures(result.val.IsObject(result, int))
   pending;
 """,
-         [(4, 18, "fact val.IsObject takes 1 subject, not 2"),
-          (4, 18, "fact val.IsObject(result, int): no operand int")]),
+         [(4, 18, "fact val.IsObject takes no type argument")]),
+        # The declaration gives a fact's subjects and type parameter
+        ("""extern helper @h(%v: B)
+  -> Unit
+  effects()
+  requires(obj.IsExact(v, long))
+  pending;
+""",
+         [(4, 12, "fact obj.IsExact names a builtin type last"),
+          (4, 12, "fact obj.IsExact takes 1 subject, not 2"),
+          (4, 12, "fact obj.IsExact(v, long): no operand long")]),
+        ("""extern helper @h(%v: B)
+  -> Unit
+  effects()
+  requires(obj.IsExact(), exact(v))
+  pending;
+""",
+         [(4, 12, "fact obj.IsExact names a builtin type last"),
+          (4, 12, "fact obj.IsExact takes 1 subject, not 0"),
+          (4, 27, "fact exact is not a declared fact (lib/facts.rop)")]),
         ("""extern helper @h(%v: B)
   -> O
   effects()
@@ -983,7 +989,7 @@ arm py.F.A inline
     def test_targets_and_typed_facts(self):
         for src, expected in self.MORE_CASES:
             with self.subTest(src):
-                program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
+                program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACTS])
                 self.assertEqual([(d.span.line, d.span.column, d.message)
                                   for d in program.diagnostics], expected)
 
@@ -996,7 +1002,7 @@ arm py.F.A inline
             rop_check.SchemaCtor.Candidate, rop_check.Schema.Binary)))
 
     def test_graph_info(self):
-        program = rop_check.check([rop_syntax.parse(CHECK_BASE, "base.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(CHECK_BASE, "base.rop"), LAYOUTS, *FACTS])
         info = program.graphs["F.G"]
         self.assertEqual(info.order, ("entry", "Retry", "Loop", "After"))
         self.assertEqual(info.idom["Loop#each0"], "Loop")
@@ -1058,7 +1064,7 @@ family py.F(d: Dst, r: Enum<R>, k: Bool, f: Fb<Binary>)
 family py.F(d: Dst, r: Enum<R>, k: Bool, f: Fb<Binary>)
   exits(next);
 """)
-        program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
         r, k = program.encodings["F"].placements[1:3]
         self.assertEqual((r.shift, r.bits, r.shared), (0, 3, True))
@@ -1067,7 +1073,7 @@ family py.F(d: Dst, r: Enum<R>, k: Bool, f: Fb<Binary>)
     def test_derived_encoding(self):
         for src, words, expected in self.ENCODINGS:
             with self.subTest(src):
-                program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
+                program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACTS])
                 self.assertEqual(program.diagnostics, ())
                 encoding = program.encodings["F"]
                 self.assertEqual(encoding.words, words)

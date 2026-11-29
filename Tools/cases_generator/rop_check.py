@@ -26,9 +26,9 @@ from rop_catalog import (HEAD_FLAG_ENUMS, CONVENTIONS, ENVIRONMENT, Convention, 
                          TARGET_BITS, TRANSFER_EXITS, AccessMode,
                          LINEAR_SCHEMA_CTORS, READ_ONLY_EFFECTS, BuiltinType, LayoutRole,
                          Mutability,
-                         OPTIONAL, SELECT_DIMENSIONS, SELECT_FACTS, SLOT_ORDER,
+                         SELECT_DIMENSIONS, SLOT_ORDER,
                          WIDEST_IMMEDIATE, DebtKind,
-                         Effect, ExcRole, ExitKind, Fact, FieldKind, FrameRole, Handle, PcRole,
+                         Effect, ExcRole, ExitKind, FieldKind, FrameRole, Handle, PcRole,
                          Region, RowKind, Scalar, Schema, SchemaCtor, Select, Slot, Wrap)
 from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
@@ -40,7 +40,9 @@ from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Bindin
                        Stmt, Target, Term, Type, WordKind, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
                        retarget, rename_stmt, rename_term, successors, term_edges, with_edges, is_linear, FactDecl, FieldRef, Layout,
                        LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
+import rop_facts
 import rop_layouts
+from rop_facts import OPTIONAL, SELECT_FACTS
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE,
                          STORE_FIELD, TYPE_OBJECT, INLINE_VALUES, FIELD_OPS, Layouts)
 from rop_print import exit_label, expr_text, op_label, type_text
@@ -50,6 +52,11 @@ import rop_syntax
 
 ROOT = Path(__file__).resolve().parents[2]
 ROP_DIR = ROOT / "Python" / "register_ops"
+# The files that declare the facts and the rows and enums the fact
+# definitions use: a program that names a fact, a test's included, is
+# checked with them (and lib/layouts.rop, which the definitions read)
+FACT_FILES = tuple(ROP_DIR / "lib" / f"{name}.rop"
+                   for name in ("facts", "val", "arith", "obj", "thread", "fb", "dict"))
 
 
 def source_files(root: Path = ROP_DIR) -> list[Path]:
@@ -319,6 +326,9 @@ class Program:
     locals_sets: Mapping[str, "LocalsSet"] = field(default_factory=dict)
     # The declared layouts and fact definitions (lib/layouts.rop, lib/facts.rop)
     layouts: Layouts = field(default_factory=lambda: Layouts({}))
+    # The facts at each point of each arm's and macro's graph, as the
+    # verifier proved them (rop_verify.load fills it); the lowering reads them
+    facts: Mapping[str, rop_facts.GraphFacts] = field(default_factory=dict)
 
     @property
     def pending(self) -> tuple[str, ...]:
@@ -349,7 +359,7 @@ def optional_sources(fam: Family) -> list[str]:
             and is_source(p.type)]
 
 
-def select_facts(fam: Family, a: Arm) -> list[tuple[Fact, str]]:
+def select_facts(fam: Family, a: Arm) -> list[tuple[str, str]]:
     """The facts an arm's select items state at its entry (SELECT_FACTS),
     with OPTIONAL expanded to each of the family's optional operands"""
     out = []
@@ -1158,7 +1168,7 @@ def check_contract(c: Checker, contract: Contract, definition: str,
         check_fact(c, f, definition, names | set(ENVIRONMENT))
     for ef in contract.ensures:
         if ef.edge not in edges:
-            c.report(ef.span, definition, f"ensures {ef.edge}.{ef.fact.fact.spelling}: "
+            c.report(ef.span, definition, f"ensures {ef.edge}.{ef.fact.fact}: "
                      f"{ef.edge} is not an exit or case of {definition}")
             continue
         check_fact(c, ef.fact, definition, names | {p.name for p in edges[ef.edge]})
@@ -1185,12 +1195,13 @@ def check_alias_classes(c: Checker, e: EffectDecl, definition: str) -> None:
 
 
 def check_fact(c: Checker, f: FactUse, definition: str, names: set[str]) -> None:
-    if len(f.subjects) != f.fact.arity:
-        c.report(f.span, definition, f"fact {f.fact.spelling} takes {f.fact.arity} "
-                 f"subject{'s' if f.fact.arity > 1 else ''}, not {len(f.subjects)}")
+    """A use of a declared fact: its subjects and type argument as the
+    declaration states them, each subject an operand in scope"""
+    for _, why in rop_facts.check_uses(c.layouts.facts, (f,)):
+        c.report(f.span, definition, f"fact {why}")
     for s in f.subjects:
         if s not in names:
-            c.report(f.span, definition, f"fact {f.fact.spelling}({', '.join(f.subjects)}): "
+            c.report(f.span, definition, f"fact {f.fact}({', '.join(f.subjects)}): "
                      f"no operand {s}")
 
 
@@ -1400,10 +1411,6 @@ def check_macro(c: Checker, m: Macro) -> None:
             c.report(m.span, m.name, "test(...) is the true result of a -> Bool macro")
         for f in m.test:
             check_fact(c, f, m.name, {p.name for p in m.params})
-            if f.fact not in c.layouts.facts:
-                c.report(f.span, m.name, f"test({f.fact.spelling}): a test macro "
-                         f"establishes a fact defined over fields, and no fact "
-                         f"{f.fact.spelling} is declared")
     if m.graph is not None:
         check_graph(c, m.name, m.graph, m.params, None, m)
         for b in m.graph.blocks:
@@ -1493,18 +1500,30 @@ def check_locked_call(c: Checker, m: Macro, callee: str, span: SrcSpan) -> None:
 
 
 def check_fact_decl(c: Checker, d: FactDecl) -> None:
-    """A fact definition: the fact's subjects as parameters, a type
-    parameter for a typed fact, a body that yields a Bool"""
+    """A fact declaration: its subjects as parameters, at most one type
+    parameter, the same subjects and type parameters as the fact's first
+    declaration, implications of declared facts, and a body, if any, that
+    reads and yields a Bool"""
     alternatives = c.layouts.facts[d.fact]
-    where = f"fact {d.fact.spelling}" + (
+    first = alternatives[0]
+    where = f"fact {d.fact}" + (
         f"#{alternatives.index(d) + 1}" if len(alternatives) > 1 else "")
     check_params(c, d.params, where)
-    if len(d.params) != d.fact.arity:
-        c.report(d.span, where, f"fact {d.fact.spelling} has {d.fact.arity} subject"
-                 f"{'s' if d.fact.arity > 1 else ''}, not {len(d.params)}")
-    if len(d.type_params) != (1 if d.fact.typed else 0):
-        c.report(d.span, where, f"fact {d.fact.spelling} takes "
-                 f"{'one type parameter' if d.fact.typed else 'no type parameter'}")
+    if len(d.type_params) > 1:
+        c.report(d.span, where, f"fact {d.fact} takes at most one type parameter")
+    if len(d.params) != len(first.params) or len(d.type_params) != len(first.type_params):
+        c.report(d.span, where, f"fact {d.fact} has the subjects and type parameters of "
+                 f"its first declaration at {first.span}")
+    if d.graph is None and len(alternatives) > 1:
+        c.report(d.span, where, f"fact {d.fact} has no body, so it has one declaration")
+    names = {p.name for p in d.params}
+    for i in d.implies:
+        check_fact(c, i.fact, where, names)
+        if i.unless_inline is not None and i.unless_inline not in d.type_params:
+            c.report(i.fact.span, where, f"unless inline({i.unless_inline}): "
+                     f"{i.unless_inline} is not a type parameter of {d.fact}")
+    if d.graph is None:
+        return
     m = Macro(where, (), d.params, Returns(BOOL, d.span),
               Contract((EffectDecl(Effect.reads),)), d.graph, d.span)
     check_graph(c, where, d.graph, d.params, None, m, frozenset(d.type_params))

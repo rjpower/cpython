@@ -104,16 +104,6 @@ extern primitive val.Same(%a: B, %b: B)
 
 // Compare: the relation of two admitted pairs
 
-extern primitive val.BothInlineFloat(%a: B, %b: B)
-  -> Bool
-  effects()
-  test(val.IsInlineFloat(a), val.IsInlineFloat(b))
-  c _PyRop_BothInlineFloat as bool
-  evidence(
-    review: "Reviewed CP. bytecodes.c _GUARD_TOS_FLOAT and _GUARD_NOS_FLOAT: inline floats; a"
-            "boxed float is a NaN and takes the generic arm.",
-    contract: "A test of the two words: no memory, no failure.");
-
 extern primitive arith.CompareScaled(%r: Enum<Relation>, %a: Scaled51, %b: Scaled51)
   -> Bool
   effects()

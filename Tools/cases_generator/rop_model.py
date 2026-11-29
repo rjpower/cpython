@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import PurePath
 from typing import Callable, Iterable, Iterator, Mapping, Union
 
-from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
+from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole,
                          FieldKind, Keeps, LayoutRole, LINEAR_HANDLES, LINEAR_SCHEMA_CTORS,
                          Mutability,
                          FrameRole, Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
@@ -270,8 +270,9 @@ class Access:
 
 @dataclass(frozen=True, slots=True)
 class FactUse:
-    """`fact(subjects)`, or `fact<T>(subjects)` for a typed fact."""
-    fact: Fact
+    """`fact(subjects)`, or `fact(subjects, T)` for a typed fact: the name a
+    `fact` declaration gives (lib/facts.rop)"""
+    fact: str
     subjects: tuple[str, ...]
     type_arg: BuiltinType | None = None
     span: SrcSpan = _span()
@@ -964,24 +965,36 @@ class Layout:
     alloc_sets: tuple[str, ...] = ()
     # `view(F)`: the fact F of a value of the parent layout proves this one
     # (obj.As), as `exact(T)` does with obj.IsExact
-    view: Fact | None = None
+    view: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Implication:
+    """A fact that a declared fact implies: `implies(val.IsObject(v))`, or
+    `implies(val.IsObject(v) unless inline(T))`, which does not hold when
+    the type argument T may be an inline word (BuiltinType.inline)"""
+    fact: FactUse
+    unless_inline: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class FactDecl:
-    """`fact name<T>(params) { body }`: one definition of a catalogue fact
-    as a predicate over fields, a body of pure operations that exits with a
-    Bool.  A fact may have several definitions (alternatives)."""
-    fact: Fact
+    """`fact name<T>(params) implies(...) { body }`: one definition of a
+    fact as a predicate over fields or a test of the word, a body of pure
+    operations that exits with a Bool.  A fact may have several definitions
+    (alternatives).  A fact of the execution context, which selection
+    evidence states, has no body: `fact thread_frame(%f: Frame);`"""
+    fact: str
     type_params: tuple[str, ...]
     params: tuple[Param, ...]
-    graph: Graph
+    graph: Graph | None
+    implies: tuple[Implication, ...] = ()
     span: SrcSpan = _span()
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
     @property
     def name(self) -> str:
-        return self.fact.spelling
+        return self.fact
 
 
 Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern, Layout, FactDecl]

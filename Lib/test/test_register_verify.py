@@ -16,12 +16,14 @@ with test_tools.imports_under_tool("cases_generator"):
 # The declared layouts, which a fixture's feedback clauses and field
 # operations name
 LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+# The fact declarations, and the rows they use
+FACTS = [rop_syntax.parse_file(p) for p in rop_check.FACT_FILES]
 
 ROP_DIR = Path(test_tools.basepath) / "Python" / "register_ops"
 
 
 def verify_source(src: str, filename: str = "base.rop") -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, filename), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, filename), LAYOUTS, *FACTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return [(d.span.line, d.span.column, d.definition, d.message)
             for d in rop_verify.verify(program)]
@@ -120,11 +122,11 @@ extern primitive val.Slot(%o: Obj, %r: Recipe<Binary>)
   requires(obj.TypeIs(o, r), obj.HasValues(o))
   pending;
 
-extern primitive val.Present(%m: Maybe<B>)
-  -> Bool
-  effects()
-  test(val.Present(m))
-  pending;
+// The fixture is checked with the fact declarations and the rows they
+// use (rop_check.FACT_FILES): val.Present, the test of the word that
+// defines the fact val.Present, is lib/val.rop's, and a fixture row of
+// that name would declare it twice.
+//
 
 extern helper @scribble()
   -> Unit
@@ -634,8 +636,8 @@ VERIFY_CASES = [
      ]),
     ('arm requires',
      '  exits(next, miss, raise)\n  ensures(next.obj.IsExact(dst, int))',
-     '  exits(next, miss, raise)\n  requires(val.IsNonNull(fb))\n  ensures(next.obj.IsExact(dst, int))', [
-         (266, 12, 'F.Int', "facts: arm requires val.IsNonNull(fb), which nothing before the arm's dispatch establishes"),
+     '  exits(next, miss, raise)\n  requires(val.Present(fb))\n  ensures(next.obj.IsExact(dst, int))', [
+         (266, 12, 'F.Int', "facts: arm requires val.Present(fb), which nothing before the arm's dispatch establishes"),
      ]),
     ('entry undeclared',
      '^Chosen:\n  %c = fb.Candidate py.F.Int : Candidate<Binary>\n',
@@ -1255,7 +1257,7 @@ arm py.G.Fast inline
 extern primitive val.Peek(%v: B)
   -> B
   effects()
-  requires(val.IsNonNull(v))
+  requires(val.Present(v))
   pending;
 
 family py.F(dst: Dst, local: Src)
@@ -1274,7 +1276,7 @@ arm py.F.Read inline
   cf.Exit next
 }
 """, [
-        (19, 3, 'F.Read', 'facts: val.Peek requires val.IsNonNull(v), which no dominating fact proves'),
+        (19, 3, 'F.Read', 'facts: val.Peek requires val.Present(v), which no dominating fact proves'),
     ]),
     ('optional operand', """\
 extern helper @eat(s: Src)
@@ -1424,7 +1426,7 @@ arm py.G.Vacant inline select(absent)
 
 
 def language_diagnostics(src: str) -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACTS])
     found = list(program.diagnostics)
     if not found:
         found = rop_verify.verify(program)
@@ -1786,7 +1788,7 @@ TRANSFER_CASES = [
 
 
 def transfer_diagnostics(src: str) -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACTS])
     found = program.diagnostics + rop_verify.verify(program)
     return [(d.span.line, d.span.column, d.definition, d.message) for d in found]
 
@@ -1884,7 +1886,7 @@ class VerifyTests(unittest.TestCase):
 
     def test_diagnostic_format(self):
         src = VERIFY_BASE.replace("  %b = own.Move k : O", "  %b = own.Move h : O", 1)
-        program = rop_check.check([rop_syntax.parse(src, "core.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(src, "core.rop"), LAYOUTS, *FACTS])
         self.assertEqual([str(d) for d in rop_verify.verify(program)], [
             "core.rop:210:17: val.TakeBoth: ownership: h is used after the move at "
             "core.rop:209 vacated it"])
@@ -2297,7 +2299,7 @@ class CompletionTests(unittest.TestCase):
                 self.assertEqual(sorted(found), sorted(expected))
 
     def test_completions_are_not_word_arms(self):
-        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(set(program.completions), {"S.Complete"})
         self.assertNotIn("S.Complete", program.arms)
 

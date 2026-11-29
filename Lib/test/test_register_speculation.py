@@ -21,6 +21,8 @@ with test_tools.imports_under_tool("cases_generator"):
 # The declared layouts, which a fixture's feedback clauses and field
 # operations name
 LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+# The fact declarations, and the rows they use
+FACTS = [rop_syntax.parse_file(p) for p in rop_check.FACT_FILES]
 
 from rop_model import EdgeLabel, Freq, Resume
 
@@ -32,7 +34,7 @@ point py.S.Done(current, next_head, clear) keep() spent(x) defs(dst);
 
 point py.S.Failed(current, site, pending) keep(x) spent() defs();
 
-extern primitive val.IsObject(%v: B)
+extern primitive val.IsObj(%v: B)
   -> Bool
   effects()
   test(val.IsObject(v))
@@ -72,7 +74,7 @@ arm py.S.Fast shared
 {
 ^entry:
   %v = frame.Use x : B
-  %o = val.IsObject %v : Bool
+  %o = val.IsObj %v : Bool
   cf.Branch %o -> ^Probe, miss
 ^Probe:
   call.Leaf @probe(%fb) -> hit ^Box, absent ^Miss
@@ -105,7 +107,7 @@ arm py.S.Generic shared
 
 
 def checked(src: str) -> rop_check.Program:
-    program = rop_check.check([rop_syntax.parse(src, "s.rop"), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, "s.rop"), LAYOUTS, *FACTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return program
 
@@ -130,7 +132,7 @@ def edges(program: rop_check.Program, arm: str) -> dict[tuple[str, str], rop_mod
 
 
 def lowered(program: rop_check.Program, arm: str) -> str:
-    p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+    p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
     low = p.lowered[arm]
     return "\n".join(low.body + [line for c in low.cold for line in c.body])
 
@@ -156,7 +158,7 @@ class SyntaxTests(unittest.TestCase):
 
     def test_one_likely_edge(self):
         src = SPECULATE.replace("-> ^Probe, miss", "-> likely ^Probe, likely ^Miss")
-        program = rop_check.check([rop_syntax.parse(src, "s.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(src, "s.rop"), LAYOUTS, *FACTS])
         self.assertEqual([d.message for d in program.diagnostics],
                          ["cf.Branch at s.rop:49 has more than one likely edge (true, false)"])
 
@@ -211,8 +213,8 @@ class LabelTests(unittest.TestCase):
 
     def test_a_miss_after_an_action(self):
         src = SPECULATE.replace(
-            "  %o = val.IsObject %v : Bool\n",
-            "  call.Leaf @scribble() : Unit\n  %o = val.IsObject %v : Bool\n", 1)
+            "  %o = val.IsObj %v : Bool\n",
+            "  call.Leaf @scribble() : Unit\n  %o = val.IsObj %v : Bool\n", 1)
         self.assertEqual(diagnostics(src), [
             (50, 27, "S.Fast", "restart: edge false of cf.Branch -> miss follows "
              "call.Leaf @scribble at s.rop:48: the word cannot restart"),

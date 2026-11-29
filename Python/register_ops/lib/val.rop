@@ -10,6 +10,25 @@ extern primitive val.BothInlineInt(%a: B, %b: B)
     contract: "No memory, no failure, no callback; true exactly when both words are inline ints"
               "(the AND has the top Py_INT_SHIFT bits set only if both do).");
 
+extern primitive val.BothInlineFloat(%a: B, %b: B)
+  -> Bool
+  effects()
+  test(val.IsInlineFloat(a), val.IsInlineFloat(b))
+  c _PyRop_BothInlineFloat as bool
+  evidence(
+    review: "Reviewed CP. bytecodes.c _GUARD_TOS_FLOAT and _GUARD_NOS_FLOAT: inline floats; a"
+            "boxed float is a NaN and takes the generic arm.",
+    contract: "A test of the two words: no memory, no failure.");
+
+// The cursor's kind: a tagged index or nothing
+extern primitive val.IsTaggedIndex(%c: B)
+  -> Bool
+  effects()
+  c _PyRop_CursorIsIndex as bool
+  evidence(
+    review: "FI. _FOR_ITER_VIRTUAL: PyValue_IsTaggedIndex(index).",
+    contract: "A comparison of the word: no memory, no failure.");
+
 extern primitive val.IntScaled(%v: B)
   -> Scaled51
   effects()

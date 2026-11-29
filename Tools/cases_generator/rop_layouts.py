@@ -19,7 +19,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Union
 
-from rop_catalog import (BuiltinType, DeallocKind, Fact, Handle, Keeps, LayoutRole,
+import rop_facts
+from rop_catalog import (BuiltinType, DeallocKind, Handle, Keeps, LayoutRole,
                          Mutability, Scalar, Schema, SchemaCtor, Wrap)
 from rop_model import (FB_LOAD, TYPE_OBJECT, RESULT_CASE, ArrayKind, BoolLit, Branch, Call, Exit,
                        Operand, FactDecl, FieldRef, FieldType, Goto, Graph, HandleType,
@@ -67,21 +68,21 @@ class SlotView:
     `result` the type a load yields; `c` its C, of the object and the
     recipe's offset."""
     result: Type
-    admits: tuple[tuple[Fact, tuple[str, ...]], ...]
+    admits: tuple[tuple[str, tuple[str, ...]], ...]
     c: str
 
 
 SLOT_ALIAS = "Slot.*"
 _MAYBE_B = WrapType(Wrap.Maybe, HandleType(Handle.B))
-_TYPE_IS = (Fact.type_version, ("o", "r"))
+_TYPE_IS = (rop_facts.TYPE_IS, ("o", "r"))
 _WORD = "PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)({o}), {off}))"
 _POINTER = "(*(PyObject **)((char *)({o}) + {off}))"
 SLOT_VIEWS = {
     # An inline value: its slot is live while the values are valid
-    "obj.ValueSlot": SlotView(_MAYBE_B, (_TYPE_IS, (Fact.has_values, ("o",))), _WORD),
+    "obj.ValueSlot": SlotView(_MAYBE_B, (_TYPE_IS, (rop_facts.HAS_VALUES, ("o",))), _WORD),
     # An inline value that the shape of a shape read names filled
     "obj.FilledSlot": SlotView(HandleType(Handle.B), (
-        _TYPE_IS, (Fact.shape_is, ("o", "r")), (Fact.shape_read, ("r",))), _WORD),
+        _TYPE_IS, (rop_facts.SHAPE_IS, ("o", "r")), (rop_facts.SHAPE_READ, ("r",))), _WORD),
     # A __slots__ member: a value word in the instance
     "obj.MemberSlot": SlotView(_MAYBE_B, (_TYPE_IS,), _WORD),
     # An object member (_Py_T_OBJECT): a PyObject * in the instance, 0 when empty
@@ -101,7 +102,7 @@ class SlotStore:
     `op %o, %r, %x`, which takes x.  `admits` and `result` are as for a
     SlotView; `c` is of the object, the offset and x."""
     result: Type
-    admits: tuple[tuple[Fact, tuple[str, ...]], ...]
+    admits: tuple[tuple[str, tuple[str, ...]], ...]
     c: str
 
 
@@ -109,13 +110,14 @@ _SLOT = "_PyObject_ValueSlot((PyObject *)({o}), {off})"
 SLOT_STORES = {
     # A filled inline value: the old owner comes back
     "obj.StoreFilledSlot": SlotStore(HandleType(Handle.O), (
-        _TYPE_IS, (Fact.slot_filled, ("o", "r"))), f"_PyValueSlot_ExchangeFilled({_SLOT}, {{x}})"),
+        _TYPE_IS, (rop_facts.SLOT_FILLED, ("o", "r"))),
+        f"_PyValueSlot_ExchangeFilled({_SLOT}, {{x}})"),
     # A vacant inline value
     "obj.FillSlot": SlotStore(ScalarType(Scalar.Unit), (
-        _TYPE_IS, (Fact.slot_vacant, ("o", "r"))), f"_PyValueSlot_Fill({_SLOT}, {{x}})"),
+        _TYPE_IS, (rop_facts.SLOT_VACANT, ("o", "r"))), f"_PyValueSlot_Fill({_SLOT}, {{x}})"),
     # An inline value, filled or not: the old owner, if any, comes back
     "obj.StoreValueSlot": SlotStore(WrapType(Wrap.Maybe, HandleType(Handle.O)), (
-        _TYPE_IS, (Fact.has_values, ("o",))), f"_PyValueSlot_Exchange({_SLOT}, {{x}})"),
+        _TYPE_IS, (rop_facts.HAS_VALUES, ("o",))), f"_PyValueSlot_Exchange({_SLOT}, {{x}})"),
     # A __slots__ member, filled or not
     "obj.StoreMemberSlot": SlotStore(WrapType(Wrap.Maybe, HandleType(Handle.O)), (
         _TYPE_IS,), f"_PyValueSlot_Exchange({_SLOT}, {{x}})"),
@@ -136,7 +138,7 @@ VIEWS = frozenset((AS, "val.AsObject", INLINE_VALUES))
 class Layouts:
     """The declared layouts by name, and the fact definitions by fact"""
     by_name: Mapping[str, Layout]
-    facts: Mapping[Fact, tuple[FactDecl, ...]] = field(default_factory=dict)
+    facts: Mapping[str, tuple[FactDecl, ...]] = field(default_factory=dict)
 
     def ancestors(self, name: str) -> list[str]:
         """name, its parent, its parent's parent, ...; stops at a cycle or an
@@ -185,7 +187,7 @@ class Layouts:
 
 def layouts_of(decls: Iterable[object]) -> Layouts:
     by_name: dict[str, Layout] = {}
-    facts: dict[Fact, list[FactDecl]] = {}
+    facts: dict[str, list[FactDecl]] = {}
     for d in decls:
         if isinstance(d, Layout):
             by_name.setdefault(d.name, d)
@@ -261,8 +263,11 @@ def check_layouts(layouts: Layouts, report: Callable[[SrcSpan, str, str], None])
                 report(lay.span, name, f"layout {name} exact({lay.exact.name}): an exact "
                        f"type proves an object layout; {name} does not descend from Object")
         if lay.view is not None and lay.parent is None:
-            report(lay.span, name, f"layout {name} view({lay.view.spelling}): a view "
+            report(lay.span, name, f"layout {name} view({lay.view}): a view "
                    "narrows a parent layout")
+        if lay.view is not None and lay.view not in layouts.facts:
+            report(lay.span, name, f"layout {name} view({lay.view}): {lay.view} is not a "
+                   "declared fact (lib/facts.rop)")
         if lay.role is not None:
             assert lay.schema is not None
             key = (lay.schema, lay.role)
@@ -653,20 +658,20 @@ class Evaluator:
         return block(g.blocks[0].label, dict(env), 0)
 
 
-def definition_terms(layouts: Layouts, macros: Mapping[str, Macro], fact: Fact,
+def definition_terms(layouts: Layouts, macros: Mapping[str, Macro], fact: str,
                      subjects: tuple[str, ...], type_arg: BuiltinType | None
                      ) -> list[tuple[FactDecl, frozenset]]:
     """The conjuncts of each definition of a fact, of the subjects named"""
     out = []
     for d in layouts.facts.get(fact, ()):
+        if d.graph is None:
+            continue
         types = {n: type_arg for n in d.type_params}
         env = {p.name: ("arg", s) for p, s in zip(d.params, subjects)}
         out.append((d, conjuncts(Evaluator(macros, types).graph(d.graph, env))))
     return out
 
 
-# The tag test that an object-typed value passes by its type
-IS_OBJECT = "val.IsObject"
 
 
 def body_conjuncts(macros: Mapping[str, Macro], m: Macro) -> frozenset:
@@ -674,7 +679,7 @@ def body_conjuncts(macros: Mapping[str, Macro], m: Macro) -> frozenset:
     each `Obj` or `Obj<L>` parameter passes by its type"""
     assert m.graph is not None
     env = {p.name: ("arg", p.name) for p in m.params}
-    typed = {("prim", IS_OBJECT, ("arg", p.name)) for p in m.params
+    typed = {("prim", rop_facts.IS_OBJECT, ("arg", p.name)) for p in m.params
              if p.type == HandleType(Handle.Obj) or isinstance(p.type, LayoutType)}
     return conjuncts(Evaluator(macros).graph(m.graph, env)) | typed
 
@@ -706,13 +711,10 @@ def term_fields(layouts: Layouts, t: object) -> frozenset[str]:
     return out
 
 
-def kill_fields(layouts: Layouts, macros: Mapping[str, Macro], fact: Fact
-                ) -> frozenset[str] | None:
-    """The fields a defined fact reads, over every definition; None for a
-    fact with no definition"""
-    if fact not in layouts.facts:
-        return None
-    subjects = tuple(f"s{i}" for i in range(fact.arity))
+def kill_fields(layouts: Layouts, macros: Mapping[str, Macro], fact: str) -> frozenset[str]:
+    """The fields a declared fact reads, over every definition: none for a
+    test of the word or a fact of the execution context"""
+    subjects = tuple(f"s{i}" for i in range(len(layouts.facts[fact][0].params)))
     out: frozenset[str] = frozenset()
     for _, cs in definition_terms(layouts, macros, fact, subjects, None):
         for c in cs:
@@ -720,7 +722,7 @@ def kill_fields(layouts: Layouts, macros: Mapping[str, Macro], fact: Fact
     return out
 
 
-def test_matches(layouts: Layouts, macros: Mapping[str, Macro], m: Macro, fact: Fact,
+def test_matches(layouts: Layouts, macros: Mapping[str, Macro], m: Macro, fact: str,
                  subjects: tuple[str, ...], type_arg: BuiltinType | None) -> bool:
     """Whether a test macro's body computes one of the fact's definitions:
     the definition's conjuncts are among the body's (the body may test

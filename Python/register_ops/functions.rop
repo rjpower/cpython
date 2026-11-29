@@ -18,15 +18,13 @@ family py.Function(dst: Dst, code: Src, fields: Span<Src>, present: U8)
 
 point py.Function.Done(current, next_head, clear) keep() spent(code, fields) defs(dst);
 
-point py.Function.Failed(current, site, pending) keep() spent(code, fields) defs();
-
 // A new function over the code, with the frame's globals, and the attributes
 // of `present` installed in order.  The row closes the code and every
 // attribute on both outcomes; on failure the pending exception is set aside
 // around the closes.  Watchers can run Python.
 extern helper @function_make(%f: Frame, %code: O, fields: Span<Src>, %present: U8)
-  cases(ok(%fn: O), err(%e: Err))
-  effects(allocates, writes, releases, runs_python, raises)
+  -> O
+  effects(allocates, writes, releases)
   spends(fields)
   c _PyRop_FunctionMake as value_or_null
   evidence(
@@ -38,18 +36,17 @@ extern helper @function_make(%f: Frame, %code: O, fields: Span<Src>, %present: U
               "run Python and raise.");
 
 arm py.Function.Make split
-  effects(allocates, writes, runs_python, raises, releases on (dst))
+  effects(allocates, writes, releases on (dst))
   feedback()
-  exits(next, raise)
+  exits(next)
 {
 ^entry:
   %held = own.Take code : O
-  call.Leaf @function_make(%frame, %held, fields, %present) -> ok ^Made, cold err ^NewFailed
+  %function_make = call.Leaf @function_make(%frame, %held, fields, %present) : O
+  cf.Goto ^Made(%function_make)
 ^Made(%fn: O):
   frame.Publish {dst = %fn} retire [old dst] at py.Function.Done
   cf.Exit next
-^NewFailed(%e: Err):
-  cf.Raise py.Function.Failed, %e
 }
 
 // Intrinsic: one typed signature per class of intrinsic ids.  The translator

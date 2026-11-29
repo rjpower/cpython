@@ -13,16 +13,14 @@
 family py.CellMake(local: Local)
   exits(next, raise);
 
-point py.CellMake.Failed(current, site, pending) keep() spent(local) defs();
-
 point py.CellMake.Done(current, next_head, clear) keep() spent(local) defs(local);
 
 // The binding taken out of x moves into a new cell, which comes out as an
 // owner; x is left vacant.  An allocation failure closes the binding, so
 // the home is vacant on both cases.
 extern helper @make_cell(%fr: Frame, x: Local)
-  cases(ok(%c: O), err(%e: Err))
-  effects(reads, writes, allocates, raises, releases)
+  -> O
+  effects(reads, writes, allocates, releases)
   spends(x)
   c _PyRop_MakeCell as value_or_null
   evidence(
@@ -32,17 +30,16 @@ extern helper @make_cell(%fr: Frame, x: Local)
               "it. NULL with MemoryError set after the binding is closed. No Python runs.");
 
 arm py.CellMake.Wrap shared
-  effects(reads, writes, allocates, raises, releases on (local), runs_python)
+  effects(reads, writes, allocates, releases on (local), runs_python)
   feedback()
-  exits(next, raise)
+  exits(next)
 {
 ^entry:
-  call.Leaf @make_cell(%frame, local) -> ok ^Made, cold err ^Failed
+  %make_cell = call.Leaf @make_cell(%frame, local) : O
+  cf.Goto ^Made(%make_cell)
 ^Made(%c: O):
   frame.Publish {local = %c} retire [old local] at py.CellMake.Done
   cf.Exit next
-^Failed(%e: Err):
-  cf.Raise py.CellMake.Failed, %e
 }
 
 // The contents of the cell in a home: a new owner, absent when it is empty

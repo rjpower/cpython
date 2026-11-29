@@ -11,10 +11,10 @@ extern helper @float_operands(%a: B, %b: B)
     contract: "A comparison of the two words: no memory, no failure, no callback.");
 
 extern helper @concat_text(%a: B, %b: B)
-  cases(ok(%z: O), err(%e: Err))
-  effects(allocates, raises)
+  -> O
+  effects(allocates)
   requires(exact<str>(a), exact<str>(b))
-  ensures(ok.exact<str>(z))
+  ensures(result.exact<str>(result))
   c _PyRop_ConcatText as value_or_null
   evidence(
     review: "Reviewed P2. pycore_rop_rows.h: PyUnicode_Concat, then PyValue_FromNonNumberSteal.",
@@ -114,7 +114,7 @@ extern helper @backoff<K>(%f: Fb<K>)
 // word that already selects the arm give blocked or same.
 extern helper @install<K>(%at: Site, %f: Fb<K>, %c: Candidate<K>)
   cases(changed(%t: Ticket<K>), same(), blocked())
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
   c _PyRop_Install as ticket_status
   evidence(
@@ -141,8 +141,8 @@ extern helper @retire_failed_call(s: Span<Src>, %e: Err)
               "exception that was pending is pending again on return. A finalizer may run Python.");
 
 extern helper @list_append(list: Src, %item: O)
-  cases(ok(), err(%e: Err))
-  effects(writes, allocates, raises, releases, runs_python)
+  -> Unit
+  effects(writes, allocates, releases)
   c _PyRop_ListAppend as int_zero_ok
   evidence(
     review: "ceval.c _PyRop_ListAppend: _PyList_AppendTakeValueInline: the store is in line while"
@@ -184,9 +184,9 @@ extern helper @discard_maybe_result(%z: Maybe<O>)
 
 // The float of an admitted result, boxed only when it is NaN
 extern helper @box_float(%z: F64)
-  cases(ok(%v: O), err(%e: Err))
-  effects(allocates, raises)
-  ensures(ok.exact<float>(v))
+  -> O
+  effects(allocates)
+  ensures(result.exact<float>(result))
   c PyValue_FromDouble as value_or_null inline
   evidence(
     review: "AR. pycore_value.h PyValue_FromDouble, which allocates only for NaN.",

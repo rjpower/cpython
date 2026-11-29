@@ -23,10 +23,10 @@ point py.BuildText.Failed(current, site, pending) keep() spent(parts) defs();
 point py.BuildText.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
 extern helper @join_text(parts: Span<Src>)
-  cases(ok(%z: O), err(%e: Err))
-  effects(writes, allocates, raises, releases, runs_python)
+  -> O
+  effects(writes, allocates, releases)
   spends(parts)
-  ensures(ok.exact<str>(z))
+  ensures(result.exact<str>(result))
   c _PyRop_JoinText as value_or_null
   evidence(
     review: "ceval.c _PyRop_JoinText: each piece's owner is taken out of its home (a local's gets"
@@ -59,15 +59,14 @@ extern helper @build_template(parts: Span<Src>)
               "(asserted). NULL with an exception set on failure.");
 
 arm py.BuildText.Join shared select(join)
-  effects(writes, allocates, raises, releases on (dst), runs_python)
+  effects(writes, allocates, releases on (dst))
   feedback()
-  exits(next, raise)
+  exits(next)
   ensures(next.exact<str>(dst))
 {
 ^entry:
-  call.Leaf @join_text(parts) -> ok ^Finish, cold err ^Failed
-^Failed(%e: Err):
-  cf.Raise py.BuildText.Failed, %e
+  %join_text = call.Leaf @join_text(parts) : O
+  cf.Goto ^Finish(%join_text)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.BuildText.Done
   cf.Exit next

@@ -33,6 +33,9 @@ ROOT = Path(test_tools.basepath)
 def products() -> "rop_generator.Products":
     program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
     assert not program.diagnostics
+    # The C lowering takes the derived points of the implicit failure edges
+    program, derived = rop_verify.derive_alloc_points(program)
+    assert not derived
     numbers = rop_generator.number_arms(program)
     return rop_generator.lower_all(program, numbers)
 
@@ -399,7 +402,7 @@ point py.F.Done(current, next_head, clear) keep(x) spent() defs(dsts);
 
 extern helper @split(%v: B, %n: Size)
   -> Span<O>
-  effects(allocates)
+  effects()
   c _PyRop_Split as handle
   evidence(
     review: "r",

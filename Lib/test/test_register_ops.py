@@ -521,6 +521,8 @@ CHECK_CASES = [
      ]),
     ('convention', 'effects(allocates, raises)\n  pending',
      'effects(allocates, raises)\n  c _PyValue_BoxInt64 as scalar evidence(review: "r", contract: "c")', [
+         (21, 1, 'box declares allocates, but convention scalar reports no failure: '
+          'a row that cannot fail does not declare allocates'),
          (24, 3, 'convention scalar maps onto a -> T row'),
      ]),
     ('raises', 'val.Scale(%v: B)\n  -> Scaled51\n  effects()',

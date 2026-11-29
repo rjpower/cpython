@@ -200,6 +200,12 @@ class CaseDecl:
     freq: Freq = Freq.normal
 
 
+# The case of an allocation failure (jit.md §2.4): an allocation-only row or
+# macro has it in its effective declaration (rop_check.effective_result), and
+# every use of it an edge to a generated failure block (rop_check.desugar)
+ALLOC_FAILED = "alloc_failed"
+
+
 @dataclass(frozen=True, slots=True)
 class Returns:
     """A single total result: `-> T`."""
@@ -514,6 +520,10 @@ class Block:
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+    # The generated failure block of an allocation (rop_check.desugar): it
+    # raises at a point that rop_verify derives, or leaves a macro by its
+    # alloc_failed case
+    implicit: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -601,6 +611,9 @@ class Point:
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+    # The raise point of an allocation failure, derived from the ownership
+    # state at the allocation (rop_verify.derive_alloc_points)
+    implicit: bool = False
 
     @property
     def family(self) -> str:

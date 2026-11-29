@@ -375,7 +375,7 @@ extern helper @classify_contains(%c: B)
 
 macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<Relation>)
   cases(run(), cold changed(%t: Ticket<Compare>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -418,7 +418,7 @@ macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<
 
 macro fb.AdaptBeforeUseContains(%f: Fb<Contains>, item: Src, container: Src)
   cases(run(), cold changed(%t: Ticket<Contains>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -448,7 +448,7 @@ macro fb.AdaptBeforeUseContains(%f: Fb<Contains>, item: Src, container: Src)
 // A fused test chooses among the arms of either kind of test
 macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchTest>)
   cases(run(), cold changed(%t: Ticket<Compare>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

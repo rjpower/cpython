@@ -67,6 +67,8 @@ def S(s: Scalar) -> ScalarType:
 
 
 BOOL, UNIT, SIZE = S(Scalar.Bool), S(Scalar.Unit), S(Scalar.Size)
+INDEX_TYPES = frozenset(S(x) for x in (Scalar.Size, Scalar.U8, Scalar.U16, Scalar.U32,
+                                       Scalar.U64))
 SRC, DST, B, O = T(Handle.Src), T(Handle.Dst), T(Handle.B), T(Handle.O)
 
 # The payload types of each arm exit.  None stands for the family's own
@@ -173,6 +175,9 @@ PRIMITIVES = {p.name: p for p in (
     Primitive("own.Dup", (B,), O, True),
     Primitive("own.Move", (WrapType(Wrap.InOut, O),), O, True),
     Primitive("own.Take", (SRC,), O, True),
+    # own.Close %v: the owner's decrement; at zero the deallocator, and a
+    # drain of the finalizers it queued (jit.md §6.5)
+    Primitive("own.Close", (O,), UNIT, True),
 )}
 TAKE = "own.Take"
 # unwrap(Maybe<T>) -> T, given `present` (F1); candidate(Family.Arm[, recipe]);
@@ -2628,7 +2633,14 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
                      f"layout {ref.layout}")
         indexed = ref.index is not None
         if indexed:
-            expect(c, scope, ref.index, SIZE, block, i, outer=False)
+            # An index is a Size, or a narrower unsigned scalar that widens
+            # to one (a U16 slot number)
+            it = (expect(c, scope, ref.index, SIZE, block, i, outer=False)
+                  if isinstance(ref.index, Nat)
+                  else type_of(c, scope, ref.index, None, block, i, outer=False))
+            if it is not None and it not in INDEX_TYPES:
+                c.report(ref.index.span, d, f"{expr_text(ref.index)} is {type_text(it)}, "
+                         "expected Size or an unsigned scalar")
         if not store:
             t = rop_layouts.access_type(f.kind, indexed)
             if t is None:

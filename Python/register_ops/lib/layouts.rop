@@ -99,6 +99,9 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   builtins: Ptr<Object> init c f_builtins;
   locals: Own<Ptr<Object>> mutable c f_locals;
   frame_obj: Ptr<Raw> mutable c frame_obj;
+  // Where a callee's result goes, and the head where the frame goes on
+  return_slot: U16 mutable c return_slot;
+  return_pc: Head mutable c return_pc;
 }
 
 layout Thread c PyThreadState {
@@ -139,6 +142,8 @@ layout Callee c _PyFbCallee {
   // The callee takes this many operands, from this one (1: past a NULL self)
   operands: U16 mutable c operands;
   first: U8 mutable c first;
+  // Classification counted a self operand that is present at run time
+  self_present: U8 mutable c self_present;
 }
 
 layout BinaryEntry c _PyFbBinary entry(Binary) {

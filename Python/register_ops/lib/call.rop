@@ -256,3 +256,23 @@ extern helper @present_src(x: Maybe<Src>)
   evidence(
     review: "pycore_rop_rows.h: the word in the operand's home is not NULL.",
     contract: "One load and a comparison: no count, no failure.");
+
+// The call word has a self operand, which may be NULL at run time: its
+// IR_F_NO_SELF flag is clear and it is not a CALL_FUNCTION_EX word
+extern primitive frame.HasSelf(a: Args)
+  -> Bool
+  effects()
+  c _PyRop_CallHasSelf as bool
+  evidence(
+    review: "pycore_ir.h: _PyIR_CallHasSelf of the call word.",
+    contract: "A test of the instruction word: no memory, no failure.");
+
+// The home of the call's self operand, operand 0 of a word that has one:
+// NULL for a class attribute that is not a method
+extern primitive frame.SelfOperand(%f: Frame, a: Args)
+  -> Maybe<B>
+  effects(reads)
+  c _PyRop_CallSelfOperand as borrow
+  evidence(
+    review: "ceval_shared.h rop_call_self_state: the home of _PyIR_CallOperand(head, 0).",
+    contract: "A read of the home; NULL is a legal value of the type.");

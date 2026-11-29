@@ -545,6 +545,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
 def field_type_text(k: FieldType | ArrayKind | LayoutRef) -> str:
     if isinstance(k, ScalarType):
         return k.scalar.value
+    if isinstance(k, HandleType):
+        return k.handle.value
     if isinstance(k, WordKind):
         word = "V" if k.owned else "B"
         return f"Maybe<{word}>" if k.optional else word

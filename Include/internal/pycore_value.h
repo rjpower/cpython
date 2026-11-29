@@ -1290,6 +1290,19 @@ _PyValue_FunctionOwnerSteal(PyValue owner)
     return function;
 }
 
+/* The same for an owner proven to hold an object (the register lowering's
+ * store of an owner into an owning pointer field, rop_cgen): an owner
+ * without a count holds an immortal object, so the pointer needs none. */
+static inline PyObject *
+_PyValue_ObjectOwnerSteal(PyValue owner)
+{
+    assert(!PyValue_IsNull(owner));
+    assert(PyValue_IsPointerSpace(owner));
+    PyObject *object = BITS_TO_PTR_MASKED(owner);
+    assert((owner.bits & Py_TAG_BITS) == 0 || _Py_IsImmortal(object));
+    return object;
+}
+
 static inline bool
 PyValue_LongCheck(PyValueBorrow value)
 {

@@ -1111,6 +1111,16 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
                 st.homes[src] = HomeState(Home.acquired, e.span, f"own.Take {src}")
         st.live[vid] = Token(e.span, f"own.Take {expr_text(arg)}", src)
         return vid
+    if e.callee == "own.Close":
+        (arg,) = e.args
+        src = value(w, st, arg)
+        what = f"own.Close {expr_text(arg)}"
+        set_action(w, st, e.span, what, adaptation=False)
+        use_effect(w, st, Effect.releases, e.span, what)
+        if src is not None:
+            take(w, st, src, e.span, what)
+        kill(w, st, frozenset({Effect.releases}), e.span, what)
+        return vid
     if e.callee == "own.Move":
         (arg,) = e.args
         src = value(w, st, arg)
@@ -1178,7 +1188,10 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
         use_effect(w, st, Effect.reads, e.span, what, frozenset((ref.path,)))
         f = lays.field(ref.layout, ref.field)
         t = rop_layouts.access_type(f.kind, ref.index is not None) if f else None
-        if t is not None and ref_kind(t) is not None or isinstance(t, LayoutType):
+        if t is not None and ref_kind(t) is RefKind.control:
+            # A head of the code image: it dies at reentry, as any control value
+            st.refs[vid] = Ref(RefKind.control, e.span, what)
+        elif t is not None and ref_kind(t) is not None or isinstance(t, LayoutType):
             # A borrow of what the field holds: it dies when the field is written
             st.refs[vid] = Ref(RefKind.interior, e.span, what)
     elif e.callee == INIT_FIELD:

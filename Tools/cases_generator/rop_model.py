@@ -795,7 +795,8 @@ class InlineKind:
     of: LayoutRef | ArrayKind
 
 
-FieldType = Union[ScalarType, WordKind, PtrKind, InlineKind]
+# A Head field (HandleType Head) holds an instruction head of this image
+FieldType = Union[ScalarType, WordKind, PtrKind, InlineKind, HandleType]
 
 
 @dataclass(frozen=True, slots=True)

@@ -260,7 +260,7 @@ def store_types(kind: FieldType) -> tuple[Type, Type] | None:
             return HandleType(Handle.B), ScalarType(Scalar.Unit)
         o = HandleType(Handle.O)
         return o, WrapType(Wrap.Maybe, o) if kind.optional else o
-    if isinstance(kind, ScalarType):
+    if isinstance(kind, (ScalarType, HandleType)):
         return kind, ScalarType(Scalar.Unit)
     return None
 
@@ -273,7 +273,7 @@ def init_type(kind: FieldType) -> Type | None:
         return HandleType(Handle.O) if kind.owned else HandleType(Handle.B)
     if isinstance(kind, PtrKind) and isinstance(kind.to, LayoutRef):
         return HandleType(Handle.O) if kind.own else LayoutType(kind.to.name)
-    if isinstance(kind, ScalarType):
+    if isinstance(kind, (ScalarType, HandleType)):
         return kind
     return None
 
@@ -307,6 +307,9 @@ def ctype_of(layouts: Layouts, kind: FieldType | ArrayKind | LayoutRef) -> str:
     """The C type a member of this kind has"""
     if isinstance(kind, ScalarType):
         return SCALAR_CTYPE[kind.scalar]
+    if isinstance(kind, HandleType):
+        assert kind.handle is Handle.Head
+        return "_PyInstr *"
     if isinstance(kind, WordKind):
         return "PyValue"
     if isinstance(kind, LayoutRef):

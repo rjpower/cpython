@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
-from rop_catalog import Fact, UNCOUNTED_FACTS
+from rop_catalog import BuiltinType, Fact, UNCOUNTED_FACTS
 from rop_check import Program
 from rop_model import (Arm, Block, Branch, Call, CallTerm, Cases, DISCARD, Each, Exit,
                        Expr, FieldRef, Freq, Goto, Guard, Let, MISS, Macro, Name, Param, Publish,
@@ -32,6 +32,12 @@ class Facts:
 
     def has(self, name: str, fact: Fact) -> bool:
         return any(f is fact for f, _ in self.by_name.get(name, ()))
+
+    def is_object(self, name: str) -> bool:
+        """The value holds an object (val.IsObject, or a fact implying it)"""
+        return any(f is Fact.object or f in (Fact.type_version, Fact.has_values)
+                   or f is Fact.exact and t not in (BuiltinType.int, BuiltinType.float)
+                   for f, t in self.by_name.get(name, ()))
 
     def uncounted(self, name: str) -> bool:
         """The value owns no count (UNCOUNTED_FACTS)"""
@@ -65,6 +71,9 @@ class FlatGraph:
     # The result of each `-> T` test macro expanded in place, and the call
     # that computed it: a guard on the result grants the macro's test facts
     tests: Mapping[str, Call] = field(default_factory=dict)
+    # Each source's views, the values `frame.Use` reads of it: a fact of a
+    # view holds for the owner that own.Take makes of the source
+    views: Mapping[str, frozenset[str]] = field(default_factory=dict)
 
 
 def c_name(op: str) -> str:
@@ -280,7 +289,15 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
         post.append(label)
 
     visit("entry")
-    return FlatGraph(blocks, types, tuple(reversed(post)), frozenset(cold_gotos), tests)
+    views: dict[str, set[str]] = {}
+    for b in blocks.values():
+        for st in b.stmts:
+            if (isinstance(st, Let) and isinstance(st.value, Call)
+                    and st.value.callee == "frame.Use"
+                    and isinstance(st.value.args[0], Name)):
+                views.setdefault(st.value.args[0].name, set()).add(st.name)
+    return FlatGraph(blocks, types, tuple(reversed(post)), frozenset(cold_gotos), tests,
+                     {k: frozenset(v) for k, v in views.items()})
 
 
 def expand_value_macro(program: Program, blocks: dict[str, Block], types: dict[str, Type],
@@ -364,8 +381,7 @@ def arm_facts(program: Program, flat: FlatGraph) -> dict[str, Facts]:
         block = blocks[label]
         known = dict(known)
         for s in block.stmts:
-            if isinstance(s, Guard):
-                add_test_facts(program, known, s.cond, flat.tests)
+            add_stmt_facts(program, known, s, flat)
         for target, extra in edges_of(program, blocks, block):
             params = blocks[target.label].params
             out = dict(known)
@@ -379,14 +395,31 @@ def arm_facts(program: Program, flat: FlatGraph) -> dict[str, Facts]:
 
 
 def facts_at(program: Program, entry: Facts, block: Block, index: int,
-             tests: Mapping[str, Call]) -> Facts:
+             flat: FlatGraph) -> Facts:
     """The facts before statement `index` of a block: those on entry, and
     those that each earlier guard's test grants"""
     known = dict(entry.by_name)
     for s in block.stmts[:index]:
-        if isinstance(s, Guard):
-            add_test_facts(program, known, s.cond, tests)
+        add_stmt_facts(program, known, s, flat)
     return Facts(known)
+
+
+def add_stmt_facts(program: Program, known: dict, s: object, flat: FlatGraph) -> None:
+    """The facts a statement grants: a guard's test, and an owner that
+    own.Take or own.Dup makes of a value or a source, which is the same
+    word as the value or the source's views"""
+    if isinstance(s, Guard):
+        add_test_facts(program, known, s.cond, flat.tests)
+        return
+    if not (isinstance(s, Let) and isinstance(s.value, Call)
+            and s.value.callee in ("own.Take", "own.Dup") and len(s.value.args) == 1
+            and isinstance(s.value.args[0], Name)):
+        return
+    src = s.value.args[0].name
+    fs = frozenset().union(*(known.get(n, frozenset())
+                             for n in {src} | flat.views.get(src, frozenset())))
+    if fs:
+        known[s.name] = fs
 
 
 def arg_facts(program: Program, e: Expr, known: Mapping[str, frozenset]) -> frozenset:
@@ -414,6 +447,9 @@ def add_test_facts(program: Program, known: dict, cond: Expr,
             continue
         (subject,) = fu.subjects
         arg = cond.args[[p.name for p in x.params].index(subject)]
+        if isinstance(arg, Call) and arg.callee == "frame.Use":
+            # A view folded into the test: the fact is of the source's value
+            (arg,) = arg.args
         if isinstance(arg, Name):
             known[arg.name] = known.get(arg.name, frozenset()) | {(fu.fact, fu.type_arg)}
 

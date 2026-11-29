@@ -578,6 +578,35 @@ class ColdRegionTests(unittest.TestCase):
                          ["IR_OUTLINE_HOT_GOTO(Out_Call_Exact_entry);"])
         self.assertNotIn("_PyRop_FunctionVersion(", "\n".join(arm))
 
+    def test_exact_pushes_move_their_operands(self):
+        # The arg loops of the exact pushes are operand range moves, which
+        # read each operand word once; the function of an exact-function
+        # call, proven an object by obj.FunctionVersion, moves its count
+        # into the frame untested, while a bound method's function is not
+        # proven an object there
+        out = io.StringIO()
+        rop_generator.write_cases(out, self.p, [])
+        text = out.getvalue()
+        exact = text[text.index("IR_OUTLINED_FN(Out_Call_Exact_entry) {"):]
+        exact = exact[:exact.index("IR_OUTLINED_FN(", 1)]
+        self.assertRegex(exact, r"_PyRop_TakeRange\(frame, this_instr, \(int\)\((push_exact\d+)"
+                                r"_first\), \(int\)\(\1_count\), &\(\(_PyInterpreterFrame \*\)"
+                                r"\(\1_c\)\)->base\[0\]\);")
+        self.assertRegex(exact, r"_PyValue_ObjectOwnerSteal\(push_exact\d+_func\)")
+        self.assertNotIn("_PyRop_TakeOperand(", text)
+        self.assertRegex(text, r"PyValue_AsKnownObjectSteal\(push_bound_exact\d+_func\)")
+
+    def test_deliver_closes_the_old_value_before_the_return(self):
+        # frame.Deliver: the head is read first, the old value of the return
+        # slot is closed (a close that drains on its zero path), and only
+        # copies of locals stand between the close and the return
+        body = "\n".join(self.p.lowered["Return.Ordinary"].body)
+        self.assertRegex(body, r"(deliver\d+)_head = \(\(_PyInterpreterFrame \*\)\(caller\)\)"
+                               r"->return_pc;\n.*\1_slot = .*->return_slot;")
+        self.assertRegex(body, r"_PyValue_XCloseDraining\(deliver\d+_old\);\n\s*"
+                               r"h = deliver\d+_head;")
+        self.assertNotIn("_PyRop_Deliver(", body)
+
     def test_generator_transfers_are_outlined_entries(self):
         # The generator transfers, with their delegation-chain walks, run
         # whole in one function each, which the interpreter's arm and every

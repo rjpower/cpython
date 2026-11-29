@@ -65,7 +65,7 @@ leaf @build_list(items: Span<Src>)
   ensures(result.obj.IsExact(result, list))
   c _PyRop_BuildList as value_or_null
   evidence(
-    review: "ceval.c _PyRop_BuildList: each item's owner is taken out of its home (a local's gets"
+    review: "ceval_leaves.c _PyRop_BuildList: each item's owner is taken out of its home (a local's gets"
             "a count of its own), then _PyList_FromValueStealOnSuccess.",
     contract: "Every item is spent on every outcome: it moves into the new object or, on failure,"
               "is closed (which may queue a finalizer). NULL with an exception set on failure."
@@ -92,7 +92,7 @@ leaf @build_set(items: Span<Src>)
   ensures(ok.obj.IsExact(z, set))
   c _PyRop_BuildSet as value_or_null
   evidence(
-    review: "ceval.c _PyRop_BuildSet: each item's owner is taken out of its home (a local's gets a"
+    review: "ceval_leaves.c _PyRop_BuildSet: each item's owner is taken out of its home (a local's gets a"
             "count of its own), then PySet_New and _PySet_AddValueTakeRef for each item.",
     contract: "Every item is spent on every outcome: it moves into the new object or, on failure,"
               "is closed. A hash or equality of an item can run Python. The result is NULL with an"
@@ -120,7 +120,7 @@ leaf @build_map(items: Span<Src>)
   ensures(ok.obj.IsExact(z, dict))
   c _PyRop_BuildMap as value_or_null
   evidence(
-    review: "ceval.c _PyRop_BuildMap: each item's owner is taken out of its home (a local's gets a"
+    review: "ceval_leaves.c _PyRop_BuildMap: each item's owner is taken out of its home (a local's gets a"
             "count of its own), then _PyDict_FromValueItems over the key and value pairs.",
     contract: "Every item is spent on every outcome: it moves into the new object or, on failure,"
               "is closed. A hash or equality of an item can run Python. The result is NULL with an"
@@ -153,7 +153,7 @@ leaf @set_add(set: Src, %item: O)
   effects(writes, allocates, raises, releases, runs_python)
   c _PyRop_SetAdd as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_SetAdd: _PySet_AddValueTakeRef. The container is the word's home.",
+    review: "ceval_normal.c _PyRop_SetAdd: _PySet_AddValueTakeRef. The container is the word's home.",
     contract: "The item is taken on every outcome. The container is read and kept. A hash or"
               "equality of the item can run Python.");
 
@@ -198,7 +198,7 @@ leaf @dict_put(dict: Src, %key: O, %value: O)
   effects(writes, allocates, raises, releases, runs_python)
   c _PyRop_DictPut as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_DictPut: _PyDict_SetValue_Take2 on the word's dict home.",
+    review: "ceval_normal.c _PyRop_DictPut: _PyDict_SetValue_Take2 on the word's dict home.",
     contract: "The key and value are taken on every outcome. The dict is read and kept. A hash or"
               "equality can run Python.");
 
@@ -230,7 +230,7 @@ leaf @list_extend(list: Src, source: Src)
   effects(allocates, raises, runs_python)
   c _PyRop_ListExtend as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_ListExtend: _PyList_Extend, with the TypeError text 'Value after *"
+    review: "ceval_leaves.c _PyRop_ListExtend: _PyList_Extend, with the TypeError text 'Value after *"
             "must be an iterable, not %.200s' for a value that has no iterator.",
     contract: "Reads the two homes and holds a count of each across the call, which runs Python."
               "Nothing is spent: on failure the exception is set and both stay in their homes.");
@@ -240,7 +240,7 @@ leaf @set_union(set: Src, source: Src)
   effects(allocates, raises, runs_python)
   c _PyRop_SetUnion as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_SetUnion: _PySet_Update, with the text '%.200s' object is not iterable"
+    review: "ceval_leaves.c _PyRop_SetUnion: _PySet_Update, with the text '%.200s' object is not iterable"
             "for a number.",
     contract: "Reads the two homes and holds a count of each across the call, which runs Python."
               "Nothing is spent: on failure the exception is set and both stay in their homes.");
@@ -250,7 +250,7 @@ leaf @dict_overlay(dict: Src, source: Src)
   effects(allocates, raises, runs_python)
   c _PyRop_DictOverlay as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_DictOverlay: PyDict_Update, with the '%N' object is not a mapping"
+    review: "ceval_leaves.c _PyRop_DictOverlay: PyDict_Update, with the '%N' object is not a mapping"
             "texts and the keys probe of the inherited handler.",
     contract: "Reads the two homes and holds a count of each across the call, which runs Python."
               "Nothing is spent: on failure the exception is set and both stay in their homes.");
@@ -310,7 +310,7 @@ leaf @merge_unique(fn: Src, dict: Src, source: Src)
   effects(allocates, raises, runs_python)
   c _PyRop_MergeKeywords as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_MergeKeywords: value_dict_merge_uniq; a duplicate key or a non-mapping"
+    review: "ceval_leaves.c _PyRop_MergeKeywords: value_dict_merge_uniq; a duplicate key or a non-mapping"
             "raises through _PyEval_FormatKwargsError, which names the callable fn.",
     contract: "Reads the three homes and holds a count of each across the call. Nothing is spent."
               "The messages are the inherited handler's.");

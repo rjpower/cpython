@@ -59,7 +59,7 @@ leaf @load_build_class(%t: Thread, %fr: Frame)
   effects(reads, allocates, raises, runs_python)
   c _PyRop_LoadBuildClass as value_or_null
   evidence(
-    review: "ceval.c _PyRop_LoadBuildClass: the builtins' __build_class__, as LOAD_BUILD_CLASS"
+    review: "ceval_normal.c _PyRop_LoadBuildClass: the builtins' __build_class__, as LOAD_BUILD_CLASS"
             "read it.",
     contract: "The result owned, or NULL with NameError. Callbacks: a builtins mapping's"
               "__getitem__.");
@@ -126,19 +126,19 @@ leaf @load_from_dict(%t: Thread, %fr: Frame, %d: B, %n: U16)
   effects(reads, allocates, raises, runs_python)
   c _PyRop_LoadFromDict as status_optional
   evidence(
-    review: "ceval.c _PyRop_LoadFromDict: value_load_from_dict: _PyValue_GetOptionalItem, then"
+    review: "ceval_leaves.c _PyRop_LoadFromDict: value_load_from_dict: _PyValue_GetOptionalItem, then"
             "_PyLazyImport_Reify of a lazy import found.",
     contract: "The mapping is borrowed. Found: the result owned; missing: nothing; error: the"
               "exception set. Callbacks: arbitrary Python (the mapping's __getitem__, the import"
               "system).");
 
-// name in the globals, then the builtins (ceval.c value_load_global)
+// name in the globals, then the builtins (ceval_normal.c value_load_global)
 leaf @global_or_builtin_value(%fr: Frame, %n: U16)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, allocates, raises, runs_python)
   c _PyRop_LoadGlobalOrBuiltin as value_or_null
   evidence(
-    review: "ceval.c _PyRop_LoadGlobalOrBuiltin: value_load_global(GLOBALS, BUILTINS, name),"
+    review: "ceval_normal.c _PyRop_LoadGlobalOrBuiltin: value_load_global(GLOBALS, BUILTINS, name),"
             "NameError when neither has it.",
     contract: "The result owned, or NULL with an exception set. Callbacks: a lazy import reified.");
 
@@ -184,7 +184,7 @@ leaf @store_name(%t: Thread, %fr: Frame, %n: U16, %v: O)
   effects(allocates, raises, releases, runs_python)
   c _PyRop_StoreName as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_StoreName: _PyEval_StoreName into the frame's locals, then the value"
+    review: "ceval_normal.c _PyRop_StoreName: _PyEval_StoreName into the frame's locals, then the value"
             "closed.",
     contract: "Consumes the value on every path. 0, or -1 with the exception set (SystemError for"
               "no locals). Callbacks: a mapping's __setitem__, a finalizer.");
@@ -194,7 +194,7 @@ leaf @store_global(%t: Thread, %fr: Frame, %n: U16, %v: O)
   effects(allocates, raises, releases, runs_python)
   c _PyRop_StoreGlobal as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_StoreGlobal: PyDict_SetValue into the globals, then the value closed.",
+    review: "ceval_normal.c _PyRop_StoreGlobal: PyDict_SetValue into the globals, then the value closed.",
     contract: "Consumes the value on every path. 0, or -1 with the exception set. Callbacks: a"
               "dict key's __eq__, a finalizer.");
 
@@ -203,7 +203,7 @@ leaf @delete_name(%t: Thread, %fr: Frame, %n: U16)
   effects(allocates, raises, runs_python)
   c _PyRop_DeleteName as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_DeleteName: _PyEval_StoreName with no value: del of the name in the"
+    review: "ceval_normal.c _PyRop_DeleteName: _PyEval_StoreName with no value: del of the name in the"
             "frame's locals.",
     contract: "0, or -1 with the exception set (NameError for a missing name, SystemError for no"
               "locals). Callbacks: a mapping's __delitem__.");
@@ -213,7 +213,7 @@ leaf @delete_global(%t: Thread, %fr: Frame, %n: U16)
   effects(allocates, raises, runs_python)
   c _PyRop_DeleteGlobal as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_DeleteGlobal: PyDict_PopValue from the globals, NameError when"
+    review: "ceval_normal.c _PyRop_DeleteGlobal: PyDict_PopValue from the globals, NameError when"
             "missing.",
     contract: "0, or -1 with the exception set. Callbacks: a dict key's __eq__, a finalizer.");
 
@@ -278,7 +278,7 @@ leaf @setup_annotations(%t: Thread, %fr: Frame)
   effects(allocates, raises, runs_python)
   c _PyRop_SetupAnnotations as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_SetupAnnotations: the body of the old SETUP_ANNOTATIONS.",
+    review: "ceval_leaves.c _PyRop_SetupAnnotations: the body of the old SETUP_ANNOTATIONS.",
     contract: "0, or -1 with the exception set (SystemError for no locals). Callbacks: the"
               "namespace's __getitem__ and __setitem__.");
 
@@ -315,7 +315,7 @@ leaf @import_name(%t: Thread, %fr: Frame, %n: Name, %level: O, %fromlist: O, %ki
   effects(allocates, raises, releases, runs_python)
   c _PyRop_ImportName as value_or_null
   evidence(
-    review: "ceval.c _PyRop_ImportName: IMPORT_NAME: the level as a C int, then _PyEval_ImportName"
+    review: "ceval_leaves.c _PyRop_ImportName: IMPORT_NAME: the level as a C int, then _PyEval_ImportName"
             "(IMPORT_EAGER) or _PyEval_LazyImportName with the explicit flag (LAZY).",
     contract: "Consumes level and fromlist on every path. The result owned, or NULL with an"
               "exception set. Callbacks: arbitrary Python (the import system).");
@@ -389,7 +389,7 @@ leaf @import_from(%t: Thread, %fr: Frame, %m: O, %n: U16)
   effects(allocates, raises, releases, runs_python)
   c _PyRop_ImportFrom as value_or_null
   evidence(
-    review: "ceval.c _PyRop_ImportFrom: IMPORT_FROM: _PyEval_LazyImportFrom for a lazy import"
+    review: "ceval_normal.c _PyRop_ImportFrom: IMPORT_FROM: _PyEval_LazyImportFrom for a lazy import"
             "object, else _PyEval_ImportFromValue.",
     contract: "Consumes the module on every path. The result owned, or NULL with an exception set."
               "Callbacks: arbitrary Python (attribute lookup, the import system).");

@@ -85,7 +85,7 @@ leaf @retire_failed_operand(%f: Frame, x: Src, %e: Err)
   spends(x)
   c _PyRop_RetireFailedOperand as handle
   evidence(
-    review: "ceval.c: _PyRop_RetireFailedArgs for one operand.",
+    review: "ceval_call.h: _PyRop_RetireFailedArgs for one operand.",
     contract: "Takes the home and closes it. The exception is pending"
               "again on return."
               "Drains nothing: its closes queue finalizers for a later drain point.");

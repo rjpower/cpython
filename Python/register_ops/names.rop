@@ -30,7 +30,7 @@ leaf @load_global(%f: Frame, %n: Name)
   effects(runs_python, raises)
   c _PyRop_LoadGlobal as value_or_null
   evidence(
-    review: "ceval.c: value_load_global; _PyEval_LoadGlobalValue on the frame's globals and"
+    review: "ceval_normal.c: value_load_global; _PyEval_LoadGlobalValue on the frame's globals and"
             "builtins.",
     contract: "Both namespaces are borrowed; the result is owned, or NULL with an exception set"
               "(NameError on a miss). A non-dict namespace and a lazy import run Python.");

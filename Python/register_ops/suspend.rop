@@ -84,7 +84,7 @@ leaf @get_aiter(%t: Thread, %x: O)
   effects(runs_python, raises)
   c _PyEval_GetAIter as value_or_null
   evidence(
-    review: "ceval.c _PyEval_GetAIter, as GET_AITER called it.",
+    review: "ceval_normal.c _PyEval_GetAIter, as GET_AITER called it.",
     contract: "x is consumed on both cases. The result is a new owner, or NULL with the exception"
               "set. Callbacks: __aiter__.");
 
@@ -169,7 +169,7 @@ leaf @yield_event(%t: Thread, %f: Frame, %at: Site, v: Src)
   requires(instrumented(at))
   c _PyRop_YieldEvent as int_redirect
   evidence(
-    review: "ceval.c _PyRop_YieldEvent: bytecodes.c _YIELD_VALUE_EVENT, the"
+    review: "ceval_leaves.c _PyRop_YieldEvent: bytecodes.c _YIELD_VALUE_EVENT, the"
             "_Py_call_instrumentation_arg call and the instr_ptr redirect test.",
     contract: "Reads the home and holds a count of its value across the call, which runs Python. A"
               "callback may raise or move the frame. Nothing is spent.");
@@ -333,7 +333,7 @@ leaf @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
   ensures(entered.generator_frame(c))
   c _PyRop_EnterGenerator as pointer_or_raised
   evidence(
-    review: "ceval_shared.h _PyRop_EnterGenerator and _PyRop_EnterChain: IR_ENTER_GENERATOR's"
+    review: "ceval_leaves.h _PyRop_EnterGenerator and _PyRop_EnterChain: IR_ENTER_GENERATOR's"
             "links, gen_claim (the claim of gen_may_claim's guard, a compare-and-swap"
             "free-threaded), golden87's gen_resume loop and _PyFrame_SetReturnValue.",
     contract: "The receiver is claimed (FRAME_EXECUTING). The frame returned is the deepest of the"
@@ -353,7 +353,7 @@ leaf @claim_generator(%t: Thread, %g: B, %v: B)
   effects(reads, writes)
   c _PyRop_ClaimGenerator as bool
   evidence(
-    review: "ceval.c _PyRop_ClaimGenerator: the condition of bytecodes.c _SEND that entered a"
+    review: "ceval_leaves.c _PyRop_ClaimGenerator: the condition of bytecodes.c _SEND that entered a"
             "generator, gen_try_set_executing included.",
     contract: "True: the receiver is claimed (FRAME_EXECUTING). False: nothing changed.");
 
@@ -364,7 +364,7 @@ leaf @enter_claimed(%t: Thread, %f: Frame, %g: B, %v: O)
   ensures(result.generator_frame(result))
   c _PyRop_EnterClaimed as pointer
   evidence(
-    review: "ceval.c _PyRop_EnterClaimed: the links of IR_ENTER_GENERATOR.",
+    review: "ceval_leaves.c _PyRop_EnterClaimed: the links of IR_ENTER_GENERATOR.",
     contract: "The receiver's frame is returned, whose previous is f. The exception chain of the"
               "generator hangs off tstate->exc_info. v is its resume value.");
 
@@ -374,7 +374,7 @@ leaf @generator_receiver(%g: B)
   effects(reads)
   c _PyRop_GeneratorReceiver as bool
   evidence(
-    review: "ceval.c _PyRop_GeneratorReceiver: _Py_Specialize_Send's generator case.",
+    review: "ceval_leaves.h _PyRop_GeneratorReceiver: _Py_Specialize_Send's generator case.",
     contract: "Reads the receiver's type and whether specialization is enabled.");
 
 
@@ -385,7 +385,7 @@ leaf @send_virtual(%recv: B, %cur: B)
   effects(allocates, runs_python, raises)
   c _PyRop_SendVirtual as step_out
   evidence(
-    review: "ceval.c _PyRop_SendVirtual: bytecodes.c _SEND_VIRTUAL.",
+    review: "ceval_leaves.c _PyRop_SendVirtual: bytecodes.c _SEND_VIRTUAL.",
     contract: "yielded: a new owner of the item and the next cursor; done: None; err: set. The"
               "receiver and the cursor are borrowed.");
 
@@ -397,7 +397,7 @@ leaf @send_step(%t: Thread, %f: Frame, %recv: B, %cur: B, %sent: B)
   effects(allocates, runs_python, raises)
   c _PyRop_SendStep as step_out
   evidence(
-    review: "ceval.c _PyRop_SendStep: the cursor step and _PyValue_Send of bytecodes.c _SEND.",
+    review: "ceval_leaves.c _PyRop_SendStep: the cursor step and _PyValue_Send of bytecodes.c _SEND.",
     contract: "yielded: a new owner of the yielded value and the next cursor, the receiver and the"
               "sent value unchanged in their homes. done: a new owner of the return value. err:"
               "the exception is set.");
@@ -411,7 +411,7 @@ leaf @send_stop_event(%t: Thread, %f: Frame, %at: Site, %recv: B, %val: O)
   requires(instrumented(at))
   c _PyRop_SendStopEvent as value_redirect
   evidence(
-    review: "ceval.c _PyRop_SendStopEvent: instrumentation.c _PyIR_ObserveStopIteration, phase 0"
+    review: "ceval_leaves.c _PyRop_SendStopEvent: instrumentation.c _PyIR_ObserveStopIteration, phase 0"
             "of the old complete_step_impl.",
     contract: "The receiver is borrowed. The value is taken: returned on ok, closed on moved and"
               "err. The callbacks run Python and may raise or move the frame. A receiver of"
@@ -425,7 +425,7 @@ leaf @send_exit_event(%t: Thread, %f: Frame, %at: Site)
   requires(instrumented(at))
   c _PyRop_SendExitEvent as int_redirect
   evidence(
-    review: "ceval.c _PyRop_SendExitEvent: instrumentation.c _PyIR_ObserveStep, phase 1.",
+    review: "ceval_leaves.c _PyRop_SendExitEvent: instrumentation.c _PyIR_ObserveStep, phase 1.",
     contract: "The operands are retired and the completion value is in its home. A callback may"
               "raise or move the frame, whose return_pc then names the word to run.");
 

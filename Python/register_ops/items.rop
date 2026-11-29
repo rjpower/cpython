@@ -80,7 +80,7 @@ leaf @value_binary_slice(%c: B, %a: B, %b: B)
   effects(runs_python, raises)
   c _PyRop_BinarySlice as value_or_null
   evidence(
-    review: "Reviewed IT. ceval.c _PyEval_BinarySlice: inline bounds slice a list, tuple or str"
+    review: "Reviewed IT. ceval_shared.h _PyEval_BinarySlice: inline bounds slice a list, tuple or str"
             "without a slice object; others go through _PyValue_GetItem.",
     contract: "The operands are borrowed; the result owned, or NULL with an exception set."
               "Callbacks: __getitem__, __index__.");
@@ -485,7 +485,7 @@ extern primitive obj.ListItemRef(%v: B, %k: B)
   requires(obj.IsExact(v, list), obj.InBounds(k, v))
   c _PyRop_ListItemRef as bool_out_hit
   evidence(
-    review: "ceval_shared.h _PyRop_ListItemRef: the old IR_DUP_CANONICAL_ELEMENT; free-threaded,"
+    review: "ceval_leaves.h _PyRop_ListItemRef: the old IR_DUP_CANONICAL_ELEMENT; free-threaded,"
             "_Py_TryIncrefCompareValue on the item word.",
     contract: "The list is held by the word's operand. Hit: the item owned. Absent only in the"
               "free-threaded build, for a lost race: nothing held. No memory, no callback.");

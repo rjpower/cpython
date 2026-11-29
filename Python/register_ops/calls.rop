@@ -108,7 +108,7 @@ macro frame.ExactPositional(%f: Frame, a: Args, %fb: Fb<Call>)
 }
 
 // More than one unit of the thread's budget is left
-// (_CHECK_RECURSION_REMAINING); the frame-claim tests in ceval_shared.h call
+// (_CHECK_RECURSION_REMAINING); the frame-claim tests in ceval_leaves.h call
 // it too
 macro frame.RecursionBudget(%t: Thread)
   -> Bool
@@ -273,7 +273,7 @@ leaf @release_callable(%f: Frame, fn: Src, a: Args)
   spends(fn)
   c _PyRop_ReleaseCallable as unit inline
   evidence(
-    review: "P4. ceval.c call_release_callable: the bound-method operand's release, by the"
+    review: "P4. ceval_call.h call_release_callable: the bound-method operand's release, by the"
             "call word's local flag.",
     contract: "Takes the home of a temporary and closes it. The method has no weak references"
               "and the child counts its function and receiver: no callback runs, and nothing"
@@ -326,7 +326,7 @@ leaf @push_init(%t: Thread, %f: Frame, fn: Src, a: Args)
   spends(fn, a)
   c _PyRop_PushInit as pointer_or_raised
   evidence(
-    review: "P4. ceval.c: _PyEval_CreateInitFrame (_CREATE_INIT_FRAME), then the operands it left"
+    review: "P4. ceval_call.c: _PyEval_CreateInitFrame (_CREATE_INIT_FRAME), then the operands it left"
             "in their homes on failure (_PyEval_call_release_rest).",
     contract: "The allocation may collect, and a finalizer may run Python before anything moves;"
               "the cache was counted first.  A failure's closes queue their finalizers.  The child"
@@ -344,7 +344,7 @@ leaf @new_generator(%t: Thread, %f: Frame, fn: Src, a: Args)
   requires(obj.IsExact(fn, function))
   c _PyRop_NewGenerator as value_or_null
   evidence(
-    review: "P4. ceval.c: call_new_generator, the old CALL_PY_GENERATOR's _CALL_PY_GENERATOR; the"
+    review: "P4. ceval_call.h: call_new_generator, the old CALL_PY_GENERATOR's _CALL_PY_GENERATOR; the"
             "operands the call did not move are closed.",
     contract: "Moves the function and the operands into the new object's frame; the result is a"
               "new owner.  A prologue's iter() may run Python.");
@@ -360,7 +360,7 @@ leaf @python_target(%t: Thread, %f: Frame, fn: Src, a: Args)
   effects(reads)
   c _PyRop_PythonTarget as bool
   evidence(
-    review: "P4. ceval.c: call_expand_method and call_is_python_function, as call_run decides, and"
+    review: "P4. ceval_call.h: call_expand_method and call_is_python_function, as call_run decides, and"
             "code_creates_generator.",
     contract: "Reads the callable and the code; no memory, no failure.");
 
@@ -372,7 +372,7 @@ leaf @push_python(%t: Thread, %f: Frame, fn: Src, a: Args)
   spends(fn, a)
   c _PyRop_PushPython as pointer_or_raised
   evidence(
-    review: "P4. ceval.c: call_run's Python path: _PyEval_call_bind_positional with a plan of the"
+    review: "P4. ceval_call.h: call_run's Python path: _PyEval_call_bind_positional with a plan of the"
             "call, else _PyEval_call_push_python; on failure the operands left in their homes are"
             "closed with the exception set aside.",
     contract: "The child is current on return and the method operand of an expanded bound method"
@@ -387,7 +387,7 @@ leaf @call_native(%t: Thread, %f: Frame, fn: Src, a: Args)
   effects(runs_python, raises)
   c _PyRop_CallNative as value_or_null
   evidence(
-    review: "P4. ceval.c: call_vector_impl after call_expand_method, as call_run's native path.",
+    review: "P4. ceval_call.h: call_vector_impl after call_expand_method, as call_run's native path.",
     contract: "Borrows every operand for the call; the result is a new owner.");
 
 leaf @retire_failed_args(%f: Frame, fn: Src, a: Args, %e: Err)
@@ -396,7 +396,7 @@ leaf @retire_failed_args(%f: Frame, fn: Src, a: Args, %e: Err)
   spends(fn, a)
   c _PyRop_RetireFailedArgs as handle
   evidence(
-    review: "P4. ceval.c: _PyEval_call_release_rest over every operand and the callable, with the"
+    review: "P4. ceval_call.c: _PyEval_call_release_rest over every operand and the callable, with the"
             "pending exception set aside.",
     contract: "Closes each temporary operand and the callable; their finalizers are queued.  The"
               "exception is pending again on return."
@@ -434,7 +434,7 @@ leaf @call_event(%t: Thread, %f: Frame, %at: Site, fn: Src, a: Args)
   requires(instrumented(at))
   c _PyRop_CallEvent as int_zero_ok
   evidence(
-    review: "P4. ceval.c: _PyEval_call_monitor with call_first_argument, as call_run does for"
+    review: "P4. ceval_call.c: _PyEval_call_monitor with call_first_argument, as call_run does for"
             "CALL_INSTRUMENTED.",
     contract: "The callback may run Python and raise; the operands stay in their homes.");
 
@@ -886,7 +886,7 @@ leaf @retire_frame(%t: Thread, %d: DeadFrame)
   effects(releases(nodrain))
   c _PyRop_RetireFrame as unit inline
   evidence(
-    review: "P4. ceval.c: _PyEval_FrameClearAndPopGeneralWithResult without a result.",
+    review: "P4. ceval_call.c: _PyEval_FrameClearAndPopGeneralWithResult without a result.",
     contract: "Closes every owner of the frame in turn, then pops it; the finalizers are queued,"
               "for drain_finalizers."
               "Drains nothing: its closes queue finalizers for a later drain point.");
@@ -900,7 +900,7 @@ extern primitive frame.Unobserved(%t: Thread, %d: DeadFrame)
   borrows(d)
   c _PyRop_FrameUnobserved as bool_cases
   evidence(
-    review: "J5. ceval_shared.h: the test that _PyRop_RetireFrameEmpty made before it retired the"
+    review: "J5. ceval_call.h: the test that _PyRop_RetireFrameEmpty made before it retired the"
             "frame itself.",
     contract: "Reads the frame and the thread: no memory, no failure.");
 
@@ -924,7 +924,7 @@ leaf @retire_frame_empty(%t: Thread, %d: DeadFrame)
   effects(releases)
   c _PyRop_RetireFrameEmpty as unit inline
   evidence(
-    review: "P4. ceval.c: _PyEval_RetireThreadFrameWithResult without a result.",
+    review: "P4. ceval_call.h: _PyEval_RetireThreadFrameWithResult without a result.",
     contract: "As retire_frame, over the fixed slots only, which close in any order: nothing sees"
               "the frame while they close.  A close that deallocates drains the finalizer queue"
               "there, with the caller current, as an arm's inline close does"
@@ -1382,7 +1382,7 @@ leaf @python_target_held(%t: Thread, %f: Frame, %fo: O, a: Args)
   borrows(fo)
   c _PyRop_PythonTargetHeld as bool
   evidence(
-    review: "2A. ceval.c: _PyRop_PythonTarget on the held callable.",
+    review: "2A. ceval_call.h: _PyRop_PythonTarget on the held callable.",
     contract: "Reads the callable and the code; no memory, no failure.");
 
 leaf @push_python_held(%t: Thread, %f: Frame, fn: Src, %fo: O, a: Args)
@@ -1391,7 +1391,7 @@ leaf @push_python_held(%t: Thread, %f: Frame, fn: Src, %fo: O, a: Args)
   spends(fn, a)
   c _PyRop_PushPythonHeld as pointer_or_raised
   evidence(
-    review: "2A. ceval.c: _PyRop_PushPython on the held callable.",
+    review: "2A. ceval_call.c: _PyRop_PushPython on the held callable.",
     contract: "As push_python; takes the held callable on both cases.");
 
 leaf @call_native_observed_held(%t: Thread, %f: Frame, %at: Site, fn: Src, %fo: O, a: Args)
@@ -1399,7 +1399,7 @@ leaf @call_native_observed_held(%t: Thread, %f: Frame, %at: Site, fn: Src, %fo: 
   effects(runs_python, raises)
   c _PyRop_CallNativeObservedHeld as value_or_null
   evidence(
-    review: "2A. ceval.c: _PyRop_CallNativeObserved on the held callable.",
+    review: "2A. ceval_call.c: _PyRop_CallNativeObserved on the held callable.",
     contract: "As call_native_observed; takes the held callable on both cases.");
 
 leaf @retire_failed_held(%f: Frame, fn: Src, %fo: O, a: Args, %e: Err)
@@ -1408,7 +1408,7 @@ leaf @retire_failed_held(%f: Frame, fn: Src, %fo: O, a: Args, %e: Err)
   spends(fn, a)
   c _PyRop_RetireFailedHeld as handle
   evidence(
-    review: "2A. ceval.c: _PyRop_RetireFailedArgs, and the held callable closed.",
+    review: "2A. ceval_call.h: _PyRop_RetireFailedArgs, and the held callable closed.",
     contract: "As retire_failed_args; closes the held callable."
               "Drains nothing: its closes queue finalizers for a later drain point.");
 
@@ -1426,7 +1426,7 @@ leaf @retire_failed_held_ex(%f: Frame, fn: Src, %fo: O, %ko: O, a: Args, %e: Err
   spends(fn, a)
   c _PyRop_RetireFailedHeldEx as handle
   evidence(
-    review: "2A. ceval.c: _PyRop_RetireFailedArgs, and the held callable and kwargs closed.",
+    review: "2A. ceval_call.h: _PyRop_RetireFailedArgs, and the held callable and kwargs closed.",
     contract: "As retire_failed_args; closes the held callable and kwargs."
               "Drains nothing: its closes queue finalizers for a later drain point.");
 
@@ -1439,7 +1439,7 @@ leaf @star_tuple(%t: Thread, %f: Frame, fn: Src, a: Args)
   effects(runs_python, allocates, raises)
   c _PyRop_StarTuple as value_or_null
   evidence(
-    review: "2A. ceval.c: call_args_tuple (_MAKE_CALLARGS_A_TUPLE), once per call.",
+    review: "2A. ceval_call.c: call_args_tuple (_MAKE_CALLARGS_A_TUPLE), once per call.",
     contract: "Borrows the operands; may run __iter__ and __getitem__.");
 
 // The child frame of a Python callee: the tuple and the kwargs dict bind in
@@ -1567,7 +1567,7 @@ leaf @push_plan(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   requires(obj.IsExact(fn, function))
   c _PyRop_PushPlan as pointer_or_raised
   evidence(
-    review: "2A. ceval.c: _PyEval_call_bind_positional with the site's plan; on its decline, which"
+    review: "2A. ceval_call.c: _PyEval_call_bind_positional with the site's plan; on its decline, which"
             "precedes any change, _PyRop_PushPython.",
     contract: "The binder's tests decide: a decline changes nothing and the call binds generally. "
               "The **kwargs dict and the *args tuple allocate, and a failure closes the operands"
@@ -1592,7 +1592,7 @@ leaf @plan_generator(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   requires(obj.IsExact(fn, function))
   c _PyRop_PlanGenerator as value_or_null
   evidence(
-    review: "2A. ceval.c: call_bind_core's generator branch (_PyGen_NewCall, the binding,"
+    review: "2A. ceval_call.h: call_bind_core's generator branch (_PyGen_NewCall, the binding,"
             "gen_prologue), with the result handed back as an owner instead of published.",
     contract: "plan_fits proved every test.  The operands are closed on both cases; a failure"
               "leaves the destination as it was.");

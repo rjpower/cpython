@@ -258,7 +258,7 @@ leaf @rotate_homes(%f: Frame, homes: Span<Src>)
   effects(reads, writes)
   c _PyRop_RotateHomes as unit
   evidence(
-    review: "ceval.c: _PyRop_RotateHomes.",
+    review: "ceval_leaves.c: _PyRop_RotateHomes.",
     contract: "The last home's owner is held in a C local while the others move up one place;"
               "every home is written. No count, no Python, no failure.");
 

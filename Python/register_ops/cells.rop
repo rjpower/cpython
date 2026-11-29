@@ -24,7 +24,7 @@ leaf @make_cell(%fr: Frame, x: Local)
   spends(x)
   c _PyRop_MakeCell as value_or_null
   evidence(
-    review: "ceval.c _PyRop_MakeCell: MAKE_CELL: PyCell_NewValue of the binding, the home left"
+    review: "ceval_normal.c _PyRop_MakeCell: MAKE_CELL: PyCell_NewValue of the binding, the home left"
             "vacant, the binding closed.",
     contract: "The cell owns its own count of the binding, so closing the binding never finalizes"
               "it. NULL with MemoryError set after the binding is closed. No Python runs."
@@ -99,7 +99,7 @@ leaf @unbound_cell(%fr: Frame, c: Cell)
   effects(allocates, raises)
   c _PyRop_UnboundCell as raised
   evidence(
-    review: "ceval.c _PyRop_UnboundCell: _PyEval_FormatExcUnbound with the home's index.",
+    review: "ceval_leaves.c _PyRop_UnboundCell: _PyEval_FormatExcUnbound with the home's index.",
     contract: "Always sets the exception, unless one is already set. It allocates the message; no"
               "Python.");
 
@@ -142,7 +142,7 @@ leaf @load_from_dict_cell(%t: Thread, %fr: Frame, %d: B, c: Cell)
   effects(reads, allocates, raises, runs_python)
   c _PyRop_LoadFromDictCell as status_optional
   evidence(
-    review: "ceval.c _PyRop_LoadFromDictCell: value_load_from_dict under the name of the cell's"
+    review: "ceval_leaves.c _PyRop_LoadFromDictCell: value_load_from_dict under the name of the cell's"
             "slot.",
     contract: "The mapping is borrowed. Found: the result owned; missing: nothing; error: the"
               "exception set. Callbacks: arbitrary Python (the mapping's __getitem__, the import"

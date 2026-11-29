@@ -21,7 +21,7 @@ leaf @value_length(%v: B)
   ensures(ok.obj.IsExact(z, int))
   c _PyRop_ValueLength as value_or_null
   evidence(
-    review: "ceval.c _PyRop_ValueLength: _PyValue_Size, then PyValue_FromInt64, as GET_LEN did.",
+    review: "ceval_normal.c _PyRop_ValueLength: _PyValue_Size, then PyValue_FromInt64, as GET_LEN did.",
     contract: "v is borrowed on every path; the result is a new owner (a box above the inline"
               "range), or NULL with an exception set. A __len__ may run Python.");
 
@@ -66,7 +66,7 @@ extern primitive obj.TypeHasFlag(%kind: Enum<PatternKind>, %v: B)
   effects(reads)
   c _PyRop_TypeHasFlag as bool
   evidence(
-    review: "ceval.c _PyRop_TypeHasFlag: the type's Py_TPFLAGS_MAPPING or Py_TPFLAGS_SEQUENCE, as"
+    review: "ceval_normal.c _PyRop_TypeHasFlag: the type's Py_TPFLAGS_MAPPING or Py_TPFLAGS_SEQUENCE, as"
             "MATCH_MAPPING and MATCH_SEQUENCE tested.",
     contract: "A read of the type of the word: no memory, no failure.");
 
@@ -103,7 +103,7 @@ leaf @match_class(%count: U16, parts: Span<Src>)
   effects(runs_python, allocates, raises)
   c _PyRop_MatchClass as value_or_null
   evidence(
-    review: "ceval.c _PyRop_MatchClass: _PyEval_MatchClass; the tuple of attributes, or None when"
+    review: "ceval_normal.c _PyRop_MatchClass: _PyEval_MatchClass; the tuple of attributes, or None when"
             "it is NULL without an exception, as MATCH_CLASS did.",
     contract: "All three are borrowed on every path; the result is a new owner, or NULL with an"
               "exception set. A type check or a property may run Python.");
@@ -152,7 +152,7 @@ leaf @match_keys(%s: B, %k: B)
   effects(runs_python, allocates, raises)
   c _PyRop_MatchKeys as value_or_null
   evidence(
-    review: "ceval.c _PyRop_MatchKeys: _PyEval_MatchKeys on the two objects, as MATCH_KEYS did.",
+    review: "ceval_normal.c _PyRop_MatchKeys: _PyEval_MatchKeys on the two objects, as MATCH_KEYS did.",
     contract: "Both are borrowed on every path and are objects (MATCH_MAPPING accepted the"
               "subject; the compiler built the keys); the result is a new owner, or NULL with an"
               "exception set. A mapping's get may run Python.");

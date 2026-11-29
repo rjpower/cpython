@@ -80,7 +80,7 @@ leaf @generic_step(%t: Thread, %f: Frame, %it: B, %c: B)
   effects(allocates, runs_python, raises)
   c _PyRop_ForIterStep as step_out
   evidence(
-    review: "FI. ceval.c: _PyForIter_VirtualIteratorNextInline and _PyForIter_StopIsExhaustion, as"
+    review: "FI. ceval_shared.h: _PyForIter_VirtualIteratorNextInline and _PyForIter_StopIsExhaustion, as"
             "_FOR_ITER used them.",
     contract: "item: a new owner of the item and the next cursor (a tagged index or NULL), the"
               "iterator unchanged in its home. end: a new owner of the completion value. err: the"
@@ -147,7 +147,7 @@ leaf @enter_for_claimed(%t: Thread, %f: Frame, %g: B)
   ensures(result.generator_frame(result))
   c _PyRop_EnterForClaimed as pointer
   evidence(
-    review: "FI. ceval.c _PyRop_EnterClaimed: the links of IR_ENTER_GENERATOR, with None for the"
+    review: "FI. ceval_leaves.c _PyRop_EnterClaimed: the links of IR_ENTER_GENERATOR, with None for the"
             "resume value.",
     contract: "The receiver's frame is returned, whose previous is f. The exception chain of the"
               "generator hangs off tstate->exc_info.");
@@ -249,7 +249,7 @@ extern primitive obj.ListStepItem(%it: B, %i: Size)
   requires(obj.IsExact(it, list))
   c _PyRop_ListStepItem as bool_out_hit
   evidence(
-    review: "ceval_shared.h _PyRop_ListStepItem: the item word and its count; free-threaded,"
+    review: "ceval_leaves.h _PyRop_ListStepItem: the item word and its count; free-threaded,"
             "_Py_TryIncrefCompareValue within the size.",
     contract: "The list is borrowed. Hit: the item owned. Absent only in the free-threaded build,"
               "for a lost race: nothing held. No memory, no callback.");
@@ -751,7 +751,7 @@ leaf @close_completed_receiver(%r: O)
   effects(releases)
   c _PyRop_CloseCompletedReceiver as unit
   evidence(
-    review: "ceval_shared.h _PyRop_CloseCompletedReceiver: golden87 ceval.c"
+    review: "ceval_leaves.h _PyRop_CloseCompletedReceiver: golden87 ceval.c"
             "gen_try_close_completed, then PyValue_XCLOSE.",
     contract: "Consumes r. A cleared plain generator with no other count is freed with no"
               "callback; anything else is closed.  A deallocation drains what it queued (its"

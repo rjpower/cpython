@@ -29605,12 +29605,33 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_Truth_Plain);
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool none_or_plain1_none;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyObject * none_or_plain1_o;
+            uint32_t has_entry_version2_want;
+            bool has_entry_version2_set;
+            PyTypeObject * has_entry_version2_type;
+            uint32_t has_entry_version2_version;
+            bool has_entry_version2_same;
+            PyTypeObject * none_or_plain1_type;
+            uint64_t none_or_plain1_flags;
+            uint64_t none_or_plain1_heap;
+            bool none_or_plain1_is_heap;
             PyValue z;
+            bool none_or_plain_r1;
+            bool none_or_plain1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            if (Py_UNLIKELY(!_PyRop_NoneOrPlain(((_PyFbUnary *)IR_FB(IR_D(ir_word))), v))) {
+            none_or_plain1_none = PyValue_IsNone(v);
+            if (none_or_plain1_none) {
+                goto rop_Truth_Plain_none_or_plain1_Yes;
+            }
+            goto rop_Truth_Plain_none_or_plain1_Other;
+            rop_Truth_Plain_none_or_plain1_Yes:
+            none_or_plain_r1 = true;
+            rop_Truth_Plain_none_or_plain1_rest:
+            if (Py_UNLIKELY(!(none_or_plain_r1))) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
             z = _PyRop_TruthObject(_PyRop_NotNone(v), (uint32_t)IR_C(ir_word));
@@ -29635,15 +29656,51 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             ROP_TAIL_PARK(old_dst);
             rop_Truth_Plain_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
+            rop_Truth_Plain_none_or_plain1_Other:
+            if (PyValue_IsPointerSpace(v)) {
+                goto rop_Truth_Plain_none_or_plain1_Object;
+            }
+            goto rop_Truth_Plain_none_or_plain1_No;
+            rop_Truth_Plain_none_or_plain1_Object:
+            none_or_plain1_o = PyValue_AsKnownObjectBorrow(v);
+            has_entry_version2_want = (((_PyFbUnary *)IR_FB(IR_D(ir_word))))->type_version;
+            has_entry_version2_set = (has_entry_version2_want != 0);
+            if (has_entry_version2_set) {
+                goto rop_Truth_Plain_has_entry_version2_Compare;
+            }
+            goto rop_Truth_Plain_has_entry_version2_No;
+            rop_Truth_Plain_has_entry_version2_Compare:
+            has_entry_version2_type = ((PyObject *)(none_or_plain1_o))->ob_type;
+            has_entry_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(has_entry_version2_type))->tp_version_tag);
+            has_entry_version2_same = (has_entry_version2_version == has_entry_version2_want);
+            none_or_plain1_versioned = has_entry_version2_same;
+            rop_Truth_Plain_has_entry_version2_rest:
+            if (none_or_plain1_versioned) {
+                goto rop_Truth_Plain_none_or_plain1_Flags;
+            }
+            goto rop_Truth_Plain_none_or_plain1_No;
+            rop_Truth_Plain_none_or_plain1_Flags:
+            none_or_plain1_type = ((PyObject *)(none_or_plain1_o))->ob_type;
+            none_or_plain1_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(none_or_plain1_type))->tp_flags);
+            none_or_plain1_heap = ((uint64_t)(none_or_plain1_flags) & (uint64_t)(512));
+            none_or_plain1_is_heap = (none_or_plain1_heap != 0);
+            none_or_plain_r1 = none_or_plain1_is_heap;
+            goto rop_Truth_Plain_none_or_plain1_rest;
+            rop_Truth_Plain_has_entry_version2_No:
+            none_or_plain1_versioned = false;
+            goto rop_Truth_Plain_has_entry_version2_rest;
+            rop_Truth_Plain_none_or_plain1_No:
+            none_or_plain_r1 = false;
+            goto rop_Truth_Plain_none_or_plain1_rest;
         }
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin1_Failed);
+IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin2_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin1_Failed) {
-    // Truth.Slot: the cold region from rop_Truth_Slot_slot_truth_at_origin1_Failed
+IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin2_Failed) {
+    // Truth.Slot: the cold region from rop_Truth_Slot_slot_truth_at_origin2_Failed
     int opcode = ROP_HANDLER_Truth_Slot;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -29651,20 +29708,31 @@ IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin1_Failed) {
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow v;
+    PyObject * slot_applies1_o;
+    uint32_t has_entry_version3_want;
+    bool has_entry_version3_set;
+    PyTypeObject * has_entry_version3_type;
+    uint32_t has_entry_version3_version;
+    bool has_entry_version3_same;
+    bool slot_applies1_none;
     int ret1;
     PyValue own_value = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool slot_applies1_bool;
+    bool slot_applies1_other;
     _PyRopSrcs srcs2;
     PyValue z;
-    bool slot_truth_at_origin1_hit;
-    goto rop_Truth_Slot_slot_truth_at_origin1_Failed;
-    rop_Truth_Slot_slot_truth_at_origin1_Failed:
+    bool slot_applies_r1;
+    bool slot_truth_at_origin2_hit;
+    bool slot_applies1_versioned;
+    goto rop_Truth_Slot_slot_truth_at_origin2_Failed;
+    rop_Truth_Slot_slot_truth_at_origin2_Failed:
     srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
     _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 197, this_instr);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
+IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
 #endif
 
         TARGET(Truth_Slot) {
@@ -29678,36 +29746,78 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_Truth_Slot);
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            PyObject * slot_applies1_o;
+            uint32_t has_entry_version3_want;
+            bool has_entry_version3_set;
+            PyTypeObject * has_entry_version3_type;
+            uint32_t has_entry_version3_version;
+            bool has_entry_version3_same;
+            bool slot_applies1_none;
             int ret1;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool slot_applies1_bool;
+            bool slot_applies1_other;
             _PyRopSrcs srcs2;
             PyValue z;
-            bool slot_truth_at_origin1_hit;
+            bool slot_applies_r1;
+            bool slot_truth_at_origin2_hit;
+            bool slot_applies1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
             if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_SlotApplies(((_PyFbUnary *)IR_FB(IR_D(ir_word))), v))) {
+            if (PyValue_IsPointerSpace(v)) {
+                goto rop_Truth_Slot_slot_applies1_Object;
+            }
+            goto rop_Truth_Slot_slot_applies1_No;
+            rop_Truth_Slot_slot_applies1_Object:
+            slot_applies1_o = PyValue_AsKnownObjectBorrow(v);
+            has_entry_version3_want = (((_PyFbUnary *)IR_FB(IR_D(ir_word))))->type_version;
+            has_entry_version3_set = (has_entry_version3_want != 0);
+            if (has_entry_version3_set) {
+                goto rop_Truth_Slot_has_entry_version3_Compare;
+            }
+            goto rop_Truth_Slot_has_entry_version3_No;
+            rop_Truth_Slot_has_entry_version3_Compare:
+            has_entry_version3_type = ((PyObject *)(slot_applies1_o))->ob_type;
+            has_entry_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(has_entry_version3_type))->tp_version_tag);
+            has_entry_version3_same = (has_entry_version3_version == has_entry_version3_want);
+            slot_applies1_versioned = has_entry_version3_same;
+            rop_Truth_Slot_has_entry_version3_rest:
+            if (slot_applies1_versioned) {
+                goto rop_Truth_Slot_slot_applies1_NotNone;
+            }
+            goto rop_Truth_Slot_slot_applies1_No;
+            rop_Truth_Slot_slot_applies1_NotNone:
+            slot_applies1_none = PyValue_IsNone(v);
+            if (slot_applies1_none) {
+                goto rop_Truth_Slot_slot_applies1_No;
+            }
+            goto rop_Truth_Slot_slot_applies1_NotBool;
+            rop_Truth_Slot_slot_applies1_No:
+            slot_applies_r1 = false;
+            rop_Truth_Slot_slot_applies1_rest:
+            if (Py_UNLIKELY(!(slot_applies_r1))) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
             ret1 = _PyRop_SlotTruth(v);
             if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_Truth_Slot_slot_truth_at_origin1_Failed;
+                goto rop_Truth_Slot_slot_truth_at_origin2_Failed;
             }
             if (ret1 == 0) {
-                goto rop_Truth_Slot_slot_truth_at_origin1_No;
+                goto rop_Truth_Slot_slot_truth_at_origin2_No;
             }
-            slot_truth_at_origin1_hit = true;
-            rop_Truth_Slot_slot_truth_at_origin1_Said:
-            if (slot_truth_at_origin1_hit) {
-                goto rop_Truth_Slot_slot_truth_at_origin1_Is;
+            slot_truth_at_origin2_hit = true;
+            rop_Truth_Slot_slot_truth_at_origin2_Said:
+            if (slot_truth_at_origin2_hit) {
+                goto rop_Truth_Slot_slot_truth_at_origin2_Is;
             }
-            goto rop_Truth_Slot_slot_truth_at_origin1_Not;
-            rop_Truth_Slot_slot_truth_at_origin1_Is:
+            goto rop_Truth_Slot_slot_truth_at_origin2_Not;
+            rop_Truth_Slot_slot_truth_at_origin2_Is:
             z = _PyRop_TruthObject(true, (uint32_t)IR_C(ir_word));
             rop_Truth_Slot_Finish:
             if (!(ir_word & IR_F_LOCAL_B)) {
@@ -29730,12 +29840,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
             ROP_TAIL_PARK(old_dst);
             rop_Truth_Slot_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
-            rop_Truth_Slot_slot_truth_at_origin1_Failed:
-            IR_OUTLINE_GOTO(Cold_Truth_Slot_slot_truth_at_origin1_Failed);
-            rop_Truth_Slot_slot_truth_at_origin1_No:
-            slot_truth_at_origin1_hit = false;
-            goto rop_Truth_Slot_slot_truth_at_origin1_Said;
-            rop_Truth_Slot_slot_truth_at_origin1_Not:
+            rop_Truth_Slot_has_entry_version3_No:
+            slot_applies1_versioned = false;
+            goto rop_Truth_Slot_has_entry_version3_rest;
+            rop_Truth_Slot_slot_applies1_NotBool:
+            slot_applies1_bool = PyValue_BoolCheck(v);
+            slot_applies1_other = (slot_applies1_bool == false);
+            slot_applies_r1 = slot_applies1_other;
+            goto rop_Truth_Slot_slot_applies1_rest;
+            rop_Truth_Slot_slot_truth_at_origin2_Failed:
+            IR_OUTLINE_GOTO(Cold_Truth_Slot_slot_truth_at_origin2_Failed);
+            rop_Truth_Slot_slot_truth_at_origin2_No:
+            slot_truth_at_origin2_hit = false;
+            goto rop_Truth_Slot_slot_truth_at_origin2_Said;
+            rop_Truth_Slot_slot_truth_at_origin2_Not:
             z = _PyRop_TruthObject(false, (uint32_t)IR_C(ir_word));
             goto rop_Truth_Slot_Finish;
         }
@@ -30297,10 +30415,31 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_FALSE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool none_or_plain1_none;
             PyValue own_value = PyValue_NULL;
+            PyObject * none_or_plain1_o;
+            uint32_t has_entry_version2_want;
+            bool has_entry_version2_set;
+            PyTypeObject * has_entry_version2_type;
+            uint32_t has_entry_version2_version;
+            bool has_entry_version2_same;
+            PyTypeObject * none_or_plain1_type;
+            uint64_t none_or_plain1_flags;
+            uint64_t none_or_plain1_heap;
+            bool none_or_plain1_is_heap;
             bool hit;
+            bool none_or_plain_r1;
+            bool none_or_plain1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!_PyRop_NoneOrPlain(((_PyFbUnary *)IR_FB(IR_B(ir_word))), v))) {
+            none_or_plain1_none = PyValue_IsNone(v);
+            if (none_or_plain1_none) {
+                goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Yes;
+            }
+            goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Other;
+            rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Yes:
+            none_or_plain_r1 = true;
+            rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_rest:
+            if (Py_UNLIKELY(!(none_or_plain_r1))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
             hit = _PyRop_NotNone(v);
@@ -30318,6 +30457,42 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
             IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_value);
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Other:
+            if (PyValue_IsPointerSpace(v)) {
+                goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Object;
+            }
+            goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_No;
+            rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Object:
+            none_or_plain1_o = PyValue_AsKnownObjectBorrow(v);
+            has_entry_version2_want = (((_PyFbUnary *)IR_FB(IR_B(ir_word))))->type_version;
+            has_entry_version2_set = (has_entry_version2_want != 0);
+            if (has_entry_version2_set) {
+                goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_has_entry_version2_Compare;
+            }
+            goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_has_entry_version2_No;
+            rop_BranchTruth_Plain_BRANCH_IF_FALSE_has_entry_version2_Compare:
+            has_entry_version2_type = ((PyObject *)(none_or_plain1_o))->ob_type;
+            has_entry_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(has_entry_version2_type))->tp_version_tag);
+            has_entry_version2_same = (has_entry_version2_version == has_entry_version2_want);
+            none_or_plain1_versioned = has_entry_version2_same;
+            rop_BranchTruth_Plain_BRANCH_IF_FALSE_has_entry_version2_rest:
+            if (none_or_plain1_versioned) {
+                goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Flags;
+            }
+            goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_No;
+            rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Flags:
+            none_or_plain1_type = ((PyObject *)(none_or_plain1_o))->ob_type;
+            none_or_plain1_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(none_or_plain1_type))->tp_flags);
+            none_or_plain1_heap = ((uint64_t)(none_or_plain1_flags) & (uint64_t)(512));
+            none_or_plain1_is_heap = (none_or_plain1_heap != 0);
+            none_or_plain_r1 = none_or_plain1_is_heap;
+            goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_rest;
+            rop_BranchTruth_Plain_BRANCH_IF_FALSE_has_entry_version2_No:
+            none_or_plain1_versioned = false;
+            goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_has_entry_version2_rest;
+            rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_No:
+            none_or_plain_r1 = false;
+            goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_rest;
             rop_BranchTruth_Plain_BRANCH_IF_FALSE_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_value = IR_HOME_TAKE(home_value, A, 0);
@@ -30341,10 +30516,31 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_TRUE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool none_or_plain1_none;
             PyValue own_value = PyValue_NULL;
+            PyObject * none_or_plain1_o;
+            uint32_t has_entry_version2_want;
+            bool has_entry_version2_set;
+            PyTypeObject * has_entry_version2_type;
+            uint32_t has_entry_version2_version;
+            bool has_entry_version2_same;
+            PyTypeObject * none_or_plain1_type;
+            uint64_t none_or_plain1_flags;
+            uint64_t none_or_plain1_heap;
+            bool none_or_plain1_is_heap;
             bool hit;
+            bool none_or_plain_r1;
+            bool none_or_plain1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!_PyRop_NoneOrPlain(((_PyFbUnary *)IR_FB(IR_B(ir_word))), v))) {
+            none_or_plain1_none = PyValue_IsNone(v);
+            if (none_or_plain1_none) {
+                goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Yes;
+            }
+            goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Other;
+            rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Yes:
+            none_or_plain_r1 = true;
+            rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_rest:
+            if (Py_UNLIKELY(!(none_or_plain_r1))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
             hit = _PyRop_NotNone(v);
@@ -30362,6 +30558,42 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
             IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_value);
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Other:
+            if (PyValue_IsPointerSpace(v)) {
+                goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Object;
+            }
+            goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_No;
+            rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Object:
+            none_or_plain1_o = PyValue_AsKnownObjectBorrow(v);
+            has_entry_version2_want = (((_PyFbUnary *)IR_FB(IR_B(ir_word))))->type_version;
+            has_entry_version2_set = (has_entry_version2_want != 0);
+            if (has_entry_version2_set) {
+                goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_has_entry_version2_Compare;
+            }
+            goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_has_entry_version2_No;
+            rop_BranchTruth_Plain_BRANCH_IF_TRUE_has_entry_version2_Compare:
+            has_entry_version2_type = ((PyObject *)(none_or_plain1_o))->ob_type;
+            has_entry_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(has_entry_version2_type))->tp_version_tag);
+            has_entry_version2_same = (has_entry_version2_version == has_entry_version2_want);
+            none_or_plain1_versioned = has_entry_version2_same;
+            rop_BranchTruth_Plain_BRANCH_IF_TRUE_has_entry_version2_rest:
+            if (none_or_plain1_versioned) {
+                goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Flags;
+            }
+            goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_No;
+            rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Flags:
+            none_or_plain1_type = ((PyObject *)(none_or_plain1_o))->ob_type;
+            none_or_plain1_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(none_or_plain1_type))->tp_flags);
+            none_or_plain1_heap = ((uint64_t)(none_or_plain1_flags) & (uint64_t)(512));
+            none_or_plain1_is_heap = (none_or_plain1_heap != 0);
+            none_or_plain_r1 = none_or_plain1_is_heap;
+            goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_rest;
+            rop_BranchTruth_Plain_BRANCH_IF_TRUE_has_entry_version2_No:
+            none_or_plain1_versioned = false;
+            goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_has_entry_version2_rest;
+            rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_No:
+            none_or_plain_r1 = false;
+            goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_rest;
             rop_BranchTruth_Plain_BRANCH_IF_TRUE_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_value = IR_HOME_TAKE(home_value, A, 0);
@@ -30375,12 +30607,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
         }
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed);
+IR_OUTLINED_FN(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed) {
-    // BranchTruth.Slot_BRANCH_IF_FALSE: the cold region from rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed
+IR_OUTLINED_FN(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed) {
+    // BranchTruth.Slot_BRANCH_IF_FALSE: the cold region from rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed
     int opcode = ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_FALSE;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -30388,18 +30620,29 @@ IR_OUTLINED_FN(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Faile
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow v;
+    PyObject * slot_applies1_o;
+    uint32_t has_entry_version3_want;
+    bool has_entry_version3_set;
+    PyTypeObject * has_entry_version3_type;
+    uint32_t has_entry_version3_version;
+    bool has_entry_version3_same;
+    bool slot_applies1_none;
     int ret1;
     PyValue own_value = PyValue_NULL;
+    bool slot_applies1_bool;
+    bool slot_applies1_other;
     _PyRopSrcs srcs2;
     bool hit;
-    bool slot_truth_at_origin1_hit;
-    goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed;
-    rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed:
+    bool slot_applies_r1;
+    bool slot_truth_at_origin2_hit;
+    bool slot_applies1_versioned;
+    goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed;
+    rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed:
     srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_value}};
     _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 29, this_instr);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed)
+IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed)
 #endif
 
         TARGET(BranchTruth_Slot_BRANCH_IF_FALSE) {
@@ -30413,34 +30656,76 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_FALSE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            PyObject * slot_applies1_o;
+            uint32_t has_entry_version3_want;
+            bool has_entry_version3_set;
+            PyTypeObject * has_entry_version3_type;
+            uint32_t has_entry_version3_version;
+            bool has_entry_version3_same;
+            bool slot_applies1_none;
             int ret1;
             PyValue own_value = PyValue_NULL;
+            bool slot_applies1_bool;
+            bool slot_applies1_other;
             _PyRopSrcs srcs2;
             bool hit;
-            bool slot_truth_at_origin1_hit;
+            bool slot_applies_r1;
+            bool slot_truth_at_origin2_hit;
+            bool slot_applies1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
             if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_SlotApplies(((_PyFbUnary *)IR_FB(IR_B(ir_word))), v))) {
+            if (PyValue_IsPointerSpace(v)) {
+                goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_Object;
+            }
+            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_No;
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_Object:
+            slot_applies1_o = PyValue_AsKnownObjectBorrow(v);
+            has_entry_version3_want = (((_PyFbUnary *)IR_FB(IR_B(ir_word))))->type_version;
+            has_entry_version3_set = (has_entry_version3_want != 0);
+            if (has_entry_version3_set) {
+                goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_has_entry_version3_Compare;
+            }
+            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_has_entry_version3_No;
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_has_entry_version3_Compare:
+            has_entry_version3_type = ((PyObject *)(slot_applies1_o))->ob_type;
+            has_entry_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(has_entry_version3_type))->tp_version_tag);
+            has_entry_version3_same = (has_entry_version3_version == has_entry_version3_want);
+            slot_applies1_versioned = has_entry_version3_same;
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_has_entry_version3_rest:
+            if (slot_applies1_versioned) {
+                goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_NotNone;
+            }
+            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_No;
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_NotNone:
+            slot_applies1_none = PyValue_IsNone(v);
+            if (slot_applies1_none) {
+                goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_No;
+            }
+            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_NotBool;
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_No:
+            slot_applies_r1 = false;
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_rest:
+            if (Py_UNLIKELY(!(slot_applies_r1))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
             ret1 = _PyRop_SlotTruth(v);
             if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed;
+                goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed;
             }
             if (ret1 == 0) {
-                goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_No;
+                goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_No;
             }
-            slot_truth_at_origin1_hit = true;
-            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Said:
-            if (slot_truth_at_origin1_hit) {
-                goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Is;
+            slot_truth_at_origin2_hit = true;
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Said:
+            if (slot_truth_at_origin2_hit) {
+                goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Is;
             }
-            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Not;
-            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Is:
+            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Not;
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Is:
             hit = true;
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_Test:
             if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit)) {
@@ -30457,12 +30742,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_value);
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed:
-            IR_OUTLINE_GOTO(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed);
-            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_No:
-            slot_truth_at_origin1_hit = false;
-            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Said;
-            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Not:
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_has_entry_version3_No:
+            slot_applies1_versioned = false;
+            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_has_entry_version3_rest;
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_NotBool:
+            slot_applies1_bool = PyValue_BoolCheck(v);
+            slot_applies1_other = (slot_applies1_bool == false);
+            slot_applies_r1 = slot_applies1_other;
+            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_rest;
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed:
+            IR_OUTLINE_GOTO(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed);
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_No:
+            slot_truth_at_origin2_hit = false;
+            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Said;
+            rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Not:
             hit = false;
             goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_Test;
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_Fall:
@@ -30488,34 +30781,76 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_TRUE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            PyObject * slot_applies1_o;
+            uint32_t has_entry_version3_want;
+            bool has_entry_version3_set;
+            PyTypeObject * has_entry_version3_type;
+            uint32_t has_entry_version3_version;
+            bool has_entry_version3_same;
+            bool slot_applies1_none;
             int ret1;
             PyValue own_value = PyValue_NULL;
+            bool slot_applies1_bool;
+            bool slot_applies1_other;
             _PyRopSrcs srcs2;
             bool hit;
-            bool slot_truth_at_origin1_hit;
+            bool slot_applies_r1;
+            bool slot_truth_at_origin2_hit;
+            bool slot_applies1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
             if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_SlotApplies(((_PyFbUnary *)IR_FB(IR_B(ir_word))), v))) {
+            if (PyValue_IsPointerSpace(v)) {
+                goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_Object;
+            }
+            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_No;
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_Object:
+            slot_applies1_o = PyValue_AsKnownObjectBorrow(v);
+            has_entry_version3_want = (((_PyFbUnary *)IR_FB(IR_B(ir_word))))->type_version;
+            has_entry_version3_set = (has_entry_version3_want != 0);
+            if (has_entry_version3_set) {
+                goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_has_entry_version3_Compare;
+            }
+            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_has_entry_version3_No;
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_has_entry_version3_Compare:
+            has_entry_version3_type = ((PyObject *)(slot_applies1_o))->ob_type;
+            has_entry_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(has_entry_version3_type))->tp_version_tag);
+            has_entry_version3_same = (has_entry_version3_version == has_entry_version3_want);
+            slot_applies1_versioned = has_entry_version3_same;
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_has_entry_version3_rest:
+            if (slot_applies1_versioned) {
+                goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_NotNone;
+            }
+            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_No;
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_NotNone:
+            slot_applies1_none = PyValue_IsNone(v);
+            if (slot_applies1_none) {
+                goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_No;
+            }
+            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_NotBool;
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_No:
+            slot_applies_r1 = false;
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_rest:
+            if (Py_UNLIKELY(!(slot_applies_r1))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
             ret1 = _PyRop_SlotTruth(v);
             if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_Failed;
+                goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Failed;
             }
             if (ret1 == 0) {
-                goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_No;
+                goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_No;
             }
-            slot_truth_at_origin1_hit = true;
-            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_Said:
-            if (slot_truth_at_origin1_hit) {
-                goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_Is;
+            slot_truth_at_origin2_hit = true;
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Said:
+            if (slot_truth_at_origin2_hit) {
+                goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Is;
             }
-            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_Not;
-            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_Is:
+            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Not;
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Is:
             hit = true;
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_Test:
             if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit)) {
@@ -30532,12 +30867,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_value);
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_Failed:
-            IR_OUTLINE_GOTO(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed);
-            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_No:
-            slot_truth_at_origin1_hit = false;
-            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_Said;
-            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_Not:
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_has_entry_version3_No:
+            slot_applies1_versioned = false;
+            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_has_entry_version3_rest;
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_NotBool:
+            slot_applies1_bool = PyValue_BoolCheck(v);
+            slot_applies1_other = (slot_applies1_bool == false);
+            slot_applies_r1 = slot_applies1_other;
+            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_rest;
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Failed:
+            IR_OUTLINE_GOTO(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed);
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_No:
+            slot_truth_at_origin2_hit = false;
+            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Said;
+            rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Not:
             hit = false;
             goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_Test;
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_Fall:

@@ -2010,6 +2010,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
             int ret25;
             _PyInterpreterFrame * c;
             PyValue z;
+            _PyRop_RecordCallTarget(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), ((_PyFbCall *)IR_FB(IR_D(ir_word))));
             if (!_PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h)) {
                 goto rop_Call_Generic_adapt_before_use_call1_Sample;
             }
@@ -2310,6 +2311,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_NativeFailed)
             int ret8;
             _PyInterpreterFrame * c;
             PyValue z;
+            _PyRop_RecordCallTarget(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), ((_PyFbCall *)IR_FB(IR_D(ir_word))));
             if (!_PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h)) {
                 goto rop_CallKw_Generic_adapt_before_use_call_kw1_Sample;
             }

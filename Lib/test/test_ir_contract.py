@@ -32,8 +32,8 @@ FEEDBACK = {
     "ForIter": ("UNARY", 24),
     "IterOpen": ("UNARY", 24),
     "Send": ("UNARY", 24),
-    "CallKw": ("CALL", 40),
-    "CallEx": ("CALL", 40),
+    "CallKw": ("CALL", 56),
+    "CallEx": ("CALL", 56),
 }
 
 

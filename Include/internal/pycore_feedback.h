@@ -226,6 +226,32 @@ typedef struct {
 static_assert(sizeof(_PyFbCallee) == sizeof(_PyBindPlan),
               "the callee's facts share the plan's storage");
 
+/* What the generic call arms (Call.Generic, CallKw.Generic) saw called at a
+ * site, kept apart from the fields above: a specialised arm that misses runs
+ * the generic arm on the same entry and still needs them.
+ *
+ * last is the callable that the site called most recently, as its masked
+ * value bits.  The arms test only that, and count a repeat: the target is
+ * unchanged.  key names the target and is worked out of line when last
+ * differs: _PyFbCallKey_NONE (nothing seen), the function version of a Python
+ * function that has one (so two closures of one code are one target),
+ * _PyFbCallKey_OBJECT (any other callable, which last then identifies), or
+ * _PyFbCallKey_MEGA (a second, different target was seen).  count saturates.
+ *
+ * The entry holds no reference.  last is only compared, never dereferenced,
+ * and the callable may be freed and its address reused, so the entry is a
+ * hint: a consumer guards what it relies on (the function version, the
+ * type) at the site, as every specialised arm does. */
+typedef struct {
+    uintptr_t last;
+    uint32_t key;
+    uint32_t count;
+} _PyFbCallTarget;
+
+#define _PyFbCallKey_NONE 0
+#define _PyFbCallKey_OBJECT 1
+#define _PyFbCallKey_MEGA UINT32_MAX    // a function version never reaches it
+
 typedef struct {
     _PyFbHeader h;
     union {
@@ -238,7 +264,15 @@ typedef struct {
         _PyBindPlan plan;
         _PyFbCallee callee;
     };
+    _PyFbCallTarget seen;           // the generic arms' record; kept by a respecialisation
 } _PyFbCall;
+
+// The callable differs from `last`: record its key and make it `last` (Python/specialize.c)
+extern void _PyRop_RecordCallTargetChange(_PyFbCallTarget *seen, PyValueBorrow fn);
+
+// The part of the entry that a specialiser rewrites: all but `seen`
+#define _PyFbCall_SPECIALISED_SIZE \
+    (offsetof(_PyFbCall, seen) - sizeof(_PyFbHeader))
 
 // COMPARE_OP: the arm the operand types selected (Python/register_ops/tests.rop)
 typedef struct {
@@ -254,7 +288,7 @@ typedef struct {
     uint32_t type_version;
 } _PyFbContains;
 
-static_assert(sizeof(_PyFbCall) == sizeof(_PyFbHeader) + 24,
+static_assert(sizeof(_PyFbCall) == sizeof(_PyFbHeader) + 24 + sizeof(_PyFbCallTarget),
               "call feedback size changed");
 
 /* Describe a call of code that passes positional operands (the receiver of

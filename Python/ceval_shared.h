@@ -871,6 +871,24 @@ _PyRop_FunctionVersion(PyValueBorrow fn, const _PyFbCall *fb)
         ((PyFunctionObject *)object)->func_version == fb->func_version;
 }
 
+/* The generic call arms record what they call: a repeat of the last
+ * callable only counts, a megamorphic site only counts, and everything else is out of line.  The shared entry
+ * has no fields of its own to write. */
+static inline void
+_PyRop_RecordCallTarget(PyValueBorrow fn, const _PyFbCall *entry)
+{
+    // The generated signature takes every entry as const; this one writes
+    _PyFbCallTarget *seen = &((_PyFbCall *)entry)->seen;
+    if (entry->h.kind != FB_CALL) {
+        return;
+    }
+    if ((fn.bits & ~Py_TAG_REFCNT) != seen->last && seen->key != _PyFbCallKey_MEGA) {
+        _PyRop_RecordCallTargetChange(seen, fn);
+        return;
+    }
+    seen->count += seen->count != UINT32_MAX;
+}
+
 /* The call_state of the call at head: whether its self is present at run
  * time (IR_CALL_SELF_STATE) */
 static inline int

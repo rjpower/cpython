@@ -48,14 +48,28 @@ shared native-call site. Startup is 79.0M instructions for `-I -S -c pass`
 The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
-the [JIT design](design/jit.md)'s §8.3 on the new golden: recording into a
-path log in the observing evaluator (TR) and the trace backend (BK)
-first, on Opus with design notes; the backedge counter and trace manager
-(TM), reference-evaluator coverage (RX) and the frame push's scalar stack
-pair (SV) alongside, on Sonnet.  Then log replay, templates and
-compilation from the log, the optimizer with snapshots, side traces and
-calls.  `PYTHON_TRACE` stays `off` by default until a join's full suites
-pass with it on.  Plan, rules and briefs: `E59/tj92`.
+the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
+branch `pyjit/tj92` (`9f323c437ca`, pushed; merge checks green).
+- Landed:
+  - the frame push writes the thread's stack pair as two scalar stores
+    (SV; spectral_norm −12% cycles);
+  - the backedge counter in the `py.Jump.Warm` copy and the trace manager:
+    thresholds, penalties, blacklisting, the trace table, patching and
+    reclamation (TM);
+  - recording into a path log in the observing evaluator, `-X trace_dump`
+    and `-X trace_log`; the normal evaluator's arms are unchanged (TR);
+  - the backend: an SSA trace IR with its verifier, a generated op table
+    (47 ops in machine code, 205 called out of line), linear scan,
+    x86-64 emission, exits that write the frame's homes, unwind and perf
+    map (BK).
+- Running: the join of recording, manager and backend into one path (JN);
+  templates and compilation from the log (TP); the optimizer's passes,
+  started on the backend's IR before TP lands (OS); reference-evaluator
+  coverage (RX).
+- Next: log replay, then side traces and calls once the optimizer lands.
+
+`PYTHON_TRACE` stays `off` by default until a join's full suites pass
+with it on.  Plan, rules and briefs: `E59/tj92`.
 
 **Closed: ir91, the JIT design's preparation work, 2026-11-28 to
 2026-11-29.** The user

@@ -1508,7 +1508,11 @@ leave:
      * thread's outermost activation is a point where the units of dead
      * codes may go (Python/jit.c, _PyJit_Reclaim()). */
     tstate_impl->jit_departing = activation.jit_departing;
-    if (activation.previous == NULL && tstate->interp->ceval.jit_dead != NULL) {
+    if (activation.previous == NULL &&
+        (tstate->interp->ceval.jit_dead != NULL ||
+         (tstate->interp->ceval.trace != NULL &&
+          tstate->interp->ceval.trace->dead != NULL)))
+    {
         _PyJit_Reclaim(tstate->interp);
     }
     assert(borrow->eval_floor == floor);

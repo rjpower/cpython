@@ -103,9 +103,21 @@ class TableTests(unittest.TestCase):
             with self.subTest(arm=st.name):
                 self.assertTrue(st.parts[0].data.startswith(stencils.ENDBR64))
 
+    def test_backedge_counter(self):
+        # Only the arms of ROP_JIT_WARM count backedges (Python/jit.c,
+        # take_slots()), and the copy of Jump_Warm has the one jump to its
+        # target that the trace manager rewrites to enter a trace
+        counting = {s.name for s in self.table.stencils
+                    if any(h.kind is stencils.Kind.COUNTER for h in s.holes)}
+        self.assertEqual(counting, stencils.COUNTER_ARMS)
+        st = self.by_name["Jump_Warm"]
+        (target,) = [h for h in st.holes if h.kind is stencils.Kind.TARGET]
+        self.assertEqual(target.part, 0)
+        self.assertEqual(st.parts[0].data[target.offset - 1], 0xE9)
+
     def test_holes_are_declared(self):
         for s in self.table.stencils:
-            ok = stencils.allowed((s.generic, s.fields, s.exits))
+            ok = stencils.allowed(s.name, (s.generic, s.fields, s.exits))
             for h in s.holes:
                 with self.subTest(arm=s.name, hole=h):
                     self.assertIn(h.kind, ok)
@@ -114,6 +126,9 @@ class TableTests(unittest.TestCase):
                     elif h.kind in stencils.FIELDS:
                         self.assertIs(h.patch, stencils.Patch.VALUE32)
                         self.assertTrue(stencils.is_lea_rip(s.parts[h.part].data, h.offset))
+                    elif h.kind is stencils.Kind.COUNTER:
+                        self.assertIs(h.patch, stencils.Patch.REL32)
+                        self.assertFalse(stencils.is_call_or_branch(s.parts[h.part].data, h.offset))
                     elif h.kind.value in stencils.HOLES:
                         self.assertIs(h.patch, stencils.Patch.REL32)
                         self.assertTrue(stencils.is_branch(s.parts[h.part].data, h.offset))

@@ -13,6 +13,7 @@
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_function.h"      // FUNC_VERSION_FIRST_VALID
 #include "pycore_jit.h"           // _PyJitUnit
+#include "pycore_trace.h"         // _PyTraceManager, _PyTrace_RecordWord()
 #include "pycore_interpolation.h" // _PyInterpolation_BuildValue()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long.h"
@@ -24,7 +25,6 @@
 #include "pycore_setobject.h"     // PySet_AddValue()
 #include "pycore_tuple.h"         // _PyTuple_PackValues()
 #include "pycore_template.h"      // _PyTemplate_Build()
-#include "pycore_trace.h"         // _PyTrace_RecordWord()
 #include "pycore_value_call.h"    // _PyValue_VectorcallTstate()
 #include "pycore_value_ops.h"     // _PyValue_AsSsize_t()
 

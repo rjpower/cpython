@@ -340,6 +340,28 @@ _PyEval_JitGenReturn(Py_IR_TAIL_PARAMS)
     IR_TAIL_GOTO(gen_return);
 }
 
+/* The counter of a backedge copy (Jump.Warm) reached zero: the trace
+ * manager (Python/trace_manager.c) decides.  ir_word is the address of the
+ * counter's slot, next_instr the backedge's target.  The frame goes on in
+ * the trace, in the observing evaluator to record the loop, or as a frame
+ * switch to the target does. */
+Py_IR_TAIL_CC PyValue
+_PyEval_JitTraceHot(Py_IR_TAIL_PARAMS)
+{
+    IR_JIT_LEAVE();
+    _PyTrace *trace = NULL;
+    switch (_PyTrace_Hot(tstate, frame, next_instr, (_PyTraceSlot *)(uintptr_t)ir_word,
+                         &trace)) {
+        case _PyTRACE_ENTER:
+            Py_MUSTTAIL return ((_PyIRTailFn)trace->entry)(tstate, frame, next_instr, 0);
+        case _PyTRACE_RECORD:
+            Py_MUSTTAIL return _PyEval_EnterObserving(tstate, frame, next_instr, 0);
+        case _PyTRACE_RESUME:
+            break;
+    }
+    Py_MUSTTAIL return _PyEval_JitDispatch(tstate, frame, next_instr, 0);
+}
+
 /* The entry of an operand word, which no transfer names */
 Py_IR_TAIL_CC PyValue
 _PyEval_JitBadEntry(Py_IR_TAIL_PARAMS)

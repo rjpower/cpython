@@ -375,9 +375,11 @@ def declarations(elf: Elf) -> dict[str, tuple[str | None, frozenset[str], frozen
     return decls
 
 
-def allowed(decl: tuple[str | None, frozenset[str], frozenset[str]]) -> frozenset[Kind]:
+def allowed(name: str, decl: tuple[str | None, frozenset[str], frozenset[str]]) -> frozenset[Kind]:
     generic, fields, exits = decl
     kinds = set(FREE_HOLES)
+    if name in COUNTER_ARMS:
+        kinds.add(Kind.COUNTER)
     kinds |= {k for k, f in FIELDS.items() if f in fields}
     for e in exits:
         kinds |= EXIT_HOLES[e]
@@ -638,9 +640,7 @@ class Reader:
                         continue
                     holes.append(Hole(2, table_at[(sec, start)] + r.offset - start, Kind.PART,
                                       Patch.REL32, self.offset_in(r), target=target))
-        ok = allowed(decl)
-        if name in COUNTER_ARMS:
-            ok = ok | {Kind.COUNTER}
+        ok = allowed(name, decl)
         for h in holes:
             if h.kind not in ok:
                 self.refuse(name, f"hole {h.kind.name} at {PARTS[h.part]}+{h.offset:#x} "

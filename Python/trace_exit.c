@@ -158,6 +158,16 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
     Py_FatalError(r == 1 ? "trace exit: a continuation restarted its word" : why);
 }
 
+/* The exit's link step (jit.md 6.11): the trace that the exit goes on in
+ * once the homes are in memory, whose start reloads them, or NULL.  A
+ * compiled transfer at a patched stub would replace this step and the
+ * handler's path to it; the tree logic sets only info->link. */
+static inline const void *
+link_step(const _PyTraceExitInfo *info)
+{
+    return info->link;
+}
+
 const void *
 _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
               _PyCompiledTrace *trace, uint32_t exit, _PyTraceExitState *state)
@@ -188,12 +198,32 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         trace->stress_state->countdown = 1 + (s & 15);
         trace->stress_state->taken[exit] = 1;
     }
+    state->out_frame = frame;
+    state->out_next = next;
+    state->out_word = *next;
+    _PyTraceManager *mgr = tstate->interp->ceval.trace;
     if (info->kind == _PyTRACE_SNAP_CONT) {
+        /* The rest of the word, then the interpreter's copy; a continuation
+         * exit has no side trace (it starts inside the word) */
+        mgr->exits_to_copy++;
         return run_continuation(tstate, frame, info, state);
     }
     if (info->kind == _PyTRACE_SNAP_RAISE) {
+        mgr->exits_to_copy++;
         return raise_at(tstate, frame, info->word, info->raise_entry, state);
     }
+    const void *link = link_step(info);
+    if (link != NULL) {
+        mgr->exits_linked++;
+        return link;
+    }
+    /* A hot exit records its side trace from the word, in the observing
+     * evaluator */
+    if (info->side_count > 0 && --info->side_count == 0 &&
+        _PyTrace_SideHot(tstate, frame, trace, exit)) {
+        return (const void *)_PyEval_EnterObserving;
+    }
+    mgr->exits_to_copy++;
     return resume_at(tstate, frame, info->word, state);
 }
 

@@ -13,7 +13,9 @@ fixed, so each loop behaves the same way in every iteration but the first.
 """
 
 import ast
+import os
 import re
+import subprocess
 import sys
 import textwrap
 import unittest
@@ -163,10 +165,14 @@ def exits(fn):
                for e in t.trace_entries(fn.__code__))
 """
 
+# No side traces (test_trace_side's topic): a loop's exits would record them,
+# and the thread's last log would not be the loop's
+NO_SIDES = "t.trace_configure(-1, 0)\n"
+
 
 def child(source):
     """Run source after PRELUDE in a child; it prints one literal"""
-    script = textwrap.dedent(PRELUDE) + "\n" + textwrap.dedent(source)
+    script = textwrap.dedent(PRELUDE) + NO_SIDES + textwrap.dedent(source)
     res = script_helper.assert_python_ok(
         "-c", script, PYTHON_JIT="always", PYTHON_TRACE="always", __isolated=False)
     return ast.literal_eval(res.out.decode().splitlines()[-1])
@@ -665,6 +671,51 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(out["status"], "closed")
         self.assertIsNone(out["trace"])
         self.assertIn("the arm is not traceable", out["why"])
+
+
+def instructions_of(src):
+    """The user-space instructions of a child that runs src, or None"""
+    cmd = ["perf", "stat", "-x,", "-e", "instructions:u", sys.executable, "-c", src]
+    env = dict(os.environ, PYTHON_JIT="always", PYTHON_TRACE="always")
+    try:
+        res = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+    if res.returncode:
+        return None
+    for line in res.stderr.splitlines():
+        count, _, rest = line.partition(",")
+        if "instructions" in rest and count.isdigit():
+            return int(count)
+    return None
+
+
+class CompileCostTests(unittest.TestCase):
+    @staticmethod
+    def own_dup_chain(n):
+        body = "\n".join("        x = y" if i % 2 == 0 else "        y = x"
+                         for i in range(n))
+        return textwrap.dedent("""
+            import _testinternalcapi as t
+            def f(a):
+                x = a
+                y = a
+                for i in range(4):
+            %s
+                return x
+            f(object())
+            assert t.trace_compile_last()["trace"] is not None
+        """) % body
+
+    def test_facts_through_own_dup_chains_are_found_in_constant_time(self):
+        # Each copy duplicates the one before: a chain of n own.Dup.  The
+        # compile's work grows with n, not with n squared.
+        base = instructions_of(self.own_dup_chain(2))
+        if base is None:
+            self.skipTest("perf stat is not available")
+        small = instructions_of(self.own_dup_chain(250)) - base
+        large = instructions_of(self.own_dup_chain(1000)) - base
+        self.assertLess(large / small, 5.5)
 
 
 if __name__ == "__main__":

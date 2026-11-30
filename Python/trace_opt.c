@@ -612,6 +612,7 @@ borrow_holds(const backward *b, _PyTraceRef v, uint32_t from, uint32_t to)
             case _PyTRACE_OP_trace_Arg:
                 return 1;
             case _PyTRACE_OP_val_AsObject:
+            case _PyTRACE_OP_val_FromObject:
             case _PyTRACE_OP_obj_AddressAt:
                 v = _PyTraceIR_Args(ir, ins)[0];
                 continue;

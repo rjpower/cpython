@@ -73,6 +73,7 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_DECLINED] = "declined",
     [_PyTrace_ABORT_REFUSED] = "refused",
     [_PyTrace_ABORT_BACKEND] = "backend",
+    [_PyTrace_ABORT_FRAME] = "frame",
 };
 
 static const char *const event_names[] = {
@@ -138,29 +139,33 @@ frame_func_version(_PyInterpreterFrame *frame)
     return ((PyFunctionObject *)func)->func_version;
 }
 
-int
-_PyTrace_StartRecording(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                        _PyInstr *header, uint32_t backedge)
+/* Arm the recorder for a recording that closes at header in frame (a loop's
+ * or a side trace's), or NULL when refused */
+static _PyTraceRecorder *
+start(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *header, uint32_t backedge)
 {
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
     if (impl->trace_recording || frame->owner == FRAME_OWNED_BY_INTERPRETER) {
-        return -1;
+        return NULL;
     }
     PyCodeObject *code = _PyFrame_GetCode(frame);
     if (_PyCode_IsObserved(code)) {
-        return -1;
+        return NULL;
     }
     _PyTraceRecorder *rec = impl->trace_recorder;
     if (rec == NULL) {
         rec = PyMem_RawCalloc(1, sizeof(*rec));
         if (rec == NULL) {
-            return -1;
+            return NULL;
         }
         impl->trace_recorder = rec;
     }
     release_codes(&rec->log);
     rec->log.status = _PyTrace_RECORDING;
     rec->log.nentries = 0;
+    rec->log.side = 0;
+    rec->log.side_parent = NULL;
+    rec->log.nkinds = 0;
     rec->log.header = (uint32_t)(header - frame->ir_words);
     rec->log.backedge = backedge;
     (void)code_index(&rec->log, code, frame_func_version(frame));
@@ -174,7 +179,22 @@ _PyTrace_StartRecording(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    & ~_PY_EVAL_EVENTS_MASK;
     impl->trace_activation = impl->eval_activation;
     impl->trace_recording = 1;
-    return 0;
+    return rec;
+}
+
+int
+_PyTrace_StartRecording(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                        _PyInstr *header, uint32_t backedge)
+{
+    return start(tstate, frame, header, backedge) != NULL ? 0 : -1;
+}
+
+_PyTraceLog *
+_PyTrace_StartSide(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                   _PyInstr *header, uint32_t backedge)
+{
+    _PyTraceRecorder *rec = start(tstate, frame, header, backedge);
+    return rec != NULL ? &rec->log : NULL;
 }
 
 /* Recording ends with status: the bit clears, the log takes its final form
@@ -565,6 +585,23 @@ _PyTrace_WriteLog(FILE *out, const _PyTraceLog *log)
             return -1;
         }
     }
+    if (log->side) {
+        static const char *const kinds[] = {"any", "int", "float", "index", "object",
+                                            "immortal"};
+        if (fprintf(out, "side parent %p exit %u tree %u kinds", (void *)log->side_parent,
+                    (unsigned)log->side_exit, (unsigned)log->side_tree) < 0) {
+            return -1;
+        }
+        for (int i = 0; i < log->nkinds; i++) {
+            if (fprintf(out, " s%u=%s", (unsigned)log->kinds[i].slot,
+                        kinds[log->kinds[i].kind % 6]) < 0) {
+                return -1;
+            }
+        }
+        if (fputc('\n', out) == EOF) {
+            return -1;
+        }
+    }
     return 0;
 }
 
@@ -669,10 +706,40 @@ dominating_callee(const _PyTraceLog *log)
  * is not RECORDING (it was superseded or freed meanwhile) has nothing to
  * hear.  A closed log's trace (ir, compiled from it, or NULL when the log
  * compiler refused it) is compiled by the backend and installed. */
+/* A side log's end: its trace is linked into the parent's tree, or the
+ * parent's exit is charged.  Nothing when the tree changed meanwhile. */
+static void
+report_side_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTraceIR *ir)
+{
+    _PyCompiledTrace *parent = _PyTrace_SideParent(interp, log);
+    if (parent == NULL) {
+        return;
+    }
+    if (log->status != _PyTrace_CLOSED) {
+        _PyTrace_SideAbort(interp, parent, log->side_exit, (_PyTraceStatus)log->status);
+        return;
+    }
+    if (ir == NULL) {
+        _PyTrace_SideAbort(interp, parent, log->side_exit, _PyTrace_ABORT_REFUSED);
+        return;
+    }
+    _PyCompiledTrace *side = _PyTrace_Compile(ir, log->codes[0].code, log->entries[0].word);
+    if (side == NULL) {
+        PyErr_Clear();
+        _PyTrace_SideAbort(interp, parent, log->side_exit, _PyTrace_ABORT_BACKEND);
+        return;
+    }
+    _PyTrace_SideInstall(interp, parent, log->side_exit, side);
+}
+
 static void
 report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTraceIR *ir)
 {
     if (interp->ceval.trace == NULL) {
+        return;
+    }
+    if (log->side) {
+        report_side_end(interp, log, ir);
         return;
     }
     _PyCodeExec *exec = _PyCode_GetExec(log->codes[0].code);
@@ -692,8 +759,10 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTraceIR 
         if (trace == NULL) {
             /* An op the backend does not lower, or no code memory: the
              * caller restores the exception it had */
+            int too_large = PyErr_ExceptionMatches(PyExc_OverflowError);
             PyErr_Clear();
-            _PyTrace_Abort(interp, entry, _PyTrace_ABORT_BACKEND, NULL);
+            _PyTrace_Abort(interp, entry,
+                           too_large ? _PyTrace_ABORT_FRAME : _PyTrace_ABORT_BACKEND, NULL);
             return;
         }
         _PyTrace_Install(interp, entry, &trace->base);

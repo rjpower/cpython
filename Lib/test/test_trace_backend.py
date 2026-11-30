@@ -279,6 +279,41 @@ class AllocationTests(unittest.TestCase):
     """More values than registers: spills, cycles of the backedge's moves,
     and values live across calls"""
 
+    def live_sum(self, n):
+        """out[0] = n * (in[0] + 1): n values are live until the sum"""
+        ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Const", imm=1, rep="i64")]
+        ins += [I("arith.Add", 0, 1) for _ in range(n)]
+        acc = 2
+        for v in range(3, 2 + n):
+            ins.append(I("arith.Add", acc, v))
+            acc = len(ins) - 1
+        return ins + [I("trace.Result", acc, imm=0), I("trace.Return")]
+
+    def test_spill_slots_are_reused(self):
+        """out[0] = 40 * 30 * (in[0] + 1): in 40 rounds, 30 values are live
+        together and then summed, so each round reuses the last one's slots"""
+        ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Const", imm=1, rep="i64"),
+               I("trace.Const", imm=0, rep="i64")]
+        total = 2
+        for _ in range(40):
+            first = len(ins)
+            ins += [I("arith.Add", 0, 1) for _ in range(30)]
+            acc = first
+            for v in range(first + 1, first + 30):
+                ins.append(I("arith.Add", acc, v))
+                acc = len(ins) - 1
+            ins.append(I("arith.Add", total, acc))
+            total = len(ins) - 1
+        ins += [I("trace.Result", total, imm=0), I("trace.Return")]
+        t = kernel(ins)
+        self.assertEqual(run_kernel(t, 4)[1][0], 40 * 30 * 5)
+
+    def test_spill_frame_is_bounded_by_a_page(self):
+        t = kernel(self.live_sum(100))
+        self.assertEqual(run_kernel(t, 4)[1][0], 100 * 5)
+        with self.assertRaisesRegex(OverflowError, "the frame is .* bytes"):
+            kernel(self.live_sum(700))
+
     def test_gpr_rotation(self):
         "14 integers rotate each iteration: a cycle of moves through spills"
         m = 14
@@ -761,6 +796,34 @@ class FrameTraceTests(unittest.TestCase):
         # exists
         boxed = capi.trace_code_info(t)["exits"][0] == 0
         self.assertEqual(result, (10, 2**62 if boxed else None))
+
+    def test_compare_in_a_snapshot_is_not_fused_with_its_guard(self):
+        """A compare whose Bool a snapshot names is materialized, though the
+        guard that follows is its only operand use"""
+        for left, right in ((5, 3), (3, 5)):
+            with self.subTest(left=left, right=right):
+                ins, snaps, head, jump = loop_trace([
+                    I("trace.Const", imm=left, rep="i64"),
+                    I("trace.Const", imm=right, rep="i64"),
+                    I("arith.Lt", 3, 4),
+                ])
+                lt = 5
+                # The guard on the compare follows it at once; its exit
+                # (snapshot 0) restores the Bool to its slot
+                at = lt + 1
+                shifted = []
+                for d in ins[at:]:
+                    d = dict(d)
+                    d["args"] = tuple(a + 1 if a >= at else a for a in d.get("args", ()))
+                    shifted.append(d)
+                ins[at:] = [I("trace.Guard", lt, snap=0)] + shifted
+                for snap in snaps:
+                    snap["homes"] = [(slot, v + 1 if v >= at else v)
+                                     for slot, v in snap.get("homes", ())]
+                t = capi.trace_compile(ins, snaps, h.__code__, head)
+                result, entered = capi.trace_run(t, h, jump, (10, None, 1.0))
+                self.assertEqual(entered, 1)
+                self.assertEqual(result, (10, left < right))
 
     def test_release_closed(self):
         "An owner the interpreter state does not hold is closed at the exit"

@@ -128,11 +128,12 @@ typedef struct {
     uint32_t loop;
     int loop_label;
     /* Exits: one per guard, fused guard, close and trace.Exit */
-    struct exit_site { int label; uint16_t snap; } *exits;
+    struct exit_site { int label; uint16_t snap; uint8_t end; } *exits;
     int nexits, exits_cap;
     /* The frame */
     int npushes;
     uint32_t frame_size, state_off;
+    int frame_too_large;
     /* A compare whose flags the next instruction's guard reads */
     _PyTraceRef fused_value;
     int fused_cc;
@@ -140,6 +141,10 @@ typedef struct {
 } compiler;
 
 #define SPILL_OFF 32
+/* The reservation is one subtraction: a trace whose frame, saved registers
+ * included, is over a page is refused (the guard page of the stack is not
+ * probed) */
+#define MAX_FRAME 4096
 #define FAIL(c, ...) do { compile_error((c), __VA_ARGS__); return; } while (0)
 
 static void
@@ -698,6 +703,16 @@ use_at(compiler *c, _PyTraceRef v, uint32_t at)
     }
 }
 
+/* A use of v, in an operand or a snapshot, for test_done: whether the Bool
+ * has other readers than the guard that follows it (saturating) */
+static void
+count_use(compiler *c, _PyTraceRef v)
+{
+    if (c->uses[v] != UINT16_MAX) {
+        c->uses[v]++;
+    }
+}
+
 /* The intervals: from each value's definition to its last use or snapshot
  * reference; a value defined before the loop and used in it, and a phi,
  * live to the backedge (position nins) */
@@ -724,7 +739,7 @@ intervals(compiler *c)
             else {
                 use_at(c, args[i], k);
             }
-            c->uses[args[i]]++;
+            count_use(c, args[i]);
         }
         if (ins->op == _PyTRACE_OP_trace_Phi) {
             use_at(c, (_PyTraceRef)k, n);
@@ -741,10 +756,9 @@ intervals(compiler *c)
                     continue;
                 }
                 use_at(c, r.value, at);
-                if (r.role == _PyTRACE_SREF_PAYLOAD || r.role == _PyTRACE_SREF_CAPTURE) {
-                    /* A continuation reads the value: a test stays a Bool */
-                    c->uses[r.value]++;
-                }
+                /* A continuation reads a payload or capture: a test stays a
+                   Bool, as for any other snapshot reference */
+                count_use(c, r.value);
             }
         }
     }
@@ -770,9 +784,17 @@ allocate(compiler *c)
     /* calls[k]: the calls at positions below k */
     uint32_t *calls = PyMem_RawCalloc(n + 2, sizeof(uint32_t));
     _PyTraceRef *active = PyMem_RawMalloc((n + 1) * sizeof(_PyTraceRef));
-    if (calls == NULL || active == NULL) {
+    /* The spilled intervals still live, and the slots of those that ended:
+     * a slot holds one interval at a time (an exit reads a value from its
+     * slot while its interval, extended by the snapshots, lasts) */
+    _PyTraceRef *spilled = PyMem_RawMalloc((n + 1) * sizeof(_PyTraceRef));
+    uint16_t *free_slots = PyMem_RawMalloc((n + 1) * sizeof(uint16_t));
+    uint32_t nspilled = 0, nfree = 0;
+    if (calls == NULL || active == NULL || spilled == NULL || free_slots == NULL) {
         PyMem_RawFree(calls);
         PyMem_RawFree(active);
+        PyMem_RawFree(spilled);
+        PyMem_RawFree(free_slots);
         FAIL(c, "out of memory");
     }
     for (uint32_t k = 0; k < n; k++) {
@@ -797,6 +819,14 @@ allocate(compiler *c)
                     xmm_owner[l.reg] = -1;
                 }
                 active[a] = active[--nactive];
+                continue;
+            }
+            a++;
+        }
+        for (uint32_t a = 0; a < nspilled;) {
+            if (c->end[spilled[a]] < k) {
+                free_slots[nfree++] = c->loc[spilled[a]].spill;
+                spilled[a] = spilled[--nspilled];
                 continue;
             }
             a++;
@@ -845,12 +875,17 @@ allocate(compiler *c)
             if (victim >= 0) {
                 _PyTraceRef v = active[victim];
                 reg = c->loc[v].reg;
+                /* A victim has held a register since its definition: its
+                 * slot is new, no free slot is known free that far back */
                 c->loc[v] = (_PyTraceLoc){_PyTRACE_LOC_SPILL, 0, (uint16_t)c->nspills++};
+                spilled[nspilled++] = v;
                 active[victim] = active[--nactive];
             }
         }
         if (reg < 0) {
-            c->loc[k] = (_PyTraceLoc){_PyTRACE_LOC_SPILL, 0, (uint16_t)c->nspills++};
+            uint16_t slot = nfree ? free_slots[--nfree] : (uint16_t)c->nspills++;
+            c->loc[k] = (_PyTraceLoc){_PyTRACE_LOC_SPILL, 0, slot};
+            spilled[nspilled++] = (_PyTraceRef)k;
         }
         else if (xmm) {
             c->loc[k] = (_PyTraceLoc){_PyTRACE_LOC_XMM, (uint8_t)reg, 0};
@@ -866,11 +901,15 @@ allocate(compiler *c)
         if (c->nspills > UINT16_MAX) {
             PyMem_RawFree(calls);
             PyMem_RawFree(active);
+            PyMem_RawFree(spilled);
+            PyMem_RawFree(free_slots);
             FAIL(c, "too many spill slots");
         }
     }
     PyMem_RawFree(calls);
     PyMem_RawFree(active);
+    PyMem_RawFree(spilled);
+    PyMem_RawFree(free_slots);
 }
 
 /* ---- Exits ------------------------------------------------------------ */
@@ -882,7 +921,7 @@ new_exit(compiler *c, uint16_t snap)
                    sizeof(struct exit_site)) < 0) {
         return 0;
     }
-    c->exits[c->nexits] = (struct exit_site){new_label(c), snap};
+    c->exits[c->nexits] = (struct exit_site){new_label(c), snap, 0};
     return c->nexits++;
 }
 
@@ -1673,9 +1712,13 @@ lower(compiler *c, _PyTraceRef k)
             jcc(c, CC_NE, c->exits[e].label);
             return;
         }
-        case _PyTRACE_OP_trace_Exit: {
+        case _PyTRACE_OP_trace_Exit:
+        case _PyTRACE_OP_trace_Link: {
+            /* A link leaves as an exit does; the manager sets the exit's
+             * link to its tree's root (jit.md 6.11) */
             int e = new_exit(c, ins->snap);
             if (!c->failed) {
+                c->exits[e].end = ins->op == _PyTRACE_OP_trace_Link;
                 jmp(c, c->exits[e].label);
             }
             return;
@@ -1956,6 +1999,25 @@ exit_cont(compiler *c, const _PyTraceSnap *s, _PyTraceExitInfo *x)
     return 0;
 }
 
+/* The kind of the word an exit writes for v (home_word() in trace_exit.c):
+ * what a side trace from the exit knows of the home at its start.  A double
+ * may be a boxed NaN, and an immortal kind includes NULL. */
+static uint8_t
+written_kind(const _PyTraceIns *v)
+{
+    switch (v->rep) {
+        case _PyTRACE_REP_SCALED:
+            return _PyTRACE_KIND_INT;
+        case _PyTRACE_REP_SIZE:
+            return _PyTRACE_KIND_INDEX;
+        case _PyTRACE_REP_BOOL:
+            return _PyTRACE_KIND_OBJECT;
+        case _PyTRACE_REP_WORD:
+            return v->kind == _PyTRACE_KIND_IMMORTAL ? _PyTRACE_KIND_ANY : v->kind;
+    }
+    return _PyTRACE_KIND_ANY;
+}
+
 static _PyTraceExitInfo *
 exit_infos(compiler *c)
 {
@@ -1972,6 +2034,7 @@ exit_infos(compiler *c)
         x->word = s->word;
         x->raise_entry = s->raise_entry;
         x->nreleases = s->nreleases;
+        x->end = c->exits[e].end;
         x->homes = PyMem_RawCalloc(s->nhomes + 1, sizeof(_PyTraceExitHome));
         x->releases = PyMem_RawCalloc(s->nreleases + 1, sizeof(_PyTraceLoc));
         if (x->homes == NULL || x->releases == NULL || exit_cont(c, s, x) < 0) {
@@ -1986,7 +2049,7 @@ exit_infos(compiler *c)
             }
             const _PyTraceIns *v = &ir->ins[home->value];
             x->homes[x->nhomes++] = (_PyTraceExitHome){home->slot, v->rep, v->own,
-                                                       c->loc[home->value]};
+                                                       written_kind(v), c->loc[home->value]};
         }
         for (uint32_t r = 0; r < s->nreleases; r++) {
             x->releases[r] = c->loc[ir->releases[s->releases + r]];
@@ -2139,6 +2202,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     memcpy(t->name, name, name_size);
     t->base.free = free_base;
     t->root = root;
+    t->anchor = anchor;
     t->kernel = (uint8_t)ir->kernel;
     t->stress = ir->kernel ? _PyTRACE_OFF : (uint8_t)_PyTrace_RequestedMode();
     if (root != NULL) {
@@ -2196,6 +2260,11 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
             size += 8;
         }
         c.frame_size = size;
+        if (8 + 8 * pushes + size > MAX_FRAME) {
+            c.frame_too_large = 1;
+            compile_error(&c, "the frame is %u bytes, over %d", 8 + 8 * pushes + size,
+                          MAX_FRAME);
+        }
         c.loop_label = new_label(&c);
     }
     if (!c.failed) {
@@ -2230,7 +2299,9 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     free_compiler(&c);
     if (c.failed) {
         _PyCompiledTrace_Free(t);
-        PyErr_Format(PyExc_ValueError, "trace does not compile: %s", msg);
+        /* The one refusal the recorder counts apart (_PyTrace_ABORT_FRAME) */
+        PyErr_Format(c.frame_too_large ? PyExc_OverflowError : PyExc_ValueError,
+                     "trace does not compile: %s", msg);
         return NULL;
     }
     return t;

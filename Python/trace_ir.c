@@ -437,7 +437,8 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
         int guards = ins->op == _PyTRACE_OP_trace_Guard ||
                      ins->op == _PyTRACE_OP_trace_PollGuard ||
                      ins->op == _PyTRACE_OP_trace_Flush ||
-                     ins->op == _PyTRACE_OP_trace_Exit || info->ncases > 1;
+                     ins->op == _PyTRACE_OP_trace_Exit ||
+                     ins->op == _PyTRACE_OP_trace_Link || info->ncases > 1;
         if (guards && ins->snap == _PyTRACE_NO_SNAP) {
             return fail(msg, size, "%%%u: %s needs a snapshot", k, info->name);
         }
@@ -516,7 +517,8 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
     }
     if (loop == UINT32_MAX && ir->nins > 0) {
         uint16_t last = ir->ins[ir->nins - 1].op;
-        if (last != _PyTRACE_OP_trace_Exit && last != _PyTRACE_OP_trace_Return) {
+        if (last != _PyTRACE_OP_trace_Exit && last != _PyTRACE_OP_trace_Link &&
+            last != _PyTRACE_OP_trace_Return) {
             return fail(msg, size, "a trace without a loop ends with an exit");
         }
     }
@@ -852,6 +854,12 @@ typedef struct {
     uint8_t *guarded;       // bit 0: a guard proved it true; bit 1: false
     uint16_t *count;
     _PyTraceKinds kinds;
+    /* check_elided's walk: the epoch at which each instruction was last
+     * visited, and the instructions still to visit */
+    uint32_t *seen;
+    uint32_t epoch;
+    _PyTraceRef *work;
+    uint32_t work_cap;
     char *msg;
     size_t size;
 } pass_check;
@@ -914,6 +922,10 @@ static int
 check_borrow(pass_check *pc, _PyTraceRef v, uint32_t k)
 {
     const _PyTraceIns *ins = &pc->ir->ins[v];
+    while (ins->op == _PyTRACE_OP_val_FromObject) {
+        v = _PyTraceIR_Args(pc->ir, ins)[0];
+        ins = &pc->ir->ins[v];
+    }
     if (ins->op != _PyTRACE_OP_obj_LoadField || ins->rep != _PyTRACE_REP_WORD ||
         ins->own != _PyTRACE_OWN_BORROWED) {
         return 0;
@@ -1039,11 +1051,13 @@ check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
         return fail(pc->msg, pc->size, "%%%u: nothing proves the elided guard on %%%u",
                     k, cond);
     }
-    _PyTraceRef stack[64];
-    int n = 0;
-    stack[n++] = cond;
+    /* Each instruction is checked once however many paths reach it */
+    pc->epoch++;
+    uint32_t n = 0;
+    pc->work[n++] = cond;
+    pc->seen[cond] = pc->epoch;
     while (n > 0) {
-        _PyTraceRef x = stack[--n];
+        _PyTraceRef x = pc->work[--n];
         const _PyTraceIns *ins = &ir->ins[x];
         if (ins->op == _PyTRACE_OP_obj_LoadField) {
             _PyTraceAccess a = _PyTraceIR_Access(ir, x);
@@ -1058,8 +1072,21 @@ check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
             continue;
         }
         const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
-        for (int i = 0; i < ins->nargs && n < (int)Py_ARRAY_LENGTH(stack); i++) {
-            stack[n++] = args[i];
+        for (int i = 0; i < ins->nargs; i++) {
+            if (pc->seen[args[i]] == pc->epoch) {
+                continue;
+            }
+            pc->seen[args[i]] = pc->epoch;
+            if (n == pc->work_cap) {
+                uint32_t cap = pc->work_cap * 2;
+                _PyTraceRef *more = PyMem_RawRealloc(pc->work, cap * sizeof(_PyTraceRef));
+                if (more == NULL) {
+                    return fail(pc->msg, pc->size, "out of memory");
+                }
+                pc->work = more;
+                pc->work_cap = cap;
+            }
+            pc->work[n++] = args[i];
         }
     }
     return 0;
@@ -1161,8 +1188,12 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
     pc.guarded = PyMem_RawCalloc(n + 1, 1);
     pc.count = PyMem_RawCalloc(n + 1, sizeof(uint16_t));
     pc.held = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
+    pc.seen = PyMem_RawCalloc(n + 1, sizeof(uint32_t));
+    pc.work_cap = 16;
+    pc.work = PyMem_RawMalloc(pc.work_cap * sizeof(_PyTraceRef));
     int rc = -1;
-    if (pc.live == NULL || pc.guarded == NULL || pc.count == NULL || pc.held == NULL ||
+    if (pc.seen == NULL || pc.work == NULL || pc.live == NULL || pc.guarded == NULL ||
+        pc.count == NULL || pc.held == NULL ||
         _PyTraceWrites_Init(&pc.writes, ir) < 0 ||
         _PyTraceKinds_Init(&pc.kinds, ir) < 0) {
         fail(msg, size, "out of memory");
@@ -1197,6 +1228,8 @@ done:
     _PyTraceKinds_Fini(&pc.kinds);
     _PyTraceWrites_Fini(&pc.writes);
     PyMem_RawFree(pc.held);
+    PyMem_RawFree(pc.seen);
+    PyMem_RawFree(pc.work);
     PyMem_RawFree(pc.live);
     PyMem_RawFree(pc.guarded);
     PyMem_RawFree(pc.count);

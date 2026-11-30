@@ -151,12 +151,9 @@ def read_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
                  and read_operand(params[pl.operand].type))
 
 
-def tested_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
-    """The operands of arm that its tests prove facts of"""
-    placements = program.encodings[arm.family].placements
-    homes = {pl.operand: (i, pl) for i, pl in enumerate(placements)
-             if pl.kind is FieldKind.home and pl.slots}
-    params = {p.name: p for p in program.families[arm.family].params}
+def operand_roots(arm: Arm):
+    """A function from a name of arm's graph to the family operand it is a
+    use (or a view of a use) of, or to the name itself"""
     root: dict[str, str] = {}
     for b in arm.graph.blocks:
         for st in flat_stmts(b.stmts):
@@ -173,7 +170,16 @@ def tested_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
             seen.add(name)
             name = root[name]
         return name.partition(".")[0]
+    return operand_of
 
+
+def tested_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
+    """The operands of arm that its tests prove facts of"""
+    placements = program.encodings[arm.family].placements
+    homes = {pl.operand: (i, pl) for i, pl in enumerate(placements)
+             if pl.kind is FieldKind.home and pl.slots}
+    params = {p.name: p for p in program.families[arm.family].params}
+    operand_of = operand_roots(arm)
     graph_facts = program.facts.get(arm.name)
     if graph_facts is None:
         return ()
@@ -191,6 +197,38 @@ def tested_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
         out.append(LoggedOperand(op, i, pl.slots[0].offset + pl.shift, pl.bits,
                                  SHAPE_IS in tested[op]))
     return tuple(out)
+
+
+def admission_facts(program: Program, arm: Arm) -> tuple[tuple[str, object, int], ...]:
+    """The facts of one operand each that arm's entry block proves before
+    its terminator, past those in force at entry, each (fact, its type
+    argument, the operand's position in the family's placements): what the
+    word's operands must satisfy for the arm to go on past its guards, so
+    that the log compiler admits a candidate of a generic word by the
+    logged facts (§6.3).  They come from the declared tests of the rows
+    and macros the guards call (Program.facts)."""
+    graph_facts = program.facts.get(arm.name)
+    if graph_facts is None:
+        return ()
+    placements = program.encodings[arm.family].placements
+    homes = {pl.operand: i for i, pl in enumerate(placements)
+             if pl.kind is FieldKind.home and pl.slots}
+    params = {p.name: p for p in program.families[arm.family].params}
+    operand_of = operand_roots(arm)
+    first = arm.graph.blocks[0].label
+    entry = graph_facts.at((first, (0,))).facts
+    last = max((p for p in graph_facts.points if p[0] == first), default=None)
+    if last is None:
+        return ()
+    pf = graph_facts.at(last)
+    out = set()
+    for f in pf.facts - entry:
+        if len(f.subjects) != 1:
+            continue
+        op = operand_of(pf.canonical(f.subjects[0]))
+        if op in homes and read_operand(params[op].type):
+            out.add((f.fact, f.type_arg, homes[op]))
+    return tuple(sorted(out, key=lambda x: (x[2], x[0], str(x[1]))))
 
 
 def raise_case(program: Program, callee: str, case: str) -> bool:

@@ -1723,45 +1723,12 @@ fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
     return 1;
 }
 
-/* The operand position that template value v of t is a use (or a view of
- * a use) of, or -1 */
-static int
-template_root(const _PyTraceTpl *t, int v)
-{
-    for (int depth = 0; depth < 4; depth++) {
-        const _PyTraceTplOp *def = NULL;
-        for (int b = 0; b < t->nblocks && def == NULL; b++) {
-            const _PyTraceTplBlock *blk = TPL_BLOCK(t, b);
-            for (int i = 0; i < blk->nops; i++) {
-                const _PyTraceTplOp *op = TPL_OP(t, blk->ops + i);
-                if (op->dst == v) {
-                    def = op;
-                    break;
-                }
-            }
-        }
-        if (def == NULL) {
-            return -1;
-        }
-        if (def->code == _PyTRACE_TPL_USE) {
-            return TPL_OPERAND(t, def->aux)->position;
-        }
-        int view = def->code == _PyTRACE_TPL_VIEW ||
-                   (def->code == _PyTRACE_TPL_OP && def->op == _PyTRACE_OP_val_AsObject);
-        const _PyTraceTplArg *a = def->nargs ? TPL_ARG(t, def, 0) : NULL;
-        if (!view || a == NULL || a->kind != _PyTRACE_TPLARG_VALUE) {
-            return -1;
-        }
-        v = a->index;
-    }
-    return -1;
-}
-
 /* Whether candidate t of a generic word stands in for it on the logged
  * path (§6.3, trace-local specialization): its member and the slot classes
  * it fixes are the word's, it reads no feedback (its admission is by tag
- * tests alone), and every check of a test row on logged operands holds of
- * the logged facts */
+ * tests alone), and no fact that its guards require of an operand
+ * (tpl_admits, from the declared tests) is contradicted by the logged
+ * facts */
 static int
 admits(compiler *c, const _PyTraceTpl *t)
 {
@@ -1782,42 +1749,12 @@ admits(compiler *c, const _PyTraceTpl *t)
             return 0;
         }
     }
-    for (int b = 0; b < t->nblocks; b++) {
-        const _PyTraceTplBlock *blk = TPL_BLOCK(t, b);
-        for (int i = 0; i < blk->nops; i++) {
-            const _PyTraceTplOp *op = TPL_OP(t, blk->ops + i);
-            const _PyTraceTplArg *a = op->nargs ? TPL_ARG(t, op, 0) : NULL;
-            if (op->code != _PyTRACE_TPL_CHECK || a == NULL ||
-                a->kind != _PyTRACE_TPLARG_VALUE) {
-                continue;
-            }
-            const _PyTraceTplOp *def = NULL;
-            for (int bb = 0; bb < t->nblocks && def == NULL; bb++) {
-                const _PyTraceTplBlock *b2 = TPL_BLOCK(t, bb);
-                for (int j = 0; j < b2->nops; j++) {
-                    if (TPL_OP(t, b2->ops + j)->dst == a->index) {
-                        def = TPL_OP(t, b2->ops + j);
-                        break;
-                    }
-                }
-            }
-            if (def == NULL || def->code != _PyTRACE_TPL_OP || test_of(def->op) == NULL) {
-                continue;
-            }
-            const _PyTraceOpInfo *test = test_of(def->op);
-            for (int k = 0; k < test->ntests; k++) {
-                if (test->tests[k].arg >= def->nargs) {
-                    continue;
-                }
-                const _PyTraceTplArg *s = TPL_ARG(t, def, test->tests[k].arg);
-                int pos = s->kind == _PyTRACE_TPLARG_VALUE ? template_root(t, s->index) : -1;
-                for (int m = 0; pos >= 0 && m < c->entry->nfacts; m++) {
-                    const _PyTraceFact *f = &c->entry->facts[m];
-                    uintptr_t type = (uintptr_t)test->tests[k].type;
-                    if (f->operand == pos && !fact_holds(f, test->tests[k].fact, type)) {
-                        return 0;
-                    }
-                }
+    for (int i = 0; i < t->nadmits; i++) {
+        const _PyTraceTplAdmit *a = &tpl_admits[t->admits + i];
+        for (int m = 0; m < c->entry->nfacts; m++) {
+            const _PyTraceFact *f = &c->entry->facts[m];
+            if (f->operand == a->position && !fact_holds(f, a->fact, (uintptr_t)a->type)) {
+                return 0;
             }
         }
     }
@@ -2482,6 +2419,15 @@ write_ins(FILE *out, const _PyTraceIR *ir, uint32_t k)
          (ins->imm != 0 && ins->op != _PyTRACE_OP_trace_Guard)) &&
         fprintf(out, " #%lld", (long long)ins->imm) < 0) {
         return -1;
+    }
+    /* A loop-carried value's kind and ownership, which the backedge's
+     * guards and the optimizer's elisions rest on */
+    if (ins->op == _PyTRACE_OP_trace_Phi && ins->rep == _PyTRACE_REP_WORD) {
+        static const char *const kinds[] = {"any", "int", "float", "index", "object", "immortal"};
+        static const char *const owns[] = {"", "owned", "borrowed", "uncounted"};
+        if (fprintf(out, " : %s %s", kinds[ins->kind % 6], owns[ins->own % 4]) < 0) {
+            return -1;
+        }
     }
     if (ins->snap != _PyTRACE_NO_SNAP) {
         const _PyTraceSnap *s = &ir->snaps[ins->snap];

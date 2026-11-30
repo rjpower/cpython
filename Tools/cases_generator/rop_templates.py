@@ -182,6 +182,9 @@ class Template:
     operands: list[Operand] = field(default_factory=list)
     locs: list[tuple[str, int]] = field(default_factory=list)   # (chain, parent loc)
     candidates: list[str] = field(default_factory=list)          # handler C names
+    # A candidate's admission: (Fact, operand position, the exact type's C
+    # symbol or None), from rop_record.admission_facts
+    admits: list[tuple] = field(default_factory=list)
 
 
 class Pool:
@@ -1074,6 +1077,16 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
         tpl.candidates = [f"ROP_HANDLER_{c.replace('.', '_')}"
                           for c in rop_record.candidate_arms(program, arm, products.lowered)]
         out.append(tpl)
+    # A candidate's admission facts, which the log compiler checks against
+    # the generic word's logged facts
+    named = {c for t in out for c in t.candidates}
+    for tpl in out:
+        if f"ROP_HANDLER_{tpl.arm.replace('.', '_')}" not in named:
+            continue
+        for fact, ty, position in rop_record.admission_facts(program, program.arms[tpl.arm]):
+            if fact in rop_trace_ops.FACTS:
+                tpl.admits.append((rop_trace_ops.FACTS[fact], position,
+                                   ty.value if ty is not None else None))
     info = {"tests": tests, "pure": pure, "kind_guards": kind_guards(program, table)}
     return out, pool, info
 
@@ -1087,8 +1100,8 @@ def arg_text(a: tuple[Arg, int]) -> str:
 TYPES = """\
 /* The template of an arm (jit.md §6.3): its blocks of ops in the order
  * rop_expand.flatten gives, its edges and its values.  Indices of ops,
- * args, edges, blocks, params, values, operands, locs and candidates are
- * relative to the template's first of each. */
+ * args, edges, blocks, params, values, operands, locs, candidates and
+ * admits are relative to the template's first of each. */
 typedef struct {
     uint16_t op;            // _PyTraceOpId of OP and CASES
     uint8_t code;           // _PyTRACE_TPL_*
@@ -1145,6 +1158,15 @@ typedef struct {
     uint16_t parent;
 } _PyTraceTplLoc;
 
+/* A fact that a candidate arm's guards require of a logged operand before
+ * the arm goes on (rop_record.admission_facts): a generic word's candidate
+ * is admitted only if the word's logged facts do not contradict it */
+typedef struct {
+    uint8_t fact;           // _PyTRACE_FACT_*
+    uint8_t position;       // the operand's position in the family's placements
+    const void *type;       // EXACT: the type object
+} _PyTraceTplAdmit;
+
 typedef struct {
     const char *name;
     uint8_t traceable;
@@ -1154,8 +1176,8 @@ typedef struct {
     uint16_t member_value;  // the constant of that member
     uint16_t reason;        // the string saying why it is not traceable
     uint16_t size;          // words of the instruction, 0 if variable
-    uint16_t nblocks, nvalues, noperands, ncands;
-    uint32_t ops, args, edges, blocks, params, values, operands, locs, cands;
+    uint16_t nblocks, nvalues, noperands, ncands, nadmits;
+    uint32_t ops, args, edges, blocks, params, values, operands, locs, cands, admits;
 } _PyTraceTpl;
 """
 
@@ -1170,14 +1192,18 @@ def write_enum(out: TextIO, prefix: str, members) -> None:
 def write_templates(out: TextIO, products, sources: list[str]) -> None:
     write_header(__file__, sources, out)
     tpls, pool, info = build_all(products)
-    ops, args, edges, blocks, params, values, operands, locs, cands = ([] for _ in range(9))
+    ops, args, edges, blocks, params, values, operands, locs, cands, admits = (
+        [] for _ in range(10))
     heads = []
     for t in tpls:
         head = {"ops": len(ops), "args": len(args), "edges": len(edges), "blocks": len(blocks),
                 "params": len(params), "values": len(values), "operands": len(operands),
-                "locs": len(locs), "cands": len(cands)}
+                "locs": len(locs), "cands": len(cands), "admits": len(admits)}
         heads.append((t, head))
         cands.extend(t.candidates)
+        admits.extend(f"{{_PyTRACE_FACT_{f.name}, {pos}, "
+                      f"{f'(const void *)&{ty}' if ty else 'NULL'}}}"
+                      for f, pos, ty in t.admits)
         # Only a traceable arm's template is walked (an arm that is not
         # aborts the recording at its word)
         if not t.traceable or t.backedge:
@@ -1253,6 +1279,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     table_of("_PyTraceTplOperand", "tpl_operands", operands)
     table_of("_PyTraceTplLoc", "tpl_locs", locs)
     table_of("uint16_t", "tpl_candidates", cands)
+    table_of("_PyTraceTplAdmit", "tpl_admits", admits)
     out.write("static const _PyTraceTpl tpl_templates[ROP_NUM_ARMS] = {\n")
     for t, h in heads:
         walked = t.traceable and not t.backedge
@@ -1261,8 +1288,10 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
                   f"{t.member_value}, {pool.string(t.reason)}, {t.size}, "
                   f"{len(t.blocks) if walked else 0}, {len(t.reps) if walked else 0}, "
                   f"{len(t.operands) if walked else 0}, {len(t.candidates)}, "
+                  f"{len(t.admits)}, "
                   f"{h['ops']}, {h['args']}, {h['edges']}, {h['blocks']}, {h['params']}, "
-                  f"{h['values']}, {h['operands']}, {h['locs']}, {h['cands']}}},\n")
+                  f"{h['values']}, {h['operands']}, {h['locs']}, {h['cands']}, "
+                  f"{h['admits']}}},\n")
     out.write("};\n\n")
     out.write("/* The ops that fold when every operand is a constant */\n")
     table_of("uint16_t", "tpl_pure", sorted(info["pure"]))

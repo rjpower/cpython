@@ -131,7 +131,7 @@ typedef struct {
     uint8_t prior;
 } _PyTraceTplOperand;
 
-/* A value of a template (tpl_values): its _PyTraceRep, whether it is an
+/* A value of a template (_PyTrace_TplValues): its _PyTraceRep, whether it is an
  * owner, and the _PyTraceKind its row ensures */
 #define _PyTRACE_TPLV_REP(v) ((v) & 15)
 #define _PyTRACE_TPLV_OWNED(v) (((v) >> 4) & 1)
@@ -165,7 +165,7 @@ typedef struct {
 } _PyTraceTpl;
 
 #define _PyTRACE_TPL_NCONSTS 179
-static void
+static inline void
 tpl_init_consts(int64_t *c)
 {
     c[0] = (int64_t)((int64_t)(ROP_NUMERIC_NB_ADD));
@@ -282,7 +282,22 @@ tpl_init_consts(int64_t *c)
     c[178] = (int64_t)(132);
 }
 
-static const char *const tpl_strings[] = {
+extern const char *const _PyTrace_TplStrings[];
+extern const _PyTraceTplOp _PyTrace_TplOps[];
+extern const _PyTraceTplArg _PyTrace_TplArgs[];
+extern const _PyTraceTplEdge _PyTrace_TplEdges[];
+extern const _PyTraceTplBlock _PyTrace_TplBlocks[];
+extern const uint16_t _PyTrace_TplParams[];
+extern const uint16_t _PyTrace_TplValues[];
+extern const _PyTraceTplOperand _PyTrace_TplOperands[];
+extern const _PyTraceTplLoc _PyTrace_TplLocs[];
+extern const uint16_t _PyTrace_TplCandidates[];
+extern const _PyTraceTplAdmit _PyTrace_TplAdmits[];
+extern const _PyTraceTpl _PyTrace_Templates[ROP_NUM_ARMS];
+
+#ifdef _PyTRACE_TPL_TABLES
+
+const char *const _PyTrace_TplStrings[] = {
     "",
     "Add.Done",
     "leaf.value_delattr has no lowering",
@@ -588,7 +603,7 @@ static const char *const tpl_strings[] = {
     "the case edge at ^exact_coroutine2_rest is not settled by the log",
 };
 
-static const _PyTraceTplOp tpl_ops[] = {
+const _PyTraceTplOp _PyTrace_TplOps[] = {
     {0, 19, 0, 0, _PyTRACE_REP_NONE, 0, 65535, 2, 0, 0},
     {0, 3, 0, 0, _PyTRACE_REP_WORD, 0, 4, 2, 0, 0},
     {0, 3, 0, 0, _PyTRACE_REP_WORD, 0, 5, 2, 1, 0},
@@ -6256,7 +6271,7 @@ static const _PyTraceTplOp tpl_ops[] = {
     {0, 20, 0, 0, _PyTRACE_REP_NONE, 0, 65535, 8, 0, 0},
 };
 
-static const _PyTraceTplArg tpl_args[] = {
+const _PyTraceTplArg _PyTrace_TplArgs[] = {
     {0, 0, 0},
     {0, 0, 2},
     {1, 0, 0},
@@ -11566,7 +11581,7 @@ static const _PyTraceTplArg tpl_args[] = {
     {0, 0, 4},
 };
 
-static const _PyTraceTplEdge tpl_edges[] = {
+const _PyTraceTplEdge _PyTrace_TplEdges[] = {
     {1, 0, 0, 0, 0, 255, 0, 0},
     {2, 0, 0, 0, 0, 255, 0, 0},
     {5, 0, 0, 0, 1, 255, 1, 0},
@@ -13403,7 +13418,7 @@ static const _PyTraceTplEdge tpl_edges[] = {
     {2, 0, 0, 0, 1, 255, 8, 0},
 };
 
-static const _PyTraceTplBlock tpl_blocks[] = {
+const _PyTraceTplBlock _PyTrace_TplBlocks[] = {
     {0, 1, 0, 0},
     {1, 3, 0, 0},
     {4, 1, 0, 0},
@@ -15287,7 +15302,7 @@ static const _PyTraceTplBlock tpl_blocks[] = {
     {6, 5, 1, 0},
 };
 
-static const uint16_t tpl_params[] = {
+const uint16_t _PyTrace_TplParams[] = {
     0,
     1,
     2,
@@ -16038,7 +16053,7 @@ static const uint16_t tpl_params[] = {
     0,
 };
 
-static const uint16_t tpl_values[] = {
+const uint16_t _PyTrace_TplValues[] = {
     _PyTRACE_REP_NONE | 0 | 0,
     _PyTRACE_REP_NONE | 0 | 0,
     _PyTRACE_REP_WORD | 16 | 0,
@@ -19211,7 +19226,7 @@ static const uint16_t tpl_values[] = {
     _PyTRACE_REP_WORD | 16 | 0,
 };
 
-static const _PyTraceTplOperand tpl_operands[] = {
+const _PyTraceTplOperand _PyTrace_TplOperands[] = {
     {_PyTRACE_TPLOPD_HOME, 1, 28, 12, 0, 0, 10, 0, 0, 255},
     {_PyTRACE_TPLOPD_HOME, 2, 40, 12, 0, 0, 11, 0, 0, 255},
     {_PyTRACE_TPLOPD_HOME, 0, 16, 12, 0, 0, 9, 0, 0, 255},
@@ -20021,7 +20036,7 @@ static const _PyTraceTplOperand tpl_operands[] = {
     {_PyTRACE_TPLOPD_HOME, 0, 16, 12, 0, 0, 9, 0, 0, 255},
 };
 
-static const _PyTraceTplLoc tpl_locs[] = {
+const _PyTraceTplLoc _PyTrace_TplLocs[] = {
     {0, 0},
     {188, 0},
     {0, 0},
@@ -20539,7 +20554,7 @@ static const _PyTraceTplLoc tpl_locs[] = {
     {0, 0},
 };
 
-static const uint16_t tpl_candidates[] = {
+const uint16_t _PyTrace_TplCandidates[] = {
     ROP_HANDLER_Add_Int_TLL,
     ROP_HANDLER_Add_Int_TTL,
     ROP_HANDLER_Add_Int,
@@ -20795,7 +20810,7 @@ static const uint16_t tpl_candidates[] = {
     ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_TRUE,
 };
 
-static const _PyTraceTplAdmit tpl_admits[] = {
+const _PyTraceTplAdmit _PyTrace_TplAdmits[] = {
     {_PyTRACE_FACT_EXACT, 1, (const void *)&PyLong_Type},
     {_PyTRACE_FACT_INLINE_INT, 1, NULL},
     {_PyTRACE_FACT_PRESENT, 1, NULL},
@@ -21412,7 +21427,7 @@ static const _PyTraceTplAdmit tpl_admits[] = {
     {_PyTRACE_FACT_PRESENT, 0, NULL},
 };
 
-static const _PyTraceTpl tpl_templates[ROP_NUM_ARMS] = {
+const _PyTraceTpl _PyTrace_Templates[ROP_NUM_ARMS] = {
     [ROP_HANDLER_Add_Generic - ROP_FIRST_HANDLER] = {"Add.Generic", 1, 0, 1, 255, 0, 0, 1, 7, 10, 3, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
     [ROP_HANDLER_AttrWrite_Generic - ROP_FIRST_HANDLER] = {"AttrWrite.Generic", 0, 0, 1, 255, 0, 2, 1, 0, 0, 0, 10, 0, 18, 13, 6, 7, 4, 10, 3, 2, 7, 0},
     [ROP_HANDLER_SuperAttr_Generic - ROP_FIRST_HANDLER] = {"SuperAttr.Generic", 0, 0, 1, 255, 0, 6, 0, 0, 0, 0, 1, 0, 18, 13, 6, 7, 4, 10, 3, 2, 17, 0},
@@ -21779,6 +21794,8 @@ static const _PyTraceTpl tpl_templates[ROP_NUM_ARMS] = {
     [ROP_HANDLER_Rotate_Cycle - ROP_FIRST_HANDLER] = {"Rotate.Cycle", 0, 0, 0, 255, 0, 185, 0, 0, 0, 0, 0, 0, 5665, 5307, 1834, 1881, 748, 3170, 807, 515, 253, 614},
     [ROP_HANDLER_Retire_Close - ROP_FIRST_HANDLER] = {"Retire.Close", 0, 0, 0, 255, 0, 187, 0, 0, 0, 0, 0, 0, 5665, 5307, 1834, 1881, 748, 3170, 807, 515, 253, 614},
 };
+
+#endif  // _PyTRACE_TPL_TABLES
 
 /* The kind guard of each tag class: the row and its arity */
 #define _PyTRACE_TPL_GUARD_INT _PyTRACE_OP_val_BothInlineInt

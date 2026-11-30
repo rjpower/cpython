@@ -213,6 +213,17 @@ typedef struct {
     uint8_t want;
 } _PyTraceElided;
 
+/* What the passes removed */
+typedef struct {
+    uint32_t loads_cse;         // 3: loads that an earlier load gave
+    uint32_t loads_forwarded;   // 4: loads that an earlier store gave
+    uint32_t guards_elided;     // guards an earlier guard proves
+    uint32_t dups, closes;      // 5: refcount ops on uncounted values
+    uint32_t pairs;             // 5: own.Dup/own.Close pairs cancelled
+    uint32_t dead, dead_loads;  // 6: instructions removed, loads among them
+    uint32_t snaps_shared;      // guards that took the previous snapshot
+} _PyTraceOptStats;
+
 typedef struct _PyTraceIR {
     _PyTraceIns *ins;
     uint32_t nins, ins_cap;
@@ -231,6 +242,8 @@ typedef struct _PyTraceIR {
      * instance, for its dumps); 0 by default */
     uint32_t *locs;
     uint32_t locs_cap, loc;
+    /* What the optimizer removed from the trace (trace_opt.c) */
+    _PyTraceOptStats opt;
     /* The frameless form that tests compile: int fn(const uint64_t *in,
      * uint64_t *out), with trace.Arg, trace.Result and trace.Return */
     int kernel;
@@ -342,17 +355,6 @@ enum {
     _PyTRACE_PASS_SHARE = 1 << 4,       // snapshot sharing
     _PyTRACE_PASS_ALL = (1 << 5) - 1,
 };
-
-/* What the passes removed */
-typedef struct {
-    uint32_t loads_cse;         // 3: loads that an earlier load gave
-    uint32_t loads_forwarded;   // 4: loads that an earlier store gave
-    uint32_t guards_elided;     // guards an earlier guard proves
-    uint32_t dups, closes;      // 5: refcount ops on uncounted values
-    uint32_t pairs;             // 5: own.Dup/own.Close pairs cancelled
-    uint32_t dead, dead_loads;  // 6: instructions removed, loads among them
-    uint32_t snaps_shared;      // guards that took the previous snapshot
-} _PyTraceOptStats;
 
 /* The passes compilation runs: _PyTRACE_PASS_ALL, or what a test set */
 PyAPI_FUNC(unsigned) _PyTraceOpt_Passes(void);

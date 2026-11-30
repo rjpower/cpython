@@ -780,6 +780,7 @@ compact(backward *b)
                                                 homes, s->nhomes, releases, nreleases);
         }
         proto.snap = snap == _PyTRACE_NO_SNAP ? _PyTRACE_NO_SNAP : snap_to[snap];
+        out->loc = ir->locs != NULL ? ir->locs[k] : 0;
         to[k] = _PyTraceIR_Emit(out, &proto, nargs);
         if (to[k] == _PyTRACE_NO_REF) {
             goto fail;
@@ -866,6 +867,7 @@ _PyTraceOpt_Run(_PyTraceIR **pir, unsigned passes, _PyTraceOptStats *stats)
     if (out == NULL) {
         goto done;
     }
+    out->opt = ir->opt;
     _PyTraceIR_Free(ir);
     *pir = out;
     rc = 0;

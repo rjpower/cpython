@@ -86,8 +86,9 @@ write_dump(FILE *out, void *arg)
 }
 
 /* trace_compile_last(full=False) -> {"trace": the dump or None, "why": the
-   cause of a refusal, "instructions": the count}: compile the thread's last
-   log */
+   cause of a refusal, "instructions": the count, and for a trace "counts"
+   (_PyTraceIR_Count) and "opt" (_PyTraceOptStats)}: compile the thread's
+   last log */
 static PyObject *
 trace_compile_last(PyObject *module, PyObject *args)
 {
@@ -109,11 +110,26 @@ trace_compile_last(PyObject *module, PyObject *args)
     dump_args a = {log, ir, full};
     PyObject *text = text_of(write_dump, &a);
     unsigned nins = ir->nins;
+    _PyTraceCounts n;
+    _PyTraceIR_Count(ir, &n);
+    const _PyTraceOptStats *o = &ir->opt;
+    PyObject *counts = Py_BuildValue(
+        "{s:I,s:I,s:I,s:I,s:I}", "instructions", n.instructions, "guards", n.guards,
+        "loads", n.loads, "refcounts", n.refcounts, "snapshots", n.snapshots);
+    PyObject *opt = Py_BuildValue(
+        "{s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I}", "loads_cse", o->loads_cse,
+        "loads_forwarded", o->loads_forwarded, "guards_elided", o->guards_elided,
+        "dups", o->dups, "closes", o->closes, "pairs", o->pairs, "dead", o->dead,
+        "dead_loads", o->dead_loads, "snaps_shared", o->snaps_shared);
     _PyTraceIR_Free(ir);
-    if (text == NULL) {
+    if (text == NULL || counts == NULL || opt == NULL) {
+        Py_XDECREF(text);
+        Py_XDECREF(counts);
+        Py_XDECREF(opt);
         return NULL;
     }
-    return Py_BuildValue("{s:N,s:s,s:I}", "trace", text, "why", "", "instructions", nins);
+    return Py_BuildValue("{s:N,s:s,s:I,s:N,s:N}", "trace", text, "why", "", "instructions",
+                         nins, "counts", counts, "opt", opt);
 }
 
 /* trace_compile_run(func, args) -> (result, entered): compile the thread's

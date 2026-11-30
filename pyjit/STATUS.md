@@ -44,8 +44,7 @@ The full suites show known failures only.
 
 **Active: tj93, calls in traces, 2026-11-30.**  Round tj93 cleans the
 trace IR's representation, then brings calls into traces by inlining
-([JIT design](design/jit.md) §6.6, §8.1 item 1).  Integration branch
-`pyjit/tj93` at the golden.  The representation review is loom artifact
+([JIT design](design/jit.md) §6.6).  Integration branch `pyjit/tj93`.  The representation review is loom artifact
 `trace-ir-walkthrough`.
 - Landed (`456c444c6fa`, pushed; merge checks green):
   - one compile zone: a compilation's memory comes from one arena that the
@@ -59,18 +58,33 @@ trace IR's representation, then brings calls into traces by inlining
     operand reads fell from 101 to 14, the rest in code that treats every
     op alike; `trace.CallResidual` is gone.  Every kernel's trace is
     unchanged (NM).
-- Running: inlining.  Snapshots describe a stack of frames, each slot with
-  an explicit restore action (landed on the unit's branch).  The compile
-  side pushes real callee frames, inlines exact and bound-method calls
-  with their returns, and lets the default mode record through them (IN);
-  the recovery side rebuilds every frame at an exit and checks ownership
-  per frame (RC).
-- Debug builds show reference leaks in two trace test modules under
-  `PYTHON_TRACE=on` and one template-coverage failure; the golden has the
-  same.  A follow-up after inlining.
-- The round closes at a safe point: the join's suites and timing against
-  `3e5affd9dde`, then the user's call on promotion and on `PYTHON_TRACE`'s
-  default.
+- Landed (`d796007513d`, pushed; merge checks green): calls in traces.
+  - Snapshots describe a stack of frames, each named by its frame
+    pointer's trace value, with an explicit restore action per slot.  An
+    exit rebuilds every frame, and the verifier checks ownership per frame
+    (RC).  A return's retirement of a frame is read from the declared
+    `DeadFrame` operand (RC).
+  - Exact, bound-method, plan and `__init__` calls inline with real frames
+    and their returns, to depth 8.  The default mode records through the
+    calls it can inline (IN).  A default-mode rule drops a trace that calls
+    the binary arithmetic leaves out of line, which costs more than the
+    interpreter's inline bodies, until those leaves are visible
+    (§8.1 item 1).
+  - The arms that refused call-carrying loops once they inline: the
+    generator copies rows with struct operands, second payload words and
+    named parameters (78 rows without a copy fell to 13).  Attribute
+    writes no longer leave owners, and leaf cases settle past a cold raise
+    (AC).
+  - Over the 29 kernels the compiler builds 92 loops (tj92: 36) and
+    refuses 34; recordings ended by a call fell from 307 to 110.
+    Instructions per loop, tracing on over off: geomean 0.991, no kernel
+    above 1.008, float 0.958.
+- Running: the join's full suites, and CPU-15 timing against
+  `3e5affd9dde`.  A follow-up unit fixes the debug-build leaks in two trace
+  test modules, a debug-only template failure, two fragile tests and
+  missing build dependencies (FU).
+- The round closes at a safe point: then the user's call on promotion and
+  on `PYTHON_TRACE`'s default.
 
 Plan, rules and briefs: `E59/tj93`.
 

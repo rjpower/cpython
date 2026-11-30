@@ -49,7 +49,7 @@ The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
 the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`ed48f9c1853`, pushed; merge checks green).
+branch `pyjit/tj92` (`3e5affd9dde`, pushed; merge checks green).
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -164,13 +164,19 @@ branch `pyjit/tj92` (`ed48f9c1853`, pushed; merge checks green).
   `PYTHON_JIT=always PYTHON_TRACE=always` on release (176,221 tests) and
   assert.
 - The join at `ed48f9c1853`: release and clang with `PYTHON_JIT=on
-  PYTHON_TRACE=on` pass (176,397 tests each). Assert with JIT and tracing
-  `always` fails one test, `test_external_inspection`'s popped-frame check:
-  in tracing's test modes a recursive call in a trace runs as a nested
-  activation of the evaluator, which the remote unwinder rightly marks
-  `<native>`; the default mode does not trace loops that call Python. The
-  test's child will run the default mode. Release with `always` and with
-  the JIT off are running.
+  PYTHON_TRACE=on`, and release with the JIT off, pass (176,397 tests
+  each). Release and assert with JIT and tracing `always` fail one test,
+  `test_external_inspection`'s popped-frame check: in tracing's test modes
+  a recursive call in a trace runs as a nested activation of the
+  evaluator, which the remote unwinder rightly marks `<native>`. The
+  test's child now runs tracing's default mode (`3e5affd9dde`); the module
+  passes on release and assert in every mode.
+- Timing on CPU 15 against the golden in one session (all-29 geomean,
+  tj92 / golden): the interpreter 1.001, the default mode 1.003, the
+  default mode with tracing on 1.001; tracing on against off 0.998.
+  unpack_sequence (1.13-1.19 in every mode) and logging_silent (1.12 in
+  the default mode) run the same instructions as the golden: their cycles
+  move with code placement across the round's builds.
 - Calls refuse most of the remaining loops (frame events in 94 loops;
   rows that run Python in about 30 more).
 - An independent review of the trace compiler (loom artifact
@@ -179,11 +185,10 @@ branch `pyjit/tj92` (`ed48f9c1853`, pushed; merge checks green).
   one authority for facts that the verifier proves, folding behind the
   optimizer's emission interface, bounds on alias queries, and six local
   defects.
-- Next, the safe point: timing on CPU 15 against the golden in one
-  session (the interpreter, the default mode, and the default mode with
-  tracing on), then promotion if the interpreter is at parity and the
-  default mode with tracing on is at parity or better, with no kernel more
-  than about 5% slower.
+- Next: the promotion call (loom artifact `tj92-readout`). The
+  geomeans are at parity; two kernels miss the 5% bound through layout,
+  so the user decides. Recommended: promote `3e5affd9dde`, keep
+  `PYTHON_TRACE` off by default, and start the next round with inlining.
 
 `PYTHON_TRACE` stays `off` by default until timing of the default `on`
 mode shows tracing pays.  Plan, rules and briefs: `E59/tj92`.

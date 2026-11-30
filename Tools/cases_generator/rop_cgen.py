@@ -290,11 +290,13 @@ def writes_feedback(x: Extern) -> bool:
     return any(a.mode is AccessMode.write for a in x.contract.feedback)
 
 
-def row_signature(x: Extern, layouts: Layouts) -> tuple[str, list[str]]:
+def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None) -> tuple[str, list[str]]:
     """The C return type and parameter types of a row's entry point, from
     its declaration, the way a call passes them (c_args).  The C compiler
     checks them against the body.  A feedback entry is const unless the
-    row declares a feedback write."""
+    row declares a feedback write.  A parameter that has no C type (a name,
+    a site, a span) is `opaque` where the caller gives a type for it, as the
+    reference evaluator's table does, and an error otherwise."""
     assert x.c is not None
     conv = CONVENTIONS[x.c.convention]
     params = []
@@ -314,6 +316,8 @@ def row_signature(x: Extern, layouts: Layouts) -> tuple[str, list[str]]:
             params.append(f"{'' if writes_feedback(x) else 'const '}{struct} *")
         elif c_type(t, layouts) is not None:
             params.append(c_type(t, layouts))
+        elif opaque is not None:
+            params.append(opaque)
         else:
             raise Unsupported(f"{x.name}: parameter {p.name} has no C type for an "
                               "inline row's out-of-line copy")
@@ -326,9 +330,14 @@ def row_signature(x: Extern, layouts: Layouts) -> tuple[str, list[str]]:
     if conv.returns is CReturn.void:
         ret = "void"
     elif conv.returns in (CReturn.pointer, CReturn.handle):
-        if not isinstance(x.result, Returns) or c_type(x.result.type, layouts) is None:
+        if isinstance(x.result, Returns) and c_type(x.result.type, layouts) is not None:
+            ret = c_type(x.result.type, layouts)
+        elif opaque is not None and x.result == Returns(HandleType(Handle.Err)):
+            # The evaluator's table calls the row for its effect: a result that is
+            # only a token of the failure (Err) has no C value
+            ret = "void"
+        else:
             raise Unsupported(f"{x.name}: no C result type for an inline row")
-        ret = c_type(x.result.type, layouts)
     else:
         ret = RETURN_C[conv.returns]
     return ret, params

@@ -50,17 +50,20 @@ _PyAttr_ValidInlineValues(PyObject *o)
 /* The evidence rows of the adaptation macros (Python/specialize.c): the
    position of the case the site's receiver stands for among the cases of the
    row, and the recipe when that case has one.  The last case is "none". */
-extern int _PyAttr_ClassifyGetAttr(PyValueBorrow owner, _PyInstr *site,
-                                   const _PyFbAttr *fb, PyObject *name,
-                                   _PyAttrRecipe *recipe);
-extern int _PyAttr_ClassifyGetMethod(PyValueBorrow owner, _PyInstr *site,
-                                     const _PyFbAttr *fb, PyObject *name,
-                                     _PyAttrRecipe *recipe);
-extern int _PyAttr_ClassifySetAttr(PyValueBorrow owner, _PyInstr *site,
-                                   const _PyFbAttr *fb, PyObject *name,
-                                   _PyAttrRecipe *recipe);
-extern bool _PyAttr_PolyShapeReady(_PyInstr *site, const _PyFbAttr *fb);
-extern bool _PyAttr_PolyMethodReady(_PyInstr *site, const _PyFbAttr *fb);
+PyAPI_FUNC(int) _PyAttr_ClassifyGetAttr(PyValueBorrow owner, _PyInstr *site,
+                                        const _PyFbAttr *fb, PyObject *name,
+                                        _PyAttrRecipe *recipe);
+PyAPI_FUNC(int) _PyAttr_ClassifyGetMethod(PyValueBorrow owner, _PyInstr *site,
+                                          const _PyFbAttr *fb, PyObject *name,
+                                          _PyAttrRecipe *recipe);
+PyAPI_FUNC(int) _PyAttr_ClassifySetAttr(PyValueBorrow owner, _PyInstr *site,
+                                        const _PyFbAttr *fb, PyObject *name,
+                                        _PyAttrRecipe *recipe);
+PyAPI_FUNC(PyObject *) _PyAttr_FrameTarget(PyObject *owner, PyObject *name,
+                                           bool *getattribute);
+PyAPI_FUNC(bool) _PyAttr_FrameTargetPossible(PyObject *owner, PyObject *name);
+PyAPI_FUNC(bool) _PyAttr_PolyShapeReady(_PyInstr *site, const _PyFbAttr *fb);
+PyAPI_FUNC(bool) _PyAttr_PolyMethodReady(_PyInstr *site, const _PyFbAttr *fb);
 
 /* Whether the build guards instance attributes on shapes (the constant
  * obj.ShapesBuilt) */

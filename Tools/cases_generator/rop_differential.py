@@ -24,25 +24,36 @@ from __future__ import annotations
 
 import ctypes
 import gc
+import faulthandler
 import os
 import pickle
 import random
+import re
 import signal
+import types
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import rop_eval
-from rop_catalog import FieldKind, Handle, Slot, Wrap
-from rop_check import Program, fixed_locals, locals_operands
+import rop_expand
+from rop_catalog import FieldKind, Handle, SchemaCtor, Slot, Wrap
+from rop_check import Program, fixed_locals, group_parts, is_args, is_out, locals_operands
 from rop_eval import (CLeaves, Context, Interpreter, NotModelled, Precondition, Outcome, WordState, bits_f64,
                       f64_bits, s64, u64)
-from rop_model import EnumType, HandleType, ScalarType, WrapType
+from rop_model import EnumType, Exit, HandleType, ScalarType, SchemaType, WrapType
 
+# The names that the template's code holds in co_names, for the name operands: attributes of the
+# pool's objects (`Holder.a`), a method of a list, a builtin and names that nothing has
+NAME_USES = ("a1.a", "a1.b", "a1.k", "a1.append", "a1.missing", "a1.__class__", "len", "a1.real")
+# and its constants, which `Const.Pool` indexes: the compiler keeps the index in range
+CONST_USES = ("a2 = 'text'", "a3 = 2.5", "a4 = (1, 'x')", "a5 = 123456789012345678901234567890")
 # The template: a function with locals and, held by its nested calls, temporaries
 LOCALS = 12
 TEMPLATE_SOURCE = (
     "def template(%s):\n" % ",".join(f"a{i}" for i in range(LOCALS))
     + "".join(f"    a{i % LOCALS} = a{(i + 1) % LOCALS} + a{(i + 2) % LOCALS}\n" for i in range(30))
+    + "    if a0 is g:\n"
+    + "".join(f"        {n}\n" for n in NAME_USES + CONST_USES)
     + "    return f(" + ",".join(f"g(a{i % LOCALS})" for i in range(24)) + ")\n"
 )
 # Locals reserved for the markers that the sentinel words return
@@ -52,6 +63,8 @@ STATE_TEMPS = 20
 # The feedback entry's field: IR_FB_SHARED, the header that a site with no entry of its
 # own shares.  It never triggers specialisation and nothing but its header is written.
 FB_FIELD = 4095
+# The field of an entry of the site's own, which the case lays out (Case.fb)
+FB_OWN = 0
 
 dealloc_api = ctypes.pythonapi._Py_Dealloc
 dealloc_api.argtypes = [ctypes.c_void_p]
@@ -89,7 +102,19 @@ OBJECTS: dict[str, Callable[[], object]] = {
     "nan": lambda: float("nan"),
     "object": object,
     "holder": Holder,
+    "cell": lambda: types.CellType(1),
+    "empty_cell": types.CellType,
+    "range": lambda: range(3),
+    "iter": lambda: iter([1, 2, 3]),
+    "len": lambda: len,
+    "isinstance": lambda: isinstance,
+    "append": lambda: [].append,
+    "type": lambda: type,
+    "strcls": lambda: str,
+    "tuplecls": lambda: tuple,
+    "pyfunc": lambda: PYFUNC,
 }
+PYFUNC = eval("lambda a=0: a")
 # Words a home may hold: ("int", n), ("float", d), ("none",), ("true",), ("false",),
 # ("null",), ("obj", key)
 POOL: list[tuple] = [
@@ -99,6 +124,9 @@ POOL: list[tuple] = [
     ("obj", "list"), ("obj", "empty_list"), ("obj", "tuple"), ("obj", "str"), ("obj", "dict"),
     ("obj", "bigint"), ("obj", "nan"), ("obj", "object"), ("obj", "holder"),
 ]
+# What a call's callable may be: the callables that the call arms specialise on
+CALLEES: list[tuple] = [("obj", k) for k in ("len", "isinstance", "append", "type", "strcls",
+                                              "tuplecls", "pyfunc", "object", "holder", "list")]
 NUMBERS: list[tuple] = [p for p in POOL if p[0] in ("int", "float")] + [
     ("obj", "bigint"), ("obj", "nan")]
 
@@ -116,12 +144,19 @@ class Case:
     arm: str
     homes: tuple[tuple[str, Home], ...]
     imms: tuple[tuple[str, object], ...] = ()
-    # The bytes of the feedback entry that the family's fb operand names; None
-    # is the shared header (Harness.header)
+    # The bytes of the site's own feedback entry that the family's fb operand
+    # names; None is the shared header (Harness.header), an entry of no site
     fb: bytes | None = None
+
+    # The element homes of each span operand, in order
+    vecs: tuple[tuple[str, tuple[Home, ...]], ...] = ()
 
     def home(self, operand: str) -> Home:
         return dict(self.homes)[operand]
+
+    def all_homes(self) -> list[tuple[str, Home]]:
+        "Every home of the case with a label: an operand's name, or `operand[i]` for a span's element"
+        return [*self.homes, *((f"{op}[{i}]", h) for op, els in self.vecs for i, h in enumerate(els))]
 
 
 @dataclass
@@ -150,7 +185,13 @@ class Harness:
         ns: dict = {}
         exec(TEMPLATE_SOURCE, ns)
         self.template = ns["template"]
-        (self.nlocalsplus, self.nfixed, self.nslots, _, _) = capi.rop_shape(self.template)
+        (self.nlocalsplus, self.nfixed, self.nslots, self.const_first, self.nconst) = \
+            capi.rop_shape(self.template)
+        self.names = self.template.__code__.co_names
+        # The versions of the types that the pool's objects have, which the entries record
+        version_at = self.cx.off("Type.version")
+        self.versions = sorted({ctypes.c_uint32.from_address(id(type(o)) + version_at).value
+                                for o in (None, True, 1, 1.5, "s", (), [], {}, object(), Holder())})
         assert self.nlocalsplus == LOCALS and self.nslots - self.nfixed >= STATE_TEMPS
         self.tag = self.cx.k("Py_TAG_REFCNT")
         # The header that sites without an entry of their own share: its
@@ -178,7 +219,7 @@ class Harness:
         Each object word holds one reference of its own."""
         objs: dict[str, object] = {}
         words: dict[int, int] = {}
-        for operand, home in case.homes:
+        for operand, home in case.all_homes():
             kind = home.spec[0]
             if kind == "null":
                 w = 0
@@ -186,6 +227,8 @@ class Harness:
                 w = self.int_word(home.spec[1])
             elif kind == "float":
                 w = self.float_word(home.spec[1])
+            elif kind == "index":
+                w = self.cx.k("Py_INDEX_BASE") + home.spec[1]
             else:
                 obj = {"none": None, "true": True, "false": False}[kind] \
                     if kind != "obj" else objs.setdefault(home.spec[1], OBJECTS[home.spec[1]]())
@@ -213,7 +256,7 @@ class Harness:
         if obj_id in names:
             return ("obj", names[obj_id])
         obj = ctypes.cast(obj_id, ctypes.py_object).value
-        return ("new", type(obj).__name__, repr(obj))
+        return ("new", type(obj).__name__, ADDRESS.sub("0x", safe_repr(obj)))
 
     # The word
 
@@ -231,28 +274,94 @@ class Harness:
         types = {p.name: p.type for p in fam.params}
         for pl in enc.placements:
             if pl.kind is FieldKind.home:
-                home = case.home(pl.operand)
+                parts = group_parts(types[pl.operand])
+                home = case.home(f"{pl.operand}.{parts[0]}" if parts else pl.operand)
                 v = home.slot
                 slot = pl.slots[0]
                 if slot.word == 0 and home.local:
                     flags |= {Slot.A: 1 << 9, Slot.B: 1 << 10, Slot.C: 1 << 11,
                               Slot.D: 1 << 12}[slot]
-            elif pl.kind is FieldKind.target:
+            elif pl.kind in (FieldKind.target, FieldKind.name):
                 v = values[pl.operand] & ((1 << pl.bits) - 1)
             elif pl.kind is FieldKind.feedback:
-                v = FB_FIELD
+                v = self.fb_field(case)
             elif pl.kind is FieldKind.imm:
                 v = values[pl.operand]
                 if isinstance(v, str):
                     v = self.cx.enum(types[pl.operand].name, v)
                 v = int(v)
+            elif pl.kind is FieldKind.vector:
+                v = len(dict(case.vecs)[pl.operand])
+            elif pl.kind is FieldKind.flag:
+                # A flag of the head: the enum's second member sets its bit
+                members = self.program.enums[types[pl.operand].name].members
+                flags |= list(members).index(values[pl.operand]) << pl.shift
+                continue
             else:
                 raise Uncovered(f"the operand {pl.operand} is a {pl.kind.value} field")
             shift, width = pl.slots[0].value
             bits |= (v & ((1 << pl.bits) - 1)) << (shift + pl.shift)
+        # The elements of the spans, in declaration order: the head's free fields, then
+        # four to an operand word after the fixed ones (_PyIR_SpanElementAt)
+        elements = [h.slot for pl in enc.placements if pl.kind is FieldKind.vector
+                    for h in dict(case.vecs)[pl.operand]]
+        for j, slot in enumerate(elements):
+            if j < len(enc.elements):
+                bits |= slot << enc.elements[j].value[0]
+            else:
+                k = j - len(enc.elements)
+                bits |= slot << (64 * (1 + enc.words + k // 4) + 16 + 12 * (k % 4))
+        nwords = 1 + enc.words + -(-max(0, len(elements) - len(enc.elements)) // 4)
+        for pl in enc.placements:
+            if pl.kind is FieldKind.vector and is_args(types[pl.operand]):
+                bits |= self.args_words(case, pl.operand)
+                flags |= self.args_flags(case, pl.operand)
+        for pl in enc.placements:
+            if pl.kind is FieldKind.target:
+                # The word of the second sentinel, counted from the word after the head
+                bits &= ~(((1 << pl.bits) - 1) << pl.slots[0].value[0])
+                bits |= nwords << pl.slots[0].value[0]
         head = self.handlers[case.arm] | flags
         bits |= head
-        return [bits >> (64 * i) & ((1 << 64) - 1) for i in range(enc.words + 1)]
+        return [bits >> (64 * i) & ((1 << 64) - 1) for i in range(nwords)]
+
+    def args_words(self, case: Case, operand: str) -> int:
+        """The operand words of a call word: the handler of each, the slot-class flag of each
+        local operand, and IR_FIELD_MAX in the fields that no operand names"""
+        els = dict(case.vecs)[operand]
+        bits = 0
+        for w in range(-(-len(els) // 4)):
+            base = 64 * (1 + w)
+            bits |= self.cx.k("IR_OPERANDS") << base
+            for j in range(4):
+                k = 4 * w + j
+                if k >= len(els):
+                    bits |= 0xFFF << (base + 16 + 12 * j)
+                elif els[k].local:
+                    bits |= 1 << (base + 9 + j)
+        return bits
+
+    def args_flags(self, case: Case, operand: str) -> int:
+        """The head flags of a call word: the call's role (no self, or CALL_FUNCTION_EX with
+        or without kwargs) and what an executing copy derives, that the call owes a temporary
+        other than dst (_PyIR_ExecCallFlags)"""
+        els = dict(case.vecs)[operand]
+        flags = 0
+        if case.arm.startswith("CallEx."):
+            flags |= 3 << 14 | (1 << 13 if len(els) == 1 else 0)
+        elif dict(case.imms)[f"{operand}.noself"]:
+            flags |= 1 << 13
+        dst = case.home("dst").slot
+        fn = case.home("fn").slot
+        if fn >= self.nlocalsplus and fn != dst:
+            flags |= 1 << 11
+        if any(h.slot >= self.nlocalsplus and h.slot != dst for h in els):
+            flags |= 1 << 12
+        return flags
+
+    @staticmethod
+    def fb_field(case: Case) -> int:
+        return FB_FIELD if case.fb is None else FB_OWN
 
     def return_word(self, slot: int) -> int:
         "A word of Return.Ordinary that returns the home `slot` (a local)"
@@ -274,7 +383,7 @@ class Harness:
             slots += [(m, self.int_word(i + 1)) for i, m in enumerate(marker_slots)]
             names = {id(o): n for n, o in objs.items()}
             r = self.capi.rop_run(self.template, words + sentinels, slots,
-                                  [(FB_FIELD, case.fb or self.header)])
+                                  [(self.fb_field(case), case.fb or self.header)])
             return objs, names, r
 
         def marker_run() -> Result:
@@ -284,7 +393,10 @@ class Harness:
                 result.exit = "raise"
                 result.exc = (type(value).__name__, str(value))
             else:
-                result.exit = exit_names[rop_eval.inline_int64(self.cx, value) - 1]
+                # A word that is not a marker: the arm left the frame by an exit that the
+                # sentinels do not catch (a return, a call's entry)
+                at = rop_eval.inline_int64(self.cx, value) if rop_eval.is_inline_int(self.cx, value) else 0
+                result.exit = exit_names[at - 1] if 0 < at <= len(exit_names) else "other"
             if kind == 1:
                 # A raised exception's traceback owns the frame and its homes: collect
                 # the cycle that it forms with them
@@ -310,7 +422,7 @@ class Harness:
         if result.exit == "raise":
             # The frame unwinds: the homes are not observable
             return result
-        for operand, home in case.homes:
+        for operand, home in case.all_homes():
             ok, norm = in_child(lambda: home_run(home.slot), self.capi)
             result.homes[operand] = norm if ok else ("null",)
         return result
@@ -318,20 +430,53 @@ class Harness:
     # The evaluator
 
     def run_eval(self, case: Case) -> Result:
+        """The case in the evaluator, on a frame, a thread and a word that are the
+        build's own (rop_open), with the homes in the frame's slots"""
+        objs, state = self.materialize(case)
+        words = self.encode(case) + [self.return_word(STATE_LOCALS + i) for i in range(MARKERS)]
+        token, frame, base, site, entry, thread = self.capi.rop_open(
+            self.template, words, list(state.items()), [(self.fb_field(case), case.fb or self.header)],
+            self.fb_field(case))
+        slots = (ctypes.c_uint64 * self.nslots).from_address(base)
+        try:
+            result = self.eval_open(case, objs, slots, frame, site, entry, thread, len(words) - MARKERS)
+        except BaseException:
+            # The state is abandoned: its counts leak, and the frame clears empty
+            for i in range(self.nslots):
+                if not self.is_const_slot(i):
+                    slots[i] = 0
+            raise
+        finally:
+            self.capi.rop_close(token)
+        return result
+
+    def is_const_slot(self, i: int) -> bool:
+        return self.const_first <= i < self.const_first + self.nconst
+
+    def eval_open(self, case: Case, objs, slots, frame: int, site: int, entry: int,
+                  thread: int, nwords: int) -> Result:
         program = self.program
         arm = program.arms[case.arm]
-        objs, state = self.materialize(case)
         names = {id(o): n for n, o in objs.items()}
-        slots = (ctypes.c_uint64 * self.nslots)()
-        for s, w in state.items():
-            slots[s] = w
         enc = program.encodings[arm.name.split(".")[0]]
         homes = {o: h.slot for o, h in case.homes}
         local = {o: h.local for o, h in case.homes}
         imms = dict(case.imms)
-        fb = case.fb or self.header
-        entry = ctypes.create_string_buffer(fb, len(fb))
-        ws = WordState(slots, homes, local, imms, ctypes.addressof(entry))
+        values = {pl.operand: id(self.names[imms[pl.operand]])
+                  for pl in enc.placements if pl.kind is FieldKind.name}
+        env = {"thread": thread, "frame": frame, "site": site, "next_head": site + 8 * nwords}
+        spans, span_slots, first, args = {}, {}, 0, {}
+        ptypes = {p.name: p.type for p in program.families[arm.name.split(".")[0]].params}
+        for pl in enc.placements:
+            if pl.kind is FieldKind.vector and is_args(ptypes[pl.operand]):
+                args[pl.operand] = [(h.slot, h.local) for h in dict(case.vecs)[pl.operand]]
+            elif pl.kind is FieldKind.vector:
+                els = dict(case.vecs)[pl.operand]
+                spans[pl.operand] = (first, len(els))
+                span_slots[pl.operand] = [h.slot for h in els]
+                first += len(els)
+        ws = WordState(slots, homes, local, imms, entry, values, env, spans,
+                       (len(enc.elements), enc.words), span_slots, self.nfixed, args)
         interp = Interpreter(program, self.cx, self.leaves, dealloc, self.handlers)
         self.capi.rop_take_exception()
         outcome = interp.run(arm, ws)
@@ -350,18 +495,21 @@ class Harness:
         if not unverified and outcome.exit not in SIMPLE_EXITS:
             # The build's word goes on somewhere that the harness's sentinels do not catch
             unverified = f"the exit {outcome.exit}"
-        result = Result(outcome.exit, unverified=unverified, missed=missed)
+        result = Result("branch" if outcome.exit == "jump" else outcome.exit,
+                        unverified=unverified, missed=missed)
         if outcome.exit == "raise":
             exc = self.capi.rop_take_exception()
             result.exc = (type(exc).__name__, str(exc)) if exc is not None else ("none", "")
             del exc
-        for operand, home in case.homes:
+        for operand, home in case.all_homes():
             if outcome.exit != "raise":
                 result.homes[operand] = self.normalize(slots[home.slot], names)
         for n, o in objs.items():
             result.contents[n] = safe_repr(o)
         # The frame's clear: each word that still owns a count drops it
         for i in range(self.nslots):
+            if self.is_const_slot(i):
+                continue
             rop_eval.close(self.cx, slots[i], dealloc)
             slots[i] = 0
         for n, o in objs.items():
@@ -392,19 +540,33 @@ def in_child(fn, capi):
     pid = os.fork()
     if pid == 0:
         os.close(r)
+        # A fatal signal here ends the child: faulthandler's handler would wait for the
+        # watchdog thread of `--timeout`, which the fork did not copy
+        faulthandler.disable()
         capi.rop_die_quietly()
         devnull = os.open(os.devnull, os.O_WRONLY)
         os.dup2(devnull, 2)
         # An arm that waits for something that no one sends ends here
         signal.alarm(10)
+        # Whatever happens, the child ends here: one that returned into the caller would
+        # carry on the caller's loop as a second copy of it
+        code = 1
         try:
-            data = pickle.dumps(fn())
+            try:
+                data = pickle.dumps(fn())
+                code = 0
+            except BaseException as e:
+                if isinstance(e, MemoryError) and str(e).startswith(("load of", "store of")):
+                    # The evaluator read memory that no word of the case owns: the fault that
+                    # the build takes in the same place
+                    os.kill(os.getpid(), signal.SIGSEGV)
+                try:
+                    data = pickle.dumps(e if isinstance(e, Exception) else RuntimeError(repr(e)))
+                except BaseException:
+                    data = pickle.dumps(RuntimeError(f"{type(e).__name__}: {e}"))
             os.write(w, data)
-            code = 0
-        except BaseException as e:
-            os.write(w, pickle.dumps(e if isinstance(e, Exception) else RuntimeError(repr(e))))
-            code = 1
-        os._exit(code)
+        finally:
+            os._exit(code)
     os.close(w)
     chunks = []
     with os.fdopen(r, "rb") as f:
@@ -415,15 +577,27 @@ def in_child(fn, capi):
     code = os.WEXITSTATUS(status)
     if code > 128:
         return False, signal.Signals(code - 128).name
+    if not any(chunks):
+        return False, "NOOUTPUT"
     out = pickle.loads(b"".join(chunks))
     if code:
         raise out
     return True, out
 
 
+ADDRESS = re.compile(r"0x[0-9a-fA-F]{6,}")
+
+
+def stable_repr(obj) -> str:
+    "repr(obj), with a set's items in an order that does not depend on their addresses"
+    if isinstance(obj, (set, frozenset)):
+        return f"{type(obj).__name__}({sorted(stable_repr(x) for x in obj)})"
+    return repr(obj)
+
+
 def safe_repr(obj) -> str:
     try:
-        return repr(obj)
+        return ADDRESS.sub("0x", stable_repr(obj))
     except Exception as e:
         return f"<{type(e).__name__}>"
 
@@ -432,7 +606,10 @@ def safe_repr(obj) -> str:
 
 # Families whose operands this differential does not build: the field kinds
 # that need tables of the code (names, constants), vectors and flags
-SIMPLE_EXITS = frozenset(("next", "miss", "raise", "branch"))
+SIMPLE_EXITS = frozenset(("next", "miss", "raise", "branch", "jump"))
+# The exits that leave the frame: the arm's rows retire or hand it over, which the evaluator does
+# not stand in for.  A jump lands on the sentinel of a branch's target.
+FRAME_EXITS = frozenset(("return", "yield", "exit"))
 
 
 def operand_plan(program: Program, arm_name: str):
@@ -443,10 +620,17 @@ def operand_plan(program: Program, arm_name: str):
     enc = program.encodings[family]
     fam = program.families[family]
     types = {p.name: p.type for p in fam.params}
+    leaving = FRAME_EXITS & {t.kind for b in rop_expand.flatten(program, arm).blocks.values()
+                             if isinstance((t := b.term), Exit)}
+    if leaving:
+        raise Uncovered(f"the exit {sorted(leaving)[0]} leaves the frame")
+    if family == "CallKw":
+        raise Uncovered("the last operand of the args is the index of the keyword names in the constants")
     plan = []
     for pl in enc.placements:
         t = types[pl.operand]
-        if pl.kind in (FieldKind.home, FieldKind.imm, FieldKind.target, FieldKind.feedback):
+        if pl.kind in (FieldKind.home, FieldKind.imm, FieldKind.target, FieldKind.feedback,
+                       FieldKind.name, FieldKind.flag, FieldKind.vector):
             plan.append((pl.operand, pl.kind, t))
         else:
             raise Uncovered(f"the operand {pl.operand} is a {pl.kind.value} field")
@@ -471,13 +655,22 @@ def home_kind(t) -> str | None:
     inner = t.arg if maybe else t
     if not isinstance(inner, HandleType):
         return None
-    base = {Handle.Src: "src", Handle.Dst: "dst", Handle.Local: "local"}.get(inner.handle)
+    base = {Handle.Src: "src", Handle.Dst: "dst", Handle.Local: "local",
+            Handle.Cell: "cell"}.get(inner.handle)
     if base is None:
         return None
     return "maybe" if maybe else base
 
 
+# What a loop's receiver holds: an iterable or an iterator; its cursor: a tagged index or nothing
+RECEIVERS = [("obj", k) for k in ("list", "tuple", "str", "dict", "range", "iter", "empty_list")]
+CURSORS = [("null",), ("index", 0), ("index", 1), ("index", 5)]
+CELLS = [("obj", "cell"), ("obj", "empty_cell")]
+
+
 def pool_for(kind: str, local: bool) -> list[tuple]:
+    if kind == "cell":
+        return CELLS
     if kind == "dst":
         return [("null",)] + ([("int", 9), ("obj", "list")] if local else [])
     if kind == "maybe":
@@ -493,35 +686,109 @@ def imm_pool(program: Program, t) -> list:
     raise Uncovered(f"an immediate of type {t}")
 
 
-def inputs(program: Program, arm_name: str, nfixed: int, count: int = 24) -> list[Case]:
+def entry_bytes(h: Harness, family: str, rng: random.Random) -> bytes | None:
+    """The bytes of a site's own feedback entry for a family, laid out from the
+    entry layout's members in the build: scalar evidence from a small pool and
+    the type versions of the pool's types; pointers and inline values zero.  None
+    where the family's entry is only the shared header."""
+    fb = next((p for p in h.program.families[family].params
+               if isinstance(p.type, SchemaType) and p.type.ctor is SchemaCtor.Fb), None)
+    lay = h.program.layouts.of_schema_type(fb.type) if fb is not None else None
+    if lay is None or not lay.fields:
+        return None
+    buf = bytearray(h.cx.build.sizes[lay.name])
+    at = h.cx.off("FbHeader.counter")
+    buf[at:at + 2] = h.cx.k("UNREACHABLE_BACKOFF").to_bytes(2, "little")
+    for f in lay.fields:
+        if not isinstance(f.kind, ScalarType):
+            continue
+        size = h.cx.build.sizes[f"{lay.name}.{f.name}"]
+        value = rng.choice(h.versions) if size >= 4 and rng.random() < 0.5 else rng.choice((0, 1, 2))
+        at = h.cx.off(f"{lay.name}.{f.name}")
+        buf[at:at + size] = (value % (1 << (8 * size))).to_bytes(size, "little")
+    return bytes(buf)
+
+
+def inputs(h: Harness, arm_name: str, count: int = 24) -> list[Case]:
     """The cases of an arm: a fixed seeded sample of the product of its
     operands' pools.  A local takes a slot from 0, a temporary one from nfixed."""
+    program, nfixed, nnames = h.program, h.nfixed, len(h.names)
     plan = operand_plan(program, arm_name)
     fixed = fixed_locals(program, program.arms[arm_name])
     fixed_enum = fixed_imms(program, arm_name)
     rng = random.Random(arm_name)
     cases = []
     for _ in range(count):
-        homes, imms = [], []
+        homes, imms, vecs = [], [], []
         nlocal = ntemp = 0
+        # One count for every span of a word: a Move pairs its elements one to one, which only
+        # the row's comment says (the build asserts it)
+        count_of_spans = rng.choice((0, 1, 2, 3, 3))
         for name, kind, t in plan:
-            if kind is FieldKind.home:
+            if kind is FieldKind.flag:
+                imms.append((name, rng.choice(imm_pool(program, t))))
+            elif kind is FieldKind.vector and is_args(t):
+                # A call's operands: the self slot (unless the word says it has none), then the
+                # arguments; a CALL_FUNCTION_EX word's are the iterable and, unless the word says
+                # it has none, the kwargs mapping
+                ex = arm_name.startswith("CallEx.")
+                noself = ex or rng.random() < 0.4
+                n = rng.choice((1, 2)) if ex else (0 if noself else 1) + rng.choice((0, 1, 2, 3))
+                els = []
+                for i in range(n):
+                    local = nlocal < STATE_LOCALS and rng.random() < 0.5
+                    if local:
+                        slot, nlocal = nlocal, nlocal + 1
+                    else:
+                        slot, ntemp = nfixed + ntemp, ntemp + 1
+                    pool = (([("obj", "tuple"), ("obj", "list"), ("obj", "str")] if i == 0
+                             else [("obj", "dict"), ("obj", "object")]) if ex
+                            else POOL + [("null",)] if i == 0 and not noself else POOL)
+                    els.append(Home(slot, local, rng.choice(pool)))
+                vecs.append((name, tuple(els)))
+                imms.append((f"{name}.noself", noself))
+            elif kind is FieldKind.vector:
+                hk = home_kind(t.arg)
+                els = []
+                for _ in range(count_of_spans):
+                    local = nlocal < STATE_LOCALS and (hk == "local" or rng.random() < 0.5)
+                    if local:
+                        slot, nlocal = nlocal, nlocal + 1
+                    else:
+                        slot, ntemp = nfixed + ntemp, ntemp + 1
+                    els.append(Home(slot, local, rng.choice(pool_for(hk, local))))
+                vecs.append((name, tuple(els)))
+            elif kind is FieldKind.home and group_parts(t):
+                # A home group: adjacent temporaries from the field's slot on, the cursor a
+                # tagged index or nothing; the word defines an Out group, so it starts empty
+                parts = group_parts(t)
+                for i, part in enumerate(parts):
+                    pool = ([("null",)] if is_out(t) else CURSORS if part == "cursor"
+                            else RECEIVERS if part == "receiver" else POOL)
+                    homes.append((f"{name}.{part}", Home(nfixed + ntemp + i, False, rng.choice(pool))))
+                ntemp += len(parts)
+            elif kind is FieldKind.home:
                 hk = home_kind(t)
                 if hk is None:
                     raise Uncovered(f"a home of type {t}")
-                local = hk == "local" or fixed.get(name, rng.random() < 0.5)
+                local = hk in ("local", "cell") or fixed.get(name, rng.random() < 0.5)
+                callee = name == "fn" and "args" in {n for n, _, _ in plan}
                 if local:
                     slot, nlocal = nlocal, nlocal + 1
                 else:
                     slot, ntemp = nfixed + ntemp, ntemp + 1
-                homes.append((name, Home(slot, local, rng.choice(pool_for(hk, local)))))
+                homes.append((name, Home(slot, local, rng.choice(
+                    CALLEES + POOL[:6] if callee else pool_for(hk, local)))))
             elif kind is FieldKind.target:
                 # The target counts from the word after the head: the second
                 # sentinel, after a head with its payload words
                 imms.append((name, program.encodings[arm_name.split(".")[0]].words + 1))
+            elif kind is FieldKind.name:
+                imms.append((name, rng.randrange(nnames)))
             elif kind is FieldKind.imm:
                 imms.append((name, fixed_enum.get(name) or rng.choice(imm_pool(program, t))))
-        cases.append(Case(arm_name, tuple(homes), tuple(imms)))
+        cases.append(Case(arm_name, tuple(homes), tuple(imms),
+                          entry_bytes(h, arm_name.split(".")[0], rng), tuple(vecs)))
     return cases
 
 
@@ -546,7 +813,7 @@ def sweep_arm(h: Harness, arm: str, count: int = 8) -> ArmReport:
     input that ends both in a crash is outside the arm's contract (the
     compiler never emits it) and counts as invalid."""
     try:
-        cases = inputs(h.program, arm, h.nfixed, count * 30)
+        cases = inputs(h, arm, count * 30)
     except Uncovered as e:
         return ArmReport(arm, "uncovered", str(e))
     report = ArmReport(arm, "covered")
@@ -576,8 +843,9 @@ def sweep_arm(h: Harness, arm: str, count: int = 8) -> ArmReport:
             continue
         got = h.run_build(case)
         crashed = got.exit.startswith("crash")
-        if ok and crashed and got.exit.endswith("SIGABRT"):
-            # An assertion of the build that no row's `requires` states
+        if ok and crashed and got.exit.endswith(("SIGABRT", "SIGSEGV")):
+            # An assertion of the build that no row's `requires` states, or on a build without
+            # assertions the fault that follows
             report.asserted += 1
             continue
         if not ok:
@@ -586,6 +854,9 @@ def sweep_arm(h: Harness, arm: str, count: int = 8) -> ArmReport:
                 if report.invalid >= 3 and report.cases == 0:
                     # A fatal error costs a second: the pool does not suit the arm
                     break
+            elif want == "SIGABRT":
+                # A row's assertion that no `requires` states, hit in the evaluator's C call
+                report.asserted += 1
             else:
                 report.status = "mismatch"
                 report.mismatches.append(f"{case}: the evaluator ended with {want}, "

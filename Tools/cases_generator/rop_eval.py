@@ -25,7 +25,7 @@ import ctypes
 import math
 import struct
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 import rop_cgen
@@ -33,8 +33,8 @@ import rop_expand
 import rop_layouts
 import rop_facts
 from rop_catalog import CONVENTIONS, BuiltinType, DebtKind, RowKind, Scalar, SchemaCtor
-from rop_check import Program, enum_of_member, fixed_locals
-from rop_model import (DISCARD, Branch, BoolLit, Call, CallTerm, Cases, Exit, Operand, Extern,
+from rop_check import COUNT, TAKE_RANGE, Program, enum_of_member, expand_debts, fixed_locals
+from rop_model import (DISCARD, GuardedKind, Branch, BoolLit, Call, CallTerm, Cases, Exit, Operand, Extern,
                        FieldRef, Goto, Guard, HandleType, InlineKind, Let, Name, Nat, Null, Publish,
                        PtrKind, ScalarType, SchemaType, SpanLit, WordKind)
 
@@ -83,12 +83,12 @@ class RealMemory:
     "The process's memory"
 
     def load(self, addr: int, t: str):
-        if addr < 4096:
+        if not 4096 <= addr < 1 << 64:
             raise MemoryError(f"load of {t} at {addr:#x}")
         return _CTYPES[t].from_address(addr).value
 
     def store(self, addr: int, t: str, x) -> None:
-        if addr < 4096:
+        if not 4096 <= addr < 1 << 64:
             raise MemoryError(f"store of {t} at {addr:#x}")
         _CTYPES[t].from_address(addr).value = x
 
@@ -358,6 +358,8 @@ class CLeaves:
     def call(self, x: Extern, args: list) -> tuple[str, tuple]:
         if x.name not in self.names:
             raise NotModelled(f"{x.name}: the build has no wrapper for this row")
+        if len(args) == len(x.params):
+            args = [a for p, a in zip(x.params, args) if not is_unwired(p.type)]
         wired = [p.type for p in x.params if not is_unwired(p.type)]
         words = tuple(to_word(t, a) for t, a in zip(wired, args, strict=True))
         index, payload = self.capi.rop_leaf(x.name, words)
@@ -393,18 +395,45 @@ def from_word(t, w: int):
     return w
 
 
+class RopSpan(ctypes.Structure):
+    "_PyRopSpan (pycore_rop_rows.h)"
+    _fields_ = [("frame", ctypes.c_void_p), ("head", ctypes.c_void_p), ("first", ctypes.c_int),
+                ("count", ctypes.c_int), ("nhead", ctypes.c_int), ("fixed", ctypes.c_int)]
+
+
+class RopSrcs(ctypes.Structure):
+    "_PyRopSrcs (pycore_rop_rows.h)"
+    MAX = 4
+    _fields_ = [("frame", ctypes.c_void_p), ("n", ctypes.c_uint8), ("local", ctypes.c_uint8 * 4),
+                ("home", ctypes.c_void_p * 4)]
+
+
 @dataclass
 class WordState:
     """The operands of one word and the frame's homes.  `homes` maps a home
     operand to its slot index, `local` a home operand to whether its slot is a
     local's (the word's flags); an arm that fixes the class ignores `local`.
     `imms` holds immediates and enum members (member name as a string), `fb`
-    the address of the feedback entry."""
+    the address of the feedback entry, `values` the operands whose value is an
+    address (a name operand's interned string) and `env` the build's `thread`,
+    `frame`, `site` and `next_head`: the slots are the frame's own homes."""
     slots: "ctypes.Array"
     homes: dict[str, int] = field(default_factory=dict)
     local: dict[str, bool] = field(default_factory=dict)
     imms: dict[str, object] = field(default_factory=dict)
     fb: int = 0
+    values: dict[str, int] = field(default_factory=dict)
+    env: dict[str, int] = field(default_factory=dict)
+    # Each span operand's first element among the word's spans and its count, and
+    # the word's geometry: the head's element fields and the fixed operand words
+    spans: dict[str, tuple[int, int]] = field(default_factory=dict)
+    geometry: tuple[int, int] = (0, 0)
+    # The frame slot of each element of a span operand, and how many slots are locals
+    span_slots: dict[str, list[int]] = field(default_factory=dict)
+    nlocals: int = 0
+    # An Args operand: the slot of each of its operands and whether it is a local's.  The
+    # operand names the call word (`site`); its temporaries are the call's to spend
+    args: dict[str, list[tuple[int, bool]]] = field(default_factory=dict)
 
     def addr(self, index: int) -> int:
         return ctypes.addressof(self.slots) + 8 * index
@@ -438,7 +467,9 @@ class Interpreter:
 
     def run(self, arm, ws: WordState) -> Outcome:
         flat = rop_expand.flatten(self.program, arm)
-        self.arm, self.ws = arm, ws
+        self.arm, self.ws, self.flat = arm, ws, flat
+        # Memory that the run's values point into (a recipe made by fb.MakeRecipe)
+        self.keep: list = []
         self.env: dict[str, object] = {}
         self.acquired: set[str] = set()
         label = "entry"
@@ -515,8 +546,23 @@ class Interpreter:
         if isinstance(e, Call):
             return self.call(e)
         if isinstance(e, SpanLit):
-            raise NotModelled(f"{self.arm.name}: a span of homes")
+            return self.srcs(e)
         raise NotModelled(f"{self.arm.name}: expression {e}")
+
+    def span(self, first: int, count: int) -> int:
+        "A `_PyRopSpan` of the word: the address of the struct that a row reads its homes through"
+        s = RopSpan(self.ws.env["frame"], self.ws.env["site"], first, count, *self.ws.geometry)
+        self.keep.append(s)
+        return ctypes.addressof(s)
+
+    def srcs(self, e: SpanLit) -> int:
+        "A `_PyRopSrcs`: the homes and local flags of the listed operands"
+        s = RopSrcs(self.ws.env["frame"], len(e.items))
+        for i, item in enumerate(e.items):
+            s.local[i] = self.is_local(item.name)
+            s.home[i] = self.ws.addr(self.ws.homes[item.name])
+        self.keep.append(s)
+        return ctypes.addressof(s)
 
     def name(self, n: str):
         if n in self.env:
@@ -524,6 +570,10 @@ class Interpreter:
         ws = self.ws
         if n in ws.homes:
             return ws.addr(ws.homes[n])
+        if n in ws.args:
+            return ws.env["site"]
+        if n in ws.values:
+            return ws.values[n]
         if n in ws.imms:
             v = ws.imms[n]
             if isinstance(v, str):
@@ -531,6 +581,10 @@ class Interpreter:
             return v
         if n == "fb":
             return ws.fb
+        if n in ws.env:
+            return ws.env[n]
+        if n in ws.spans:
+            return self.span(*ws.spans[n])
         found = enum_of_member(self.program.enums, n)
         if found is not None:
             return self.cx.enum(*found)
@@ -558,6 +612,10 @@ class Interpreter:
             return True
         if c == rop_expand.UNLOCK:
             return None
+        if c == COUNT:
+            return ws.spans[e.args[0].name][1]
+        if c == TAKE_RANGE:
+            return self.take_range(e)
         if c == "fb.Candidate":
             return self.candidate(e.args[0].name)
         if c in rop_layouts.FIELD_OPS:
@@ -565,8 +623,32 @@ class Interpreter:
         x = self.program.externs.get(c)
         if x is None:
             raise NotModelled(f"{self.arm.name}: the operation {c}")
+        # A row that the build dispatches on its operand's type has a second entry for
+        # the listed operands (a `_PyRopSrcs`), beside the one for a span of the word
+        listed = replace(x, name=x.name + ".srcs")
+        if any(isinstance(a, SpanLit) for a in e.args) and self.leaves.has(listed):
+            x = listed
         _, values = self.call_row(x, [self.eval(a) for a in e.args])
         return values[0] if values else None
+
+    def take_range(self, e: Call) -> None:
+        """own.TakeRange: the owners of a span's items into a field's array, a local's with
+        a count of its own and a temporary's moved out of its home (_PyEval_rop_take_items)"""
+        base, ref, span, first, n = e.args
+        cx, ws = self.cx, self.ws
+        f = self.program.layouts.field(ref.layout, ref.field)
+        addr = u64(self.eval(base)) + cx.off(ref.path)
+        if isinstance(f.kind, PtrKind):
+            addr = cx.load(addr, "u64")
+        addr += self.eval(ref.index) * 8
+        first, n = self.eval(first), self.eval(n)
+        for i, slot in enumerate(ws.span_slots[span.name][first:first + n]):
+            w = ws.slots[slot]
+            if slot < ws.nlocals:
+                w = dup(cx, w)
+            else:
+                ws.slots[slot] = 0
+            cx.store(addr + 8 * i, "u64", w)
 
     def candidate(self, name: str) -> int:
         "The handler id of the arm that a specialisation installs: the arm, or the word's member"
@@ -599,13 +681,21 @@ class Interpreter:
             cx.store(addr, t, self.eval(e.args[2]))
             return old
         if c == rop_layouts.AS:
-            return self.eval(e.args[0])
+            # A view of a value is the object's address, without the no-count tag
+            return object_of(cx, self.eval(e.args[0]))
         if c == rop_layouts.TYPE_OBJECT:
             return cx.addr(BuiltinType[e.args[0].name].value)
         if c == rop_layouts.FB_LOAD:
-            raise NotModelled(f"{self.arm.name}: fb.Load")
-        if c in (rop_layouts.INIT_FIELD, rop_layouts.MAKE_RECIPE):
+            return self.fb_load(e)
+        if c == rop_layouts.MAKE_RECIPE:
+            return self.make_recipe(e)
+        if c == rop_layouts.INIT_FIELD:
             raise NotModelled(f"{self.arm.name}: {c}")
+        if c == rop_layouts.MANAGED_DICT:
+            # The dict pointer of the managed-dict word that precedes the object
+            return cx.load(self.eval(e.args[0]) + s64(cx.k("MANAGED_DICT_OFFSET")), "u64")
+        if len(e.args) != 2:
+            raise NotModelled(f"{self.arm.name}: the operation {c}")
         a, b = (self.eval(x) for x in e.args)
         if c == "arith.Eq":
             return a == b
@@ -623,14 +713,61 @@ class Interpreter:
             return s64(ops[c]())
         raise NotModelled(f"{self.arm.name}: the operation {c}")
 
+    def make_recipe(self, e: Call) -> int:
+        "fb.MakeRecipe: a recipe value, in memory of the run, with the fields named and the others zero"
+        lays, cx = self.program.layouts, self.cx
+        layout = e.args[0].layout
+        buf = ctypes.create_string_buffer(cx.build.sizes[layout])
+        self.keep.append(buf)
+        base = ctypes.addressof(buf)
+        for ref, v in zip(e.args[0::2], e.args[1::2]):
+            f = lays.field(ref.layout, ref.field)
+            at = base + cx.off(ref.path)
+            value = self.eval(v)
+            if isinstance(f.kind, (InlineKind, GuardedKind)):
+                ctypes.memmove(at, value, cx.build.sizes[ref.path])
+            else:
+                t = access_name(f.kind)
+                _CTYPES[t].from_address(at).value = (
+                    bool(value) if t == "bool" else value if t == "f64" else _wrap(t, value))
+        return base
+
+    def fb_load(self, e: Call):
+        "fb.Load: a field of the site's entry or of a recipe, at the layout's offset in the build"
+        base, name = e.args
+        t = self.flat.types.get(base.name) if isinstance(base, Name) else None
+        lay = self.program.layouts.of_schema_type(t) if isinstance(t, SchemaType) else None
+        if lay is None:
+            raise NotModelled(f"{self.arm.name}: fb.Load of {base}")
+        f = self.program.layouts.field(lay.name, name.name)
+        addr = u64(self.eval(base)) + self.cx.off(f"{lay.name}.{f.name}")
+        if isinstance(f.kind, InlineKind):
+            return addr
+        return self.cx.load(addr, access_name(f.kind))
+
     def publish(self, s: Publish) -> None:
         "rop_cgen.ArmLowerer.lower_publish: clear and read, write, then close in order"
         ws, cx = self.ws, self.cx
-        if any(b.vector or b.owners for b in s.bindings):
-            raise NotModelled(f"{self.arm.name}: a vector binding")
+        if any(b.owners for b in s.bindings):
+            raise NotModelled(f"{self.arm.name}: an owners binding")
+        operands = {p.name: p.type for p in self.program.families[self.arm.family].params}
+        s = replace(s, debts=expand_debts(s.debts, operands))
+        moved = set()
+        for b in s.bindings:
+            if b.vector:
+                # _PyRop_MoveInOrder, _PyRop_CopyHomes: each pair in order, a destination vacant
+                src = b.value.args[0].name if isinstance(b.value, Call) else b.value.name
+                for to, frm in zip(ws.span_slots[b.target], ws.span_slots[src]):
+                    if b.dup:
+                        ws.slots[to] = dup(cx, ws.slots[frm])
+                    else:
+                        ws.slots[to], ws.slots[frm] = ws.slots[frm], 0
+                        moved.add(src)
         spent: dict[str, int] = {}
         olds: dict[str, int] = {}
         for d in s.debts:
+            if d.subject in ws.spans or d.subject in ws.args:
+                continue
             if d.kind in (DebtKind.spent, DebtKind.old) and d.subject not in ws.homes:
                 raise NotModelled(f"{self.arm.name}: {d.kind.value} {d.subject}")
             if d.kind is DebtKind.spent:
@@ -642,11 +779,31 @@ class Interpreter:
             elif d.kind is DebtKind.old:
                 olds[d.subject] = ws.slots[ws.homes[d.subject]]
         values = [(b.target, 0 if isinstance(b.value, Null) else self.eval(b.value))
-                  for b in s.bindings]
+                  for b in s.bindings if not b.vector]
         for target, v in values:
             ws.slots[ws.homes[target]] = v
+        bound = {ws.homes[b.target] for b in s.bindings if not b.vector and b.target in ws.homes}
         for d in s.debts:
-            if d.kind is DebtKind.spent:
+            if d.subject in ws.args:
+                if d.kind is DebtKind.spent:
+                    # _PyRop_SpendArgs: each temporary but the one that a binding now holds is
+                    # taken in order, then the owners close in reverse
+                    owners = []
+                    for slot, local in ws.args[d.subject]:
+                        if not local and slot not in bound:
+                            owners.append(ws.slots[slot])
+                            ws.slots[slot] = 0
+                    for w in reversed(owners):
+                        close(cx, w, self.dealloc)
+            elif d.subject in ws.spans:
+                if d.kind is DebtKind.spent and d.subject not in moved:
+                    # _PyRop_CloseSpan: every home is cleared, then each owner closes
+                    taken = [ws.slots[i] for i in ws.span_slots[d.subject]]
+                    for i in ws.span_slots[d.subject]:
+                        ws.slots[i] = 0
+                    for w in taken:
+                        close(cx, w, self.dealloc)
+            elif d.kind is DebtKind.spent:
                 close(cx, spent[d.subject], self.dealloc)
             elif d.kind is DebtKind.owned:
                 close(cx, self.env[d.subject], self.dealloc)
@@ -657,9 +814,16 @@ class Interpreter:
         return fixed_locals(self.program, self.arm).get(operand) is False
 
 
+def _wrap(t: str, v: int) -> int:
+    "v as the integer type t holds it"
+    bits = 8 * ctypes.sizeof(_CTYPES[t])
+    v &= (1 << bits) - 1
+    return v - (1 << bits) if t.startswith("i") and v >> (bits - 1) else v
+
+
 def access_name(kind) -> str:
     "The memory type name of a field element"
-    if isinstance(kind, (WordKind, PtrKind, InlineKind)):
+    if isinstance(kind, (WordKind, PtrKind, InlineKind, GuardedKind)):
         return "u64"
     return {
         Scalar.Bool: "bool", Scalar.U8: "u8", Scalar.U16: "u16", Scalar.U32: "u32",

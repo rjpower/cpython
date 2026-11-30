@@ -46,15 +46,26 @@ rop_bits(double d)
     return bits;
 }
 
-/* The first word of a struct that a row returns by value or writes through
- * its last parameter: a recipe or a span of items, which the evaluator treats
- * as one opaque value */
+/* A struct that a row returns by value or writes through its last parameter
+ * (a recipe, a span of items): its bytes are copied to a scratch slot and the
+ * word is the slot's address, which the evaluator reads fields through or
+ * hands on to the next row, which decodes the struct from it.  A slot lives
+ * until the ring comes round again, which is longer than an arm runs. */
+#define ROP_SCRATCH_SLOTS 64
+#define ROP_SCRATCH_BYTES 256
+
+static _Alignas(16) char rop_scratch[ROP_SCRATCH_SLOTS][ROP_SCRATCH_BYTES];
+static unsigned rop_scratch_next;
+
 static uint64_t
 rop_struct_word(const void *p, size_t size)
 {
-    uint64_t w = 0;
-    memcpy(&w, p, size < sizeof w ? size : sizeof w);
-    return w;
+    if (size > ROP_SCRATCH_BYTES) {
+        Py_FatalError("rop_struct_word: a struct larger than a scratch slot");
+    }
+    char *slot = rop_scratch[rop_scratch_next++ % ROP_SCRATCH_SLOTS];
+    memcpy(slot, p, size);
+    return (uint64_t)(uintptr_t)slot;
 }
 
 #include "rop_eval_table.c.h"
@@ -269,6 +280,101 @@ list_item(PyObject *list, Py_ssize_t i)
 
 #define ROP_FB_BYTES (((size_t)IR_FB_SHARED) << IR_FB_UNIT_SHIFT)
 
+/* An executing copy of a template code's words, with its frame.  rop_run()
+ * runs the frame; rop_open() hands it to the evaluator, whose arm reads
+ * the frame, the thread and the word's address as the build's arm does. */
+typedef struct {
+    char *mem;
+    PyCodeObject *code;
+    _PyCodeExec *orig;
+    _PyCodeExec *copy;
+    _PyInterpreterFrame *frame;
+} RopCopy;
+
+static void
+rop_copy_release(RopCopy *c)
+{
+    c->code->_co_exec = c->orig;
+    free(c->mem);
+    c->mem = NULL;
+}
+
+/* Make the copy of func's code with the given words, the feedback bytes
+ * written at the entries and a pushed, unlinked frame whose homes are NULL
+ * but for the given slots.  Returns 0, or -1 with an exception set. */
+static int
+rop_copy_make(PyObject *func, PyObject *words, PyObject *slots, PyObject *fb, RopCopy *c)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    PyCodeObject *code = (PyCodeObject *)PyFunction_GET_CODE(func);
+    _PyCodeExec *orig = _PyCode_GetExec(code);
+    if (orig == NULL) {
+        return -1;
+    }
+    Py_ssize_t nw = PyList_GET_SIZE(words);
+    size_t before = ROP_FB_BYTES + sizeof(_PyFbHeader) + sizeof(_PyFbBlock);
+    size_t total = before + sizeof(_PyCodeExec) + (size_t)(nw + 1) * sizeof(_PyIRWord);
+    char *mem = calloc(1, total);
+    if (mem == NULL) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    _PyFbBlock *block = (_PyFbBlock *)(mem + ROP_FB_BYTES + sizeof(_PyFbHeader));
+    block->size = (uint32_t)(ROP_FB_BYTES + sizeof(_PyFbHeader) + sizeof(_PyFbBlock));
+    _PyCodeExec *copy = (_PyCodeExec *)(block + 1);
+    *copy = *orig;
+    copy->words = (_PyIRWord *)(copy + 1);
+    copy->nwords = (uint32_t)nw;
+    copy->observe = NULL;
+    copy->jit_unit = NULL;
+    copy->jit_entries = NULL;
+    copy->jit_heat = 0;
+    for (Py_ssize_t i = 0; i < nw; i++) {
+        copy->words[i] = PyLong_AsUnsignedLongLongMask(list_item(words, i));
+    }
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(fb); i++) {
+        unsigned long field;
+        const char *data;
+        Py_ssize_t n;
+        if (!PyArg_ParseTuple(list_item(fb, i), "ky#", &field, &data, &n)) {
+            goto error;
+        }
+        if (field > IR_FB_SHARED || (field << IR_FB_UNIT_SHIFT) + n > ROP_FB_BYTES + sizeof(_PyFbHeader)) {
+            PyErr_SetString(PyExc_ValueError, "feedback entry out of range");
+            goto error;
+        }
+        memcpy((char *)_PyIR_FbEntry(copy->words, (uint32_t)field), data, n);
+    }
+    _PyInterpreterFrame *frame = _PyThreadState_PushFrame(tstate, code->co_framesize);
+    if (frame == NULL) {
+        PyErr_NoMemory();
+        goto error;
+    }
+    /* The frame and the handlers find the executing copy through the code */
+    code->_co_exec = copy;
+    memset(frame->base, 0, (size_t)_PyCode_GetIR(code)->nslots * sizeof(PyValue));
+    _PyFrame_Initialize(tstate, frame, PyValue_DUP(PyValue_FromObjectBorrow(func)),
+                        NULL, code, frame->base, NULL);
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(slots); i++) {
+        unsigned long index;
+        unsigned long long word;
+        if (!PyArg_ParseTuple(list_item(slots, i), "kK", &index, &word)) {
+            PyErr_Clear();
+            Py_FatalError("rop_run: bad slot");
+        }
+        frame->base[index].bits = word;
+    }
+    c->mem = mem;
+    c->code = code;
+    c->orig = orig;
+    c->copy = copy;
+    c->frame = frame;
+    return 0;
+error:
+    free(mem);
+    return -1;
+}
+
 /* rop_run(func, words, slots, fb) -> (0, word) when the frame returns, with
  * the reference of an object word passed on, or (1, exception) when it
  * raises.  words are the code, slots a list of (index, word) for the frame's
@@ -282,64 +388,11 @@ rop_run(PyObject *Py_UNUSED(module), PyObject *args)
         return NULL;
     }
     PyThreadState *tstate = _PyThreadState_GET();
-    PyCodeObject *code = (PyCodeObject *)PyFunction_GET_CODE(func);
-    _PyCodeExec *orig = _PyCode_GetExec(code);
-    if (orig == NULL) {
+    RopCopy c;
+    if (rop_copy_make(func, words, slots, fb, &c) < 0) {
         return NULL;
     }
-    Py_ssize_t nw = PyList_GET_SIZE(words);
-    size_t before = ROP_FB_BYTES + sizeof(_PyFbHeader) + sizeof(_PyFbBlock);
-    size_t total = before + sizeof(_PyCodeExec) + (size_t)(nw + 1) * sizeof(_PyIRWord);
-    char *mem = calloc(1, total);
-    if (mem == NULL) {
-        return PyErr_NoMemory();
-    }
-    _PyFbBlock *block = (_PyFbBlock *)(mem + ROP_FB_BYTES + sizeof(_PyFbHeader));
-    block->size = (uint32_t)(ROP_FB_BYTES + sizeof(_PyFbHeader) + sizeof(_PyFbBlock));
-    _PyCodeExec *copy = (_PyCodeExec *)(block + 1);
-    *copy = *orig;
-    copy->words = (_PyIRWord *)(copy + 1);
-    copy->nwords = (uint32_t)nw;
-    copy->observe = NULL;
-    copy->jit_unit = NULL;
-    copy->jit_entries = NULL;
-    copy->jit_heat = 0;
-    PyObject *result = NULL;
-    for (Py_ssize_t i = 0; i < nw; i++) {
-        copy->words[i] = PyLong_AsUnsignedLongLongMask(list_item(words, i));
-    }
-    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(fb); i++) {
-        unsigned long field;
-        const char *data;
-        Py_ssize_t n;
-        if (!PyArg_ParseTuple(list_item(fb, i), "ky#", &field, &data, &n)) {
-            goto done;
-        }
-        if (field > IR_FB_SHARED || (field << IR_FB_UNIT_SHIFT) + n > ROP_FB_BYTES + sizeof(_PyFbHeader)) {
-            PyErr_SetString(PyExc_ValueError, "feedback entry out of range");
-            goto done;
-        }
-        memcpy((char *)_PyIR_FbEntry(copy->words, (uint32_t)field), data, n);
-    }
-    _PyInterpreterFrame *frame = _PyThreadState_PushFrame(tstate, code->co_framesize);
-    if (frame == NULL) {
-        PyErr_NoMemory();
-        goto done;
-    }
-    /* The frame and the handlers find the executing copy through the code */
-    code->_co_exec = copy;
-    _PyFrame_Initialize(tstate, frame, PyValue_DUP(PyValue_FromObjectBorrow(func)),
-                        NULL, code, frame->base, NULL);
-    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(slots); i++) {
-        unsigned long index;
-        unsigned long long word;
-        if (!PyArg_ParseTuple(list_item(slots, i), "kK", &index, &word)) {
-            PyErr_Clear();
-            Py_FatalError("rop_run: bad slot");
-        }
-        frame->base[index].bits = word;
-    }
-    PyValue r = _PyEval_EvalFrameValue(tstate, frame, 0);
+    PyValue r = _PyEval_EvalFrameValue(tstate, c.frame, 0);
     PyObject *exc = NULL;
     if (r.bits == 0) {
         exc = PyErr_GetRaisedException();
@@ -348,16 +401,62 @@ rop_run(PyObject *Py_UNUSED(module), PyObject *args)
          * clearing a frame reads it. */
         PyException_SetTraceback(exc, Py_None);
     }
-    code->_co_exec = orig;
+    PyObject *result;
     if (exc != NULL) {
         result = Py_BuildValue("(iN)", 1, exc);
     }
     else {
         result = Py_BuildValue("(iK)", 0, (unsigned long long)r.bits);
     }
-done:
-    free(mem);
+    rop_copy_release(&c);
     return result;
+}
+
+/* rop_open(func, words, slots, fb, field) -> (token, frame, base, head, entry, thread):
+ * the copy and frame of rop_run(), left for the evaluator instead of run: the
+ * addresses of the frame, its homes, the word at words[0] and the feedback
+ * entry of the given field, and of the thread state.  rop_close(token) clears
+ * the frame, whose homes the caller has emptied, and frees the copy. */
+static PyObject *
+rop_open(PyObject *Py_UNUSED(module), PyObject *args)
+{
+    PyObject *func, *words, *slots, *fb;
+    unsigned long field;
+    if (!PyArg_ParseTuple(args, "O!O!O!O!k", &PyFunction_Type, &func, &PyList_Type, &words,
+                          &PyList_Type, &slots, &PyList_Type, &fb, &field)) {
+        return NULL;
+    }
+    if (field > IR_FB_SHARED) {
+        PyErr_SetString(PyExc_ValueError, "feedback field out of range");
+        return NULL;
+    }
+    RopCopy *c = PyMem_Malloc(sizeof *c);
+    if (c == NULL) {
+        return PyErr_NoMemory();
+    }
+    if (rop_copy_make(func, words, slots, fb, c) < 0) {
+        PyMem_Free(c);
+        return NULL;
+    }
+    return Py_BuildValue("(KKKKKK)", (unsigned long long)(uintptr_t)c,
+                         (unsigned long long)(uintptr_t)c->frame,
+                         (unsigned long long)(uintptr_t)c->frame->base,
+                         (unsigned long long)(uintptr_t)c->copy->words,
+                         (unsigned long long)(uintptr_t)_PyIR_FbEntry(c->copy->words, (uint32_t)field),
+                         (unsigned long long)(uintptr_t)_PyThreadState_GET());
+}
+
+static PyObject *
+rop_close(PyObject *Py_UNUSED(module), PyObject *token)
+{
+    RopCopy *c = (RopCopy *)(uintptr_t)PyLong_AsUnsignedLongLong(token);
+    if (c == NULL && PyErr_Occurred()) {
+        return NULL;
+    }
+    _PyEval_FrameClearAndPop(_PyThreadState_GET(), c->frame);
+    rop_copy_release(c);
+    PyMem_Free(c);
+    Py_RETURN_NONE;
 }
 
 static PyMethodDef test_methods[] = {
@@ -365,6 +464,8 @@ static PyMethodDef test_methods[] = {
     {"rop_die_quietly", rop_die_quietly, METH_NOARGS},
     {"rop_shape", rop_shape, METH_O},
     {"rop_run", rop_run, METH_VARARGS},
+    {"rop_open", rop_open, METH_VARARGS},
+    {"rop_close", rop_close, METH_O},
     {"rop_build", rop_build, METH_NOARGS},
     {"rop_leaf_names", rop_leaf_names, METH_NOARGS},
     {"rop_leaf", rop_leaf, METH_VARARGS},

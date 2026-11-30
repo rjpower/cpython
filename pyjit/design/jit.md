@@ -56,14 +56,14 @@ matters.
 - **The tracing JIT** records a hot loop as a path log in the observing
   evaluator.  It compiles the trace afterwards from the `py` words,
   their templates, per-word feedback and the log, to x86-64 through SSA over
-  field operations.  Exits restore the frame slots from snapshots.
-  - Every site that enters a Python frame in place is inlined by one
-    rule.
-  - Recursion and over-deep calls become residual calls in a nested
-    activation.
-- **Next** (§8): inlining or a frame-push residual entry, visible
-  leaves, a compiled side-trace transfer, and the helpers that wait for
-  DSL constructs.
+  field operations.  Exits restore every frame's slots from snapshots.
+  - Exact, bound-method, plan and `__init__` calls are inlined with real
+    frames.
+  - Recursion, over-deep calls and the other call sites become residual
+    calls in a nested activation.
+- **Next** (§8): visible arithmetic leaves, the remaining refusals, more
+  frame entries, a compiled side-trace transfer, and the helpers that
+  wait for DSL constructs.
 
 ## 1. Principles
 
@@ -641,8 +641,8 @@ array field `L.f` of `%o`:
 - The C lowering depends on the source's type: for an `Args` operand,
   `_PyRop_TakeRange`, which reads one operand word per four operands; for a
   span, `_PyEval_rop_take_items`, from the span's element `first`.  The
-  trace lowering is a loop of `own.Take` and `obj.InitField`; it is part of
-  the tracing work (§8.1).
+  trace lowering is a loop of `own.Take` and `obj.InitField`, which an
+  inlined push expands (§6.6).
 - Its users are `frame.PushExact` and `frame.PushBoundExact` (the call
   window into the callee's slots) and `obj.BuildTuple` (the items into the
   tuple).
@@ -1447,7 +1447,7 @@ convention `Py_IR_TAIL_CC` has three forms:
 | Item | Design |
 |---|---|
 | Root traces | Loops: a trace starts at the target of a hot interruptible backedge (`py.Jump.Warm`) and closes there. |
-| Calls | In the test modes, a call into Python code runs as a residual call (§6.6).  In `on` mode, a recording ends at it.  Inlining every site that enters a Python frame in place, with real frames to depth 8, is a next step (§6.6, §8.1). |
+| Calls | A call into Python code at an exact, bound-method, plan or `__init__` site is inlined with real frames, to depth 8 (§6.6).  Other calls into Python run as residual calls in the test modes; in `on` mode a recording ends at them. |
 | Native calls | Leaf calls with declared effects. |
 | Side traces | From hot exits, linked through the frame homes. |
 | Nested loops | An inner loop's exit grows a side trace that links back to the inner trace, forming a trace tree. |
@@ -1462,18 +1462,29 @@ convention `Py_IR_TAIL_CC` has three forms:
     to a plain jump.
   - A tree that exits too often is retired.  Every 1,024
     exits of a tree, the manager compares the passes of the root's header
-    with the exits: below 4 passes per exit, it unlinks the whole tree and
-    blacklists the loop.  The root's header counts a pass with one
+    with the exits: below 8 passes per exit, it unlinks the whole tree and
+    blacklists the loop.  The ratio is measured: an inner comprehension's
+    tree that earns about 6 passes per exit runs more instructions than the
+    baseline.  The root's header counts a pass with one
     instruction per iteration.
 - **Modes.**  `PYTHON_TRACE=off|on|always`, honoured only with the
   baseline on.  `always` sets thresholds to 1.  Two stress modes check
   exits: `exits` (every guard fails on a seeded pseudo-random schedule)
-  and `deopt` (every snapshot point exits).  Three rules keep tracing from
-  costing more than the baseline, and apply in `on` mode only: a
-  recording ends at a call into Python code (§6.6); a generator abort
-  blacklists the loop at its first abort; and a thrashing tree is
-  retired.  The test modes trace every call and generator, and never
-  retire a tree.
+  and `deopt` (every snapshot point exits).  Four rules keep tracing from
+  costing more than the baseline, and apply in `on` mode only:
+  - a recording ends at a call into Python code that the compiler cannot
+    inline (§6.6);
+  - a trace that calls a binary arithmetic leaf out of line
+    (`leaf.int_binary`, `int_op_admits`, `float_value`, `float_op_admits`,
+    `float_operands`) is dropped, and its loop or exit blacklisted, at the
+    first attempt (cause `dear`).  The interpreter inlines those bodies,
+    and the call with its spills costs more than the trace saves: tracing
+    on over off ran 1.15 to 1.53 times the instructions per loop;
+  - a generator abort blacklists the loop at its first abort;
+  - a thrashing tree is retired.
+
+  The test modes trace every call and generator, install dear traces, and
+  never retire a tree.
 
 ### 6.2 Recording: the path log
 
@@ -1508,7 +1519,9 @@ convention `Py_IR_TAIL_CC` has three forms:
   leaves no mark on the edge or the facts, the generator emits
   `IR_LOG_CASE(k)` on each case edge.  It expands to nothing in the
   normal evaluator, and to a bit test and a log write in the observing
-  one.
+  one.  A `cf.Branch` on a field of a leaf case's payload (a recipe's
+  `values_layout`, for example) logs its edge the same way, and a branch
+  dominated by a branch on the same condition counts as settled.
 - **Size.**  The log holds at most 2,000 entries of a few tens of bytes,
   in the thread state.
 - **Residual sites.**  At a residual site (§6.6) the recorder logs the
@@ -1656,7 +1669,9 @@ That is an extension (§8.3).
   pushed it (an op whose declared result is a `NewFrame`), defined before
   the snapshot.  The innermost frame resumes at the snapshot's word.  A
   caller resumes at its call word, which the op table marks by its arm's
-  declared enter exit (`enters`).  A frame pointer stays live to every
+  declared enter exit (`enters`).  An inlined `__init__` call has two
+  frames: the cleanup shim (`_Py_InitCleanup`), which waits at its first
+  word and holds the instance, and the initializer.  A frame pointer stays live to every
   snapshot that names it, so allocation keeps it in a register or a spill
   slot.
 - **Restore actions.**  Each home names its frame and slot, and says how an
@@ -1699,7 +1714,10 @@ That is an extension (§8.3).
   innermost frame in the template evaluator
   (§6.3), which disposes of every owner the word holds.  It has no
   releases.  A row that runs Python uses it for the edges the trace does
-  not follow and for the `disturbed` guard.
+  not follow and for the `disturbed` guard.  When the rest of the word
+  leaves by redirect (a call's end poll met a loop switch, which sends the
+  frame to the switch word), the exit dispatches the frame at its
+  `return_pc`, as the evaluator's redirect does.
 - One walker enumerates every reference an instruction holds: its
   operands and keeper, then its snapshot's homes, committed homes,
   releases, payload and captures, each with its role.  Naming, dead code,
@@ -1762,27 +1780,55 @@ drains in `close_dispatch` (§2.5).
 
 ### 6.6 Calls
 
-**Inlining: one rule for every frame entry.**  The compiler does not
-inline yet: a trace holds only the root's frame, and every call into
-Python runs as a residual call (below).  The rule is the design for
-inlining (§8.1).
-- The 25 `frame.Enter` sites cover the `py.Call`, `py.CallKw` and
-  `py.CallEx` families, `py.GetAttr.Property`,
-  `py.GetAttr.GetattributeOverridden` and `py.GetAttr.Generic`,
-  `py.GetItem.Getitem` and `py.GetItem.Generic`, `py.ForIter.Generic`,
-  and others.  Each is checks, a `frame.Push*` macro (`frame.Allocate`
-  with `obj.InitField`s, plus binding leaves where needed), then
-  `frame.Enter`.
-- Compilation expands the macro, keeps `frame.Enter`, and goes on with
-  the callee's log entries.
-- The callee is fixed by a function-version guard.  The version comes
-  from feedback at exact and generic sites, or from the log's frame
-  event.
-- `py.Return.*` is visible: the callee's locals are closed, the caller's
-  destination slot is stored, then `frame.Leave`, then a guard on the caller's
-  continuation.
-- The depth limit is 8.  Generator and observed arms (`py.ForIter.Gen`,
-  `py.Send.*`, `py.Call.Generator`, `py.*.Observed`) are not inlined.
+**Inlining.**  A call whose callee the log entered is compiled in line,
+with real frames, as LuaJIT keeps callee slots in its own stack.
+- **Sites.**  Five arms inline (`_PyTrace_InlinesCall`):
+  - `py.Call.Exact` and `py.Call.BoundExact`: the push macro
+    (`frame.Allocate`, `obj.InitField`s, `own.TakeRange`) is expanded
+    in the trace;
+  - `py.Call.PyGeneral` and `py.CallKw.Plan`: the binder `@push_plan` runs
+    as a leaf that returns the bound frame.  Its result is a `NewFrame`,
+    and its failure edge leaves by a continuation;
+  - `py.Call.Init`: `@push_init` pushes two frames, the cleanup shim
+    (`_Py_InitCleanup`), which holds the instance, and the initializer.
+
+  The other `frame.Enter` sites (`py.CallEx`, `py.GetAttr.Property`,
+  `py.GetItem.Getitem`, `py.ForIter.Generic` and the rest) run
+  residually.
+- **The callee guard.**  The log's callee must be the function named by
+  the site's feedback entry; otherwise the call runs residually.  The trace
+  guards that function's version at the push.  An `__init__` call also
+  guards `Frame.executable` at the initializer's first word, because the
+  class's version does not cover a replaced `__code__`.
+- **Levels.**  `frame.Enter` stores the links eagerly: the caller's
+  `instr_ptr` and `return_pc`, the destination, the thread's current
+  frame and the recursion budget.  It switches the compiler to the
+  callee's level, which has its own home map.  The pushed arguments are
+  dirty homes of the callee.  A binder's slots are already in memory, and
+  each is loaded at its first read.  Snapshots inside the callee list
+  every frame (§6.5).
+- **Returns.**  An inlined return is `py.Return.Empty`, the arm for a
+  frame whose scratch is vacant.  It tests `frame.Unobserved`, flushes
+  the callee's homes, and retires the frame with `@retire_frame_empty`,
+  which closes its slots and pops it.  The result goes to the caller's
+  destination home, and the compiler returns to the caller's level.  The
+  general retirement (`py.Return.Ordinary`, live scratch) is refused.
+  The leaf's `DeadFrame` operand retires that frame value.  The verifier
+  and pass 7 count the frame's committed homes as spent there, refuse a
+  dirty owner home of it, and refuse any later op or snapshot that names
+  it (`dead_frame` in the op table, generated from the declared operand
+  type).
+- **Not inlined:**
+  - a recursive call, or one past depth 8;
+  - generator and coroutine callees, and observed code (`py.ForIter.Gen`,
+    `py.Send.*`, `py.Call.Generator`, `py.*.Observed`);
+  - in `on` mode, a callee with the residual mark, which the manager sets
+    when a callee dominates an over-long log.
+
+  A test mode runs such a call residually; `on` mode ends the recording.
+- **Invalidation.**  A trace holds its inlined codes, is unlinked when one
+  of them becomes observed, and is reclaimed only when no running frame
+  is in its words.
 
 **Residual calls.**
 - A `py.Call` or `py.CallKw` word whose callee the log entered or ran
@@ -1808,11 +1854,14 @@ inlining (§8.1).
 - A residual call into Python costs more than the interpreter's in-place
   call, because it starts a nested activation of the evaluator (Appendix
   A.3).  A loop whose calls are residual runs more instructions than
-  the baseline.  So `on` mode records no call into Python
-  code: the recording ends at it (abort cause `call`), and a loop that
-  calls Python is not traced until calls inline.  Calls to C callees
-  compile.  The test modes (`always`, `exits`, `deopt`) trace every call,
-  so they exercise the residual path.
+  the baseline.  So `on` mode records through a call into Python only
+  when the call can be inlined: an inlining arm, one level (two for
+  `__init__`), within depth 8, not recursive, no residual mark, and room
+  in the log's code table.  Any other call into Python ends the recording
+  (abort cause `call`).  Calls to C callees compile.  The test modes
+  (`always`, `exits`, `deopt`) record every call and run what they cannot
+  inline residually.  When a compile is refused at a call, they retry up to
+  4 times with that call residual (`refused_call`).
 
 **Opaque calls.**  Native callables and generic protocols are `call.Leaf`s,
 and the Python they run is not recorded.  This includes user operators
@@ -1883,6 +1932,33 @@ after the edits.  Both run between passes 6 and 7.
   register allocator is in it.
 - One fact analysis serves the compiler, the rules, the passes and the
   backend (§3.2).  Its facts are of values and never die.
+
+**The trace IR in memory.**
+- **Instructions.**  An instruction is 24 bytes:
+  - an op;
+  - a rep and an ownership state;
+  - its operands, as 16-bit references into an operand pool;
+  - a snapshot;
+  - a keeper;
+  - a field;
+  - one immediate.
+
+  A trace is a line with at most one loop, so trace order is dominance
+  order.
+- **Named views and builders.**  Every op's operands and immediate are
+  named, from its `.rop` signature or its `TRACE_OPS` row.  Readers take a
+  generated view (`_PyTraceV_<op>_of(ir, k)`: `v.a`, `v.b`, a constant's
+  `value`, a field op's `at`), which an assert build checks is that op.
+  Hand emissions use a generated builder with named parameters.  Only the
+  walker, the rewriter, compaction and dumps treat every op alike, through
+  the generic `_PyTraceIR_Operands`.
+- **The compile zone.**  A compilation's memory comes from one zone: the
+  trace's arrays, every analysis and pass, the rewriter's tables, and the
+  verifier's and the backend's scratch.  The zone is a chunked bump
+  allocator held by the thread's recorder and reset after the trace is
+  installed, as V8's Zone; no pass frees anything.  The compiled trace,
+  its exits with their frames, homes, releases and continuations, and its
+  inlined codes are one block, sized before code generation.
 
 `InternalDocs/trace_passes.md` states the registry, the masks, the cost
 rule and the steps for adding a pass.
@@ -2080,14 +2156,33 @@ opaque operator calls, until the operator arms enter frames in place
   - The spill frame, with the saved registers, is bounded to one page
     (4,096 bytes).  A trace that needs more is refused, and its recording
     aborts with cause `frame`.
-- **Lowerings.**  The op table marks 50 ops for lowering to `x64`
+- **Lowerings.**  The op table marks 51 ops for lowering to `x64`
   code: the `val` ops, the `arith` ops, `obj.LoadField`,
   `obj.StoreField`, `obj.InitField`, `obj.AddressAt`, `own.Dup`,
-  `own.Close` and the `trace` ops.  215 other primitives are called out
-  of line through a generated copy of their C lowering.  89 rows have no
-  lowering: 88 leaves, and `trace.CallResidual`, which is declared and
-  unused.  The compiler refuses a loop that needs one.  Each machine
-  lowering is tested against the op's C lowering on generated values.
+  `own.Close` and the `trace` ops.  291 other rows and primitives are
+  called out of line through a generated copy of their C lowering.  13
+  rows have no copy, and the compiler refuses a loop that needs one:
+  - 7 take a value span, which the compiler does not gather;
+  - 3 are transfer rows;
+  - 3 have a parameter with no C type.
+
+  Each machine lowering is tested against the op's C lowering on
+  generated values.
+- **Out-of-line copies.**  A copy is a SysV function of the row's C
+  parameters that makes the row's C call and returns `{case, payload}`
+  (`_PyTraceRet`, in rax:rdx).  The generator states one convention per
+  kind of operand or result:
+  - a struct operand or payload (a `Recipe<S>`, `_PyRopItems`) passes by
+    pointer to a `trace.Slot`, bytes in the trace's machine frame.  A
+    struct payload is written to the slot, the payload word is the slot's
+    address, and a feedback load of a recipe held in a slot becomes an
+    `obj.LoadField`;
+  - a second payload word goes to an 8-byte out slot, which the compiler
+    loads before the word's later edges, so continuations capture it;
+  - a span that holds its container is a case after the declared ones,
+    and the hold is closed after the publish;
+  - a `Name` is a `PyObject *` read from the code's names, and a `Site`
+    is a `_PyInstr *`.
 - **Calls.**  `call.Leaf` uses the SysV convention, through the
   baseline's support image and PLT when out of rel32 reach.
 - **Entry and exit.**  A trace is entered by a tail call from a baseline
@@ -2210,34 +2305,21 @@ leaves the interpreter and the baseline passing.
 ### 8.1 Tracing JIT
 
 The recorder, the trace manager, the backend, compilation from the log,
-the optimizer with its pass framework, one fact authority, side traces
-and residual calls are in place.  The next steps follow.
-
-Two changes to the trace IR's representation come before item 1:
-- **One compile zone.**  A compilation's memory (the trace's arrays, the
-  analyses, the rewriter's tables, the verifier's and the backend's
-  scratch) comes from one arena, reset after the trace is installed, as
-  V8's Zone; the compiled trace's exit data is one block.
-- **Named operands and immediates.**  Every trace op's operands are named
-  from its `.rop` signature, and readers take a generated view of an
-  instruction (`v.a`, `v.b`, a constant's `value`, a field op's `at`)
-  in place of indexed reads and an immediate whose meaning depends on the
-  op.
-
-Item 1 starts with snapshots that describe a stack of frames: each frame's
-pointer, code, resume point and homes, with an explicit restore action
-per home, as LuaJIT's snapshot frames and V8's FrameState chain.
+the optimizer with its pass framework, one fact authority, side traces,
+residual calls and inlining are in place.  The next steps follow.
 
 | # | Item | Goal | Size | Depends on | Unblocks |
 |---|---|---|---|---|---|
-| 1 | **Inlining, or a frame-push residual entry** | The inlining rule of §6.6 for `frame.Enter` sites with real frames, the continuation guard, and generic-site targets.  The alternative is a residual entry that pushes the callee's frame and enters its code without a C activation.  Either lets `on` mode record through calls; the call rule of §6.1 is then removed. | L (Opus) | the remaining helpers (§8.2) for the sites they cover | gains on call-carrying loops |
-| 2 | **Visible leaves** | The hot leaves that run no Python become `.rop` fast paths over declared layouts, with the slow path left as a leaf, so the compiler sees and optimizes them with no hand lowering.  The rest stay opaque with exact contracts.  A census counts the leaf calls that compiled traces execute. | L (Opus design, Sonnet rows) | — | gains on loops that call small leaves |
-| 3 | **Compiled side-trace transfer** | A compiled transfer from a parent exit to its side trace replaces `link_step` and the trip through memory.  A linked transition costs about as many instructions as an exit to the baseline copy. | M (Opus) | — | gains on branchy loops |
-| 4 | **Keyword-call names** | The names of a `py.CallKw` site become a constant of the word, so a trace sees them.  The generator places a trailing constant, and the readers of the call word's length follow. | M (Sonnet) | — | keyword calls in traces |
-| 5 | **Pass 7's slow path** | The verifier's fallback over held owners and homes is quadratic.  It becomes an analysis query. | S (Opus) | — | the cost rule holds for every path |
-| 6 | **Rules generated from the `.rop`** | The classes of pure and test rows that the rules read come from the facts declared in `.rop`, in place of hand-written classes over the op table. | M (Sonnet, Opus review) | — | new rows get rules without edits |
-| 7 | **Heap dead-store elimination and narrowing** | Elimination of stores that no exit, call or finalizer can observe, which §6.7 keeps; then range analysis and overflow-check removal.  Each is a pass in the registry (§6.8). | M each (Opus) | — | gains on integer and object-writing loops |
-| 8 | **Closing at another loop's trace, and the residual bit** | A recording that reaches the header of another loop with a trace closes with a link to it.  The recorder reads the per-code residual bit that the manager sets when a callee dominates an over-long log. | S-M (Sonnet) | — | traces that cross loops |
+| 1 | **Visible arithmetic leaves** | The binary arithmetic leaves (`int_binary`, `int_op_admits`, `float_value`, `float_op_admits`, `float_operands`) become `.rop` fast paths over declared layouts, with the slow path left as a leaf, so a trace computes in line as the interpreter does.  The default mode's `dear` rule (§6.1) then goes.  Then the other hot leaves that run no Python; the rest stay opaque with exact contracts.  A census counts the leaf calls that compiled traces execute. | L (Opus design, Sonnet rows) | — | gains on arithmetic loops, which `on` mode does not trace today |
+| 2 | **The remaining refusals** | The loops the compiler refuses on the 29 kernels, by cause: a loop that closes at a word that is not a backedge (`IterOpen.Indexed`); a generic arm with no admitted candidate; the next entry's tag class not the kind the trace writes (`Compare.Int_*`, `Truth.Bool`); an enter of a frame the word did not push (`GetItem.Getitem`); an unfollowed case with a second payload word; value spans; a publish that spends a span; `obj.ManagedDict`. | M (Opus) | — | the call-carrying loops still refused (deltablue, richards, logging) |
+| 3 | **More frame entries** | The other `frame.Enter` sites inline (`py.GetAttr.Property`, `py.GetItem.Getitem`, `py.ForIter.Generic`, `py.CallEx`), the general retirement (`py.Return.Ordinary`) is compiled, and exits inside inlined frames grow side traces. | M-L (Opus) | 2 for `GetItem.Getitem` | calls through properties, `__getitem__` and iterators |
+| 4 | **Compiled side-trace transfer** | A compiled transfer from a parent exit to its side trace replaces `link_step` and the trip through memory.  A linked transition costs about as many instructions as an exit to the baseline copy. | M (Opus) | — | gains on branchy loops |
+| 5 | **Keyword-call names** | The names of a `py.CallKw` site become a constant of the word, so a trace sees them.  The generator places a trailing constant, and the readers of the call word's length follow.  Plan sites inline without it, since `@push_plan` binds the names. | M (Sonnet) | — | keyword calls at non-plan sites |
+| 6 | **Pass 7's slow path** | The verifier's fallback over held owners and homes is quadratic.  It becomes an analysis query. | S (Opus) | — | the cost rule holds for every path |
+| 7 | **Rules generated from the `.rop`** | The classes of pure and test rows that the rules read, and the default mode's `dear` list while it lasts, come from the facts declared in `.rop`, in place of hand-written classes over the op table. | M (Sonnet, Opus review) | — | new rows get rules without edits |
+| 8 | **Heap dead-store elimination and narrowing** | Elimination of stores that no exit, call or finalizer can observe, which §6.7 keeps; then range analysis and overflow-check removal.  Each is a pass in the registry (§6.8). | M each (Opus) | — | gains on integer and object-writing loops |
+| 9 | **Closing at another loop's trace** | A recording that reaches the header of another loop with a trace closes with a link to it.  A side recording from the exit of a module-level loop ends where its code leaves the loop's region, not at the length cap. | S-M (Sonnet) | — | traces that cross loops; no long recordings after a loop ends |
+| 10 | **Unboxed values across words and iterations** | A declared inverse in `.rop` lets one rule fold every unbox of a box (`val.IntScaled` of `val.FromIntScaled`, the float pair); phis carry the unboxed form where their facts prove the tag class, with loop peeling (§6.8). | M-L (Opus) | a working end-to-end JIT | loop-carried ints and floats stay in registers |
 
 ### 8.2 Remaining helpers
 
@@ -2299,7 +2381,7 @@ The runtime-model items cost the normal path little:
 | Exits dominate on branchy loops | richards 37% and go 16% of branch events at biased sites | side traces; exit-rate blacklisting bounds the loss |
 | The log cannot settle a case | the generator check reports it per arm | case trails, or `cold` |
 | Ownership errors at exits | the snapshot rules of §6.5 | the IR verifier, the `exits` and `deopt` modes, refleak runs |
-| Residual calls cost more than measured, or recurse deep on the C stack | about 430 extra instructions measured | the C-stack guard; measure the inlined call (§8.1) |
+| Residual calls cost more than measured, or recurse deep on the C stack | about 430 extra instructions measured | the C-stack guard; inlining (§6.6) |
 | Real-frame inlining costs too much on call-heavy loops | an interpreted call and return costs about 249 instructions | measure the inlined call; virtual frames |
 
 ### 9.3 What to measure first

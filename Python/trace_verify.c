@@ -6,6 +6,7 @@
    Tracing is compiled out where the JIT is not supported. */
 
 #include "Python.h"
+#include "pycore_ir.h"              // _PyCode_IR()
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_trace.h"           // _PyTrace_MAX_DEPTH
 #include "pycore_trace_pass.h"
@@ -23,6 +24,167 @@ fail(char *msg, size_t size, const char *format, ...)
     PyOS_vsnprintf(msg, size, format, va);
     va_end(va);
     return -1;
+}
+
+/* The homes of the trace's frames, by key: each frame value that a
+ * snapshot names (trace.Frame, a push's result) has a run of keys, one per
+ * slot of its code (in a hand-built trace without codes, up to the highest
+ * slot the trace names), so that a (frame value, slot) pair is one key.
+ * The keys number the slots of the frames the trace has, which its pushes
+ * fill; one walk of the snapshots and the field ops builds them. */
+typedef struct {
+    uint32_t *base;         // by instruction: its first key, or UINT32_MAX
+    uint32_t *size;         // by instruction: its slots
+    /* A kernel's snapshots have no frame, and their homes frame 0: the
+     * keys from 0 to kernel_slots */
+    uint32_t kernel_slots;
+    uint32_t total;
+} frame_keys;
+
+/* The slots of code index code of the trace, or 0 if the trace lists no
+ * code (a hand-built trace) */
+static uint32_t
+code_slots(const _PyTraceIR *ir, uint16_t code)
+{
+    if (code >= ir->ncodes) {
+        return 0;
+    }
+    return _PyCode_IR((PyCodeObject *)ir->codes[code])->nslots;
+}
+
+static void
+grow_frame(frame_keys *fk, _PyTraceRef v, uint32_t slots)
+{
+    if (slots > fk->size[v]) {
+        fk->size[v] = slots;
+    }
+}
+
+/* Whether instruction k loads or stores a constant slot of a frame
+ * (Frame.slots[at] of obj) */
+static int
+frame_slot_of(const _PyTraceIR *ir, uint32_t k, _PyTraceRef *obj, int64_t *at)
+{
+    const _PyTraceIns *ins = &ir->ins[k];
+    _PyTraceRef index;
+    /* The verifier refuses a field op of the wrong arity, after this walk */
+    if (ins->field != _PyTRACE_FIELD_Frame_slots || ins->op >= _PyTRACE_OP_COUNT ||
+        ins->nargs < _PyTrace_Ops[ins->op].nargs ||
+        ins->nargs > _PyTrace_Ops[ins->op].nargs + 1) {
+        return 0;
+    }
+    switch (ins->op) {
+        case _PyTRACE_OP_obj_LoadField: {
+            _PyTraceV_obj_LoadField v = _PyTraceV_obj_LoadField_of(ir, k);
+            *obj = v.obj, *at = v.at, index = v.index;
+            break;
+        }
+        case _PyTRACE_OP_obj_StoreField: {
+            _PyTraceV_obj_StoreField v = _PyTraceV_obj_StoreField_of(ir, k);
+            *obj = v.obj, *at = v.at, index = v.index;
+            break;
+        }
+        case _PyTRACE_OP_obj_InitField: {
+            _PyTraceV_obj_InitField v = _PyTraceV_obj_InitField_of(ir, k);
+            *obj = v.obj, *at = v.at, index = v.index;
+            break;
+        }
+        default:
+            return 0;
+    }
+    return index == _PyTRACE_NO_REF && *obj < ir->nins && *at >= 0;
+}
+
+static int
+frame_keys_build(frame_keys *fk, const _PyTraceIR *ir)
+{
+    uint32_t n = ir->nins;
+    fk->total = 0;
+    fk->kernel_slots = 0;
+    fk->base = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
+    fk->size = PyMem_RawCalloc(n + 1, sizeof(uint32_t));
+    if (fk->base == NULL || fk->size == NULL) {
+        return -1;
+    }
+    memset(fk->base, 0xFF, (n + 1) * sizeof(uint32_t));
+    /* Mark (base 0) and size the frame values the snapshots name */
+    for (uint32_t i = 0; i < ir->nsnaps; i++) {
+        const _PyTraceSnap *s = &ir->snaps[i];
+        for (uint32_t f = 0; f < s->nframes; f++) {
+            const _PyTraceSnapFrame *frame = &ir->frames[s->frames + f];
+            if (frame->frame < n) {
+                fk->base[frame->frame] = 0;
+                grow_frame(fk, frame->frame, code_slots(ir, frame->code));
+            }
+        }
+        for (uint32_t h = 0; h < s->nhomes; h++) {
+            const _PyTraceHome *home = &ir->homes[s->homes + h];
+            _PyTraceRef v = home->frame < s->nframes
+                            ? ir->frames[s->frames + home->frame].frame : _PyTRACE_NO_REF;
+            if (v < n) {
+                grow_frame(fk, v, home->slot + 1u);
+            }
+            else if (s->nframes == 0 && home->slot + 1u > fk->kernel_slots) {
+                fk->kernel_slots = home->slot + 1u;
+            }
+        }
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        _PyTraceRef obj;
+        int64_t at;
+        if (frame_slot_of(ir, k, &obj, &at) && fk->base[obj] == 0 && at < 0x10000) {
+            grow_frame(fk, obj, (uint32_t)at + 1);
+        }
+    }
+    fk->total = fk->kernel_slots;
+    for (uint32_t v = 0; v < n; v++) {
+        if (fk->base[v] != UINT32_MAX) {
+            fk->base[v] = fk->total;
+            fk->total += fk->size[v];
+        }
+    }
+    return 0;
+}
+
+static void
+frame_keys_fini(frame_keys *fk)
+{
+    PyMem_RawFree(fk->base);
+    PyMem_RawFree(fk->size);
+}
+
+/* The key of slot slot of frame value v, or -1 */
+static int64_t
+frame_key(const frame_keys *fk, const _PyTraceIR *ir, _PyTraceRef v, int64_t slot)
+{
+    if (v >= ir->nins || fk->base[v] == UINT32_MAX || slot < 0 || slot >= fk->size[v]) {
+        return -1;
+    }
+    return (int64_t)fk->base[v] + slot;
+}
+
+/* The key of a home of snapshot s, or -1 */
+static int64_t
+home_key(const frame_keys *fk, const _PyTraceIR *ir, const _PyTraceSnap *s,
+         const _PyTraceHome *home)
+{
+    if (s->nframes == 0) {
+        return home->frame == 0 && home->slot < fk->kernel_slots ? home->slot : -1;
+    }
+    if (home->frame >= s->nframes) {
+        return -1;
+    }
+    return frame_key(fk, ir, ir->frames[s->frames + home->frame].frame, home->slot);
+}
+
+/* The key that a load or store of instruction k reaches, if it is of a
+ * constant slot of a frame the snapshots name, else -1 */
+static int64_t
+field_key(const frame_keys *fk, const _PyTraceIR *ir, uint32_t k)
+{
+    _PyTraceRef obj;
+    int64_t at;
+    return frame_slot_of(ir, k, &obj, &at) ? frame_key(fk, ir, obj, at) : -1;
 }
 
 /* The reps an operand of rep want accepts */
@@ -71,44 +233,6 @@ verify_word(const _PyTraceIR *ir, _PyTraceRef v, uint32_t at, char *msg, size_t 
     }
 }
 
-/* The structure of snapshot s's frame stack: a kernel's has no frame, a
- * frame trace's has the root's first, at most _PyTrace_MAX_DEPTH callers
- * above the innermost, each of a code of the trace; each home names one of
- * its frames, and its restore action is its value's (a committed home's is
- * KEEP) */
-static int
-verify_frames(const _PyTraceIR *ir, const _PyTraceSnap *s, uint32_t at, char *msg,
-              size_t size)
-{
-    if (ir->kernel ? s->nframes != 0
-                   : s->nframes == 0 || s->nframes > _PyTrace_MAX_DEPTH + 1) {
-        return fail(msg, size, "%%%u: a snapshot of %u frames", at, s->nframes);
-    }
-    for (uint32_t i = 0; i < s->nframes; i++) {
-        const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
-        if (ir->ncodes ? f->code >= ir->ncodes : f->code != 0) {
-            return fail(msg, size, "%%%u: frame %u of its snapshot has no code", at, i);
-        }
-        if (i == s->nframes - 1 && f->word != s->word) {
-            return fail(msg, size, "%%%u: the innermost frame of its snapshot does not "
-                        "resume at the snapshot's word", at);
-        }
-    }
-    for (uint32_t h = 0; h < s->nhomes; h++) {
-        const _PyTraceHome *home = &ir->homes[s->homes + h];
-        if (home->frame >= (s->nframes ? s->nframes : 1)) {
-            return fail(msg, size, "%%%u: home s%u names no frame of its snapshot", at,
-                        (unsigned)home->slot);
-        }
-        if (home->value < at && home->restore != _PyTRACE_RESTORE_KEEP &&
-            home->restore != _PyTraceIR_RestoreOf(ir, home->value)) {
-            return fail(msg, size, "%%%u: home s%u is not restored as its value %%%u is",
-                        at, (unsigned)home->slot, (unsigned)home->value);
-        }
-    }
-    return 0;
-}
-
 static int
 runs_python(const _PyTraceIns *ins)
 {
@@ -123,18 +247,19 @@ is_call_ins(const _PyTraceIns *ins)
     return _PyTrace_Ops[ins->op].lowering == _PyTRACE_LOWER_CALL;
 }
 
-/* What a forward walk knows of the last trace.Flush: whether a row that
- * runs Python at k follows one with nothing between that writes or has a
- * snapshot, other than rows that run Python (the drain after a call); and
- * the homes the last one stored since the last trace.Loop, by slot (each
- * map entry counts only while its epoch is the current flush's) */
+/* What a forward walk knows of the homes: whether a row that runs Python
+ * at k follows a trace.Flush with nothing between that writes or has a
+ * snapshot, other than rows that run Python (the drain after a call); and,
+ * by home key, the value the last trace.Flush stored there or a store of
+ * that frame slot (a push's) put there since, each counting only while its
+ * epoch is the current one (a flush or a trace.Loop starts the next) */
 typedef struct {
     int flushed;
-    int have_flush;
     uint32_t epoch;
-    uint32_t nslots;
-    uint32_t *slot_epoch;
-    _PyTraceHome *slot_home;
+    frame_keys fk;
+    uint32_t *key_epoch;
+    _PyTraceRef *key_value;
+    uint32_t *key_stamp;    // a snapshot's check of homes listed once
 } flush_state;
 
 static void
@@ -142,21 +267,33 @@ flush_step(flush_state *fs, const _PyTraceIR *ir, uint32_t k)
 {
     const _PyTraceIns *ins = &ir->ins[k];
     if (ins->op == _PyTRACE_OP_trace_Loop) {
-        fs->have_flush = 0;
+        /* A phi makes the homes dirty again */
+        fs->epoch++;
     }
     if (ins->op == _PyTRACE_OP_trace_Flush) {
         fs->flushed = 1;
-        fs->have_flush = ins->snap < ir->nsnaps;
         fs->epoch++;
-        if (fs->have_flush) {
+        if (ins->snap < ir->nsnaps) {
             const _PyTraceSnap *s = &ir->snaps[ins->snap];
             for (uint32_t h = 0; h < s->nhomes; h++) {
                 const _PyTraceHome *home = &ir->homes[s->homes + h];
-                fs->slot_epoch[home->slot] = fs->epoch;
-                fs->slot_home[home->slot] = *home;
+                int64_t key = home_key(&fs->fk, ir, s, home);
+                if (key >= 0) {
+                    fs->key_epoch[key] = fs->epoch;
+                    fs->key_value[key] = home->value;
+                }
             }
         }
         return;
+    }
+    if (ins->op == _PyTRACE_OP_obj_StoreField || ins->op == _PyTRACE_OP_obj_InitField) {
+        int64_t key = field_key(&fs->fk, ir, k);
+        if (key >= 0) {
+            fs->key_epoch[key] = fs->epoch;
+            fs->key_value[key] = ins->op == _PyTRACE_OP_obj_StoreField
+                                 ? _PyTraceV_obj_StoreField_of(ir, k).value
+                                 : _PyTraceV_obj_InitField_of(ir, k).value;
+        }
     }
     if (!runs_python(ins) &&
         (ins->snap != _PyTRACE_NO_SNAP ||
@@ -166,9 +303,10 @@ flush_step(flush_state *fs, const _PyTraceIR *ir, uint32_t k)
 }
 
 /* A committed home of snapshot s (pycore_trace_ir.h) is a value that the
- * last trace.Flush before it stored over its slot: that flush's snapshot
- * lists the home with the same value, and no trace.Loop comes between (a
- * phi makes the home dirty again) */
+ * last store of its (frame value, slot) put there: the last trace.Flush
+ * before it, whose snapshot lists the home with the same value, or a store
+ * of that frame slot since (a push fills a new frame's slots), with no
+ * trace.Loop between */
 static int
 check_committed(const flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s)
 {
@@ -177,12 +315,80 @@ check_committed(const flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap 
         if (home->restore != _PyTRACE_RESTORE_KEEP) {
             continue;
         }
-        if (!fs->have_flush || fs->slot_epoch[home->slot] != fs->epoch) {
+        int64_t key = home_key(&fs->fk, ir, s, home);
+        if (key < 0 || fs->key_epoch[key] != fs->epoch || fs->key_value[key] != home->value) {
             return -1;
         }
-        const _PyTraceHome *stored = &fs->slot_home[home->slot];
-        if (stored->frame != home->frame || stored->value != home->value) {
-            return -1;
+    }
+    return 0;
+}
+
+/* Snapshot s's frame stack, at instruction at: a kernel's has no frame,
+ * a frame trace's has the root's first, at most _PyTrace_MAX_DEPTH callers
+ * above the innermost.  Frame 0 is the trace's trace.Frame, a frame i > 0
+ * the result of a push (an op whose declared result is a NewFrame) defined
+ * before it and after its caller's; each frame is of a code of the trace,
+ * and a caller waits at a call word of its code (an arm that calls a row
+ * that runs Python or switches frames).  Each home names a frame of the
+ * snapshot and a slot of that frame's code, once, and its restore action
+ * is its value's (a committed home's, KEEP, check_committed proves). */
+static int
+verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint32_t at,
+              char *msg, size_t size)
+{
+    if (ir->kernel ? s->nframes != 0
+                   : s->nframes == 0 || s->nframes > _PyTrace_MAX_DEPTH + 1) {
+        return fail(msg, size, "%%%u: a snapshot of %u frames", at, s->nframes);
+    }
+    for (uint32_t i = 0; i < s->nframes; i++) {
+        const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
+        if (f->frame >= at || ir->ins[f->frame].rep != _PyTRACE_REP_PTR ||
+            (i == 0 ? ir->ins[f->frame].op != _PyTRACE_OP_trace_Frame
+                    : !_PyTrace_Ops[ir->ins[f->frame].op].new_frame ||
+                      (i > 1 && f->frame <= f[-1].frame))) {
+            return fail(msg, size, "%%%u: frame %u of its snapshot is not %s defined before "
+                        "it", at, i, i == 0 ? "the trace's frame" : "a pushed frame");
+        }
+        if (ir->ncodes ? f->code >= ir->ncodes : f->code != 0) {
+            return fail(msg, size, "%%%u: frame %u of its snapshot has no code", at, i);
+        }
+        if (i == s->nframes - 1 && f->word != s->word) {
+            return fail(msg, size, "%%%u: the innermost frame of its snapshot does not "
+                        "resume at the snapshot's word", at);
+        }
+        if (i < s->nframes - 1 && ir->ncodes) {
+            if (!_PyTrace_IsCallWord((PyCodeObject *)ir->codes[f->code], f->word)) {
+                return fail(msg, size, "%%%u: frame %u of its snapshot waits at w%u, not a "
+                            "call word", at, i, (unsigned)f->word);
+            }
+        }
+    }
+    for (uint32_t h = 0; h < s->nhomes; h++) {
+        const _PyTraceHome *home = &ir->homes[s->homes + h];
+        /* A kernel's homes are of frame 0, which it does not have */
+        if (home->frame >= (s->nframes ? s->nframes : 1)) {
+            return fail(msg, size, "%%%u: home s%u names no frame of its snapshot", at,
+                        (unsigned)home->slot);
+        }
+        if (s->nframes && ir->ncodes &&
+            home->slot >= code_slots(ir, ir->frames[s->frames + home->frame].code)) {
+            return fail(msg, size, "%%%u: home f%u.s%u is past its frame's slots", at,
+                        (unsigned)home->frame, (unsigned)home->slot);
+        }
+        int64_t key = home_key(&fs->fk, ir, s, home);
+        if (key >= 0) {
+            if (fs->key_stamp[key] == at + 1) {
+                return fail(msg, size, "%%%u: home f%u.s%u is listed twice", at,
+                            (unsigned)home->frame, (unsigned)home->slot);
+            }
+            fs->key_stamp[key] = at + 1;
+        }
+        if (home->restore > _PyTRACE_RESTORE_DOUBLE ||
+            (home->value < at && home->restore != _PyTRACE_RESTORE_KEEP &&
+             home->restore != _PyTraceIR_RestoreOf(ir, home->value))) {
+            return fail(msg, size, "%%%u: home f%u.s%u is not restored as its value %%%u is",
+                        at, (unsigned)home->frame, (unsigned)home->slot,
+                        (unsigned)home->value);
         }
     }
     return 0;
@@ -193,18 +399,21 @@ static int verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
 int
 _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
 {
-    flush_state fs = {0};
-    for (uint32_t h = 0; h < ir->nhomes; h++) {
-        if (ir->homes[h].slot >= fs.nslots) {
-            fs.nslots = ir->homes[h].slot + 1u;
-        }
+    flush_state fs = {.epoch = 1};
+    int rc;
+    if (frame_keys_build(&fs.fk, ir) < 0 ||
+        (fs.key_epoch = PyMem_RawCalloc(fs.fk.total + 1, sizeof(uint32_t))) == NULL ||
+        (fs.key_value = PyMem_RawMalloc((fs.fk.total + 1) * sizeof(_PyTraceRef))) == NULL ||
+        (fs.key_stamp = PyMem_RawCalloc(fs.fk.total + 1, sizeof(uint32_t))) == NULL) {
+        rc = fail(msg, size, "out of memory");
     }
-    fs.slot_epoch = PyMem_RawCalloc(fs.nslots + 1, sizeof(uint32_t));
-    fs.slot_home = PyMem_RawMalloc((fs.nslots + 1) * sizeof(_PyTraceHome));
-    int rc = fs.slot_epoch == NULL || fs.slot_home == NULL
-             ? fail(msg, size, "out of memory") : verify(ir, &fs, msg, size);
-    PyMem_RawFree(fs.slot_epoch);
-    PyMem_RawFree(fs.slot_home);
+    else {
+        rc = verify(ir, &fs, msg, size);
+    }
+    frame_keys_fini(&fs.fk);
+    PyMem_RawFree(fs.key_epoch);
+    PyMem_RawFree(fs.key_value);
+    PyMem_RawFree(fs.key_stamp);
     return rc;
 }
 
@@ -324,18 +533,13 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
             _PyTraceUses it;
             _PyTraceUse r;
             _PyTraceUses_Snap(&it, ir, ins->snap);
-            if (verify_frames(ir, s, k, msg, size) < 0) {
+            if (verify_frames(fs, ir, s, k, msg, size) < 0) {
                 return -1;
             }
             while (_PyTraceUses_Next(&it, &r)) {
                 switch (r.role) {
                     case _PyTRACE_USE_FRAME:
-                        if (r.value >= k || ir->ins[r.value].rep != _PyTRACE_REP_PTR ||
-                            (r.index == 0) != (ir->ins[r.value].op == _PyTRACE_OP_trace_Frame)) {
-                            return fail(msg, size, "%%%u: frame %u of its snapshot is not %s "
-                                        "defined before it", k, r.index,
-                                        r.index == 0 ? "the trace's frame" : "a frame");
-                        }
+                        /* verify_frames */
                         break;
                     case _PyTRACE_USE_HOME:
                     case _PyTRACE_USE_COMMITTED:
@@ -404,12 +608,12 @@ typedef struct {
     uint8_t *guarded;       // bit 0: a guard proved it true; bit 1: false
     uint16_t *count;        // in a snapshot's check: how often it lists each owner
     /* The live counted owners, those among them that are owned loads of a
-     * root-frame slot (the counts that stay in their homes), and the slot
-     * each such load holds; ambiguous: two live loads of one slot, so each
-     * snapshot enumerates its owners */
+     * slot of a snapshot's frame (the counts that stay in their homes), and
+     * the load that holds each home, by key; ambiguous: two live loads of
+     * one home, so each snapshot enumerates its owners */
     uint32_t ncounted, nhomes;
+    frame_keys fk;
     _PyTraceRef *slot_owner;
-    uint32_t nslots;
     int ambiguous;
     /* The owners that stop being counted words at each position (FACTS'
      * UncountedFrom), by position */
@@ -480,34 +684,29 @@ owner(const _PyTraceIR *ir, _PyTraceRef v)
     return ir->ins[v].rep == _PyTRACE_REP_WORD && ir->ins[v].own == _PyTRACE_OWN_OWNED;
 }
 
-/* The slot of the root frame whose count owner v is, if v is an owned load
- * of it, which stays in the frame until the trace writes the home (the
- * dirty homes, pycore_trace_ir.h); else -1 */
+/* The home whose count owner v is, by key, if v is an owned load of a
+ * slot of a snapshot's frame (any frame of the stack), which stays in the
+ * frame until the trace writes the home (the dirty homes,
+ * pycore_trace_ir.h); else -1 */
 static int64_t
-home_slot(const _PyTraceIR *ir, _PyTraceRef v)
+home_slot(const pass_check *pc, _PyTraceRef v)
 {
-    if (ir->ins[v].op != _PyTRACE_OP_obj_LoadField) {
+    if (pc->ir->ins[v].op != _PyTRACE_OP_obj_LoadField) {
         return -1;
     }
-    _PyTraceV_obj_LoadField load = _PyTraceV_obj_LoadField_of(ir, v);
-    if (load.field != _PyTRACE_FIELD_Frame_slots || load.index != _PyTRACE_NO_REF ||
-        ir->ins[load.obj].op != _PyTRACE_OP_trace_Frame) {
-        return -1;
-    }
-    return load.at;
+    return field_key(&pc->fk, pc->ir, v);
 }
 
 /* Whether owner v is the count of a home that snapshot s leaves alone */
 static int
-home_keeps(const _PyTraceIR *ir, const _PyTraceSnap *s, _PyTraceRef v)
+home_keeps(const pass_check *pc, const _PyTraceSnap *s, _PyTraceRef v)
 {
-    int64_t slot = home_slot(ir, v);
-    if (slot < 0) {
+    int64_t key = home_slot(pc, v);
+    if (key < 0) {
         return 0;
     }
     for (uint32_t h = 0; h < s->nhomes; h++) {
-        const _PyTraceHome *home = &ir->homes[s->homes + h];
-        if (home->frame == 0 && home->slot == slot) {
+        if (home_key(&pc->fk, pc->ir, s, &pc->ir->homes[s->homes + h]) == key) {
             return 0;
         }
     }
@@ -524,7 +723,7 @@ uncount(pass_check *pc, _PyTraceRef v)
     }
     pc->counted[v] = 0;
     pc->ncounted--;
-    if (home_slot(pc->ir, v) >= 0) {
+    if (home_slot(pc, v) >= 0) {
         pc->nhomes--;
     }
 }
@@ -540,7 +739,7 @@ hold(pass_check *pc, uint32_t k)
     }
     pc->counted[k] = 1;
     pc->ncounted++;
-    int64_t slot = home_slot(pc->ir, k);
+    int64_t slot = home_slot(pc, k);
     if (slot >= 0) {
         _PyTraceRef old = pc->slot_owner[slot];
         if (old != _PyTRACE_NO_REF && pc->counted[old]) {
@@ -559,7 +758,7 @@ check_held(pass_check *pc, uint32_t k, const _PyTraceSnap *s)
     const _PyTraceIR *ir = pc->ir;
     for (uint32_t v = 0; v < k; v++) {
         _PyTrace_Work.steps++;
-        if (pc->counted[v] && pc->count[v] != 1 && !(pc->count[v] == 0 && home_keeps(ir, s, v))) {
+        if (pc->counted[v] && pc->count[v] != 1 && !(pc->count[v] == 0 && home_keeps(pc, s, v))) {
             return fail(pc->msg, pc->size, pc->count[v] ? "%%%u: snapshot %u writes the owner "
                         "%%%u twice" : "%%%u: snapshot %u loses the owner %%%u",
                         k, ir->ins[k].snap, v);
@@ -605,7 +804,7 @@ check_snapshot(pass_check *pc, uint32_t k)
         }
         if (++pc->count[r.value] == 1) {
             listed += pc->counted[r.value];
-            listed_homes += pc->counted[r.value] && home_slot(ir, r.value) >= 0;
+            listed_homes += pc->counted[r.value] && home_slot(pc, r.value) >= 0;
         }
         else {
             twice = 1;
@@ -620,7 +819,7 @@ check_snapshot(pass_check *pc, uint32_t k)
             pc->live[r.value] && pc->count[r.value] == 0) {
             pc->count[r.value] = 1;
             listed += pc->counted[r.value];
-            listed_homes += pc->counted[r.value] && home_slot(ir, r.value) >= 0;
+            listed_homes += pc->counted[r.value] && home_slot(pc, r.value) >= 0;
         }
     }
     if (rc == 0) {
@@ -629,8 +828,8 @@ check_snapshot(pass_check *pc, uint32_t k)
         int ok = !twice && !pc->ambiguous && pc->ncounted - listed == pc->nhomes - listed_homes;
         for (uint32_t h = 0; ok && h < s->nhomes; h++) {
             const _PyTraceHome *home = &ir->homes[s->homes + h];
-            _PyTraceRef o = home->frame == 0 && home->slot < pc->nslots
-                            ? pc->slot_owner[home->slot] : _PyTRACE_NO_REF;
+            int64_t key = home_key(&pc->fk, ir, s, home);
+            _PyTraceRef o = key >= 0 ? pc->slot_owner[key] : _PyTRACE_NO_REF;
             ok = o == _PyTRACE_NO_REF || !pc->counted[o] || pc->count[o] != 0;
         }
         if (!ok) {
@@ -946,10 +1145,6 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
         if (ir->ins[k].op == _PyTRACE_OP_trace_Loop) {
             pc.loop = k;
         }
-        int64_t slot = home_slot(ir, k);
-        if (slot >= 0 && (uint64_t)slot >= pc.nslots && slot < 0x10000) {
-            pc.nslots = (uint32_t)slot + 1;
-        }
     }
     _PyTraceRoots_Begin(&pc.roots, ir);
     _PyTraceWrites_Begin(&pc.writes, ir, &pc.roots, 1);
@@ -961,8 +1156,10 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
     pc.count = PyMem_RawCalloc(n + 1, sizeof(uint16_t));
     pc.dirty_pre = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
     pc.dirty_post = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
-    pc.slot_owner = PyMem_RawMalloc((pc.nslots + 1) * sizeof(_PyTraceRef));
     int rc = -1;
+    if (frame_keys_build(&pc.fk, ir) == 0) {
+        pc.slot_owner = PyMem_RawMalloc((pc.fk.total + 1) * sizeof(_PyTraceRef));
+    }
     if (pc.live == NULL || pc.counted == NULL || pc.guarded == NULL || pc.summarized == NULL ||
         pc.seen == NULL ||
         pc.count == NULL || pc.dirty_pre == NULL || pc.dirty_post == NULL ||
@@ -978,7 +1175,7 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
     if (_PyTraceFacts_Verify(&pc.facts, msg, size) < 0) {
         goto done;
     }
-    memset(pc.slot_owner, 0xFF, (pc.nslots + 1) * sizeof(_PyTraceRef));
+    memset(pc.slot_owner, 0xFF, (pc.fk.total + 1) * sizeof(_PyTraceRef));
     uint32_t e = 0;
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
@@ -1013,6 +1210,7 @@ done:
     PyMem_RawFree(pc.dirty_pre);
     PyMem_RawFree(pc.dirty_post);
     PyMem_RawFree(pc.slot_owner);
+    frame_keys_fini(&pc.fk);
     PyMem_RawFree(pc.uncount_at);
     PyMem_RawFree(pc.uncount);
     PyMem_RawFree(pc.work);

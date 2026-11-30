@@ -251,7 +251,10 @@ class InlineTests(unittest.TestCase):
         """)
 
     def test_function_changes(self):
-        # The version guard: the global is rebound to another function
+        # The version guard: the global is rebound to another function.
+        # The trace that ran inlined f; first() compiles the log again after
+        # the loop, when the site's entry names f2, and that compile runs
+        # the call residually (test_site_respecialised_after_the_recording)
         self.check("""
             def f(x):
                 return x + 1
@@ -268,7 +271,7 @@ class InlineTests(unittest.TestCase):
             print(first(loop, 500))
             f = lambda x: x + 1
             print(loop(500))
-        """)
+        """, inlined=False)
 
     def test_callee_becomes_observed(self):
         # Monitoring the callee's code unlinks the trace that inlines it:

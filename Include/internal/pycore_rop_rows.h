@@ -365,17 +365,9 @@ _PyRop_RetireFailedSrcs(const _PyRopSrcs *s)
     PyErr_SetRaisedException(exc);
 }
 
-/* The temporary sources of a span, taken out of their homes and closed */
-static inline void
-_PyRop_RetireSources(const _PyRopSpan *span)
-{
-    _PyRopSrcs s = _PyRop_SrcsOfSpan(span);
-    for (int i = 0; i < s.n; i++) {
-        if (!s.local[i]) {
-            PyValue_XCLOSE(_PyFrame_TakeHome(s.frame, s.home[i]));
-        }
-    }
-}
+/* The temporary sources of a span, taken out of their homes and closed;
+ * out of line, as the rows that took the parts closed them */
+PyAPI_FUNC(void) _PyRop_RetireSources(const _PyRopSpan *span);
 
 static inline void
 _PyRop_RetireFailedSpan(const _PyRopSpan *span)

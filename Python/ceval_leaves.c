@@ -1284,6 +1284,17 @@ _PyRop_SrcsOfSpan(const _PyRopSpan *span)
     return s;
 }
 
+Py_NO_INLINE PyAPI_FUNC(void)
+_PyRop_RetireSources(const _PyRopSpan *span)
+{
+    _PyRopSrcs s = _PyRop_SrcsOfSpan(span);
+    for (int i = 0; i < s.n; i++) {
+        if (!s.local[i]) {
+            PyValue_XCLOSE(_PyFrame_TakeHome(s.frame, s.home[i]));
+        }
+    }
+}
+
 /* The rest of the publish `d[] = v` (_PyRop_PublishItems()) from element
  * i, whose home displaced last, a value that _PyValue_DropNoDealloc() left
  * with no count, which gets it back before any code runs: up to a

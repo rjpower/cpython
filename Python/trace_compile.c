@@ -1181,15 +1181,17 @@ logged_exit(compiler *c)
 }
 
 /* Settle which of n edges from first the log took (§6.3): the only edge
- * that is not a miss, the only one that is not cold, the case trail, or the
- * exit the log took.  Returns the edge's offset from first, or -1. */
+ * that is not a miss (an edge whose every path misses is one), the only one
+ * that is not cold, the case trail, or the exit the log took.  Returns the
+ * edge's offset from first, or -1. */
 static int
 settle(compiler *c, int first, int n)
 {
     int live = 0, hot = 0, last_live = -1, last_hot = -1, trails = 1;
     for (int i = 0; i < n; i++) {
         const _PyTraceTplEdge *e = TPL_EDGE(c->tpl, first + i);
-        if (e->block == _PyTRACE_TPL_NO_BLOCK || e->implicit) {
+        if (e->block == _PyTRACE_TPL_NO_BLOCK || e->implicit ||
+            e->exits == _PyTRACE_TPLEXIT_MISS) {
             continue;
         }
         live++;

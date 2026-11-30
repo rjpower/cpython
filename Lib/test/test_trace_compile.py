@@ -53,6 +53,12 @@ def list_walk(items):
         total += x
     return total
 
+def list_index(items, n):
+    total = 0
+    for i in range(n):
+        total += items[i]
+    return total
+
 def branching(n, cut):
     low = high = 0
     for i in range(n):
@@ -186,6 +192,7 @@ LOOPS = [
     ("list_walk(list(range(20)))", sum(range(20))),
     ("branching(20, 0)", (0, 20)),
     ("attribute_read(20, Point(3))", 60),
+    ("list_index(list(range(20)), 20)", 190),
 ]
 
 # The same loops run long enough to reach the copy's backward jump
@@ -195,6 +202,7 @@ LONG_LOOPS = [
     ("list_walk(list(range(1000)))", sum(range(1000))),
     ("branching(1000, 0)", (0, 1000)),
     ("attribute_read(1000, Point(3))", 3000),
+    ("list_index(list(range(1000)), 1000)", sum(range(1000))),
 ]
 
 JIT = unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
@@ -324,6 +332,18 @@ class SettledCaseTests(unittest.TestCase):
         out = probe("list_walk(list(range(20)))")
         self.assertIsNotNone(out["trace"], out["why"])
         self.assertTrue(any("arith.LtU" in i for i in loop_body(out["trace"])))
+
+    def test_macro_false_exit_is_a_guard(self):
+        # obj.ListInBounds leaves by `cf.Exit false` on a negative folded
+        # index, which the caller's check turns into a miss: that edge is
+        # not the logged path, and the trace guards against it
+        out = probe("list_index(list(range(20)), 20)")
+        self.assertIsNotNone(out["trace"], out["why"])
+        line = next(body for head, body in lines_of(out["trace"])
+                    if head.endswith("as GetItem.ListIndex_TLL") or
+                    head.endswith("py.GetItem.ListIndex_TLL"))
+        self.assertTrue(any("arith.FoldFromEnd" in i for i in line))
+        self.assertEqual(sum("trace.Guard" in i for i in line), 3, line)
 
     def test_branch_words_by_the_edge(self):
         # The branch word guards the direction the log took

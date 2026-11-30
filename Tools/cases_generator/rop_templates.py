@@ -659,9 +659,13 @@ class Builder:
         if e.target is None:
             return Exits.MISS
         out = Exits(0)
-        seen, todo = set(), [e.target.label]
+        seen, todo = set(), [e.target]
         while todo:
-            lab = todo.pop()
+            target = todo.pop()
+            if self.fails_check(target):
+                out |= Exits.MISS
+                continue
+            lab = target.label
             if lab in seen:
                 continue
             seen.add(lab)
@@ -671,8 +675,22 @@ class Builder:
             for x in term_edges(t):
                 if x.target is None:
                     out |= Exits.MISS
-            todo.extend(successors(t))
+            todo.extend([t.target] if isinstance(t, Goto) else
+                        [x.target for x in term_edges(t) if x.target is not None])
         return out
+
+    def fails_check(self, target: Target) -> bool:
+        """Whether a jump to target passes false to the cf.Check that the
+        block starts with: a macro's `cf.Exit false` before its caller's
+        check, which misses"""
+        b = self.fg.blocks[target.label]
+        if not b.stmts or not isinstance(b.stmts[0], Guard):
+            return False
+        cond = b.stmts[0].cond
+        for p, a in zip(b.params, target.args):
+            if isinstance(cond, Name) and p.name == cond.name:
+                return isinstance(a, BoolLit) and not a.value
+        return False
 
     def term_of(self, label: str):
         t = self.fg.blocks[label].term
@@ -960,8 +978,10 @@ def check_contract(tpl: Template, inp: ContractInput) -> str | None:
         if term.code not in (Code.BRANCH, Code.CASES):
             continue
         edges = term_edges_of(tpl, term)
+        # An edge whose every path misses is not the logged path of a word
+        # that went on: the trace guards against it
         live = [e for e in edges if e.freq != FREQ[Freq.cold] and e.block != NO_BLOCK
-                and not e.implicit]
+                and not e.implicit and e.exits != int(Exits.MISS)]
         if len(live) < 2:
             continue
         if term.code is Code.BRANCH and term.args[0][0] is not Arg.VALUE:

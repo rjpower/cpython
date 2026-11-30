@@ -36,7 +36,7 @@ _PyRop_HandlePoll(PyThreadState *tstate, _PyInterpreterFrame *frame,
 PyAPI_FUNC(void)
 _PyRop_RestoreException(PyThreadState *tstate,
                                     _PyInterpreterFrame *frame, _PyInstr *at,
-                                    PyValue *home);
+                                    PyValueBorrow home);
 
 Py_NO_INLINE PyAPI_FUNC(int)
 _PyRop_BranchEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
@@ -56,11 +56,11 @@ _PyRop_Poll(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site)
     return 0;
 }
 
-PyAPI_FUNC(int) _PyRop_ListAppend(PyValue *list, PyValue item);
+PyAPI_FUNC(int) _PyRop_ListAppend(PyValueBorrow list, PyValue item);
 
 void
 _PyRop_RestoreException(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                        _PyInstr *at, PyValue *home);
+                        _PyInstr *at, PyValueBorrow home);
 
 /* ---- Python/register_ops/lib/val.rop ---- */
 
@@ -707,17 +707,17 @@ _PyRop_BuildSet(const _PyRopSpan *items);
 PyValue
 _PyRop_BuildMap(const _PyRopSpan *items);
 
-PyAPI_FUNC(int) _PyRop_SetAdd(PyValue *set, PyValue item);
+PyAPI_FUNC(int) _PyRop_SetAdd(PyValueBorrow set, PyValue item);
 
-PyAPI_FUNC(int) _PyRop_DictPut(PyValue *dict, PyValue key, PyValue value);
+PyAPI_FUNC(int) _PyRop_DictPut(PyValueBorrow dict, PyValue key, PyValue value);
 
-PyAPI_FUNC(int) _PyRop_ListExtend(PyValue *list_home, PyValue *it_home);
+PyAPI_FUNC(int) _PyRop_ListExtend(PyValueBorrow list, PyValueBorrow it);
 
-PyAPI_FUNC(int) _PyRop_SetUnion(PyValue *set_home, PyValue *it_home);
+PyAPI_FUNC(int) _PyRop_SetUnion(PyValueBorrow set, PyValueBorrow it);
 
-PyAPI_FUNC(int) _PyRop_DictOverlay(PyValue *dict_home, PyValue *update_home);
+PyAPI_FUNC(int) _PyRop_DictOverlay(PyValueBorrow dict, PyValueBorrow update);
 
-PyAPI_FUNC(int) _PyRop_MergeKeywords(PyValue *fn_home, PyValue *dict_home, PyValue *update_home);
+PyAPI_FUNC(int) _PyRop_MergeKeywords(PyValueBorrow fn, PyValueBorrow dict, PyValueBorrow update);
 
 PyObject *
 _PyRop_StageIterable(PyValue *source_home, int before, int after,
@@ -737,21 +737,21 @@ PyAPI_FUNC(void)
 _PyRop_ReraisePending(PyThreadState *tstate,
                                   _PyInterpreterFrame *frame, _PyInstr *at);
 
-PyAPI_FUNC(void) _PyRop_SetOrigin(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(void) _PyRop_SetOrigin(_PyInterpreterFrame *frame, PyValueBorrow home);
 
 PyAPI_FUNC(void)
 _PyRop_RetireFailedOperand(_PyInterpreterFrame *frame,
                                        PyValue *home);
 
-PyAPI_FUNC(PyValue) _PyRop_SwapHandled(PyThreadState *tstate, PyValue *home);
+PyAPI_FUNC(PyValue) _PyRop_SwapHandled(PyThreadState *tstate, PyValueBorrow home);
 
 PyAPI_FUNC(void) _PyRop_RestoreHandled(PyThreadState *tstate, PyValue x);
 
-PyAPI_FUNC(int) _PyRop_CheckExceptType(PyThreadState *tstate, PyValue *home);
+PyAPI_FUNC(int) _PyRop_CheckExceptType(PyThreadState *tstate, PyValueBorrow home);
 
 PyAPI_FUNC(bool) _PyRop_ExceptionMatches(PyValueBorrow exc, PyValueBorrow pattern);
 
-PyAPI_FUNC(int) _PyRop_CheckExceptStarType(PyThreadState *tstate, PyValue *home);
+PyAPI_FUNC(int) _PyRop_CheckExceptStarType(PyThreadState *tstate, PyValueBorrow home);
 
 PyAPI_FUNC(PyValue) _PyRop_GroupMatch(PyThreadState *tstate,
                                  _PyInterpreterFrame *frame, PyValue *exc,
@@ -767,20 +767,20 @@ void
 _PyRop_ReraisePending(PyThreadState *tstate, _PyInterpreterFrame *frame,
                       _PyInstr *at);
 
-PyAPI_FUNC(void) _PyRop_SetOrigin(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(void) _PyRop_SetOrigin(_PyInterpreterFrame *frame, PyValueBorrow home);
 
 void
 _PyRop_RetireFailedOperand(_PyInterpreterFrame *frame, PyValue *home);
 
-PyAPI_FUNC(PyValue) _PyRop_SwapHandled(PyThreadState *tstate, PyValue *home);
+PyAPI_FUNC(PyValue) _PyRop_SwapHandled(PyThreadState *tstate, PyValueBorrow home);
 
 PyAPI_FUNC(void) _PyRop_RestoreHandled(PyThreadState *tstate, PyValue x);
 
-PyAPI_FUNC(int) _PyRop_CheckExceptType(PyThreadState *tstate, PyValue *home);
+PyAPI_FUNC(int) _PyRop_CheckExceptType(PyThreadState *tstate, PyValueBorrow home);
 
 PyAPI_FUNC(bool) _PyRop_ExceptionMatches(PyValueBorrow exc, PyValueBorrow pattern);
 
-PyAPI_FUNC(int) _PyRop_CheckExceptStarType(PyThreadState *tstate, PyValue *home);
+PyAPI_FUNC(int) _PyRop_CheckExceptStarType(PyThreadState *tstate, PyValueBorrow home);
 
 PyAPI_FUNC(PyValue) _PyRop_GroupMatch(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValue *exc, PyValue *pattern, PyValue *rest);
@@ -1616,11 +1616,11 @@ _PyRop_ResumeEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 Py_NO_INLINE PyAPI_FUNC(int)
 _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  _PyInstr *site, PyValue *home);
+                  _PyInstr *site, PyValueBorrow value);
 
 PyAPI_FUNC(PyValue) _PyRop_GetAwaitable(PyValue x, uint32_t origin);
 
-PyAPI_FUNC(PyValue) _PyRop_GetANext(PyValue *aiter_home);
+PyAPI_FUNC(PyValue) _PyRop_GetANext(PyValueBorrow aiter);
 
 /* A delegation chain's suspension (pyjit G4, golden87's gen_yield): a
  * generator has suspended to frame, its consumer.  While frame would run,

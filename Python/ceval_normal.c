@@ -238,9 +238,9 @@ _PyRop_GetAwaitable(PyValue x, uint32_t origin)
 /* GET_ANEXT: the awaitable of the next item of an iterator that GET_AITER
  * accepted, which stays borrowed */
 PyValue
-_PyRop_GetANext(PyValue *aiter_home)
+_PyRop_GetANext(PyValueBorrow aiter_b)
 {
-    PyValue aiter = PyValue_DUP(PyValue_Borrow(*aiter_home));
+    PyValue aiter = PyValue_DUP(aiter_b);
     PyObject *awaitable_o = _PyEval_GetANext(PyValue_AsKnownObjectBorrow(PyValue_Borrow(aiter)));
     PyValue_CLOSE(aiter);
     if (awaitable_o == NULL) {
@@ -382,23 +382,23 @@ _PyRop_CopyHomes(const _PyRopSpan *d, const _PyRopSpan *s)
 }
 
 int
-_PyRop_ListAppend(PyValue *list, PyValue item)
+_PyRop_ListAppend(PyValueBorrow list, PyValue item)
 {
-    PyListObject *list_o = (PyListObject *)PyValue_AsKnownObjectBorrow(PyValue_Borrow(*list));
+    PyListObject *list_o = (PyListObject *)PyValue_AsKnownObjectBorrow(list);
     return _PyList_AppendTakeValueInline(list_o, item) < 0 ? -1 : 0;
 }
 
 int
-_PyRop_SetAdd(PyValue *set, PyValue item)
+_PyRop_SetAdd(PyValueBorrow set, PyValue item)
 {
-    PySetObject *set_o = (PySetObject *)PyValue_AsKnownObjectBorrow(PyValue_Borrow(*set));
+    PySetObject *set_o = (PySetObject *)PyValue_AsKnownObjectBorrow(set);
     return _PySet_AddValueTakeRef(set_o, item) ? -1 : 0;
 }
 
 int
-_PyRop_DictPut(PyValue *dict, PyValue key, PyValue value)
+_PyRop_DictPut(PyValueBorrow dict, PyValue key, PyValue value)
 {
-    PyObject *dict_o = PyValue_AsKnownObjectBorrow(PyValue_Borrow(*dict));
+    PyObject *dict_o = PyValue_AsKnownObjectBorrow(dict);
     assert(PyDict_CheckExact(dict_o));
     return _PyDict_SetValue_Take2((PyDictObject *)dict_o, key, value) != 0 ? -1 : 0;
 }
@@ -544,10 +544,10 @@ _PyRop_ReraisePending(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * own: the arm closes the home afterwards */
 void
 _PyRop_RestoreException(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                        _PyInstr *at, PyValue *home)
+                        _PyInstr *at, PyValueBorrow home)
 {
     // An exception being handled is an instance of BaseException
-    PyObject *exc = PyValue_AsKnownObjectBorrow(*home);
+    PyObject *exc = PyValue_AsKnownObjectBorrow(home);
     assert(exc && PyExceptionInstance_Check(exc));
     _PyErr_SetRaisedException(tstate, Py_NewRef(exc));
     monitor_reraise(tstate, frame, at);
@@ -556,9 +556,9 @@ _PyRop_RestoreException(PyThreadState *tstate, _PyInterpreterFrame *frame,
 /* RERAISE n names the word that raised the exception: the unwinder's tagged
  * index, which it wrote into the home below the exception */
 void
-_PyRop_SetOrigin(_PyInterpreterFrame *frame, PyValue *home)
+_PyRop_SetOrigin(_PyInterpreterFrame *frame, PyValueBorrow home)
 {
-    frame->instr_ptr = _PyFrame_InstrAt(frame, (int)PyValue_UntagIndex(*home));
+    frame->instr_ptr = _PyFrame_InstrAt(frame, (int)PyValue_UntagIndex(home));
 }
 
 /* Closes the operand in the home, if it is a temporary, with the pending
@@ -578,14 +578,14 @@ _PyRop_RetireFailedOperand(_PyInterpreterFrame *frame, PyValue *home)
  * exception state; the exception in the home takes its place, with a new
  * reference */
 PyValue
-_PyRop_SwapHandled(PyThreadState *tstate, PyValue *home)
+_PyRop_SwapHandled(PyThreadState *tstate, PyValueBorrow home)
 {
     _PyErr_StackItem *exc_info = tstate->exc_info;
     PyObject *prev_o = _PyErr_StackItemTakeValue(exc_info);
     PyValue prev = prev_o != NULL ? PyValue_FromObjectSteal(prev_o)
                                   : PyValue_None;
-    assert(PyValue_ExceptionInstanceCheck(*home));
-    exc_info->exc_value = PyValue_AsPyObjectNew(*home);
+    assert(PyValue_ExceptionInstanceCheck(home));
+    exc_info->exc_value = PyValue_AsPyObjectNew(home);
     return prev;
 }
 
@@ -604,9 +604,9 @@ _PyRop_RestoreHandled(PyThreadState *tstate, PyValue x)
 }
 
 int
-_PyRop_CheckExceptType(PyThreadState *tstate, PyValue *home)
+_PyRop_CheckExceptType(PyThreadState *tstate, PyValueBorrow home)
 {
-    return _PyEval_CheckExceptTypeValidValue(tstate, PyValue_Borrow(*home));
+    return _PyEval_CheckExceptTypeValidValue(tstate, home);
 }
 
 bool
@@ -681,9 +681,9 @@ _PyRop_WithExitBound(PyValueBorrow fn, PyValueBorrow exc)
 }
 
 int
-_PyRop_CheckExceptStarType(PyThreadState *tstate, PyValue *home)
+_PyRop_CheckExceptStarType(PyThreadState *tstate, PyValueBorrow home)
 {
-    return _PyEval_CheckExceptStarTypeValidValue(tstate, PyValue_Borrow(*home));
+    return _PyEval_CheckExceptStarTypeValidValue(tstate, home);
 }
 
 /* The Unary row (Python/register_ops/numeric.rop): closes x on both outcomes.

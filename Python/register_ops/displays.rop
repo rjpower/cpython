@@ -149,7 +149,7 @@ point py.AddElement.Failed(current, site, pending) keep(container) spent(item) d
 
 point py.AddElement.Done(current, next_head, clear) keep(container) spent(item) defs();
 
-leaf @set_add(set: Src, %item: O)
+leaf @set_add(%set: B, %item: O)
   cases(ok(), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   c _PyRop_SetAdd as int_zero_ok
@@ -165,7 +165,8 @@ arm py.AddElement.Append(container: Src<list>) shared select(append) over(locals
 {
 ^entry:
   %v = own.Take item : O
-  call.Leaf @list_append(container, %v) : Unit
+  %container_v = frame.Use container : B
+  call.Leaf @list_append(%container_v, %v) : Unit
   cf.Goto ^Finish
 ^Finish:
   frame.Publish {} retire [spent item] at py.AddElement.Done
@@ -179,7 +180,8 @@ arm py.AddElement.Add shared select(add)
 {
 ^entry:
   %v = own.Take item : O
-  call.Leaf @set_add(container, %v) -> ok ^Finish, cold err ^Failed
+  %container_v = frame.Use container : B
+  call.Leaf @set_add(%container_v, %v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.AddElement.Failed, %e
 ^Finish:
@@ -194,7 +196,7 @@ point py.AddEntry.Failed(current, site, pending) keep(container) spent(key, valu
 
 point py.AddEntry.Done(current, next_head, clear) keep(container) spent(key, value) defs();
 
-leaf @dict_put(dict: Src, %key: O, %value: O)
+leaf @dict_put(%dict: B, %key: O, %value: O)
   cases(ok(), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   c _PyRop_DictPut as int_zero_ok
@@ -211,7 +213,8 @@ arm py.AddEntry.Put(container: Src<dict>) shared
 ^entry:
   %k = own.Take key : O
   %v = own.Take value : O
-  call.Leaf @dict_put(container, %k, %v) -> ok ^Finish, cold err ^Failed
+  %container_v = frame.Use container : B
+  call.Leaf @dict_put(%container_v, %k, %v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.AddEntry.Failed, %e
 ^Finish:
@@ -226,7 +229,7 @@ point py.UpdateContainer.Failed(current, site, pending) keep(container, source) 
 
 point py.UpdateContainer.Done(current, next_head, clear) keep(container) spent(source) defs();
 
-leaf @list_extend(list: Src, source: Src)
+leaf @list_extend(%list: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_ListExtend as int_zero_ok
@@ -236,7 +239,7 @@ leaf @list_extend(list: Src, source: Src)
     contract: "Reads the two homes and holds a count of each across the call, which runs Python."
               "Nothing is spent: on failure the exception is set and both stay in their homes.");
 
-leaf @set_union(set: Src, source: Src)
+leaf @set_union(%set: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_SetUnion as int_zero_ok
@@ -246,7 +249,7 @@ leaf @set_union(set: Src, source: Src)
     contract: "Reads the two homes and holds a count of each across the call, which runs Python."
               "Nothing is spent: on failure the exception is set and both stay in their homes.");
 
-leaf @dict_overlay(dict: Src, source: Src)
+leaf @dict_overlay(%dict: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_DictOverlay as int_zero_ok
@@ -262,7 +265,9 @@ arm py.UpdateContainer.Extend shared select(extend)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @list_extend(container, source) -> ok ^Finish, cold err ^Failed
+  %container_v = frame.Use container : B
+  %source_v = frame.Use source : B
+  call.Leaf @list_extend(%container_v, %source_v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -276,7 +281,9 @@ arm py.UpdateContainer.Union shared select(union)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @set_union(container, source) -> ok ^Finish, cold err ^Failed
+  %container_v = frame.Use container : B
+  %source_v = frame.Use source : B
+  call.Leaf @set_union(%container_v, %source_v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -290,7 +297,9 @@ arm py.UpdateContainer.Overlay shared select(overlay)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @dict_overlay(container, source) -> ok ^Finish, cold err ^Failed
+  %container_v = frame.Use container : B
+  %source_v = frame.Use source : B
+  call.Leaf @dict_overlay(%container_v, %source_v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -306,7 +315,7 @@ point py.MergeKeywords.Failed(current, site, pending) keep(fn, dict, source) spe
 
 point py.MergeKeywords.Done(current, next_head, clear) keep(fn, dict) spent(source) defs();
 
-leaf @merge_unique(fn: Src, dict: Src, source: Src)
+leaf @merge_unique(%fn: B, %dict: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_MergeKeywords as int_zero_ok
@@ -322,7 +331,10 @@ arm py.MergeKeywords.Merge shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @merge_unique(fn, dict, source) -> ok ^Finish, cold err ^Failed
+  %fn_v = frame.Use fn : B
+  %dict_v = frame.Use dict : B
+  %source_v = frame.Use source : B
+  call.Leaf @merge_unique(%fn_v, %dict_v, %source_v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.MergeKeywords.Failed, %e
 ^Finish:

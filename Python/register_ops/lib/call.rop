@@ -153,7 +153,7 @@ leaf @retire_failed_call(s: Span<Src>, %e: Err)
               "Drains nothing: its closes queue finalizers for a later drain point."
               "Writes: the temporaries' homes, emptied by _PyFrame_TakeHome (_PyRop_RetireFailedSrcs).");
 
-leaf @list_append(list: Src, %item: O)
+leaf @list_append(%list: B, %item: O)
   -> Unit
   effects(writes(List.*), allocates, releases(nodrain))
   c _PyRop_ListAppend as int_zero_ok
@@ -168,7 +168,7 @@ leaf @list_append(list: Src, %item: O)
 // The pending exception becomes a new reference to the exception in its home,
 // then the RERAISE event fires; always leaves the word with it pending.  The
 // owner of the home stays with the arm.
-leaf @restore_exception(%t: Thread, %f: Frame, %at: Site, e: Src)
+leaf @restore_exception(%t: Thread, %f: Frame, %at: Site, %e: B)
   cases(err(%x: Err))
   effects(runs_python, raises)
   c _PyRop_RestoreException as raised

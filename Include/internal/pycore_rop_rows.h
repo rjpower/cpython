@@ -127,13 +127,13 @@ PyAPI_FUNC(PyValue) _PyRop_BuildInterpolationFormat(PyValueBorrow value, PyValue
                                                     PyValueBorrow format, int flags);
 PyAPI_FUNC(PyValue) _PyRop_BuildTemplate(PyValueBorrow strings,
                                          PyValueBorrow interpolations);
-PyAPI_FUNC(int) _PyRop_ListAppend(PyValue *list, PyValue item);
-PyAPI_FUNC(int) _PyRop_SetAdd(PyValue *set, PyValue item);
-PyAPI_FUNC(int) _PyRop_DictPut(PyValue *dict, PyValue key, PyValue value);
-PyAPI_FUNC(int) _PyRop_ListExtend(PyValue *list, PyValue *iterable);
-PyAPI_FUNC(int) _PyRop_SetUnion(PyValue *set, PyValue *iterable);
-PyAPI_FUNC(int) _PyRop_DictOverlay(PyValue *dict, PyValue *update);
-PyAPI_FUNC(int) _PyRop_MergeKeywords(PyValue *fn, PyValue *dict, PyValue *update);
+PyAPI_FUNC(int) _PyRop_ListAppend(PyValueBorrow list, PyValue item);
+PyAPI_FUNC(int) _PyRop_SetAdd(PyValueBorrow set, PyValue item);
+PyAPI_FUNC(int) _PyRop_DictPut(PyValueBorrow dict, PyValue key, PyValue value);
+PyAPI_FUNC(int) _PyRop_ListExtend(PyValueBorrow list, PyValueBorrow iterable);
+PyAPI_FUNC(int) _PyRop_SetUnion(PyValueBorrow set, PyValueBorrow iterable);
+PyAPI_FUNC(int) _PyRop_DictOverlay(PyValueBorrow dict, PyValueBorrow update);
+PyAPI_FUNC(int) _PyRop_MergeKeywords(PyValueBorrow fn, PyValueBorrow dict, PyValueBorrow update);
 
 /* A Span<O> value: the count items that a publish `d[] = v` writes into
  * the homes of d, a count of each.  The items are those of a tuple or list
@@ -722,7 +722,7 @@ PyAPI_FUNC(void) _PyRop_UnboundCell(_PyInterpreterFrame *frame, PyValue *home);
  * exception set (the binding is closed) */
 PyAPI_FUNC(PyValue) _PyRop_MakeCell(_PyInterpreterFrame *frame, PyValue *home);
 PyAPI_FUNC(PyValue) _PyRop_GetAwaitable(PyValue x, uint32_t origin);
-PyAPI_FUNC(PyValue) _PyRop_GetANext(PyValue *aiter_home);
+PyAPI_FUNC(PyValue) _PyRop_GetANext(PyValueBorrow aiter);
 PyAPI_FUNC(_PyStatusValue) _PyRop_LoadFromDictCell(
     PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyValue *);
 

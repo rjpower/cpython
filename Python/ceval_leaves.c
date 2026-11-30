@@ -397,11 +397,11 @@ _PyRop_BuildMap(const _PyRopSpan *items)
  * count of their own holds each across the call, which runs Python and may
  * reassign a local that names either. */
 int
-_PyRop_ListExtend(PyValue *list_home, PyValue *it_home)
+_PyRop_ListExtend(PyValueBorrow list_b, PyValueBorrow it)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    PyValue list_st = PyValue_DUP(PyValue_Borrow(*list_home));
-    PyValue iterable_st = PyValue_DUP(PyValue_Borrow(*it_home));
+    PyValue list_st = PyValue_DUP(list_b);
+    PyValue iterable_st = PyValue_DUP(it);
     int res = 0;
     // A number is not iterable
     if (!PyValue_IsObject(PyValue_Borrow(iterable_st))) {
@@ -436,11 +436,11 @@ done:
 }
 
 int
-_PyRop_SetUnion(PyValue *set_home, PyValue *it_home)
+_PyRop_SetUnion(PyValueBorrow set_b, PyValueBorrow it)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    PyValue set = PyValue_DUP(PyValue_Borrow(*set_home));
-    PyValue iterable = PyValue_DUP(PyValue_Borrow(*it_home));
+    PyValue set = PyValue_DUP(set_b);
+    PyValue iterable = PyValue_DUP(it);
     int res = 0;
     // A number is not iterable
     if (!PyValue_IsObject(PyValue_Borrow(iterable))) {
@@ -460,11 +460,11 @@ _PyRop_SetUnion(PyValue *set_home, PyValue *it_home)
 }
 
 int
-_PyRop_DictOverlay(PyValue *dict_home, PyValue *update_home)
+_PyRop_DictOverlay(PyValueBorrow dict_b, PyValueBorrow update_b)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    PyValue dict = PyValue_DUP(PyValue_Borrow(*dict_home));
-    PyValue update = PyValue_DUP(PyValue_Borrow(*update_home));
+    PyValue dict = PyValue_DUP(dict_b);
+    PyValue update = PyValue_DUP(update_b);
     int res = 0;
     // A number is not a mapping
     if (!PyValue_IsObject(PyValue_Borrow(update))) {
@@ -500,12 +500,12 @@ done:
 }
 
 int
-_PyRop_MergeKeywords(PyValue *fn_home, PyValue *dict_home, PyValue *update_home)
+_PyRop_MergeKeywords(PyValueBorrow fn, PyValueBorrow dict_b, PyValueBorrow update_b)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    PyValue dict = PyValue_DUP(PyValue_Borrow(*dict_home));
-    PyValue update = PyValue_DUP(PyValue_Borrow(*update_home));
-    PyValue callable = PyValue_DUP(PyValue_Borrow(*fn_home));
+    PyValue dict = PyValue_DUP(dict_b);
+    PyValue update = PyValue_DUP(update_b);
+    PyValue callable = PyValue_DUP(fn);
     int res = 0;
     // A number is not a mapping
     if (!PyValue_IsObject(PyValue_Borrow(update))) {
@@ -1026,9 +1026,9 @@ _PyRop_ResumeEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * where the redirect exit goes on. */
 Py_NO_INLINE int
 _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  _PyInstr *site, PyValue *home)
+                  _PyInstr *site, PyValueBorrow value)
 {
-    PyValue val = PyValue_DUP(PyValue_Borrow(*home));
+    PyValue val = PyValue_DUP(value);
     int err = _Py_call_instrumentation_arg(
         tstate, PY_MONITORING_EVENT_PY_YIELD, frame, site,
         PyValue_Borrow(val));

@@ -69,7 +69,7 @@ point py.Reraise.Origin(current, saved_origin, pending) keep(lasti) spent(exc) d
 
 // The word of the origin: frame->instr_ptr names it, as RERAISE n sets it
 // before it fires its event
-leaf @set_origin(%f: Frame, x: Src)
+leaf @set_origin(%f: Frame, %x: B)
   -> Unit
   effects(writes(Frame.*))
   c _PyRop_SetOrigin as unit
@@ -98,7 +98,8 @@ arm py.Reraise.Plain(exc: Exception) split select(absent)
   exits(unwind)
 {
 ^entry:
-  call.Leaf @restore_exception(%thread, %frame, %site, exc) -> err ^Failed
+  %exc_v = frame.Use exc : B
+  call.Leaf @restore_exception(%thread, %frame, %site, %exc_v) -> err ^Failed
 ^Failed(%x: Err):
   %saved = call.Leaf @retire_failed_operand(%frame, exc, %x) : Err
   cf.Exit unwind(py.Reraise.Raised, %saved)
@@ -110,8 +111,10 @@ arm py.Reraise.Origin(exc: Exception) split select(present)
   exits(unwind)
 {
 ^entry:
-  call.Leaf @set_origin(%frame, lasti) : Unit
-  call.Leaf @restore_exception(%thread, %frame, %site, exc) -> err ^Failed
+  %lasti_v = frame.Use lasti : B
+  call.Leaf @set_origin(%frame, %lasti_v) : Unit
+  %exc_v = frame.Use exc : B
+  call.Leaf @restore_exception(%thread, %frame, %site, %exc_v) -> err ^Failed
 ^Failed(%x: Err):
   %saved = call.Leaf @retire_failed_operand(%frame, exc, %x) : Err
   cf.Exit unwind(py.Reraise.Origin, %saved)
@@ -127,7 +130,7 @@ point py.ExceptEnter.Done(current, next_head, handled) keep() spent(exc) defs(pr
 
 // The previous handled exception, taken out of the thread's exception state
 // (None when there is none), and a new reference to `x` installed
-leaf @swap_handled(%t: Thread, x: Src)
+leaf @swap_handled(%t: Thread, %x: B)
   -> O
   effects(reads, writes(Thread.*, Gen.*))
   c _PyRop_SwapHandled as value
@@ -143,7 +146,8 @@ arm py.ExceptEnter.Install(exc: Exception) shared
   exits(next)
 {
 ^entry:
-  %p = call.Leaf @swap_handled(%thread, exc) : O
+  %exc_v = frame.Use exc : B
+  %p = call.Leaf @swap_handled(%thread, %exc_v) : O
   %x = own.Take exc : O
   frame.Publish {prev = %p, held = %x} retire [spent exc, old prev, old held] at py.ExceptEnter.Done
   cf.Exit next
@@ -187,7 +191,7 @@ point py.ExceptMatch.Done(current, next_head, clear) keep(exc) spent(pattern) de
 point py.ExceptMatch.Invalid(current, site, pending) keep(exc) spent(pattern) defs();
 
 // A number or a non-class in the pattern is a TypeError
-leaf @check_except_type(%t: Thread, x: Src)
+leaf @check_except_type(%t: Thread, %x: B)
   cases(ok(), err(%e: Err))
   effects(reads, allocates, raises)
   c _PyRop_CheckExceptType as int_zero_ok
@@ -210,10 +214,10 @@ arm py.ExceptMatch.Match shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @check_except_type(%thread, pattern) -> ok ^Checked, cold err ^Invalid
+  %pattern_v = frame.Use pattern : B
+  call.Leaf @check_except_type(%thread, %pattern_v) -> ok ^Checked, cold err ^Invalid
 ^Checked:
   %exc_v = frame.Use exc : B
-  %pattern_v = frame.Use pattern : B
   %m = call.Leaf @exception_matches(%exc_v, %pattern_v) : Bool
   %r = val.TruthObject %m, false : O
   frame.Publish {dst = %r} retire [spent pattern, old dst] at py.ExceptMatch.Done
@@ -234,7 +238,7 @@ point py.ExceptGroupMatch.Done(current, next_head, handled) keep() spent(exc, pa
 
 point py.ExceptGroupMatch.Failed(current, site, pending) keep() spent(exc, pattern) defs();
 
-leaf @check_except_star_type(%t: Thread, x: Src)
+leaf @check_except_star_type(%t: Thread, %x: B)
   cases(ok(), err(%e: Err))
   effects(reads, allocates, raises)
   c _PyRop_CheckExceptStarType as int_zero_ok
@@ -261,7 +265,8 @@ arm py.ExceptGroupMatch.Split split
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @check_except_star_type(%thread, pattern) -> ok ^Checked, cold err ^Invalid
+  %pattern_v = frame.Use pattern : B
+  call.Leaf @check_except_star_type(%thread, %pattern_v) -> ok ^Checked, cold err ^Invalid
 ^Checked:
   call.Leaf @group_match(%thread, %frame, exc, pattern) -> ok ^Done, cold err ^Failed
 ^Done(%m: O, %r: O):

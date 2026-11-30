@@ -58,7 +58,8 @@ arm py.CleanupThrow.Generic(exc: Exception) split
       old completed] at py.CleanupThrow.Done
   cf.Exit jump(%done)
 ^Reraise:
-  call.Leaf @restore_exception(%thread, %frame, %site, exc) -> err ^Failed
+  %exc_v2 = frame.Use exc : B
+  call.Leaf @restore_exception(%thread, %frame, %site, %exc_v2) -> err ^Failed
 ^Failed(%x: Err):
   cf.Exit unwind(py.CleanupThrow.Raised, %x)
 }
@@ -115,7 +116,8 @@ arm py.EndAsyncFor.Generic(exc: Exception) split
   frame.Publish {} retire [spent iter, spent exc] at py.EndAsyncFor.Done
   cf.Exit next
 ^Reraise:
-  call.Leaf @restore_exception(%thread, %frame, %site, exc) -> err ^Failed
+  %exc_v1 = frame.Use exc : B
+  call.Leaf @restore_exception(%thread, %frame, %site, %exc_v1) -> err ^Failed
 ^Failed(%x: Err):
   cf.Exit unwind(py.EndAsyncFor.Raised, %x)
 }
@@ -143,7 +145,8 @@ arm py.EndAsyncFor.Observed split observes
   frame.Publish {} retire [spent iter, spent exc] at py.EndAsyncFor.Done
   cf.Exit next
 ^Reraise:
-  call.Leaf @restore_exception(%thread, %frame, %site, exc) -> err ^Failed
+  %exc_v1 = frame.Use exc : B
+  call.Leaf @restore_exception(%thread, %frame, %site, %exc_v1) -> err ^Failed
 ^Failed(%x: Err):
   cf.Exit unwind(py.EndAsyncFor.Raised, %x)
 }

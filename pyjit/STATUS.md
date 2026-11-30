@@ -49,7 +49,7 @@ The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
 the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`29057fab919`, pushed; merge checks green).
+branch `pyjit/tj92` (`8ee1831621c`, pushed; merge checks green).
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -72,18 +72,28 @@ branch `pyjit/tj92` (`29057fab919`, pushed; merge checks green).
     outside rows that run Python (EF);
   - reference-evaluator coverage: 275 arms covered, 77 uncovered and 12
     mismatching on release, the mismatches from arms that read operands
-    their declarations do not state (RX).
+    their declarations do not state (RX);
+  - the optimizer: CSE of pure ops, loads and guards, store-to-load
+    forwarding, refcount elision, dead-code removal and snapshot sharing,
+    with verifier checks of ownership at every snapshot and of every
+    removed guard. Traces with and without it give the same results and
+    object counts under thousands of forced exits. On the test loops it
+    removes a few instructions (attribute_read 68 → 64) and halves the
+    snapshots; most of the reduction comes from folding as the log is
+    compiled (OS).
 - The join's full suites pass with `PYTHON_JIT=always PYTHON_TRACE=always`
   on release (176,221 tests) and assert.
 - Coverage is narrow: 13 of the 427 closed logs on the 29 kernels compile.
   The rest are refused by frame events (calls), span operations with
   word-constant lengths, vector arguments, `ForIter.Slot`, a lock edge in
   `SetItem.ListIndex` and unlowered rows.
-- Running: the optimizer's passes (OS); named, typed operands in arm
-  signatures, so that an undeclared operand read cannot be written (OP).
-- Next: trace-compiler coverage of the refusals above (TX) after OS;
-  calls (CL) after OS and OP; leaves that declare their frame access (FA)
-  after OP; log replay; side traces.
+- Running: named, typed operands in arm signatures, so that an undeclared
+  operand read cannot be written (OP); trace-compiler coverage of the
+  refusals above other than calls (TX); log replay for compiler tests
+  (LP).
+- Next: calls, with residual calls, `trace.Flush` and vector arguments
+  (CL), after OP; leaves that declare their frame access (FA) after OP;
+  side traces.
 
 `PYTHON_TRACE` stays `off` by default until timing of the default `on`
 mode shows tracing pays.  Plan, rules and briefs: `E59/tj92`.

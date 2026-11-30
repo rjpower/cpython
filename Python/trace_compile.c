@@ -2742,10 +2742,11 @@ check_log(compiler *c)
     if (log->nentries < 1 || log->ncodes < 1) {
         return refuse(c, "an empty log");
     }
-    /* The callees' entries are skipped (residual calls) */
+    /* The callees' entries are skipped (residual calls); a RESIDUAL entry
+       names its callee's code */
     for (int k = 0; k < log->nentries; k++) {
         const _PyTraceLogEntry *e = &log->entries[k];
-        if (e->depth == 0 && e->code != 0) {
+        if (e->depth == 0 && e->code != 0 && e->event != _PyTrace_EVENT_RESIDUAL) {
             return refuse(c, "entry %d is of code %u at depth 0", k, (unsigned)e->code);
         }
     }

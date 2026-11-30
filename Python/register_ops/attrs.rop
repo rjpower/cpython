@@ -127,7 +127,8 @@ arm py.AttrWrite.Generic shared
   exits(next, again, raise)
 {
 ^entry:
-  %present_src = call.Leaf @present_src(value) : Bool
+  %value_m = frame.Use value : Maybe<B>
+  %present_src = val.Present %value_m : Bool
   cf.Branch %present_src -> ^Adapt, ^Delete
 ^Adapt:
   fb.AdaptBeforeUseSetattr %fb, obj, %name -> run ^Store, cold changed ^Retry
@@ -467,7 +468,8 @@ arm py.AttrWrite.Instance inline entry(instance)
 ^entry:
   fb.AdmittedValuesSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
-  %present_src = call.Leaf @present_src(value) : Bool
+  %value_m = frame.Use value : Maybe<B>
+  %present_src = val.Present %value_m : Bool
   cf.Check %present_src
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -502,7 +504,8 @@ arm py.AttrWrite.Shape inline over(locals: TT, LL; rest) entry(shape)
 ^entry:
   fb.AdmittedStoreShape %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
-  %present_src = call.Leaf @present_src(value) : Bool
+  %value_m = frame.Use value : Maybe<B>
+  %present_src = val.Present %value_m : Bool
   cf.Check %present_src
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -526,7 +529,8 @@ arm py.AttrWrite.ShapeAdd inline over(locals: LL; rest) entry(shape_add)
 ^entry:
   fb.AdmittedStoreShape %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
-  %present_src = call.Leaf @present_src(value) : Bool
+  %value_m = frame.Use value : Maybe<B>
+  %present_src = val.Present %value_m : Bool
   cf.Check %present_src
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -551,7 +555,8 @@ arm py.AttrWrite.Hint inline entry(hint)
 ^entry:
   fb.AdmittedHintSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
-  %present_src = call.Leaf @present_src(value) : Bool
+  %value_m = frame.Use value : Maybe<B>
+  %present_src = val.Present %value_m : Bool
   cf.Check %present_src
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -586,7 +591,8 @@ arm py.AttrWrite.Slot inline over(locals: LT, TT; rest) entry(slot)
 ^entry:
   fb.AdmittedInstanceSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
-  %present_src = call.Leaf @present_src(value) : Bool
+  %value_m = frame.Use value : Maybe<B>
+  %present_src = val.Present %value_m : Bool
   cf.Check %present_src
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool

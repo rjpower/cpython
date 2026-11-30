@@ -95,10 +95,9 @@ leaf @value_store_slice(%c: B, %a: B, %b: B, %v: B)
 
 // The slice of two or three parts; each temporary part is taken out of its
 // home and closed on every path, a local is left as it is.
-leaf @slice_from_parts(parts: Span<Src>)
+leaf @slice_from_parts(%parts: Span<O>)
   -> O
   effects(allocates, writes(Frame.slots), releases(nodrain))
-  spends(parts)
   c _PyRop_SliceFromParts as value_or_null
   evidence(
     review: "Reviewed IT. sliceobject.c _PySlice_FromValues, then the closes of the old"
@@ -236,10 +235,9 @@ macro obj.GetItemFrameClaimable(%t: Thread, %o: B)
   cf.Exit false
 }
 
-leaf @push_getitem(%t: Thread, %f: Frame, %at: Site, o: Src, k: Src)
+leaf @push_getitem(%t: Thread, %f: Frame, %o: O, %k: O)
   -> NewFrame
   effects(reads, writes(Frame.*, Thread.*), releases(nodrain))
-  spends(o, k)
   c _PyRop_PushGetItem as pointer
   evidence(
     review: "bytecodes.c _BINARY_OP_SUBSCR_INIT_CALL: the frame of the cached __getitem__, with"
@@ -259,7 +257,9 @@ arm py.GetItem.Getitem split
   %obj_v = frame.Use obj : B
   %get_item_frame_ready = obj.GetItemFrameReady %thread, %obj_v : Bool
   cf.Check %get_item_frame_ready
-  %c = call.Leaf @push_getitem(%thread, %frame, %site, obj, key) : NewFrame
+  %owner = own.Take obj : O
+  %subscript = own.Take key : O
+  %c = call.Leaf @push_getitem(%thread, %frame, %owner, %subscript) : NewFrame
   frame.Enter %c resume py.GetItem.Returned
 }
 
@@ -279,7 +279,9 @@ arm py.GetItem.Generic split
 // The new frame and the switch into __getitem__: one function, as
 // Call.Generic's Python callee
 ^Framed outline:
-  %c = call.Leaf @push_getitem(%thread, %frame, %site, obj, key) : NewFrame
+  %owner = own.Take obj : O
+  %subscript = own.Take key : O
+  %c = call.Leaf @push_getitem(%thread, %frame, %owner, %subscript) : NewFrame
   frame.Enter %c resume py.GetItem.Returned
 ^Lookup:
   %a0 = frame.Use obj : B
@@ -375,7 +377,8 @@ arm py.BuildSlice.Generic shared
   exits(next)
 {
 ^entry:
-  %slice_from_parts = call.Leaf @slice_from_parts(parts) : O
+  %owned = own.Take parts : Span<O>
+  %slice_from_parts = call.Leaf @slice_from_parts(%owned) : O
   cf.Goto ^Result(%slice_from_parts)
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.BuildSlice.Done

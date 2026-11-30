@@ -401,7 +401,7 @@ family py.U(exc: Src)
 
 point py.U.Raised(current, site, pending) keep(exc) spent() defs();
 
-leaf @restore(%t: Thread, e: Src)
+leaf @retire_failed_operand(%t: Thread, e: Src)
   cases(err(%x: Err))
   effects(runs_python, raises)
   c RESTORE as raised
@@ -415,7 +415,7 @@ arm py.U.Restore split
   exits(unwind)
 {
 ^entry:
-  call.Leaf @restore(%thread, exc) -> err ^Failed
+  call.Leaf @retire_failed_operand(%thread, exc) -> err ^Failed
 ^Failed(%e: Err):
   cf.Exit unwind(py.U.Raised, %e)
 }

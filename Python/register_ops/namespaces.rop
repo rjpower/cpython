@@ -223,7 +223,8 @@ arm py.NamespaceWrite.Name shared select(name_scope)
   exits(next, raise)
 {
 ^entry:
-  %present_src = call.Leaf @present_src(value) : Bool
+  %value_m = frame.Use value : Maybe<B>
+  %present_src = val.Present %value_m : Bool
   cf.Branch %present_src -> ^Store, ^Delete
 ^Store:
   %v = own.Take value : O
@@ -247,7 +248,8 @@ arm py.NamespaceWrite.Global shared select(global_scope)
   exits(next, raise)
 {
 ^entry:
-  %present_src = call.Leaf @present_src(value) : Bool
+  %value_m = frame.Use value : Maybe<B>
+  %present_src = val.Present %value_m : Bool
   cf.Branch %present_src -> ^Store, ^Delete
 ^Store:
   %v = own.Take value : O

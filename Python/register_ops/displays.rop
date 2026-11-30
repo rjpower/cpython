@@ -58,10 +58,9 @@ arm py.Build.Tuple shared select(tuple)
   cf.Exit next
 }
 
-leaf @build_list(items: Span<Src>)
+leaf @build_list(%items: Span<O>)
   -> O
   effects(writes(Frame.slots, GcLinks.*), allocates, releases(nodrain))
-  spends(items)
   ensures(result.obj.IsExact(result, list))
   c _PyRop_BuildList as value_or_null
   evidence(
@@ -79,17 +78,17 @@ arm py.Build.List shared select(list)
   ensures(next.obj.IsExact(dst, list))
 {
 ^entry:
-  %build_list = call.Leaf @build_list(items) : O
+  %owned = own.Take items : Span<O>
+  %build_list = call.Leaf @build_list(%owned) : O
   cf.Goto ^Finish(%build_list)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Build.Done
   cf.Exit next
 }
 
-leaf @build_set(items: Span<Src>)
+leaf @build_set(%items: Span<O>)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
-  spends(items)
   ensures(ok.obj.IsExact(z, set))
   c _PyRop_BuildSet as value_or_null
   evidence(
@@ -106,7 +105,8 @@ arm py.Build.Set shared select(set)
   ensures(next.obj.IsExact(dst, set))
 {
 ^entry:
-  call.Leaf @build_set(items) -> ok ^Finish, cold err ^Failed
+  %owned = own.Take items : Span<O>
+  call.Leaf @build_set(%owned) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Build.Failed, %e
 ^Finish(%z: O):
@@ -114,10 +114,9 @@ arm py.Build.Set shared select(set)
   cf.Exit next
 }
 
-leaf @build_map(items: Span<Src>)
+leaf @build_map(%items: Span<O>)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
-  spends(items)
   ensures(ok.obj.IsExact(z, dict))
   c _PyRop_BuildMap as value_or_null
   evidence(
@@ -134,7 +133,8 @@ arm py.Build.Map shared select(map)
   ensures(next.obj.IsExact(dst, dict))
 {
 ^entry:
-  call.Leaf @build_map(items) -> ok ^Finish, cold err ^Failed
+  %owned = own.Take items : Span<O>
+  call.Leaf @build_map(%owned) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Build.Failed, %e
 ^Finish(%z: O):
@@ -149,7 +149,7 @@ point py.AddElement.Failed(current, site, pending) keep(container) spent(item) d
 
 point py.AddElement.Done(current, next_head, clear) keep(container) spent(item) defs();
 
-leaf @set_add(set: Src, %item: O)
+leaf @set_add(%set: B, %item: O)
   cases(ok(), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   c _PyRop_SetAdd as int_zero_ok
@@ -165,7 +165,8 @@ arm py.AddElement.Append(container: Src<list>) shared select(append) over(locals
 {
 ^entry:
   %v = own.Take item : O
-  call.Leaf @list_append(container, %v) : Unit
+  %container_v = frame.Use container : B
+  call.Leaf @list_append(%container_v, %v) : Unit
   cf.Goto ^Finish
 ^Finish:
   frame.Publish {} retire [spent item] at py.AddElement.Done
@@ -179,7 +180,8 @@ arm py.AddElement.Add shared select(add)
 {
 ^entry:
   %v = own.Take item : O
-  call.Leaf @set_add(container, %v) -> ok ^Finish, cold err ^Failed
+  %container_v = frame.Use container : B
+  call.Leaf @set_add(%container_v, %v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.AddElement.Failed, %e
 ^Finish:
@@ -194,7 +196,7 @@ point py.AddEntry.Failed(current, site, pending) keep(container) spent(key, valu
 
 point py.AddEntry.Done(current, next_head, clear) keep(container) spent(key, value) defs();
 
-leaf @dict_put(dict: Src, %key: O, %value: O)
+leaf @dict_put(%dict: B, %key: O, %value: O)
   cases(ok(), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   c _PyRop_DictPut as int_zero_ok
@@ -211,7 +213,8 @@ arm py.AddEntry.Put(container: Src<dict>) shared
 ^entry:
   %k = own.Take key : O
   %v = own.Take value : O
-  call.Leaf @dict_put(container, %k, %v) -> ok ^Finish, cold err ^Failed
+  %container_v = frame.Use container : B
+  call.Leaf @dict_put(%container_v, %k, %v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.AddEntry.Failed, %e
 ^Finish:
@@ -226,7 +229,7 @@ point py.UpdateContainer.Failed(current, site, pending) keep(container, source) 
 
 point py.UpdateContainer.Done(current, next_head, clear) keep(container) spent(source) defs();
 
-leaf @list_extend(list: Src, source: Src)
+leaf @list_extend(%list: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_ListExtend as int_zero_ok
@@ -236,7 +239,7 @@ leaf @list_extend(list: Src, source: Src)
     contract: "Reads the two homes and holds a count of each across the call, which runs Python."
               "Nothing is spent: on failure the exception is set and both stay in their homes.");
 
-leaf @set_union(set: Src, source: Src)
+leaf @set_union(%set: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_SetUnion as int_zero_ok
@@ -246,7 +249,7 @@ leaf @set_union(set: Src, source: Src)
     contract: "Reads the two homes and holds a count of each across the call, which runs Python."
               "Nothing is spent: on failure the exception is set and both stay in their homes.");
 
-leaf @dict_overlay(dict: Src, source: Src)
+leaf @dict_overlay(%dict: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_DictOverlay as int_zero_ok
@@ -262,7 +265,9 @@ arm py.UpdateContainer.Extend shared select(extend)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @list_extend(container, source) -> ok ^Finish, cold err ^Failed
+  %container_v = frame.Use container : B
+  %source_v = frame.Use source : B
+  call.Leaf @list_extend(%container_v, %source_v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -276,7 +281,9 @@ arm py.UpdateContainer.Union shared select(union)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @set_union(container, source) -> ok ^Finish, cold err ^Failed
+  %container_v = frame.Use container : B
+  %source_v = frame.Use source : B
+  call.Leaf @set_union(%container_v, %source_v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -290,7 +297,9 @@ arm py.UpdateContainer.Overlay shared select(overlay)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @dict_overlay(container, source) -> ok ^Finish, cold err ^Failed
+  %container_v = frame.Use container : B
+  %source_v = frame.Use source : B
+  call.Leaf @dict_overlay(%container_v, %source_v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -306,7 +315,7 @@ point py.MergeKeywords.Failed(current, site, pending) keep(fn, dict, source) spe
 
 point py.MergeKeywords.Done(current, next_head, clear) keep(fn, dict) spent(source) defs();
 
-leaf @merge_unique(fn: Src, dict: Src, source: Src)
+leaf @merge_unique(%fn: B, %dict: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_MergeKeywords as int_zero_ok
@@ -322,7 +331,10 @@ arm py.MergeKeywords.Merge shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @merge_unique(fn, dict, source) -> ok ^Finish, cold err ^Failed
+  %fn_v = frame.Use fn : B
+  %dict_v = frame.Use dict : B
+  %source_v = frame.Use source : B
+  call.Leaf @merge_unique(%fn_v, %dict_v, %source_v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.MergeKeywords.Failed, %e
 ^Finish:
@@ -344,7 +356,7 @@ point py.Unpack.Failed(current, site, pending) keep(source) spent() defs();
 
 point py.Unpack.Done(current, next_head, clear) keep() spent(source) defs(dsts);
 
-leaf @unpack_iterable(source: Src, %n: Size)
+leaf @unpack_iterable(%v: B, %n: Size)
   cases(ok(%vals: Span<O>), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_UnpackIterable as items_or_raised inline
@@ -352,7 +364,7 @@ leaf @unpack_iterable(source: Src, %n: Size)
     review: "pycore_rop_rows.h _PyRop_UnpackIterable, ceval_normal.c _PyRop_StageIterable:"
             "_PyEval_UnpackIterableValue on a count held across the call; a number raises the"
             "cannot-unpack text.",
-    contract: "Reads the source home and keeps it. On success the n values in target order, staged"
+    contract: "Borrows the source's value; its home keeps it. On success the n values in target order, staged"
               "in a new tuple the items hold; on failure, including a wrong count part-way, the"
               "exception is set and nothing is made. Iterating the source runs Python.");
 
@@ -409,7 +421,7 @@ leaf @tuple_items(%v: B, %n: Size)
               "the source (and by a count of the tuple when n is more than a park). No memory, no"
               "failure, no callback.");
 
-leaf @list_items(source: Src, %n: Size)
+leaf @list_items(%v: B, %n: Size)
   cases(ok(%vals: Span<O>), err(%e: Err))
   effects(reads, allocates, raises, runs_python)
   c _PyRop_UnpackList as items_or_raised inline
@@ -417,7 +429,7 @@ leaf @list_items(source: Src, %n: Size)
     review: "pycore_rop_rows.h _PyRop_UnpackList, ceval_normal.c _PyRop_StageList: the old"
             "_UNPACK_SEQUENCE_LIST: the length check and the copy are one critical section of the"
             "list.",
-    contract: "Reads the source home and keeps it. The n items of the exact list, read in its"
+    contract: "Borrows the source's value; its home keeps it. The n items of the exact list, read in its"
               "critical section: its own items when n is at most a park (no code runs until the"
               "publish has written them), else, and in the free-threaded build, a tuple copied"
               "under the lock that the items hold; err: that copy failed, MemoryError set. A list"
@@ -493,10 +505,10 @@ arm py.Unpack.Generic shared
   cf.Goto ^Finish(%tuple_items)
 ^List:
   %count3 = val.Count dsts : Size
-  call.Leaf @list_items(source, %count3) -> ok ^Finish, cold err ^Failed
+  call.Leaf @list_items(%source_v, %count3) -> ok ^Finish, cold err ^Failed
 ^Iterable:
   %count4 = val.Count dsts : Size
-  call.Leaf @unpack_iterable(source, %count4) -> ok ^Finish, cold err ^Failed
+  call.Leaf @unpack_iterable(%source_v, %count4) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Unpack.Failed, %e
 ^Finish(%vals: Span<O>):
@@ -531,7 +543,7 @@ arm py.Unpack.List shared entry(list)
   %list_has_length = obj.ListHasLength %v, %count : Bool
   cf.Check %list_has_length
   %count1 = val.Count dsts : Size
-  call.Leaf @list_items(source, %count1) -> ok ^Finish, cold err ^Failed
+  call.Leaf @list_items(%v, %count1) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Unpack.Failed, %e
 ^Finish(%vals: Span<O>):
@@ -549,7 +561,7 @@ point py.UnpackStar.Failed(current, site, pending) keep(source) spent() defs();
 
 point py.UnpackStar.Done(current, next_head, clear) keep() spent(source) defs(dsts);
 
-leaf @unpack_star(source: Src, %shape: U16)
+leaf @unpack_star(%v: B, %shape: U16)
   cases(ok(%vals: Span<O>), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_UnpackStar as items_or_raised inline
@@ -564,7 +576,8 @@ arm py.UnpackStar.Iterable shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @unpack_star(source, %shape) -> ok ^Finish, cold err ^Failed
+  %source_v = frame.Use source : B
+  call.Leaf @unpack_star(%source_v, %shape) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UnpackStar.Failed, %e
 ^Finish(%vals: Span<O>):

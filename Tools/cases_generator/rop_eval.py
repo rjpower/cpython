@@ -593,15 +593,19 @@ class Interpreter:
     def call(self, e: Call):
         cx, ws = self.cx, self.ws
         c = e.callee
+        if c in ("own.Take", "frame.Use") and e.args[0].name in ws.span_slots:
+            return self.value_span(c, e.args[0].name)
         if c == "frame.Use":
             return ws.slots[ws.homes[e.args[0].name]]
+        if c == "frame.Slot":
+            return ws.homes[e.args[0].name]
         if c == "own.Dup":
             return dup(cx, self.eval(e.args[0]))
-        if c == "own.Take":
+        if c in ("own.Take", "own.Evict"):
             operand = e.args[0].name
             self.acquired.add(operand)
             i = ws.homes[operand]
-            if self.is_local(operand):
+            if c == "own.Take" and self.is_local(operand):
                 return dup(cx, ws.slots[i])
             w, ws.slots[i] = ws.slots[i], 0
             return w
@@ -630,6 +634,25 @@ class Interpreter:
             x = listed
         _, values = self.call_row(x, [self.eval(a) for a in e.args])
         return values[0] if values else None
+
+    def value_span(self, op: str, operand: str) -> int:
+        """A value span: the address of the block {count, words...} that the
+        build's wrapper reads, with the owners of the span's items (a local's
+        counted, a temporary's moved out of its home) or their borrows"""
+        cx, ws = self.cx, self.ws
+        slots = ws.span_slots[operand]
+        block = (ctypes.c_uint64 * (len(slots) + 1))(len(slots))
+        for i, slot in enumerate(slots):
+            w = ws.slots[slot]
+            if op == "own.Take":
+                self.acquired.add(operand)
+                if slot < ws.nlocals:
+                    w = dup(cx, w)
+                else:
+                    ws.slots[slot] = 0
+            block[i + 1] = u64(w)
+        self.keep.append(block)
+        return ctypes.addressof(block)
 
     def take_range(self, e: Call) -> None:
         """own.TakeRange: the owners of a span's items into a field's array, a local's with

@@ -111,7 +111,7 @@ point py.AsyncIterNext.Done(current, next_head, clear) keep(aiter) spent() defs(
 
 point py.AsyncIterNext.Failed(current, site, pending) keep(aiter) spent() defs();
 
-leaf @get_anext(aiter: Src)
+leaf @get_anext(%aiter: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_GetANext as value_or_null
@@ -127,7 +127,8 @@ arm py.AsyncIterNext.Next shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @get_anext(aiter) -> ok ^Done, cold err ^Failed
+  %aiter_v = frame.Use aiter : B
+  call.Leaf @get_anext(%aiter_v) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.AsyncIterNext.Done
   cf.Exit next
@@ -163,7 +164,7 @@ point py.YieldFrom.EventFailed(current, site, pending) keep(value) spent() defs(
 // The PY_YIELD event of an observed yield, which fires before the generator
 // suspends.  A callback may raise, or move the frame, whose return_pc then
 // names the word to run.  The value stays in its home.
-leaf @yield_event(%t: Thread, %f: Frame, %at: Site, v: Src)
+leaf @yield_event(%t: Thread, %f: Frame, %at: Site, %v: B)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
@@ -209,7 +210,8 @@ arm py.Yield.Observed split observes
   exits(yield, raise, redirect)
 {
 ^entry:
-  call.Leaf @yield_event(%thread, %frame, %site, value) ->
+  %value_v = frame.Use value : B
+  call.Leaf @yield_event(%thread, %frame, %site, %value_v) ->
       ok ^Go,
       cold moved ^Moved,
       cold err ^Failed
@@ -229,7 +231,8 @@ arm py.YieldFrom.Observed split observes
   exits(yield, raise, redirect)
 {
 ^entry:
-  call.Leaf @yield_event(%thread, %frame, %site, value) ->
+  %value_v = frame.Use value : B
+  call.Leaf @yield_event(%thread, %frame, %site, %value_v) ->
       ok ^Go,
       cold moved ^Moved,
       cold err ^Failed

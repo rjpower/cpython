@@ -20,7 +20,7 @@ from typing import TextIO
 from generators_common import write_header
 from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Handle, RowKind,
                          SchemaCtor, Scalar)
-from rop_cgen import TOKENS, Unsupported, c_type, row_signature
+from rop_cgen import TOKENS, Unsupported, c_type, row_signature, value_span
 from rop_check import Program, enum_c_name
 from rop_model import (Cases, Extern, HandleType, Param, ScalarType, SchemaType,
                        Type, WrapType)
@@ -105,7 +105,17 @@ def wired(x: Extern, program: Program) -> list[Wire]:
             continue
         out.append(p)
     ret, ctypes_ = row_signature(x, program.layouts, OPAQUE)
-    return [Wire(p, c) for p, c in zip(out, ctypes_)]
+    wires, k = [], 0
+    for p in out:
+        if value_span(p.type) is not None:
+            # The values and their count: the word is the address of the block
+            # `{count, values...}` that the evaluator builds
+            wires.append(Wire(p, "span"))
+            k += 2
+        else:
+            wires.append(Wire(p, ctypes_[k]))
+            k += 1
+    return wires
 
 
 INTEGERS = frozenset(("bool", "int", "unsigned int", "size_t", "ssize_t", "Py_ssize_t", "uint8_t",
@@ -159,10 +169,16 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
     ret, params = row_signature(x, program.layouts, OPAQUE)
     ret = result_c_type(x, ret, program)
     wires = wired(x, program)
-    args = [decode(w.ctype, k) for k, w in enumerate(wires)]
+    args = []
+    for k, w in enumerate(wires):
+        if w.ctype == "span":
+            args += [f"(void *)((uintptr_t)in[{k}] + sizeof(int64_t))",
+                     f"*(const Py_ssize_t *)(uintptr_t)in[{k}]"]
+        else:
+            args.append(decode(w.ctype, k))
     cases = x.result.cases if isinstance(x.result, Cases) else None
     out_ctype = None
-    if len(params) > len(wires):
+    if len(params) > sum(2 if w.ctype == "span" else 1 for w in wires):
         out_ctype = params[-1][:-1].strip()
     elif conv.indexed and cases is not None:
         # The recipe of a case, which the row writes through its last parameter

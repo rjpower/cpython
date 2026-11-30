@@ -2711,7 +2711,7 @@ static const _PyRopPoint _PyRop_Points[212] = {
     {"Length.Done", ROP_FAMILY_Length, 129, 0, 1, 0, (1 << 1), 0, (1 << 0)},
     {"Length.Failed", ROP_FAMILY_Length, 130, 0, 0, 1, (1 << 1), 0, 0},
     {"LocalDelete.Done", ROP_FAMILY_LocalDelete, 131, 0, 1, 0, 0, (1 << 0), (1 << 0)},
-    {"LocalDelete.Unbound", ROP_FAMILY_LocalDelete, 132, 0, 0, 1, 0, (1 << 0), 0},
+    {"LocalDelete.Unbound", ROP_FAMILY_LocalDelete, 132, 0, 0, 1, (1 << 0), 0, 0},
     {"LocalRead.Done", ROP_FAMILY_LocalRead, 133, 0, 1, 0, (1 << 1), 0, (1 << 0)},
     {"LocalRead.Unbound", ROP_FAMILY_LocalRead, 134, 0, 0, 1, (1 << 1), 0, 0},
     {"LocalWrite.Done", ROP_FAMILY_LocalWrite, 135, 0, 1, 0, 0, (1 << 1) | (1 << 0), (1 << 0)},

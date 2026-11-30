@@ -95,7 +95,7 @@ macro obj.CellContents(c: Cell)
 
 // NameError for an empty free variable, UnboundLocalError for an empty cell
 // variable (below the first free slot)
-leaf @unbound_cell(%fr: Frame, c: Cell)
+leaf @unbound_cell(%fr: Frame, %slot: U16)
   cases(err(%e: Err))
   effects(allocates, raises)
   c _PyRop_UnboundCell as raised
@@ -123,7 +123,8 @@ arm py.CellRead.Get inline
   frame.Publish {dst = %v} retire [old dst] at py.CellRead.Done
   cf.Exit next
 ^Empty:
-  call.Leaf @unbound_cell(%frame, cell) -> err ^Failed
+  %cell_s = frame.Slot cell : U16
+  call.Leaf @unbound_cell(%frame, %cell_s) -> err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.CellRead.Unbound, %e
 }
@@ -138,7 +139,7 @@ point py.CellMapRead.Failed(current, site, pending) keep(cell) spent(mapping) de
 
 point py.CellMapRead.Done(current, next_head, clear) keep(cell) spent(mapping) defs(dst);
 
-leaf @load_from_dict_cell(%t: Thread, %fr: Frame, %d: B, c: Cell)
+leaf @load_from_dict_cell(%t: Thread, %fr: Frame, %d: B, %slot: U16)
   cases(found(%z: O), missing(), err(%e: Err))
   effects(reads, allocates, raises, runs_python)
   c _PyRop_LoadFromDictCell as status_optional
@@ -156,14 +157,15 @@ arm py.CellMapRead.Lookup shared
 {
 ^entry:
   %a0 = frame.Use mapping : B
-  call.Leaf @load_from_dict_cell(%thread, %frame, %a0, cell) ->
+  %cell_s = frame.Slot cell : U16
+  call.Leaf @load_from_dict_cell(%thread, %frame, %a0, %cell_s) ->
       found ^Done,
       missing ^Own,
       cold err ^Failed
 ^Own:
   obj.CellContents cell -> hit ^Done, cold absent ^Empty
 ^Empty:
-  call.Leaf @unbound_cell(%frame, cell) -> err ^Failed
+  call.Leaf @unbound_cell(%frame, %cell_s) -> err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [spent mapping, old dst] at py.CellMapRead.Done
   cf.Exit next
@@ -249,7 +251,8 @@ arm py.CellDelete.Unbind shared
   frame.Publish {} retire [owned %old] at py.CellDelete.Done
   cf.Exit next
 ^Empty:
-  call.Leaf @unbound_cell(%frame, cell) -> err ^Failed
+  %cell_s = frame.Slot cell : U16
+  call.Leaf @unbound_cell(%frame, %cell_s) -> err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.CellDelete.Unbound, %e
 }

@@ -595,6 +595,8 @@ class Interpreter:
         c = e.callee
         if c == "frame.Use":
             return ws.slots[ws.homes[e.args[0].name]]
+        if c == "frame.Slot":
+            return ws.homes[e.args[0].name]
         if c == "own.Dup":
             return dup(cx, self.eval(e.args[0]))
         if c == "own.Take":

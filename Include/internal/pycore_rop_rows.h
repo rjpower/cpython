@@ -692,13 +692,6 @@ _PyRop_TextBinaryApplies(uint32_t op, PyValueBorrow a, PyValueBorrow b)
 
 /* The rows of the constants and locals (Python/register_ops/values.rop).
  * A home operand is passed as the address of its home. */
-/* Whether an optional source operand's home holds a value */
-static inline bool
-_PyRop_SrcPresent(PyValue *home)
-{
-    return !PyValue_IsNull(*home);
-}
-
 /* The local's binding, absent or not, taken out of its home; the arm
  * publishes it into dst */
 static inline PyValue
@@ -717,17 +710,17 @@ _PyRop_OwnerPresent(PyValue v)
 }
 
 /* Python/ceval.c: the error of an empty cell */
-PyAPI_FUNC(void) _PyRop_UnboundCell(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(void) _PyRop_UnboundCell(_PyInterpreterFrame *frame, uint16_t slot);
 /* The binding taken out of the local into a new cell, or NULL with the
  * exception set (the binding is closed) */
 PyAPI_FUNC(PyValue) _PyRop_MakeCell(_PyInterpreterFrame *frame, PyValue *home);
 PyAPI_FUNC(PyValue) _PyRop_GetAwaitable(PyValue x, uint32_t origin);
 PyAPI_FUNC(PyValue) _PyRop_GetANext(PyValueBorrow aiter);
 PyAPI_FUNC(_PyStatusValue) _PyRop_LoadFromDictCell(
-    PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyValue *);
+    PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, uint16_t);
 
 /* Python/ceval.c: UnboundLocalError for the local in home */
-PyAPI_FUNC(void) _PyRop_UnboundLocal(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(void) _PyRop_UnboundLocal(_PyInterpreterFrame *frame, uint16_t slot);
 /* The local's binding taken out of its home, or NULL with UnboundLocalError
  * set when it is unbound */
 PyAPI_FUNC(PyValue) _PyRop_DeleteLocal(_PyInterpreterFrame *frame, PyValue *home);

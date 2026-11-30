@@ -627,13 +627,13 @@ _PyRop_CallDescriptorNoargs(PyThreadState *tstate, _PyInterpreterFrame *frame,
 /* ---- Python/register_ops/cells.rop ---- */
 
 void
-_PyRop_UnboundCell(_PyInterpreterFrame *frame, PyValue *home);
+_PyRop_UnboundCell(_PyInterpreterFrame *frame, uint16_t slot);
 
 PyAPI_FUNC(PyValue) _PyRop_MakeCell(_PyInterpreterFrame *frame, PyValue *home);
 
 _PyStatusValue
 _PyRop_LoadFromDictCell(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                        PyValueBorrow mapping, PyValue *home);
+                        PyValueBorrow mapping, uint16_t slot);
 
 /* obj.CellGet, obj.CellSwap, obj.CellEmpty: the cell protocol of
  * pycore_cell.h, which matches upstream's free-threaded one */
@@ -1733,7 +1733,7 @@ _PyRop_GoesBack(_PyInstr *site, _PyInstr *target)
 
 /* ---- Python/register_ops/values.rop ---- */
 
-PyAPI_FUNC(void) _PyRop_UnboundLocal(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(void) _PyRop_UnboundLocal(_PyInterpreterFrame *frame, uint16_t slot);
 
 PyAPI_FUNC(PyValue) _PyRop_DeleteLocal(_PyInterpreterFrame *frame, PyValue *home);
 

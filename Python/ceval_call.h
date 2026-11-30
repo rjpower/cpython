@@ -724,9 +724,9 @@ static bool _PyRop_PyCallableEx(PyValueBorrow fn);
 
 static bool _PyRop_NotPyCallableEx(PyValueBorrow fn);
 
-PyAPI_FUNC(bool) _PyRop_KwargsPending(_PyInterpreterFrame *frame, PyValue *local);
+PyAPI_FUNC(bool) _PyRop_KwargsPending(_PyInterpreterFrame *frame);
 
-PyAPI_FUNC(PyValue) _PyRop_NewKwargs(_PyInterpreterFrame *frame, PyValue *local);
+PyAPI_FUNC(PyValue) _PyRop_NewKwargs(_PyInterpreterFrame *frame);
 
 static inline void _PyRop_RetireFrame(PyThreadState *tstate,
                                       _PyInterpreterFrame *dying);
@@ -1675,9 +1675,9 @@ _PyRop_RetireFailedHeld(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
     _PyRop_RetireFailedArgs(frame, fn, head);
 }
 
-PyAPI_FUNC(bool) _PyRop_KwargsPending(_PyInterpreterFrame *frame, PyValue *local);
+PyAPI_FUNC(bool) _PyRop_KwargsPending(_PyInterpreterFrame *frame);
 
-PyAPI_FUNC(PyValue) _PyRop_NewKwargs(_PyInterpreterFrame *frame, PyValue *local);
+PyAPI_FUNC(PyValue) _PyRop_NewKwargs(_PyInterpreterFrame *frame);
 
 /* Whether a call of code with nargs positional arguments and no keywords
  * binds each argument to its own local: no *args, **kwargs, keyword-only

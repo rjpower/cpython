@@ -177,6 +177,9 @@ class Primitive:
 
 PRIMITIVES = {p.name: p for p in (
     Primitive("frame.Use", (SRC,), B),
+    # The frame index of a home: a constant of the word, for a row that names
+    # the variable the home stands for
+    Primitive("frame.Slot", (SRC,), S(Scalar.U16)),
     Primitive("own.Dup", (B,), O),
     Primitive("own.Move", (WrapType(Wrap.InOut, O),), O),
     Primitive("own.Take", (SRC,), O),

@@ -72,7 +72,7 @@ point py.LocalRead.Unbound(current, site, pending) keep(local) spent() defs();
 
 point py.LocalRead.Done(current, next_head, clear) keep(local) spent() defs(dst);
 
-leaf @unbound_local(%fr: Frame, x: Src)
+leaf @unbound_local(%fr: Frame, %slot: U16)
   cases(err(%e: Err))
   effects(allocates, raises)
   c _PyRop_UnboundLocal as raised
@@ -108,7 +108,8 @@ arm py.LocalRead.Checked shared select(checked)
   frame.Publish {dst = %v} retire [old dst] at py.LocalRead.Done
   cf.Exit next
 ^Unbound:
-  call.Leaf @unbound_local(%frame, local) -> err ^Failed
+  %local_s = frame.Slot local : U16
+  call.Leaf @unbound_local(%frame, %local_s) -> err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.LocalRead.Unbound, %e
 }

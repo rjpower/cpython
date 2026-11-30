@@ -266,20 +266,18 @@ _PyRop_ReturnEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* The rows of the cell families (Python/register_ops/cells.rop) */
 void
-_PyRop_UnboundCell(_PyInterpreterFrame *frame, PyValue *home)
+_PyRop_UnboundCell(_PyInterpreterFrame *frame, uint16_t slot)
 {
-    _PyEval_FormatExcUnbound(_PyThreadState_GET(), _PyFrame_GetCode(frame),
-                             (int)(home - frame->base));
+    _PyEval_FormatExcUnbound(_PyThreadState_GET(), _PyFrame_GetCode(frame), slot);
 }
 
 _PyStatusValue
 _PyRop_LoadFromDictCell(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                        PyValueBorrow mapping, PyValue *home)
+                        PyValueBorrow mapping, uint16_t slot)
 {
     assert(PyValue_IsObject(mapping));
-    int index = (int)(home - frame->base);
     PyObject *name = _PyTuple_GET_OBJECT(
-        _PyFrame_GetCode(frame)->co_localsplusnames, index);
+        _PyFrame_GetCode(frame)->co_localsplusnames, slot);
     return _PyEval_value_load_from_dict(tstate, PyValue_AsKnownObjectBorrow(mapping), name);
 }
 

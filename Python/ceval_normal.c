@@ -189,19 +189,18 @@ _PyEval_SwitchAt(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *re
 
 /* The rows of the checked local families (Python/register_ops/values.rop) */
 void
-_PyRop_UnboundLocal(_PyInterpreterFrame *frame, PyValue *home)
+_PyRop_UnboundLocal(_PyInterpreterFrame *frame, uint16_t slot)
 {
-    int index = (int)(home - frame->base);
     _PyEval_FormatExcCheckArg(
         _PyThreadState_GET(), PyExc_UnboundLocalError, UNBOUNDLOCAL_ERROR_MSG,
-        _PyTuple_GET_OBJECT(_PyFrame_GetCode(frame)->co_localsplusnames, index));
+        _PyTuple_GET_OBJECT(_PyFrame_GetCode(frame)->co_localsplusnames, slot));
 }
 
 PyValue
 _PyRop_DeleteLocal(_PyInterpreterFrame *frame, PyValue *home)
 {
     if (PyValue_IsNull(*home)) {
-        _PyRop_UnboundLocal(frame, home);
+        _PyRop_UnboundLocal(frame, (uint16_t)(home - frame->base));
         return PyValue_NULL;
     }
     return _PyFrame_TakeHome(frame, home);
@@ -506,19 +505,16 @@ _PyRop_PushPythonHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 bool
-_PyRop_KwargsPending(_PyInterpreterFrame *frame, PyValue *local)
+_PyRop_KwargsPending(_PyInterpreterFrame *frame)
 {
     return frame->pending_kwargs != IR_NO_DST;
 }
 
 PyValue
-_PyRop_NewKwargs(_PyInterpreterFrame *frame, PyValue *local)
+_PyRop_NewKwargs(_PyInterpreterFrame *frame)
 {
-    uint16_t slot = frame->pending_kwargs;
-    assert(slot != IR_NO_DST);
-    assert(local == &_PyFrame_Slots(frame)[slot]);
-    (void)slot;
-    assert(PyValue_IsNull(*local));
+    assert(frame->pending_kwargs != IR_NO_DST);
+    assert(PyValue_IsNull(_PyFrame_Slots(frame)[frame->pending_kwargs]));
     PyObject *dict = PyDict_New();
     if (dict == NULL) {
         return PyValue_NULL;

@@ -190,7 +190,8 @@ arm py.WithExit.Generic(exc: Exception) shared
   exits(next, raise)
 {
 ^entry:
-  %present_src = call.Leaf @present_src(self) : Bool
+  %self_m = frame.Use self : Maybe<B>
+  %present_src = val.Present %self_m : Bool
   cf.Branch %present_src -> ^Method, ^Bound
 ^Method:
   %a0 = frame.Use exit_fn : B

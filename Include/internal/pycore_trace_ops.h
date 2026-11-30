@@ -255,7 +255,6 @@ typedef enum {
     _PyTRACE_OP_leaf_branch_event,
     _PyTRACE_OP_leaf_poll,
     _PyTRACE_OP_leaf_jit_warm,
-    _PyTRACE_OP_leaf_present_src,
     _PyTRACE_OP_frame_HasSelf,
     _PyTRACE_OP_frame_SelfOperand,
     _PyTRACE_OP_leaf_dict_readable_unlocked,

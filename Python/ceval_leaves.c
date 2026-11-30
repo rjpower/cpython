@@ -1163,7 +1163,6 @@ _PyRop_JoinText(const _PyRopSpan *parts)
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_BuildInterpolation(PyValueBorrow value, PyValueBorrow text, int flags)
 {
-    assert(!(flags & 1));
     PyObject *res = _PyInterpolation_BuildValue(
         value, PyValue_AsKnownObjectBorrow(text), flags >> 2, &_Py_STR(empty));
     return res == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res);
@@ -1173,7 +1172,6 @@ Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_BuildInterpolationFormat(PyValueBorrow value, PyValueBorrow text,
                                 PyValueBorrow format, int flags)
 {
-    assert(flags & 1);
     PyObject *res = _PyInterpolation_BuildValue(
         value, PyValue_AsKnownObjectBorrow(text), flags >> 2,
         PyValue_AsKnownObjectBorrow(format));

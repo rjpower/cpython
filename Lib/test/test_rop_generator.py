@@ -1676,6 +1676,10 @@ class ArmSignatureTests(unittest.TestCase):
                                  "{INTRINSIC_GETATTR, NOT_AN_ID}")
         self.assertTrue(any("NOT_AN_ID is not a member of IntrinsicId" in m for m in found),
                         found)
+        # A Maybe<Src> may be vacant, so its entry assert would read nothing
+        found = self.diagnostics("exceptions.rop", "arm py.Reraise.Origin(exc: Exception)",
+                                 "arm py.Reraise.Origin(lasti: Src<int>, exc: Exception)")
+        self.assertTrue(any("types a source home, not Maybe<Src>" in m for m in found), found)
 
     def test_types_are_asserted_at_the_entry_and_change_nothing_else(self):
         # Without the signature the arm's C is the same less its asserts,

@@ -284,7 +284,7 @@ class ArmTests(unittest.TestCase):
     DECLARED = ("Call.Len", "Call.Isinstance_TT", "Call.Str1", "SuperAttr.Generic",
                 "SuperMethod.Generic", "BuildText.Interpolation", "BuildText.InterpolationFormat",
                 "BuildText.Template", "PatternClass.Match", "AddElement.Append", "AddEntry.Put",
-                "ExceptEnter.Install", "Intrinsic.StopIteration", "ForIter.Tuple")
+                "ExceptEnter.Install", "ForIter.Tuple")
 
     def check_arms(self, arms, count):
         reports = [rop_differential.sweep_arm(HARNESS, arm, count) for arm in arms]

@@ -1767,7 +1767,9 @@ def check_test(c: Checker, a: Arm, name: str, t: Type, test: OperandTest,
             c.report(span, a.name, f"{name}: {', '.join(unknown)} is not a member of "
                      f"{test.enum}")
         return
-    if inner != SRC:
+    # A Maybe<Src> may be vacant, so a value type, asserted at the entry,
+    # names only a source that always holds a value
+    if t != SRC:
         c.report(span, a.name, f"{name}: {test_text(test)} types a source home, not "
                  f"{type_text(t)}")
         return

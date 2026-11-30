@@ -176,13 +176,17 @@ typedef struct {
      * names through the frame, which a trace.Flush before it stores.
      * new_frame: its declared result is a NewFrame, a frame it pushes on
      * the thread's arena (frame.Allocate, the push leaves), which a
-     * snapshot may name as a callee frame. */
+     * snapshot may name as a callee frame.  dead_frame: the operand,
+     * counting from 1, of declared type DeadFrame that it does not borrow
+     * (the retire leaves), or 0: the frame it retires, closing every owner
+     * in its slots, which no instruction or snapshot names after it. */
     uint64_t writes[_PyTRACE_FIELD_WORDS];
     uint8_t spends;
     uint8_t fresh;
     uint8_t pure;
     uint8_t frame_args;
     uint8_t new_frame;
+    uint8_t dead_frame;
     uint16_t sets;
     /* Its facts, from the row's declarations (jit.md 3.2; the trace facts,
      * _PyTraceFacts).  requires: what each operand must be before it runs,

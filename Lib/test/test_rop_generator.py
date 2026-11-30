@@ -1794,6 +1794,17 @@ class TraceOpNamesTests(unittest.TestCase):
                     rop_trace_ops.check_names([bad])
         rop_trace_ops.check_names([e])
 
+    def test_frame_flags(self):
+        """new_frame from a declared NewFrame result; dead_frame, the
+        DeadFrame operand (from 1) that the row does not borrow"""
+        flags = {name: (self.entries[name].new_frame, self.entries[name].dead_frame)
+                 for name in ("frame.Allocate", "leaf.push_getitem", "leaf.retire_frame",
+                              "leaf.retire_frame_empty", "frame.Unobserved")}
+        self.assertEqual(flags, {"frame.Allocate": (True, 0), "leaf.push_getitem": (True, 0),
+                                 "leaf.retire_frame": (False, 2),
+                                 "leaf.retire_frame_empty": (False, 2),
+                                 "frame.Unobserved": (False, 0)})
+
     def test_row_view(self):
         v = self.view("arith.AddChecked")
         self.assertIn("_PyTraceRef a; _PyTraceRef b; int64_t ncase;", v)

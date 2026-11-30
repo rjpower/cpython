@@ -21,6 +21,7 @@
  *     [rsp + 8]       frame (a kernel: out)
  *     [rsp + 16]      the number of the exit being taken
  *     [rsp + 32]      the spill slots
+ *     [rsp + SLOTS]   the struct slots (trace.Slot), one region each
  *     [rsp + STATE]   the exit state (_PyTraceExitState)
  *
  * and rsp stays there until an exit's handler or a kernel's return
@@ -135,6 +136,8 @@ typedef struct {
     /* The frame */
     int npushes;
     uint32_t frame_size, state_off;
+    /* The struct slots' region and the next slot's offset in it */
+    uint32_t slots_off, slots_size, slot_next;
     int frame_too_large;
     /* A compare whose flags the next instruction's guard reads */
     _PyTraceRef fused_value;
@@ -1476,6 +1479,28 @@ lower_const(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
     def_done(c, k, dst);
 }
 
+/* trace.Slot: the next region of the frame's struct slots, zeroed, and
+ * its address.  Each slot has its own region: a slot lives until the
+ * trace's frame does */
+static void
+lower_slot(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    int64_t size = _PyTraceV_trace_Slot_in(c->ir, ins).size;
+    int32_t at = (int32_t)(c->slots_off + c->slot_next);
+    c->slot_next += (uint32_t)_Py_SIZE_ROUND_UP(size, 16);
+    assert(c->slot_next <= c->slots_size);
+    for (int64_t i = 0; i < size; i += 8) {
+        /* mov qword [rsp + at + i], 0 */
+        rex(c, 1, 0, 0, RSP, 0);
+        byte(c, 0xC7);
+        mem(c, 0, RSP, NO_INDEX, 1, at + (int32_t)i);
+        imm32(c, 0);
+    }
+    int dst = def_reg(c, k);
+    lea(c, dst, RSP, NO_INDEX, 1, at);
+    def_done(c, k, dst);
+}
+
 /* dst = constant word of a 64-bit immediate op: dst OP= imm */
 static void
 alu_imm64(compiler *c, int digit, int dst, uint64_t v)
@@ -1724,6 +1749,9 @@ lower(compiler *c, _PyTraceRef k)
     switch (ins->op) {
         case _PyTRACE_OP_trace_Const:
             lower_const(c, k, ins);
+            return;
+        case _PyTRACE_OP_trace_Slot:
+            lower_slot(c, k, ins);
             return;
         case _PyTRACE_OP_trace_Thread:
         case _PyTRACE_OP_trace_Frame: {
@@ -2420,7 +2448,14 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
             t->stress_state->countdown = 1 + (anchor % 7);
         }
         uint32_t fixed = SPILL_OFF + 8 * c.nspills;
-        c.state_off = _Py_SIZE_ROUND_UP(fixed, 16);
+        c.slots_off = _Py_SIZE_ROUND_UP(fixed, 16);
+        for (uint32_t k = 0; k < n; k++) {
+            if (ir->ins[k].op == _PyTRACE_OP_trace_Slot) {
+                c.slots_size += (uint32_t)_Py_SIZE_ROUND_UP(
+                    _PyTraceV_trace_Slot_of(ir, k).size, 16);
+            }
+        }
+        c.state_off = c.slots_off + c.slots_size;
         uint32_t size = c.state_off + (uint32_t)sizeof(_PyTraceExitState);
         int pushes = saves_registers(&c) ? (int)Py_ARRAY_LENGTH(PUSHED) : 0;
         /* rsp is 8 mod 16 at the entry; 16-aligned after the reservation */

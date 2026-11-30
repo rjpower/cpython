@@ -37,6 +37,9 @@ typedef struct {
     int64_t consts[_PyTRACE_TPL_NCONSTS];
     uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
     uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
+    /* The owner of the container that a span of owners holds (a row's
+     * held case, _PyTraceOpInfo.held), closed after its publish */
+    uint64_t hold;
     uint64_t val[_PyTRACE_TPL_MAX_VALUES];
     recipe_t recipes[MAX_RECIPES];
     uint64_t recipe_values[MAX_RECIPES][MAX_RECIPE_FIELDS];
@@ -70,6 +73,9 @@ eval_arg(evaluator *e, const _PyTraceTplArg *a)
         case _PyTRACE_TPLARG_THREAD: return (uint64_t)(uintptr_t)e->tstate;
         case _PyTRACE_TPLARG_FRAME: return (uint64_t)(uintptr_t)e->frame;
         case _PyTRACE_TPLARG_SITE: return (uint64_t)(uintptr_t)&e->words[e->word];
+        case _PyTRACE_TPLARG_NAME:
+            return (uint64_t)(uintptr_t)_PyTrace_NameAt(_PyFrame_GetCode(e->frame),
+                                                        e->opd[a->index]);
         case _PyTRACE_TPLARG_HOME:
             return (uint64_t)(uintptr_t)&e->frame->base[e->opd[a->index]];
         case _PyTRACE_TPLARG_NEXT:
@@ -154,6 +160,23 @@ eval_args(evaluator *e, const _PyTraceTplOp *op, uint64_t *args, int64_t *index)
     return n;
 }
 
+/* A row's case `index` with payload *out, as the template names it: a
+ * span that holds its container (the row's held case) is the span's case
+ * with the container's items, the hold kept to close after the publish */
+static void
+eval_held(evaluator *e, int op, int64_t *index, uint64_t *out)
+{
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
+    if (info->held == 0 || *index != info->held) {
+        return;
+    }
+    PyObject *hold = (PyObject *)(uintptr_t)_PyTrace_ObjectOfWord(*out);
+    assert(PyTuple_Check(hold) && e->hold == 0);
+    e->hold = *out;
+    *index = info->held_of;
+    *out = (uint64_t)(uintptr_t)((PyTupleObject *)hold)->ob_item;
+}
+
 /* Op op on args, or -1 with no copy to call: *index the case taken */
 /* Close an owner where the arm drains: its finalizers run before the word
  * goes on */
@@ -215,7 +238,8 @@ eval_edge(evaluator *e, int edge, uint64_t payload, int *block)
     for (int i = 0; i < ed->nargs; i++) {
         bound[i] = eval_arg(e, TPL_EDGE_ARG(e->tpl, ed, i));
     }
-    if (npayload == 1) {
+    if (npayload >= 1) {
+        /* A second payload word is captured (cont_edge) */
         e->val[TPL_PARAM(e->tpl, b, 0)] = payload;
     }
     for (int i = 0; i < ed->nargs; i++) {
@@ -283,6 +307,11 @@ eval_publish_items(evaluator *e, const _PyTraceTplOp *op)
         uint64_t w = _PyTrace_HomeWord(&items[i]);
         _PyTrace_RefDup(w);
         _PyTrace_WriteHomeWord(e->frame, home, w);
+    }
+    if (e->hold != 0) {
+        /* Every item has a count of its own: the container can go */
+        eval_close(e, e->hold);
+        e->hold = 0;
     }
     return 0;
 }
@@ -355,6 +384,7 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     if (eval_row(e, op, args, n, field_index, &index, &out) < 0) {
                         return -1;
                     }
+                    eval_held(e, op->op, &index, &out);
                     if (index != 0) {
                         /* A case the body does not name (expand_op) */
                         _PyTrace_DropPayload(index, out, _PyTrace_Ops[op->op].owned);
@@ -494,6 +524,7 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     if (eval_row(e, op, args, n, field_index, &index, &out) < 0) {
                         return -1;
                     }
+                    eval_held(e, op->op, &index, &out);
                     if (index < 0 || index >= op->flags) {
                         return eval_refuse(e, "%s took case %lld", _PyTrace_Ops[op->op].name,
                                            (long long)index);
@@ -587,6 +618,9 @@ _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uin
         return eval_run(e, block, op, next, entry);
     }
     const _PyTraceTplOp *o = TPL_OP(t, TPL_BLOCK(t, block)->ops + op);
+    int64_t taken = (int64_t)index;
+    eval_held(e, o->op, &taken, &payload);
+    index = (uint64_t)taken;
     if ((int64_t)index < 0 || (int64_t)index >= o->flags) {
         return eval_refuse(e, "%s took case %lld", _PyTrace_Ops[o->op].name, (long long)index);
     }

@@ -778,9 +778,23 @@ class PathLogTests(unittest.TestCase):
         trailed = set()
         for arm in self.program.arms.values():
             blocks = rop_expand.flatten(self.program, arm).blocks
-            trailed |= {blocks[label].term.callee for label, _ in self.trails(arm.name)}
+            trailed |= {getattr(blocks[label].term, "callee", None)
+                        for label, _ in self.trails(arm.name)}
         self.assertNotIn("install", trailed)
         self.assertIn("dict_first_probe", trailed)
+
+    def test_payload_field_trails(self):
+        # A branch on a field of the recipe leaf.poly_method found at run
+        # time: obj.ReceiverValid's on values_layout logs its edge, after
+        # the leaf's own case edges, which do not reach a common exit
+        info = rop_expand.flatten(self.program, self.program.arms["GetMethod.PolyMethod"])
+        trails = self.trails("GetMethod.PolyMethod")
+        self.assertEqual(sorted(case for _, case in trails), ["false", "true"])
+        label = next(iter(trails))[0]
+        self.assertIsInstance(info.blocks[label].term, rop_model.Branch)
+        # A recipe that fb.MakeRecipe builds from the entry is the trace's
+        # constant: its branches log nothing
+        self.assertEqual(self.trails("GetMethod.MethodValues"), {})
 
     def test_generated_trail_writes(self):
         out = io.StringIO()
@@ -1781,8 +1795,10 @@ class TraceOpNamesTests(unittest.TestCase):
             if row is None:
                 continue
             with self.subTest(op=name):
+                # An out slot is the last operand (rop_trace_ops)
                 self.assertEqual(e.names,
-                                 tuple(p.name for p in rop_trace_ops.wired_params(row)))
+                                 tuple(p.name for p in rop_trace_ops.wired_params(row))
+                                 + (("out_slot",) if e.out else ()))
 
     def test_refused_names(self):
         e = self.entries["arith.AddChecked"]
@@ -1842,3 +1858,88 @@ class TraceOpNamesTests(unittest.TestCase):
 
     def test_call_residual_is_gone(self):
         self.assertNotIn("trace.CallResidual", self.entries)
+
+
+class TraceCopyTests(unittest.TestCase):
+    """The out-of-line copies of the rows (rop_trace_ops, the module
+    docstring): a struct by pointer to a slot, a span's held case, a
+    second payload word in the out slot, and the C type of every handle a
+    row passes"""
+
+    @classmethod
+    def setUpClass(cls):
+        program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        assert not program.diagnostics
+        cls.program = program
+        entries, copies, cls.refused = rop_trace_ops.table(program)
+        cls.entries = {e.name: e for e in entries}
+        cls.copies = {c.x.name: (i, c) for i, c in enumerate(copies)
+                      if isinstance(c, rop_trace_ops.RowCopy)}
+
+    def copy(self, row):
+        i, c = self.copies[row]
+        return "\n".join(rop_trace_ops.copy_lines(c, self.program, i))
+
+    def test_struct_payload_is_its_out_slot(self):
+        e = self.entries["leaf.poly_method"]
+        self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
+        self.assertEqual(e.names[-1], "out_slot")
+        self.assertEqual(e.args[-1], rop_trace_ops.Rep.PTR)
+        self.assertEqual((e.struct, e.out), ("_PyAttrRecipe", "_PyAttrRecipe"))
+        self.assertEqual(e.cases, (rop_trace_ops.Rep.PTR, rop_trace_ops.Rep.NONE))
+        c = self.copy("poly_method")
+        self.assertIn("_PyAttrRecipe *out_slot)", c)
+        self.assertIn("return (_PyTraceRet){0, (uint64_t)(uintptr_t)out_slot};", c)
+        # The copy writes the recipe's fields
+        index = rop_trace_ops.field_index(self.program)
+        self.assertIn(index["AttrRecipe.type_version"], e.writes)
+
+    def test_struct_operand_is_a_pointer(self):
+        e = self.entries["leaf.value_getset_read"]
+        self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
+        self.assertEqual(e.structs, 0b1)
+        self.assertIsNone(e.out)
+        c = self.copy("value_getset_read")
+        self.assertIn("(const _PyAttrRecipe *a0, PyValueBorrow a1)", c)
+        self.assertIn("_PyAttr_GetSetRead(*a0, a1)", c)
+
+    def test_span_that_holds_is_the_case_after_the_declared(self):
+        e = self.entries["leaf.list_items"]
+        self.assertEqual(e.cases, (rop_trace_ops.Rep.PTR, rop_trace_ops.Rep.NONE,
+                                   rop_trace_ops.Rep.WORD))
+        self.assertEqual(e.owned, 0b100)
+        self.assertEqual(e.held, (2, 0))
+        self.assertEqual(self.entries["leaf.tuple_items"].held, (1, 0))
+        c = self.copy("list_items")
+        self.assertIn("return (_PyTraceRet){2, (uint64_t)PyValue_FromObjectSteal(o.hold).bits};",
+                      c)
+        self.assertIn("return (_PyTraceRet){0, (uint64_t)(uintptr_t)o.items};", c)
+
+    def test_second_payload_word_is_in_the_out_slot(self):
+        e = self.entries["leaf.indexed_step"]
+        self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
+        self.assertEqual((e.struct, e.out), (None, "uint64_t"))
+        self.assertEqual(e.names, ("it", "c", "out_slot"))
+        c = self.copy("indexed_step")
+        self.assertIn("*out_slot = (uint64_t)(o).bits;", c)
+        self.assertIn("return (_PyTraceRet){0, (uint64_t)r.value.bits};", c)
+
+    def test_names_and_sites_have_c_types(self):
+        for row, ctype in (("value_setattr", "PyObject * a1"), ("poll", "_PyInstr * a2")):
+            with self.subTest(row=row):
+                self.assertIs(self.entries[f"leaf.{row}"].lowering,
+                              rop_trace_ops.Lowering.CALL)
+                self.assertIn(ctype, self.copy(row))
+
+    def test_refused_rows_by_class(self):
+        # Before these conventions: 53 rows with a parameter of no C type,
+        # 12 struct operands, 6 with two payload words, 7 value spans
+        def count(text):
+            return sum(text in r for r in self.refused)
+        self.assertEqual(count("struct"), 0)
+        self.assertEqual(count("two payload words"), 0)
+        # A span of homes (the retiring leaves, rotate_homes) has no C type
+        self.assertEqual(sorted(r.split(":")[0] for r in self.refused if "no C type" in r),
+                         ["leaf.retire_failed_call", "leaf.retire_sources",
+                          "leaf.rotate_homes"])
+        self.assertEqual(count("a value span"), 7)

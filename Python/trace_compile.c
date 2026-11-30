@@ -190,6 +190,9 @@ typedef struct {
     int nresidual;
     int refused_call;       // the call entered the frame of the first refusal, or -1
     int cur_block, cur_op;  // the template op being expanded
+    /* The out slot of the op being expanded (_PyTraceOpInfo.out_size),
+     * where its copy writes a case's second payload word */
+    _PyTraceRef out_slot;
     int ncases;             // the case trail's entries used
     /* The trace's frames, root first; depth is the innermost's level */
     level lv[MAX_LEVELS];
@@ -823,6 +826,10 @@ arg_ref(compiler *c, const _PyTraceTplArg *a, uint8_t rep)
             return _PyTRACE_NO_REF;
         case _PyTRACE_TPLARG_NULL:
             return konst(c, _PyTRACE_REP_WORD, 0);
+        case _PyTRACE_TPLARG_NAME:
+            /* The code keeps its names while the trace runs it */
+            return konst(c, _PyTRACE_REP_PTR,
+                         (int64_t)(uintptr_t)_PyTrace_NameAt(c->code, c->opd[a->index]));
     }
     (void)refuse(c, "an operand of kind %u", a->kind);
     return _PyTRACE_NO_REF;
@@ -1099,6 +1106,72 @@ expand_close_items(compiler *c)
     return 0;
 }
 
+/* ---- Structs (rop_trace_ops: how a copy passes what is more than a word) */
+
+/* A slot of size bytes that the trace owns, zeroed: its address */
+static _PyTraceRef
+new_slot(compiler *c, uint16_t size)
+{
+    return emit_node(c, _PyTraceB_trace_Slot(size), _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE,
+                     _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+}
+
+/* A recipe as a struct operand: a slot's address.  A recipe the word made
+ * (fb.MakeRecipe) is stored to a new slot field by field, its guarded
+ * fields as the words the entry held when the trace compiled (the
+ * recipe's fb.Load reads them so); a recipe another row wrote is its slot. */
+static _PyTraceRef
+struct_arg(compiler *c, const _PyTraceTplArg *a, uint16_t size)
+{
+    if (a->kind != _PyTRACE_TPLARG_VALUE || c->val[a->index] == _PyTRACE_NO_REF ||
+        c->val[a->index] < REF_RECIPE) {
+        return arg_ref(c, a, _PyTRACE_REP_PTR);
+    }
+    const recipe_t *rec = &c->recipes[c->val[a->index] - REF_RECIPE];
+    _PyTraceRef slot = new_slot(c, size);
+    for (int i = 0; i < rec->n; i++) {
+        const _PyTraceFieldInfo *f = &_PyTrace_Fields[rec->field[i]];
+        _PyTraceRef v = rec->value[i];
+        if (f->rep == _PyTRACE_REP_WORD && f->shape == _PyTRACE_SHAPE_SCALAR &&
+            c->ir->ins[v].rep == _PyTRACE_REP_PTR) {
+            /* A guarded field: the address of the entry's word */
+            if (!is_const(c, v)) {
+                (void)refuse(c, "a recipe's guarded %s is not feedback", f->name);
+                return _PyTRACE_NO_REF;
+            }
+            v = konst(c, _PyTRACE_REP_WORD,
+                      *(const int64_t *)(uintptr_t)const_value(c, v));
+        }
+        emit_node(c, _PyTraceB_obj_StoreField(slot, _PyTRACE_NO_REF, v, rec->field[i], -1),
+                  _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    }
+    return failed(c) ? _PyTRACE_NO_REF : slot;
+}
+
+/* The second payload word of the case an op followed, from its out slot:
+ * the word at the slot, InlineValues.values[0] of the struct that starts
+ * offsetof(values) before it (the slot views' form) */
+static _PyTraceRef
+second_word(compiler *c, uint8_t own)
+{
+    if (c->out_slot == _PyTRACE_NO_REF) {
+        (void)refuse(c, "a second payload word from an op without an out slot");
+        return _PyTRACE_NO_REF;
+    }
+    const _PyTraceFieldInfo *f = &_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values];
+    _PyTraceRef offset = konst(c, _PyTRACE_REP_I64, -(int64_t)f->offset);
+    _PyTraceRef base = emit_node(c, _PyTraceB_obj_AddressAt(c->out_slot, offset),
+                                 _PyTRACE_REP_PTR, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyTraceRef r = emit_node(
+        c, _PyTraceB_obj_LoadField(base, _PyTRACE_NO_REF, _PyTRACE_FIELD_InlineValues_values, 0),
+        _PyTRACE_REP_WORD, own, own == _PyTRACE_OWN_BORROWED ? base : _PyTRACE_NO_REF,
+        _PyTRACE_NO_SNAP);
+    if (own == _PyTRACE_OWN_OWNED) {
+        pending_add(c, r);
+    }
+    return r;
+}
+
 /* ---- Body ops --------------------------------------------------------- */
 
 /* The operands of op as trace values, with a field op's constant index in
@@ -1135,7 +1208,17 @@ op_args(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int64_t *imm)
         if (is_field_op(op->op) && i == 2) {
             rep = _PyTrace_Fields[op->aux].rep;
         }
+        if (!is_field_op(op->op) && (info->structs >> j) & 1) {
+            args[n++] = struct_arg(c, a, info->struct_size);
+            continue;
+        }
         args[n++] = arg_ref(c, a, rep);
+    }
+    c->out_slot = _PyTRACE_NO_REF;
+    if (!is_field_op(op->op) && info->out_size) {
+        /* The out slot, the copy's last operand */
+        c->out_slot = new_slot(c, info->out_size);
+        args[n++] = c->out_slot;
     }
     return failed(c) ? -1 : n;
 }
@@ -1148,12 +1231,16 @@ effectful(int op)
              _PyTRACE_EFFECT_polls | _PyTRACE_EFFECT_switches_frame)) != 0;
 }
 
+/* The owners op takes: bit i of its consume is its template operand i,
+ * which is args[i - 1] past a field op's index that op_args made the imm */
 static void
 consume(compiler *c, const _PyTraceTplOp *op, const _PyTraceRef *args, int nargs)
 {
-    for (int i = 0; i < nargs && i < 8; i++) {
-        if (op->consume & (1 << i)) {
-            pending_remove(c, args[i]);
+    int folded = is_field_op(op->op) && nargs < op->nargs;
+    for (int i = 0; i < op->nargs && i < 8; i++) {
+        int j = folded && i > 1 ? i - 1 : i;
+        if ((op->consume & (1 << i)) && j < nargs) {
+            pending_remove(c, args[j]);
         }
     }
 }
@@ -1264,7 +1351,8 @@ runnable_row(const _PyTraceTplOp *op)
         return 1;
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
-    if (info->call == NULL) {
+    if (info->call == NULL || info->structs || info->out_size) {
+        /* A struct or an out slot: the evaluation mode has no slots */
         return 0;
     }
     int ng = 0, nx = 0;
@@ -1400,7 +1488,11 @@ cont_edge(cont_walk *w, int edge)
     }
     const _PyTraceTplBlock *b = TPL_BLOCK(t, e->block);
     for (int i = 0; i < b->nparams; i++) {
-        w->defined[TPL_PARAM(t, b, i)] = 1;
+        /* A second payload word is no edge's: the continuation captures
+         * it (expand_cases) */
+        if (!(i == 1 && b->nparams - e->nargs == 2)) {
+            w->defined[TPL_PARAM(t, b, i)] = 1;
+        }
     }
     if (w->seen[e->block]) {
         return 0;
@@ -2130,6 +2222,20 @@ expand_fb_load(compiler *c, const _PyTraceTplOp *op)
     else if (a->kind == _PyTRACE_TPLARG_VALUE && is_const(c, c->val[a->index])) {
         base = (const char *)(uintptr_t)const_value(c, c->val[a->index]);
     }
+    else if (a->kind == _PyTRACE_TPLARG_VALUE && c->val[a->index] != _PyTRACE_NO_REF &&
+             c->ir->ins[c->val[a->index]].rep == _PyTRACE_REP_PTR) {
+        /* A recipe that a row wrote to a slot: its field, loaded; a guarded
+         * field is the word, borrowed while the recipe's guards hold */
+        _PyTraceRef slot = c->val[a->index];
+        const _PyTraceFieldInfo *f = &_PyTrace_Fields[op->aux];
+        uint8_t rep = guarded ? _PyTRACE_REP_WORD : op->rep;
+        c->val[op->dst] = emit_node(
+            c, _PyTraceB_obj_LoadField(slot, _PyTRACE_NO_REF, op->aux,
+                                       f->shape == _PyTRACE_SHAPE_SCALAR ? 0 : -1),
+            rep, rep == _PyTRACE_REP_WORD ? _PyTRACE_OWN_BORROWED : _PyTRACE_OWN_NONE,
+            rep == _PyTRACE_REP_WORD ? slot : _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        return failed(c) ? -1 : 0;
+    }
     if (base == NULL) {
         return refuse(c, "fb.Load of an entry the trace does not know");
     }
@@ -2300,6 +2406,21 @@ post_action_untaken(compiler *c, int first, int n, int chosen)
     return 0;
 }
 
+/* Whether an edge not followed binds two payload words: its exit, before
+ * the word or by a continuation, has only the first */
+static int
+second_unfollowed(compiler *c, int first, int n, int chosen)
+{
+    for (int i = 0; i < n; i++) {
+        const _PyTraceTplEdge *e = TPL_EDGE(c->tpl, first + i);
+        if (i != chosen && e->block != _PyTRACE_TPL_NO_BLOCK &&
+            TPL_BLOCK(c->tpl, e->block)->nparams - e->nargs == 2) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Take edge e with payload: bind the target block's parameters */
 static int
 take_edge(compiler *c, int edge, _PyTraceRef payload, int *block)
@@ -2321,11 +2442,18 @@ take_edge(compiler *c, int edge, _PyTraceRef payload, int *block)
         }
         bound[i] = arg_ref(c, a, _PyTRACE_TPLV_REP(TPL_VALUE(c->tpl, p)));
     }
-    if (npayload == 1) {
+    if (npayload > 2) {
+        return refuse(c, "an edge with %d payload words", npayload);
+    }
+    if (npayload >= 1) {
         if (payload == _PyTRACE_NO_REF) {
             return refuse(c, "an edge with a payload from an op without one");
         }
         c->val[TPL_PARAM(c->tpl, b, 0)] = payload;
+    }
+    if (npayload == 2 && c->val[TPL_PARAM(c->tpl, b, 1)] == _PyTRACE_NO_REF) {
+        /* expand_cases loaded the second word from the out slot */
+        return refuse(c, "an edge with a second payload word the op did not give");
     }
     for (int i = 0; i < e->nargs; i++) {
         c->val[TPL_PARAM(c->tpl, b, npayload + i)] = bound[i];
@@ -2341,7 +2469,7 @@ expand_branch(compiler *c, const _PyTraceTplOp *op, int *block)
     if (failed(c)) {
         return -1;
     }
-    int chosen;
+    int chosen = -1, guard = 0;
     if (is_const(c, cond)) {
         chosen = const_value(c, cond) ? 0 : 1;
     }
@@ -2351,15 +2479,29 @@ expand_branch(compiler *c, const _PyTraceTplOp *op, int *block)
     }
     else {
         int truth = truth_of(c, cond);
-        chosen = truth >= 0 ? !truth : settle(c, op->aux, 2);
-        if (chosen < 0) {
-            int t = logged_test(c, cond);
-            chosen = t < 0 ? -1 : !t;
+        chosen = truth >= 0 ? !truth : -1;
+        guard = 1;
+    }
+    if (chosen >= 0 && TPL_EDGE(c->tpl, op->aux)->trail != _PyTRACE_TPL_NO_TRAIL) {
+        /* A branch on a leaf's payload logged its edge: the trace takes
+         * the logged case whichever way it settles the branch */
+        if (c->ncases >= c->entry->ncases ||
+            c->entry->cases[c->ncases++] != TPL_EDGE(c->tpl, op->aux + chosen)->trail) {
+            return refuse(c, "the trace settles a branch the log took the other way");
         }
-        if (chosen < 0) {
-            return refuse(c, "the case edge at block %u is not settled by the log",
-                          (unsigned)(op - TPL_OP(c->tpl, 0)));
-        }
+    }
+    if (chosen < 0) {
+        chosen = settle(c, op->aux, 2);
+    }
+    if (chosen < 0) {
+        int t = logged_test(c, cond);
+        chosen = t < 0 ? -1 : !t;
+    }
+    if (chosen < 0) {
+        return refuse(c, "the case edge at block %u is not settled by the log",
+                      (unsigned)(op - TPL_OP(c->tpl, 0)));
+    }
+    if (guard) {
         int cont = (c->python && c->effect) || post_action_untaken(c, op->aux, 2, chosen);
         if (guard_with(c, cond, chosen == 0, cont) < 0) {
             return -1;
@@ -2394,6 +2536,11 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
         }
         if (chosen >= info->ncases) {
             return refuse(c, "%s has no case %d", info->name, chosen);
+        }
+        if (info->out_size && !info->struct_size &&
+            second_unfollowed(c, op->aux, op->flags, chosen)) {
+            return refuse(c, "a case of %s not followed has a second payload word",
+                          info->name);
         }
         /* A row that runs Python, and a call after one or with a
            post-action case it does not follow, leave by the cases they do
@@ -2450,6 +2597,17 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
         }
         if (pvalue == _PyTRACE_TPL_NO_VALUE) {
             payload = _PyTRACE_NO_REF;
+        }
+        if (e->block != _PyTRACE_TPL_NO_BLOCK &&
+            TPL_BLOCK(c->tpl, e->block)->nparams - e->nargs == 2) {
+            /* The second payload word, from the out slot, before a
+             * continuation after the call captures it (cont_edge) */
+            int p1 = TPL_PARAM(c->tpl, TPL_BLOCK(c->tpl, e->block), 1);
+            _PyTraceRef keeper;
+            c->val[p1] = second_word(c, own_of(c, p1, _PyTRACE_REP_WORD, &keeper));
+            if (failed(c)) {
+                return -1;
+            }
         }
         if (python && after_python(c, op, _PyTRACE_CONT_CASE, c->cur_block, c->cur_op, chosen,
                                    payload) < 0) {
@@ -2977,7 +3135,17 @@ template_for_entry(compiler *c, int quiet)
             }
         }
     }
-    /* A generic arm that runs Python is its own last candidate */
+    /* A generic arm that runs Python is its own last candidate, unless the
+     * logged word was the generic arm and has adapted since: the trace
+     * would run the generic arm where the interpreter runs the arm it
+     * chose, and a later log records that arm */
+    if (t->traceable && t == template_of(c->entry->arm) && t->ncands > 0 &&
+        (int)IR_HANDLER(c->words[c->entry->word]) != c->entry->arm) {
+        if (!quiet) {
+            (void)refuse(c, "the generic word adapted after the log");
+        }
+        return NULL;
+    }
     if (t->traceable) {
         return t;
     }

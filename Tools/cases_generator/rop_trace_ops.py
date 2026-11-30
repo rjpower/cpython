@@ -32,8 +32,30 @@ dialect, a closed catalog here.  It writes three products:
 `MACHINE` declares the ops that the backend lowers to machine code
 (Python/trace_x64.c has a case for exactly those); every other row with a C
 body is called out of line.  A row whose copy cannot be written (a transfer
-row, a struct operand, two payload words) has no lowering, and the product
-lists it.
+row, a value span, a parameter with no C type) has no lowering, and the
+product lists it.
+
+How a copy passes what is more than a word:
+
+- A struct (a `Recipe<S>`, its layout's C struct) passes by pointer to a
+  slot that the trace owns (`trace.Slot`, bytes of the trace's machine
+  frame, zeroed where it is defined).  A struct operand is `const T *` in
+  the copy, which passes `*a` to the row's C function; the op's `structs`
+  has its bit, and `struct_size` is sizeof(T), the slot the log compiler
+  fills from a recipe the word made (fb.MakeRecipe).  A struct payload is
+  written to the op's out slot, its last operand (`out_slot`, `out_size`
+  bytes): the copy passes the slot as the C function's out parameter, the
+  case's payload is the slot's address, and the op writes the layout's
+  fields.  fb.Load of a recipe that is a slot loads the field from it.
+- A span of owners (`Span<O>`, C `_PyRopItems`) is its items: the payload
+  is the items' address when the span holds nothing; a span that holds its
+  container (a count of it, or a staged copy) is one more case after the
+  declared ones, whose payload is the owner of the hold.
+- A case's second payload word is written to the op's out slot (8 bytes),
+  the first is in rdx; the log compiler loads the second from the slot
+  after the call (`out_size` 8, no struct).  Only a followed case reads
+  it: a case not followed whose second word is an owner leaves the trace
+  through a path the compiler refuses.
 """
 
 import enum
@@ -140,6 +162,9 @@ TRACE_OPS = (
     TraceOp("trace.Flush", (), (), Rep.NONE, frozenset({Effect.writes})),
     TraceOp("trace.CStackOk", (), (), Rep.BOOL),
     TraceOp("trace.Link", (), (), Rep.NONE),
+    # size bytes of the trace's machine frame, zeroed here: a struct that a
+    # row's copy reads or writes (the module docstring)
+    TraceOp("trace.Slot", (), (), Rep.PTR, imm="size"),
     TraceOp("trace.Arg", (), (), A, test_only=True, imm="index"),
     TraceOp("trace.Result", (A,), ("value",), Rep.NONE, test_only=True, imm="index"),
     TraceOp("trace.Return", (), (), Rep.NONE, test_only=True),
@@ -156,6 +181,7 @@ PURE_BUILTINS = frozenset((*rop_layouts.ARITH, *rop_layouts.COMPARES, "obj.Addre
 MACHINE = frozenset((
     "trace.Const", "trace.Thread", "trace.Frame", "trace.Guard", "trace.Loop", "trace.Phi",
     "trace.PollGuard", "trace.Exit", "trace.Link", "trace.Flush", "trace.CStackOk", "trace.Arg",
+    "trace.Slot",
     "trace.Result", "trace.Return", rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD,
     rop_layouts.INIT_FIELD, "obj.AddressAt",
     "own.Dup", "own.Close", *rop_layouts.ARITH, *rop_layouts.COMPARES,
@@ -240,12 +266,20 @@ def builtin_copy_lines(copy: BuiltinCopy, index: int) -> list[str]:
 class RowCopy:
     """A row's out-of-line copy: its operand reps and C types, the payload
     rep of each case (NONE for a case without a payload word), and the cases
-    whose payload is an owner (bit i: case i)"""
+    whose payload is an owner (bit i: case i).  structs: bit i, operand i is
+    a struct by pointer (the module docstring); slot: the C type that the
+    copy writes to its out slot, its last operand, or None; second: the
+    case whose second payload word the slot holds, or -1; held: the case
+    that is a span holding its container, or -1."""
     x: Extern
     args: tuple[Rep, ...]
     ctypes: tuple[str, ...]
     cases: tuple[Rep, ...]
     owned: int
+    structs: int = 0
+    slot: str | None = None
+    second: int = -1
+    held: int = -1
 
 
 def wired_params(x: Extern):
@@ -268,6 +302,39 @@ def is_owner(t: Type) -> bool:
     return isinstance(t, HandleType) and t.handle is Handle.O
 
 
+def struct_layout(t: Type, program: Program) -> Layout | None:
+    """The layout of a value that a copy passes by pointer to a slot: a
+    Recipe<S>'s"""
+    if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Recipe:
+        return program.layouts.of_schema_type(t)
+    return None
+
+
+def case_words(case) -> list:
+    """A case's parameters that are payload words (a token, a ticket and a
+    pending exception are none)"""
+    return [p for p in case.params
+            if not (isinstance(p.type, HandleType) and p.type.handle in TOKENS)
+            and not (isinstance(p.type, SchemaType) and p.type.ctor is SchemaCtor.Ticket)]
+
+
+def held_case(copy: RowCopy) -> tuple[int, int]:
+    """The case of a span that holds its container and the span's case it
+    stands for, or (0, 0)"""
+    if copy.held >= 0:
+        return len(copy.cases) - 1, copy.held
+    if not isinstance(copy.x.result, Cases) and copy.x.result.type == SPAN_O:
+        return 1, 0
+    return 0, 0
+
+
+def outcome_of(conv, result: Cases, i: int):
+    """The convention's outcome of case i: the one that names it, else the
+    one at its position"""
+    name = result.cases[i].name
+    return next((o for o in conv.outcomes if o.case == name), conv.outcomes[i])
+
+
 def row_copy(x: Extern, program: Program) -> RowCopy:
     """The descriptor of row x's copy, or raises Unsupported"""
     if x.c is None:
@@ -279,32 +346,55 @@ def row_copy(x: Extern, program: Program) -> RowCopy:
         raise Unsupported("a value span: the compiler does not gather one yet")
     ret, ctypes = row_signature(x, program.layouts)
     params = list(wired_params(x))
-    args = tuple(type_rep(p.type, c) for p, c in zip(params, ctypes))
+    args: list[Rep] = []
+    structs = 0
+    slot: list[str] = []
+    for i, (p, c) in enumerate(zip(params, ctypes)):
+        if struct_layout(p.type, program) is not None:
+            structs |= 1 << i
+            slot.append(c)
+            args.append(Rep.PTR)
+        else:
+            args.append(type_rep(p.type, c))
+    out: list[str] = []
+
+    def payload_rep(t: Type) -> Rep:
+        lay = struct_layout(t, program)
+        if lay is not None:
+            out.append(lay.ctype)
+            return Rep.PTR
+        return type_rep(t, c_type(t, program.layouts))
+
     cases: list[Rep] = []
     owned = 0
+    second = held = -1
     if isinstance(x.result, Cases):
-        if conv.indexed:
-            for i, case in enumerate(x.result.cases):
-                if len(case.params) > 1:
-                    raise Unsupported("two payload words")
-                if case.params and is_owner(case.params[0].type):
-                    owned |= 1 << i
-                cases.append(type_rep(case.params[0].type, c_type(case.params[0].type,
-                                                                  program.layouts))
-                             if case.params else Rep.NONE)
-        else:
-            for i, o in enumerate(conv.outcomes):
-                case = x.result.cases[i]
-                words = [p for p in case.params
-                         if not (isinstance(p.type, HandleType) and p.type.handle in TOKENS)
-                         and not (isinstance(p.type, SchemaType)
-                                  and p.type.ctor is SchemaCtor.Ticket)]
-                if len(words) > 1 or len(payload_words(o.payload)) > 1:
-                    raise Unsupported("two payload words")
-                if words and is_owner(words[0].type):
-                    owned |= 1 << i
-                cases.append(type_rep(words[0].type, c_type(words[0].type, program.layouts))
-                             if words else Rep.NONE)
+        for i, case in enumerate(x.result.cases):
+            words = case_words(case) if not conv.indexed else case.params
+            if not conv.indexed and len(payload_words(outcome_of(conv, x.result, i).payload)) \
+                    != len(words):
+                raise Unsupported(f"case {case.name}: its payload words are not its outcome's")
+            if len(words) > 2 or (len(words) == 2 and (conv.indexed or second >= 0)):
+                raise Unsupported("two payload words")
+            if words and is_owner(words[0].type):
+                owned |= 1 << i
+            if not words:
+                cases.append(Rep.NONE)
+            elif words[0].type == SPAN_O:
+                cases.append(Rep.PTR)
+                held = i
+            else:
+                cases.append(payload_rep(words[0].type))
+            if len(words) == 2:
+                if struct_layout(words[1].type, program) is not None:
+                    raise Unsupported("a struct as a second payload word")
+                type_rep(words[1].type, c_type(words[1].type, program.layouts))
+                second = i
+                out.append("uint64_t")
+        if held >= 0:
+            # The span that holds its container
+            owned |= 1 << len(cases)
+            cases.append(Rep.WORD)
     elif conv.returns is CReturn.void:
         cases.append(Rep.NONE)
     elif x.result.type == SPAN_O:
@@ -320,7 +410,10 @@ def row_copy(x: Extern, program: Program) -> RowCopy:
         cases.append(Rep.NONE if (isinstance(rt, ScalarType) and rt.scalar is Scalar.Unit)
                      or ret == "void"
                      else type_rep(rt, result_c_type(x, ret, program)))
-    return RowCopy(x, args, tuple(ctypes[:len(params)]), tuple(cases), owned)
+    if len(set(out)) > 1 or len(set(slot + [o for o in out if o != "uint64_t"])) > 1:
+        raise Unsupported("structs of two types, or a struct and a second payload word")
+    return RowCopy(x, tuple(args), tuple(ctypes[:len(params)]), tuple(cases), owned,
+                   structs, out[0] if out else None, second, held)
 
 
 def payload_c(ctype: str, expr: str) -> str:
@@ -342,17 +435,35 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
     conv = CONVENTIONS[x.c.convention]
     ret, all_params = row_signature(x, program.layouts)
     ret = result_c_type(x, ret, program)
-    params = [f"{c} a{k}" for k, c in enumerate(copy.ctypes)]
-    # A pointer passes as void *: the model's types do not say which
-    # pointers the C functions take as const
-    args = [f"(void *)a{k}" if c.endswith("*") else f"a{k}"
-            for k, c in enumerate(copy.ctypes)]
+    params, args = [], []
+    for k, c in enumerate(copy.ctypes):
+        if copy.structs & (1 << k):
+            params.append(f"const {c} *a{k}")
+            args.append(f"*a{k}")
+        else:
+            params.append(f"{c} a{k}")
+            # A pointer passes as void *: the model's types do not say which
+            # pointers the C functions take as const
+            args.append(f"(void *)a{k}" if c.endswith("*") else f"a{k}")
+    if copy.slot is not None:
+        params.append(f"{copy.slot} *out_slot")
+    cases = x.result.cases if isinstance(x.result, Cases) else None
     out_ctype = None
     if len(all_params) > len(copy.ctypes):
         out_ctype = all_params[-1][:-1].strip()
+    elif conv.indexed and cases is not None:
+        # The payload of a case, which the row writes through its last parameter
+        payload = next((c.params[0].type for c in cases if c.params), None)
+        out_ctype = c_type(payload, program.layouts) if payload is not None else None
     lines = [f"static _PyTraceRet",
              f"_PyTraceRow_{index}({', '.join(params) or 'void'})", "{"]
-    if out_ctype is not None:
+    # The out parameter: the slot for a struct or a second payload word,
+    # else a local
+    out = "o"
+    if out_ctype is not None and copy.slot is not None and copy.second < 0:
+        out = "(*out_slot)"
+        args.append("out_slot")
+    elif out_ctype is not None:
         lines.append(f"    {out_ctype} o;")
         args.append("&o")
     if x.kind is RowKind.constant:
@@ -370,13 +481,18 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
                   "    return (_PyTraceRet){1, (uint64_t)PyValue_FromObjectSteal(r.hold).bits};",
                   "}"]
         return lines
+
+    def word(ctype: str, expr: str) -> str:
+        if out == "(*out_slot)" and expr == out:
+            return "(uint64_t)(uintptr_t)out_slot"
+        return payload_c(ctype, expr)
+
     if conv.indexed:
-        payload = payload_c(out_ctype, "o") if out_ctype is not None else "0"
+        payload = word(out_ctype, out) if out_ctype is not None else "0"
         lines += [f"    return (_PyTraceRet){{(int64_t)r, {payload}}};", "}"]
         return lines
     value_ret = conv.returns in (CReturn.value, CReturn.borrow)
     subject = "r.status" if conv.returns is CReturn.status_value else "r"
-    cases = x.result.cases if isinstance(x.result, Cases) else None
 
     def source(s: CSource) -> str:
         if s is CSource.result:
@@ -386,7 +502,7 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
         if s is CSource.nonzero:
             return "(uint64_t)(r != 0)"
         if s is CSource.out:
-            return payload_c(out_ctype, "o")
+            return word(out_ctype, out)
         raise AssertionError(s)
 
     for i, o in enumerate(conv.outcomes):
@@ -394,9 +510,20 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
         position = 0 if cases is None else [c.name for c in cases].index(name)
         cond = test_c(o.test, subject, value_ret)
         words = payload_words(o.payload)
-        payload = source(words[0]) if words else "0"
         lines.append(f"    if ({cond}) {{")
-        lines.append(f"        return (_PyTraceRet){{{position}, {payload}}};")
+        if position == copy.held:
+            # A span that holds its container is the case after the declared ones
+            lines += ["        if (o.hold != NULL) {",
+                      f"            return (_PyTraceRet){{{len(cases)}, "
+                      "(uint64_t)PyValue_FromObjectSteal(o.hold).bits};",
+                      "        }",
+                      f"        return (_PyTraceRet){{{position}, "
+                      "(uint64_t)(uintptr_t)o.items};"]
+        else:
+            if len(words) == 2:
+                lines.append(f"        *out_slot = {source(words[1])};")
+            payload = source(words[0]) if words else "0"
+            lines.append(f"        return (_PyTraceRet){{{position}, {payload}}};")
         lines.append("    }")
     lines += ["    Py_UNREACHABLE();", "}"]
     return lines
@@ -448,6 +575,14 @@ class Entry:
     # An allocator row: the init field ("Layout.field") that it sets from
     # its size operand, its layout's `alloc(SYM sets(f))`
     sets: str | None = None
+    # Bit i: operand i is a struct by pointer, of C type `struct`; out: the
+    # C type of its out slot, its last operand (the module docstring)
+    structs: int = 0
+    struct: str | None = None
+    out: str | None = None
+    # The case that is a span holding its container, and the case it stands
+    # for (0, 0: none)
+    held: tuple[int, int] = (0, 0)
 
 
 def field_index(program: Program) -> dict[str, int]:
@@ -686,9 +821,22 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         # folds constant operands and evaluates templates through it
         lowering = Lowering.MACHINE if name in MACHINE else Lowering.CALL
         names = tuple(p.name for p in wired_params(x))
-        entries.append(Entry(name, copy.args, names, "ncase" if len(copy.cases) > 1 else None,
+        args = copy.args
+        struct = next((c for k, c in enumerate(copy.ctypes) if copy.structs & (1 << k)), None)
+        if copy.slot is not None:
+            # The out slot: the copy writes its struct's fields there
+            args, names = args + (Rep.PTR,), names + ("out_slot",)
+            if copy.slot != "uint64_t":
+                struct = copy.slot
+                lay = next(lay for lay in program.layouts.by_name.values()
+                           if lay.ctype == copy.slot)
+                if contract["writes"] is not ALL_FIELDS:
+                    contract["writes"] = contract["writes"] | {
+                        i for n, i in index.items() if n.partition(".")[0] == lay.name}
+        entries.append(Entry(name, args, names, "ncase" if len(copy.cases) > 1 else None,
                              copy.cases, effects, lowering, copy=len(copies), owned=copy.owned,
-                             **contract))
+                             structs=copy.structs, struct=struct, out=copy.slot,
+                             held=held_case(copy), **contract))
         copies.append(copy)
     check_names(entries)
     return entries, copies, refused
@@ -999,6 +1147,10 @@ def effects_text(effects: frozenset[Effect]) -> str:
     return " | ".join(bits) if bits else "0"
 
 
+def size_text(ctype: str | None) -> str:
+    return f"sizeof({ctype})" if ctype is not None else "0"
+
+
 def sets_text(sets: str | None) -> str:
     if sets is None:
         return "_PyTRACE_FIELD_COUNT"
@@ -1025,7 +1177,9 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {e.dead_frame}, '
                   f'{sets_text(e.sets)}, '
                   f'{len(e.requires)}, {requires_text(e.requires)}, '
-                  f'{len(e.ensures)}, {ensures_text(e.ensures)}}},\n')
+                  f'{len(e.ensures)}, {ensures_text(e.ensures)}, '
+                  f'{e.structs:#x}, {size_text(e.struct)}, {size_text(e.out)}, '
+                  f'{e.held[0]}, {e.held[1]}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
               "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")

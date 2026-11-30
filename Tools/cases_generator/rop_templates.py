@@ -111,6 +111,7 @@ class Arg(enum.IntEnum):
     HOME = 10       # the address of home operand index: a retiring leaf's home or
                     # a callee taker's callable (continuations only)
     NEXT = 11       # the next word's address (next_head)
+    NAME = 12       # the code's name at immediate operand index (a Name, _PyRop_NameAt)
 
 
 class Exits(enum.IntFlag):
@@ -369,7 +370,8 @@ class Builder:
             return self.operand_index[key]
         if p.kind is FieldKind.home:
             kind = "HOME"
-        elif p.kind is FieldKind.imm:
+        elif p.kind in (FieldKind.imm, FieldKind.name):
+            # A name field is the index of the code's name (Arg.NAME)
             kind = "IMM"
         elif p.kind is FieldKind.flag:
             kind = "FLAG"
@@ -498,6 +500,8 @@ class Builder:
                 return (Arg.IMM, self.operand(n))
             if p.kind is FieldKind.target:
                 return (Arg.TARGET, self.operand(n))
+            if p.kind is FieldKind.name:
+                return (Arg.NAME, self.operand(n))
             if p.kind is FieldKind.feedback:
                 self.operand(n)
                 return (Arg.FB, 0)
@@ -738,9 +742,13 @@ class Builder:
 
     def slot_store(self, callee: str, args, dst: int, rep: str) -> list[Op]:
         ops, addr = self.slot_address(args[0], args[1])
+        # A store to an owned field takes the stored value's owner, as
+        # lower_let's field stores do
+        f = self.program.layouts.field(*VALUES_FIELD)
+        consume = 1 << 2 if rop_trace_ops.owns_elements(f.kind) else 0
         ops.append(Op(Code.OP, rop_trace_ops.op_id(rop_layouts.STORE_FIELD), dst,
                       [(Arg.VALUE, addr), self.const("0"), self.arg(args[2])],
-                      rop_trace_ops.field_id(*VALUES_FIELD), rep="WORD"))
+                      rop_trace_ops.field_id(*VALUES_FIELD), rep="WORD", consume=consume))
         return ops
 
     def lower_publish(self, s: Publish, label: str, index: int) -> list[Op]:
@@ -1114,7 +1122,7 @@ def static_values(tpl: Template, inp: ContractInput) -> set[int]:
         # The word's address is a constant of the trace: a test of the word
         # (frame.HasSelf) folds
         return kind in (Arg.CONST, Arg.IMM, Arg.TARGET, Arg.FB, Arg.NULL, Arg.NOINDEX,
-                        Arg.SITE, Arg.NEXT)
+                        Arg.SITE, Arg.NEXT, Arg.NAME)
 
     changed = True
     while changed:
@@ -1191,12 +1199,98 @@ def folds(term: Op, static: set[int], inp: ContractInput) -> bool:
         a[0] is not Arg.VALUE or a[1] in static for a in term.args)
 
 
+def value_keys(tpl: Template) -> dict[int, tuple]:
+    """Each value's structure: its op and its operands' structures, so that
+    two computations of one test from the same operands are equal"""
+    defs = definitions(tpl)
+    # A block parameter that every edge into its block binds to one value
+    # (a macro's result) is that value
+    bound: dict[int, set] = {}
+    for b in tpl.blocks:
+        for e in term_edges_of(tpl, b.ops[-1]) if b.ops else ():
+            if e.block == NO_BLOCK:
+                continue
+            params = tpl.blocks[e.block].params
+            for p, a in zip(params[len(params) - len(e.args):], e.args):
+                bound.setdefault(p, set()).add(a)
+    keys: dict[int, tuple] = {}
+
+    def key(v: int, depth: int = 0) -> tuple:
+        if v in keys:
+            return keys[v]
+        src = bound.get(v)
+        if v not in defs and src is not None and len(src) == 1 and depth < 32:
+            a = next(iter(src))
+            if a[0] is Arg.VALUE:
+                keys[v] = key(a[1], depth + 1)
+                return keys[v]
+        op = defs.get(v)
+        if op is None or depth > 32 or op.code not in (Code.OP, Code.USE, Code.VIEW,
+                                                        Code.FB_LOAD, Code.CONST):
+            k = ("value", v)
+        else:
+            k = (op.code, op.op, op.aux, tuple(
+                key(a[1], depth + 1) if a[0] is Arg.VALUE else a for a in op.args))
+        keys[v] = k
+        return k
+    for v in (*defs, *bound):
+        key(v)
+    return keys
+
+
+def dominators(tpl: Template, blocks: list[int]) -> dict[int, set[int]]:
+    """The hot blocks that dominate each hot block, itself included"""
+    preds: dict[int, set[int]] = {b: set() for b in blocks}
+    for b in blocks:
+        for e in term_edges_of(tpl, tpl.blocks[b].ops[-1]):
+            if e.block in preds:
+                preds[e.block].add(b)
+    dom = {b: set(blocks) for b in blocks}
+    dom[0] = {0}
+    changed = True
+    while changed:
+        changed = False
+        for b in blocks:
+            if b == 0:
+                continue
+            new = set.intersection(*(dom[p] for p in preds[b])) if preds[b] else set()
+            new = new | {b}
+            if new != dom[b]:
+                dom[b], changed = new, True
+    return dom
+
+
+def checked_tests(tpl: Template, blocks: list[int], keys: dict[int, tuple]
+                  ) -> dict[int, set[tuple]]:
+    """The structures of the conditions that the trace has guarded before
+    each hot block's terminator: a cf.Check made one true in the block or
+    one that dominates it, or a branch on one chose an edge in a block that
+    strictly dominates it.  The compiler's guard rule settles a branch on
+    one of them"""
+    own = {b: {keys[op.args[0][1]] for op in tpl.blocks[b].ops
+               if op.code is Code.CHECK and op.args[0][0] is Arg.VALUE
+               and op.args[0][1] in keys} for b in blocks}
+    branched: dict[int, set[tuple]] = {}
+    for b in blocks:
+        term = tpl.blocks[b].ops[-1]
+        if term.code is Code.BRANCH and term.args[0][0] is Arg.VALUE \
+                and term.args[0][1] in keys:
+            branched[b] = {keys[term.args[0][1]]}
+    dom = dominators(tpl, blocks)
+    return {b: set().union(*(own[d] for d in dom[b]),
+                           *(branched.get(d, set()) for d in dom[b] if d != b))
+            for b in blocks}
+
+
 def check_contract(tpl: Template, inp: ContractInput) -> str | None:
     """Why a case edge of the template's hot paths is not settled, or None"""
     static = static_values(tpl, inp)
     root = roots(tpl)
     defs = definitions(tpl)
-    for b in hot_blocks(tpl):
+    hot = hot_blocks(tpl)
+    keys = value_keys(tpl)
+    checked = checked_tests(tpl, hot, keys)
+    for b in hot:
         term = tpl.blocks[b].ops[-1]
         if term.code not in (Code.BRANCH, Code.CASES):
             continue
@@ -1210,6 +1304,10 @@ def check_contract(tpl: Template, inp: ContractInput) -> str | None:
         if folds(term, static, inp):
             continue
         if all(e.trail != NO_TRAIL for e in live):
+            continue
+        if term.code is Code.BRANCH and term.args[0][0] is Arg.VALUE and \
+                keys.get(term.args[0][1]) in checked[b]:
+            # A test that a check before it made true: the guard rule's
             continue
         sets = [e.exits & ~int(Exits.MISS) for e in live]
         if all(s and s & t == 0 for i, s in enumerate(sets) for t in sets[i + 1:]):

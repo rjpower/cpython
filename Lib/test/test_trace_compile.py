@@ -626,6 +626,137 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(delta, 0)
 
 
+# Loops whose words call rows that pass more than a word (rop_trace_ops):
+# each is recorded once its words have adapted (the threshold is 40)
+COPIES = COVERAGE + """
+    t.trace_configure(40, 0)
+
+    class A:
+        def m(self):
+            return 1
+
+    class B:
+        def m(self):
+            return 2
+
+    def call_m(o):
+        return o.m()
+
+    def poly_calls(n, a, b):
+        r = 0
+        for i in range(n):
+            r += call_m(a)
+            r += call_m(b)
+        return r
+
+    class Slotted:
+        __slots__ = ("x",)
+
+    def slot_store(n, p, v):
+        for i in range(n):
+            p.x = v
+        return p.x
+
+    def list_unpacking(n, items):
+        a = b = None
+        for i in range(n):
+            a, b = items
+        return a, b
+
+    def long_unpacking(n, items):
+        a = None
+        for i in range(n):
+            a, *_, b = items
+        return a
+
+    def items_17(n, items):
+        a = None
+        for i in range(n):
+            (a, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16,
+             b17) = items
+        return a
+
+    class Point:
+        def __init__(self):
+            self.x = 0
+
+    def shape_store(n, p, v):
+        for i in range(n):
+            p.x = v
+        return p.x
+
+    class Sub(list):
+        pass
+
+    def subclass_walk(n, o):
+        r = None
+        for x in Sub([o] * n):
+            r = x
+        return r
+
+    for _ in range(100):
+        call_m(A()), call_m(B())
+"""
+
+
+@JIT
+class CopyTests(unittest.TestCase):
+    """Rows that pass a struct by pointer to a slot, a span that may hold
+    its container, a second payload word and a name compile, give the
+    interpreter's result and keep counts balanced (rop_trace_ops)"""
+
+    def check(self, call, balance, arm):
+        fn = call.partition(",")[0]
+        got = child(textwrap.dedent(COPIES) + textwrap.dedent(f"""
+            out = probe({call})
+            r = balance({fn}, {balance})
+            print(repr((out['trace'] is not None, out['why'],
+                        {arm!r} in (out['trace'] or ''), r)))
+        """))
+        compiled, why, has_arm, (right, entered, delta) = got
+        self.assertTrue(compiled, why)
+        self.assertTrue(has_arm)
+        self.assertTrue(right)
+        self.assertGreater(entered, 0)
+        self.assertEqual(delta, 0)
+
+    def test_poly_method_recipe_in_a_slot(self):
+        # leaf.poly_method writes the recipe of the receiver's row to a
+        # trace.Slot; the arm's fb.Load of it loads from the slot
+        self.check("poly_calls, 100, A(), B()",
+                   "(100, a := A(), B()), 1000, a, 3000", "GetMethod.PolyMethod")
+
+    def test_attribute_store_to_a_slot(self):
+        # AttrWrite.Slot's slow path calls leaf.value_setattr with the
+        # code's name object
+        self.check("slot_store, 100, Slotted(), 1",
+                   "(100, Slotted(), o := object()), 1000, o, o", "AttrWrite.Slot")
+
+    def test_shape_store_takes_the_stored_owner(self):
+        # obj.StoreFilledSlot stores to InlineValues.values, an owned field:
+        # the store takes the value's count and closes the one it replaces
+        self.check("shape_store, 100, Point(), 1",
+                   "(100, Point(), o := object()), 1000, o, o", "AttrWrite.Shape")
+
+    def test_list_unpack_items(self):
+        # leaf.list_items gives the list's items: the publish duplicates them
+        self.check("list_unpacking, 100, [1, 2]",
+                   "(100, [o := object(), 's']), 1000, o, (o, 's')", "Unpack.List")
+
+    def test_list_unpack_that_holds_a_copy(self):
+        # Seventeen items are more than a park: the copy holds a tuple, the
+        # case the trace does not follow, which leaves by a continuation
+        # that publishes the tuple's items and closes it
+        self.check("items_17, 100, list(range(17))",
+                   "(100, [o := object()] * 17), 1000, o, o", "Unpack.List")
+
+    def test_indexed_step_second_word(self):
+        # leaf.indexed_step's item case has the item and the next cursor,
+        # which the out slot holds
+        self.check("subclass_walk, 100, 1",
+                   "(100, o := object()), 1000, o, o", "ForIter.Indexed")
+
+
 class EvalModeTests(unittest.TestCase):
     """The evaluation mode runs a word by its template (Python/trace_compile.c)
     on the reference evaluator's cases: the template's exits, homes,

@@ -207,6 +207,19 @@ typedef struct {
         uint8_t subject;    // the operand, or _PyTRACE_FACT_RESULT: the payload
         const void *type;   // EXACT: the type object
     } ensures[_PyTRACE_MAX_ENSURES];
+    /* What its copy passes by pointer (rop_trace_ops): structs, bit i,
+     * operand i points to a struct of struct_size bytes (a recipe), which
+     * the copy reads; out_size, its last operand is its out slot
+     * (trace.Slot) of that many bytes, which the copy writes: a struct
+     * whose address is a case's payload, or a case's second payload word.
+     * held: the case that is a span of owners holding its container
+     * (payload: the hold's owner), which stands for case held_of (payload:
+     * the items); 0 if none */
+    uint8_t structs;
+    uint16_t struct_size;
+    uint16_t out_size;
+    uint8_t held;
+    uint8_t held_of;
 } _PyTraceOpInfo;
 
 /* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts

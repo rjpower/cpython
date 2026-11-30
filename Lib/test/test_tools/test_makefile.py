@@ -3,8 +3,10 @@ Tests for `Makefile`.
 """
 
 import os
+import shutil
 import unittest
 from test import support
+from test.test_tools import imports_under_tool, skip_if_missing
 import sysconfig
 
 MAKEFILE = sysconfig.get_makefile_filename()
@@ -82,3 +84,15 @@ class TestMakefile(unittest.TestCase):
         unique_test_dirs = set(test_dirs)
         self.assertSetEqual(unique_test_dirs, used)
         self.assertEqual(len(test_dirs), len(unique_test_dirs))
+
+
+@unittest.skipUnless(sysconfig.is_python_build(), "requires a build tree")
+@unittest.skipIf(shutil.which("make") is None, "requires make")
+class TestHeaderDependencies(unittest.TestCase):
+    def test_objects_depend_on_the_python_headers_they_include(self):
+        skip_if_missing("build")
+        with imports_under_tool("build"):
+            import check_header_deps
+        missing = check_header_deps.missing_dependencies(
+            os.path.dirname(MAKEFILE))
+        self.assertFalse(missing, "\n".join(map(str, missing)))

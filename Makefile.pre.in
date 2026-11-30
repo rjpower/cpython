@@ -2326,27 +2326,38 @@ Python/compile.o Python/codegen.o Python/assemble.o Python/ir_assemble.o Python/
                 $(srcdir)/Include/internal/pycore_opcode_utils.h \
                 $(srcdir)/Include/internal/pycore_regcfg.h
 
-Python/ceval.o Python/ceval_call.o Python/ceval_leaves.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
-		Python/jit_stencils.o: \
-		$(srcdir)/Include/internal/pycore_native_scope.h \
-		$(srcdir)/Python/ceval_evaluator.h \
+# Python/ceval_shared.h and the headers it includes.  Every object that
+# includes it lists these: the evaluator's objects, the trace IR and
+# _testinternalcapi's reference evaluator (MODULE__TESTINTERNALCAPI_DEPS).
+# Tools/build/check_header_deps.py checks that each object's rule names the
+# Python/*.h headers its source includes.
+CEVAL_SHARED_HEADERS= \
+		$(srcdir)/Python/ceval.h \
 		$(srcdir)/Python/ceval_shared.h \
 		$(srcdir)/Python/ceval_call.h \
 		$(srcdir)/Python/ceval_leaves.h \
-		$(srcdir)/Python/ceval_generator.h \
 		$(srcdir)/Python/ceval_macros.h \
+		$(srcdir)/Python/generated_rop_inline.h \
+		$(srcdir)/Python/generated_rop_spans.h
+
+Python/ceval.o Python/ceval_call.o Python/ceval_leaves.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
+		Python/jit_stencils.o: \
+		$(CEVAL_SHARED_HEADERS) \
+		$(srcdir)/Include/internal/pycore_native_scope.h \
+		$(srcdir)/Python/ceval_evaluator.h \
+		$(srcdir)/Python/ceval_generator.h \
 		$(srcdir)/Python/ceval_routines.h \
-		$(srcdir)/Python/condvar.h \
 		$(srcdir)/Python/ceval_labels.h \
 		$(srcdir)/Python/ceval_tail.h \
 		$(srcdir)/Python/ir_targets.h \
 		$(srcdir)/Python/generated_rop_cases.c.h \
 		$(srcdir)/Python/generated_rop_completions.c.h \
-		$(srcdir)/Python/generated_rop_inline.h \
-		$(srcdir)/Python/generated_rop_spans.h \
 		$(srcdir)/Include/internal/pycore_rop_metadata.h \
 		$(srcdir)/Include/internal/pycore_ir.h \
 		$(srcdir)/Include/internal/pycore_ir_metadata.h
+
+Python/ceval_gil.o: $(srcdir)/Python/condvar.h
+Python/jit.o Python/trace_exit.o Python/trace_x64.o: $(srcdir)/Python/ceval_tail.h
 
 Python/native_scope.o Objects/methodobject.o Modules/_testinternalcapi/native_scope.o: $(srcdir)/Include/internal/pycore_native_scope.h
 
@@ -3356,7 +3367,7 @@ Python/generated_jit_stencils.h: Python/jit_stencils.o $(srcdir)/Tools/jit/stenc
 	$(PYTHON_FOR_REGEN) $(srcdir)/Tools/jit/stencils.py Python/jit_stencils.o -o $@
 
 Python/jit_support.o: Python/generated_jit_stencils.h
-Python/trace_ir.o: $(srcdir)/Python/generated_trace_ops.c.h
+Python/trace_ir.o: $(srcdir)/Python/generated_trace_ops.c.h $(CEVAL_SHARED_HEADERS)
 
 Python/trace_compile.o Python/trace_eval.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h
@@ -3612,7 +3623,7 @@ MODULE__SOCKET_DEPS=$(srcdir)/Modules/socketmodule.h $(srcdir)/Modules/addrinfo.
 MODULE__SSL_DEPS=$(srcdir)/Modules/_ssl.h $(srcdir)/Modules/_openssl_mem.h $(srcdir)/Modules/_ssl/cert.c $(srcdir)/Modules/_ssl/debughelpers.c $(srcdir)/Modules/_ssl/misc.c $(srcdir)/Modules/_ssl_data_111.h $(srcdir)/Modules/_ssl_data_300.h $(srcdir)/Modules/socketmodule.h
 MODULE__TESTCAPI_DEPS=$(srcdir)/Modules/_testcapi/parts.h $(srcdir)/Modules/_testcapi/util.h
 MODULE__TESTLIMITEDCAPI_DEPS=$(srcdir)/Modules/_testlimitedcapi/testcapi_long.h $(srcdir)/Modules/_testlimitedcapi/parts.h $(srcdir)/Modules/_testlimitedcapi/util.h
-MODULE__TESTINTERNALCAPI_DEPS=$(srcdir)/Modules/_testinternalcapi/parts.h $(srcdir)/Parser/tokenizer/source.h $(srcdir)/Parser/tokenizer/types.h $(srcdir)/Python/ceval.h $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h
+MODULE__TESTINTERNALCAPI_DEPS=$(srcdir)/Modules/_testinternalcapi/parts.h $(srcdir)/Parser/tokenizer/source.h $(srcdir)/Parser/tokenizer/types.h $(CEVAL_SHARED_HEADERS) $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h
 MODULE__SQLITE3_DEPS=$(srcdir)/Modules/_sqlite/connection.h $(srcdir)/Modules/_sqlite/cursor.h $(srcdir)/Modules/_sqlite/microprotocols.h $(srcdir)/Modules/_sqlite/module.h $(srcdir)/Modules/_sqlite/prepare_protocol.h $(srcdir)/Modules/_sqlite/row.h $(srcdir)/Modules/_sqlite/util.h
 MODULE__ZSTD_DEPS=$(srcdir)/Modules/_zstd/_zstdmodule.h $(srcdir)/Modules/_zstd/buffer.h $(srcdir)/Modules/_zstd/zstddict.h
 

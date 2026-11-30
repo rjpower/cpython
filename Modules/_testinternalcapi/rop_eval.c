@@ -280,15 +280,6 @@ rop_shape(PyObject *Py_UNUSED(module), PyObject *func)
                          exec->const_first, exec->nconst);
 }
 
-/* Item i of a list the caller holds, borrowed */
-static PyObject *
-list_item(PyObject *list, Py_ssize_t i)
-{
-    PyObject *item = PyList_GetItemRef(list, i);
-    Py_XDECREF(item);
-    return item;
-}
-
 #define ROP_FB_BYTES (((size_t)IR_FB_SHARED) << IR_FB_UNIT_SHIFT)
 
 /* An executing copy of a template code's words, with its frame.  rop_run()
@@ -340,21 +331,32 @@ rop_copy_make(PyObject *func, PyObject *words, PyObject *slots, PyObject *fb, Ro
     copy->jit_unit = NULL;
     copy->jit_entries = NULL;
     copy->jit_heat = 0;
+    /* A list boxes an inline int afresh at each read: each item is held
+     * while it is read */
     for (Py_ssize_t i = 0; i < nw; i++) {
-        copy->words[i] = PyLong_AsUnsignedLongLongMask(list_item(words, i));
+        PyObject *item = PyList_GetItemRef(words, i);
+        if (item == NULL) {
+            goto error;
+        }
+        copy->words[i] = PyLong_AsUnsignedLongLongMask(item);
+        Py_DECREF(item);
     }
     for (Py_ssize_t i = 0; i < PyList_GET_SIZE(fb); i++) {
         unsigned long field;
         const char *data;
         Py_ssize_t n;
-        if (!PyArg_ParseTuple(list_item(fb, i), "ky#", &field, &data, &n)) {
+        PyObject *item = PyList_GetItemRef(fb, i);
+        if (item == NULL || !PyArg_ParseTuple(item, "ky#", &field, &data, &n)) {
+            Py_XDECREF(item);
             goto error;
         }
         if (field > IR_FB_SHARED || (field << IR_FB_UNIT_SHIFT) + n > ROP_FB_BYTES + sizeof(_PyFbHeader)) {
+            Py_DECREF(item);
             PyErr_SetString(PyExc_ValueError, "feedback entry out of range");
             goto error;
         }
         memcpy((char *)_PyIR_FbEntry(copy->words, (uint32_t)field), data, n);
+        Py_DECREF(item);
     }
     _PyInterpreterFrame *frame = _PyThreadState_PushFrame(tstate, code->co_framesize);
     if (frame == NULL) {
@@ -369,10 +371,12 @@ rop_copy_make(PyObject *func, PyObject *words, PyObject *slots, PyObject *fb, Ro
     for (Py_ssize_t i = 0; i < PyList_GET_SIZE(slots); i++) {
         unsigned long index;
         unsigned long long word;
-        if (!PyArg_ParseTuple(list_item(slots, i), "kK", &index, &word)) {
+        PyObject *item = PyList_GetItemRef(slots, i);
+        if (item == NULL || !PyArg_ParseTuple(item, "kK", &index, &word)) {
             PyErr_Clear();
             Py_FatalError("rop_run: bad slot");
         }
+        Py_DECREF(item);
         frame->base[index].bits = word;
     }
     c->mem = mem;

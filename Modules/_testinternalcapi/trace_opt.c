@@ -10,7 +10,7 @@
 #include "parts.h"
 
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "pycore_trace_ir.h"
+#include "pycore_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -243,16 +243,18 @@ trace_optimize(PyObject *module, PyObject *args)
     _PyTraceOptStats stats = {0};
     _PyTraceIR *out = replay(in, passes, &stats);
     _PyTraceIR_Free(in);
-    if (out == NULL || _PyTraceOpt_Run(&out, passes, &stats) < 0) {
-        _PyTraceIR_Free(out);
+    if (out == NULL) {
         Py_XDECREF(before);
         Py_XDECREF(verify_before);
         return PyErr_NoMemory();
     }
+    /* A refusal (the verifier's, after a pass) is the result's message */
+    char why[256];
+    int refused = _PyTracePasses_Run(&out, passes, &stats, NULL, why, sizeof(why)) < 0;
     PyObject *ins = NULL, *snaps = NULL, *elided = NULL;
     int described = describe(out, &ins, &snaps, &elided);
     PyObject *after = counts_dict(out);
-    PyObject *verify_after = verify_text(out);
+    PyObject *verify_after = refused ? PyUnicode_FromString(why) : verify_text(out);
     _PyTraceIR_Free(out);
     if (described < 0 || before == NULL || after == NULL || verify_before == NULL ||
         verify_after == NULL) {

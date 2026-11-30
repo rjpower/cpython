@@ -1,0 +1,936 @@
+/* The trace verifier (Include/internal/pycore_trace_ir.h): the trace's
+   structure against the op table, and the checks behind the optimizer's
+   passes (pyjit/design/jit.md 6.8, pass 7), on the analyses of
+   Include/internal/pycore_trace_pass.h, each check linear or n log n.
+
+   Tracing is compiled out where the JIT is not supported. */
+
+#include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_trace_pass.h"
+
+#ifdef _PY_JIT_SUPPORTED
+
+#include <stdarg.h>
+#include <string.h>
+
+static int
+fail(char *msg, size_t size, const char *format, ...)
+{
+    va_list va;
+    va_start(va, format);
+    PyOS_vsnprintf(msg, size, format, va);
+    va_end(va);
+    return -1;
+}
+
+/* The reps an operand of rep want accepts */
+static int
+rep_accepts(uint8_t want, uint8_t have)
+{
+    if (want == _PyTRACE_REP_ANY || want == have) {
+        return 1;
+    }
+    /* An integer is an integer: a Size or Bool row takes an I64 constant */
+    int want_int = want == _PyTRACE_REP_I64 || want == _PyTRACE_REP_SIZE ||
+                   want == _PyTRACE_REP_BOOL;
+    int have_int = have == _PyTRACE_REP_I64 || have == _PyTRACE_REP_SIZE ||
+                   have == _PyTRACE_REP_BOOL;
+    return want_int && have_int;
+}
+
+/* Whether a home or release of value v in snapshot s, used at position at,
+ * can be written at an exit */
+static int
+verify_word(const _PyTraceIR *ir, _PyTraceRef v, uint32_t at, char *msg, size_t size,
+            const char *what)
+{
+    if (v >= at) {
+        return fail(msg, size, "%%%u: %s %%%u is not defined before it", at, what, v);
+    }
+    const _PyTraceIns *ins = &ir->ins[v];
+    switch (ins->rep) {
+        case _PyTRACE_REP_WORD:
+            if (ins->own == _PyTRACE_OWN_NONE) {
+                return fail(msg, size, "%%%u: %s %%%u has no ownership", at, what, v);
+            }
+            if (ins->own == _PyTRACE_OWN_BORROWED &&
+                (ins->keeper == _PyTRACE_NO_REF ? 0 : ins->keeper >= at))
+            {
+                return fail(msg, size, "%%%u: the keeper of %s %%%u is not live", at, what, v);
+            }
+            return 0;
+        case _PyTRACE_REP_SCALED:
+        case _PyTRACE_REP_F64:
+        case _PyTRACE_REP_SIZE:
+        case _PyTRACE_REP_BOOL:
+            return 0;
+        default:
+            return fail(msg, size, "%%%u: %s %%%u is not a word or a number", at, what, v);
+    }
+}
+
+static int
+runs_python(const _PyTraceIns *ins)
+{
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    return info->lowering == _PyTRACE_LOWER_CALL &&
+           (info->effects & (_PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_polls));
+}
+
+static int
+is_call_ins(const _PyTraceIns *ins)
+{
+    return _PyTrace_Ops[ins->op].lowering == _PyTRACE_LOWER_CALL;
+}
+
+/* What a forward walk knows of the last trace.Flush: whether a row that
+ * runs Python at k follows one with nothing between that writes or has a
+ * snapshot, other than rows that run Python (the drain after a call); and
+ * the homes the last one stored since the last trace.Loop, by slot (each
+ * map entry counts only while its epoch is the current flush's) */
+typedef struct {
+    int flushed;
+    int have_flush;
+    uint32_t epoch;
+    uint32_t nslots;
+    uint32_t *slot_epoch;
+    _PyTraceHome *slot_home;
+} flush_state;
+
+static void
+flush_step(flush_state *fs, const _PyTraceIR *ir, uint32_t k)
+{
+    const _PyTraceIns *ins = &ir->ins[k];
+    if (ins->op == _PyTRACE_OP_trace_Loop) {
+        fs->have_flush = 0;
+    }
+    if (ins->op == _PyTRACE_OP_trace_Flush) {
+        fs->flushed = 1;
+        fs->have_flush = ins->snap < ir->nsnaps;
+        fs->epoch++;
+        if (fs->have_flush) {
+            const _PyTraceSnap *s = &ir->snaps[ins->snap];
+            for (uint32_t h = 0; h < s->nhomes; h++) {
+                const _PyTraceHome *home = &ir->homes[s->homes + h];
+                fs->slot_epoch[home->slot] = fs->epoch;
+                fs->slot_home[home->slot] = *home;
+            }
+        }
+        return;
+    }
+    if (!runs_python(ins) &&
+        (ins->snap != _PyTRACE_NO_SNAP ||
+         (_PyTrace_Ops[ins->op].effects & (_PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases)))) {
+        fs->flushed = 0;
+    }
+}
+
+/* A committed home of snapshot s (pycore_trace_ir.h) is a value that the
+ * last trace.Flush before it stored over its slot: that flush's snapshot
+ * lists the home with the same value, and no trace.Loop comes between (a
+ * phi makes the home dirty again) */
+static int
+check_committed(const flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s)
+{
+    for (uint32_t h = 0; h < s->nhomes; h++) {
+        const _PyTraceHome *home = &ir->homes[s->homes + h];
+        if (!(home->flags & _PyTRACE_HOME_COMMITTED)) {
+            continue;
+        }
+        if (!fs->have_flush || fs->slot_epoch[home->slot] != fs->epoch) {
+            return -1;
+        }
+        const _PyTraceHome *stored = &fs->slot_home[home->slot];
+        if (stored->depth != home->depth || stored->value != home->value) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size);
+
+int
+_PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
+{
+    flush_state fs = {0};
+    for (uint32_t h = 0; h < ir->nhomes; h++) {
+        if (ir->homes[h].slot >= fs.nslots) {
+            fs.nslots = ir->homes[h].slot + 1u;
+        }
+    }
+    fs.slot_epoch = PyMem_RawCalloc(fs.nslots + 1, sizeof(uint32_t));
+    fs.slot_home = PyMem_RawMalloc((fs.nslots + 1) * sizeof(_PyTraceHome));
+    int rc = fs.slot_epoch == NULL || fs.slot_home == NULL
+             ? fail(msg, size, "out of memory") : verify(ir, &fs, msg, size);
+    PyMem_RawFree(fs.slot_epoch);
+    PyMem_RawFree(fs.slot_home);
+    return rc;
+}
+
+static int
+verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
+{
+    if (ir->error) {
+        return fail(msg, size, "the trace could not be built");
+    }
+    uint32_t loop = UINT32_MAX;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyTraceIns *ins = &ir->ins[k];
+        if (ins->op >= _PyTRACE_OP_COUNT) {
+            return fail(msg, size, "%%%u: no op %u", k, ins->op);
+        }
+        const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+        if (info->test_only && !ir->kernel) {
+            return fail(msg, size, "%%%u: %s is test-only, an op of the kernel form", k, info->name);
+        }
+        if (ir->kernel && (ins->op == _PyTRACE_OP_trace_Thread ||
+                           ins->op == _PyTRACE_OP_trace_Frame ||
+                           ins->op == _PyTRACE_OP_trace_PollGuard)) {
+            return fail(msg, size, "%%%u: %s needs a frame, which a kernel has not", k,
+                        info->name);
+        }
+        int field_op = ins->op == _PyTRACE_OP_obj_LoadField ||
+                       ins->op == _PyTRACE_OP_obj_StoreField ||
+                       ins->op == _PyTRACE_OP_obj_InitField;
+        if (field_op && ins->field >= _PyTRACE_FIELD_COUNT) {
+            return fail(msg, size, "%%%u: no field %u", k, ins->field);
+        }
+        /* An element of an array field takes its index after the object,
+         * unless the index is the constant imm */
+        int indexed = field_op && ins->nargs == info->nargs + 1;
+        if (indexed && _PyTrace_Fields[ins->field].shape == _PyTRACE_SHAPE_SCALAR) {
+            return fail(msg, size, "%%%u: %s is not an array", k,
+                        _PyTrace_Fields[ins->field].name);
+        }
+        if (ins->nargs != info->nargs && !indexed) {
+            return fail(msg, size, "%%%u: %s takes %u operands", k, info->name, info->nargs);
+        }
+        for (int i = 0; i < ins->nargs; i++) {
+            /* A phi's backedge value is defined later in the loop */
+            int backedge = ins->op == _PyTRACE_OP_trace_Phi && i == 1;
+            if (backedge ? args[i] >= ir->nins : args[i] >= k) {
+                return fail(msg, size, "%%%u: operand %d is not defined before it", k, i);
+            }
+            uint8_t want = !indexed || i == 0 ? info->args[i]
+                           : i == 1 ? _PyTRACE_REP_SIZE : info->args[i - 1];
+            uint8_t have = ir->ins[args[i]].rep;
+            if (ins->op == _PyTRACE_OP_trace_Phi) {
+                want = ins->rep;
+            }
+            if (!rep_accepts(want, have)) {
+                return fail(msg, size, "%%%u: operand %d of %s has rep %u, not %u",
+                            k, i, info->name, have, want);
+            }
+        }
+        if (info->ncases > 1 && (ins->imm < 0 || ins->imm >= info->ncases)) {
+            return fail(msg, size, "%%%u: %s has no case %lld", k, info->name,
+                        (long long)ins->imm);
+        }
+        int guards = ins->op == _PyTRACE_OP_trace_Guard ||
+                     ins->op == _PyTRACE_OP_trace_PollGuard ||
+                     ins->op == _PyTRACE_OP_trace_Flush ||
+                     ins->op == _PyTRACE_OP_trace_Exit ||
+                     ins->op == _PyTRACE_OP_trace_Link || info->ncases > 1;
+        if (guards && ins->snap == _PyTRACE_NO_SNAP) {
+            return fail(msg, size, "%%%u: %s needs a snapshot", k, info->name);
+        }
+        if (ins->op == _PyTRACE_OP_own_Close) {
+            const _PyTraceIns *v = &ir->ins[args[0]];
+            if (v->own == _PyTRACE_OWN_BORROWED) {
+                return fail(msg, size, "%%%u: own.Close of a borrow", k);
+            }
+            if (v->own != _PyTRACE_OWN_UNCOUNTED && ins->snap == _PyTRACE_NO_SNAP) {
+                return fail(msg, size, "%%%u: own.Close of a counted value needs a snapshot", k);
+            }
+        }
+        if ((runs_python(ins) || info->frame_args) && !fs->flushed) {
+            return fail(msg, size, "%%%u: %s reads the frame with no trace.Flush before it",
+                        k, info->name);
+        }
+        if (ins->op == _PyTRACE_OP_trace_Loop) {
+            if (loop != UINT32_MAX) {
+                return fail(msg, size, "%%%u: a second trace.Loop", k);
+            }
+            loop = k;
+        }
+        if (ins->op == _PyTRACE_OP_trace_Phi) {
+            if (loop == UINT32_MAX || !(k == loop + 1 ||
+                                        ir->ins[k - 1].op == _PyTRACE_OP_trace_Phi)) {
+                return fail(msg, size, "%%%u: a phi not right after trace.Loop", k);
+            }
+            if (args[0] >= loop) {
+                return fail(msg, size, "%%%u: a phi's entry value is defined in the loop", k);
+            }
+        }
+        if (ins->snap != _PyTRACE_NO_SNAP) {
+            if (ins->snap >= ir->nsnaps) {
+                return fail(msg, size, "%%%u: no snapshot %u", k, ins->snap);
+            }
+            const _PyTraceSnap *s = &ir->snaps[ins->snap];
+            if (s->kind == _PyTRACE_SNAP_CONT &&
+                (s->cont >= ir->nconts || s->nreleases != 0)) {
+                return fail(msg, size, "%%%u: a continuation with no entry or with "
+                            "releases", k);
+            }
+            /* A call's own result is defined at the call, which its
+             * continuation follows */
+            uint32_t at = is_call_ins(ins) ? k + 1 : k;
+            _PyTraceUses it;
+            _PyTraceUse r;
+            _PyTraceUses_Snap(&it, ir, ins->snap);
+            while (_PyTraceUses_Next(&it, &r)) {
+                switch (r.role) {
+                    case _PyTRACE_USE_HOME:
+                    case _PyTRACE_USE_COMMITTED:
+                        if (verify_word(ir, r.value, k, msg, size, "home") < 0) {
+                            return -1;
+                        }
+                        break;
+                    case _PyTRACE_USE_RELEASE:
+                        if (verify_word(ir, r.value, k, msg, size, "release") < 0) {
+                            return -1;
+                        }
+                        if (ir->ins[r.value].own != _PyTRACE_OWN_OWNED) {
+                            return fail(msg, size, "%%%u: release %%%u is not owned", k,
+                                        r.value);
+                        }
+                        break;
+                    default:
+                        if (r.value >= at) {
+                            return fail(msg, size, "%%%u: continuation value %%%u is not "
+                                        "defined before it", k, r.value);
+                        }
+                }
+            }
+            if (check_committed(fs, ir, s) < 0) {
+                return fail(msg, size, "%%%u: a committed home is not what the last "
+                            "trace.Flush stored", k);
+            }
+        }
+        flush_step(fs, ir, k);
+    }
+    if (loop == UINT32_MAX && ir->nins > 0) {
+        uint16_t last = ir->ins[ir->nins - 1].op;
+        if (last != _PyTRACE_OP_trace_Exit && last != _PyTRACE_OP_trace_Link &&
+            last != _PyTRACE_OP_trace_Return) {
+            return fail(msg, size, "a trace without a loop ends with an exit");
+        }
+    }
+    if (ir->nins == 0) {
+        return fail(msg, size, "an empty trace");
+    }
+#ifndef NDEBUG
+    return _PyTraceIR_VerifyPasses(ir, msg, size);
+#else
+    return 0;
+#endif
+}
+
+
+/* ---- The checks behind the passes (pass 7) ----------------------------- */
+
+typedef struct {
+    const _PyTraceIR *ir;
+    uint32_t n;
+    uint32_t loop;          // trace.Loop, or UINT32_MAX
+    _PyTraceRoots roots;
+    _PyTraceFacts facts;
+    /* The writes, without those of Frame.slots that leave the homes a trace
+     * reads by borrow: a home the trace reads by borrow is not one it
+     * writes, and trace.Flush stores only those; Python that a call runs
+     * writes a home only through f_locals, which parks the old value until
+     * the frame's next poll (trace.PollGuard exits for it) and disturbs the
+     * frame, which the guard after the call tests */
+    _PyTraceWrites writes;
+    uint8_t *live;          // an owner the trace holds
+    uint8_t *counted;       // a live owner that is a counted word here
+    uint8_t *guarded;       // bit 0: a guard proved it true; bit 1: false
+    uint16_t *count;        // in a snapshot's check: how often it lists each owner
+    /* The live counted owners, those among them that are owned loads of a
+     * root-frame slot (the counts that stay in their homes), and the slot
+     * each such load holds; ambiguous: two live loads of one slot, so each
+     * snapshot enumerates its owners */
+    uint32_t ncounted, nhomes;
+    _PyTraceRef *slot_owner;
+    uint32_t nslots;
+    int ambiguous;
+    /* The owners that stop being counted words at each position (FACTS'
+     * UncountedFrom), by position */
+    uint32_t *uncount_at, *uncount;
+    /* check_elided's summaries, by instruction: the first write after any
+     * load its condition reads, for the loads before the loop and those in
+     * it; summarized: 1 while its operands are summarized, 2 when done */
+    uint32_t *dirty_pre, *dirty_post;
+    uint8_t *summarized;
+    _PyTraceRef *work;
+    uint32_t work_cap;
+    char *msg;
+    size_t size;
+} pass_check;
+
+static int
+push_work(pass_check *pc, uint32_t *n, _PyTraceRef v)
+{
+    if (*n == pc->work_cap) {
+        uint32_t cap = pc->work_cap ? pc->work_cap * 2 : 64;
+        _PyTraceRef *more = PyMem_RawRealloc(pc->work, cap * sizeof(_PyTraceRef));
+        if (more == NULL) {
+            return fail(pc->msg, pc->size, "out of memory");
+        }
+        pc->work = more;
+        pc->work_cap = cap;
+    }
+    pc->work[(*n)++] = v;
+    return 0;
+}
+
+/* The write that may reach access a after instruction from and before to,
+ * or UINT32_MAX.  A value defined before the loop and used in it sees every
+ * write of the loop's body, which runs again before the next use. */
+static uint32_t
+write_between(pass_check *pc, const _PyTraceAccess *a, uint32_t from, uint32_t to)
+{
+    return _PyTraceWrites_Between(&pc->writes, a, from, to, pc->loop, NULL);
+}
+
+/* A use of v at instruction k: an interior borrow must not have been
+ * overwritten */
+static int
+check_borrow(pass_check *pc, _PyTraceRef v, uint32_t k)
+{
+    v = _PyTraceRoots_Source(&pc->roots, v);
+    const _PyTraceIns *ins = &pc->ir->ins[v];
+    if (ins->op != _PyTRACE_OP_obj_LoadField || ins->rep != _PyTRACE_REP_WORD ||
+        ins->own != _PyTRACE_OWN_BORROWED) {
+        return 0;
+    }
+    _PyTraceAccess a = _PyTraceIR_Access(pc->ir, v);
+    uint32_t w = write_between(pc, &a, v, k);
+    if (w != UINT32_MAX) {
+        return fail(pc->msg, pc->size,
+                    "%%%u: the borrow %%%u of %s is used after %%%u writes it",
+                    k, v, _PyTrace_Fields[a.field].name, w);
+    }
+    return 0;
+}
+
+static int
+owner(const _PyTraceIR *ir, _PyTraceRef v)
+{
+    return ir->ins[v].rep == _PyTRACE_REP_WORD && ir->ins[v].own == _PyTRACE_OWN_OWNED;
+}
+
+/* The slot of the root frame whose count owner v is, if v is an owned load
+ * of it, which stays in the frame until the trace writes the home (the
+ * dirty homes, pycore_trace_ir.h); else -1 */
+static int64_t
+home_slot(const _PyTraceIR *ir, _PyTraceRef v)
+{
+    const _PyTraceIns *ins = &ir->ins[v];
+    if (ins->op != _PyTRACE_OP_obj_LoadField || ins->field != _PyTRACE_FIELD_Frame_slots ||
+        ins->nargs != 1 || ir->ins[_PyTraceIR_Args(ir, ins)[0]].op != _PyTRACE_OP_trace_Frame) {
+        return -1;
+    }
+    return ins->imm;
+}
+
+/* Whether owner v is the count of a home that snapshot s leaves alone */
+static int
+home_keeps(const _PyTraceIR *ir, const _PyTraceSnap *s, _PyTraceRef v)
+{
+    int64_t slot = home_slot(ir, v);
+    if (slot < 0) {
+        return 0;
+    }
+    for (uint32_t h = 0; h < s->nhomes; h++) {
+        const _PyTraceHome *home = &ir->homes[s->homes + h];
+        if (home->depth == 0 && home->slot == slot) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Owner v stops counting among the counted owners: spent, or no longer a
+ * counted word */
+static void
+uncount(pass_check *pc, _PyTraceRef v)
+{
+    if (!pc->counted[v]) {
+        return;
+    }
+    pc->counted[v] = 0;
+    pc->ncounted--;
+    if (home_slot(pc->ir, v) >= 0) {
+        pc->nhomes--;
+    }
+}
+
+/* Instruction k's owner, which the trace holds from k on */
+static void
+hold(pass_check *pc, uint32_t k)
+{
+    pc->live[k] = 1;
+    /* It is checked from position k + 1 on */
+    if (_PyTraceFacts_UncountedFrom(&pc->facts, k) <= k + 1) {
+        return;
+    }
+    pc->counted[k] = 1;
+    pc->ncounted++;
+    int64_t slot = home_slot(pc->ir, k);
+    if (slot >= 0) {
+        _PyTraceRef old = pc->slot_owner[slot];
+        if (old != _PyTRACE_NO_REF && pc->counted[old]) {
+            pc->ambiguous = 1;
+        }
+        pc->slot_owner[slot] = (_PyTraceRef)k;
+        pc->nhomes++;
+    }
+}
+
+/* The snapshot check's enumeration of every owner held, for the error it
+ * names (or for every snapshot when two loads hold one slot) */
+static int
+check_held(pass_check *pc, uint32_t k, const _PyTraceSnap *s)
+{
+    const _PyTraceIR *ir = pc->ir;
+    for (uint32_t v = 0; v < k; v++) {
+        _PyTrace_Work.steps++;
+        if (pc->counted[v] && pc->count[v] != 1 && !(pc->count[v] == 0 && home_keeps(ir, s, v))) {
+            return fail(pc->msg, pc->size, pc->count[v] ? "%%%u: snapshot %u writes the owner "
+                        "%%%u twice" : "%%%u: snapshot %u loses the owner %%%u",
+                        k, ir->ins[k].snap, v);
+        }
+    }
+    return 0;
+}
+
+/* The snapshot of instruction k, after its operands are spent and before
+ * its result: every owner the trace holds is written once, as a home or a
+ * release, or stays in its home; nothing else that owns is written.  The
+ * check costs the snapshot's references: the owners it does not list are
+ * counted, not enumerated. */
+static int
+check_snapshot(pass_check *pc, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    uint16_t snap = ir->ins[k].snap;
+    const _PyTraceSnap *s = &ir->snaps[snap];
+    _PyTraceUses it;
+    _PyTraceUse r;
+    int rc = 0;
+    uint32_t listed = 0, listed_homes = 0;
+    int twice = 0;
+    /* A home holds its owner whether the exit stores it (dirty) or the
+     * frame's slot already holds it (committed by a trace.Flush); a release
+     * is closed by the exit */
+    _PyTraceUses_Snap(&it, ir, snap);
+    while (rc == 0 && _PyTraceUses_Next(&it, &r)) {
+        int home = r.role == _PyTRACE_USE_HOME || r.role == _PyTRACE_USE_COMMITTED;
+        if (!home && r.role != _PyTRACE_USE_RELEASE) {
+            continue;
+        }
+        if (home && check_borrow(pc, r.value, k) < 0) {
+            return -1;
+        }
+        if (!owner(ir, r.value) || _PyTraceFacts_Uncounted(&pc->facts, r.value, k)) {
+            continue;
+        }
+        if (!pc->live[r.value]) {
+            rc = fail(pc->msg, pc->size, "%%%u: snapshot %u writes %%%u, an owner the trace "
+                      "no longer holds", k, snap, r.value);
+        }
+        if (++pc->count[r.value] == 1) {
+            listed += pc->counted[r.value];
+            listed_homes += pc->counted[r.value] && home_slot(ir, r.value) >= 0;
+        }
+        else {
+            twice = 1;
+        }
+    }
+    /* A continuation's template disposes of the owners it captures (and of
+     * its payload) that no home holds */
+    _PyTraceUses_Snap(&it, ir, snap);
+    while (rc == 0 && _PyTraceUses_Next(&it, &r)) {
+        if ((r.role == _PyTRACE_USE_PAYLOAD || r.role == _PyTRACE_USE_CAPTURE) &&
+            r.value < k && owner(ir, r.value) &&
+            pc->live[r.value] && pc->count[r.value] == 0) {
+            pc->count[r.value] = 1;
+            listed += pc->counted[r.value];
+            listed_homes += pc->counted[r.value] && home_slot(ir, r.value) >= 0;
+        }
+    }
+    if (rc == 0) {
+        /* Every counted owner it does not list is a home's count, and no
+         * home it writes is one of them */
+        int ok = !twice && !pc->ambiguous && pc->ncounted - listed == pc->nhomes - listed_homes;
+        for (uint32_t h = 0; ok && h < s->nhomes; h++) {
+            const _PyTraceHome *home = &ir->homes[s->homes + h];
+            _PyTraceRef o = home->depth == 0 && home->slot < pc->nslots
+                            ? pc->slot_owner[home->slot] : _PyTRACE_NO_REF;
+            ok = o == _PyTRACE_NO_REF || !pc->counted[o] || pc->count[o] != 0;
+        }
+        if (!ok) {
+            rc = check_held(pc, k, s);
+        }
+    }
+    _PyTraceUses_Snap(&it, ir, snap);
+    while (_PyTraceUses_Next(&it, &r)) {
+        pc->count[r.value] = 0;
+    }
+    return rc;
+}
+
+/* The summaries of the loads that cond reads, through operands but not
+ * through phis: for those before the loop and those in it, the first write
+ * after the load that may reach it.  Each instruction is summarized once
+ * for the whole trace. */
+static int
+summarize(pass_check *pc, _PyTraceRef cond)
+{
+    const _PyTraceIR *ir = pc->ir;
+    if (pc->summarized[cond] == 2) {
+        return 0;
+    }
+    uint32_t n = 0;
+    if (push_work(pc, &n, cond) < 0) {
+        return -1;
+    }
+    while (n > 0) {
+        _PyTraceRef x = pc->work[n - 1];
+        const _PyTraceIns *ins = &ir->ins[x];
+        int phi = ins->op == _PyTRACE_OP_trace_Phi;
+        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+        _PyTrace_Work.steps++;
+        if (pc->summarized[x] == 0) {
+            pc->summarized[x] = 1;
+            for (int i = 0; !phi && i < ins->nargs; i++) {
+                if (pc->summarized[args[i]] == 0 && push_work(pc, &n, args[i]) < 0) {
+                    return -1;
+                }
+            }
+            continue;
+        }
+        n--;
+        if (pc->summarized[x] == 2) {
+            continue;
+        }
+        uint32_t pre = UINT32_MAX, post = UINT32_MAX;
+        if (ins->op == _PyTRACE_OP_obj_LoadField) {
+            _PyTraceAccess a = _PyTraceIR_Access(ir, x);
+            uint32_t w = _PyTraceWrites_Between(&pc->writes, &a, x, UINT32_MAX, UINT32_MAX,
+                                                NULL);
+            if (x < pc->loop) {
+                pre = w;
+            }
+            else {
+                post = w;
+            }
+        }
+        for (int i = 0; !phi && i < ins->nargs; i++) {
+            pre = pc->dirty_pre[args[i]] < pre ? pc->dirty_pre[args[i]] : pre;
+            post = pc->dirty_post[args[i]] < post ? pc->dirty_post[args[i]] : post;
+        }
+        pc->dirty_pre[x] = pre;
+        pc->dirty_post[x] = post;
+        pc->summarized[x] = 2;
+    }
+    return 0;
+}
+
+/* The load that the elided guard at k reads and a write overwrites before
+ * it, named in the refusal (the error path walks the condition again) */
+static int
+explain_elided(pass_check *pc, _PyTraceRef cond, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    uint32_t n = 0;
+    memset(pc->summarized, 3, ir->nins);
+    if (push_work(pc, &n, cond) < 0) {
+        return -1;
+    }
+    while (n > 0) {
+        _PyTraceRef x = pc->work[--n];
+        const _PyTraceIns *ins = &ir->ins[x];
+        if (ins->op == _PyTRACE_OP_obj_LoadField) {
+            _PyTraceAccess a = _PyTraceIR_Access(ir, x);
+            uint32_t w = write_between(pc, &a, x, k);
+            if (w != UINT32_MAX) {
+                return fail(pc->msg, pc->size, "%%%u: the elided guard on %%%u reads %%%u "
+                            "of %s, which %%%u writes before it", k, cond, x,
+                            _PyTrace_Fields[a.field].name, w);
+            }
+        }
+        if (ins->op == _PyTRACE_OP_trace_Phi) {
+            continue;
+        }
+        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+        for (int i = 0; i < ins->nargs; i++) {
+            if (pc->summarized[args[i]] == 3) {
+                pc->summarized[args[i]] = 4;
+                if (push_work(pc, &n, args[i]) < 0) {
+                    return -1;
+                }
+            }
+        }
+    }
+    return fail(pc->msg, pc->size, "%%%u: the elided guard on %%%u reads a load that is "
+                "overwritten before it", k, cond);
+}
+
+/* The guard on cond that the optimizer removed before instruction k: an
+ * earlier guard, a test whose facts FACTS proves, or a constant proves
+ * it, and none of the loads it reads has been overwritten since */
+static int
+check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    _PyTraceRef cond = e->cond;
+    if (cond >= k) {
+        return fail(pc->msg, pc->size, "%%%u: the elided guard's %%%u is defined after it",
+                    k, cond);
+    }
+    const _PyTraceIns *c = &ir->ins[cond];
+    if (c->op == _PyTRACE_OP_trace_Const) {
+        if ((c->imm != 0) != e->want) {
+            return fail(pc->msg, pc->size, "%%%u: an elided guard fails: %%%u is constant",
+                        k, cond);
+        }
+        return 0;
+    }
+    int proved = (pc->guarded[cond] >> (e->want ? 0 : 1)) & 1;
+    if (!proved && !(e->want && _PyTraceFacts_Test(&pc->facts, cond, k) == 1)) {
+        return fail(pc->msg, pc->size, "%%%u: nothing proves the elided guard on %%%u",
+                    k, cond);
+    }
+    if (summarize(pc, cond) < 0) {
+        return -1;
+    }
+    /* A load before the loop that the guard reads in it sees every write of
+     * the body */
+    int wraps = pc->loop != UINT32_MAX && k >= pc->loop;
+    int holds = wraps ? pc->dirty_pre[cond] == UINT32_MAX && pc->dirty_post[cond] >= k
+                      : pc->dirty_pre[cond] >= k && pc->dirty_post[cond] >= k;
+    return holds ? 0 : explain_elided(pc, cond, k);
+}
+
+static int
+check_pass_ins(pass_check *pc, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    const _PyTraceIns *ins = &ir->ins[k];
+    int phi = ins->op == _PyTRACE_OP_trace_Phi;
+    /* The owners that stop being counted words here */
+    for (uint32_t i = pc->uncount_at[k]; i < pc->uncount_at[k + 1]; i++) {
+        uncount(pc, pc->uncount[i]);
+    }
+    _PyTraceUses it;
+    _PyTraceUse u;
+    _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_OPERANDS);
+    while (_PyTraceUses_Next(&it, &u)) {
+        /* A phi's backedge value is checked at the backedge */
+        if (phi && u.index == 1) {
+            continue;
+        }
+        if (u.role == _PyTRACE_USE_KEEPER && u.value >= k) {
+            continue;
+        }
+        if (check_borrow(pc, u.value, k) < 0) {
+            return -1;
+        }
+    }
+    /* A phi takes its entry value's owner at the header */
+    _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_OPERANDS);
+    while (_PyTraceUses_Next(&it, &u)) {
+        _PyTraceRef v = u.value;
+        if (u.role != _PyTRACE_USE_ARG || (phi && u.index == 1) || !u.takes || !owner(ir, v)) {
+            continue;
+        }
+        int uncounted = _PyTraceFacts_Uncounted(&pc->facts, v, k);
+        if (!phi && pc->loop != UINT32_MAX && v < pc->loop && k > pc->loop && !uncounted) {
+            return fail(pc->msg, pc->size, "%%%u: %s takes the owner %%%u, defined before "
+                        "the loop, on every iteration", k, _PyTrace_Ops[ins->op].name, v);
+        }
+        if (pc->live[v]) {
+            pc->live[v] = 0;
+            uncount(pc, v);
+        }
+        else if (!uncounted) {
+            return fail(pc->msg, pc->size, "%%%u: %s takes the owner %%%u, which the trace "
+                        "no longer holds", k, _PyTrace_Ops[ins->op].name, v);
+        }
+    }
+    if (ins->snap != _PyTRACE_NO_SNAP && check_snapshot(pc, k) < 0) {
+        return -1;
+    }
+    if (owner(ir, k)) {
+        hold(pc, k);
+    }
+    if (ins->op == _PyTRACE_OP_trace_Guard) {
+        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+        const _PyTraceIns *c = &ir->ins[args[0]];
+        pc->guarded[args[0]] |= 1;
+        /* A guard that b is false tests arith.Eq(b, 0) */
+        const _PyTraceRef *cargs = _PyTraceIR_Args(ir, c);
+        if (c->op == _PyTRACE_OP_arith_Eq && ir->ins[cargs[1]].op == _PyTRACE_OP_trace_Const &&
+            ir->ins[cargs[1]].imm == 0 && ir->ins[cargs[0]].rep == _PyTRACE_REP_BOOL) {
+            pc->guarded[cargs[0]] |= 2;
+        }
+    }
+    return 0;
+}
+
+/* At the backedge the owners the body made and still holds are its phis'
+ * back values; an owner from before the loop that it still holds is held
+ * round the loop */
+static int
+check_backedge(pass_check *pc)
+{
+    const _PyTraceIR *ir = pc->ir;
+    uint32_t end = ir->nins;
+    for (uint32_t p = pc->loop + 1; p < end && ir->ins[p].op == _PyTRACE_OP_trace_Phi; p++) {
+        _PyTraceRef back = _PyTraceIR_Args(ir, &ir->ins[p])[1];
+        if (check_borrow(pc, back, end) < 0) {
+            return -1;
+        }
+        if (!owner(ir, back) || _PyTraceFacts_Uncounted(&pc->facts, back, end)) {
+            continue;
+        }
+        if (!pc->live[back] || back < pc->loop) {
+            return fail(pc->msg, pc->size, "the phi %%%u carries %%%u, an owner the body "
+                        "does not hold", p, back);
+        }
+        pc->live[back] = 0;
+    }
+    for (uint32_t v = pc->loop + 1; v < end; v++) {
+        if (pc->live[v] && !_PyTraceFacts_Uncounted(&pc->facts, v, end)) {
+            return fail(pc->msg, pc->size, "the owner %%%u is neither spent nor carried "
+                        "round the loop", v);
+        }
+    }
+    return 0;
+}
+
+/* The owners by the position at which they stop being counted words */
+static int
+bucket_uncounted(pass_check *pc)
+{
+    const _PyTraceIR *ir = pc->ir;
+    uint32_t n = pc->n;
+    pc->uncount_at = PyMem_RawCalloc(n + 2, sizeof(uint32_t));
+    if (pc->uncount_at == NULL) {
+        return -1;
+    }
+    for (uint32_t v = 0; v < n; v++) {
+        if (owner(ir, v)) {
+            uint32_t from = _PyTraceFacts_UncountedFrom(&pc->facts, v);
+            if (from < n) {
+                pc->uncount_at[from + 1]++;
+            }
+        }
+    }
+    for (uint32_t p = 0; p <= n; p++) {
+        pc->uncount_at[p + 1] += pc->uncount_at[p];
+    }
+    pc->uncount = PyMem_RawMalloc((pc->uncount_at[n + 1] + 1) * sizeof(uint32_t));
+    if (pc->uncount == NULL) {
+        return -1;
+    }
+    for (uint32_t v = 0; v < n; v++) {
+        if (owner(ir, v)) {
+            uint32_t from = _PyTraceFacts_UncountedFrom(&pc->facts, v);
+            if (from < n) {
+                pc->uncount[pc->uncount_at[from]++] = v;
+            }
+        }
+    }
+    for (uint32_t p = n + 1; p > 0; p--) {
+        pc->uncount_at[p] = pc->uncount_at[p - 1];
+    }
+    pc->uncount_at[0] = 0;
+    return 0;
+}
+
+int
+_PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
+{
+    pass_check pc = {.ir = ir, .n = ir->nins, .loop = UINT32_MAX, .msg = msg, .size = size};
+    uint32_t n = ir->nins;
+    for (uint32_t k = 0; k < n; k++) {
+        if (ir->ins[k].op == _PyTRACE_OP_trace_Loop) {
+            pc.loop = k;
+        }
+        int64_t slot = home_slot(ir, k);
+        if (slot >= 0 && (uint64_t)slot >= pc.nslots && slot < 0x10000) {
+            pc.nslots = (uint32_t)slot + 1;
+        }
+    }
+    _PyTraceRoots_Begin(&pc.roots, ir);
+    _PyTraceWrites_Begin(&pc.writes, ir, &pc.roots, 1);
+    pc.live = PyMem_RawCalloc(n + 1, 1);
+    pc.counted = PyMem_RawCalloc(n + 1, 1);
+    pc.guarded = PyMem_RawCalloc(n + 1, 1);
+    pc.summarized = PyMem_RawCalloc(n + 1, 1);
+    pc.count = PyMem_RawCalloc(n + 1, sizeof(uint16_t));
+    pc.dirty_pre = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
+    pc.dirty_post = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
+    pc.slot_owner = PyMem_RawMalloc((pc.nslots + 1) * sizeof(_PyTraceRef));
+    int rc = -1;
+    if (pc.live == NULL || pc.counted == NULL || pc.guarded == NULL || pc.summarized == NULL ||
+        pc.count == NULL || pc.dirty_pre == NULL || pc.dirty_post == NULL ||
+        pc.slot_owner == NULL ||
+        _PyTraceRoots_Build(&pc.roots, ir) < 0 ||
+        _PyTraceFacts_Build(&pc.facts, ir) < 0 ||
+        _PyTraceWrites_Build(&pc.writes, ir, &pc.roots, 1) < 0 ||
+        bucket_uncounted(&pc) < 0) {
+        fail(msg, size, "out of memory");
+        goto done;
+    }
+    /* The facts the trace relies on are proven from the trace alone */
+    if (_PyTraceFacts_Verify(&pc.facts, msg, size) < 0) {
+        goto done;
+    }
+    memset(pc.slot_owner, 0xFF, (pc.nslots + 1) * sizeof(_PyTraceRef));
+    uint32_t e = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        _PyTrace_Work.steps++;
+        for (; e < ir->nelided && ir->elided[e].at <= k; e++) {
+            if (check_elided(&pc, &ir->elided[e], k) < 0) {
+                goto done;
+            }
+        }
+        if (check_pass_ins(&pc, k) < 0) {
+            goto done;
+        }
+    }
+    for (; e < ir->nelided; e++) {
+        if (check_elided(&pc, &ir->elided[e], n) < 0) {
+            goto done;
+        }
+    }
+    if (pc.loop != UINT32_MAX && check_backedge(&pc) < 0) {
+        goto done;
+    }
+    rc = 0;
+done:
+    _PyTraceFacts_Fini(&pc.facts);
+    _PyTraceWrites_Fini(&pc.writes);
+    _PyTraceRoots_Fini(&pc.roots);
+    PyMem_RawFree(pc.live);
+    PyMem_RawFree(pc.counted);
+    PyMem_RawFree(pc.guarded);
+    PyMem_RawFree(pc.summarized);
+    PyMem_RawFree(pc.count);
+    PyMem_RawFree(pc.dirty_pre);
+    PyMem_RawFree(pc.dirty_post);
+    PyMem_RawFree(pc.slot_owner);
+    PyMem_RawFree(pc.uncount_at);
+    PyMem_RawFree(pc.uncount);
+    PyMem_RawFree(pc.work);
+    return rc;
+}
+
+#endif  /* _PY_JIT_SUPPORTED */

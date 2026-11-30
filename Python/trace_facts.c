@@ -3,7 +3,7 @@
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_object.h"          // _Py_IsImmortal()
-#include "pycore_trace_facts.h"
+#include "pycore_trace_pass.h"       // _PyTraceFacts, _PyTrace_Work
 #include "pycore_value.h"
 
 /* Tracing is compiled out where the JIT is not supported (the free-threaded
@@ -70,6 +70,7 @@ _PyTraceFacts_Build(_PyTraceFacts *f, const _PyTraceIR *ir)
         return -1;
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
+        _PyTrace_Work.steps++;
         if (_PyTraceFacts_Add(f, k) < 0) {
             _PyTraceFacts_Fini(f);
             return -1;
@@ -276,18 +277,22 @@ _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k)
 _PyTraceRef
 _PyTraceFacts_Root(const _PyTraceFacts *f, _PyTraceRef v)
 {
-    assert(v < f->n);
-    return f->root[v];
+    return v < f->n ? f->root[v] : v;
 }
 
 /* The facts of v that hold at at */
 static _PyTraceFactSet
 facts_at(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
 {
+    _PyTrace_Work.queries++;
+    if (v >= f->n) {
+        return 0;
+    }
     const _PyTraceFactRoot *r = &f->of[f->root[v]];
     _PyTraceFactSet out = 0;
-    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
-        if ((r->facts & _PyTRACE_FACT_BIT(b)) && r->at[b] < at) {
+    for (_PyTraceFactSet bits = r->facts; bits != 0; bits &= bits - 1) {
+        int b = __builtin_ctz(bits);
+        if (r->at[b] < at) {
             out |= _PyTRACE_FACT_BIT(b);
         }
     }
@@ -309,9 +314,34 @@ _PyTraceFacts_Uncounted(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
     return (facts_at(f, v, at) & _PyTRACE_FACTS_UNCOUNTED) != 0;
 }
 
+uint32_t
+_PyTraceFacts_UncountedFrom(const _PyTraceFacts *f, _PyTraceRef v)
+{
+    _PyTrace_Work.queries++;
+    if (f->ir->ins[v].rep != _PyTRACE_REP_WORD) {
+        return 0;
+    }
+    if (v >= f->n) {
+        return NEVER;
+    }
+    const _PyTraceFactRoot *r = &f->of[f->root[v]];
+    uint32_t from = NEVER;
+    for (_PyTraceFactSet bits = r->facts & _PyTRACE_FACTS_UNCOUNTED; bits != 0; bits &= bits - 1) {
+        uint32_t at = r->at[__builtin_ctz(bits)];
+        if (at + 1 < from) {
+            from = at + 1;
+        }
+    }
+    return from;
+}
+
 const void *
 _PyTraceFacts_Type(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
 {
+    _PyTrace_Work.queries++;
+    if (v >= f->n) {
+        return NULL;
+    }
     const _PyTraceFactRoot *r = &f->of[f->root[v]];
     return (r->facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_EXACT)) &&
            r->at[_PyTRACE_FACT_EXACT] < at ? r->type : NULL;
@@ -320,6 +350,10 @@ _PyTraceFacts_Type(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
 int
 _PyTraceFacts_Truth(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
 {
+    _PyTrace_Work.queries++;
+    if (v >= f->n) {
+        return -1;
+    }
     const _PyTraceFactRoot *r = &f->of[f->root[v]];
     return r->truth && r->truth_at < at ? r->truth - 1 : -1;
 }

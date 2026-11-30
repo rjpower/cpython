@@ -389,28 +389,6 @@ PyAPI_FUNC(uint16_t) _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind,
 PyAPI_FUNC(int) _PyTraceIR_Continue(_PyTraceIR *ir, uint16_t snap, const _PyTraceCont *cont,
                                     const _PyTraceContValue *values, uint32_t nvalues);
 
-/* A value that a snapshot reads, and what for */
-typedef enum {
-    _PyTRACE_SREF_HOME,     // a dirty home: the exit stores it
-    _PyTRACE_SREF_COMMITTED,    // a committed home (trace.Flush stored it): the frame's slot holds it
-    _PyTRACE_SREF_RELEASE,  // an owner the exit closes
-    _PyTRACE_SREF_PAYLOAD,  // CONT: the payload of its case (may be _PyTRACE_NO_REF)
-    _PyTRACE_SREF_CAPTURE,  // CONT: a template value of the continuation
-} _PyTraceSnapRole;
-
-typedef struct {
-    _PyTraceRef value;
-    uint8_t role;           // _PyTraceSnapRole
-} _PyTraceSnapRef;
-
-/* The one enumeration of what snapshot s reads, which every consumer
- * (naming, dead code, allocation, verification) walks: its homes, its
- * releases, then a continuation's payload and captures, in that order;
- * i < _PyTraceSnap_NRefs() */
-PyAPI_FUNC(uint32_t) _PyTraceSnap_NRefs(const _PyTraceIR *ir, const _PyTraceSnap *s);
-PyAPI_FUNC(_PyTraceSnapRef) _PyTraceSnap_Ref(const _PyTraceIR *ir, const _PyTraceSnap *s,
-                                             uint32_t i);
-
 /* Record a guard that cond is want, removed before the next instruction;
  * -1 with ir->error set on failure */
 PyAPI_FUNC(int) _PyTraceIR_Elide(_PyTraceIR *ir, _PyTraceRef cond, int want);
@@ -419,6 +397,194 @@ static inline const _PyTraceRef *
 _PyTraceIR_Args(const _PyTraceIR *ir, const _PyTraceIns *ins)
 {
     return &ir->operands[ins->args];
+}
+
+/* Whether instruction k takes the owner of its operand i: own.Close, a
+ * spent operand of a row, the value of a store into a field that owns */
+PyAPI_FUNC(int) _PyTraceIR_Spends(const _PyTraceIR *ir, uint32_t k, int i);
+
+/* ---- The walker ------------------------------------------------------- */
+
+/* What the framework's primitives have done, which each pass's work and the
+ * scaling test count as differences (InternalDocs/trace_passes.md): steps,
+ * the instructions passes stepped over; visits, the uses the walker gave;
+ * queries, analysis queries and the index entries they looked at; edits,
+ * the rewriter's edits and the emitter's instructions */
+typedef struct {
+    uint64_t steps, visits, queries, edits;
+} _PyTraceWork;
+
+PyAPI_DATA(_PyTraceWork) _PyTrace_Work;
+
+/* A use of a value: what holds it, and for what */
+typedef enum {
+    _PyTRACE_USE_ARG,       // operand index (a phi's operand 1: its backedge value)
+    _PyTRACE_USE_KEEPER,    // what keeps a borrow alive
+    _PyTRACE_USE_HOME,      // snapshot home index, dirty: the exit stores it
+    _PyTRACE_USE_COMMITTED, // snapshot home index, committed: the frame's slot holds it
+    _PyTRACE_USE_RELEASE,   // snapshot release index: an owner the exit closes
+    _PyTRACE_USE_PAYLOAD,   // a continuation's case payload
+    _PyTRACE_USE_CAPTURE,   // continuation value index
+} _PyTraceUseRole;
+
+typedef struct {
+    _PyTraceRef value;
+    uint8_t role;           // _PyTraceUseRole
+    uint8_t takes;          // an operand whose owner the instruction takes (a
+                            // spent operand, a phi's operand)
+    uint32_t index;
+    _PyTraceRef *at;        // where the trace stores the reference
+} _PyTraceUse;
+
+/* The uses an instruction makes */
+enum {
+    _PyTRACE_USES_OPERANDS = 1 << 0,    // its operands and keeper
+    _PyTRACE_USES_SNAPSHOT = 1 << 1,    // its snapshot's references
+    _PyTRACE_USES_ALL = 3,
+};
+
+/* The one enumeration of every value an instruction holds, which every
+ * consumer walks (naming, refcount pairing, dead code, compaction,
+ * allocation, use counts, the verifier, pass 7): its operands, its keeper,
+ * then its snapshot's homes, releases, and a continuation's payload and
+ * captures, in that order.  An absent payload is skipped.
+
+       _PyTraceUses it;
+       _PyTraceUse u;
+       _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
+       while (_PyTraceUses_Next(&it, &u)) { ... }
+
+   _PyTraceUses_Snap() walks one snapshot (a shared one is remapped once).
+   u.at points into the trace's arrays: a pass that owns a trace may store
+   through it; an append to the trace moves it. */
+typedef struct {
+    const _PyTraceIR *ir;
+    uint32_t k;             // the instruction, or UINT32_MAX for a snapshot
+    const _PyTraceSnap *snap;
+    uint8_t stage;
+    uint32_t i;
+} _PyTraceUses;
+
+enum {
+    _PyTRACE_USES_STAGE_ARGS,
+    _PyTRACE_USES_STAGE_KEEPER,
+    _PyTRACE_USES_STAGE_HOMES,
+    _PyTRACE_USES_STAGE_RELEASES,
+    _PyTRACE_USES_STAGE_PAYLOAD,
+    _PyTRACE_USES_STAGE_CAPTURES,
+    _PyTRACE_USES_STAGE_DONE,
+};
+
+static inline void
+_PyTraceUses_Ins(_PyTraceUses *it, const _PyTraceIR *ir, uint32_t k, unsigned roles)
+{
+    const _PyTraceIns *ins = &ir->ins[k];
+    it->ir = ir;
+    it->k = k;
+    it->i = 0;
+    it->snap = (roles & _PyTRACE_USES_SNAPSHOT) && ins->snap != _PyTRACE_NO_SNAP
+               ? &ir->snaps[ins->snap] : NULL;
+    it->stage = (roles & _PyTRACE_USES_OPERANDS) ? _PyTRACE_USES_STAGE_ARGS
+                                                 : _PyTRACE_USES_STAGE_HOMES;
+}
+
+static inline void
+_PyTraceUses_Snap(_PyTraceUses *it, const _PyTraceIR *ir, uint16_t snap)
+{
+    it->ir = ir;
+    it->k = UINT32_MAX;
+    it->i = 0;
+    it->snap = &ir->snaps[snap];
+    it->stage = _PyTRACE_USES_STAGE_HOMES;
+}
+
+static inline int
+_PyTraceUses_Yield(_PyTraceUse *u, _PyTraceRef *at, uint8_t role, uint32_t index, int takes)
+{
+    u->value = *at;
+    u->role = role;
+    u->takes = (uint8_t)takes;
+    u->index = index;
+    u->at = at;
+    _PyTrace_Work.visits++;
+    return 1;
+}
+
+static inline int
+_PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
+{
+    /* The trace's owner may store through u->at */
+    _PyTraceIR *ir = (_PyTraceIR *)it->ir;
+    const _PyTraceSnap *s = it->snap;
+    for (;;) {
+        switch (it->stage) {
+            case _PyTRACE_USES_STAGE_ARGS: {
+                _PyTraceIns *ins = &ir->ins[it->k];
+                if (it->i < ins->nargs) {
+                    uint32_t i = it->i++;
+                    return _PyTraceUses_Yield(
+                        u, &ir->operands[ins->args + i], _PyTRACE_USE_ARG, i,
+                        ins->op == _PyTRACE_OP_trace_Phi || _PyTraceIR_Spends(ir, it->k, (int)i));
+                }
+                it->stage = _PyTRACE_USES_STAGE_KEEPER;
+                continue;
+            }
+            case _PyTRACE_USES_STAGE_KEEPER: {
+                _PyTraceIns *ins = &ir->ins[it->k];
+                it->stage = _PyTRACE_USES_STAGE_HOMES;
+                it->i = 0;
+                if (ins->keeper != _PyTRACE_NO_REF) {
+                    return _PyTraceUses_Yield(u, &ins->keeper, _PyTRACE_USE_KEEPER, 0, 0);
+                }
+                continue;
+            }
+            case _PyTRACE_USES_STAGE_HOMES:
+                if (s == NULL) {
+                    it->stage = _PyTRACE_USES_STAGE_DONE;
+                    return 0;
+                }
+                if (it->i < s->nhomes) {
+                    _PyTraceHome *h = &ir->homes[s->homes + it->i];
+                    return _PyTraceUses_Yield(
+                        u, &h->value, (h->flags & _PyTRACE_HOME_COMMITTED)
+                                      ? _PyTRACE_USE_COMMITTED : _PyTRACE_USE_HOME,
+                        it->i++, 0);
+                }
+                it->stage = _PyTRACE_USES_STAGE_RELEASES;
+                it->i = 0;
+                continue;
+            case _PyTRACE_USES_STAGE_RELEASES:
+                if (it->i < s->nreleases) {
+                    uint32_t i = it->i++;
+                    return _PyTraceUses_Yield(u, &ir->releases[s->releases + i],
+                                              _PyTRACE_USE_RELEASE, i, 0);
+                }
+                it->stage = s->kind == _PyTRACE_SNAP_CONT ? _PyTRACE_USES_STAGE_PAYLOAD
+                                                          : _PyTRACE_USES_STAGE_DONE;
+                it->i = 0;
+                continue;
+            case _PyTRACE_USES_STAGE_PAYLOAD: {
+                _PyTraceCont *c = &ir->conts[s->cont];
+                it->stage = _PyTRACE_USES_STAGE_CAPTURES;
+                if (c->payload != _PyTRACE_NO_REF) {
+                    return _PyTraceUses_Yield(u, &c->payload, _PyTRACE_USE_PAYLOAD, 0, 0);
+                }
+                continue;
+            }
+            case _PyTRACE_USES_STAGE_CAPTURES: {
+                _PyTraceCont *c = &ir->conts[s->cont];
+                if (it->i < c->nvalues) {
+                    uint32_t i = it->i++;
+                    return _PyTraceUses_Yield(u, &ir->cont_values[c->values + i].value,
+                                              _PyTRACE_USE_CAPTURE, i, 0);
+                }
+                it->stage = _PyTRACE_USES_STAGE_DONE;
+                return 0;
+            }
+            default:
+                return 0;
+        }
+    }
 }
 
 /* ---- Fields and kinds, for the optimizer and the verifier -------------- */
@@ -450,50 +616,6 @@ PyAPI_FUNC(int) _PyTraceIR_MayWrite(const _PyTraceIR *ir, uint32_t k,
 /* Whether instruction k writes any field */
 PyAPI_FUNC(int) _PyTraceIR_Writes(const _PyTraceIR *ir, uint32_t k);
 
-/* Whether instruction k takes the owner of its operand i: own.Close, a
- * spent operand of a row, the value of a store into a field that owns */
-PyAPI_FUNC(int) _PyTraceIR_Spends(const _PyTraceIR *ir, uint32_t k, int i);
-
-/* A trace's writes by field: for each field, the instructions that may
- * write it, in order (a store, its own field; another op, each field its
- * table entry writes).  Begin() starts an empty index and Add(k) appends
- * instruction k, which follows every instruction added before; Init()
- * adds every write of the trace.  Between() is the first write w with
- * from < w < to that may reach access a, or UINT32_MAX; with a loop and
- * from < loop <= to, every write after from counts, since the body runs
- * again before the next use.  removed, if not NULL, marks instructions that
- * do not count.  A query costs a binary search and the writes of a's field
- * that do not alias it. */
-typedef struct {
-    const _PyTraceIR *ir;
-    uint32_t *pos[_PyTRACE_FIELD_COUNT];
-    uint32_t n[_PyTRACE_FIELD_COUNT], cap[_PyTRACE_FIELD_COUNT];
-} _PyTraceWrites;
-
-PyAPI_FUNC(void) _PyTraceWrites_Begin(_PyTraceWrites *w, const _PyTraceIR *ir);
-PyAPI_FUNC(int) _PyTraceWrites_Init(_PyTraceWrites *w, const _PyTraceIR *ir);
-PyAPI_FUNC(void) _PyTraceWrites_Fini(_PyTraceWrites *w);
-PyAPI_FUNC(int) _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k);
-PyAPI_FUNC(uint32_t) _PyTraceWrites_Between(const _PyTraceWrites *w, const _PyTraceAccess *a,
-                                            uint32_t from, uint32_t to, uint32_t loop,
-                                            const uint8_t *removed);
-
-/* What a forward walk knows of each word's kind (jit.md 4.6): the declared
- * kind and ownership of each value, and the facts that a trace.Guard on a
- * `test` row establishes from there on.  An own.Dup is its operand's word.
- * Step(k) applies instruction k; Uncounted(v) says whether v is an inline
- * number, an immortal or NULL as far as the walk has come. */
-typedef struct {
-    const _PyTraceIR *ir;
-    _PyTraceRef *word;
-    uint8_t *kind;
-} _PyTraceKinds;
-
-PyAPI_FUNC(int) _PyTraceKinds_Init(_PyTraceKinds *w, const _PyTraceIR *ir);
-PyAPI_FUNC(void) _PyTraceKinds_Fini(_PyTraceKinds *w);
-PyAPI_FUNC(void) _PyTraceKinds_Step(_PyTraceKinds *w, uint32_t k);
-PyAPI_FUNC(int) _PyTraceKinds_Uncounted(const _PyTraceKinds *w, _PyTraceRef v);
-
 /* Check the trace's structure against the op table: operand counts and
  * reps, phis right after the loop, snapshots and their values defined
  * before use, borrowed homes with live keepers, no close of a borrow, no
@@ -510,39 +632,6 @@ PyAPI_FUNC(int) _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size);
  * and after the passes, and the test hooks always.  Returns 0, or -1 with
  * a message in msg. */
 PyAPI_FUNC(int) _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size);
-
-/* ---- The optimizer (Python/trace_opt.c, jit.md 6.8) -------------------- */
-
-/* The passes after emission's folding and slot forwarding (passes 1 and 2) */
-enum {
-    _PyTRACE_PASS_LOAD_CSE = 1 << 0,    // 3: load CSE, and with it guard elimination
-    _PyTRACE_PASS_FORWARD = 1 << 1,     // 4: store-to-load forwarding
-    _PyTRACE_PASS_REFCOUNT = 1 << 2,    // 5: refcount elision
-    _PyTRACE_PASS_DCE = 1 << 3,         // 6: dead code elimination
-    _PyTRACE_PASS_SHARE = 1 << 4,       // snapshot sharing
-    _PyTRACE_PASS_ALL = (1 << 5) - 1,
-};
-
-/* The passes compilation runs: _PyTRACE_PASS_ALL, or what a test set */
-PyAPI_FUNC(unsigned) _PyTraceOpt_Passes(void);
-PyAPI_FUNC(void) _PyTraceOpt_SetPasses(unsigned passes);
-
-/* The forward rules, which the builder runs as it emits (passes 3, 4 and
- * guard elimination): _PyTraceOpt_Emit() appends proto to ir, or returns
- * the earlier value that computes the same, the value a store left in the
- * field, or for a trace.Guard that an earlier guard proves, that guard
- * (recorded as elided).  NO_REF with ir->error set on failure. */
-typedef struct _PyTraceOpt _PyTraceOpt;
-PyAPI_FUNC(_PyTraceOpt *) _PyTraceOpt_New(_PyTraceIR *ir, unsigned passes);
-PyAPI_FUNC(void) _PyTraceOpt_Free(_PyTraceOpt *opt);
-PyAPI_FUNC(_PyTraceRef) _PyTraceOpt_Emit(_PyTraceOpt *opt, const _PyTraceIns *proto,
-                                         const _PyTraceRef *args);
-PyAPI_FUNC(const _PyTraceOptStats *) _PyTraceOpt_Stats(const _PyTraceOpt *opt);
-
-/* The backward passes on a finished trace (refcount elision, DCE, snapshot
- * sharing, as passes selects): *ir is replaced by the compacted trace and
- * stats counts what went.  -1 on memory failure (*ir is left as it was). */
-PyAPI_FUNC(int) _PyTraceOpt_Run(_PyTraceIR **ir, unsigned passes, _PyTraceOptStats *stats);
 
 /* The sizes the passes change, for dumps and tests */
 typedef struct {

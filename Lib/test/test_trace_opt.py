@@ -644,13 +644,17 @@ class VerifierTests(unittest.TestCase):
         self.assertIn("defined before the loop, on every iteration",
                       self.refuse(ins, [dict(word=0)]))
 
-    def test_removed_guard_proved_by_kinds_or_an_earlier_guard(self):
-        def is_object(kind):
-            return [I("trace.Arg", imm=0, rep="word", own="borrowed", kind=kind),  # 0
+    def test_removed_guard_proved_by_facts_or_an_earlier_guard(self):
+        def is_object(value):
+            return [value,                                                         # 0
                     I("val.IsObject", 0),                                          # 1
                     dict(elide=1), I("trace.Return")]
-        self.assertIsNone(capi.trace_verify(is_object("object"), [], True))
-        self.assertIn("nothing proves", self.refuse(is_object("any"), []))
+        # A constant's facts are of its bits; an annotation proves nothing
+        none = I("trace.Const", imm=backend.HARNESS.object_word(None), rep="word",
+                 own="uncounted")
+        self.assertIsNone(capi.trace_verify(is_object(none), [], True))
+        arg = I("trace.Arg", imm=0, rep="word", own="borrowed", kind="object")
+        self.assertIn("nothing proves", self.refuse(is_object(arg), []))
         # A guard that b is false is a guard on arith.Eq(b, 0)
         def guarded_false(want):
             return [I("trace.Arg", imm=0, rep="bool"),                          # 0

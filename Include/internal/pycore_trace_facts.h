@@ -84,6 +84,9 @@ PyAPI_FUNC(int) _PyTraceFacts_Has(const _PyTraceFacts *f, _PyTraceRef v, _PyTrac
 /* Whether v owns no count at at: not a word, or a word of an uncounted fact
  * (_PyTRACE_FACTS_UNCOUNTED) */
 PyAPI_FUNC(int) _PyTraceFacts_Uncounted(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at);
+/* The first position at which _PyTraceFacts_Uncounted(v) holds, or
+ * UINT32_MAX (the verifier's buckets) */
+PyAPI_FUNC(uint32_t) _PyTraceFacts_UncountedFrom(const _PyTraceFacts *f, _PyTraceRef v);
 /* v's exact type at at, or NULL */
 PyAPI_FUNC(const void *) _PyTraceFacts_Type(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at);
 /* The truth of Bool v at at: 1, 0, or -1 if unknown */

@@ -75,6 +75,7 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_BACKEND] = "backend",
     [_PyTrace_ABORT_FRAME] = "frame",
     [_PyTrace_ABORT_CALL] = "call",
+    [_PyTrace_ABORT_THRASH] = "thrash",
 };
 
 static const char *const event_names[] = {

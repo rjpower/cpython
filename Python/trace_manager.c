@@ -361,7 +361,8 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
      * so every attempt is dear (nqueens: 22 aborts, 1.03 times the
      * instructions of tracing off) and the next meets it too: the loop
      * is blacklisted at the first. */
-    entry->aborts += cause == _PyTrace_ABORT_GENERATOR ? _PyTRACE_MAX_ABORTS : 1;
+    entry->aborts += cause == _PyTrace_ABORT_GENERATOR && mgr->mode == _PyTRACE_ON
+                     ? _PyTRACE_MAX_ABORTS : 1;
     if (entry->aborts >= _PyTRACE_MAX_ABORTS) {
         /* The jump is already the plain one: no trace was linked */
         entry->state = _PyTRACE_BLACKLISTED;
@@ -469,6 +470,7 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *root)
         return 0;
     }
     _PyTraceEntry *entry = root->base.owner;
+    manager_of(interp)->aborts[_PyTrace_ABORT_THRASH]++;
     _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EXITS);
     entry->aborts = _PyTRACE_MAX_ABORTS;
     entry->state = _PyTRACE_BLACKLISTED;

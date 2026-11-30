@@ -368,12 +368,16 @@ class TestDefaultModeRules(unittest.TestCase):
         # The recording that meets the generator ends there.  The loop's
         # frame must not stay in the observing evaluator, which hands
         # nothing to a unit: afterwards each pass through gen_return goes on
-        # in the unit, a hand-off from the evaluator
+        # in the unit, a hand-off from the evaluator.  A test mode counts
+        # each abort, and the frames stay in the observing evaluator until
+        # the call returns, so the warm-up is many short calls: how many
+        # attempts one long call makes depends on the penalty's jitter
         for trace in ("on", "always"):
             with self.subTest(trace=trace):
                 got = run(self.SHAPES, """
                     t.trace_configure(10, 0)
-                    enters_generator(5000)
+                    for _ in range(50):
+                        enters_generator(100)
                     before = t.jit_stats()["handoffs"]
                     enters_generator(5000)
                     print(t.jit_stats()["handoffs"] - before)

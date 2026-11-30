@@ -709,7 +709,9 @@ PyAPI_FUNC(uint64_t) _PyTrace_RefDup(uint64_t word);
 PyAPI_FUNC(int) _PyTrace_RefClose(uint64_t word);
 /* The words of the log compiler's evaluation mode (_PyTrace_EvalTemplate),
  * which holds values as the out-of-line copies take them: a home's word,
- * read or taken, a word written to a home, and a known object's address */
+ * read or taken, a word written to a home, a known object's address, and
+ * the object of an owner word or NULL (_PyValue_ObjectOwnerSteal(), the
+ * store of an owner into an owning pointer field) */
 PyAPI_FUNC(uint64_t) _PyTrace_HomeWord(const PyValue *home);
 PyAPI_FUNC(uint64_t) _PyTrace_TakeHomeWord(struct _PyInterpreterFrame *frame, PyValue *home);
 /* The temporaries among the n listed homes of frame (the slots, and
@@ -720,6 +722,7 @@ PyAPI_FUNC(void) _PyTrace_RetireFailed(_PyInterpreterFrame *frame, const uint32_
 PyAPI_FUNC(void) _PyTrace_WriteHomeWord(struct _PyInterpreterFrame *frame, PyValue *home,
                                         uint64_t word);
 PyAPI_FUNC(uint64_t) _PyTrace_ObjectOfWord(uint64_t word);
+PyAPI_FUNC(uint64_t) _PyTrace_OwnedObjectOfWord(uint64_t word);
 
 /* ---- Test entry ------------------------------------------------------- */
 

@@ -332,6 +332,16 @@ _PyTrace_ObjectOfWord(uint64_t word)
     return (uint64_t)(uintptr_t)PyValue_AsKnownObjectBorrow(PyValue_Borrow((PyValue){word}));
 }
 
+uint64_t
+_PyTrace_OwnedObjectOfWord(uint64_t word)
+{
+    PyValue owner = (PyValue){word};
+    if (PyValue_IsNull(owner)) {
+        return 0;
+    }
+    return (uint64_t)(uintptr_t)_PyValue_ObjectOwnerSteal(owner);
+}
+
 /* ---- Test entry --------------------------------------------------------- */
 
 #define ENDBR64_SIZE 4

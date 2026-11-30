@@ -149,6 +149,17 @@ typedef struct _PyThreadStateImpl {
        switch and by the driver after each native call; an activation
        saves it and starts clear. */
     uint8_t jit_departing;
+    /* Set while this thread records a trace (Python/trace_record.c): the
+       observing evaluator's dispatch tests it with the word's observed
+       bits, and the normal evaluator never reads it */
+    uint8_t trace_recording;
+    /* The activation that records, whose frames run in the observing
+       evaluator (_PyEval_SwitchesLoop()), or NULL */
+    struct _PyEvalActivation *trace_activation;
+    /* The recorder and its path log, allocated at the first recording */
+    struct _PyTraceRecorder *trace_recorder;
+    /* The logs that -X trace_log wrote for this thread */
+    int trace_logs;
     /* Frame whose observer callback is running; callback frames themselves
      * are not suspended semantic children of this frame. */
     struct _PyInterpreterFrame *observed_frame;

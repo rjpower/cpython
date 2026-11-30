@@ -27,5 +27,9 @@ int _PyTestInternalCapi_Init_ValueSlots(PyObject *module);
 int _PyTestInternalCapi_Init_ValueCall(PyObject *module);
 int _PyTestInternalCapi_Init_RopEval(PyObject *module);
 int _PyTestInternalCapi_Init_JitMemory(PyObject *module);
+int _PyTestInternalCapi_Init_TraceBackend(PyObject *module);
+int _PyTestInternalCapi_Init_TraceRecord(PyObject *module);
+/* The traces that trace_install() gave the manager and it has freed */
+Py_ssize_t _PyTestInternalCapi_TraceFreed(void);
 
 #endif // Py_TESTINTERNALCAPI_PARTS_H

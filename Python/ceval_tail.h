@@ -50,13 +50,23 @@
  * every frame.  The driver and every function outside the two units keep
  * their frames. */
 
+/* The form of the convention, which generated code that is not compiled C
+ * (the tracing JIT's emitter, Python/trace_x64.c) follows: where the four
+ * arguments travel, and whether rbx and r12-r15 are scratch at a tail-call
+ * boundary (pyjit/design/jit.md 5.3) */
+#define _Py_IR_TAIL_PRESERVE_NONE 0     // arguments in r12-r15; all scratch
+#define _Py_IR_TAIL_NO_CALLEE_SAVED 1   // arguments in rdi, rsi, rdx, rcx; all scratch
+#define _Py_IR_TAIL_SYSV 2              // SysV: rbx, r12-r15 hold the driver's values
 #if defined(__clang__) && __has_attribute(preserve_none)
 #  define Py_IR_TAIL_CC __attribute__((preserve_none))
+#  define _Py_IR_TAIL_FORM _Py_IR_TAIL_PRESERVE_NONE
 #elif !defined(__clang__) && defined(__x86_64__) && \
       __has_attribute(no_callee_saved_registers)
 #  define Py_IR_TAIL_CC __attribute__((no_callee_saved_registers))
+#  define _Py_IR_TAIL_FORM _Py_IR_TAIL_NO_CALLEE_SAVED
 #else
 #  define Py_IR_TAIL_CC
+#  define _Py_IR_TAIL_FORM _Py_IR_TAIL_SYSV
 #endif
 
 #define Py_IR_TAIL_PARAMS \
@@ -138,6 +148,9 @@ extern Py_IR_TAIL_CC PyValue _PyEval_JitProcessError(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_JitCloseDispatch(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_JitGenReturn(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_JitBadEntry(Py_IR_TAIL_PARAMS);
+/* A backedge copy's counter reached zero (ROP_JIT_WARM in
+ * Python/jit_stencils.c): ir_word is the address of its slot */
+extern Py_IR_TAIL_CC PyValue _PyEval_JitTraceHot(Py_IR_TAIL_PARAMS);
 #endif
 #if IR_OBSERVING
 #  define IR_THIS_EVALUATOR _PyEval_EnterObserving

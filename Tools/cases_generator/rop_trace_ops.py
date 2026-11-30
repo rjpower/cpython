@@ -1,0 +1,477 @@
+"""The tracing JIT's op table, written from the checked `Program`.
+
+A trace holds body ops and `trace` ops (pyjit/design/jit.md 4.3).  This
+module states which: the built-in body ops of the language, every
+`extern primitive` and `leaf` row of the `.rop` sources, and the `trace`
+dialect, a closed catalog here.  It writes two products:
+
+- `write_header`: `Include/internal/pycore_trace_ops.h`, the op ids
+  (`_PyTRACE_OP_<dialect>_<Name>`, a leaf `_PyTRACE_OP_leaf_<row>`) and the
+  field ids (`_PyTRACE_FIELD_<Layout>_<field>`).
+- `write_table`: `Python/generated_trace_ops.c.h`, which Python/trace_ir.c
+  includes: a descriptor per op (operand and result representations, the
+  cases' payload representations, effects, lowering), a descriptor per
+  field (offset, width, signedness, shape), and the out-of-line copy of
+  each row that the backend calls: a SysV function of the row's C
+  parameters that makes the row's C call and returns `{case, payload}`
+  (`_PyTraceRet`, in rax:rdx).
+
+`MACHINE` declares the ops that the backend lowers to machine code
+(Python/trace_x64.c has a case for exactly those); every other row with a C
+body is called out of line.  A row whose copy cannot be written (a transfer
+row, a struct operand, two payload words) has no lowering, and the product
+lists it.
+"""
+
+import enum
+from dataclasses import dataclass
+from typing import TextIO
+
+from generators_common import write_header as write_generated_header
+from rop_catalog import (CONVENTIONS, CReturn, CSource, Effect, Handle, RowKind, Scalar,
+                         SchemaCtor)
+from rop_cgen import TOKENS, Unsupported, c_type, row_signature
+from rop_check import Program
+from rop_eval_table import INTEGERS, result_c_type, test_c
+from rop_model import (ArrayKind, Cases, Extern, GuardedKind, HandleType, InlineKind, Layout,
+                       LayoutField, LayoutType, PtrKind, ScalarType, SchemaType, Type,
+                       WordKind, WrapType)
+import rop_layouts
+
+
+class Rep(enum.Enum):
+    """The machine form of a value (_PyTraceRep): a word, a pointer, an
+    integer, a Bool, a Scaled51, a Size and a double.  ANY: a built-in op
+    that takes whatever its operands are."""
+    NONE = 0
+    WORD = 1
+    PTR = 2
+    I64 = 3
+    BOOL = 4
+    SCALED = 5
+    SIZE = 6
+    F64 = 7
+    ANY = 8
+
+
+class Lowering(enum.Enum):
+    NONE = 0        # not lowered: a trace that holds it does not compile
+    MACHINE = 1     # machine code (Python/trace_x64.c)
+    CALL = 2        # the row's out-of-line copy, called in the SysV convention
+
+
+EFFECT_BITS = {e: 1 << i for i, e in enumerate(Effect)}
+
+
+@dataclass(frozen=True)
+class TraceOp:
+    """One op of the `trace` dialect or a built-in body op.  test_only: an
+    op of the frameless kernel form that only tests compile."""
+    name: str
+    args: tuple[Rep, ...]
+    result: Rep
+    effects: frozenset[Effect] = frozenset()
+    test_only: bool = False
+
+
+A = Rep.ANY
+# The built-in body ops that a trace may hold (rop_check.PRIMITIVES,
+# rop_layouts); the others (frame.Use, own.Take, ...) lower away (jit.md 4.3).
+# obj.AddressAt is the address n bytes into an object, which the fold of
+# obj.InlineValues leaves (jit.md 4.4).
+BUILTIN_OPS = (
+    # A field op's operands are the object, the value it stores, and an
+    # index after the object for an element of an array field that has no
+    # constant index
+    TraceOp(rop_layouts.LOAD_FIELD, (Rep.PTR,), A, frozenset({Effect.reads})),
+    TraceOp(rop_layouts.STORE_FIELD, (Rep.PTR, A), A, frozenset({Effect.writes})),
+    TraceOp(rop_layouts.INIT_FIELD, (Rep.PTR, A), Rep.NONE, frozenset({Effect.writes})),
+    TraceOp("obj.AddressAt", (Rep.PTR, A), Rep.PTR),
+    TraceOp("own.Dup", (Rep.WORD,), Rep.WORD),
+    TraceOp("own.Close", (Rep.WORD,), Rep.NONE, frozenset({Effect.releases})),
+    *(TraceOp(name, (A, A), A) for name in rop_layouts.ARITH),
+    *(TraceOp(name, (A, A), Rep.BOOL) for name in sorted(rop_layouts.COMPARES)),
+)
+
+# The trace dialect (jit.md 4.3): constants and the entry's values, loop
+# structure, guards and exits.  Arg, Result and Return make the frameless
+# kernel form that tests compile (a frame trace refuses them).
+TRACE_OPS = (
+    TraceOp("trace.Const", (), A),
+    TraceOp("trace.Thread", (), Rep.PTR),
+    TraceOp("trace.Frame", (), Rep.PTR),
+    TraceOp("trace.Guard", (Rep.BOOL,), Rep.NONE),
+    TraceOp("trace.Loop", (), Rep.NONE),
+    TraceOp("trace.Phi", (A, A), A),
+    TraceOp("trace.PollGuard", (), Rep.NONE, frozenset({Effect.polls})),
+    TraceOp("trace.Exit", (), Rep.NONE),
+    TraceOp("trace.Flush", (), Rep.NONE, frozenset({Effect.writes})),
+    TraceOp("trace.CallResidual", (A, A), Rep.WORD, frozenset({Effect.runs_python})),
+    TraceOp("trace.CStackOk", (), Rep.BOOL),
+    TraceOp("trace.Link", (), Rep.NONE),
+    TraceOp("trace.Arg", (), A, test_only=True),
+    TraceOp("trace.Result", (A,), Rep.NONE, test_only=True),
+    TraceOp("trace.Return", (), Rep.NONE, test_only=True),
+)
+
+# The ops lowered to machine code (jit.md 6.10)
+MACHINE = frozenset((
+    "trace.Const", "trace.Thread", "trace.Frame", "trace.Guard", "trace.Loop", "trace.Phi",
+    "trace.PollGuard", "trace.Exit", "trace.Arg", "trace.Result", "trace.Return",
+    rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD, "obj.AddressAt",
+    "own.Dup", "own.Close", *rop_layouts.ARITH, *rop_layouts.COMPARES,
+    "arith.AddChecked", "arith.AddDoubles", "arith.SameBool",
+    "val.BothInlineInt", "val.BothInlineFloat", "val.IsObject", "val.IsTaggedIndex",
+    "val.Present", "val.OwnerPresent", "val.Same", "val.AsObject",
+    "val.IntScaled", "val.FromIntScaled", "val.IntIndex", "val.AsDouble", "val.FloatWord",
+    "val.UntagIndex", "val.TagIndex", "val.None",
+))
+
+
+def type_rep(t: Type, ctype: str | None) -> Rep:
+    """The machine form of a value of logical type t whose C type is ctype"""
+    if isinstance(t, WrapType):
+        return type_rep(t.arg, ctype)
+    if isinstance(t, ScalarType):
+        if t.scalar is Scalar.Scaled51:
+            return Rep.SCALED
+        if t.scalar is Scalar.Size:
+            return Rep.SIZE
+        if t.scalar is Scalar.F64:
+            return Rep.F64
+        if t.scalar is Scalar.Bool:
+            return Rep.BOOL
+        return Rep.I64
+    if ctype in ("PyValue", "PyValueBorrow"):
+        return Rep.WORD
+    if ctype is None:
+        raise Unsupported(f"no C type for {t}")
+    if ctype.endswith("*"):
+        return Rep.PTR
+    if ctype == "double":
+        return Rep.F64
+    if ctype == "bool":
+        return Rep.BOOL
+    if ctype in INTEGERS:
+        return Rep.I64
+    raise Unsupported(f"a struct operand ({ctype})")
+
+
+def op_id(name: str) -> str:
+    return "_PyTRACE_OP_" + name.replace(".", "_")
+
+
+def row_op_name(x: Extern) -> str:
+    return f"leaf.{x.name}" if x.kind is RowKind.leaf else x.name
+
+
+def field_id(layout: str, field: str) -> str:
+    return f"_PyTRACE_FIELD_{layout}_{field}"
+
+
+@dataclass(frozen=True)
+class RowCopy:
+    """A row's out-of-line copy: its operand reps and C types, the payload
+    rep of each case (NONE for a case without a payload word), and the cases
+    whose payload is an owner (bit i: case i)"""
+    x: Extern
+    args: tuple[Rep, ...]
+    ctypes: tuple[str, ...]
+    cases: tuple[Rep, ...]
+    owned: int
+
+
+def wired_params(x: Extern):
+    """The row's parameters that a C call passes (a token and a ticket have
+    no C value)"""
+    for p in x.params:
+        t = p.type
+        if isinstance(t, HandleType) and t.handle in TOKENS:
+            continue
+        if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Ticket:
+            continue
+        yield p
+
+
+def payload_words(payload: tuple[CSource, ...]) -> list[CSource]:
+    return [s for s in payload if s not in (CSource.exception, CSource.token)]
+
+
+def is_owner(t: Type) -> bool:
+    return isinstance(t, HandleType) and t.handle is Handle.O
+
+
+def row_copy(x: Extern, program: Program) -> RowCopy:
+    """The descriptor of row x's copy, or raises Unsupported"""
+    if x.c is None:
+        raise Unsupported("no C body")
+    conv = CONVENTIONS[x.c.convention]
+    if conv.transfer:
+        raise Unsupported("a transfer row")
+    ret, ctypes = row_signature(x, program.layouts)
+    params = list(wired_params(x))
+    args = tuple(type_rep(p.type, c) for p, c in zip(params, ctypes))
+    cases: list[Rep] = []
+    owned = 0
+    if isinstance(x.result, Cases):
+        if conv.indexed:
+            for i, case in enumerate(x.result.cases):
+                if len(case.params) > 1:
+                    raise Unsupported("two payload words")
+                if case.params and is_owner(case.params[0].type):
+                    owned |= 1 << i
+                cases.append(type_rep(case.params[0].type, c_type(case.params[0].type,
+                                                                  program.layouts))
+                             if case.params else Rep.NONE)
+        else:
+            for i, o in enumerate(conv.outcomes):
+                case = x.result.cases[i]
+                words = [p for p in case.params
+                         if not (isinstance(p.type, HandleType) and p.type.handle in TOKENS)
+                         and not (isinstance(p.type, SchemaType)
+                                  and p.type.ctor is SchemaCtor.Ticket)]
+                if len(words) > 1 or len(payload_words(o.payload)) > 1:
+                    raise Unsupported("two payload words")
+                if words and is_owner(words[0].type):
+                    owned |= 1 << i
+                cases.append(type_rep(words[0].type, c_type(words[0].type, program.layouts))
+                             if words else Rep.NONE)
+    elif conv.returns is CReturn.void:
+        cases.append(Rep.NONE)
+    else:
+        rt = x.result.type
+        owned = int(is_owner(rt))
+        cases.append(Rep.NONE if isinstance(rt, ScalarType) and rt.scalar is Scalar.Unit
+                     else type_rep(rt, result_c_type(x, ret, program)))
+    return RowCopy(x, args, tuple(ctypes[:len(params)]), tuple(cases), owned)
+
+
+def payload_c(ctype: str, expr: str) -> str:
+    """A payload word from a C value"""
+    if ctype in ("PyValue", "PyValueBorrow"):
+        return f"(uint64_t)({expr}).bits"
+    if ctype == "double":
+        return f"_PyTrace_DoubleBits({expr})"
+    if ctype.endswith("*"):
+        return f"(uint64_t)(uintptr_t)({expr})"
+    if ctype not in INTEGERS:
+        raise Unsupported(f"a struct payload ({ctype})")
+    return f"(uint64_t)({expr})"
+
+
+def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
+    """The C of a row's out-of-line copy"""
+    x = copy.x
+    conv = CONVENTIONS[x.c.convention]
+    ret, all_params = row_signature(x, program.layouts)
+    ret = result_c_type(x, ret, program)
+    params = [f"{c} a{k}" for k, c in enumerate(copy.ctypes)]
+    # A pointer passes as void *: the model's types do not say which
+    # pointers the C functions take as const
+    args = [f"(void *)a{k}" if c.endswith("*") else f"a{k}"
+            for k, c in enumerate(copy.ctypes)]
+    out_ctype = None
+    if len(all_params) > len(copy.ctypes):
+        out_ctype = all_params[-1][:-1].strip()
+    lines = [f"static _PyTraceRet",
+             f"_PyTraceRow_{index}({', '.join(params) or 'void'})", "{"]
+    if out_ctype is not None:
+        lines.append(f"    {out_ctype} o;")
+        args.append("&o")
+    if x.kind is RowKind.constant:
+        call = f"(({ret})({x.c.symbol}))"
+    else:
+        call = f"{x.c.symbol}({', '.join(args)})"
+    if conv.returns is CReturn.void:
+        lines += [f"    {call};", "    return (_PyTraceRet){0, 0};", "}"]
+        return lines
+    lines.append(f"    {ret} r = {call};")
+    if conv.indexed:
+        payload = payload_c(out_ctype, "o") if out_ctype is not None else "0"
+        lines += [f"    return (_PyTraceRet){{(int64_t)r, {payload}}};", "}"]
+        return lines
+    value_ret = conv.returns in (CReturn.value, CReturn.borrow)
+    subject = "r.status" if conv.returns is CReturn.status_value else "r"
+    cases = x.result.cases if isinstance(x.result, Cases) else None
+
+    def source(s: CSource) -> str:
+        if s is CSource.result:
+            return payload_c(ret, "r")
+        if s is CSource.value:
+            return "(uint64_t)r.value.bits"
+        if s is CSource.nonzero:
+            return "(uint64_t)(r != 0)"
+        if s is CSource.out:
+            return payload_c(out_ctype, "o")
+        raise AssertionError(s)
+
+    for i, o in enumerate(conv.outcomes):
+        name = o.case or (cases[i].name if cases is not None else "result")
+        position = 0 if cases is None else [c.name for c in cases].index(name)
+        cond = test_c(o.test, subject, value_ret)
+        words = payload_words(o.payload)
+        payload = source(words[0]) if words else "0"
+        lines.append(f"    if ({cond}) {{")
+        lines.append(f"        return (_PyTraceRet){{{position}, {payload}}};")
+        lines.append("    }")
+    lines += ["    Py_UNREACHABLE();", "}"]
+    return lines
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One op of the table"""
+    name: str
+    args: tuple[Rep, ...]
+    cases: tuple[Rep, ...]      # one: the result; more: the payload of each case
+    effects: frozenset[Effect]
+    lowering: Lowering
+    test_only: bool = False
+    copy: int | None = None     # the index of its out-of-line copy
+    owned: int = 0              # bit i: case i's payload is an owner
+
+
+def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
+    """The ops, the out-of-line copies, and the rows that have no lowering"""
+    entries: list[Entry] = []
+    copies: list[RowCopy] = []
+    refused: list[str] = []
+    for op in (*BUILTIN_OPS, *TRACE_OPS):
+        lowering = Lowering.MACHINE if op.name in MACHINE else Lowering.NONE
+        entries.append(Entry(op.name, op.args, (op.result,), op.effects, lowering,
+                             op.test_only))
+    for x in program.externs.values():
+        if x.kind is RowKind.constant:
+            continue
+        name = row_op_name(x)
+        effects = x.contract.effect_set
+        try:
+            copy = row_copy(x, program)
+        except (Unsupported, KeyError) as e:
+            refused.append(f"{name}: {e}")
+            entries.append(Entry(name, (), (Rep.NONE,), effects, Lowering.NONE))
+            continue
+        if name in MACHINE:
+            entries.append(Entry(name, copy.args, copy.cases, effects, Lowering.MACHINE,
+                                 owned=copy.owned))
+            continue
+        entries.append(Entry(name, copy.args, copy.cases, effects, Lowering.CALL,
+                             copy=len(copies), owned=copy.owned))
+        copies.append(copy)
+    return entries, copies, refused
+
+
+def check(program: Program) -> list[str]:
+    """Every op that MACHINE names is in the table"""
+    names = {e.name for e in table(program)[0]}
+    return sorted(f"{n}: MACHINE names an op that no row or catalog defines"
+                  for n in MACHINE - names)
+
+
+# Fields
+
+class FieldShape(enum.Enum):
+    """How a field is reached (_PyTraceFieldShape)"""
+    SCALAR = 0      # a scalar, a word or a pointer in the struct
+    INLINE = 1      # Inline<...>: its address, or element i of an inline array
+    POINTED = 2     # Ptr<Array<K>>: element i of the array the member points to
+
+
+def field_shape(kind) -> FieldShape:
+    if isinstance(kind, InlineKind):
+        return FieldShape.INLINE
+    if isinstance(kind, PtrKind) and isinstance(kind.to, ArrayKind):
+        return FieldShape.POINTED
+    return FieldShape.SCALAR
+
+
+def element_of(kind):
+    """The element kind of an array field, else the field's own"""
+    if isinstance(kind, InlineKind):
+        return kind.of.element if isinstance(kind.of, ArrayKind) else None
+    if isinstance(kind, PtrKind) and isinstance(kind.to, ArrayKind):
+        return kind.to.element
+    return kind
+
+
+def kind_rep(kind) -> Rep:
+    """The rep a load of an element of this kind yields"""
+    if kind is None:
+        return Rep.PTR
+    if isinstance(kind, (WordKind, GuardedKind)):
+        return Rep.WORD
+    if isinstance(kind, ScalarType):
+        return type_rep(kind, None) if kind.scalar is not Scalar.Unit else Rep.NONE
+    return Rep.PTR
+
+
+SIGNED = frozenset((Scalar.I8, Scalar.I32, Scalar.I64, Scalar.I51, Scalar.Scaled51))
+
+
+def fields(program: Program) -> list[tuple[Layout, LayoutField]]:
+    return [(lay, f) for lay in program.layouts.by_name.values() for f in lay.fields]
+
+
+def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
+    write_generated_header(__file__, sources, out)
+    entries, _, _ = table(program)
+    out.write("#ifndef Py_INTERNAL_TRACE_OPS_H\n#define Py_INTERNAL_TRACE_OPS_H\n\n"
+              "/* The ops a trace may hold and the fields its field ops name\n"
+              " * (Tools/cases_generator/rop_trace_ops.py) */\n\n"
+              "typedef enum {\n")
+    for e in entries:
+        out.write(f"    {op_id(e.name)},\n")
+    out.write("    _PyTRACE_OP_COUNT\n} _PyTraceOpId;\n\ntypedef enum {\n")
+    for lay, f in fields(program):
+        out.write(f"    {field_id(lay.name, f.name)},\n")
+    out.write("    _PyTRACE_FIELD_COUNT\n} _PyTraceFieldId;\n\n")
+    out.write("/* The most operands and cases of any op */\n"
+              f"#define _PyTRACE_MAX_ARGS {max(len(e.args) for e in entries)}\n"
+              f"#define _PyTRACE_MAX_CASES {max(len(e.cases) for e in entries)}\n\n"
+              "#endif  /* !Py_INTERNAL_TRACE_OPS_H */\n")
+
+
+def reps_text(reps: tuple[Rep, ...]) -> str:
+    return "{" + ", ".join(f"_PyTRACE_REP_{r.name}" for r in reps) + "}" if reps else "{0}"
+
+
+def effects_text(effects: frozenset[Effect]) -> str:
+    bits = [f"_PyTRACE_EFFECT_{e.name}" for e in Effect if e in effects]
+    return " | ".join(bits) if bits else "0"
+
+
+def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
+    write_generated_header(__file__, sources, out)
+    entries, copies, refused = table(program)
+    out.write("\n/* The out-of-line copies of the rows (rop_trace_ops.copy_lines) */\n\n")
+    for i, copy in enumerate(copies):
+        out.write("\n".join(copy_lines(copy, program, i)) + "\n\n")
+    out.write("const _PyTraceOpInfo _PyTrace_Ops[_PyTRACE_OP_COUNT] = {\n")
+    for e in entries:
+        call = f"(const void *)_PyTraceRow_{e.copy}" if e.copy is not None else "NULL"
+        out.write(f'    [{op_id(e.name)}] = {{"{e.name}", _PyTRACE_LOWER_{e.lowering.name}, '
+                  f'{int(e.test_only)}, {len(e.args)}, {len(e.cases)}, {reps_text(e.args)}, '
+                  f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
+                  f'{call}}},\n')
+    out.write("};\n\nconst _PyTraceFieldInfo _PyTrace_Fields[_PyTRACE_FIELD_COUNT] = {\n")
+    for lay, f in fields(program):
+        shape = field_shape(f.kind)
+        element = element_of(f.kind)
+        rep = kind_rep(element)
+        member = f"(({lay.ctype} *)0)->{f.member}"
+        if shape is FieldShape.SCALAR:
+            size = f"sizeof({member})"
+        elif element is None:
+            size = "0"
+        elif isinstance(element, ScalarType):
+            size = f"sizeof({c_type(element)})"
+        else:
+            size = "sizeof(PyValue)"
+        signed = int(isinstance(element, ScalarType) and element.scalar in SIGNED)
+        out.write(f'    [{field_id(lay.name, f.name)}] = {{"{lay.name}.{f.name}", '
+                  f'offsetof({lay.ctype}, {f.member}), {size}, _PyTRACE_SHAPE_{shape.name}, '
+                  f'_PyTRACE_REP_{rep.name}, {signed}, {int(isinstance(element, WordKind) and element.owned)}}},\n')
+    out.write("};\n")
+    if refused:
+        out.write("\n/* Rows with no lowering:\n" + "\n".join(f" * {s}" for s in refused)
+                  + "\n */\n")

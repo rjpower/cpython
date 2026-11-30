@@ -328,6 +328,7 @@
     <ClInclude Include="..\Include\internal\pycore_template.h" />
     <ClInclude Include="..\Include\internal\pycore_time.h" />
     <ClInclude Include="..\Include\internal\pycore_token.h" />
+    <ClInclude Include="..\Include\internal\pycore_trace.h" />
     <ClInclude Include="..\Include\internal\pycore_traceback.h" />
     <ClInclude Include="..\Include\internal\pycore_tracemalloc.h" />
     <ClInclude Include="..\Include\internal\pycore_tstate.h" />
@@ -715,6 +716,7 @@
       <PreprocessorDefinitions>VPATH="$(PyVPath)";%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="..\Python\thread.c" />
+    <ClCompile Include="..\Python\trace_record.c" />
     <ClCompile Include="..\Python\traceback.c" />
     <ClCompile Include="..\Python\tracemalloc.c" />
     <ClCompile Include="..\Python\typecache.c" />

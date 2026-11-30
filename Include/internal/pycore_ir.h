@@ -586,9 +586,11 @@ typedef struct _PyCodeExec {
     struct _PyJitUnit *jit_unit;
     const void *const *jit_entries;
     uint32_t jit_heat;
-    uint16_t jit_compiles;
+    uint8_t jit_compiles;
     uint8_t jit_deopts;
     uint8_t jit_miss_recompiles;
+    /* _PyTRACE_F_* (Include/internal/pycore_trace.h) */
+    uint8_t trace_flags;
     uint32_t first_traceable;   // word index of the entry RESUME
     uint32_t nfixed;        // slots below the temporaries, which IR_IS_LOCAL() reads
 } _PyCodeExec;

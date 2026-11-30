@@ -30,6 +30,7 @@ typedef enum {
     _PyJit_HOLE_FIELD_D,
     _PyJit_HOLE_CONTINUE,       // the next word's code
     _PyJit_HOLE_TARGET,         // the code of the word's branch target
+    _PyJit_HOLE_COUNTER,        // the backedge's counter slot (Jump.Warm)
     _PyJit_HOLE_SWITCH,         // next_instr of frame, after a frame transfer
     _PyJit_HOLE_REDIRECT,       // next_instr of frame, after a redirect
     _PyJit_HOLE_AGAIN,          // the word, under the arm it now names

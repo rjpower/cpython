@@ -102,14 +102,25 @@ static const _PyIRTailFn ir_tail_table[IR_TARGETS_COUNT] = {
 #pragma GCC diagnostic pop
 
 #if IR_OBSERVING
-/* Monitoring observes the word at next_instr (_PyFrame_Observed()): its
- * LINE and INSTRUCTION events run first, then the word, under its
- * family's observer where a tool listens to it (_PyIR_OBSERVE_EVENTS).
- * The word is read again after the events: a callback may have run the
- * code, which specialises the word, or changed what is observed. */
+/* Monitoring observes the word at next_instr (_PyFrame_Observed()), or the
+ * thread records a trace.  The recorder logs the word first
+ * (Python/trace_record.c); when recording ends at the word, the frame goes
+ * on in the evaluator that it now belongs to.  Then the word's LINE and
+ * INSTRUCTION events run, then the word, under its family's observer where
+ * a tool listens to it (_PyIR_OBSERVE_EVENTS).  The word is read again
+ * after the events: a callback may have run the code, which specialises the
+ * word, or changed what is observed. */
 IR_TAIL_FN(observe_word)
 {
     int opcode;
+#if _Py_TRACE_RECORDING
+    if (((_PyThreadStateImpl *)tstate)->trace_recording &&
+        _PyTrace_RecordWord(tstate, frame, next_instr) &&
+        _PyEval_SwitchesLoop(frame, IR_OBSERVING))
+    {
+        Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word);
+    }
+#endif
     uint8_t observed = _PyFrame_Observed(frame, next_instr);
     if (observed & (_PyIR_OBSERVE_LINE | _PyIR_OBSERVE_INSTRUCTION)) {
         int status = _PyEval_LocationEvents(tstate, frame, next_instr);
@@ -327,6 +338,28 @@ _PyEval_JitGenReturn(Py_IR_TAIL_PARAMS)
     IR_JIT_LEAVE();
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_GEN_RETURN);
     IR_TAIL_GOTO(gen_return);
+}
+
+/* The counter of a backedge copy (Jump.Warm) reached zero: the trace
+ * manager (Python/trace_manager.c) decides.  ir_word is the address of the
+ * counter's slot, next_instr the backedge's target.  The frame goes on in
+ * the trace, in the observing evaluator to record the loop, or as a frame
+ * switch to the target does. */
+Py_IR_TAIL_CC PyValue
+_PyEval_JitTraceHot(Py_IR_TAIL_PARAMS)
+{
+    IR_JIT_LEAVE();
+    _PyTrace *trace = NULL;
+    switch (_PyTrace_Hot(tstate, frame, next_instr, (_PyTraceSlot *)(uintptr_t)ir_word,
+                         &trace)) {
+        case _PyTRACE_ENTER:
+            Py_MUSTTAIL return ((_PyIRTailFn)trace->entry)(tstate, frame, next_instr, 0);
+        case _PyTRACE_RECORD:
+            Py_MUSTTAIL return _PyEval_EnterObserving(tstate, frame, next_instr, 0);
+        case _PyTRACE_RESUME:
+            break;
+    }
+    Py_MUSTTAIL return _PyEval_JitDispatch(tstate, frame, next_instr, 0);
 }
 
 /* The entry of an operand word, which no transfer names */

@@ -159,6 +159,9 @@ struct _ceval_state {
        by older, that a thread may still run; each is freed once no thread
        can (Python/jit.c, _PyJit_Reclaim()) */
     struct _PyJitUnit *jit_dead;
+    /* The tracing JIT's manager (Python/trace_manager.c), allocated at
+       interpreter initialisation */
+    struct _PyTraceManager *trace;
 };
 
 

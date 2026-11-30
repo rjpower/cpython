@@ -31,6 +31,7 @@ from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Blo
                        InlineKind, LayoutRef, LayoutType, PtrKind, WordKind, Macro,
                        DISCARD, RESULT_CASE)
 import rop_facts
+import rop_record
 from rop_expand import LOCK, UNLOCK, FlatGraph, Unsupported, flatten, value_macro
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, INLINE_VALUES, LOAD_FIELD,
@@ -615,6 +616,12 @@ class ArmLowerer:
         self.escaped: set[str] = set()
         self.sets_pc: set[str] = set()
         self.publish_entry = True
+        # The edges of leaf calls that write the word's case trail
+        # (rop_record): (block, case) -> the trail number
+        self.trails: dict[tuple[str, str], int] = (
+            rop_record.trail_edges(program, self.blocks, self.info.order)
+            if isinstance(arm, Arm) and arm.completion is None and not arm.observes
+            else {})
 
     # Names
 
@@ -1979,10 +1986,19 @@ class ArmLowerer:
         for outcome, edge, payload in ways[:-1]:
             test = test_text(outcome.test, conv.returns, ret)
             self.emit(f"if ({f'Py_UNLIKELY({test})' if edge in cold else test}) {{")
+            self.log_case(edge, "    ")
             self.edge_jump(edge, payload, "    ", force=True)
             self.emit("}")
         _, edge, payload = ways[-1]
+        self.log_case(edge)
         self.edge_jump(edge, payload)
+
+    def log_case(self, e: Edge, indent: str = "") -> None:
+        """The case-trail write of a leaf's case edge (rop_record), which
+        the observing evaluator alone expands"""
+        k = self.trails.get((self.cur_label, e.case))
+        if k is not None:
+            self.emit(f"{indent}IR_LOG_CASE({k});")
 
     def falls_through(self, e: Edge) -> bool:
         return e.target is not None and e.target.label == self.next_label
@@ -2015,9 +2031,11 @@ class ArmLowerer:
         for i, edge, payload in ways[:-1]:
             test = f"{ret} == {i}"
             self.emit(f"if ({f'Py_UNLIKELY({test})' if edge in cold else test}) {{")
+            self.log_case(edge, "    ")
             self.edge_jump(edge, payload, "    ", force=True)
             self.emit("}")
         _, edge, payload = ways[-1]
+        self.log_case(edge)
         self.edge_jump(edge, payload)
 
     def lower_exit(self, t: Exit) -> None:

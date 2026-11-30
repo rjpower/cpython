@@ -154,7 +154,7 @@ def probe(call):
 def lines_of(dump):
     """The collapsed dump's entries: (header, instructions) per line"""
     out = []
-    for line in dump.splitlines()[2:]:
+    for line in dump.splitlines()[3:]:
         head, _, body = line.strip().partition(": ")
         out.append((head, body.split("; ") if body else []))
     return out

@@ -482,9 +482,11 @@ enum {
     _PyTRACE_FACT_EXACT = 7,
 };
 
-/* The most operands, cases and test facts of any op */
+/* The most operands, cases and test facts of any op, and the words of
+ * a field bitset */
 #define _PyTRACE_MAX_ARGS 6
 #define _PyTRACE_MAX_CASES 8
 #define _PyTRACE_MAX_TESTS 2
+#define _PyTRACE_FIELD_WORDS 2
 
 #endif  /* !Py_INTERNAL_TRACE_OPS_H */

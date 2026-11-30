@@ -543,6 +543,7 @@ PYTHON_OBJS=	\
 		Python/thread.o \
 		Python/trace_exit.o \
 		Python/trace_ir.o \
+		Python/trace_opt.o \
 		Python/trace_x64.o \
 		Python/traceback.o \
 		Python/tracemalloc.o \

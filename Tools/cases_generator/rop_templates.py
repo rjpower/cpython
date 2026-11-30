@@ -1065,18 +1065,9 @@ def test_facts(entries) -> dict[str, tuple]:
 
 
 def pure_ops(program: Program, table) -> frozenset[str]:
-    """The ops that fold when every operand is a constant: no effects
-    (jit.md 3.7's pure rule; a pure leaf that allocates does not fold)"""
-    out = {rop_trace_ops.op_id(n) for n in (*rop_layouts.ARITH, *rop_layouts.COMPARES,
-                                              "obj.AddressAt")}
-    for x in program.externs.values():
-        if x.kind is RowKind.constant:
-            continue
-        name = rop_trace_ops.row_op_name(x)
-        if name in table and not x.contract.effect_set and not x.contract.feedback:
-            if x.kind is not RowKind.leaf or x.pure:
-                out.add(rop_trace_ops.op_id(name))
-    return frozenset(out)
+    """The ops that fold when every operand is a constant: the op table's
+    pure column (jit.md 3.7's pure rule), which the log compiler reads"""
+    return frozenset(rop_trace_ops.op_id(n) for n, e in table.items() if e.pure)
 
 
 def kind_guards(program: Program, table) -> dict[str, tuple[str, int]]:
@@ -1347,9 +1338,6 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
                   f"{h['values']}, {h['operands']}, {h['locs']}, {h['cands']}, "
                   f"{h['admits']}}},\n")
     out.write("};\n\n")
-    out.write("/* The ops that fold when every operand is a constant */\n")
-    table_of("uint16_t", "tpl_pure", sorted(info["pure"]))
-    out.write(f"#define _PyTRACE_TPL_NPURE {len(info['pure'])}\n\n")
     out.write("/* The kind guard of each tag class: the row and its arity */\n")
     for tag, (op, n) in info["kind_guards"].items():
         out.write(f"#define _PyTRACE_TPL_GUARD_{tag} {op}\n"

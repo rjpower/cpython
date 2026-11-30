@@ -1,0 +1,312 @@
+/* Hooks for Lib/test/test_trace_opt.py: the optimizer's passes
+   (Python/trace_opt.c) on hand-built traces, and the passes that
+   compilation runs.
+
+   trace_optimize() replays a trace built as the backend's hooks build them
+   (trace_backend.c) through the forward rules, instruction by instruction,
+   as the log compiler emits, then runs the backward passes.  It returns
+   the result in the same form, with what each pass removed. */
+
+#include "parts.h"
+
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_trace_ir.h"
+
+#ifdef _PY_JIT_SUPPORTED
+
+/* The trace ir through the forward rules, into a new trace */
+static _PyTraceIR *
+replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
+{
+    _PyTraceIR *out = _PyTraceIR_New(ir->kernel);
+    _PyTraceRef *to = PyMem_RawMalloc((ir->nins + 1) * sizeof(_PyTraceRef));
+    uint16_t *snap_to = PyMem_RawMalloc((ir->nsnaps + 1) * sizeof(uint16_t));
+    _PyTraceOpt *opt = out == NULL ? NULL : _PyTraceOpt_New(out, passes);
+    if (to == NULL || snap_to == NULL || opt == NULL) {
+        goto fail;
+    }
+    memset(snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        _PyTraceIns proto = ir->ins[k];
+        const _PyTraceRef *args = _PyTraceIR_Args(ir, &proto);
+        _PyTraceRef nargs[_PyTRACE_MAX_ARGS + 2];
+        for (int i = 0; i < proto.nargs; i++) {
+            int back = proto.op == _PyTRACE_OP_trace_Phi && i == 1;
+            nargs[i] = back ? 0 : to[args[i]];
+        }
+        if (proto.keeper != _PyTRACE_NO_REF) {
+            proto.keeper = to[proto.keeper];
+        }
+        if (proto.snap != _PyTRACE_NO_SNAP) {
+            uint16_t s = proto.snap;
+            if (snap_to[s] == _PyTRACE_NO_SNAP) {
+                const _PyTraceSnap *snap = &ir->snaps[s];
+                _PyTraceHome homes[256];
+                _PyTraceRef releases[256];
+                if (snap->nhomes > 256 || snap->nreleases > 256) {
+                    goto fail;
+                }
+                for (uint32_t h = 0; h < snap->nhomes; h++) {
+                    homes[h] = ir->homes[snap->homes + h];
+                    homes[h].value = to[homes[h].value];
+                }
+                for (uint32_t r = 0; r < snap->nreleases; r++) {
+                    releases[r] = to[ir->releases[snap->releases + r]];
+                }
+                snap_to[s] = _PyTraceIR_Snapshot(out, snap->kind, snap->word,
+                                                 snap->raise_entry, homes, snap->nhomes,
+                                                 releases, snap->nreleases);
+            }
+            proto.snap = snap_to[s];
+        }
+        to[k] = _PyTraceOpt_Emit(opt, &proto, nargs);
+        if (to[k] == _PyTRACE_NO_REF) {
+            goto fail;
+        }
+    }
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        if (ir->ins[k].op == _PyTRACE_OP_trace_Phi) {
+            _PyTraceRef back = _PyTraceIR_Args(ir, &ir->ins[k])[1];
+            out->operands[out->ins[to[k]].args + 1] = to[back];
+        }
+    }
+    *stats = *_PyTraceOpt_Stats(opt);
+    _PyTraceOpt_Free(opt);
+    PyMem_RawFree(to);
+    PyMem_RawFree(snap_to);
+    return out;
+fail:
+    _PyTraceOpt_Free(opt);
+    _PyTraceIR_Free(out);
+    PyMem_RawFree(to);
+    PyMem_RawFree(snap_to);
+    return NULL;
+}
+
+static PyObject *
+refs_tuple(const _PyTraceRef *refs, uint32_t n)
+{
+    PyObject *t = PyTuple_New(n);
+    for (uint32_t i = 0; t != NULL && i < n; i++) {
+        PyObject *v = PyLong_FromLong(refs[i] == _PyTRACE_NO_REF ? -1 : (long)refs[i]);
+        if (v == NULL) {
+            Py_CLEAR(t);
+            break;
+        }
+        PyTuple_SET_ITEM(t, i, v);
+    }
+    return t;
+}
+
+static PyObject *
+describe_ins(const _PyTraceIR *ir, uint32_t k)
+{
+    const _PyTraceIns *ins = &ir->ins[k];
+    int field_op = ins->op == _PyTRACE_OP_obj_LoadField ||
+                   ins->op == _PyTRACE_OP_obj_StoreField ||
+                   ins->op == _PyTRACE_OP_obj_InitField;
+    PyObject *args = refs_tuple(_PyTraceIR_Args(ir, ins), ins->nargs);
+    if (args == NULL) {
+        return NULL;
+    }
+    return Py_BuildValue(
+        "{s:s,s:N,s:L,s:i,s:z,s:s,s:s,s:s,s:i}",
+        "op", _PyTrace_Ops[ins->op].name, "args", args, "imm", (long long)ins->imm,
+        "snap", ins->snap == _PyTRACE_NO_SNAP ? -1 : (int)ins->snap,
+        "field", field_op ? _PyTrace_Fields[ins->field].name : NULL,
+        "rep", _PyTestCapi_TraceReps[ins->rep], "kind", _PyTestCapi_TraceKinds[ins->kind],
+        "own", _PyTestCapi_TraceOwns[ins->own],
+        "keeper", ins->keeper == _PyTRACE_NO_REF ? -1 : (int)ins->keeper);
+}
+
+static PyObject *
+describe_snap(const _PyTraceIR *ir, uint32_t i)
+{
+    const _PyTraceSnap *s = &ir->snaps[i];
+    PyObject *homes = PyTuple_New(s->nhomes);
+    if (homes == NULL) {
+        return NULL;
+    }
+    for (uint32_t h = 0; h < s->nhomes; h++) {
+        const _PyTraceHome *home = &ir->homes[s->homes + h];
+        PyObject *t = Py_BuildValue("(iii)", home->slot, home->value, home->depth);
+        if (t == NULL) {
+            Py_DECREF(homes);
+            return NULL;
+        }
+        PyTuple_SET_ITEM(homes, h, t);
+    }
+    PyObject *releases = refs_tuple(&ir->releases[s->releases], s->nreleases);
+    if (releases == NULL) {
+        Py_DECREF(homes);
+        return NULL;
+    }
+    return Py_BuildValue("{s:s,s:I,s:I,s:N,s:N}", "kind", _PyTestCapi_TraceSnaps[s->kind],
+                         "word", s->word, "raise_entry", s->raise_entry,
+                         "homes", homes, "releases", releases);
+}
+
+static PyObject *
+counts_dict(const _PyTraceIR *ir)
+{
+    _PyTraceCounts c;
+    _PyTraceIR_Count(ir, &c);
+    return Py_BuildValue("{s:I,s:I,s:I,s:I,s:I}", "instructions", c.instructions,
+                         "guards", c.guards, "loads", c.loads, "refcounts", c.refcounts,
+                         "snapshots", c.snapshots);
+}
+
+static PyObject *
+stats_dict(const _PyTraceOptStats *s)
+{
+    return Py_BuildValue("{s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I}",
+                         "loads_cse", s->loads_cse, "loads_forwarded", s->loads_forwarded,
+                         "guards_elided", s->guards_elided, "dups", s->dups,
+                         "closes", s->closes, "pairs", s->pairs, "dead", s->dead,
+                         "dead_loads", s->dead_loads, "snaps_shared", s->snaps_shared);
+}
+
+/* None, or the message of the verifier and its checks behind the passes */
+static PyObject *
+verify_text(const _PyTraceIR *ir)
+{
+    char msg[256];
+    if (_PyTraceIR_Verify(ir, msg, sizeof(msg)) < 0 ||
+        _PyTraceIR_VerifyPasses(ir, msg, sizeof(msg)) < 0) {
+        return PyUnicode_FromString(msg);
+    }
+    Py_RETURN_NONE;
+}
+
+/* The instructions, snapshots and elided guards of ir, as lists */
+static int
+describe(const _PyTraceIR *ir, PyObject **pins, PyObject **psnaps, PyObject **pelided)
+{
+    PyObject *ins = PyList_New(ir->nins);
+    PyObject *snaps = PyList_New(ir->nsnaps);
+    PyObject *elided = PyList_New(ir->nelided);
+    if (ins == NULL || snaps == NULL || elided == NULL) {
+        goto fail;
+    }
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        PyObject *d = describe_ins(ir, k);
+        if (d == NULL) {
+            goto fail;
+        }
+        PyList_SET_ITEM(ins, k, d);
+    }
+    for (uint32_t i = 0; i < ir->nsnaps; i++) {
+        PyObject *d = describe_snap(ir, i);
+        if (d == NULL) {
+            goto fail;
+        }
+        PyList_SET_ITEM(snaps, i, d);
+    }
+    for (uint32_t i = 0; i < ir->nelided; i++) {
+        const _PyTraceElided *e = &ir->elided[i];
+        PyObject *t = Py_BuildValue("(IIi)", e->at, (unsigned)e->cond, (int)e->want);
+        if (t == NULL) {
+            goto fail;
+        }
+        PyList_SET_ITEM(elided, i, t);
+    }
+    *pins = ins;
+    *psnaps = snaps;
+    *pelided = elided;
+    return 0;
+fail:
+    Py_XDECREF(ins);
+    Py_XDECREF(snaps);
+    Py_XDECREF(elided);
+    return -1;
+}
+
+/* trace_optimize(instructions, snapshots, passes=ALL, kernel=True) ->
+   {"instructions", "snapshots", "elided": the optimized trace;
+    "stats": what each pass removed; "before", "after": the counts;
+    "verify_before", "verify_after": None or the verifier's message} */
+static PyObject *
+trace_optimize(PyObject *module, PyObject *args)
+{
+    PyObject *instructions, *snapshots;
+    unsigned int passes = _PyTRACE_PASS_ALL;
+    int kernel = 1;
+    if (!PyArg_ParseTuple(args, "OO|Ip", &instructions, &snapshots, &passes, &kernel)) {
+        return NULL;
+    }
+    _PyTraceIR *in = _PyTestCapi_TraceBuild(instructions, snapshots, kernel);
+    if (in == NULL) {
+        return NULL;
+    }
+    PyObject *before = counts_dict(in);
+    PyObject *verify_before = verify_text(in);
+    _PyTraceOptStats stats = {0};
+    _PyTraceIR *out = replay(in, passes, &stats);
+    _PyTraceIR_Free(in);
+    if (out == NULL || _PyTraceOpt_Run(&out, passes, &stats) < 0) {
+        _PyTraceIR_Free(out);
+        Py_XDECREF(before);
+        Py_XDECREF(verify_before);
+        return PyErr_NoMemory();
+    }
+    PyObject *ins = NULL, *snaps = NULL, *elided = NULL;
+    int described = describe(out, &ins, &snaps, &elided);
+    PyObject *after = counts_dict(out);
+    PyObject *verify_after = verify_text(out);
+    _PyTraceIR_Free(out);
+    if (described < 0 || before == NULL || after == NULL || verify_before == NULL ||
+        verify_after == NULL) {
+        Py_XDECREF(ins);
+        Py_XDECREF(snaps);
+        Py_XDECREF(elided);
+        Py_XDECREF(before);
+        Py_XDECREF(after);
+        Py_XDECREF(verify_before);
+        Py_XDECREF(verify_after);
+        return NULL;
+    }
+    return Py_BuildValue(
+        "{s:N,s:N,s:N,s:N,s:N,s:N,s:N,s:N}",
+        "instructions", ins, "snapshots", snaps, "elided", elided,
+        "stats", stats_dict(&stats), "before", before, "after", after,
+        "verify_before", verify_before, "verify_after", verify_after);
+}
+
+/* trace_set_passes(mask) -> the previous mask: the passes that compilation
+   from the log runs (ALL, the default, or 0 for none) */
+static PyObject *
+trace_set_passes(PyObject *module, PyObject *arg)
+{
+    unsigned long mask = PyLong_AsUnsignedLong(arg);
+    if (mask == (unsigned long)-1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    unsigned old = _PyTraceOpt_Passes();
+    _PyTraceOpt_SetPasses((unsigned)mask);
+    return PyLong_FromUnsignedLong(old);
+}
+
+static PyMethodDef test_methods[] = {
+    {"trace_optimize", trace_optimize, METH_VARARGS},
+    {"trace_set_passes", trace_set_passes, METH_O},
+    {NULL},
+};
+
+int
+_PyTestInternalCapi_Init_TraceOpt(PyObject *module)
+{
+    if (PyModule_AddFunctions(module, test_methods) < 0) {
+        return -1;
+    }
+    return PyModule_AddIntConstant(module, "TRACE_PASS_ALL", _PyTRACE_PASS_ALL);
+}
+
+#else
+
+int
+_PyTestInternalCapi_Init_TraceOpt(PyObject *module)
+{
+    return 0;
+}
+
+#endif  // _PY_JIT_SUPPORTED

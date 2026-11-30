@@ -10,7 +10,10 @@ dialect, a closed catalog here.  It writes two products:
   field ids (`_PyTRACE_FIELD_<Layout>_<field>`).
 - `write_table`: `Python/generated_trace_ops.c.h`, which Python/trace_ir.c
   includes: a descriptor per op (operand and result representations, the
-  cases' payload representations, effects, lowering), a descriptor per
+  cases' payload representations, effects, lowering, and what the optimizer
+  reads of the contract: the fields it writes, the operands it spends,
+  whether its result is a new object, the facts a `test` row establishes),
+  a descriptor per
   field (offset, width, signedness, shape), and the out-of-line copy of
   each row, MACHINE rows included (the backend calls the others; the log
   compiler folds and evaluates through all of them): a SysV function of the row's C
@@ -32,7 +35,7 @@ from generators_common import write_header as write_generated_header
 from rop_catalog import (CONVENTIONS, CReturn, CSource, Effect, Handle, RowKind, Scalar,
                          SchemaCtor)
 from rop_cgen import TOKENS, Unsupported, c_type, row_signature
-from rop_check import Program
+from rop_check import Program, allocator_name
 from rop_eval_table import INTEGERS, result_c_type, test_c
 from rop_model import (ArrayKind, Cases, Extern, GuardedKind, HandleType, InlineKind, Layout,
                        LayoutField, LayoutType, PtrKind, ScalarType, SchemaType, Type,
@@ -116,6 +119,12 @@ TRACE_OPS = (
     TraceOp("trace.Result", (A,), Rep.NONE, test_only=True),
     TraceOp("trace.Return", (), Rep.NONE, test_only=True),
 )
+
+# What the trace ops' contracts say beyond their effects: trace.Flush
+# stores the dirty homes (jit.md 6.5); own.Close takes its operand's owner
+TRACE_WRITES = {"trace.Flush": ("Frame.slots",)}
+TRACE_SPENDS = {"own.Close": 1}
+PURE_BUILTINS = frozenset((*rop_layouts.ARITH, *rop_layouts.COMPARES, "obj.AddressAt"))
 
 # The ops lowered to machine code (jit.md 6.10)
 MACHINE = frozenset((
@@ -321,6 +330,10 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
     return lines
 
 
+# The writes of every field: a bare `writes`, or `runs_python`
+ALL_FIELDS = None
+
+
 @dataclass(frozen=True)
 class Entry:
     """One op of the table"""
@@ -332,7 +345,50 @@ class Entry:
     test_only: bool = False
     copy: int | None = None     # the index of its out-of-line copy
     owned: int = 0              # bit i: case i's payload is an owner
+    # The fields it writes, by their index in `fields`, or ALL_FIELDS.  A
+    # field op writes its instruction's field, which the table leaves out.
+    writes: frozenset[int] | None = frozenset()
+    spends: int = 0             # bit i: it takes the owner of operand i
+    fresh: bool = False         # case 0's payload is a new object (obj.Allocate)
     tests: tuple = ()           # its declared test facts (test_facts)
+    # No effects, no feedback, and not a leaf unless a `pure leaf`: equal
+    # operands give an equal result (jit.md 3.7), so it folds and CSEs
+    pure: bool = False
+
+
+def field_index(program: Program) -> dict[str, int]:
+    """Each field's index ("Layout.field") in the field table"""
+    return {f"{lay.name}.{f.name}": i for i, (lay, f) in enumerate(fields(program))}
+
+
+def written_fields(effects, index: dict[str, int]) -> frozenset[int] | None:
+    """The fields that `writes(...)` effects name, as `L.f` or `L.*`;
+    ALL_FIELDS for `writes(*)`, a bare `writes` or `runs_python`"""
+    out: set[int] = set()
+    for e in effects:
+        if e.effect is Effect.runs_python or (e.effect is Effect.writes and not e.fields):
+            return ALL_FIELDS
+        if e.effect is not Effect.writes:
+            continue
+        for name in e.fields:
+            if name == "*":
+                return ALL_FIELDS
+            lay, _, field = name.partition(".")
+            if field == "*":
+                out |= {i for n, i in index.items() if n.partition(".")[0] == lay}
+            else:
+                out.add(index[name])
+    return frozenset(out)
+
+
+def row_spends(x: Extern) -> int:
+    """The wired operands whose owner the row takes: an `O` parameter that
+    `borrows` does not list"""
+    out = 0
+    for i, p in enumerate(wired_params(x)):
+        if is_owner(p.type) and p.name not in x.contract.borrows:
+            out |= 1 << i
+    return out
 
 
 class Fact(enum.IntEnum):
@@ -373,26 +429,36 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
     entries: list[Entry] = []
     copies: list[RowCopy] = []
     refused: list[str] = []
+    index = field_index(program)
+    allocators = {allocator_name(lay.name) for lay in program.layouts.by_name.values()
+                  if lay.alloc is not None}
     for op in (*BUILTIN_OPS, *TRACE_OPS):
         lowering = Lowering.MACHINE if op.name in MACHINE else Lowering.NONE
+        writes = ALL_FIELDS if Effect.runs_python in op.effects else frozenset(
+            index[f] for f in TRACE_WRITES.get(op.name, ()))
         entries.append(Entry(op.name, op.args, (op.result,), op.effects, lowering,
-                             op.test_only))
+                             op.test_only, writes=writes, spends=TRACE_SPENDS.get(op.name, 0),
+                             pure=op.name in PURE_BUILTINS))
     for x in program.externs.values():
         if x.kind is RowKind.constant:
             continue
         name = row_op_name(x)
         effects = x.contract.effect_set
+        contract = dict(writes=written_fields(x.contract.effects, index))
         try:
             copy = row_copy(x, program)
         except (Unsupported, KeyError) as e:
             refused.append(f"{name}: {e}")
-            entries.append(Entry(name, (), (Rep.NONE,), effects, Lowering.NONE))
+            entries.append(Entry(name, (), (Rep.NONE,), effects, Lowering.NONE, **contract))
             continue
+        contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
+                        pure=not effects and not x.contract.feedback
+                        and (x.kind is not RowKind.leaf or x.pure))
         # A row lowered to machine code keeps its copy: the log compiler
         # folds constant operands and evaluates templates through it
         lowering = Lowering.MACHINE if name in MACHINE else Lowering.CALL
         entries.append(Entry(name, copy.args, copy.cases, effects, lowering,
-                             copy=len(copies), owned=copy.owned, tests=test_facts(x)))
+                             copy=len(copies), owned=copy.owned, **contract))
         copies.append(copy)
     return entries, copies, refused
 
@@ -464,11 +530,25 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
     out.write("/* The facts of a row's declared test(...) (_PyTraceOpInfo.tests) */\n"
               "enum {\n" + "".join(f"    _PyTRACE_FACT_{f.name} = {int(f)},\n" for f in Fact)
               + "};\n\n")
-    out.write("/* The most operands, cases and test facts of any op */\n"
+    out.write("/* The most operands, cases and test facts of any op, and the words of\n"
+              " * a field bitset */\n"
               f"#define _PyTRACE_MAX_ARGS {max(len(e.args) for e in entries)}\n"
               f"#define _PyTRACE_MAX_CASES {max(len(e.cases) for e in entries)}\n"
-              f"#define _PyTRACE_MAX_TESTS {max(1, *(len(e.tests) for e in entries))}\n\n"
+              f"#define _PyTRACE_MAX_TESTS {max(1, *(len(e.tests) for e in entries))}\n"
+              f"#define _PyTRACE_FIELD_WORDS {field_words(program)}\n\n"
               "#endif  /* !Py_INTERNAL_TRACE_OPS_H */\n")
+
+
+def field_words(program: Program) -> int:
+    return (len(fields(program)) + 63) // 64
+
+
+def writes_text(writes: frozenset[int] | None, nwords: int) -> str:
+    """A field bitset, every bit for ALL_FIELDS"""
+    words = [0] * nwords
+    for i in range(64 * nwords) if writes is ALL_FIELDS else writes:
+        words[i // 64] |= 1 << (i % 64)
+    return "{" + ", ".join(f"{w:#x}" for w in words) + "}"
 
 
 def reps_text(reps: tuple[Rep, ...]) -> str:
@@ -495,12 +575,15 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     for i, copy in enumerate(copies):
         out.write("\n".join(copy_lines(copy, program, i)) + "\n\n")
     out.write("const _PyTraceOpInfo _PyTrace_Ops[_PyTRACE_OP_COUNT] = {\n")
+    nwords = field_words(program)
     for e in entries:
         call = f"(const void *)_PyTraceRow_{e.copy}" if e.copy is not None else "NULL"
         out.write(f'    [{op_id(e.name)}] = {{"{e.name}", _PyTRACE_LOWER_{e.lowering.name}, '
                   f'{int(e.test_only)}, {len(e.args)}, {len(e.cases)}, {reps_text(e.args)}, '
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
-                  f'{call}, {len(e.tests)}, {tests_text(e.tests)}}},\n')
+                  f'{call}, {len(e.tests)}, {tests_text(e.tests)}, '
+                  f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
+                  f'{int(e.pure)}}},\n')
     out.write("};\n\nconst _PyTraceFieldInfo _PyTrace_Fields[_PyTRACE_FIELD_COUNT] = {\n")
     for lay, f in fields(program):
         shape = field_shape(f.kind)

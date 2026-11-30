@@ -6408,18 +6408,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GlobalRead_Generic_adapt_before_use_global2_Sample)
 IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValue own_x;
-    PyValue own_y;
-} rop_in_Cold_Binary_Generic_Slots;
-static_assert(sizeof(rop_in_Cold_Binary_Generic_Slots) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Binary_Generic_Slots);
 #endif
 
 typedef struct __attribute__((__may_alias__)) {
-    PyValue own_x;
-    PyValue own_y;
     double float_value;
 } rop_in_Cold_Binary_Generic_float_result2_NaN;
 static_assert(sizeof(rop_in_Cold_Binary_Generic_float_result2_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
@@ -6443,8 +6436,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     int64_t int_scaled;
     int64_t int_scaled1;
     PyValue ret2;
-    PyValue own_x = PyValue_NULL;
-    PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow adapt_before_use_binary3_x_v;
@@ -6481,6 +6472,8 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValue ret7;
+    PyValue own_x = PyValue_NULL;
+    PyValue own_y = PyValue_NULL;
     _PyRopSrcs srcs8;
     double as_double;
     double as_double1;
@@ -6523,35 +6516,19 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     inline_result = int_binary;
     rop_Binary_Generic_Inline:
     if (!(ir_word & IR_F_LOCAL_B)) {
-        own_x = IR_HOME_TAKE(home_x, B, 0);
+        IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
     }
     if (!(ir_word & IR_F_LOCAL_C)) {
-        own_y = IR_HOME_TAKE(home_y, C, 0);
+        IR_HOME_WRITE(home_y, C, 0, PyValue_NULL);
     }
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, inline_result);
     _PyValue_CheckHome(*home_dst);
-    ROP_TAIL_CLOSE(own_y, rop_Binary_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(own_x, rop_Binary_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(old_dst, rop_Binary_Generic_Tail0_2);
+    ROP_TAIL_CLOSE(old_dst, rop_Binary_Generic_Tail0_0);
     IR_OUTLINE_DISPATCH();
     rop_Binary_Generic_Tail0_0:
     IR_PUBLISH_IP();
-    ROP_TAIL_PARK_FIRST(own_y);
-    goto rop_Binary_Generic_Tail0_Rest1;
-    rop_Binary_Generic_Tail0_1:
-    IR_PUBLISH_IP();
-    ROP_TAIL_PARK_FIRST(own_x);
-    goto rop_Binary_Generic_Tail0_Rest2;
-    rop_Binary_Generic_Tail0_2:
-    IR_PUBLISH_IP();
     ROP_TAIL_PARK_FIRST(old_dst);
-    goto rop_Binary_Generic_Tail0_Rest3;
-    rop_Binary_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(own_x);
-    rop_Binary_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(old_dst);
-    rop_Binary_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Binary_Generic_adapt_before_use_binary3_Sample:
     adapt_before_use_binary3_x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -6681,10 +6658,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     _PyRop_Backoff(&((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
     goto rop_Binary_Generic_Run;
     rop_Binary_Generic_Slots:
-    { rop_in_Cold_Binary_Generic_Slots *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_Slots);
-      ir_in->own_x = own_x;
-      ir_in->own_y = own_y;
-    }
     IR_OUTLINE_GOTO(Cold_Binary_Generic_Slots);
     rop_Binary_Generic_Float:
     as_double = PyValue_NumberAsDouble(l);
@@ -6699,8 +6672,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     goto rop_Binary_Generic_Inline;
     rop_Binary_Generic_float_result2_NaN:
     { rop_in_Cold_Binary_Generic_float_result2_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_float_result2_NaN);
-      ir_in->own_x = own_x;
-      ir_in->own_y = own_y;
       ir_in->float_value = float_value;
     }
     IR_OUTLINE_GOTO(Cold_Binary_Generic_float_result2_NaN);
@@ -6726,8 +6697,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     int64_t int_scaled;
     int64_t int_scaled1;
     PyValue ret2;
-    PyValue own_x = PyValue_NULL;
-    PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow adapt_before_use_binary3_x_v;
@@ -6764,6 +6733,8 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValue ret7;
+    PyValue own_x = PyValue_NULL;
+    PyValue own_y = PyValue_NULL;
     _PyRopSrcs srcs8;
     double as_double;
     double as_double1;
@@ -6781,10 +6752,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     bool text_binary_applies4_both_str;
     bool both_exact_str5_b_str;
     bool both_exact_str5_a_str;
-    { const rop_in_Cold_Binary_Generic_Slots *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_Slots);
-      own_x = ir_in->own_x;
-      own_y = ir_in->own_y;
-    }
     goto rop_Binary_Generic_Slots;
     rop_Binary_Generic_Slots:
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -6849,8 +6816,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result2_NaN) {
     int64_t int_scaled;
     int64_t int_scaled1;
     PyValue ret2;
-    PyValue own_x = PyValue_NULL;
-    PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow adapt_before_use_binary3_x_v;
@@ -6887,6 +6852,8 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result2_NaN) {
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValue ret7;
+    PyValue own_x = PyValue_NULL;
+    PyValue own_y = PyValue_NULL;
     _PyRopSrcs srcs8;
     double as_double;
     double as_double1;
@@ -6905,42 +6872,24 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result2_NaN) {
     bool both_exact_str5_b_str;
     bool both_exact_str5_a_str;
     { const rop_in_Cold_Binary_Generic_float_result2_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_float_result2_NaN);
-      own_x = ir_in->own_x;
-      own_y = ir_in->own_y;
       float_value = ir_in->float_value;
     }
     goto rop_Binary_Generic_float_result2_NaN;
     rop_Binary_Generic_Inline:
     if (!(ir_word & IR_F_LOCAL_B)) {
-        own_x = IR_HOME_TAKE(home_x, B, 0);
+        IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
     }
     if (!(ir_word & IR_F_LOCAL_C)) {
-        own_y = IR_HOME_TAKE(home_y, C, 0);
+        IR_HOME_WRITE(home_y, C, 0, PyValue_NULL);
     }
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, inline_result);
     _PyValue_CheckHome(*home_dst);
-    ROP_TAIL_CLOSE(own_y, rop_Binary_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(own_x, rop_Binary_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(old_dst, rop_Binary_Generic_Tail0_2);
+    ROP_TAIL_CLOSE(old_dst, rop_Binary_Generic_Tail0_0);
     IR_OUTLINE_DISPATCH();
     rop_Binary_Generic_Tail0_0:
     IR_PUBLISH_IP();
-    ROP_TAIL_PARK_FIRST(own_y);
-    goto rop_Binary_Generic_Tail0_Rest1;
-    rop_Binary_Generic_Tail0_1:
-    IR_PUBLISH_IP();
-    ROP_TAIL_PARK_FIRST(own_x);
-    goto rop_Binary_Generic_Tail0_Rest2;
-    rop_Binary_Generic_Tail0_2:
-    IR_PUBLISH_IP();
     ROP_TAIL_PARK_FIRST(old_dst);
-    goto rop_Binary_Generic_Tail0_Rest3;
-    rop_Binary_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(own_x);
-    rop_Binary_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(old_dst);
-    rop_Binary_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Binary_Generic_float_result2_Done:
     float_result = float_result2_z;
@@ -6978,8 +6927,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
             int64_t int_scaled;
             int64_t int_scaled1;
             PyValue ret2;
-            PyValue own_x = PyValue_NULL;
-            PyValue own_y = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow adapt_before_use_binary3_x_v;
@@ -7016,6 +6963,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
             PyValueBorrow a0;
             PyValueBorrow a1;
             PyValue ret7;
+            PyValue own_x = PyValue_NULL;
+            PyValue own_y = PyValue_NULL;
             _PyRopSrcs srcs8;
             double as_double;
             double as_double1;
@@ -7058,43 +7007,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
             inline_result = int_binary;
             rop_Binary_Generic_Inline:
             if (!(ir_word & IR_F_LOCAL_B)) {
-                own_x = IR_HOME_TAKE(home_x, B, 0);
+                IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
             if (!(ir_word & IR_F_LOCAL_C)) {
-                own_y = IR_HOME_TAKE(home_y, C, 0);
+                IR_HOME_WRITE(home_y, C, 0, PyValue_NULL);
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, inline_result);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(own_y, rop_Binary_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(own_x, rop_Binary_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(old_dst, rop_Binary_Generic_Tail0_2);
+            ROP_TAIL_CLOSE(old_dst, rop_Binary_Generic_Tail0_0);
             DISPATCH();
             rop_Binary_Generic_Tail0_0:
             IR_PUBLISH_IP();
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_Binary_Generic_Tail0_Rest1;
-            rop_Binary_Generic_Tail0_1:
-            IR_PUBLISH_IP();
-            ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_Binary_Generic_Tail0_Rest2;
-            rop_Binary_Generic_Tail0_2:
-            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Binary_Generic_Tail0_Rest3;
-            rop_Binary_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(own_x);
-            rop_Binary_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(old_dst);
-            rop_Binary_Generic_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_Binary_Generic_adapt_before_use_binary3_Sample:
             IR_OUTLINE_GOTO(Cold_Binary_Generic_adapt_before_use_binary3_Sample);
             rop_Binary_Generic_Slots:
-            { rop_in_Cold_Binary_Generic_Slots *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_Slots);
-              ir_in->own_x = own_x;
-              ir_in->own_y = own_y;
-            }
             IR_OUTLINE_GOTO(Cold_Binary_Generic_Slots);
             rop_Binary_Generic_Float:
             as_double = PyValue_NumberAsDouble(l);
@@ -7109,8 +7038,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
             goto rop_Binary_Generic_Inline;
             rop_Binary_Generic_float_result2_NaN:
             { rop_in_Cold_Binary_Generic_float_result2_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_float_result2_NaN);
-              ir_in->own_x = own_x;
-              ir_in->own_y = own_y;
               ir_in->float_value = float_value;
             }
             IR_OUTLINE_GOTO(Cold_Binary_Generic_float_result2_NaN);

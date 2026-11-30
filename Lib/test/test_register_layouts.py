@@ -1098,7 +1098,8 @@ class FactTests(unittest.TestCase):
             return {f.text() for f in rop_facts.implied(decls, rop_facts.FactT(
                 fact, type_arg, subjects))}
         self.assertEqual(implied("val.IsInlineInt"), {
-            "val.IsInlineInt(v)", "obj.IsExact(v, int)", "val.Present(v)"})
+            "val.IsInlineInt(v)", "obj.IsExact(v, int)", "val.IsInlineNumber(v)",
+            "val.Present(v)"})
         # An exact int may be an inline word, an exact list is an object
         self.assertEqual(implied("obj.IsExact", int_), {"obj.IsExact(v, int)", "val.Present(v)"})
         self.assertEqual(implied("obj.IsExact", list_), {

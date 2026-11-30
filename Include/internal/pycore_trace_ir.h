@@ -173,7 +173,42 @@ typedef struct {
     uint8_t pure;
     uint8_t frame_args;
     uint16_t sets;
+    /* Its facts, from the row's declarations (jit.md 3.2; the trace facts,
+     * _PyTraceFacts).  requires: what each operand must be before it runs,
+     * which the verifier proves.  ensures: what case `case` guarantees of
+     * subject, its payload (_PyTRACE_FACT_RESULT) whenever the row gives
+     * it, or an operand, which the case's fused guard establishes from the
+     * instruction on.  A fact of a type, EXACT, names it. */
+    uint8_t nrequires;
+    struct {
+        uint8_t fact;       // _PyTRACE_FACT_*
+        uint8_t arg;        // the operand it is of
+        const void *type;   // EXACT: the type object
+    } requires[_PyTRACE_MAX_REQUIRES];
+    uint8_t nensures;
+    struct {
+        uint8_t ncase;      // the case that ensures it
+        uint8_t fact;       // _PyTRACE_FACT_*
+        uint8_t subject;    // the operand, or _PyTRACE_FACT_RESULT: the payload
+        const void *type;   // EXACT: the type object
+    } ensures[_PyTRACE_MAX_ENSURES];
 } _PyTraceOpInfo;
+
+/* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts
+ * it implies as a set (bit f: _PyTRACE_FACT_f), itself included, and the
+ * exact type it implies (val.IsInlineInt: int), or NULL */
+typedef struct {
+    const char *name;
+    uint16_t implies;
+    const void *type;
+} _PyTraceFactInfo;
+
+/* An exact type whose obj.IsExact implies more or less than an object:
+ * an inline one (an inline int is exactly int) or an immortal one */
+typedef struct {
+    const void *type;
+    uint16_t implies;
+} _PyTraceExactInfo;
 
 /* The result of a row's out-of-line copy: the case it took, by position,
  * and the case's payload word (a double as its bits) */
@@ -201,6 +236,8 @@ typedef struct {
 
 PyAPI_DATA(const _PyTraceOpInfo) _PyTrace_Ops[_PyTRACE_OP_COUNT];
 PyAPI_DATA(const _PyTraceFieldInfo) _PyTrace_Fields[_PyTRACE_FIELD_COUNT];
+PyAPI_DATA(const _PyTraceFactInfo) _PyTrace_Facts[_PyTRACE_FACT_COUNT];
+PyAPI_DATA(const _PyTraceExactInfo) _PyTrace_ExactTypes[_PyTRACE_EXACT_TYPES];
 
 typedef uint16_t _PyTraceRef;
 #define _PyTRACE_NO_REF ((_PyTraceRef)0xFFFF)

@@ -14,9 +14,13 @@ process, as that module does, with the passes and without them
 """
 
 import ast
+import os
 import sys
+import tempfile
 import textwrap
+import types
 import unittest
+from pathlib import Path
 
 from test import support, test_tools
 from test.support import import_helper, script_helper
@@ -33,6 +37,19 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_trace_ops
 
 ALL = capi.TRACE_PASS_ALL
+F = rop_trace_ops.Fact
+RESULT = rop_trace_ops.RESULT
+
+
+def type_named(symbol):
+    """The type object of a C symbol that an op table entry names"""
+    if symbol is None:
+        return None
+    return {"PyLong_Type": int, "PyFloat_Type": float, "PyBool_Type": bool,
+            "_PyNone_Type": type(None), "PyUnicode_Type": str, "PyList_Type": list,
+            "PyTuple_Type": tuple, "PyFunction_Type": types.FunctionType,
+            "PyCell_Type": types.CellType,
+            "PyRangeIter_Type": type(iter(range(0)))}[symbol]
 LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE = 1, 2, 4, 8, 16
 
 
@@ -68,7 +85,7 @@ class TableTests(unittest.TestCase):
         for e in self.entries:
             with self.subTest(op=e.name):
                 info = capi.trace_op(e.name)
-                writes, spends, fresh, pure, tests = info[5:]
+                writes, spends, fresh, pure, tests = info[5:10]
                 if e.writes is rop_trace_ops.ALL_FIELDS:
                     self.assertIsNone(writes)
                 else:
@@ -77,6 +94,65 @@ class TableTests(unittest.TestCase):
                 self.assertEqual(fresh, int(e.fresh))
                 self.assertEqual(pure, int(e.pure))
                 self.assertEqual(tests, tuple((f, i) for f, i, _ in e.tests))
+                requires, ensures = info[10:]
+                self.assertEqual(requires, tuple((f, i, type_named(ty))
+                                                 for f, i, ty in e.requires))
+                self.assertEqual(ensures, tuple((c, f, s, type_named(ty))
+                                                for c, f, s, ty in e.ensures))
+
+    def fact_table(self, source):
+        """The op table entry of the row probe that source declares, beside
+        the library's rows and facts"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "row.rop")
+            with open(path, "w") as f:
+                f.write(source)
+            program = rop_check.load(
+                sorted(rop_check.ROP_DIR.rglob("*.rop")) + [Path(path)])
+        self.assertEqual(program.diagnostics, ())
+        entries, _, _ = rop_trace_ops.table(program)
+        return next(e for e in entries if e.name in ("val.Probe", "leaf.probe"))
+
+    @support.subTests("row,requires,ensures,unchecked", [
+        # A precondition on an operand
+        ("""extern primitive val.Probe(%v: B) -> Scaled51 effects()
+              requires(val.IsInlineInt(v)) c probe as scalar
+              evidence(review: "r", contract: "c");""",
+         ((F.INLINE_INT, 0, None),), (), ()),
+        # A result fact, guaranteed of the result whenever the row gives it
+        ("""extern primitive val.Probe(%t: Bool) -> O effects()
+              ensures(result.obj.IsExact(result, bool)) c probe as value
+              evidence(review: "r", contract: "c");""",
+         (), ((0, F.EXACT, RESULT, "PyBool_Type"),), ()),
+        # A case's payload fact, and an operand fact its guard establishes
+        ("""extern primitive val.Probe(%z: F64) cases(hit(%v: O), cold absent())
+              effects() ensures(hit.val.IsInlineFloat(v), hit.val.NotNaN(z))
+              c probe as bool_out_hit evidence(review: "r", contract: "c");""",
+         (), ((0, F.INLINE_FLOAT, RESULT, None), (0, F.NOT_NAN, 0, None)), ()),
+        # A fact the trace's facts do not state is listed, not dropped
+        ("""leaf @probe(%k: B, %v: B) -> B effects()
+              requires(obj.InBounds(k, v)) c probe as borrow
+              evidence(review: "r", contract: "c");""",
+         (), (), ("requires obj.InBounds(k, v)",)),
+    ])
+    def test_facts_from_declarations(self, row, requires, ensures, unchecked):
+        e = self.fact_table(row)
+        self.assertEqual(e.requires, requires)
+        self.assertEqual(e.ensures, ensures)
+        self.assertEqual(e.unchecked, unchecked)
+
+    def test_implications_from_facts_rop(self):
+        implies, exact = rop_trace_ops.fact_implies(self.program, F.INLINE_INT)
+        self.assertEqual(implies, {F.INLINE_INT, F.INLINE_NUMBER, F.PRESENT, F.EXACT})
+        self.assertEqual(exact.name, "int")
+        # An inline type's exact fact is no object; an immortal type's owns no count
+        Builtin = rop_trace_ops.BuiltinType
+        self.assertNotIn(F.OBJECT, rop_trace_ops.exact_implies(self.program, Builtin.int))
+        self.assertIn(F.IMMORTAL, rop_trace_ops.exact_implies(self.program, Builtin.bool))
+        self.assertEqual(rop_trace_ops.exact_implies(self.program, Builtin.str),
+                         {F.EXACT, F.PRESENT, F.OBJECT})
+        self.assertLessEqual({F.INLINE_INT, F.INLINE_FLOAT, F.TAGGED_INDEX, F.IMMORTAL},
+                             rop_trace_ops.uncounted_facts())
 
     def test_kill_model_from_declarations(self):
         # A field op writes its own field; runs_python writes every field

@@ -24,6 +24,7 @@ extern primitive val.BothInlineFloat(%a: B, %b: B)
 extern primitive val.IsTaggedIndex(%c: B)
   -> Bool
   effects()
+  test(val.IsTaggedIndex(c))
   c _PyRop_CursorIsIndex as bool
   evidence(
     review: "FI. _FOR_ITER_VIRTUAL: PyValue_IsTaggedIndex(index).",
@@ -53,6 +54,7 @@ extern primitive val.AsDouble(%v: B)
   -> F64
   effects()
   requires(val.IsInlineNumber(v))
+  ensures(result.val.NotNaN(result))
   c PyValue_NumberAsDouble as scalar
   evidence(
     review: "TB. pycore_value.h: the inline float's double, or the inline int's value converted to"
@@ -105,7 +107,7 @@ extern primitive val.Present(%m: Maybe<B>)
 extern primitive val.FloatWord(%z: F64)
   cases(hit(%v: O), cold absent())
   effects()
-  ensures(hit.obj.IsExact(v, float))
+  ensures(hit.obj.IsExact(v, float), hit.val.IsInlineFloat(v), hit.val.NotNaN(z))
   c _PyValue_FloatWord as bool_out_hit
   evidence(
     review: "J5. pycore_value.h PyValue_FromDouble's path for a double that is not NaN,"

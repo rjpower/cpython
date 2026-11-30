@@ -630,7 +630,8 @@ trace_code_info(PyObject *module, PyObject *capsule)
 
 /* trace_op(name) -> (lowering, test_only, args reps, case reps, effects,
    written field names or None for every field, spends, fresh, pure, test
-   facts as (fact, operand)), or None for no such op */
+   facts as (fact, operand), required facts as (fact, operand, type), ensured
+   facts as (case, fact, subject, type)), or None for no such op */
 static PyObject *
 trace_op(PyObject *module, PyObject *arg)
 {
@@ -688,9 +689,31 @@ trace_op(PyObject *module, PyObject *arg)
         PyTuple_SET_ITEM(tests, i, Py_BuildValue("(ii)", info->tests[i].fact,
                                                  info->tests[i].arg));
     }
-    return Py_BuildValue("(siNNiNiiiN)", LOWERINGS[info->lowering], (int)info->test_only,
+    PyObject *requires = PyTuple_New(info->nrequires);
+    PyObject *ensures = PyTuple_New(info->nensures);
+    if (requires == NULL || ensures == NULL) {
+        Py_DECREF(reps);
+        Py_DECREF(cases);
+        Py_DECREF(writes);
+        Py_DECREF(tests);
+        Py_XDECREF(requires);
+        Py_XDECREF(ensures);
+        return NULL;
+    }
+    for (int i = 0; i < info->nrequires; i++) {
+        PyObject *type = info->requires[i].type ? (PyObject *)info->requires[i].type : Py_None;
+        PyTuple_SET_ITEM(requires, i, Py_BuildValue("(iiO)", info->requires[i].fact,
+                                                    info->requires[i].arg, type));
+    }
+    for (int i = 0; i < info->nensures; i++) {
+        PyObject *type = info->ensures[i].type ? (PyObject *)info->ensures[i].type : Py_None;
+        PyTuple_SET_ITEM(ensures, i, Py_BuildValue("(iiiO)", info->ensures[i].ncase,
+                                                   info->ensures[i].fact,
+                                                   info->ensures[i].subject, type));
+    }
+    return Py_BuildValue("(siNNiNiiiNNN)", LOWERINGS[info->lowering], (int)info->test_only,
                          reps, cases, (int)info->effects, writes, (int)info->spends,
-                         (int)info->fresh, (int)info->pure, tests);
+                         (int)info->fresh, (int)info->pure, tests, requires, ensures);
 }
 
 /* trace_field(name) -> (offset, size, shape, rep, signed, owned), or None */

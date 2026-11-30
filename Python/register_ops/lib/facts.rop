@@ -26,7 +26,7 @@ fact val.IsObject(%v: B)
 
 // The word is an inline int
 fact val.IsInlineInt(%v: B)
-  implies(obj.IsExact(v, int)) {
+  implies(obj.IsExact(v, int), val.IsInlineNumber(v)) {
 ^entry:
   %inline = val.BothInlineInt %v, %v : Bool
   cf.Exit %inline
@@ -34,7 +34,7 @@ fact val.IsInlineInt(%v: B)
 
 // The word is an inline float
 fact val.IsInlineFloat(%v: B)
-  implies(obj.IsExact(v, float)) {
+  implies(obj.IsExact(v, float), val.IsInlineNumber(v)) {
 ^entry:
   %inline = val.BothInlineFloat %v, %v : Bool
   cf.Exit %inline
@@ -60,6 +60,11 @@ fact val.IntOutsideInline(%v: I64) {
   %outside = val.IntOutsideInline %v : Bool
   cf.Exit %outside
 }
+
+// The double d is not a NaN: what an inline float holds, and what a
+// float's word holds without a box (val.FloatWord's hit).  No primitive
+// tests it alone, so it has no body; rows that establish it say so.
+fact val.NotNaN(%d: F64);
 
 // The cursor c holds a tagged index
 fact val.IsTaggedIndex(%c: B)

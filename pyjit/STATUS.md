@@ -72,7 +72,7 @@ trace IR's representation, then brings calls into traces by inlining
     (§8.1 item 1).
   - The arms that refused call-carrying loops once they inline: the
     generator copies rows with struct operands, second payload words and
-    named parameters (78 rows without a copy fell to 13).  Attribute
+    named parameters (88 rows without a copy fell to 13).  Attribute
     writes no longer leave owners, and leaf cases settle past a cold raise
     (AC).
   - Over the 29 kernels the compiler builds 92 loops (tj92: 36) and

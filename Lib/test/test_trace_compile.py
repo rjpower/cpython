@@ -621,6 +621,23 @@ class EndToEndTests(unittest.TestCase):
         self.assertGreater(entered, 0)
         self.assertEqual(after, before)
 
+    def test_every_short_call_after_the_first_enters_the_trace(self):
+        # The calls are straight-line code: a caller's loop would record
+        # at its own backedge, and a callee that runs while its caller
+        # records runs in the recording evaluator, which enters no copy or
+        # trace (the caller's aborted recordings retry at penalised
+        # thresholds, calls 2, 6, 12 and 25 of a 40-call loop)
+        got = child("""
+            def entered(n):
+                start = exits(int_counter)
+                int_counter(n)
+                return exits(int_counter) - start
+            rows = []
+            exec("rows.append(entered(10))\\n" * 40)
+            print(repr(rows))
+        """)
+        self.assertEqual(got[1:], [1] * 39)
+
 
 @JIT
 class TemplateTests(unittest.TestCase):

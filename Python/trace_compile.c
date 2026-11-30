@@ -3380,6 +3380,16 @@ prepare_word(compiler *c)
         if (fb == NULL) {
             return refuse(c, "an inlined call without its feedback entry");
         }
+        /* The words inlined are the function's the log entered, and the
+         * word's guard admits the function the entry names: the two agree
+         * (a site that saw two functions may have respecialised between
+         * the recording and the compile) */
+        if (log->codes[log->entries[c->knext].code].func_version != fb->func_version) {
+            (void)refuse(c, "the call's entry names another function than the log entered");
+            /* A retry runs this call residually (_PyTrace_CompileLog) */
+            c->refused_call = c->k;
+            return -1;
+        }
         _PyTraceRef seen = emit_node(
             c, _PyTraceB_obj_LoadField(konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)fb),
                                        _PyTRACE_NO_REF, _PyTRACE_FIELD_CallEntry_func_version, 0),

@@ -479,6 +479,36 @@ class InlineTests(unittest.TestCase):
             print(sys.getrefcount(b) - before)
         """)
 
+    def test_site_respecialised_after_the_recording(self):
+        # The log enters f; the site then sees g, and its entry names g
+        # when the saved log compiles: the trace does not inline f's words
+        # behind the guard of g's version, it calls residually
+        got = run("""
+            def f(x):
+                return x + 1
+            def g(x):
+                return x + 2
+            def loop(fn, n):
+                s = 0
+                for i in range(n):
+                    s = fn(s)
+                return s
+            t.trace_configure(10**6, 0)
+            for _ in range(50):
+                loop(f, 100)
+            (e,) = t.trace_entries(loop.__code__)
+            t.trace_arm(loop.__code__, e[0], 1)
+            loop(f, 100)
+            saved = t.trace_log_save()
+            before = t.trace_compile_last(False, saved)["trace"]
+            for _ in range(50):
+                loop(g, 100)
+            after = t.trace_compile_last(False, saved)["trace"]
+            print("frame.Allocate" in before, "frame.Allocate" in after,
+                  "Call.Exact as Call.Generic" in after)
+        """, "always")
+        self.assertEqual(got, ["True False True"])
+
 
 if __name__ == "__main__":
     unittest.main()

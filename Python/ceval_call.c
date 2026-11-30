@@ -49,7 +49,7 @@ call_publish_cold(_PyInterpreterFrame *frame, const _PyIRWord *head,
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
-            const _PyIRWord *head, PyValue callable)
+            const _PyIRWord *head, PyValueBorrow callable)
 {
     return call_vector_impl(tstate, frame, head, callable, PyValue_NULL, 0);
 }
@@ -93,7 +93,7 @@ _PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue *fn,
 {
     assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
     _PyInterpreterFrame *child = _PyEval_CreateInitFrame(
-        tstate, frame, head, *fn, call_return_pc(head));
+        tstate, frame, head, PyValue_Borrow(*fn), call_return_pc(head));
     if (child == NULL) {
         _PyEval_rop_call_retire_operands(frame, head);
         return NULL;
@@ -135,7 +135,7 @@ _PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
 
 static PyValue _PyRop_CallNativeObserved(PyThreadState *tstate,
                                          _PyInterpreterFrame *frame,
-                                         _PyInstr *site, PyValue fn,
+                                         _PyInstr *site, PyValueBorrow fn,
                                          const _PyIRWord *head);
 
 /* The prologue of the code of a generator, coroutine or async generator that
@@ -228,7 +228,7 @@ _PyRop_NewGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue *fn, const _PyIRWord *head)
 {
     assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
-    PyValue generator = call_new_generator(tstate, frame, head, head[0], *fn,
+    PyValue generator = call_new_generator(tstate, frame, head, head[0], PyValue_Borrow(*fn),
                                            rop_call_self_state(frame, head));
     if (PyValue_IsNull(generator)) {
         _PyEval_rop_call_retire_operands(frame, head);
@@ -306,7 +306,7 @@ native_call_finish(_PyNativeCallPublication *state, _PyNativeScope *scope,
  * the call's dst, or PyValue_NULL with the error set. */
 static Py_NO_INLINE PyValue
 native_call_builtin_o(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      _PyInstr *next, PyValue callable, PyValue *arg)
+                      _PyInstr *next, PyValueBorrow callable, PyValue *arg)
 {
     PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
     _PyNativeScope scope;
@@ -341,7 +341,7 @@ _PyRop_CallBuiltinO(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyValue *arg = &_PyFrame_Slots(frame)[
         _PyIR_CallOperand(head, rop_call_first(frame, head))];
     return native_call_builtin_o(tstate, frame, (_PyInstr *)head + _PyIR_WordLength(head[0]),
-                                 call_view(fn), arg);
+                                 fn, arg);
 }
 
 static void
@@ -1287,7 +1287,7 @@ create_init_frame_window(PyThreadState *tstate, _PyInterpreterFrame *caller,
  * that remain, the class among them. */
 _PyInterpreterFrame *
 _PyEval_CreateInitFrame(PyThreadState *tstate, _PyInterpreterFrame *caller,
-                        _PyInstr *current, PyValue callable, _PyInstr *next)
+                        _PyInstr *current, PyValueBorrow callable, _PyInstr *next)
 {
     PyTypeObject *tp = (PyTypeObject *)PyValue_AsKnownObjectBorrow(callable);
     PyFunctionObject *init_func = (PyFunctionObject *)FT_ATOMIC_LOAD_PTR_ACQUIRE(
@@ -1337,7 +1337,7 @@ _PyEval_CreateInitFrame(PyThreadState *tstate, _PyInterpreterFrame *caller,
 /* The CALL event, before the call runs.  The callback can run Python. */
 _Py_COLD_FUNCTION int
 _PyEval_call_monitor(PyThreadState *tstate, _PyInterpreterFrame *frame,
-             _PyInstr *head, PyValue callable, PyValue first)
+             _PyInstr *head, PyValueBorrow callable, PyValue first)
 {
     int status = _Py_call_instrumentation_2args(
         tstate, PY_MONITORING_EVENT_CALL, frame, head, callable,
@@ -1354,7 +1354,7 @@ _PyEval_call_monitor(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * C_RETURN makes true. */
 static _Py_COLD_FUNCTION int
 call_monitor_result(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    _PyInstr *head, PyValue callable, PyValue first,
+                    _PyInstr *head, PyValueBorrow callable, PyValue first,
                     int failed)
 {
     PyValue argument = PyValue_IsNull(first)
@@ -1581,7 +1581,7 @@ _PyEval_call_publish_object(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * calls nothing. */
 static Py_NO_INLINE _PyCallResult
 call_bind_general(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  _PyInstr *head, PyValue callable, PyValue receiver,
+                  _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                   const _PyBindPlan *plan)
 {
     return call_bind_core(tstate, frame, head, callable, receiver, plan, NULL, NULL, 0);
@@ -1589,7 +1589,7 @@ call_bind_general(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 static Py_NO_INLINE _PyCallResult
 call_bind_simple(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 _PyInstr *head, PyValue callable, PyValue receiver,
+                 _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                  const _PyBindPlan *plan)
 {
     return call_bind_core(tstate, frame, head, callable, receiver, plan, NULL, NULL, 1);
@@ -1600,7 +1600,7 @@ call_bind_simple(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * general plan (a callee with *args or **kwargs) the prologue and epilogue. */
 Py_NO_INLINE _PyCallResult
 _PyEval_call_bind_positional(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                     _PyInstr *head, PyValue callable, PyValue receiver,
+                     _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                      const _PyBindPlan *plan)
 {
     if (plan->flags & _Py_CALL_BIND_GENERAL) {
@@ -1611,7 +1611,7 @@ _PyEval_call_bind_positional(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 static Py_NO_INLINE _PyCallResult
 call_bind_tuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                _PyInstr *head, PyValue callable, PyValue receiver,
+                _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                 PyObject *tuple, const _CallDict *items,
                 const _PyBindPlan *plan)
 {
@@ -1627,7 +1627,7 @@ call_bind_tuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * with the error set and the operands that were not moved in their homes. */
 Py_NO_INLINE _PyCallResult
 _PyEval_call_push_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 _PyInstr *head, PyValue callable, PyValue receiver,
+                 _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                  int keywords)
 {
     _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*head);
@@ -1664,7 +1664,7 @@ _PyEval_call_push_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
         function = PyValue_DUP(callable);
     }
     else {
-        function = callable;
+        function = slots[IR_B(word)];
         slots[IR_B(word)] = PyValue_NULL;
     }
     if (lead) {
@@ -1699,7 +1699,7 @@ _PyEval_call_push_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * Out of line, as the events are rare. */
 Py_NO_INLINE _PyCallResult
 _PyEval_call_run_instrumented_result(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                             _PyInstr *head, _PyIRWord word, PyValue callable,
+                             _PyInstr *head, _PyIRWord word, PyValueBorrow callable,
                              PyValue first, PyValue result, int flags,
                              int keywords)
 {
@@ -1736,7 +1736,7 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValueBorrow fn, const _PyIRWord *head)
 {
     PyValue receiver;
-    PyValue callable = call_expand_method(call_view(fn), rop_call_self_state(frame, head),
+    PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
                                           &receiver);
     return call_vector_impl(tstate, frame, head, callable, receiver,
                             rop_call_keywords(head));
@@ -1748,7 +1748,7 @@ _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     _PyIRWord word = head[0];
     PyValue receiver;
-    PyValue callable = call_expand_method(*fn, rop_call_self_state(frame, head),
+    PyValueBorrow callable = call_expand_method(PyValue_Borrow(*fn), rop_call_self_state(frame, head),
                                           &receiver);
     int lead = !PyValue_IsNull(receiver);
     int skip = call_skipped_operands(_PyFrame_Slots(frame), head, word);
@@ -1781,7 +1781,7 @@ _PyRop_PushPlan(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 PyValue *fn, _PyInstr *head, const _PyFbCall *fb)
 {
     assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
-    _PyCallResult pushed = _PyEval_call_bind_positional(tstate, frame, head, *fn,
+    _PyCallResult pushed = _PyEval_call_bind_positional(tstate, frame, head, PyValue_Borrow(*fn),
                                                 PyValue_NULL, &fb->plan);
     if (pushed.status > 0) {
         /* The plan does not fit this call, and the binder changed nothing */
@@ -1806,7 +1806,7 @@ _PyRop_PlanGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
     assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
     PyValue *dst = &_PyFrame_Slots(frame)[IR_A(head[0])];
     PyValue before = *dst;
-    _PyCallResult made = _PyEval_call_bind_positional(tstate, frame, head, *fn,
+    _PyCallResult made = _PyEval_call_bind_positional(tstate, frame, head, PyValue_Borrow(*fn),
                                               PyValue_NULL, &fb->plan);
     /* plan_fits proved every test of the binding: it does not decline */
     assert(made.status <= 0 && made.child == NULL);
@@ -1830,7 +1830,7 @@ _PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  _PyInstr *site, PyValueBorrow fn, const _PyIRWord *head)
 {
     PyValue receiver;
-    PyValue callable = call_expand_method(call_view(fn), rop_call_self_state(frame, head),
+    PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
                                           &receiver);
     PyValue first = call_first_argument(_PyFrame_Slots(frame), head,
                                         receiver, rop_call_keywords(head));
@@ -1841,10 +1841,10 @@ _PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * old call pushed its frame */
 static Py_NO_INLINE PyValue
 _PyRop_CallNativeObserved(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                          _PyInstr *site, PyValue fn, const _PyIRWord *head)
+                          _PyInstr *site, PyValueBorrow fn, const _PyIRWord *head)
 {
     PyValue receiver;
-    PyValue callable = call_expand_method(fn, rop_call_self_state(frame, head),
+    PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
                                           &receiver);
     int keywords = rop_call_keywords(head);
     PyValue first = call_first_argument(_PyFrame_Slots(frame), head,
@@ -1873,7 +1873,7 @@ _PyRop_CallNativeObserved(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * messages of the errors are upstream's. */
 static Py_NO_INLINE PyObject *
 call_args_tuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                _PyInstr *head, PyValue callable, PyValue args)
+                _PyInstr *head, PyValueBorrow callable, PyValue args)
 {
     PyObject *args_object = PyValue_AsObject(args);
     if (args_object == NULL) {
@@ -1902,7 +1902,7 @@ _PyRop_StarTuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
         PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(args))) {
         return PyValue_DUP(args);
     }
-    PyObject *tuple = call_args_tuple(tstate, frame, head, call_view(fn), args);
+    PyObject *tuple = call_args_tuple(tstate, frame, head, fn, args);
     if (tuple == NULL) {
         return PyValue_NULL;
     }
@@ -1928,7 +1928,7 @@ _PyRop_CallNativeObservedEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             _PyInstr *head)
 {
     PyObject *callargs = rop_ex_callargs(tup);
-    PyValue callable = fo;
+    PyValueBorrow callable = PyValue_Borrow(fo);
     PyValue first = PyValue_NULL;
     if (PyTuple_GET_SIZE(callargs)) {
         first = _PyIR_AdoptTemp(PyTuple_GET_VALUE(callargs, 0));
@@ -1958,7 +1958,7 @@ _PyRop_CallNativeObservedEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 static _PyInterpreterFrame *
 rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   PyValue callable, PyValue ko, PyValue tup, _PyInstr *head,
+                   PyValueBorrow callable, PyValue ko, PyValue tup, _PyInstr *head,
                    const _PyFbCall *fb)
 {
     _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*head);
@@ -1966,7 +1966,7 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyObject *kwargs = rop_ex_kwargs(ko);
     int operands = _PyIR_CallSlotOperands(word);
     PyValue receiver;
-    PyValue target = call_expand_method(callable, 0, &receiver);
+    PyValueBorrow target = call_expand_method(callable, 0, &receiver);
     /* The items of the tuple and the dict (an empty one is nothing) bind in
      * place, after the receiver of a bound method: the child takes counts of
      * them, and the operands and the tuple are released once it is current.
@@ -2075,7 +2075,7 @@ _PyRop_PushPythonEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     _PyInstr *head, const _PyFbCall *fb)
 {
     _PyInterpreterFrame *child =
-        rop_push_python_ex(tstate, frame, fo, ko, tup, head, fb);
+        rop_push_python_ex(tstate, frame, PyValue_Borrow(fo), ko, tup, head, fb);
     PyValue_XCLOSE(ko);
     PyValue_XCLOSE(fo);
     return child;
@@ -2086,7 +2086,7 @@ _PyRop_CallNativeObservedHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
                               _PyInstr *site, PyValue fo,
                               const _PyIRWord *head)
 {
-    PyValue result = _PyRop_CallNativeObserved(tstate, frame, site, fo, head);
+    PyValue result = _PyRop_CallNativeObserved(tstate, frame, site, PyValue_Borrow(fo), head);
     PyValue_XCLOSE(fo);
     return result;
 }

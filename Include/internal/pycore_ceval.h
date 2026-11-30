@@ -181,7 +181,7 @@ extern PyObject* _PyEval_GetBuiltins(PyThreadState *tstate);
  * arguments.  Success releases the call's class operand and returns an
  * unpublished child.  On failure it has closed what it took. */
 extern _PyInterpreterFrame *_PyEval_CreateInitFrame(
-    PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue, _PyInstr *);
+    PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, _PyInstr *);
 
 // Trampoline API
 

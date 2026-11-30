@@ -33,8 +33,8 @@ import rop_layouts
 import rop_record
 import rop_trace_ops
 from generators_common import write_header
-from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, FieldKind, Handle, Wrap,
-                         PcRole, RowKind, Scalar, SchemaCtor, Select)
+from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExitKind, FieldKind, Handle,
+                         Wrap, PcRole, RowKind, Scalar, SchemaCtor, Select)
 from rop_cgen import ArmLowerer, Unsupported, c_type
 from rop_check import Program, expand_debts, expand_group
 from rop_expand import FlatGraph, c_name
@@ -208,6 +208,9 @@ class Template:
     backedge: bool = False       # a backward jump that polls (select(interruptible))
     size: int = 0                # the words of the instruction, 0 if it has a payload
     calls: bool = False          # it calls a row that runs Python or switches frames
+    # It declares an enter exit: its word is a call word, where a caller
+    # waits while the frame it pushed runs
+    enters: bool = False
     # A member arm of an `over(op: ...)` set: the operand (an index into
     # operands) and the pool constant of its member, which a generic word
     # must hold for the arm to stand in for it
@@ -303,7 +306,8 @@ class Builder:
         generic = {f: c_name(a) if a else None for f, a in products.generic.items()}
         self.low = ArmLowerer(self.program, arm, products.numbers, products.points, generic)
         self.fg = self.low.info
-        self.tpl = Template(arm.name, f"ROP_HANDLER_{arm.name.replace('.', '_')}")
+        self.tpl = Template(arm.name, f"ROP_HANDLER_{arm.name.replace('.', '_')}",
+                            enters=ExitKind.enter.value in arm.contract.exits)
         self.values: dict[str, int] = {}
         self.operand_index: dict[tuple, int] = {}
         self.loc_index: dict[tuple, int] = {(): 0}
@@ -1402,6 +1406,7 @@ typedef struct {
     uint8_t traceable;
     uint8_t backedge;
     uint8_t calls;          // it calls a row that runs Python or switches frames
+    uint8_t enters;         // it declares an enter exit: a call word
     uint8_t member;         // a member arm: the operand its member fixes, else 0xFF
     uint16_t member_value;  // the constant of that member
     uint16_t reason;        // the string saying why it is not traceable
@@ -1535,7 +1540,8 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     for t, h in heads:
         walked = walked_template(t)
         out.write(f"    [{t.handler} - ROP_FIRST_HANDLER] = {{\"{t.arm}\", {int(t.traceable)}, "
-                  f"{int(t.backedge)}, {int(t.calls)}, {t.member if walked else 0xFF}, "
+                  f"{int(t.backedge)}, {int(t.calls)}, {int(t.enters)}, "
+                  f"{t.member if walked else 0xFF}, "
                   f"{t.member_value}, {pool.string(t.reason)}, {t.size}, "
                   f"{len(t.blocks) if walked else 0}, {len(t.reps) if walked else 0}, "
                   f"{len(t.operands) if walked else 0}, {len(t.candidates)}, "

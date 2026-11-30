@@ -2425,7 +2425,8 @@ same_family(const char *have, const char *want)
  * for arms whose translation rules do not exist yet.  It refuses unless the
  * word's stack op is one of the arm's family's, and the operand layout of
  * the word (the roles of its fields, its feedback entry, its operand words)
- * is the one the arm's encoding derives. */
+ * is the one the arm's encoding derives, and the word has the list lengths
+ * that the arm's signature declares (_PyRop_ArmAdmits). */
 static PyObject *
 force_arm(PyObject *self, PyObject *args)
 {
@@ -2462,6 +2463,12 @@ force_arm(PyObject *self, PyObject *args)
                              "the word at offset %d (%s) has an operand layout "
                              "that %s does not encode", offset,
                              head, arm_name);
+                return NULL;
+            }
+            if (!_PyRop_ArmAdmits(arm->handler, exec->words[i])) {
+                PyErr_Format(PyExc_ValueError,
+                             "the word at offset %d (%s) has lists of lengths "
+                             "that %s does not admit", offset, head, arm_name);
                 return NULL;
             }
             _PyJit_Retire(exec);

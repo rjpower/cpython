@@ -269,21 +269,22 @@ class ArmTests(unittest.TestCase):
         self.assertEqual(names, [])
 
     # Arms whose words the sweep builds from the declared operands and requirements only, and
-    # which read more than they declare: a count of arguments or parts, an intrinsic's class,
-    # a count that the flags fix, the pointers of a hint entry.  Both sides then run past what
-    # the word declares (undefined behaviour: the evaluator and the build end differently).
+    # which read more than they declare: an operand type that depends on an intrinsic's id, a
+    # count of fields that the flags fix, the pointers of a hint entry.  Both sides then run past
+    # what the word declares (undefined behaviour: the evaluator and the build end differently).
     UNDECLARED = {
-        "Call.Len": "one argument", "Call.Type1": "one argument", "Call.Type1_LT": "one argument",
-        "Call.Str1": "one argument", "Call.Tuple1": "one argument",
-        "Call.Isinstance": "two arguments", "Call.Isinstance_TT": "two arguments",
-        "SuperAttr.Generic": "three parts", "SuperAttr.Builtin": "three parts",
-        "SuperAttrExplicit.Generic": "three parts", "SuperAttrExplicit.Builtin": "three parts",
-        "SuperMethod.Generic": "three parts", "SuperMethod.Builtin": "three parts",
-        "SuperMethodExplicit.Builtin": "three parts",
-        "BuildText.Interpolation": "two parts, and a third with the flag",
-        "IntrinsicPair.Binary": "an id of the binary class",
+        "Intrinsic.Unary": "an operand type that depends on the id",
+        "IntrinsicPair.Binary": "operand types that depend on the id",
+        "Function.Make": "as many fields as present has bits",
         "AttrWrite.Hint": "a hint entry whose pointers are set",
     }
+
+    # Arms whose signatures declare what they read (`args: [obj: Src]`, `parts: [...]`,
+    # `container: Src<list>`, `exc: Exception`): the sweep draws exactly that, and both sides agree
+    DECLARED = ("Call.Len", "Call.Isinstance_TT", "Call.Str1", "SuperAttr.Generic",
+                "SuperMethod.Generic", "BuildText.Interpolation", "BuildText.InterpolationFormat",
+                "BuildText.Template", "PatternClass.Match", "AddElement.Append", "AddEntry.Put",
+                "ExceptEnter.Install", "Intrinsic.StopIteration", "ForIter.Tuple")
 
     def check_arms(self, arms, count):
         reports = [rop_differential.sweep_arm(HARNESS, arm, count) for arm in arms]
@@ -292,6 +293,11 @@ class ArmTests(unittest.TestCase):
                 with self.subTest(arm=r.arm):
                     self.fail("\n".join(r.mismatches[:3]))
         return reports
+
+    def test_declared_arms_agree_with_the_build(self):
+        for r in self.check_arms(self.DECLARED, 4):
+            with self.subTest(arm=r.arm):
+                self.assertEqual(r.status, "covered", r.reason)
 
     def test_representative_arms_agree_with_the_build(self):
         "Arithmetic, comparison, branch, truth, text and container arms, each with hits and misses"

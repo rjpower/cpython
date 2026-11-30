@@ -727,6 +727,21 @@ class CallGenericTests(unittest.TestCase):
         warm(f, "ab")
         self.assertIn("Call.Len", word_names(f.__code__))
 
+    def test_an_arm_is_admitted_only_at_its_lengths(self):
+        # Call.Len reads one argument (its signature, `args: [obj: Src]`):
+        # neither a forced word nor the classifier puts it at a site of two
+        def f(g, x, y):
+            return g(x, y)
+        with self.assertRaisesRegex(ValueError, "does not admit"):
+            force(f, "CALL", "Call.Len")
+
+        def s(b):
+            return str(b, "ascii")
+        force(s, "CALL", "Call.Generic")
+        warm(s, b"ab")
+        self.assertNotIn("Call.Str1", word_names(s.__code__))
+        self.assertEqual(s(b"ab"), "ab")
+
     def test_exact_closure(self):
         # The site's entry says the callee has free variables
         k = 3

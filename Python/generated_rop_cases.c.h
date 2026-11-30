@@ -22430,8 +22430,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             r = out1;
             receiver_valid1_values_layout = (r).values_layout;
             if (receiver_valid1_values_layout) {
+                IR_LOG_CASE(0);
                 goto rop_GetMethod_PolyMethod_TTL_receiver_valid1_Check;
             }
+            IR_LOG_CASE(1);
             goto rop_GetMethod_PolyMethod_TTL_receiver_valid1_Yes;
             rop_GetMethod_PolyMethod_TTL_receiver_valid1_Check:
             is_values_recipe3_values = (r).values_layout;
@@ -22512,8 +22514,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             r = out1;
             receiver_valid1_values_layout = (r).values_layout;
             if (receiver_valid1_values_layout) {
+                IR_LOG_CASE(0);
                 goto rop_GetMethod_PolyMethod_receiver_valid1_Check;
             }
+            IR_LOG_CASE(1);
             goto rop_GetMethod_PolyMethod_receiver_valid1_Yes;
             rop_GetMethod_PolyMethod_receiver_valid1_Check:
             is_values_recipe3_values = (r).values_layout;

@@ -63,6 +63,10 @@ HANDLE_C = {
     # An argument descriptor is the instruction's head: a row reads its
     # count, self role and homes from the head and the operand words
     Handle.Args: "const _PyIRWord *",
+    # A name is the code's name object at the operand's index
+    # (_PyRop_NameAt); a site, the instruction's head (this_instr)
+    Handle.Name: "PyObject *",
+    Handle.Site: "_PyInstr *",
 }
 
 # Linear tokens that the generated C does not carry as values
@@ -1870,8 +1874,10 @@ class ArmLowerer:
             taken, test = yes, cond
         other = no if taken is yes else yes
         self.emit(f"if ({test}) {{")
+        self.log_case(taken, "    ")
         self.edge_jump(taken, indent="    ", force=True)
         self.emit("}")
+        self.log_case(other)
         self.edge_jump(other)
 
     def edge_jump(self, e: Edge, payload: tuple[str, ...] = (), indent: str = "",
@@ -1966,8 +1972,9 @@ class ArmLowerer:
         self.edge_jump(edge, payload)
 
     def log_case(self, e: Edge, indent: str = "") -> None:
-        """The case-trail write of a leaf's case edge (rop_record), which
-        the observing evaluator alone expands"""
+        """The case-trail write of a leaf's case edge, or of a branch on its
+        payload's field (rop_record), which the observing evaluator alone
+        expands"""
         k = self.trails.get((self.cur_label, e.case))
         if k is not None:
             self.emit(f"{indent}IR_LOG_CASE({k});")

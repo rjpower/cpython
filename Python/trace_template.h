@@ -42,6 +42,15 @@ is_field_op(int op)
            op == _PyTRACE_OP_obj_InitField;
 }
 
+/* The name object of code at index i of its names (a template's NAME
+ * argument, as _PyRop_NameAt() reads it) */
+static inline PyObject *
+_PyTrace_NameAt(PyCodeObject *code, uint64_t i)
+{
+    return _PyValue_AsKnownObjectBorrowPointer(PyTuple_GET_VALUE(code->co_names,
+                                                                 (Py_ssize_t)i));
+}
+
 /* The most pending items and recipes of one word */
 #define MAX_PENDING 32
 #define MAX_RECIPES 8

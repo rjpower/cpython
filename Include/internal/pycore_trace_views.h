@@ -589,6 +589,29 @@ _PyTraceB_trace_Link(void)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_Link, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
 }
 
+typedef struct { int64_t size; } _PyTraceV_trace_Slot;
+static inline _PyTraceV_trace_Slot
+_PyTraceV_trace_Slot_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_trace_Slot, 0, 0);
+    return (_PyTraceV_trace_Slot){ins->imm};
+}
+static inline _PyTraceV_trace_Slot
+_PyTraceV_trace_Slot_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_trace_Slot_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_trace_Slot
+_PyTraceV_trace_Slot_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_trace_Slot_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_trace_Slot(int64_t size)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_Slot, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = size, .nargs = 0}};
+}
+
 typedef struct { int64_t index; } _PyTraceV_trace_Arg;
 static inline _PyTraceV_trace_Arg
 _PyTraceV_trace_Arg_from(const _PyTraceIns *ins, const _PyTraceRef *x)
@@ -779,70 +802,257 @@ _PyTraceB_leaf_run_extension(_PyTraceRef f, _PyTraceRef a, _PyTraceRef b, int64_
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_run_extension, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {f, a, b}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_value_setattr(void)
+typedef struct { _PyTraceRef o; _PyTraceRef n; _PyTraceRef v; int64_t ncase; } _PyTraceV_leaf_value_setattr;
+static inline _PyTraceV_leaf_value_setattr
+_PyTraceV_leaf_value_setattr_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_setattr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_value_setattr, 3, 3);
+    return (_PyTraceV_leaf_value_setattr){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_value_setattr
+_PyTraceV_leaf_value_setattr_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_value_setattr_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_value_setattr
+_PyTraceV_leaf_value_setattr_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_value_setattr_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_value_setattr(_PyTraceRef o, _PyTraceRef n, _PyTraceRef v, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_setattr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {o, n, v}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_value_delattr(void)
+typedef struct { _PyTraceRef o; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_value_delattr;
+static inline _PyTraceV_leaf_value_delattr
+_PyTraceV_leaf_value_delattr_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_delattr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_value_delattr, 2, 2);
+    return (_PyTraceV_leaf_value_delattr){x[0], x[1], ins->imm};
+}
+static inline _PyTraceV_leaf_value_delattr
+_PyTraceV_leaf_value_delattr_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_value_delattr_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_value_delattr
+_PyTraceV_leaf_value_delattr_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_value_delattr_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_value_delattr(_PyTraceRef o, _PyTraceRef n, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_delattr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {o, n}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_classify_setattr(void)
+typedef struct { _PyTraceRef v; _PyTraceRef at; _PyTraceRef f; _PyTraceRef n; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_classify_setattr;
+static inline _PyTraceV_leaf_classify_setattr
+_PyTraceV_leaf_classify_setattr_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_setattr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_classify_setattr, 5, 5);
+    return (_PyTraceV_leaf_classify_setattr){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_leaf_classify_setattr
+_PyTraceV_leaf_classify_setattr_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_classify_setattr_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_classify_setattr
+_PyTraceV_leaf_classify_setattr_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_classify_setattr_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_classify_setattr(_PyTraceRef v, _PyTraceRef at, _PyTraceRef f, _PyTraceRef n, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_setattr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {v, at, f, n, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_shape_transition_missing(void)
+typedef struct { _PyTraceRef o; _PyTraceRef r; } _PyTraceV_leaf_shape_transition_missing;
+static inline _PyTraceV_leaf_shape_transition_missing
+_PyTraceV_leaf_shape_transition_missing_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_shape_transition_missing, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_shape_transition_missing, 2, 2);
+    return (_PyTraceV_leaf_shape_transition_missing){x[0], x[1]};
+}
+static inline _PyTraceV_leaf_shape_transition_missing
+_PyTraceV_leaf_shape_transition_missing_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_shape_transition_missing_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_shape_transition_missing
+_PyTraceV_leaf_shape_transition_missing_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_shape_transition_missing_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_shape_transition_missing(_PyTraceRef o, _PyTraceRef r)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_shape_transition_missing, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {o, r}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_append_values_slot(void)
+typedef struct { _PyTraceRef v; _PyTraceRef r; } _PyTraceV_leaf_append_values_slot;
+static inline _PyTraceV_leaf_append_values_slot
+_PyTraceV_leaf_append_values_slot_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_append_values_slot, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_append_values_slot, 2, 2);
+    return (_PyTraceV_leaf_append_values_slot){x[0], x[1]};
+}
+static inline _PyTraceV_leaf_append_values_slot
+_PyTraceV_leaf_append_values_slot_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_append_values_slot_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_append_values_slot
+_PyTraceV_leaf_append_values_slot_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_append_values_slot_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_append_values_slot(_PyTraceRef v, _PyTraceRef r)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_append_values_slot, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {v, r}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_store_hinted_locked(void)
+typedef struct { _PyTraceRef v; _PyTraceRef n; _PyTraceRef r; _PyTraceRef x; int64_t ncase; } _PyTraceV_leaf_store_hinted_locked;
+static inline _PyTraceV_leaf_store_hinted_locked
+_PyTraceV_leaf_store_hinted_locked_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_store_hinted_locked, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_store_hinted_locked, 4, 4);
+    return (_PyTraceV_leaf_store_hinted_locked){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_store_hinted_locked
+_PyTraceV_leaf_store_hinted_locked_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_store_hinted_locked_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_store_hinted_locked
+_PyTraceV_leaf_store_hinted_locked_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_store_hinted_locked_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_store_hinted_locked(_PyTraceRef v, _PyTraceRef n, _PyTraceRef r, _PyTraceRef x, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_store_hinted_locked, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {v, n, r, x}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_append_shape_slot(void)
+typedef struct { _PyTraceRef v; _PyTraceRef r; } _PyTraceV_leaf_append_shape_slot;
+static inline _PyTraceV_leaf_append_shape_slot
+_PyTraceV_leaf_append_shape_slot_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_append_shape_slot, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_append_shape_slot, 2, 2);
+    return (_PyTraceV_leaf_append_shape_slot){x[0], x[1]};
+}
+static inline _PyTraceV_leaf_append_shape_slot
+_PyTraceV_leaf_append_shape_slot_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_append_shape_slot_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_append_shape_slot
+_PyTraceV_leaf_append_shape_slot_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_append_shape_slot_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_append_shape_slot(_PyTraceRef v, _PyTraceRef r)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_append_shape_slot, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {v, r}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_super_lookup(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef g; _PyTraceRef c; _PyTraceRef r; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_super_lookup;
+static inline _PyTraceV_leaf_super_lookup
+_PyTraceV_leaf_super_lookup_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_super_lookup, 7, 7);
+    return (_PyTraceV_leaf_super_lookup){x[0], x[1], x[2], x[3], x[4], x[5], x[6], ins->imm};
+}
+static inline _PyTraceV_leaf_super_lookup
+_PyTraceV_leaf_super_lookup_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_super_lookup_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_super_lookup
+_PyTraceV_leaf_super_lookup_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_super_lookup_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_super_lookup(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef g, _PyTraceRef c, _PyTraceRef r, _PyTraceRef n, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 7}, .args = {t, f, at, g, c, r, n}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_super_lookup_observed(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef g; _PyTraceRef c; _PyTraceRef r; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_super_lookup_observed;
+static inline _PyTraceV_leaf_super_lookup_observed
+_PyTraceV_leaf_super_lookup_observed_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup_observed, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_super_lookup_observed, 7, 7);
+    return (_PyTraceV_leaf_super_lookup_observed){x[0], x[1], x[2], x[3], x[4], x[5], x[6], ins->imm};
+}
+static inline _PyTraceV_leaf_super_lookup_observed
+_PyTraceV_leaf_super_lookup_observed_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_super_lookup_observed_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_super_lookup_observed
+_PyTraceV_leaf_super_lookup_observed_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_super_lookup_observed_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_super_lookup_observed(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef g, _PyTraceRef c, _PyTraceRef r, _PyTraceRef n, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup_observed, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 7}, .args = {t, f, at, g, c, r, n}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_super_lookup_explicit(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef g; _PyTraceRef c; _PyTraceRef r; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_super_lookup_explicit;
+static inline _PyTraceV_leaf_super_lookup_explicit
+_PyTraceV_leaf_super_lookup_explicit_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup_explicit, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_super_lookup_explicit, 7, 7);
+    return (_PyTraceV_leaf_super_lookup_explicit){x[0], x[1], x[2], x[3], x[4], x[5], x[6], ins->imm};
+}
+static inline _PyTraceV_leaf_super_lookup_explicit
+_PyTraceV_leaf_super_lookup_explicit_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_super_lookup_explicit_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_super_lookup_explicit
+_PyTraceV_leaf_super_lookup_explicit_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_super_lookup_explicit_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_super_lookup_explicit(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef g, _PyTraceRef c, _PyTraceRef r, _PyTraceRef n, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup_explicit, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 7}, .args = {t, f, at, g, c, r, n}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_super_lookup_explicit_observed(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef g; _PyTraceRef c; _PyTraceRef r; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_super_lookup_explicit_observed;
+static inline _PyTraceV_leaf_super_lookup_explicit_observed
+_PyTraceV_leaf_super_lookup_explicit_observed_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup_explicit_observed, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_super_lookup_explicit_observed, 7, 7);
+    return (_PyTraceV_leaf_super_lookup_explicit_observed){x[0], x[1], x[2], x[3], x[4], x[5], x[6], ins->imm};
+}
+static inline _PyTraceV_leaf_super_lookup_explicit_observed
+_PyTraceV_leaf_super_lookup_explicit_observed_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_super_lookup_explicit_observed_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_super_lookup_explicit_observed
+_PyTraceV_leaf_super_lookup_explicit_observed_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_super_lookup_explicit_observed_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_super_lookup_explicit_observed(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef g, _PyTraceRef c, _PyTraceRef r, _PyTraceRef n, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup_explicit_observed, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 7}, .args = {t, f, at, g, c, r, n}};
 }
 
 typedef struct { _PyTraceRef g; _PyTraceRef c; } _PyTraceV_leaf_super_builtin_ready;
@@ -868,52 +1078,188 @@ _PyTraceB_leaf_super_builtin_ready(_PyTraceRef g, _PyTraceRef c)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_builtin_ready, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {g, c}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_super_lookup_builtin(void)
+typedef struct { _PyTraceRef g; _PyTraceRef c; _PyTraceRef r; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_super_lookup_builtin;
+static inline _PyTraceV_leaf_super_lookup_builtin
+_PyTraceV_leaf_super_lookup_builtin_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup_builtin, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_super_lookup_builtin, 4, 4);
+    return (_PyTraceV_leaf_super_lookup_builtin){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_super_lookup_builtin
+_PyTraceV_leaf_super_lookup_builtin_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_super_lookup_builtin_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_super_lookup_builtin
+_PyTraceV_leaf_super_lookup_builtin_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_super_lookup_builtin_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_super_lookup_builtin(_PyTraceRef g, _PyTraceRef c, _PyTraceRef r, _PyTraceRef n, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup_builtin, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {g, c, r, n}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_classify_super(void)
+typedef struct { _PyTraceRef g; _PyTraceRef c; _PyTraceRef at; _PyTraceRef f; int64_t ncase; } _PyTraceV_leaf_classify_super;
+static inline _PyTraceV_leaf_classify_super
+_PyTraceV_leaf_classify_super_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_super, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_classify_super, 4, 4);
+    return (_PyTraceV_leaf_classify_super){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_classify_super
+_PyTraceV_leaf_classify_super_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_classify_super_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_classify_super
+_PyTraceV_leaf_classify_super_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_classify_super_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_classify_super(_PyTraceRef g, _PyTraceRef c, _PyTraceRef at, _PyTraceRef f, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_super, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {g, c, at, f}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_super_method(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef g; _PyTraceRef c; _PyTraceRef r; _PyTraceRef n; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_super_method;
+static inline _PyTraceV_leaf_super_method
+_PyTraceV_leaf_super_method_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_method, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_super_method, 8, 8);
+    return (_PyTraceV_leaf_super_method){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], ins->imm};
+}
+static inline _PyTraceV_leaf_super_method
+_PyTraceV_leaf_super_method_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_super_method_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_super_method
+_PyTraceV_leaf_super_method_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_super_method_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_super_method(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef g, _PyTraceRef c, _PyTraceRef r, _PyTraceRef n, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_method, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 8}, .args = {t, f, at, g, c, r, n, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_super_method_observed(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef g; _PyTraceRef c; _PyTraceRef r; _PyTraceRef n; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_super_method_observed;
+static inline _PyTraceV_leaf_super_method_observed
+_PyTraceV_leaf_super_method_observed_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_method_observed, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_super_method_observed, 8, 8);
+    return (_PyTraceV_leaf_super_method_observed){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], ins->imm};
+}
+static inline _PyTraceV_leaf_super_method_observed
+_PyTraceV_leaf_super_method_observed_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_super_method_observed_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_super_method_observed
+_PyTraceV_leaf_super_method_observed_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_super_method_observed_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_super_method_observed(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef g, _PyTraceRef c, _PyTraceRef r, _PyTraceRef n, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_method_observed, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 8}, .args = {t, f, at, g, c, r, n, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_super_method_explicit(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef g; _PyTraceRef c; _PyTraceRef r; _PyTraceRef n; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_super_method_explicit;
+static inline _PyTraceV_leaf_super_method_explicit
+_PyTraceV_leaf_super_method_explicit_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_method_explicit, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_super_method_explicit, 8, 8);
+    return (_PyTraceV_leaf_super_method_explicit){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], ins->imm};
+}
+static inline _PyTraceV_leaf_super_method_explicit
+_PyTraceV_leaf_super_method_explicit_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_super_method_explicit_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_super_method_explicit
+_PyTraceV_leaf_super_method_explicit_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_super_method_explicit_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_super_method_explicit(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef g, _PyTraceRef c, _PyTraceRef r, _PyTraceRef n, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_method_explicit, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 8}, .args = {t, f, at, g, c, r, n, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_super_method_explicit_observed(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef g; _PyTraceRef c; _PyTraceRef r; _PyTraceRef n; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_super_method_explicit_observed;
+static inline _PyTraceV_leaf_super_method_explicit_observed
+_PyTraceV_leaf_super_method_explicit_observed_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_method_explicit_observed, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_super_method_explicit_observed, 8, 8);
+    return (_PyTraceV_leaf_super_method_explicit_observed){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], ins->imm};
+}
+static inline _PyTraceV_leaf_super_method_explicit_observed
+_PyTraceV_leaf_super_method_explicit_observed_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_super_method_explicit_observed_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_super_method_explicit_observed
+_PyTraceV_leaf_super_method_explicit_observed_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_super_method_explicit_observed_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_super_method_explicit_observed(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef g, _PyTraceRef c, _PyTraceRef r, _PyTraceRef n, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_method_explicit_observed, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 8}, .args = {t, f, at, g, c, r, n, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_super_lookup_builtin_method(void)
+typedef struct { _PyTraceRef g; _PyTraceRef c; _PyTraceRef r; _PyTraceRef n; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_super_lookup_builtin_method;
+static inline _PyTraceV_leaf_super_lookup_builtin_method
+_PyTraceV_leaf_super_lookup_builtin_method_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup_builtin_method, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_super_lookup_builtin_method, 5, 5);
+    return (_PyTraceV_leaf_super_lookup_builtin_method){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_leaf_super_lookup_builtin_method
+_PyTraceV_leaf_super_lookup_builtin_method_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_super_lookup_builtin_method_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_super_lookup_builtin_method
+_PyTraceV_leaf_super_lookup_builtin_method_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_super_lookup_builtin_method_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_super_lookup_builtin_method(_PyTraceRef g, _PyTraceRef c, _PyTraceRef r, _PyTraceRef n, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_super_lookup_builtin_method, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {g, c, r, n, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_value_lookup_special(void)
+typedef struct { _PyTraceRef o; _PyTraceRef which; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_value_lookup_special;
+static inline _PyTraceV_leaf_value_lookup_special
+_PyTraceV_leaf_value_lookup_special_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_lookup_special, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_value_lookup_special, 3, 3);
+    return (_PyTraceV_leaf_value_lookup_special){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_value_lookup_special
+_PyTraceV_leaf_value_lookup_special_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_value_lookup_special_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_value_lookup_special
+_PyTraceV_leaf_value_lookup_special_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_value_lookup_special_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_value_lookup_special(_PyTraceRef o, _PyTraceRef which, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_lookup_special, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {o, which, out_slot}};
 }
 
 typedef struct { _PyTraceRef fn; _PyTraceRef f; } _PyTraceV_leaf_record_call_target;
@@ -1169,16 +1515,50 @@ _PyTraceB_leaf_end_poll(_PyTraceRef t, _PyTraceRef f, _PyTraceRef to, int64_t nc
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_end_poll, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, to}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_call_event(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef fn; _PyTraceRef a; int64_t ncase; } _PyTraceV_leaf_call_event;
+static inline _PyTraceV_leaf_call_event
+_PyTraceV_leaf_call_event_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_call_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_call_event, 5, 5);
+    return (_PyTraceV_leaf_call_event){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_leaf_call_event
+_PyTraceV_leaf_call_event_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_call_event_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_call_event
+_PyTraceV_leaf_call_event_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_call_event_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_call_event(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef fn, _PyTraceRef a, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_call_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, at, fn, a}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_return_event(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef v; int64_t ncase; } _PyTraceV_leaf_return_event;
+static inline _PyTraceV_leaf_return_event
+_PyTraceV_leaf_return_event_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_return_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_return_event, 4, 4);
+    return (_PyTraceV_leaf_return_event){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_return_event
+_PyTraceV_leaf_return_event_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_return_event_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_return_event
+_PyTraceV_leaf_return_event_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_return_event_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_return_event(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef v, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_return_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, at, v}};
 }
 
 typedef struct { _PyTraceRef f; } _PyTraceV_leaf_generator_frame;
@@ -1204,10 +1584,27 @@ _PyTraceB_leaf_generator_frame(_PyTraceRef f)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_generator_frame, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {f}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_classify_call(void)
+typedef struct { _PyTraceRef at; _PyTraceRef f; _PyTraceRef fn; _PyTraceRef a; int64_t ncase; } _PyTraceV_leaf_classify_call;
+static inline _PyTraceV_leaf_classify_call
+_PyTraceV_leaf_classify_call_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_call, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_classify_call, 4, 4);
+    return (_PyTraceV_leaf_classify_call){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_classify_call
+_PyTraceV_leaf_classify_call_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_classify_call_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_classify_call
+_PyTraceV_leaf_classify_call_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_classify_call_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_classify_call(_PyTraceRef at, _PyTraceRef f, _PyTraceRef fn, _PyTraceRef a, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_call, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {at, f, fn, a}};
 }
 
 typedef struct { _PyTraceRef t; } _PyTraceV_leaf_recursion_clear;
@@ -2096,10 +2493,27 @@ _PyTraceB_leaf_push_python_held(_PyTraceRef t, _PyTraceRef f, _PyTraceRef fn, _P
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_push_python_held, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, fn, fo, a}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_call_native_observed_held(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef fo; _PyTraceRef a; int64_t ncase; } _PyTraceV_leaf_call_native_observed_held;
+static inline _PyTraceV_leaf_call_native_observed_held
+_PyTraceV_leaf_call_native_observed_held_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_call_native_observed_held, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_call_native_observed_held, 5, 5);
+    return (_PyTraceV_leaf_call_native_observed_held){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_leaf_call_native_observed_held
+_PyTraceV_leaf_call_native_observed_held_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_call_native_observed_held_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_call_native_observed_held
+_PyTraceV_leaf_call_native_observed_held_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_call_native_observed_held_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_call_native_observed_held(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef fo, _PyTraceRef a, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_call_native_observed_held, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, at, fo, a}};
 }
 
 typedef struct { _PyTraceRef f; _PyTraceRef fn; _PyTraceRef fo; _PyTraceRef a; } _PyTraceV_leaf_retire_failed_held;
@@ -2240,16 +2654,50 @@ _PyTraceB_leaf_call_native_ex(_PyTraceRef t, _PyTraceRef f, _PyTraceRef fo, _PyT
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_call_native_ex, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 6}, .args = {t, f, fo, ko, tup, a}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_call_event_ex(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef fo; _PyTraceRef tup; _PyTraceRef a; int64_t ncase; } _PyTraceV_leaf_call_event_ex;
+static inline _PyTraceV_leaf_call_event_ex
+_PyTraceV_leaf_call_event_ex_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_call_event_ex, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_call_event_ex, 6, 6);
+    return (_PyTraceV_leaf_call_event_ex){x[0], x[1], x[2], x[3], x[4], x[5], ins->imm};
+}
+static inline _PyTraceV_leaf_call_event_ex
+_PyTraceV_leaf_call_event_ex_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_call_event_ex_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_call_event_ex
+_PyTraceV_leaf_call_event_ex_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_call_event_ex_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_call_event_ex(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef fo, _PyTraceRef tup, _PyTraceRef a, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_call_event_ex, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 6}, .args = {t, f, at, fo, tup, a}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_call_native_observed_ex(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef fo; _PyTraceRef ko; _PyTraceRef tup; _PyTraceRef a; int64_t ncase; } _PyTraceV_leaf_call_native_observed_ex;
+static inline _PyTraceV_leaf_call_native_observed_ex
+_PyTraceV_leaf_call_native_observed_ex_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_call_native_observed_ex, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_call_native_observed_ex, 7, 7);
+    return (_PyTraceV_leaf_call_native_observed_ex){x[0], x[1], x[2], x[3], x[4], x[5], x[6], ins->imm};
+}
+static inline _PyTraceV_leaf_call_native_observed_ex
+_PyTraceV_leaf_call_native_observed_ex_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_call_native_observed_ex_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_call_native_observed_ex
+_PyTraceV_leaf_call_native_observed_ex_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_call_native_observed_ex_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_call_native_observed_ex(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef fo, _PyTraceRef ko, _PyTraceRef tup, _PyTraceRef a, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_call_native_observed_ex, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 7}, .args = {t, f, at, fo, ko, tup, a}};
 }
 
 typedef struct { _PyTraceRef f; } _PyTraceV_leaf_kwargs_pending;
@@ -2298,10 +2746,27 @@ _PyTraceB_leaf_new_kwargs(_PyTraceRef f, int64_t ncase)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_new_kwargs, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {f}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_classify_call_kw(void)
+typedef struct { _PyTraceRef at; _PyTraceRef f; _PyTraceRef fn; _PyTraceRef a; int64_t ncase; } _PyTraceV_leaf_classify_call_kw;
+static inline _PyTraceV_leaf_classify_call_kw
+_PyTraceV_leaf_classify_call_kw_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_call_kw, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_classify_call_kw, 4, 4);
+    return (_PyTraceV_leaf_classify_call_kw){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_classify_call_kw
+_PyTraceV_leaf_classify_call_kw_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_classify_call_kw_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_classify_call_kw
+_PyTraceV_leaf_classify_call_kw_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_classify_call_kw_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_classify_call_kw(_PyTraceRef at, _PyTraceRef f, _PyTraceRef fn, _PyTraceRef a, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_call_kw, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {at, f, fn, a}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef fn; _PyTraceRef a; _PyTraceRef fb; } _PyTraceV_leaf_plan_fits;
@@ -2442,10 +2907,27 @@ _PyTraceB_leaf_not_py_callable_ex(_PyTraceRef fn)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_not_py_callable_ex, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {fn}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_classify_call_ex(void)
+typedef struct { _PyTraceRef at; _PyTraceRef f; _PyTraceRef fn; _PyTraceRef a; int64_t ncase; } _PyTraceV_leaf_classify_call_ex;
+static inline _PyTraceV_leaf_classify_call_ex
+_PyTraceV_leaf_classify_call_ex_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_call_ex, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_classify_call_ex, 4, 4);
+    return (_PyTraceV_leaf_classify_call_ex){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_classify_call_ex
+_PyTraceV_leaf_classify_call_ex_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_classify_call_ex_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_classify_call_ex
+_PyTraceV_leaf_classify_call_ex_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_classify_call_ex_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_classify_call_ex(_PyTraceRef at, _PyTraceRef f, _PyTraceRef fn, _PyTraceRef a, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_call_ex, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {at, f, fn, a}};
 }
 
 typedef struct { _PyTraceRef x; int64_t ncase; } _PyTraceV_leaf_make_cell;
@@ -2655,10 +3137,27 @@ _PyTraceB_leaf_is_stop_async_iteration(_PyTraceRef e)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_is_stop_async_iteration, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {e}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_end_async_for_event(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; int64_t ncase; } _PyTraceV_leaf_end_async_for_event;
+static inline _PyTraceV_leaf_end_async_for_event
+_PyTraceV_leaf_end_async_for_event_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_end_async_for_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_end_async_for_event, 3, 3);
+    return (_PyTraceV_leaf_end_async_for_event){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_end_async_for_event
+_PyTraceV_leaf_end_async_for_event_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_end_async_for_event_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_end_async_for_event
+_PyTraceV_leaf_end_async_for_event_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_end_async_for_event_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_end_async_for_event(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_end_async_for_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, at}};
 }
 
 typedef struct { _PyTraceRef fn; _PyTraceRef self; _PyTraceRef exc; int64_t ncase; } _PyTraceV_leaf_with_exit_call;
@@ -2886,10 +3385,27 @@ _PyTraceB_leaf_merge_unique(_PyTraceRef fn, _PyTraceRef dict, _PyTraceRef source
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_merge_unique, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {fn, dict, source}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_unpack_iterable(void)
+typedef struct { _PyTraceRef v; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_unpack_iterable;
+static inline _PyTraceV_leaf_unpack_iterable
+_PyTraceV_leaf_unpack_iterable_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_unpack_iterable, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_unpack_iterable, 2, 2);
+    return (_PyTraceV_leaf_unpack_iterable){x[0], x[1], ins->imm};
+}
+static inline _PyTraceV_leaf_unpack_iterable
+_PyTraceV_leaf_unpack_iterable_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_unpack_iterable_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_unpack_iterable
+_PyTraceV_leaf_unpack_iterable_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_unpack_iterable_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_unpack_iterable(_PyTraceRef v, _PyTraceRef n, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_unpack_iterable, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {v, n}};
 }
 
 typedef struct { _PyTraceRef v; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_tuple_items;
@@ -2915,16 +3431,50 @@ _PyTraceB_leaf_tuple_items(_PyTraceRef v, _PyTraceRef n, int64_t ncase)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_tuple_items, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {v, n}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_list_items(void)
+typedef struct { _PyTraceRef v; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_list_items;
+static inline _PyTraceV_leaf_list_items
+_PyTraceV_leaf_list_items_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_list_items, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_list_items, 2, 2);
+    return (_PyTraceV_leaf_list_items){x[0], x[1], ins->imm};
+}
+static inline _PyTraceV_leaf_list_items
+_PyTraceV_leaf_list_items_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_list_items_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_list_items
+_PyTraceV_leaf_list_items_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_list_items_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_list_items(_PyTraceRef v, _PyTraceRef n, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_list_items, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {v, n}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_unpack_star(void)
+typedef struct { _PyTraceRef v; _PyTraceRef shape; int64_t ncase; } _PyTraceV_leaf_unpack_star;
+static inline _PyTraceV_leaf_unpack_star
+_PyTraceV_leaf_unpack_star_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_unpack_star, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_unpack_star, 2, 2);
+    return (_PyTraceV_leaf_unpack_star){x[0], x[1], ins->imm};
+}
+static inline _PyTraceV_leaf_unpack_star
+_PyTraceV_leaf_unpack_star_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_unpack_star_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_unpack_star
+_PyTraceV_leaf_unpack_star_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_unpack_star_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_unpack_star(_PyTraceRef v, _PyTraceRef shape, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_unpack_star, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {v, shape}};
 }
 
 static inline _PyTraceNode
@@ -2933,10 +3483,27 @@ _PyTraceB_leaf_raise_args(void)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_raise_args, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_reraise_pending(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; } _PyTraceV_leaf_reraise_pending;
+static inline _PyTraceV_leaf_reraise_pending
+_PyTraceV_leaf_reraise_pending_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_reraise_pending, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_reraise_pending, 3, 3);
+    return (_PyTraceV_leaf_reraise_pending){x[0], x[1], x[2]};
+}
+static inline _PyTraceV_leaf_reraise_pending
+_PyTraceV_leaf_reraise_pending_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_reraise_pending_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_reraise_pending
+_PyTraceV_leaf_reraise_pending_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_reraise_pending_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_reraise_pending(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_reraise_pending, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 3}, .args = {t, f, at}};
 }
 
 typedef struct { _PyTraceRef f; _PyTraceRef x; } _PyTraceV_leaf_set_origin;
@@ -3100,10 +3667,27 @@ _PyTraceB_leaf_check_except_star_type(_PyTraceRef t, _PyTraceRef x, int64_t ncas
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_check_except_star_type, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {t, x}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_group_match(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef exc; _PyTraceRef pattern; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_group_match;
+static inline _PyTraceV_leaf_group_match
+_PyTraceV_leaf_group_match_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_group_match, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_group_match, 5, 5);
+    return (_PyTraceV_leaf_group_match){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_leaf_group_match
+_PyTraceV_leaf_group_match_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_group_match_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_group_match
+_PyTraceV_leaf_group_match_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_group_match_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_group_match(_PyTraceRef t, _PyTraceRef f, _PyTraceRef exc, _PyTraceRef pattern, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_group_match, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, exc, pattern, out_slot}};
 }
 
 static inline _PyTraceNode
@@ -3227,94 +3811,349 @@ _PyTraceB_leaf_intrinsic_attr(_PyTraceRef t, _PyTraceRef id, _PyTraceRef x, _PyT
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_intrinsic_attr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, id, x, y}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_value_getattr(void)
+typedef struct { _PyTraceRef v; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_value_getattr;
+static inline _PyTraceV_leaf_value_getattr
+_PyTraceV_leaf_value_getattr_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_getattr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_value_getattr, 2, 2);
+    return (_PyTraceV_leaf_value_getattr){x[0], x[1], ins->imm};
+}
+static inline _PyTraceV_leaf_value_getattr
+_PyTraceV_leaf_value_getattr_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_value_getattr_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_value_getattr
+_PyTraceV_leaf_value_getattr_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_value_getattr_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_value_getattr(_PyTraceRef v, _PyTraceRef n, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_getattr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {v, n}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_classify_getattr(void)
+typedef struct { _PyTraceRef v; _PyTraceRef at; _PyTraceRef f; _PyTraceRef n; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_classify_getattr;
+static inline _PyTraceV_leaf_classify_getattr
+_PyTraceV_leaf_classify_getattr_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_getattr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_classify_getattr, 5, 5);
+    return (_PyTraceV_leaf_classify_getattr){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_leaf_classify_getattr
+_PyTraceV_leaf_classify_getattr_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_classify_getattr_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_classify_getattr
+_PyTraceV_leaf_classify_getattr_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_classify_getattr_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_classify_getattr(_PyTraceRef v, _PyTraceRef at, _PyTraceRef f, _PyTraceRef n, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_getattr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {v, at, f, n, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_poly_shape_ready(void)
+typedef struct { _PyTraceRef at; _PyTraceRef f; } _PyTraceV_leaf_poly_shape_ready;
+static inline _PyTraceV_leaf_poly_shape_ready
+_PyTraceV_leaf_poly_shape_ready_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_poly_shape_ready, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_poly_shape_ready, 2, 2);
+    return (_PyTraceV_leaf_poly_shape_ready){x[0], x[1]};
+}
+static inline _PyTraceV_leaf_poly_shape_ready
+_PyTraceV_leaf_poly_shape_ready_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_poly_shape_ready_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_poly_shape_ready
+_PyTraceV_leaf_poly_shape_ready_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_poly_shape_ready_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_poly_shape_ready(_PyTraceRef at, _PyTraceRef f)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_poly_shape_ready, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {at, f}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_value_getset_read(void)
+typedef struct { _PyTraceRef recipe; _PyTraceRef v; int64_t ncase; } _PyTraceV_leaf_value_getset_read;
+static inline _PyTraceV_leaf_value_getset_read
+_PyTraceV_leaf_value_getset_read_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_getset_read, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_value_getset_read, 2, 2);
+    return (_PyTraceV_leaf_value_getset_read){x[0], x[1], ins->imm};
+}
+static inline _PyTraceV_leaf_value_getset_read
+_PyTraceV_leaf_value_getset_read_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_value_getset_read_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_value_getset_read
+_PyTraceV_leaf_value_getset_read_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_value_getset_read_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_value_getset_read(_PyTraceRef recipe, _PyTraceRef v, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_getset_read, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {recipe, v}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_attr_frame_ready(void)
+typedef struct { _PyTraceRef t; _PyTraceRef r; } _PyTraceV_leaf_attr_frame_ready;
+static inline _PyTraceV_leaf_attr_frame_ready
+_PyTraceV_leaf_attr_frame_ready_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_attr_frame_ready, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_attr_frame_ready, 2, 2);
+    return (_PyTraceV_leaf_attr_frame_ready){x[0], x[1]};
+}
+static inline _PyTraceV_leaf_attr_frame_ready
+_PyTraceV_leaf_attr_frame_ready_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_attr_frame_ready_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_attr_frame_ready
+_PyTraceV_leaf_attr_frame_ready_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_attr_frame_ready_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_attr_frame_ready(_PyTraceRef t, _PyTraceRef r)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_attr_frame_ready, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {t, r}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_push_property(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef o; _PyTraceRef r; } _PyTraceV_leaf_push_property;
+static inline _PyTraceV_leaf_push_property
+_PyTraceV_leaf_push_property_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_push_property, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_push_property, 4, 4);
+    return (_PyTraceV_leaf_push_property){x[0], x[1], x[2], x[3]};
+}
+static inline _PyTraceV_leaf_push_property
+_PyTraceV_leaf_push_property_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_push_property_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_push_property
+_PyTraceV_leaf_push_property_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_push_property_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_push_property(_PyTraceRef t, _PyTraceRef f, _PyTraceRef o, _PyTraceRef r)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_push_property, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 4}, .args = {t, f, o, r}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_push_getattribute(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef o; _PyTraceRef n; _PyTraceRef r; } _PyTraceV_leaf_push_getattribute;
+static inline _PyTraceV_leaf_push_getattribute
+_PyTraceV_leaf_push_getattribute_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_push_getattribute, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_push_getattribute, 5, 5);
+    return (_PyTraceV_leaf_push_getattribute){x[0], x[1], x[2], x[3], x[4]};
+}
+static inline _PyTraceV_leaf_push_getattribute
+_PyTraceV_leaf_push_getattribute_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_push_getattribute_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_push_getattribute
+_PyTraceV_leaf_push_getattribute_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_push_getattribute_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_push_getattribute(_PyTraceRef t, _PyTraceRef f, _PyTraceRef o, _PyTraceRef n, _PyTraceRef r)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_push_getattribute, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 5}, .args = {t, f, o, n, r}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_attr_frame_claimable(void)
+typedef struct { _PyTraceRef t; _PyTraceRef o; _PyTraceRef n; } _PyTraceV_leaf_attr_frame_claimable;
+static inline _PyTraceV_leaf_attr_frame_claimable
+_PyTraceV_leaf_attr_frame_claimable_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_attr_frame_claimable, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_attr_frame_claimable, 3, 3);
+    return (_PyTraceV_leaf_attr_frame_claimable){x[0], x[1], x[2]};
+}
+static inline _PyTraceV_leaf_attr_frame_claimable
+_PyTraceV_leaf_attr_frame_claimable_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_attr_frame_claimable_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_attr_frame_claimable
+_PyTraceV_leaf_attr_frame_claimable_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_attr_frame_claimable_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_attr_frame_claimable(_PyTraceRef t, _PyTraceRef o, _PyTraceRef n)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_attr_frame_claimable, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 3}, .args = {t, o, n}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_push_attr_frame(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef o; _PyTraceRef n; } _PyTraceV_leaf_push_attr_frame;
+static inline _PyTraceV_leaf_push_attr_frame
+_PyTraceV_leaf_push_attr_frame_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_push_attr_frame, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_push_attr_frame, 4, 4);
+    return (_PyTraceV_leaf_push_attr_frame){x[0], x[1], x[2], x[3]};
+}
+static inline _PyTraceV_leaf_push_attr_frame
+_PyTraceV_leaf_push_attr_frame_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_push_attr_frame_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_push_attr_frame
+_PyTraceV_leaf_push_attr_frame_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_push_attr_frame_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_push_attr_frame(_PyTraceRef t, _PyTraceRef f, _PyTraceRef o, _PyTraceRef n)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_push_attr_frame, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 4}, .args = {t, f, o, n}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_poly_shape(void)
+typedef struct { _PyTraceRef fr; _PyTraceRef f; _PyTraceRef o; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_poly_shape;
+static inline _PyTraceV_leaf_poly_shape
+_PyTraceV_leaf_poly_shape_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_poly_shape, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_poly_shape, 4, 4);
+    return (_PyTraceV_leaf_poly_shape){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_poly_shape
+_PyTraceV_leaf_poly_shape_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_poly_shape_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_poly_shape
+_PyTraceV_leaf_poly_shape_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_poly_shape_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_poly_shape(_PyTraceRef fr, _PyTraceRef f, _PyTraceRef o, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_poly_shape, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {fr, f, o, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_classmethod_function(void)
+typedef struct { _PyTraceRef r; } _PyTraceV_leaf_classmethod_function;
+static inline _PyTraceV_leaf_classmethod_function
+_PyTraceV_leaf_classmethod_function_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classmethod_function, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_classmethod_function, 1, 1);
+    return (_PyTraceV_leaf_classmethod_function){x[0]};
+}
+static inline _PyTraceV_leaf_classmethod_function
+_PyTraceV_leaf_classmethod_function_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_classmethod_function_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_classmethod_function
+_PyTraceV_leaf_classmethod_function_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_classmethod_function_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_classmethod_function(_PyTraceRef r)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classmethod_function, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {r}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_poly_method(void)
+typedef struct { _PyTraceRef fr; _PyTraceRef f; _PyTraceRef o; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_poly_method;
+static inline _PyTraceV_leaf_poly_method
+_PyTraceV_leaf_poly_method_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_poly_method, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_poly_method, 4, 4);
+    return (_PyTraceV_leaf_poly_method){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_poly_method
+_PyTraceV_leaf_poly_method_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_poly_method_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_poly_method
+_PyTraceV_leaf_poly_method_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_poly_method_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_poly_method(_PyTraceRef fr, _PyTraceRef f, _PyTraceRef o, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_poly_method, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {fr, f, o, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_value_getmethod(void)
+typedef struct { _PyTraceRef v; _PyTraceRef n; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_value_getmethod;
+static inline _PyTraceV_leaf_value_getmethod
+_PyTraceV_leaf_value_getmethod_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_getmethod, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_value_getmethod, 3, 3);
+    return (_PyTraceV_leaf_value_getmethod){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_value_getmethod
+_PyTraceV_leaf_value_getmethod_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_value_getmethod_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_value_getmethod
+_PyTraceV_leaf_value_getmethod_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_value_getmethod_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_value_getmethod(_PyTraceRef v, _PyTraceRef n, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_value_getmethod, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {v, n, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_classify_getmethod(void)
+typedef struct { _PyTraceRef v; _PyTraceRef at; _PyTraceRef f; _PyTraceRef n; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_classify_getmethod;
+static inline _PyTraceV_leaf_classify_getmethod
+_PyTraceV_leaf_classify_getmethod_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_getmethod, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_classify_getmethod, 5, 5);
+    return (_PyTraceV_leaf_classify_getmethod){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_leaf_classify_getmethod
+_PyTraceV_leaf_classify_getmethod_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_classify_getmethod_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_classify_getmethod
+_PyTraceV_leaf_classify_getmethod_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_classify_getmethod_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_classify_getmethod(_PyTraceRef v, _PyTraceRef at, _PyTraceRef f, _PyTraceRef n, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_getmethod, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {v, at, f, n, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_poly_method_ready(void)
+typedef struct { _PyTraceRef at; _PyTraceRef f; } _PyTraceV_leaf_poly_method_ready;
+static inline _PyTraceV_leaf_poly_method_ready
+_PyTraceV_leaf_poly_method_ready_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_poly_method_ready, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_poly_method_ready, 2, 2);
+    return (_PyTraceV_leaf_poly_method_ready){x[0], x[1]};
+}
+static inline _PyTraceV_leaf_poly_method_ready
+_PyTraceV_leaf_poly_method_ready_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_poly_method_ready_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_poly_method_ready
+_PyTraceV_leaf_poly_method_ready_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_poly_method_ready_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_poly_method_ready(_PyTraceRef at, _PyTraceRef f)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_poly_method_ready, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {at, f}};
 }
 
 typedef struct { _PyTraceRef c; _PyTraceRef k; int64_t ncase; } _PyTraceV_leaf__PyEval_value_subscript;
@@ -3783,10 +4622,27 @@ _PyTraceB_leaf_open_iter(_PyTraceRef f, _PyTraceRef s, _PyTraceRef mode, int64_t
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_open_iter, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {f, s, mode}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_generic_step(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef it; _PyTraceRef c; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_generic_step;
+static inline _PyTraceV_leaf_generic_step
+_PyTraceV_leaf_generic_step_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_generic_step, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_generic_step, 5, 5);
+    return (_PyTraceV_leaf_generic_step){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_leaf_generic_step
+_PyTraceV_leaf_generic_step_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_generic_step_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_generic_step
+_PyTraceV_leaf_generic_step_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_generic_step_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_generic_step(_PyTraceRef t, _PyTraceRef f, _PyTraceRef it, _PyTraceRef c, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_generic_step, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, it, c, out_slot}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef g; int64_t ncase; } _PyTraceV_leaf_enter_for_generator;
@@ -3858,10 +4714,27 @@ _PyTraceB_leaf_enter_for_claimed(_PyTraceRef t, _PyTraceRef f, _PyTraceRef g)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_enter_for_claimed, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 3}, .args = {t, f, g}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_stop_iteration_event(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef receiver; _PyTraceRef v; int64_t ncase; } _PyTraceV_leaf_stop_iteration_event;
+static inline _PyTraceV_leaf_stop_iteration_event
+_PyTraceV_leaf_stop_iteration_event_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_stop_iteration_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_stop_iteration_event, 5, 5);
+    return (_PyTraceV_leaf_stop_iteration_event){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_leaf_stop_iteration_event
+_PyTraceV_leaf_stop_iteration_event_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_stop_iteration_event_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_stop_iteration_event
+_PyTraceV_leaf_stop_iteration_event_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_stop_iteration_event_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_stop_iteration_event(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef receiver, _PyTraceRef v, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_stop_iteration_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, at, receiver, v}};
 }
 
 typedef struct { _PyTraceRef v; } _PyTraceV_leaf_iter_by_index;
@@ -4048,10 +4921,27 @@ _PyTraceB_leaf_list_step_item(_PyTraceRef it, _PyTraceRef i, int64_t ncase)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_list_step_item, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {it, i}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_indexed_step(void)
+typedef struct { _PyTraceRef it; _PyTraceRef c; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_indexed_step;
+static inline _PyTraceV_leaf_indexed_step
+_PyTraceV_leaf_indexed_step_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_indexed_step, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_indexed_step, 3, 3);
+    return (_PyTraceV_leaf_indexed_step){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_indexed_step
+_PyTraceV_leaf_indexed_step_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_indexed_step_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_indexed_step
+_PyTraceV_leaf_indexed_step_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_indexed_step_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_indexed_step(_PyTraceRef it, _PyTraceRef c, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_indexed_step, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {it, c, out_slot}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef it; int64_t ncase; } _PyTraceV_leaf_slot_step;
@@ -4359,10 +5249,27 @@ _PyTraceB_leaf_backoff(_PyTraceRef f)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_backoff, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {f}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_install(void)
+typedef struct { _PyTraceRef at; _PyTraceRef f; _PyTraceRef c; int64_t ncase; } _PyTraceV_leaf_install;
+static inline _PyTraceV_leaf_install
+_PyTraceV_leaf_install_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_install, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_install, 3, 3);
+    return (_PyTraceV_leaf_install){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_install
+_PyTraceV_leaf_install_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_install_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_install
+_PyTraceV_leaf_install_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_install_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_install(_PyTraceRef at, _PyTraceRef f, _PyTraceRef c, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_install, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {at, f, c}};
 }
 
 static inline _PyTraceNode
@@ -4394,10 +5301,27 @@ _PyTraceB_leaf_list_append(_PyTraceRef list, _PyTraceRef item, int64_t ncase)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_list_append, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {list, item}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_restore_exception(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef e; } _PyTraceV_leaf_restore_exception;
+static inline _PyTraceV_leaf_restore_exception
+_PyTraceV_leaf_restore_exception_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_restore_exception, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_restore_exception, 4, 4);
+    return (_PyTraceV_leaf_restore_exception){x[0], x[1], x[2], x[3]};
+}
+static inline _PyTraceV_leaf_restore_exception
+_PyTraceV_leaf_restore_exception_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_restore_exception_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_restore_exception
+_PyTraceV_leaf_restore_exception_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_restore_exception_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_restore_exception(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef e)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_restore_exception, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 4}, .args = {t, f, at, e}};
 }
 
 typedef struct { _PyTraceRef z; int64_t ncase; } _PyTraceV_leaf_box_float;
@@ -4423,16 +5347,50 @@ _PyTraceB_leaf_box_float(_PyTraceRef z, int64_t ncase)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_box_float, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {z}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_branch_event(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef taken; int64_t ncase; } _PyTraceV_leaf_branch_event;
+static inline _PyTraceV_leaf_branch_event
+_PyTraceV_leaf_branch_event_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_branch_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_branch_event, 4, 4);
+    return (_PyTraceV_leaf_branch_event){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_branch_event
+_PyTraceV_leaf_branch_event_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_branch_event_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_branch_event
+_PyTraceV_leaf_branch_event_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_branch_event_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_branch_event(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef taken, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_branch_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, at, taken}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_poll(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; int64_t ncase; } _PyTraceV_leaf_poll;
+static inline _PyTraceV_leaf_poll
+_PyTraceV_leaf_poll_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_poll, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_poll, 3, 3);
+    return (_PyTraceV_leaf_poll){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_poll
+_PyTraceV_leaf_poll_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_poll_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_poll
+_PyTraceV_leaf_poll_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_poll_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_poll(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_poll, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, at}};
 }
 
 static inline _PyTraceNode
@@ -4907,16 +5865,50 @@ _PyTraceB_val_OwnerPresent(_PyTraceRef m)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_val_OwnerPresent, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {m}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_load_global(void)
+typedef struct { _PyTraceRef f; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_load_global;
+static inline _PyTraceV_leaf_load_global
+_PyTraceV_leaf_load_global_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_load_global, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_load_global, 2, 2);
+    return (_PyTraceV_leaf_load_global){x[0], x[1], ins->imm};
+}
+static inline _PyTraceV_leaf_load_global
+_PyTraceV_leaf_load_global_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_load_global_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_load_global
+_PyTraceV_leaf_load_global_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_load_global_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_load_global(_PyTraceRef f, _PyTraceRef n, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_load_global, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {f, n}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_classify_global(void)
+typedef struct { _PyTraceRef fr; _PyTraceRef at; _PyTraceRef f; _PyTraceRef n; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_classify_global;
+static inline _PyTraceV_leaf_classify_global
+_PyTraceV_leaf_classify_global_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_global, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_classify_global, 5, 5);
+    return (_PyTraceV_leaf_classify_global){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_leaf_classify_global
+_PyTraceV_leaf_classify_global_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_classify_global_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_classify_global
+_PyTraceV_leaf_classify_global_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_classify_global_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_classify_global(_PyTraceRef fr, _PyTraceRef at, _PyTraceRef f, _PyTraceRef n, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_classify_global, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {fr, at, f, n, out_slot}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef fr; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_load_name;
@@ -5149,10 +6141,27 @@ _PyTraceB_leaf_setup_annotations(_PyTraceRef t, _PyTraceRef fr, int64_t ncase)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_setup_annotations, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {t, fr}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_import_name(void)
+typedef struct { _PyTraceRef t; _PyTraceRef fr; _PyTraceRef n; _PyTraceRef level; _PyTraceRef fromlist; _PyTraceRef kind; int64_t ncase; } _PyTraceV_leaf_import_name;
+static inline _PyTraceV_leaf_import_name
+_PyTraceV_leaf_import_name_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_import_name, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_import_name, 6, 6);
+    return (_PyTraceV_leaf_import_name){x[0], x[1], x[2], x[3], x[4], x[5], ins->imm};
+}
+static inline _PyTraceV_leaf_import_name
+_PyTraceV_leaf_import_name_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_import_name_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_import_name
+_PyTraceV_leaf_import_name_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_import_name_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_import_name(_PyTraceRef t, _PyTraceRef fr, _PyTraceRef n, _PyTraceRef level, _PyTraceRef fromlist, _PyTraceRef kind, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_import_name, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 6}, .args = {t, fr, n, level, fromlist, kind}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef fr; _PyTraceRef m; _PyTraceRef n; int64_t ncase; } _PyTraceV_leaf_import_from;
@@ -5575,22 +6584,73 @@ _PyTraceB_leaf_resume_polls(_PyTraceRef kind)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_resume_polls, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {kind}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_instrument_if_stale(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; int64_t ncase; } _PyTraceV_leaf_instrument_if_stale;
+static inline _PyTraceV_leaf_instrument_if_stale
+_PyTraceV_leaf_instrument_if_stale_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_instrument_if_stale, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_instrument_if_stale, 3, 3);
+    return (_PyTraceV_leaf_instrument_if_stale){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_instrument_if_stale
+_PyTraceV_leaf_instrument_if_stale_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_instrument_if_stale_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_instrument_if_stale
+_PyTraceV_leaf_instrument_if_stale_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_instrument_if_stale_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_instrument_if_stale(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_instrument_if_stale, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, at}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_observe_if_stale(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; int64_t ncase; } _PyTraceV_leaf_observe_if_stale;
+static inline _PyTraceV_leaf_observe_if_stale
+_PyTraceV_leaf_observe_if_stale_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_observe_if_stale, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_observe_if_stale, 3, 3);
+    return (_PyTraceV_leaf_observe_if_stale){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_observe_if_stale
+_PyTraceV_leaf_observe_if_stale_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_observe_if_stale_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_observe_if_stale
+_PyTraceV_leaf_observe_if_stale_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_observe_if_stale_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_observe_if_stale(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_observe_if_stale, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, at}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_resume_event(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef kind; int64_t ncase; } _PyTraceV_leaf_resume_event;
+static inline _PyTraceV_leaf_resume_event
+_PyTraceV_leaf_resume_event_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_resume_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_resume_event, 4, 4);
+    return (_PyTraceV_leaf_resume_event){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_resume_event
+_PyTraceV_leaf_resume_event_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_resume_event_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_resume_event
+_PyTraceV_leaf_resume_event_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_resume_event_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_resume_event(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef kind, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_resume_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, at, kind}};
 }
 
 typedef struct { _PyTraceRef x; _PyTraceRef origin; int64_t ncase; } _PyTraceV_leaf_get_awaitable;
@@ -5662,10 +6722,27 @@ _PyTraceB_leaf_get_anext(_PyTraceRef aiter, int64_t ncase)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_get_anext, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {aiter}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_yield_event(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef v; int64_t ncase; } _PyTraceV_leaf_yield_event;
+static inline _PyTraceV_leaf_yield_event
+_PyTraceV_leaf_yield_event_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_yield_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_yield_event, 4, 4);
+    return (_PyTraceV_leaf_yield_event){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_leaf_yield_event
+_PyTraceV_leaf_yield_event_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_yield_event_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_yield_event
+_PyTraceV_leaf_yield_event_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_yield_event_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_yield_event(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef v, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_yield_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, at, v}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef g; _PyTraceRef v; int64_t ncase; } _PyTraceV_leaf_enter_generator;
@@ -5760,28 +6837,96 @@ _PyTraceB_leaf_generator_receiver(_PyTraceRef g)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_generator_receiver, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {g}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_send_virtual(void)
+typedef struct { _PyTraceRef recv; _PyTraceRef cur; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_send_virtual;
+static inline _PyTraceV_leaf_send_virtual
+_PyTraceV_leaf_send_virtual_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_send_virtual, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_send_virtual, 3, 3);
+    return (_PyTraceV_leaf_send_virtual){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_send_virtual
+_PyTraceV_leaf_send_virtual_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_send_virtual_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_send_virtual
+_PyTraceV_leaf_send_virtual_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_send_virtual_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_send_virtual(_PyTraceRef recv, _PyTraceRef cur, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_send_virtual, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {recv, cur, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_send_step(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef recv; _PyTraceRef cur; _PyTraceRef sent; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_leaf_send_step;
+static inline _PyTraceV_leaf_send_step
+_PyTraceV_leaf_send_step_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_send_step, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_send_step, 6, 6);
+    return (_PyTraceV_leaf_send_step){x[0], x[1], x[2], x[3], x[4], x[5], ins->imm};
+}
+static inline _PyTraceV_leaf_send_step
+_PyTraceV_leaf_send_step_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_send_step_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_send_step
+_PyTraceV_leaf_send_step_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_send_step_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_send_step(_PyTraceRef t, _PyTraceRef f, _PyTraceRef recv, _PyTraceRef cur, _PyTraceRef sent, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_send_step, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 6}, .args = {t, f, recv, cur, sent, out_slot}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_send_stop_event(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef recv; _PyTraceRef val; int64_t ncase; } _PyTraceV_leaf_send_stop_event;
+static inline _PyTraceV_leaf_send_stop_event
+_PyTraceV_leaf_send_stop_event_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_send_stop_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_send_stop_event, 5, 5);
+    return (_PyTraceV_leaf_send_stop_event){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_leaf_send_stop_event
+_PyTraceV_leaf_send_stop_event_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_send_stop_event_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_send_stop_event
+_PyTraceV_leaf_send_stop_event_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_send_stop_event_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_send_stop_event(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef recv, _PyTraceRef val, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_send_stop_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {t, f, at, recv, val}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_send_exit_event(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; int64_t ncase; } _PyTraceV_leaf_send_exit_event;
+static inline _PyTraceV_leaf_send_exit_event
+_PyTraceV_leaf_send_exit_event_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_send_exit_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_send_exit_event, 3, 3);
+    return (_PyTraceV_leaf_send_exit_event){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_send_exit_event
+_PyTraceV_leaf_send_exit_event_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_send_exit_event_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_send_exit_event
+_PyTraceV_leaf_send_exit_event_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_send_exit_event_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_send_exit_event(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_send_exit_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, at}};
 }
 
 typedef struct { _PyTraceRef t; } _PyTraceV_leaf_relation_of;
@@ -6572,16 +7717,50 @@ _PyTraceB_leaf_validate_slot(_PyTraceRef f, _PyTraceRef v, int64_t ncase)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_validate_slot, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 2}, .args = {f, v}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_jump_event(void)
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; int64_t ncase; } _PyTraceV_leaf_jump_event;
+static inline _PyTraceV_leaf_jump_event
+_PyTraceV_leaf_jump_event_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_jump_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_jump_event, 3, 3);
+    return (_PyTraceV_leaf_jump_event){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_leaf_jump_event
+_PyTraceV_leaf_jump_event_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_jump_event_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_jump_event
+_PyTraceV_leaf_jump_event_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_jump_event_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_jump_event(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_jump_event, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, at}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_leaf_goes_back(void)
+typedef struct { _PyTraceRef at; _PyTraceRef to; } _PyTraceV_leaf_goes_back;
+static inline _PyTraceV_leaf_goes_back
+_PyTraceV_leaf_goes_back_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_goes_back, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_goes_back, 2, 2);
+    return (_PyTraceV_leaf_goes_back){x[0], x[1]};
+}
+static inline _PyTraceV_leaf_goes_back
+_PyTraceV_leaf_goes_back_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_goes_back_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_goes_back
+_PyTraceV_leaf_goes_back_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_goes_back_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_goes_back(_PyTraceRef at, _PyTraceRef to)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_goes_back, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {at, to}};
 }
 
 typedef struct { _PyTraceRef fr; _PyTraceRef slot; } _PyTraceV_leaf_unbound_local;

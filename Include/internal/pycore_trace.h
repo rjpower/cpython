@@ -74,9 +74,11 @@ typedef enum {
  * kernels, instructions per loop with tracing on over off: ratios of 1, 2, 4
  * and 8 passes leave regex_compile at 1.006, 1.003, 1.003, 1.003 and fannkuch
  * at 1.000, where no rule gives 1.37 and 1.12; the winning loops
- * (unpack_sequence) run 160 passes or more per exit. */
+ * (unpack_sequence) run 160 passes or more per exit.  With calls inlined,
+ * an inner list comprehension of comprehensions runs 6 passes per exit:
+ * 4 leaves that kernel at 1.031 and 8 at 1.003 (geomean 0.992 and 0.991). */
 #define _PyTRACE_THRASH_WINDOW  1024
-#define _PyTRACE_THRASH_ITERS   4
+#define _PyTRACE_THRASH_ITERS   8
 
 typedef enum {
     _PyTRACE_COUNTING,

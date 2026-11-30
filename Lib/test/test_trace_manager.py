@@ -397,7 +397,7 @@ class TestDefaultModeRules(unittest.TestCase):
         """, jit="always", trace="on")
         (entries, aborts), (steady_entries, steady_aborts) = got
         # A third of the iterations leave the trace: its window of 1024
-        # exits spans about 3000 passes, under 4 per exit
+        # exits spans about 3000 passes, under 8 per exit
         self.assertEqual(entries, [(BLACKLISTED, 4, False)])
         self.assertEqual(aborts.get("thrash"), 1)
         # A loop that runs hundreds of iterations per exit keeps its trace

@@ -17,6 +17,16 @@
    puts a phi for each written home after it, expands the iteration, and
    closes the loop at the backedge word with trace.PollGuard.
 
+   A side trace's log (jit.md 6.11) starts at its parent's exit word and
+   ends where the next word is the root's header.  It compiles in the same
+   two walks with no loop: the homes are loaded and their kinds guarded at
+   the start (the log's entry facts are not folded: the exit drains
+   finalizers after it writes the homes); the written homes are dirty from
+   there on; every
+   backedge in the log is a poll; and the trace ends with trace.Link, whose
+   snapshot resumes before the header, where the manager links it to the
+   root.
+
    Ownership of the loop-carried homes: the phi's entry value takes the
    home's ownership, and the frame's slot is dirty from the header on,
    exactly as the backend's dirty-home invariant states (pycore_trace_ir.h).
@@ -116,6 +126,9 @@ typedef struct {
     const _PyIRWord *words;
     int nslots;
     int analysis;           // the first walk, into a scratch trace
+    int side;               // a side trace's log
+    uint32_t start;         // the word the trace starts at, where its entry
+                            // guards resume
     _PyTraceIR *ir;
     int64_t consts[_PyTRACE_TPL_NCONSTS];
     known_t *known;
@@ -668,8 +681,11 @@ load_home(compiler *c, int slot, int tag, int owned)
     if (failed(c)) {
         return _PyTRACE_NO_REF;
     }
+    /* A side trace guards its homes too: its parent's facts at the exit
+     * (the log's entry facts) do not hold at its start, since the exit
+     * drains finalizers, which may rebind a home, after it writes them */
     int kind = tag_kind(tag);
-    if (kind_guard(c, r, kind, c->log->header) < 0) {
+    if (kind_guard(c, r, kind, c->start) < 0) {
         return _PyTRACE_NO_REF;
     }
     /* No snapshot holds the value before its guard: the guard's kind holds
@@ -1887,7 +1903,7 @@ expand_word(compiler *c)
 static int
 expand_backedge(compiler *c, int last)
 {
-    if (!last) {
+    if (!last || c->side) {
         if (c->analysis) {
             return 0;
         }
@@ -1994,8 +2010,41 @@ admits(compiler *c, const _PyTraceTpl *t)
     return 1;
 }
 
+/* Whether the logged facts satisfy t's admission facts */
+static int
+facts_admit(compiler *c, const _PyTraceTpl *t)
+{
+    for (int i = 0; i < t->nadmits; i++) {
+        const _PyTraceTplAdmit *a = &tpl_admits[t->admits + i];
+        for (int m = 0; m < c->entry->nfacts; m++) {
+            const _PyTraceFact *f = &c->entry->facts[m];
+            if (f->operand == a->position && !fact_holds(f, a->fact, (uintptr_t)a->type)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* The template of the generic arm of handler's family (the arm with
+ * candidates), or NULL */
+static const _PyTraceTpl *
+generic_template(int handler)
+{
+    int family = _PyRop_Arms[handler - ROP_FIRST_HANDLER].family;
+    for (int i = 0; i < ROP_NUM_ARMS; i++) {
+        if (_PyRop_Arms[i].family == family && tpl_templates[i].ncands > 0) {
+            return &tpl_templates[i];
+        }
+    }
+    return NULL;
+}
+
 /* The template to expand for the logged word: its arm's, or for a generic
- * arm the first candidate, in the adaptation's order, that admits it */
+ * arm the first candidate, in the adaptation's order, that admits it.  A
+ * word whose arm's admission facts the log contradicts missed: the
+ * family's generic arm ran it (as _PyEval_JitMiss does), which the log
+ * compiles as that arm's admitted candidate. */
 static const _PyTraceTpl *
 template_for_entry(compiler *c)
 {
@@ -2003,6 +2052,12 @@ template_for_entry(compiler *c)
     if (t == NULL) {
         (void)refuse(c, "handler %u has no arm", (unsigned)c->entry->arm);
         return NULL;
+    }
+    if (t->traceable && t->ncands == 0 && !facts_admit(c, t)) {
+        const _PyTraceTpl *g = generic_template(c->entry->arm);
+        if (g != NULL) {
+            t = g;
+        }
     }
     if (t->traceable || t->ncands == 0) {
         if (!t->traceable) {
@@ -2040,9 +2095,12 @@ walk(compiler *c)
         if (status < 0) {
             return -1;
         }
-        if (c->k == log->nentries - 1 && !c->tpl->backedge) {
+        if (c->k == log->nentries - 1 && !c->tpl->backedge && !c->side) {
             return refuse(c, "the loop closes at a word that is not a backedge");
         }
+    }
+    if (c->side && c->entry->next != log->header) {
+        return refuse(c, "the side trace does not end at the root's header");
     }
     return 0;
 }
@@ -2103,6 +2161,43 @@ emit_loop(compiler *c)
         set_home(c, slot, phi);
     }
     return walk(c);
+}
+
+/* The second walk of a side log: the loads of the homes it reads or
+ * writes, the written ones dirty from the start, then the words and the
+ * link at the root's header */
+static int
+emit_side(compiler *c)
+{
+    c->thread = emit(c, _PyTRACE_OP_trace_Thread, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+                     _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
+    c->frame = emit(c, _PyTRACE_OP_trace_Frame, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+                    _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
+    for (int slot = 0; slot < c->nslots; slot++) {
+        if (c->cleared[slot]) {
+            c->home[slot] = konst(c, _PyTRACE_REP_WORD, 0);
+        }
+        else if (c->read_first[slot] || c->written[slot]) {
+            c->home[slot] = load_home(c, slot, c->tag[slot], c->written[slot]);
+            if (failed(c)) {
+                return -1;
+            }
+        }
+    }
+    /* A written home's load took the slot's count: exits write it back
+     * until the trace writes the home */
+    for (int slot = 0; slot < c->nslots; slot++) {
+        if (c->written[slot] && !c->cleared[slot]) {
+            set_home(c, slot, c->home[slot]);
+        }
+    }
+    if (walk(c) < 0) {
+        return -1;
+    }
+    uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->log->header);
+    emit(c, _PyTRACE_OP_trace_Link, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
+         NULL, 0);
+    return failed(c) ? -1 : 0;
 }
 
 static int
@@ -2194,6 +2289,8 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     c.written = c.read_first + n;
     c.tag = c.written + n;
     c.cleared = c.tag + n;
+    c.side = log->side;
+    c.start = log->side ? log->entries[0].word : log->header;
 
     /* The first walk, into a scratch trace */
     _PyTraceIR *ir = _PyTraceIR_New(0);
@@ -2223,8 +2320,14 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
         if (!c.written[slot] || h == _PyTRACE_NO_REF) {
             continue;
         }
-        c.cleared[slot] = is_const(&c, h) && ir->ins[h].rep == _PyTRACE_REP_WORD &&
-                          const_value(&c, h) == 0;
+        /* A loop's temporary that is NULL at the iteration's end is NULL at
+           the header.  A side trace carries nothing round a loop; a
+           temporary it writes before it reads is dead at its start, and a
+           dead temporary is NULL (a word writes a temporary without closing
+           it) */
+        c.cleared[slot] = c.side ? !c.read_first[slot] && slot >= _PyCode_IRFixed(c.code)
+                                 : is_const(&c, h) && ir->ins[h].rep == _PyTRACE_REP_WORD &&
+                                   const_value(&c, h) == 0;
         /* A home the iteration writes before it reads it has no logged tag:
            its entry is guarded with the kind of the value the iteration
            leaves there, so that the phi has one kind round the loop */
@@ -2261,7 +2364,7 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     c.analysis = 0;
     reset_frame_state(&c);
     memset(c.known, 0, c.known_cap * sizeof(known_t));
-    status = emit_loop(&c);
+    status = c.side ? emit_side(&c) : emit_loop(&c);
     if (status == 0) {
         ir->opt = *_PyTraceOpt_Stats(c.opt);
         /* The guards guard() found passed are the engine's too */

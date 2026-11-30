@@ -671,9 +671,12 @@ PASS_STEPS = [("none", 0), ("load CSE", LOAD_CSE), ("forwarding", LOAD_CSE | FOR
               ("DCE", LOAD_CSE | FORWARD | REFCOUNT | DCE), ("sharing", ALL)]
 
 
-def child(source, mode):
+def child(source, mode, sides=False):
+    """Run source in a child; the programs that read the thread's last log
+    grow no side traces"""
     from test import test_trace_compile
-    script = textwrap.dedent(test_trace_compile.PRELUDE) + "\n" + textwrap.dedent(source)
+    script = (textwrap.dedent(test_trace_compile.PRELUDE) +
+              ("\n" if sides else test_trace_compile.NO_SIDES) + textwrap.dedent(source))
     res = script_helper.assert_python_ok(
         "-c", script, PYTHON_JIT="always", PYTHON_TRACE=mode, __isolated=False)
     return ast.literal_eval(res.out.decode().splitlines()[-1])
@@ -687,7 +690,8 @@ class DifferentialTests(unittest.TestCase):
     def run_loops(self, mode):
         rows = {}
         for mask in (0, ALL):
-            rows[mask] = child(DIFF_PROGRAM.format(mask=mask, loops=DIFF_LOOPS), mode)
+            rows[mask] = child(DIFF_PROGRAM.format(mask=mask, loops=DIFF_LOOPS), mode,
+                               sides=True)
         for off, on in zip(rows[0], rows[ALL]):
             with self.subTest(mode=mode, loop=f"{off[0]}({off[1]})"):
                 self.assertEqual(on, off)

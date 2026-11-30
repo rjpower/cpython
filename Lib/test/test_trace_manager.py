@@ -71,8 +71,9 @@ PRELUDE = """
     def prepare(threshold, fn=loop, call=hot):
         # Warm fn up until its unit is steady (the first compiles follow
         # the specialisation of its words), then stop recompiles, which
-        # would re-arm the counter, and arm the backedge's counter
-        t.trace_configure(10**6)
+        # would re-arm the counter, and arm the backedge's counter.  The
+        # installed traces grow no side traces (test_trace_side's topic).
+        t.trace_configure(10**6, 0)
         steady = last = 0
         for i in range(2000):
             call((100, 49, 1, 10, 1000)[i % 5])

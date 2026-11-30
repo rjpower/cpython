@@ -2180,6 +2180,21 @@ The recorder, the trace manager, the backend, compilation from the log,
 the optimizer with its pass framework, one fact authority, side traces
 and residual calls are in place.  The next steps follow.
 
+Two changes to the trace IR's representation come before item 1:
+- **One compile zone.**  A compilation's memory (the trace's arrays, the
+  analyses, the rewriter's tables, the verifier's and the backend's
+  scratch) comes from one arena, reset after the trace is installed, as
+  V8's Zone; the compiled trace's exit data is one block.
+- **Named operands and immediates.**  Every trace op's operands are named
+  from its `.rop` signature, and readers take a generated view of an
+  instruction (`v.a`, `v.b`, a constant's `value`, a field op's `at`)
+  in place of indexed reads and an immediate whose meaning depends on the
+  op.
+
+Item 1 starts with snapshots that describe a stack of frames: each frame's
+pointer, code, resume point and homes, with an explicit restore action
+per home, as LuaJIT's snapshot frames and V8's FrameState chain.
+
 | # | Item | Goal | Size | Depends on | Unblocks |
 |---|---|---|---|---|---|
 | 1 | **Inlining, or a frame-push residual entry** | The inlining rule of §6.6 for `frame.Enter` sites with real frames, the continuation guard, and generic-site targets.  The alternative is a residual entry that pushes the callee's frame and enters its code without a C activation.  Either lets `on` mode record through calls; the call rule of §6.1 is then removed. | L (Opus) | the remaining helpers (§8.2) for the sites they cover | gains on call-carrying loops |

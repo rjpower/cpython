@@ -6,17 +6,19 @@ extensions. Preserve Python behavior, explicit ownership and useful
 observation APIs.
 
 Selected runtime: `pyjit/golden`, the one running golden branch, at
-`32c618f03d7` (tag `pyjit-golden-20261129-jitprep91`), selected on
-2026-11-29.  It is the JIT design's preparation (round ir91) on the rir90
-runtime: register families written in namespaced SSA over declared
-layouts and field operations, declared facts and leaves, one speculation
-construct, implicit allocation failure and a per-thread finalizer queue,
-generating a tail-calling interpreter and a copy-and-patch baseline JIT.
-On the timed all-29 geomean against golden87 with its JIT off, its
-interpreter runs 0.985 and its default warm-up mode 0.962 (cold 1.006).
-Against the previous golden (`1b22f7f63c7`, tag
-`pyjit-golden-20261128-methodjit90`), timed in the same session, they run
-0.968 and 0.977 (cold 1.018).  golden87 (`684a98eb30e`, tag
+`3e5affd9dde` (tag `pyjit-golden-20261130-tracing92`), selected on
+2026-11-30.  It is the first tracing JIT (round tj92) on the ir91 runtime:
+recording into a path log in the observing evaluator, compilation from the
+arms' own templates to an SSA trace IR, a pass framework with one fact
+authority that the verifier proves, snapshots and exits through the
+frame's homes, side traces and residual calls, on register families that
+generate a tail-calling interpreter and a copy-and-patch baseline JIT.
+`PYTHON_TRACE` is off by default.  Against the previous golden
+(`32c618f03d7`, tag `pyjit-golden-20261129-jitprep91`), timed in the same
+session on the all-29 geomean, its interpreter runs 1.001, its default
+mode 1.003 and its default mode with tracing on 1.001: tracing is at
+parity, because the default mode does not trace a loop that calls Python
+until calls inline.  golden87 (`684a98eb30e`, tag
 `pyjit-golden-20261123-contract87`) ran 0.876 of upstream's time and stays
 the timing control.  Earlier goldens are tags (`pyjit-golden-*`).
 
@@ -31,8 +33,11 @@ families before the compilers:
    from the interpreter's own arms, one form per arm; every word boundary
    is an interpreter state, so it needs no deoptimization.
 3. **The DSL on JIT-visible primitives, then a tracing JIT** (designed:
-   [JIT design](design/jit.md); its preparation, §8.1 and §8.2, is done:
-   the selected runtime; the tracing JIT, §8.3, is round tj92).  The
+   [JIT design](design/jit.md); its preparation and the first tracing JIT
+   are done: the selected runtime; round tj93 cleans the trace IR's
+   representation (one compile zone, named trace operands) and brings
+   calls into traces by inlining, §8.1 item 1, with snapshots that
+   describe a stack of frames).  The
    families gain declared object layouts, field loads and stores,
    allocation, bounded loops and one speculation construct, so a type
    check or a list step is loads, stores and guards that every tier can

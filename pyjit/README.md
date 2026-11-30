@@ -11,14 +11,15 @@ Read the [goal](GOAL.md), [active plan](issues/interpreter-performance56/plan.md
 in that order. The [roadmap](ROADMAP.md) gives stage outcomes; [process](PROCESS.md)
 and [handoff](HANDOFF.md) explain development and runtime coordination.
 
-**Current work (2026-11-29):** the [rir90 plan](design/proposals/rir90.md)
+**Current work (2026-11-30):** the [rir90 plan](design/proposals/rir90.md)
 moved semantics to register families, a typed language that generates the
 tail-calling interpreter and the copy-and-patch baseline JIT's stencils.
-The [JIT design](design/jit.md)'s preparation (round ir91: the DSL
-refactor onto JIT-visible primitives and the runtime-model changes) is
-done and selected as `pyjit/golden` at `32c618f03d7`.  Its interpreter
-runs 0.985 of golden87's time and its default mode 0.962
-([status](STATUS.md)).  Round tj92 builds the tracing JIT.
+The [JIT design](design/jit.md)'s first tracing JIT (round tj92: recording,
+compilation from the arms' templates, the pass framework, snapshots, side
+traces, residual calls) is selected as `pyjit/golden` at `3e5affd9dde`,
+with `PYTHON_TRACE` off by default; against the previous golden it is at
+parity in every mode ([status](STATUS.md)).  Round tj93 cleans the trace
+IR's representation and brings calls into traces by inlining.
 
 **Earlier (2026-11-23):** [regions89](issues/register-semantics59/regions89.md):
 every handler, stub, helper and primitive carries declared contracts that
@@ -64,8 +65,8 @@ upstream's time ([results](issues/register-semantics59/gap82.md#results)). The
 lists the phases and [handoff](HANDOFF.md) the worktrees.
 
 The selected runtime is `pyjit/golden`, the one running golden branch, at
-`32c618f03d7` (tag `pyjit-golden-20261129-jitprep91`), selected on
-2026-11-29.  Golden87 (`684a98eb30e`) is the timing control; earlier
+`3e5affd9dde` (tag `pyjit-golden-20261130-tracing92`), selected on
+2026-11-30.  Golden87 (`684a98eb30e`) is the timing control; earlier
 goldens are tags (`pyjit-golden-*`).
 Both independently implemented
 [execution-state72](design/proposals/execution-state72.md) units are closed and

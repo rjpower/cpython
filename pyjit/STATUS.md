@@ -2,28 +2,23 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `32c618f03d7`, 2026-11-29** (tag
-`pyjit-golden-20261129-jitprep91`).  This is round ir91, the JIT design's
-preparation (below).  `pyjit/golden` is the one running golden branch;
-earlier goldens are tags, the last `1b22f7f63c7`
-(`pyjit-golden-20261128-methodjit90`).  Timing (all-29, four rounds, CPU
-15, at `d800a041b9f`; the last merge after it folds one constant and
-changes no other hot code):
-- against golden87 with its JIT off: the interpreter runs 0.985, and the
-  default warm-up mode 0.962 warm and 1.006 cold;
-- against the previous golden timed in the same session: 0.968, 0.977 and
-  1.018.
+**Selected: `pyjit/golden` at `3e5affd9dde`, 2026-11-30** (tag
+`pyjit-golden-20261130-tracing92`).  This is round tj92, the first tracing
+JIT (below), with `PYTHON_TRACE` off by default.  `pyjit/golden` is the one
+running golden branch; earlier goldens are tags, the last `32c618f03d7`
+(`pyjit-golden-20261129-jitprep91`).  Timing (all-29, two rounds, CPU 15,
+at `ed48f9c1853`; the one commit after it changes a test) against the
+previous golden in the same session: the interpreter 1.001, the default
+mode 1.003, the default mode with tracing on 1.001.  unpack_sequence
+(1.13-1.19 in every mode) and logging_silent (1.12 in the default mode)
+are over 5% at the golden's instruction counts, from code placement; the
+user accepted them at promotion.
 
-The full suites pass on release, assert and clang-21 with the JIT `on`,
-`always` and off.  Two tests failed once under load and pass alone:
-`test_asyncio`'s `test_create_connection_local_addr_skip_different_family`
-(clang `on`) and `test_external_inspection` (clang off, early suites).
-`lower_all` under the verifier lowers 109,645 code objects with no errors.
-Two outliers run the same instructions in more cycles: spectral_norm
-(1.097 with the JIT off), where gcc vectorizes the frame push's
-`datastack_top`/`datastack_limit` pair and a 16-byte load misses store
-forwarding (unit SV of tj92 fixes it), and comprehensions (1.057), with
-30% more icache misses (`E59/ir91/perf/join-outliers-d800a04.md`).
+The join's full suites pass on release and clang with the JIT and tracing
+`on` and on release with both off (176,397 tests).  With both `always`,
+release and assert fail only `test_external_inspection`'s popped-frame
+check, which `3e5affd9dde` fixes (the module passes on release and assert
+in every mode).
 
 **Timing control: golden87, 2026-11-23.** `684a98eb30e` (`pyjit/round87-golden`,
 tag `pyjit-golden-20261123-contract87`, pushed) is
@@ -47,9 +42,28 @@ shared native-call site. Startup is 79.0M instructions for `-I -S -c pass`
 (golden86 37.5M): the cost of first-call lowering, which the user accepts.
 The full suites show known failures only.
 
-**Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
-the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`3e5affd9dde`, pushed; merge checks green).
+**Active: tj93, calls in traces, 2026-11-30.**  Round tj93 cleans the
+trace IR's representation, then brings calls into traces by inlining
+([JIT design](design/jit.md) §6.6, §8.1 item 1).  Integration branch
+`pyjit/tj93` at the golden.  The representation review is loom artifact
+`trace-ir-walkthrough`.
+- Running: one compile zone for a compilation's memory, in place of about
+  170 separate allocations and their frees (ZN); named operands and
+  immediates for every trace op, generated from the `.rop` signatures, and
+  the unused `trace.CallResidual` removed (NM); inlining, starting with
+  snapshots that describe a stack of frames and real frames pushed by the
+  trace, then exact, bound-method and plan calls with their returns, and
+  the default mode recording through calls it can inline (IN, design
+  first).
+- The round closes at a safe point: the join's suites and timing against
+  `3e5affd9dde`, then the user's call on promotion and on `PYTHON_TRACE`'s
+  default.
+
+Plan, rules and briefs: `E59/tj93`.
+
+**Closed: tj92, the first tracing JIT, 2026-11-29 to 2026-11-30.**  Round
+tj92 built the [JIT design](design/jit.md)'s first tracing JIT on the
+ir91 golden; it is the selected runtime at `3e5affd9dde`.
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -185,13 +199,11 @@ branch `pyjit/tj92` (`3e5affd9dde`, pushed; merge checks green).
   one authority for facts that the verifier proves, folding behind the
   optimizer's emission interface, bounds on alias queries, and six local
   defects.
-- Next: the promotion call (loom artifact `tj92-readout`). The
-  geomeans are at parity; two kernels miss the 5% bound through layout,
-  so the user decides. Recommended: promote `3e5affd9dde`, keep
-  `PYTHON_TRACE` off by default, and start the next round with inlining.
+- The user promoted `3e5affd9dde` on 2026-11-30 (loom artifact
+  `tj92-readout`), with `PYTHON_TRACE` off by default until timing of the
+  default mode shows tracing pays.
 
-`PYTHON_TRACE` stays `off` by default until timing of the default `on`
-mode shows tracing pays.  Plan, rules and briefs: `E59/tj92`.
+Plan, rules, briefs, reports and evidence: `E59/tj92`.
 
 **Closed: ir91, the JIT design's preparation work, 2026-11-28 to
 2026-11-29.** The user

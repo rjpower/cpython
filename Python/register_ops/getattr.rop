@@ -13,7 +13,7 @@ point py.GetAttr.Done(current, next_head, clear) keep() spent(obj) defs(dst);
 point py.GetAttr.Returned(caller, next_head, clear) keep() spent(obj) defs(dst);
 
 arm py.GetAttr.Instance inline over(locals: TL; rest) entry(instance)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry.kind), read(entry.type_version), read(entry.offset))
   exits(next, miss)
 {
@@ -67,14 +67,15 @@ leaf @value_getattr(%v: B, %n: Name)
 // stands for.  Arms that are not written nominate "none".
 leaf @classify_getattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(instance(%r: Recipe<Attr>), shape(%r: Recipe<Attr>), module(%r: Recipe<Attr>), hint(%r: Recipe<Attr>), value_slot(%r: Recipe<Attr>), pointer_slot(%r: Recipe<Attr>), class_(%r: Recipe<Attr>), nondescriptor_values(%r: Recipe<Attr>), nondescriptor_no_dict(%r: Recipe<Attr>), getset(%r: Recipe<Attr>), property(%r: Recipe<Attr>), getattribute_overridden(%r: Recipe<Attr>), none())
-  effects(reads, writes)
+  effects(reads, writes(AttrEntry.*, Type.version, Function.version, Code.*, DictKeys.version))
   feedback(read(entry), write(entry))
   c _PyAttr_ClassifyGetAttr as case_index
   evidence(
     review: "specialize.c attr_classify: runs _Py_Specialize_LoadAttr with its handler choice"
             "collected; the case is the choice, the recipe is the entry it wrote.",
     contract: "Writes the site's entry and poly table and sets no handler. No Python runs: the"
-              "lookups are NoAlloc.");
+              "lookups are NoAlloc."
+              "Writes: the site's entry and poly rows (attr_classify, fb_record), type and function version tags, the keys' version of a module dictionary (_PyDict_GetKeysVersionForCurrentState) and the lowering of a callee's code.");
 
 leaf @poly_shape_ready(%at: Site, %f: Fb<Attr>)
   -> Bool
@@ -90,7 +91,7 @@ leaf @poly_shape_ready(%at: Site, %f: Fb<Attr>)
 // nominate by evidence, and select poly when the site's table is ready.
 macro fb.AdaptBeforeUseGetattr(%f: Fb<Attr>, o: Src, %n: Name)
   cases(run(), cold changed(%t: Ticket<Attr>))
-  effects(reads, writes)
+  effects(reads, writes(AttrEntry.*, Code.*, DictKeys.version, Function.version, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -235,7 +236,7 @@ leaf @attr_frame_ready(%t: Thread, %r: Recipe<Attr>)
 
 leaf @push_property(%t: Thread, %f: Frame, %at: Site, o: Src, %r: Recipe<Attr>)
   -> NewFrame
-  effects(reads, writes, releases(nodrain))
+  effects(reads, writes(Frame.*, Thread.*), releases(nodrain))
   spends(o)
   c _PyAttr_PushProperty as pointer
   evidence(
@@ -244,11 +245,12 @@ leaf @push_property(%t: Thread, %f: Frame, %at: Site, o: Src, %r: Recipe<Attr>)
     contract: "Infallible: the guards checked the version and the frame space. A local owner is"
               "counted."
               "No deallocation: the owner moves or is counted, and the new frame takes the"
-              "function's count; no finalizer or weakref callback is reachable.");
+              "function's count; no finalizer or weakref callback is reachable."
+              "Writes: the caller's owner home, the new frame and the thread's arena (_PyAttr_PushFunction, _PyFrame_PushUnchecked).");
 
 leaf @push_getattribute(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name, %r: Recipe<Attr>)
   -> NewFrame
-  effects(reads, writes, releases(nodrain))
+  effects(reads, writes(Frame.*, Thread.*), releases(nodrain))
   spends(o)
   c _PyAttr_PushGetattribute as pointer
   evidence(
@@ -257,7 +259,8 @@ leaf @push_getattribute(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name, %r: 
     contract: "Infallible: the guards checked the version and the frame space. A local owner is"
               "counted."
               "No deallocation: the owner moves or is counted, and the new frame takes the"
-              "function's count; no finalizer or weakref callback is reachable.");
+              "function's count; no finalizer or weakref callback is reachable."
+              "Writes: as push_property (_PyAttr_PushGetattribute).");
 
 arm py.GetAttr.Property split entry(property)
   effects(runs_python, reads, writes, releases, switches_frame)
@@ -320,7 +323,7 @@ leaf @attr_frame_claimable(%t: Thread, %o: B, %n: Name)
 
 leaf @push_attr_frame(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name)
   -> NewFrame
-  effects(reads, writes, releases(nodrain))
+  effects(reads, writes(Frame.*, Thread.*), releases(nodrain))
   spends(o)
   c _PyAttr_PushFrame as pointer
   evidence(
@@ -329,7 +332,8 @@ leaf @push_attr_frame(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name)
     contract: "Infallible after attr_frame_claimable with no Python run between. A local owner is"
               "counted."
               "No deallocation: the owner moves or is counted, and the new frame takes the"
-              "function's count; no finalizer or weakref callback is reachable.");
+              "function's count; no finalizer or weakref callback is reachable."
+              "Writes: as push_property (_PyAttr_PushFrame).");
 
 arm py.GetAttr.Generic split
   effects(runs_python, reads, writes, raises, releases on (dst), switches_frame)
@@ -403,7 +407,7 @@ leaf @poly_shape(%fr: Frame, %f: Fb<Attr>, %o: Obj)
               "that it matched.");
 
 arm py.GetAttr.Shape inline over(locals: TL; rest) entry(shape)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry.kind), read(entry.type_version), read(entry.shape), read(entry.offset))
   exits(next, miss)
 {
@@ -428,7 +432,7 @@ arm py.GetAttr.Shape inline over(locals: TL; rest) entry(shape)
 
 // Two to four compatible recipes of one site: the row of the owner's type
 arm py.GetAttr.PolyShape inline over(locals: TL; rest)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry))
   exits(next, miss)
 {
@@ -649,7 +653,7 @@ leaf @classmethod_function(%r: Recipe<Attr>)
     contract: "Reads the classmethod; absent unless it wraps a Python function.");
 
 arm py.GetAttr.Module inline entry(module)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry))
   exits(next, miss)
 {
@@ -670,7 +674,7 @@ arm py.GetAttr.Module inline entry(module)
 }
 
 arm py.GetAttr.Hint inline entry(hint)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry))
   exits(next, miss)
 {
@@ -691,7 +695,7 @@ arm py.GetAttr.Hint inline entry(hint)
 }
 
 arm py.GetAttr.ValueSlot inline over(locals: TL; rest) entry(value_slot)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry))
   exits(next, miss)
 {
@@ -714,7 +718,7 @@ arm py.GetAttr.ValueSlot inline over(locals: TL; rest) entry(value_slot)
 }
 
 arm py.GetAttr.PointerSlot inline entry(pointer_slot)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry))
   exits(next, miss)
 {
@@ -737,7 +741,7 @@ arm py.GetAttr.PointerSlot inline entry(pointer_slot)
 }
 
 arm py.GetAttr.Class inline over(locals: TT; rest) entry(class_)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry))
   exits(next, miss)
 {
@@ -758,7 +762,7 @@ arm py.GetAttr.Class inline over(locals: TT; rest) entry(class_)
 
 // A class value that is not a descriptor, under an unshadowed layout
 arm py.GetAttr.NonDescriptorValues inline entry(nondescriptor_values)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry))
   exits(next, miss)
 {
@@ -780,7 +784,7 @@ arm py.GetAttr.NonDescriptorValues inline entry(nondescriptor_values)
 }
 
 arm py.GetAttr.NonDescriptorNoDict inline entry(nondescriptor_no_dict)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry))
   exits(next, miss)
 {
@@ -888,12 +892,13 @@ leaf @value_getmethod(%v: B, %n: Name)
 
 leaf @classify_getmethod(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(method_values(%r: Recipe<Attr>), no_dict(%r: Recipe<Attr>), lazy_dict(%r: Recipe<Attr>), classmethod(%r: Recipe<Attr>), module(%r: Recipe<Attr>), none())
-  effects(reads, writes)
+  effects(reads, writes(AttrEntry.*, Type.version, Function.version, Code.*, DictKeys.version))
   feedback(read(entry), write(entry))
   c _PyAttr_ClassifyGetMethod as case_index
   evidence(
     review: "specialize.c attr_classify: as classify_getattr, for a word with the method bit.",
-    contract: "Writes the site's entry and poly table and sets no handler.");
+    contract: "Writes the site's entry and poly table and sets no handler."
+              "Writes: as classify_getattr (attr_classify with ATTR_FAMILY_GETMETHOD).");
 
 leaf @poly_method_ready(%at: Site, %f: Fb<Attr>)
   -> Bool
@@ -906,7 +911,7 @@ leaf @poly_method_ready(%at: Site, %f: Fb<Attr>)
 
 macro fb.AdaptBeforeUseGetmethod(%f: Fb<Attr>, o: Src, %n: Name)
   cases(run(), cold changed(%t: Ticket<Attr>))
-  effects(reads, writes)
+  effects(reads, writes(AttrEntry.*, Code.*, DictKeys.version, Function.version, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -954,7 +959,7 @@ macro fb.AdaptBeforeUseGetmethod(%f: Fb<Attr>, o: Src, %n: Name)
 }
 
 arm py.GetMethod.MethodValues inline over(locals: TTL; rest) entry(method_values)
-  effects(reads, writes, releases on (callable, self_dst))
+  effects(reads, writes(Frame.slots), releases on (callable, self_dst))
   feedback(read(entry.type_version), read(entry.class_value))
   exits(next, miss)
 {
@@ -1001,7 +1006,7 @@ arm py.GetMethod.Generic shared
 // A module receiver (LOAD_ATTR_MODULE with the method bit): the attribute is
 // the callable and there is no self
 arm py.GetMethod.Module inline entry(module)
-  effects(reads, writes, releases on (callable, self_dst))
+  effects(reads, writes(Frame.slots), releases on (callable, self_dst))
   feedback(read(entry))
   exits(next, miss)
 {
@@ -1025,7 +1030,7 @@ arm py.GetMethod.Module inline entry(module)
 // Two to four method rows of one site: the row of the receiver's type, with
 // its own shadowing guard
 arm py.GetMethod.PolyMethod inline over(locals: TTL; rest)
-  effects(reads, writes, releases on (callable, self_dst))
+  effects(reads, writes(Frame.slots), releases on (callable, self_dst))
   feedback(read(entry.kind), read(entry.rows))
   exits(next, miss)
 {
@@ -1047,7 +1052,7 @@ arm py.GetMethod.PolyMethod inline over(locals: TTL; rest)
 }
 
 arm py.GetMethod.NoDict inline over(locals: TTL; rest) entry(no_dict)
-  effects(reads, writes, releases on (callable, self_dst))
+  effects(reads, writes(Frame.slots), releases on (callable, self_dst))
   feedback(read(entry))
   exits(next, miss)
 {
@@ -1070,7 +1075,7 @@ arm py.GetMethod.NoDict inline over(locals: TTL; rest) entry(no_dict)
 
 // A receiver with a dictionary slot that has no dictionary yet
 arm py.GetMethod.LazyDict inline entry(lazy_dict)
-  effects(reads, writes, releases on (callable, self_dst))
+  effects(reads, writes(Frame.slots), releases on (callable, self_dst))
   feedback(read(entry))
   exits(next, miss)
 {
@@ -1095,7 +1100,7 @@ arm py.GetMethod.LazyDict inline entry(lazy_dict)
 
 // A class receiver: the wrapped function of a classmethod, with the class as self
 arm py.GetMethod.ClassMethod inline entry(classmethod)
-  effects(reads, writes, releases on (callable, self_dst))
+  effects(reads, writes(Frame.slots), releases on (callable, self_dst))
   feedback(read(entry))
   exits(next, miss)
 {

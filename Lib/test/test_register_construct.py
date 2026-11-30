@@ -34,14 +34,14 @@ point py.L.Done(current, next_head, clear) keep(x) spent() defs();
 
 leaf @touch(%i: Size)
   -> Unit
-  effects(writes)
+  effects(writes(*))
   c TOUCH as unit
   evidence(
     review: "r",
-    contract: "c");
+    contract: "writes(*): a test fixture. c");
 
 arm py.L.Each shared
-  effects(reads(Type.version), writes)
+  effects(reads(Type.version), writes(*))
   feedback()
   exits(next)
 {
@@ -107,17 +107,17 @@ leaf @code_of(%v: O)
 
 leaf @init_header(%c: NewFrame, %f: Frame)
   -> Unit
-  effects(writes)
+  effects(writes(*))
   borrows(c)
   inits(Frame.executable)
   c INIT_HEADER as unit
   evidence(
     review: "r",
-    contract: "c");
+    contract: "writes(*): a test fixture. c");
 
 macro frame.Push(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
-  effects(reads, writes)
+  effects(reads, writes(*))
   feedback(read(entry.callee))
   spends(fn, a)
   requires(frame.Space(t, fb))
@@ -136,11 +136,11 @@ macro frame.Push(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
 
 leaf @run_frame(%c: NewFrame)
   -> Unit
-  effects(writes)
+  effects(writes(*))
   c RUN_FRAME as unit
   evidence(
     review: "r",
-    contract: "c");
+    contract: "writes(*): a test fixture. c");
 
 arm py.C.Gen shared
   effects()
@@ -153,7 +153,7 @@ arm py.C.Gen shared
 }
 
 arm py.C.Push shared
-  effects(reads, writes)
+  effects(reads, writes(*))
   feedback(read(entry.callee))
   exits(next, miss)
 {
@@ -209,7 +209,7 @@ macro obj.Bind(%f: B, %s: B)
 }
 
 arm py.M.Bind shared
-  effects(allocates, writes, releases on (dst))
+  effects(allocates, writes(*), releases on (dst))
   feedback()
   exits(next)
 {
@@ -429,9 +429,9 @@ class AllocateTests(unittest.TestCase):
                             "  call.Leaf @publish_frame(%c) : Unit\n"
                             "  obj.InitField %c, Frame.previous, %f\n")
         src = src.replace("leaf @code_of", "leaf @publish_frame(%c: NewFrame)\n"
-                          "  -> Unit\n  effects(writes)\n  borrows(c)\n"
+                          "  -> Unit\n  effects(writes(*))\n  borrows(c)\n"
                           "  c PUBLISH as unit\n"
-                          "  evidence(\n    review: \"r\",\n    contract: \"c\");\n\n"
+                          "  evidence(\n    review: \"r\",\n    contract: \"writes(*): a fixture\");\n\n"
                           "leaf @code_of")
         self.assertEqual(alloc_diagnostics(src), [
             (50, 3, "allocation: obj.InitField c, Frame.previous, f: c is not an "
@@ -552,11 +552,11 @@ const obj.TestBuilt: Bool c TEST_BUILT;
 
 leaf @touch(%i: U64)
   -> Unit
-  effects(writes)
+  effects(writes(*))
   c TOUCH as unit
   evidence(
     review: "r",
-    contract: "c");
+    contract: "writes(*): a test fixture. c");
 
 macro obj.TestIsTypeType(%o: Obj<Type>)
   -> Bool
@@ -571,7 +571,7 @@ macro obj.TestIsTypeType(%o: Obj<Type>)
 }
 
 arm py.K.Flags shared
-  effects(reads(Object.type, Type.flags), writes)
+  effects(reads(Object.type, Type.flags), writes(*))
   feedback()
   exits(next)
 {
@@ -715,7 +715,7 @@ macro obj.TestSwapFirst(%v: B, %x: B)
 }
 
 arm py.X.Any shared
-  effects(reads(Object.type, List.size, List.items), writes, releases)
+  effects(reads(Object.type, List.size, List.items), writes(*), releases)
   feedback()
   exits(next)
 {
@@ -749,7 +749,7 @@ leaf @test_run(%v: B)
 INNER = """
 macro obj.TestInner(%v: B)
   cases(done(), busy())
-  effects(writes)
+  effects(writes(*))
   feedback()
   locked(v) else busy
 {
@@ -902,7 +902,7 @@ point py.X.Done(current, next_head, clear) keep() spent(x, y) defs();
 
 macro obj.TestStoreMember(%v: B, %r: Recipe<Attr>, %x: B)
   cases(hit(%old: Maybe<O>), absent())
-  effects(reads, writes)
+  effects(reads, writes(*))
   feedback()
   requires(val.IsObject(v))
   locked(v) else absent
@@ -928,7 +928,7 @@ leaf @test_discard(%z: Maybe<O>)
     contract: "c");
 
 arm py.X.Any shared
-  effects(reads, writes, releases)
+  effects(reads, writes(*), releases)
   feedback(read(entry.type_version), read(entry.offset))
   exits(next)
 {
@@ -1066,7 +1066,7 @@ family py.V(dst: Dst, x: Src)
 point py.V.Done(current, next_head, clear) keep() spent(x) defs(dst);
 
 arm py.V.Take shared
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(*), releases on (dst))
   feedback()
   exits(next)
 {

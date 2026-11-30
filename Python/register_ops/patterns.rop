@@ -71,7 +71,7 @@ leaf @type_has_flag(%kind: Enum<PatternKind>, %v: B)
     contract: "A read of the type of the word: no memory, no failure.");
 
 arm py.Pattern.Flag inline
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next)
   ensures(next.obj.IsExact(dst, bool))
@@ -112,14 +112,15 @@ leaf @match_class(%count: U16, parts: Span<Src>)
 // taken out of its home and closed, in the order listed
 leaf @retire_sources(s: Span<Src>)
   -> Unit
-  effects(writes, releases(nodrain))
+  effects(writes(Frame.slots), releases(nodrain))
   spends(s)
   c _PyRop_RetireSources as unit
   evidence(
     review: "pycore_rop_rows.h: the closes of the sources that the bytecode popped.",
     contract: "Takes each temporary source out of its home and closes it; a local is left."
               "It does not fail."
-              "Drains nothing: its closes queue finalizers for a later drain point.");
+              "Drains nothing: its closes queue finalizers for a later drain point."
+              "Writes: the sources' homes, emptied by _PyFrame_TakeHome (_PyRop_RetireSources).");
 
 arm py.PatternClass.Match shared
   effects(runs_python, writes, allocates, raises, releases on (dst))

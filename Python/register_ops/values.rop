@@ -24,7 +24,7 @@ macro obj.CodeConstant(%fr: Frame, %i: U16)
 }
 
 arm py.Const.Pool inline select(pool) over(locals: T; rest)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next)
 {
@@ -35,7 +35,7 @@ arm py.Const.Pool inline select(pool) over(locals: T; rest)
 }
 
 arm py.Const.Small inline select(small)
-  effects(writes, releases on (dst))
+  effects(writes(Frame.slots), releases on (dst))
   feedback()
   exits(next)
   ensures(next.val.IsInlineInt(dst))
@@ -48,7 +48,7 @@ arm py.Const.Small inline select(small)
 }
 
 arm py.Const.Common inline select(common) over(locals: T; rest)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next)
 {
@@ -82,7 +82,7 @@ leaf @unbound_local(%fr: Frame, x: Src)
     contract: "Always sets the exception. It allocates the message; no Python.");
 
 arm py.LocalRead.Bound inline select(bound) over(locals: TL; rest)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next)
 {
@@ -94,7 +94,7 @@ arm py.LocalRead.Bound inline select(bound) over(locals: TL; rest)
 }
 
 arm py.LocalRead.Checked shared select(checked)
-  effects(reads, writes, allocates, raises, releases on (dst))
+  effects(reads, writes(Frame.slots), allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
@@ -154,16 +154,17 @@ point py.SaveLocal.Done(current, next_head, clear) keep() spent(local) defs(dst)
 // left vacant
 leaf @save_local(x: Src)
   -> Maybe<O>
-  effects(reads, writes)
+  effects(reads, writes(Frame.slots))
   spends(x)
   c _PyRop_SaveLocal as value
   evidence(
     review: "pycore_rop_rows.h: LOAD_FAST_AND_CLEAR's take.",
     contract: "The local's owner or absence moves out and the local is left vacant. No count, no"
-              "Python, no failure.");
+              "Python, no failure."
+              "Writes: the local's home, set to NULL (_PyRop_SaveLocal).");
 
 arm py.SaveLocal.Take shared
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next)
 {
@@ -185,14 +186,15 @@ point py.LocalDelete.Done(current, next_head, clear) keep() spent(local) defs(lo
 // is unbound (the home was vacant and stays so)
 leaf @delete_local(%fr: Frame, x: Local)
   cases(ok(%old: O), err(%e: Err))
-  effects(reads, writes, allocates, raises)
+  effects(reads, writes(Frame.slots), allocates, raises)
   spends(x)
   c _PyRop_DeleteLocal as value_or_null
   evidence(
     review: "pycore_rop_rows.h: DELETE_FAST: the binding is taken out of the home; an unbound"
             "local raises UnboundLocalError.",
     contract: "The owner, or NULL with the exception set when the local is unbound. It allocates"
-              "the message; no Python.");
+              "the message; no Python."
+              "Writes: the local's home, emptied (_PyFrame_TakeHome).");
 
 arm py.LocalDelete.Checked shared
   effects(reads, writes, allocates, raises, releases on (local), runs_python)
@@ -225,7 +227,7 @@ point py.Move.Copied(current, next_head, clear) keep(srcs) spent() defs(dsts);
 // because the pair that reads it as a source has run before.  A cycle of
 // pairs is a Rotate word instead.
 arm py.Move.Transfer shared select(transfer)
-  effects(reads, writes)
+  effects(reads, writes(Frame.slots))
   feedback()
   exits(next)
 {
@@ -236,7 +238,7 @@ arm py.Move.Transfer shared select(transfer)
 
 // Each destination takes a second owner of its source, which keeps its own
 arm py.Move.Copy shared select(copy)
-  effects(reads, writes)
+  effects(reads, writes(Frame.slots))
   feedback()
   exits(next)
 {
@@ -255,15 +257,16 @@ point py.Rotate.Done(current, next_head, clear) keep(homes) spent() defs();
 
 leaf @rotate_homes(%f: Frame, homes: Span<Src>)
   -> Unit
-  effects(reads, writes)
+  effects(reads, writes(Frame.slots))
   c _PyRop_RotateHomes as unit
   evidence(
     review: "ceval_leaves.c: _PyRop_RotateHomes.",
     contract: "The last home's owner is held in a C local while the others move up one place;"
-              "every home is written. No count, no Python, no failure.");
+              "every home is written. No count, no Python, no failure."
+              "Writes: the homes of the frame's slots (_PyRop_RotateHomes).");
 
 arm py.Rotate.Cycle shared
-  effects(reads, writes)
+  effects(reads, writes(Frame.slots))
   feedback()
   exits(next)
 {

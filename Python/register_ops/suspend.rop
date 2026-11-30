@@ -329,7 +329,7 @@ macro obj.ClaimableGenerator(%t: Thread, %g: B, %v: B)
 // (another thread can claim a receiver between the guard and the claim).
 leaf @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
   cases(entered(%c: NewFrame), err(%e: Err))
-  effects(reads, writes, raises)
+  effects(reads, writes(Gen.*, Frame.*, Thread.*), raises)
   ensures(entered.generator_frame(c))
   c _PyRop_EnterGenerator as pointer_or_raised
   evidence(
@@ -342,7 +342,8 @@ leaf @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
               "and return_pc the word after, and has claimed and linked the next. Each generator's"
               "exception chain hangs off the one above. v is the deepest frame's resume value, or"
               "closed on err. The deepest frame's recursion debit and resume are the frame"
-              "start's.");
+              "start's."
+              "Writes: as enter_for_generator (_PyRop_EnterGenerator).");
 
 // The claim of the old generic _SEND: the guards of claimable_generator and
 // gen_try_set_executing.  A receiver that is not claimed, because it is of
@@ -350,23 +351,25 @@ leaf @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
 // generator that is being read.
 leaf @claim_generator(%t: Thread, %g: B, %v: B)
   -> Bool
-  effects(reads, writes)
+  effects(reads, writes(Gen.frame_state))
   c _PyRop_ClaimGenerator as bool
   evidence(
     review: "ceval_leaves.c _PyRop_ClaimGenerator: the condition of bytecodes.c _SEND that entered a"
             "generator, gen_try_set_executing included.",
-    contract: "True: the receiver is claimed (FRAME_EXECUTING). False: nothing changed.");
+    contract: "True: the receiver is claimed (FRAME_EXECUTING). False: nothing changed."
+              "Writes: the generator's frame_state (gen_try_set_executing).");
 
 // Link the frame of a generator that claim_generator claimed
 leaf @enter_claimed(%t: Thread, %f: Frame, %g: B, %v: O)
   -> NewFrame
-  effects(reads, writes)
+  effects(reads, writes(Gen.*, Frame.*, Thread.*))
   ensures(result.generator_frame(result))
   c _PyRop_EnterClaimed as pointer
   evidence(
     review: "ceval_leaves.c _PyRop_EnterClaimed: the links of IR_ENTER_GENERATOR.",
     contract: "The receiver's frame is returned, whose previous is f. The exception chain of the"
-              "generator hangs off tstate->exc_info. v is its resume value.");
+              "generator hangs off tstate->exc_info. v is its resume value."
+              "Writes: as enter_for_claimed (_PyRop_EnterClaimed).");
 
 // What a Send arm is specialized on (specialize.c: the old _Py_Specialize_Send)
 leaf @generator_receiver(%g: B)
@@ -433,7 +436,7 @@ leaf @send_exit_event(%t: Thread, %f: Frame, %at: Site)
 // _Py_Specialize_Send chose: SEND_GEN, SEND_VIRTUAL or SEND_ASYNC_GEN
 macro fb.AdaptBeforeUseSend(%f: Fb<Iter>, %g: B, %v: B, %c: B)
   cases(run(), cold changed(%tk: Ticket<Iter>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -589,7 +592,7 @@ arm py.Send.AsyncGen split
 // The completion of the generator that Send.Generic entered: its value is
 // the word's, and the operands it left is the receiver and the cursor
 arm py.Send.Complete completion(py.Send.Yielded) split
-  effects(writes, releases on (completed))
+  effects(writes(Frame.slots), releases on (completed))
   feedback()
   exits(branch)
 {

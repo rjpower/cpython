@@ -150,19 +150,20 @@ macro obj.TextBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
 // the rest of the entry.  Evidence only: every arm guards what it relies on.
 leaf @record_operands(%f: Fb<Binary>, %a: B, %b: B)
   -> Unit
-  effects(reads, writes)
+  effects(reads, writes(BinaryEntry.*))
   feedback(read(entry), write(entry))
   c _PyRop_RecordOperands as unit
   evidence(
     review: "Reviewed BN. specialize.c: the old fb_begin_binary of each binary specialization.",
     contract: "Stores the two operand type versions and zeroes the entry's other fields; a shared"
-              "entry is left alone. No memory, no Python, no failure.");
+              "entry is left alone. No memory, no Python, no failure."
+              "Writes: the site's entry past its header (_PyRop_RecordOperands); lhs_version and rhs_version have no declared field.");
 
 // Adaptation: the old specializer's order (ints, floats, text, a registered
 // extension), by the sampled operands.
 macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>)
   cases(run(), cold changed(%t: Ticket<Binary>))
-  effects(reads, writes)
+  effects(reads, writes(BinaryEntry.*, Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -214,7 +215,7 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
 // constant; the in-place floor divide, remainder, bitwise and shift forms are
 // rare, and share the rest arm, which reads the operator from the word
 arm py.Binary.Int shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRACT, NB_MULTIPLY, NB_INPLACE_MULTIPLY, NB_FLOOR_DIVIDE, NB_REMAINDER, NB_AND, NB_OR, NB_XOR, NB_LSHIFT, NB_RSHIFT; rest) over(locals: NB_SUBTRACT.TLL, NB_INPLACE_ADD.LLL, NB_MULTIPLY.TTT, NB_INPLACE_SUBTRACT.TTL; rest)
-  effects(writes, allocates, releases on (dst))
+  effects(writes(Frame.slots), allocates, releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, int))
@@ -238,7 +239,7 @@ arm py.Binary.Int shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRA
 // One arm per operator the pair admits (`over(op: ...)`): the operator is
 // the arm's constant
 arm py.Binary.Float shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRACT, NB_MULTIPLY, NB_INPLACE_MULTIPLY, NB_TRUE_DIVIDE, NB_INPLACE_TRUE_DIVIDE, NB_POWER, NB_INPLACE_POWER) over(locals: NB_MULTIPLY.TLL, NB_MULTIPLY.TTT, NB_MULTIPLY.TTL, NB_INPLACE_ADD.TTT, NB_INPLACE_ADD.LTT, NB_SUBTRACT.TTT, NB_SUBTRACT.LLL, NB_TRUE_DIVIDE.TLT; rest)
-  effects(writes, allocates, releases on (dst))
+  effects(writes(Frame.slots), allocates, releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, float))
@@ -261,7 +262,7 @@ arm py.Binary.Float shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBT
 }
 
 arm py.Binary.Text shared
-  effects(reads(Object.type), writes, allocates, releases on (dst))
+  effects(reads(Object.type), writes(Frame.slots), allocates, releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, str))
@@ -444,7 +445,7 @@ arm py.AppendText.Generic shared
 // word's destination is the local its left operand reads.
 macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>)
   cases(run(), cold changed(%t: Ticket<Binary>))
-  effects(reads, writes)
+  effects(reads, writes(BinaryEntry.*, Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

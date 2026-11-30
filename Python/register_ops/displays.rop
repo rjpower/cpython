@@ -45,7 +45,7 @@ macro obj.BuildTuple(items: Span<Src>)
 }
 
 arm py.Build.Tuple shared select(tuple)
-  effects(reads(Tuple.size), writes, allocates, releases on (dst))
+  effects(reads(Tuple.size), writes(Frame.slots, GcLinks.*), allocates, releases on (dst))
   feedback()
   exits(next)
   ensures(next.obj.IsExact(dst, tuple))
@@ -60,7 +60,7 @@ arm py.Build.Tuple shared select(tuple)
 
 leaf @build_list(items: Span<Src>)
   -> O
-  effects(writes, allocates, releases(nodrain))
+  effects(writes(Frame.slots, GcLinks.*), allocates, releases(nodrain))
   spends(items)
   ensures(result.obj.IsExact(result, list))
   c _PyRop_BuildList as value_or_null
@@ -69,10 +69,11 @@ leaf @build_list(items: Span<Src>)
             "a count of its own), then _PyList_FromValueStealOnSuccess.",
     contract: "Every item is spent on every outcome: it moves into the new object or, on failure,"
               "is closed (which may queue a finalizer). NULL with an exception set on failure."
-              "Drains nothing: its closes queue finalizers for a later drain point.");
+              "Drains nothing: its closes queue finalizers for a later drain point."
+              "Writes: the items' homes (_PyEval_rop_take_items); the new list is GC-tracked, which links its neighbour.");
 
 arm py.Build.List shared select(list)
-  effects(writes, allocates, releases on (dst))
+  effects(writes(Frame.slots, GcLinks.*), allocates, releases on (dst))
   feedback()
   exits(next)
   ensures(next.obj.IsExact(dst, list))
@@ -158,7 +159,7 @@ leaf @set_add(set: Src, %item: O)
               "equality of the item can run Python.");
 
 arm py.AddElement.Append shared select(append) over(locals: TT; rest)
-  effects(writes, allocates, releases)
+  effects(writes(Frame.slots, List.*), allocates, releases)
   feedback()
   exits(next)
 {
@@ -446,7 +447,7 @@ macro obj.UnpackShape(%v: B, %n: Size)
 
 macro fb.AdaptBeforeUseUnpack(%f: Fb<Unpack>, source: Src, %n: Size)
   cases(run(), cold changed(%t: Ticket<Unpack>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

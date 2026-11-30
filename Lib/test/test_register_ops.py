@@ -307,18 +307,18 @@ leaf @box(%v: Scaled51)
 
 leaf @tick<K>(%f: Fb<K>)
   cases(quiet(), due(%t: Ticket<K>))
-  effects(reads, writes)
+  effects(reads, writes(*))
   feedback(read(counter))
   pending;
 
 leaf @op(%o: Enum<Op>, s: Span<Src>)
   -> Unit
-  effects(writes)
+  effects(writes(*))
   pending;
 
 macro val.Adapt(%f: Fb<Binary>)
   cases(run(), changed(%t: Ticket<Binary>))
-  effects(reads, writes)
+  effects(reads, writes(*))
   feedback(read(counter))
 {
 ^entry:
@@ -350,7 +350,7 @@ arm py.F.A inline
 }
 
 arm py.F.G shared
-  effects(reads, writes)
+  effects(reads, writes(*))
   feedback(read(entry.descr))
   exits(next, again)
 {
@@ -946,7 +946,7 @@ leaf @h(%v: B)
   pending;
 
 arm py.F.A inline
-  effects(writes, releases)
+  effects(writes(*), releases)
   feedback()
   exits(next)
 {
@@ -969,7 +969,7 @@ leaf @h(%v: B)
   pending;
 
 arm py.F.A inline
-  effects(writes, releases)
+  effects(writes(*), releases)
   feedback()
   exits(next)
 {
@@ -985,14 +985,14 @@ arm py.F.A inline
         # one, and spending takes the source out of its home (writes)
         ("""leaf @h(%a: Pin, s: Span<Src>, %e: Err)
   -> Err
-  effects(writes, releases)
+  effects(writes(*), releases)
   borrows(a)
   spends(s)
   pending;
 """, []),
         ("""leaf @h(%v: B, s: Src)
   -> Unit
-  effects(writes, releases)
+  effects(writes(*), releases)
   borrows(v)
   spends(v)
   pending;

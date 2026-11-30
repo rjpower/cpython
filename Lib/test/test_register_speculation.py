@@ -53,11 +53,11 @@ leaf @probe(%f: Fb<Binary>)
 
 leaf @scribble()
   -> Unit
-  effects(writes)
+  effects(writes(*))
   c SCRIBBLE as unit
   evidence(
     review: "r",
-    contract: "c");
+    contract: "writes(*): a test fixture. c");
 
 leaf @box(%v: B)
   cases(ok(%z: O), err(%e: Err))
@@ -68,7 +68,7 @@ leaf @box(%v: B)
     contract: "c");
 
 arm py.S.Fast shared
-  effects(reads, writes, allocates, raises, releases on (dst))
+  effects(reads, writes(*), allocates, raises, releases on (dst))
   feedback()
   exits(next, miss, raise)
 {
@@ -90,7 +90,7 @@ arm py.S.Fast shared
 }
 
 arm py.S.Generic shared
-  effects(writes, allocates, raises, releases on (dst))
+  effects(writes(*), allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {

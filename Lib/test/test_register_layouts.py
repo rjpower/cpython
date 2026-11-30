@@ -55,7 +55,7 @@ extern primitive obj.IsList(%v: B)
     contract: "c");
 
 arm py.F.Any shared
-  effects(writes, releases on (dst))
+  effects(writes(*), releases on (dst))
   feedback()
   exits(next)
 {
@@ -69,7 +69,7 @@ arm py.F.Any shared
 
 SIZE_ARM = FAMILY + """
 arm py.F.Size shared
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(*), releases on (dst))
   feedback()
   exits(next, miss)
 {
@@ -456,7 +456,7 @@ macro obj.TestSlotVacant(%o: Obj, %r: Recipe<Attr>)
 
 macro obj.TestExchange(%o: Obj, %r: Recipe<Attr>, %x: O)
   -> O
-  effects(reads, writes)
+  effects(reads, writes(*))
   feedback()
   requires(obj.TypeIs(o, r))
   c _PyTest_Exchange
@@ -473,7 +473,7 @@ macro obj.TestExchange(%o: Obj, %r: Recipe<Attr>, %x: O)
 
 macro obj.TestFill(%o: Obj, %r: Recipe<Attr>, %x: B)
   -> Bool
-  effects(reads, writes)
+  effects(reads, writes(*))
   feedback()
   requires(obj.TypeIs(o, r))
   c _PyTest_Fill
@@ -847,7 +847,7 @@ extern primitive obj.ListItem(%v: B, %k: B)
     contract: "c");
 
 arm py.F.Item shared
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(*), releases on (dst))
   feedback()
   exits(next, miss)
 {
@@ -900,7 +900,7 @@ family py.G(dst: Dst, x: Src)
 point py.G.Done(current, next_head, clear) keep() spent(x) defs(dst);
 
 arm py.G.Any shared
-  effects(writes, releases on (dst))
+  effects(writes(*), releases on (dst))
   feedback()
   exits(next)
 {
@@ -912,7 +912,7 @@ arm py.G.Any shared
 }
 
 arm py.G.Claim shared
-  effects(reads(Object.type, Gen.frame_state), writes, releases on (dst))
+  effects(reads(Object.type, Gen.frame_state), writes(*), releases on (dst))
   feedback()
   exits(next, miss)
 {
@@ -982,7 +982,7 @@ class NarrowScalarTests(unittest.TestCase):
 HEAP = GEN.replace("py.G", "py.H").replace("arm py.H.Claim", "arm py.H.Unused").split(
     "arm py.H.Unused")[0] + """\
 arm py.H.Cached shared
-  effects(reads(Object.type, Type.flags, HeapType.iter, Function.version), writes,
+  effects(reads(Object.type, Type.flags, HeapType.iter, Function.version), writes(*),
       releases on (dst))
   feedback()
   exits(next, miss)
@@ -1113,10 +1113,12 @@ class FactTests(unittest.TestCase):
         self.assertEqual(verified(ITEM), [])
 
     def test_a_write_of_a_definition_field_kills_the_fact(self):
-        for effect in ("writes(List.size)", "writes(List.*)", "writes"):
+        for effect in ("writes(List.size)", "writes(List.*)", "writes(*)"):
             with self.subTest(effect=effect):
                 found = verified(ITEM.replace("effects(writes(Function.version))",
-                                              f"effects({effect})"))
+                                              f"effects({effect})")
+                                 .replace('contract: "c");\n\nextern primitive obj.ListItem',
+                                          'contract: "writes(*): a fixture");\n\nextern primitive obj.ListItem'))
                 self.assertEqual(len(found), 1, found)
                 self.assertIn("obj.InBounds(i, l)", found[0])
 

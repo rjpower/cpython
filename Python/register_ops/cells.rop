@@ -20,7 +20,7 @@ point py.CellMake.Done(current, next_head, clear) keep() spent(local) defs(local
 // the home is vacant on both cases.
 leaf @make_cell(%fr: Frame, x: Local)
   -> O
-  effects(reads, writes, allocates, releases(nodrain))
+  effects(reads, writes(Frame.slots, GcLinks.*), allocates, releases(nodrain))
   spends(x)
   c _PyRop_MakeCell as value_or_null
   evidence(
@@ -28,7 +28,8 @@ leaf @make_cell(%fr: Frame, x: Local)
             "vacant, the binding closed.",
     contract: "The cell owns its own count of the binding, so closing the binding never finalizes"
               "it. NULL with MemoryError set after the binding is closed. No Python runs."
-              "Drains nothing: its closes queue finalizers for a later drain point.");
+              "Drains nothing: its closes queue finalizers for a later drain point."
+              "Writes: the binding's home, emptied; the cell is GC-tracked, which links its neighbour (PyCell_NewValue).");
 
 arm py.CellMake.Wrap shared
   effects(reads, writes, allocates, releases on (local), runs_python)

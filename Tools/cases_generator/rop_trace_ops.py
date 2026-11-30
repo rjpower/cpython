@@ -389,7 +389,7 @@ def field_index(program: Program) -> dict[str, int]:
 
 def written_fields(effects, index: dict[str, int]) -> frozenset[int] | None:
     """The fields that `writes(...)` effects name, as `L.f` or `L.*`;
-    ALL_FIELDS for a bare `writes` or for `runs_python`"""
+    ALL_FIELDS for `writes(*)`, a bare `writes` or `runs_python`"""
     out: set[int] = set()
     for e in effects:
         if e.effect is Effect.runs_python or (e.effect is Effect.writes and not e.fields):
@@ -397,6 +397,8 @@ def written_fields(effects, index: dict[str, int]) -> frozenset[int] | None:
         if e.effect is not Effect.writes:
             continue
         for name in e.fields:
+            if name == "*":
+                return ALL_FIELDS
             lay, _, field = name.partition(".")
             if field == "*":
                 out |= {i for n, i in index.items() if n.partition(".")[0] == lay}

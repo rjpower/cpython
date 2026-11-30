@@ -519,8 +519,10 @@ PyAPI_FUNC(int) _PyTrace_EvalTemplate(PyThreadState *tstate,
  * handler on the word at index word of frame from op (block, op), started
  * as start (_PyTraceContStart) says with the case index and payload, the
  * template value indices[i] being values[i].  0: the word went on to
- * *next; 2: it raised at the error entry *entry with origin word *next; 1
- * and -1 as for _PyTrace_EvalTemplate(). */
+ * *next; 2: it raised at the error entry *entry with origin word *next; 3:
+ * the frame's control moved while the word ran, and it goes on at its
+ * return_pc (IR_REDIRECT(): after a loop switch, the switch word, which
+ * lies in no executing copy); 1 and -1 as for _PyTrace_EvalTemplate(). */
 PyAPI_FUNC(int) _PyTrace_EvalContinuation(PyThreadState *tstate,
                                           struct _PyInterpreterFrame *frame, uint32_t word,
                                           int handler, int block, int op, int start,

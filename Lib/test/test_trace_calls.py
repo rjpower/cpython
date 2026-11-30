@@ -293,6 +293,37 @@ class CallTests(unittest.TestCase):
             print(len(lines), lines[:8])
         """, compiles=False)
 
+    def test_monitoring_turned_on_in_a_call_that_polls(self):
+        # The change sends the waiting frames to the switch word and the
+        # loop's frame switches at the poll after the call returns: the
+        # continuation exit of that case goes on at the frame's return_pc,
+        # the switch word, which lies outside the frame's words
+        self.check("""
+            M = sys.monitoring
+            starts = []
+            class Hook:
+                calls = 0
+                def __call__(self):
+                    self.calls += 1
+                    if self.calls == 200:
+                        M.use_tool_id(M.DEBUGGER_ID, "test")
+                        M.register_callback(M.DEBUGGER_ID, M.events.PY_START,
+                                            lambda code, offset: starts.append(code.co_name))
+                        M.set_events(M.DEBUGGER_ID, M.events.PY_START)
+            def loop(h, n):
+                s = 0
+                i = 0
+                while i < n:
+                    h()
+                    s += i
+                    i += 1
+                return s
+            print(loop(Hook(), 300))
+            M.set_events(M.DEBUGGER_ID, 0)
+            M.free_tool_id(M.DEBUGGER_ID)
+            print(starts.count("__call__"))
+        """, compiles=False)
+
     def test_builtin_calls(self):
         # A builtin's call reads its callable and arguments through the
         # flushed frame (the Args form)

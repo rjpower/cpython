@@ -364,7 +364,9 @@ eval_init(evaluator *e, PyThreadState *tstate, _PyInterpreterFrame *frame, uint3
 
 /* Run the template from op first of block: 0, the word went on to *next;
    1, a miss or a failed check; 2, a raise at the error entry *entry whose
-   origin is the word *next; -1, a refusal */
+   origin is the word *next; 3, a redirect: the frame goes on at its
+   return_pc, which may lie outside its words (the switch word); -1, a
+   refusal */
 static int
 eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
 {
@@ -550,8 +552,7 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                                     ? (uint32_t)(frame->instr_ptr - e->words) : word;
                             return 2;
                         case _PyTRACE_TPL_EXIT_REDIRECT:
-                            *next = (uint32_t)(frame->return_pc - e->words);
-                            return 0;
+                            return 3;
                     }
                     return eval_refuse(e, "%s", _PyTrace_TplStrings[op->flags]);
                 case _PyTRACE_TPL_MISS:
@@ -589,6 +590,9 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
     int r = eval_run(&ev, 0, 0, next, &entry);
     if (r == 2) {
         return eval_refuse(&ev, "the template raised at checkpoint %u", (unsigned)entry);
+    }
+    if (r == 3) {
+        return eval_refuse(&ev, "the template redirected the frame");
     }
     return r;
 }

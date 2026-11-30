@@ -101,6 +101,19 @@ resume_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
     return (const void *)_PyEval_JitDispatch;
 }
 
+/* The word's frame goes on at its return_pc, as IR_REDIRECT(): after a
+ * loop switch (the end_poll of a call that runs Python) the switch word,
+ * which has no entry, so the evaluator dispatches it */
+static const void *
+redirect_to(_PyInterpreterFrame *frame, _PyTraceExitState *state)
+{
+    _PyInstr *next = frame->return_pc;
+    state->out_frame = frame;
+    state->out_next = next;
+    state->out_word = *next;
+    return (const void *)_PyEval_JitDispatch;
+}
+
 static const void *
 raise_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t origin, uint32_t entry,
          _PyTraceExitState *state)
@@ -146,6 +159,8 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
             return resume_at(tstate, frame, next, state);
         case 2:
             return raise_at(tstate, frame, next, entry, state);
+        case 3:
+            return redirect_to(frame, state);
     }
     /* The compiler admits only continuations the evaluation mode runs to
      * the word's end; the word's effects cannot be undone */

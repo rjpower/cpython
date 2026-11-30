@@ -438,6 +438,9 @@ class Entry:
     # It takes a call's Args: it reads the homes the call names through the
     # frame, which a trace flushes before it (jit.md 6.5)
     frame_args: bool = False
+    # Its declared result is a NewFrame: a frame it pushes, which a
+    # snapshot may name as a callee frame
+    new_frame: bool = False
     # An allocator row: the init field ("Layout.field") that it sets from
     # its size operand, its layout's `alloc(SYM sets(f))`
     sets: str | None = None
@@ -638,7 +641,8 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         entries.append(Entry(op.name, op.args, op.names, op.imm, (op.result,), op.effects,
                              lowering, op.test_only, copy=copy, writes=writes,
                              spends=TRACE_SPENDS.get(op.name, 0),
-                             pure=op.name in PURE_BUILTINS))
+                             pure=op.name in PURE_BUILTINS,
+                             new_frame=op.name == FRAME_ALLOCATE))
     for x in program.externs.values():
         if x.kind is RowKind.constant:
             continue
@@ -659,7 +663,9 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
                         sets=allocator_set(program, allocators.get(x.name)),
                         pure=not effects and not x.contract.feedback
                         and (x.kind is not RowKind.leaf or x.pure),
-                        frame_args=any(is_args(p.type) for p in wired_params(x)))
+                        frame_args=any(is_args(p.type) for p in wired_params(x)),
+                        new_frame=not isinstance(x.result, Cases)
+                        and x.result.type == HandleType(Handle.NewFrame))
         # A row lowered to machine code keeps its copy: the log compiler
         # folds constant operands and evaluates templates through it
         lowering = Lowering.MACHINE if name in MACHINE else Lowering.CALL
@@ -997,7 +1003,8 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
                   f'{call}, {len(e.tests)}, {tests_text(e.tests)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
-                  f'{int(e.pure)}, {int(e.frame_args)}, {sets_text(e.sets)}, '
+                  f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, '
+                  f'{sets_text(e.sets)}, '
                   f'{len(e.requires)}, {requires_text(e.requires)}, '
                   f'{len(e.ensures)}, {ensures_text(e.ensures)}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"

@@ -375,7 +375,9 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
 }
 
 /* Arm the exits of trace, a new node of a tree, for side recordings: none
- * from a raise exit, an end exit or a trace at the depth limit */
+ * from a raise exit, an end exit, an exit inside an inlined frame (whose
+ * snapshot has more than one frame; _PyTrace_Exit() counts those it takes
+ * in side_inlined) or a trace at the depth limit */
 static void
 arm_exits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
 {
@@ -384,6 +386,7 @@ arm_exits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
         _PyTraceExitInfo *info = &trace->exits[e];
         info->side_threshold = t_side;
         info->side_count = info->kind == _PyTRACE_SNAP_RAISE || info->end ||
+                           info->nframes > 1 ||
                            trace->base.depth >= _PyTRACE_MAX_SIDE_DEPTH ? 0 : t_side;
     }
 }

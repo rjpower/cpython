@@ -96,7 +96,7 @@ PRELUDE = """
         t.trace_start(fn.__code__, e[0])
         words = [w[0] for w in t.get_ir(fn.__code__, True)]
         head = next(k for k, w in enumerate(words) if w.startswith("TestBranch."))
-        trace = t.trace_compile([dict(op="trace.Exit", args=(), snap=0)],
+        trace = t.trace_compile([dict(op="trace.Frame"), dict(op="trace.Exit", snap=0)],
                                 [dict(kind="before", word=head)], fn.__code__, head)
         t.trace_install(trace, fn.__code__, e[0], inlined)
 """

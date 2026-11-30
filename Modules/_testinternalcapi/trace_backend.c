@@ -8,13 +8,14 @@
                    "field": "List.items", "rep": "word", "kind": "int",
                    "own": "owned", "keeper": 2}
      snapshot:    {"kind": "before" | "at" | "raise", "word": 7,
-                   "raise_entry": 0, "homes": ((slot, value[, frame]), ...),
+                   "raise_entry": 0, "homes": ((slot, value[, frame[, restore]]), ...),
                    "releases": (value, ...),
                    "frames": ((pointer, code, word), ...)}
 
    A snapshot without "frames" in a trace of frames has one, the root's,
    whose pointer is the trace's trace.Frame (none if it has no trace.Frame).
-   Each home's restore action is its value's (_PyTraceIR_RestoreOf).
+   A home's restore action ("keep", "store", "dup", "int", "index", "bool",
+   "double") is its value's (_PyTraceIR_RestoreOf) unless it names one.
 
    Every key but "op" may be left out.  An entry {"elide": cond, "want": 1}
    in the instructions records a guard that cond is want, removed before
@@ -53,6 +54,10 @@ const char *const _PyTestCapi_TraceReps[] = {
 const char *const _PyTestCapi_TraceOwns[] = {
     "none", "owned", "borrowed", "uncounted", NULL};
 const char *const _PyTestCapi_TraceSnaps[] = {"before", "at", "raise", NULL};
+/* _PyTraceRestore's names; a home given none takes its value's */
+static const char *const _PyTestCapi_TraceRestores[] = {
+    "keep", "store", "dup", "int", "index", "bool", "double", NULL};
+#define RESTORE_OF_VALUE 0xFF
 #define REPS _PyTestCapi_TraceReps
 #define OWNS _PyTestCapi_TraceOwns
 #define SNAPS _PyTestCapi_TraceSnaps
@@ -175,16 +180,18 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
             return -1;
         }
         for (Py_ssize_t i = 0; i < nhomes; i++) {
-            int slot, value, frame = 0;
-            PyObject *pair = PySequence_GetItem(v, i);
-            if (pair == NULL || !PyArg_ParseTuple(pair, "ii|i", &slot, &value, &frame)) {
+            int slot, value, frame = 0, restore = RESTORE_OF_VALUE;
+            PyObject *pair = PySequence_GetItem(v, i), *name = NULL;
+            if (pair == NULL || !PyArg_ParseTuple(pair, "ii|iO", &slot, &value, &frame, &name) ||
+                (name != NULL &&
+                 (restore = name_index(name, _PyTestCapi_TraceRestores, "restore")) < 0)) {
                 Py_XDECREF(pair);
                 Py_DECREF(v);
                 return -1;
             }
             Py_DECREF(pair);
             homes[i] = (_PyTraceHome){.slot = (uint16_t)slot, .frame = (uint8_t)frame,
-                                      .restore = _PyTRACE_RESTORE_STORE,
+                                      .restore = (uint8_t)restore,
                                       .value = (_PyTraceRef)value};
         }
         Py_DECREF(v);
@@ -352,8 +359,9 @@ _PyTestCapi_TraceBuild(PyObject *instructions, PyObject *snapshots, int kernel)
         }
         for (uint32_t h = 0; h < s->nhomes; h++) {
             _PyTraceHome *home = &ir->homes[s->homes + h];
-            if (home->value < ir->nins) {
-                home->restore = _PyTraceIR_RestoreOf(ir, home->value);
+            if (home->restore == RESTORE_OF_VALUE) {
+                home->restore = home->value < ir->nins ? _PyTraceIR_RestoreOf(ir, home->value)
+                                                       : _PyTRACE_RESTORE_STORE;
             }
         }
     }
@@ -365,16 +373,44 @@ fail:
 
 /* trace_verify(instructions, snapshots, kernel) -> None, or the verifier's
    message; the checks behind the passes run in every build */
+/* trace_verify(instructions, snapshots, kernel, codes=()) -> None or the
+   verifier's message; codes: the trace's codes, the root's first */
+/* Append the code objects of seq to ir->codes, which borrows them: the
+   caller's sequence holds them while the IR lives, and a compiled trace
+   holds the codes it inlines */
+static int
+add_codes(_PyTraceIR *ir, PyObject *seq)
+{
+    Py_ssize_t n = PySequence_Size(seq);
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *c = PySequence_GetItem(seq, i);
+        int ok = c != NULL && PyCode_Check(c) &&
+                 _PyCode_GetExec((PyCodeObject *)c) != NULL && _PyTraceIR_Code(ir, c) >= 0;
+        if (!ok && c != NULL && !PyErr_Occurred()) {
+            PyErr_SetString(PyExc_TypeError, "expected code objects");
+        }
+        Py_XDECREF(c);
+        if (!ok) {
+            return -1;
+        }
+    }
+    return n < 0 ? -1 : 0;
+}
+
 static PyObject *
 trace_verify(PyObject *module, PyObject *args)
 {
-    PyObject *instructions, *snapshots;
+    PyObject *instructions, *snapshots, *codes = NULL;
     int kernel;
-    if (!PyArg_ParseTuple(args, "OOp", &instructions, &snapshots, &kernel)) {
+    if (!PyArg_ParseTuple(args, "OOp|O", &instructions, &snapshots, &kernel, &codes)) {
         return NULL;
     }
     _PyTraceIR *ir = _PyTestCapi_TraceBuild(instructions, snapshots, kernel);
     if (ir == NULL) {
+        return NULL;
+    }
+    if (codes != NULL && add_codes(ir, codes) < 0) {
+        _PyTraceIR_Free(ir);
         return NULL;
     }
     char msg[256];
@@ -397,14 +433,17 @@ free_capsule(PyObject *capsule)
     _PyCompiledTrace_Free(PyCapsule_GetPointer(capsule, CAPSULE));
 }
 
-/* trace_compile(instructions, snapshots, code=None, anchor=0) -> trace: a
-   kernel when code is None, else a trace of code's frames */
+/* trace_compile(instructions, snapshots, code=None, anchor=0, inlined=())
+   -> trace: a kernel when code is None, else a trace of code's frames;
+   inlined lists the codes of its callee frames, which a snapshot's frame
+   names as 1, 2, ... (code is 0) */
 static PyObject *
 trace_compile(PyObject *module, PyObject *args)
 {
-    PyObject *instructions, *snapshots, *code = Py_None;
+    PyObject *instructions, *snapshots, *code = Py_None, *inlined = NULL;
     unsigned int anchor = 0;
-    if (!PyArg_ParseTuple(args, "OO|OI", &instructions, &snapshots, &code, &anchor)) {
+    if (!PyArg_ParseTuple(args, "OO|OIO", &instructions, &snapshots, &code, &anchor,
+                          &inlined)) {
         return NULL;
     }
     if (code != Py_None && !PyCode_Check(code)) {
@@ -416,6 +455,14 @@ trace_compile(PyObject *module, PyObject *args)
     }
     _PyTraceIR *ir = _PyTestCapi_TraceBuild(instructions, snapshots, code == Py_None);
     if (ir == NULL) {
+        return NULL;
+    }
+    if (code != Py_None && _PyTraceIR_Code(ir, code) < 0) {
+        _PyTraceIR_Free(ir);
+        return PyErr_NoMemory();
+    }
+    if (inlined != NULL && add_codes(ir, inlined) < 0) {
+        _PyTraceIR_Free(ir);
         return NULL;
     }
     _PyCompiledTrace *trace = _PyTrace_Compile(
@@ -577,7 +624,8 @@ _PyTestInternalCapi_TraceFreed(void)
 /* trace_install(trace, code, word, inlined=()) -> None: link the compiled
    frame trace at the table's entry of the backedge word of code, which the
    recorder has begun (trace_start()).  The manager owns the trace from now
-   on; inlined lists the codes whose frames may run it, besides the root's. */
+   on; inlined lists more codes whose frames may run it, besides the root's
+   and those its snapshots name. */
 static PyObject *
 trace_install(PyObject *module, PyObject *args)
 {
@@ -619,7 +667,7 @@ trace_install(PyObject *module, PyObject *args)
         return NULL;
     }
     const _PyIRWord **words = PyMem_RawRealloc((void *)trace->base.words,
-                                               (1 + n) * sizeof(*words));
+                                               (trace->base.nwords + n) * sizeof(*words));
     if (words == NULL) {
         return PyErr_NoMemory();
     }
@@ -658,6 +706,23 @@ trace_entered(PyObject *module, PyObject *Py_UNUSED(ignored))
         }
     }
     return PyLong_FromUnsignedLongLong(total);
+}
+
+/* trace_words(code) -> the address of code's words, which its frames'
+   instr_ptr and return_pc point into: what a hand-built trace's enter
+   stores in a caller's return_pc */
+static PyObject *
+trace_words(PyObject *module, PyObject *code)
+{
+    if (!PyCode_Check(code)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    return PyLong_FromVoidPtr((void *)exec->words);
 }
 
 /* trace_code_info(trace) -> dict of the compiled trace */
@@ -823,6 +888,7 @@ static PyMethodDef test_methods[] = {
     {"trace_kernel_run", trace_kernel_run, METH_VARARGS},
     {"trace_run", trace_run, METH_VARARGS},
     {"trace_code_info", trace_code_info, METH_O},
+    {"trace_words", trace_words, METH_O},
     {"trace_install", trace_install, METH_VARARGS},
     {"trace_entered", trace_entered, METH_NOARGS},
     {"trace_op", trace_op, METH_O},

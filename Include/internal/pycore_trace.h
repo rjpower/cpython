@@ -202,6 +202,9 @@ typedef struct _PyTraceManager {
     uint64_t exits_to_copy;
     uint64_t exits_linked;
     uint64_t sides_installed;
+    /* Exits to the copy from inside an inlined frame, which the manager
+     * does not arm for side recordings */
+    uint64_t side_inlined;
 } _PyTraceManager;
 
 /* The mode that -X trace, else PYTHON_TRACE, names, whatever the baseline's
@@ -543,10 +546,12 @@ typedef struct {
 
 enum { _PyTRACE_LOC_NONE, _PyTRACE_LOC_GPR, _PyTRACE_LOC_XMM, _PyTRACE_LOC_SPILL };
 
+/* A dirty home an exit writes */
 typedef struct {
-    uint16_t slot;          // the home's index in the frame's slots
-    uint8_t rep;            // how the value becomes a word (_PyTraceRep)
-    uint8_t own;            // _PyTraceOwn: a borrow is duplicated
+    uint16_t slot;          // the home's index in its frame's slots
+    uint8_t frame;          // its frame: an index in the exit's frames
+    uint8_t restore;        // how the value becomes the slot's word
+                            // (_PyTraceRestore; never KEEP)
     uint8_t kind;           // the kind of the word written (_PyTraceKind): a
                             // side trace's entry fact
     _PyTraceLoc loc;
@@ -567,10 +572,15 @@ typedef struct {
 
 typedef struct {
     uint8_t kind;           // _PyTraceSnapKind
-    uint32_t word;          // the word to resume at, or the raising word
+    uint32_t word;          // the innermost frame's word to resume at, or the
+                            // raising word
     uint32_t raise_entry;
+    uint32_t nframes;       // the snapshot's frames, the root first (1 or more)
     uint32_t nhomes;
     uint32_t nreleases;
+    /* Where each frame's pointer is: the root's is the trace's frame, which
+     * the exit has (_PyTRACE_LOC_NONE); a callee's is its push's result */
+    _PyTraceLoc *frames;
     _PyTraceExitHome *homes;    // the dirty homes: a committed one is not stored
     _PyTraceLoc *releases;
     _PyTraceExitCont *cont;     // CONT
@@ -644,12 +654,14 @@ typedef struct {
     uint64_t out_word;
 } _PyTraceExitState;
 
-/* Exit number exit of trace, from frame: write the snapshot's homes (inline
- * numbers boxed, borrows duplicated), set instr_ptr and the current frame,
- * close the releases, count the exit, and return the code to tail-call
- * with state->out_*: the word's entry in its code's unit if the unit is
- * published, else the evaluator (_PyEval_JitDispatch), or for a raise exit
- * the error routine (_PyEval_JitProcessError). */
+/* Exit number exit of trace, from frame (the trace's, the root of the
+ * snapshot's frames): write each frame's dirty homes by their restore
+ * actions, set the innermost frame's instr_ptr and make it the current
+ * frame, close the releases, count the exit, and return the code to
+ * tail-call in the innermost frame with state->out_*: the word's entry in
+ * its code's unit if the unit is published, else the evaluator
+ * (_PyEval_JitDispatch), or for a raise exit the error routine
+ * (_PyEval_JitProcessError). */
 PyAPI_FUNC(const void *) _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
                                        _PyCompiledTrace *trace, uint32_t exit,
                                        _PyTraceExitState *state);

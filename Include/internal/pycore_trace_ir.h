@@ -17,8 +17,10 @@ extern "C" {
    the value %k.  Its ops are the body ops and the trace ops of the op table,
    which Tools/cases_generator/rop_trace_ops.py writes from the .rop model
    (Include/internal/pycore_trace_ops.h, Python/generated_trace_ops.c.h).
-   Each value has a machine form (its rep), what is known of a word's class
-   (its kind, jit.md 4.6) and an ownership state (jit.md 4.7).
+   Each value has a machine form (its rep) and an ownership state (jit.md
+   4.7).  What is known of a value (its facts, and the kind of a word's
+   class, jit.md 4.6) is no annotation: _PyTraceFacts derives it from the
+   trace (pycore_trace_facts.h).
 
    An op with cases (arith.AddChecked, val.FloatWord, a row called out of
    line that has cases) follows one case, imm: its result is that case's
@@ -300,7 +302,7 @@ typedef struct {
     uint16_t slot;          // the home's index in the frame's slots
     uint8_t depth;          // the inlined frame (0: the root's, the only one exits write)
     uint8_t flags;          // _PyTRACE_HOME_*
-    _PyTraceRef value;      // its value: rep, kind and own say how to store it
+    _PyTraceRef value;      // its value: rep and own say how to store it
 } _PyTraceHome;
 
 typedef struct {
@@ -586,7 +588,7 @@ _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
     }
 }
 
-/* ---- Fields and kinds, for the optimizer and the verifier -------------- */
+/* ---- Fields, for the optimizer and the verifier ------------------------- */
 
 /* The memory a field op reaches: field of object obj, element index (a
  * value) or imm (a constant; -1 the member itself) */
@@ -627,7 +629,10 @@ PyAPI_FUNC(int) _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size);
  * 7): every owner the trace holds at a snapshot is a home or a release,
  * once, and at the backedge it is carried by a phi; the facts behind each
  * elided guard hold where it was; no interior borrow is used after a write
- * that may reach its field.  Assert builds run them on every trace before
+ * that may reach its field; and the facts the trace relies on are proven
+ * from it alone (_PyTraceFacts_Verify: each row's required facts, each
+ * phi's at the backedge, each claim to own no count, each double a
+ * snapshot stores).  Assert builds run them on every trace before
  * and after the passes, and the test hooks always.  Returns 0, or -1 with
  * a message in msg. */
 PyAPI_FUNC(int) _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size);

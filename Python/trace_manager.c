@@ -355,7 +355,13 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
     if (residual != NULL) {
         residual->trace_flags |= _PyTRACE_F_RESIDUAL;
     }
-    entry->aborts++;
+    /* A recording that meets a generator frame leaves it, and the frames
+     * that resumed it, in the observing evaluator until the generator
+     * yields to a consumer outside the recording (_PyEval_SwitchesLoop()),
+     * so every attempt is dear (nqueens: 22 aborts, 1.03 times the
+     * instructions of tracing off) and the next meets it too: the loop
+     * is blacklisted at the first. */
+    entry->aborts += cause == _PyTrace_ABORT_GENERATOR ? _PyTRACE_MAX_ABORTS : 1;
     if (entry->aborts >= _PyTRACE_MAX_ABORTS) {
         /* The jump is already the plain one: no trace was linked */
         entry->state = _PyTRACE_BLACKLISTED;

@@ -473,11 +473,11 @@ PyAPI_FUNC(struct _PyTraceIR *) _PyTrace_CompileLog(PyThreadState *tstate,
 PyAPI_FUNC(int) _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log,
                                     const struct _PyTraceIR *ir, int full);
 
-/* The evaluation mode (Python/trace_eval.c): run the template of the word at index word of
- * frame's words on the frame's homes.  0: the word went on to *next; 1: it
- * missed or failed a check, and the family's generic arm runs it; -1: the
- * template could not run it (a row without an out-of-line copy, an exit it
- * does not model), with the cause in why. */
+/* The evaluation mode (Python/trace_eval.c): run the template of the word
+ * at index word of frame's words on the frame's homes.  0: the word went on
+ * to *next; 1: it missed or failed a check, and the family's generic arm
+ * runs it; -1: the template could not run it (a row without an out-of-line
+ * copy, an exit it does not model), with the cause in why. */
 PyAPI_FUNC(int) _PyTrace_EvalTemplate(PyThreadState *tstate,
                                       struct _PyInterpreterFrame *frame, uint32_t word,
                                       uint32_t *next, char *why, size_t size);

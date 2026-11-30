@@ -1,0 +1,62 @@
+/* NAME (pyjit/design/jit.md 6.8), a whole-trace pass: say what goes or
+   changes, and why that is safe from the op table's effects and facts.
+   Say what it costs: "one forward sweep and one query per load: n log n".
+
+   Copy this file to Python/trace_NAME.c and follow the checklist in
+   InternalDocs/trace_passes.md.  A reduction that needs only an
+   instruction's operands and what is known before it is a rule in
+   Python/trace_fold.c instead.
+
+   Tracing is compiled out where the JIT is not supported. */
+
+#include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_trace_pass.h"
+
+#ifdef _PY_JIT_SUPPORTED
+
+/* A pass reaches instructions only through _PyTracePass_ForIns() and the
+ * walker (_PyTraceUses), and asks the analyses for anything else.  The
+ * scaling test (Lib/test/test_trace_passes.py) counts only those
+ * primitives: a loop over ir->ins, or over a snapshot's arrays, escapes it,
+ * and a quadratic pass written that way passes the test and stalls on the
+ * first long trace. */
+int
+_PyTracePass_NAME(_PyTracePass *p)
+{
+    const _PyTraceIR *ir = p->ir;
+    /* The analyses the registry row lists in `requires`, built on first
+     * request; NULL on memory failure.  They stay valid for the whole pass:
+     * the trace does not change until the driver commits. */
+    const _PyTraceFacts *facts = _PyTracePass_Facts(p);
+    if (facts == NULL) {
+        return -1;
+    }
+    _PyTracePass_ForIns(p, k) {
+        const _PyTraceIns *ins = &ir->ins[k];
+        if (_PyTraceRw_Erased(p, k)) {
+            continue;
+        }
+        /* Decide from the op table's row, not the op's name */
+        const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+        if (info->effects & ~_PyTRACE_EFFECT_reads) {
+            continue;
+        }
+        /* Every value k holds, its snapshot's included */
+        _PyTraceUses it;
+        _PyTraceUse u;
+        _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
+        while (_PyTraceUses_Next(&it, &u)) {
+            _PyTraceRef v = _PyTraceRw_Resolve(p, u.value);
+            (void)v;
+        }
+        /* Edits go to side tables and take effect at the commit:
+         *   _PyTraceRw_Replace(p, (_PyTraceRef)k, earlier);
+         *   _PyTraceRw_Erase(p, k);
+         *   _PyTraceRw_InsertBefore(p, k, &proto, args);
+         * Count each in the pass's fields of _PyTraceOptStats. */
+    }
+    return 0;
+}
+
+#endif  /* _PY_JIT_SUPPORTED */

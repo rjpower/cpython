@@ -16,6 +16,7 @@ process, as that module does, with the passes and without them
 import ast
 import os
 import sys
+import sysconfig
 import tempfile
 import textwrap
 import types
@@ -889,3 +890,42 @@ class LongTraceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+WITH_ASSERTIONS = ("--with-assertions" in (sysconfig.get_config_var("CONFIG_ARGS") or "")
+                   or hasattr(sys, "gettotalrefcount"))
+
+
+class ViewTests(unittest.TestCase):
+    """An instruction read through the view of its op gives its named operands
+    and immediate (pycore_trace_views.h)"""
+
+    TRACE = args2() + [
+        I("trace.Const", imm=5, rep="i64"),                 # 2
+        I("arith.AddChecked", 2, 2, imm=0, snap=0),         # 3
+        I("obj.LoadField", 0, field="List.size"),           # 4
+        I("obj.LoadField", 0, 2, field="Frame.slots"),      # 5
+        I("obj.StoreField", 0, 4, field="List.size"),       # 6
+    ]
+
+    def test_views_name_operands_and_immediates(self):
+        self.assertEqual(capi.trace_view(self.TRACE, 2, "trace.Const"), {"value": 5})
+        self.assertEqual(capi.trace_view(self.TRACE, 3, "arith.AddChecked"),
+                         {"a": 2, "b": 2, "ncase": 0})
+        load = capi.trace_view(self.TRACE, 4, "obj.LoadField")
+        self.assertEqual((load["obj"], load["index"], load["field"]), (0, -1, "List.size"))
+        indexed = capi.trace_view(self.TRACE, 5, "obj.LoadField")
+        self.assertEqual((indexed["obj"], indexed["index"]), (0, 2))
+        store = capi.trace_view(self.TRACE, 6, "obj.StoreField")
+        self.assertEqual((store["obj"], store["index"], store["value"]), (0, -1, 4))
+
+    @unittest.skipUnless(WITH_ASSERTIONS, "the view's check is an assert")
+    def test_view_of_the_wrong_op_fails_the_assert(self):
+        code = textwrap.dedent("""
+            import _testinternalcapi as capi
+            from test.test_trace_backend import I
+            ins = [I("trace.Arg", imm=0, rep="ptr"), I("trace.Const", imm=1, rep="i64")]
+            capi.trace_view(ins, 1, "arith.AddChecked")
+        """)
+        rc, out, err = script_helper.assert_python_failure("-c", code)
+        self.assertIn(b"ins->op == op", err)

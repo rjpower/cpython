@@ -791,14 +791,13 @@ class FrameTraceTests(unittest.TestCase):
         ins = [
             I("trace.Thread"),                                             # 0
             I("trace.Frame"),                                              # 1
-            I("obj.LoadField", 1, field="Frame.slots", imm=-1),            # 2
-            I("trace.Const", imm=8 * slot["bad"], rep="i64"),              # 3
-            I("obj.AddressAt", 2, 3),                                      # 4
-            I("trace.Const", imm=S * 42, rep="scaled"),                    # 5
-            I("leaf.check_except_type", 0, 4, imm=0, snap=0),              # 6
+            I("obj.LoadField", 1, field="Frame.slots", imm=slot["bad"],
+              own="borrowed", keeper=1),                                   # 2
+            I("trace.Const", imm=S * 42, rep="scaled"),                    # 3
+            I("leaf.check_except_type", 0, 2, imm=0, snap=0),              # 4
             I("trace.Return"),
         ]
-        snaps = [dict(kind="raise", word=add, homes=[(slot["i"], 5)])]
+        snaps = [dict(kind="raise", word=add, homes=[(slot["i"], 3)])]
         # A frame trace ends in a loop or an exit
         ins[-1] = I("trace.Exit", snap=1)
         snaps.append(dict(kind="before", word=head))

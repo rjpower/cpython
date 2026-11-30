@@ -54,7 +54,7 @@ class Code(enum.IntEnum):
     VIEW = 2        # dst = args[0], a typed view of it
     USE = 3         # dst = the value of home aux (frame.Use)
     TAKE = 4        # dst = the owner of home aux (own.Take): a count of its own for a local
-    FB_LOAD = 5     # dst = field aux of the entry or recipe args[0] (fb.Load)
+    FB_LOAD = 5     # dst = field aux of the entry or recipe args[0] (fb.Load); flags FB_GUARDED
     RECIPE = 6      # dst = a record of (field id, value) pairs (fb.MakeRecipe)
     HOME_WRITE = 7  # home aux = args[0], dirty
     HOME_TAKE = 8   # dst = the owner in temporary home aux, which is cleared
@@ -63,9 +63,18 @@ class Code(enum.IntEnum):
     CLOSE = 11      # own.Close args[0]: a retired owner of the publish
     POINT = 12      # the publish's homes are written: closes after it are at its point
     UNSUPPORTED = 13  # compilation fails if it reaches this op: aux is the reason
+    COUNT = 14      # dst = the count of span operand aux (val.Count), a Size
+    # own.TakeRange args[0], field aux [args[1] + i] <- the owner of element
+    # args[2] + i of span operand flags, for i < args[3] (all constants)
+    TAKE_RANGE = 15
+    # frame.Publish {d[] = args[0]}: for each element i of span operand aux,
+    # in order, its old value, then the home written with item i of the
+    # Span<O> args[0], a count of its own
+    PUBLISH_ITEMS = 22
+    CLOSE_ITEMS = 23  # the old values that PUBLISH_ITEMS of span operand aux read, closed
     # The call's argument temporaries are taken and closed, last first, all
     # but the home of operand aux (_PyRop_SpendArgs; NO_VALUE: none kept)
-    ARGS_SPEND = 14
+    ARGS_SPEND = 24
     # Terminators
     CHECK = 16      # cf.Check args[0]: continue, else restart (a guard before the word)
     BRANCH = 17     # cf.Branch args[0]: edges aux (true), aux + 1 (false)
@@ -76,6 +85,10 @@ class Code(enum.IntEnum):
     # word, or frame->instr_ptr if args[1] is 1), 4 a redirect (return_pc)
     EXIT = 20
     MISS = 21       # cf.Miss: restart in the generic arm
+
+
+# FB_LOAD's flag: the field is a guarded word (GuardedKind)
+FB_GUARDED = 1
 
 
 class Arg(enum.IntEnum):
@@ -111,9 +124,10 @@ FREQ = {Freq.normal: 0, Freq.likely: 1, Freq.cold: 2}
 NO_BLOCK = 0xFFFF
 NO_TRAIL = 0xFF
 NO_VALUE = 0xFFFF
+NO_OPERAND = 0xFF
 # CALL_HOME: an element of a refined Args (`args: [obj: Src]`), whose place
 # among the call's operands follows the self slot when the word has one
-OPERAND_KINDS = ("HOME", "IMM", "FLAG", "TARGET", "FB", "CALL_HOME")
+OPERAND_KINDS = ("HOME", "IMM", "FLAG", "TARGET", "FB", "SPAN", "CALL_HOME")
 
 # The byte offset of InlineValues.values in its C struct: a slot view's word
 # at byte offset k of an object is element 0 of the values of a struct that
@@ -163,13 +177,19 @@ class TplBlock:
 @dataclass
 class Operand:
     """A family operand that the template reads, decoded from the word"""
-    kind: str                    # HOME, IMM, FLAG, TARGET, FB, CALL_HOME
+    kind: str                    # HOME, IMM, FLAG, TARGET, FB, SPAN, CALL_HOME
     position: int                # its position in the family's placements
     offset: int                  # bit offset of its field in the word image
     bits: int
     part: int = 0                # a group projection's place after the slot
     local: int = 0               # HOME: 1 a local, 2 a temporary, 0 the word's flag says
     flag: int = 0                # HOME in a head field: its IR_F_LOCAL_* bit's number
+    # SPAN (its field is the count): the layout's constant geometry
+    # (_PyIR_SpanElementAt) and the span operand before it among the
+    # word's spans, whose elements come first
+    nhead: int = 0
+    fixed: int = 0
+    prior: int = NO_OPERAND
 
 
 @dataclass
@@ -311,6 +331,9 @@ class Builder:
             return "NONE"
         if isinstance(t, SchemaType):
             return "NONE"
+        if t == rop_trace_ops.SPAN_O:
+            # Its items, as the row's copy returns them
+            return "PTR"
         try:
             return rop_trace_ops.type_rep(t, c_type(t, self.program.layouts)).name
         except (Unsupported, KeyError, AssertionError):
@@ -337,6 +360,8 @@ class Builder:
             kind = "TARGET"
         elif p.kind is FieldKind.feedback:
             kind = "FB"
+        elif self.low.is_span_operand(group):
+            return self.span_operand(group)
         else:
             raise Untraceable(f"the operand {name} is a {p.kind.value} field")
         if p.kind is FieldKind.flag:
@@ -357,6 +382,26 @@ class Builder:
                 flag = {"A": 9, "B": 10, "C": 11, "D": 12}.get(slot.name, 0)
         self.operand_index[key] = len(self.tpl.operands)
         self.tpl.operands.append(Operand(kind, position, offset, bits, part, local, flag))
+        return self.operand_index[key]
+
+    def span_operand(self, name: str) -> int:
+        """A span operand's index in the operand table, after the spans
+        before it, as rop_cgen.span lays them out"""
+        key = (name, 0)
+        if key in self.operand_index:
+            return self.operand_index[key]
+        prior = NO_OPERAND
+        for other in self.low.placements:
+            if other == name:
+                break
+            if self.low.is_span_operand(other):
+                prior = self.span_operand(other)
+        p = self.low.placements[name]
+        enc = self.low.enc
+        self.operand_index[key] = len(self.tpl.operands)
+        self.tpl.operands.append(Operand(
+            "SPAN", list(self.low.placements).index(name), p.slots[0].offset + p.shift,
+            p.bits, nhead=len(enc.elements), fixed=enc.words, prior=prior))
         return self.operand_index[key]
 
     def element_operand(self, name: str) -> int:
@@ -461,12 +506,32 @@ class Builder:
     def lower_let(self, s: Let) -> list[Op]:
         c = s.value
         callee, args = c.callee, c.args
+        if (callee in (rop_check.TAKE, "frame.Use") and isinstance(args[0], Name)
+                and self.low.is_span_operand(args[0].name)):
+            return [self.unsupported("a value span: the compiler does not gather one yet")]
         dst = NO_VALUE if s.name == DISCARD else self.value(s.name, s.type)
         rep = self.rep_of(s.type)
         if callee == "frame.Use":
             return [Op(Code.USE, dst=dst, aux=self.operand(args[0].name), rep=rep)]
         if callee == rop_check.TAKE:
             return [Op(Code.TAKE, dst=dst, aux=self.operand(args[0].name), rep=rep)]
+        if callee == rop_check.EVICT:
+            return [self.unsupported("own.Evict: the trace compiler does not vacate a local")]
+        if callee == rop_check.COUNT:
+            name = args[0].name
+            if not self.low.is_span_operand(name):
+                return [self.unsupported(f"val.Count of {name}, which is not a span operand")]
+            return [Op(Code.COUNT, dst=dst, aux=self.operand(name), rep="SIZE")]
+        if callee == rop_check.TAKE_RANGE:
+            base, ref, span, first, n = args
+            assert isinstance(ref, FieldRef) and isinstance(span, Name)
+            if not self.low.is_span_operand(span.name):
+                return [self.unsupported(f"own.TakeRange of {span.name}, which is not a span "
+                                         "operand")]
+            return [Op(Code.TAKE_RANGE, args=[self.arg(base), self.arg(ref.index),
+                                              self.arg(first), self.arg(n)],
+                       aux=rop_trace_ops.field_id(ref.layout, ref.field),
+                       flags=self.operand(span.name))]
         if callee in ("own.Dup", "own.Close"):
             return [Op(Code.OP, rop_trace_ops.op_id(callee), dst, [self.arg(args[0])], rep=rep,
                        consume=int(callee == "own.Close"))]
@@ -475,8 +540,13 @@ class Builder:
             assert isinstance(ref, FieldRef)
             index = self.arg(ref.index) if ref.index is not None else (Arg.NOINDEX, 0)
             ops = [self.arg(args[0]), index] + [self.arg(a) for a in args[2:]]
+            # A store to an owned field takes the stored value's owner
+            f = self.program.layouts.field(ref.layout, ref.field)
+            consume = (1 << 2 if callee != rop_layouts.LOAD_FIELD
+                       and rop_trace_ops.owns_elements(f.kind) else 0)
             return [Op(Code.OP, rop_trace_ops.op_id(callee), dst, ops,
-                       rop_trace_ops.field_id(ref.layout, ref.field), rep=rep)]
+                       rop_trace_ops.field_id(ref.layout, ref.field), rep=rep,
+                       consume=consume)]
         if callee in rop_layouts.ARITH or callee in rop_layouts.COMPARES:
             return [Op(Code.OP, rop_trace_ops.op_id(callee), dst,
                        [self.arg(a) for a in args], rep=rep)]
@@ -552,10 +622,12 @@ class Builder:
         if lay is None:
             return self.unsupported(f"fb.Load of {t}")
         f = self.program.layouts.field(lay.name, name.name)
-        if isinstance(f.kind, (GuardedKind, InlineKind)):
-            return self.unsupported(f"fb.Load of {lay.name}.{f.name}, a {type(f.kind).__name__}")
+        # An inline field is its address (the field table's INLINE shape);
+        # a guarded field is the word in the guarded struct it holds, which
+        # a recipe holds as the address of the entry's (fb.MakeRecipe)
+        flags = FB_GUARDED if isinstance(f.kind, GuardedKind) else 0
         return Op(Code.FB_LOAD, dst=dst, args=[self.arg(base)],
-                  aux=rop_trace_ops.field_id(lay.name, f.name), rep=rep)
+                  aux=rop_trace_ops.field_id(lay.name, f.name), rep=rep, flags=flags)
 
     def unicode_entry(self, keys: Operand, index: Operand, dst: int) -> list[Op]:
         """obj.UnicodeEntry %k, %i: entry i after the keys' index table, as
@@ -634,8 +706,11 @@ class Builder:
         low = self.low
         operands = {p.name: p.type for p in low.family.params}
         s_debts = expand_debts(s.debts, operands)
-        if any(b.vector or b.owners for b in s.bindings):
-            return [self.unsupported("a publish of vectors or spans")]
+        if any(b.vector and not b.owners for b in s.bindings):
+            return [self.unsupported("a publish that moves or copies a span")]
+        # d[] = v: the items of a Span<O> into the homes of span d, which
+        # discharges old(d) (rop_cgen.lower_publish)
+        stored = {b.target: b.value for b in s.bindings if b.owners}
         facts = self.fg.facts_at((label, (index,)))
         order = [h for name in low.placements for h in expand_group(name, operands)]
         spent = sorted((d for d in s_debts if d.kind is DebtKind.spent),
@@ -665,13 +740,18 @@ class Builder:
             ops.append(Op(Code.HOME_TAKE, dst=k, aux=h, rep="WORD"))
         olds: dict[str, int] = {}
         for d in s_debts:
-            if d.kind is not DebtKind.old or low.is_vacant(d.subject):
+            if d.kind is not DebtKind.old or low.is_vacant(d.subject) or d.subject in stored:
                 continue
             k = self.temp("WORD")
             self.tpl.owned[k] = 1
             olds[d.subject] = k
             ops.append(Op(Code.HOME_OLD, dst=k, aux=self.operand(d.subject), rep="WORD"))
+        for target, value in stored.items():
+            ops.append(Op(Code.PUBLISH_ITEMS, args=[self.arg(value)],
+                          aux=self.operand(target)))
         for b in s.bindings:
+            if b.owners:
+                continue
             v = (Arg.NULL, 0) if isinstance(b.value, Null) else self.arg(b.value)
             ops.append(Op(Code.HOME_WRITE, args=[v], aux=self.operand(b.target)))
         ops.append(Op(Code.POINT, aux=self.pool.string(s.point)))
@@ -688,6 +768,8 @@ class Builder:
                 ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, owners[d.subject])]))
             elif d.kind is DebtKind.old and d.subject in olds:
                 ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, olds[d.subject])]))
+            elif d.kind is DebtKind.old and d.subject in stored:
+                ops.append(Op(Code.CLOSE_ITEMS, aux=self.operand(d.subject)))
         return ops
 
     # Terminators
@@ -981,7 +1063,7 @@ def static_values(tpl: Template, inp: ContractInput) -> set[int]:
                 if op.dst == NO_VALUE or op.dst in static:
                     continue
                 ok = False
-                if op.code in (Code.CONST, Code.VIEW, Code.RECIPE, Code.FB_LOAD):
+                if op.code in (Code.CONST, Code.VIEW, Code.RECIPE, Code.FB_LOAD, Code.COUNT):
                     ok = all(is_static(a) for a in op.args)
                 elif op.code is Code.OP and op.op in inp.pure:
                     ok = all(is_static(a) for a in op.args)
@@ -1040,6 +1122,14 @@ def definitions(tpl: Template) -> dict[int, Op]:
     return {op.dst: op for b in tpl.blocks for op in b.ops if op.dst != NO_VALUE}
 
 
+def folds(term: Op, static: set[int], inp: ContractInput) -> bool:
+    """Whether folding settles the branch or case terminator term"""
+    if term.code is Code.BRANCH:
+        return term.args[0][0] is not Arg.VALUE or term.args[0][1] in static
+    return term.code is Code.CASES and term.op in inp.pure and all(
+        a[0] is not Arg.VALUE or a[1] in static for a in term.args)
+
+
 def check_contract(tpl: Template, inp: ContractInput) -> str | None:
     """Why a case edge of the template's hot paths is not settled, or None"""
     static = static_values(tpl, inp)
@@ -1056,12 +1146,7 @@ def check_contract(tpl: Template, inp: ContractInput) -> str | None:
                 and not e.implicit and e.exits != int(Exits.MISS)]
         if len(live) < 2:
             continue
-        if term.code is Code.BRANCH and term.args[0][0] is not Arg.VALUE:
-            continue
-        if term.code is Code.BRANCH and term.args[0][1] in static:
-            continue
-        if term.code is Code.CASES and term.op in inp.pure and all(
-                a[0] is not Arg.VALUE or a[1] in static for a in term.args):
+        if folds(term, static, inp):
             continue
         if all(e.trail != NO_TRAIL for e in live):
             continue
@@ -1103,6 +1188,7 @@ def after_python(tpl: Template, inp: ContractInput) -> set[int]:
 
 def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str]) -> str | None:
     python = after_python(tpl, inp)
+    static = static_values(tpl, inp)
     for b in hot_blocks(tpl):
         for op in tpl.blocks[b].ops:
             if op.code is Code.UNSUPPORTED:
@@ -1111,6 +1197,10 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
                 return strings[op.flags]
         term = tpl.blocks[b].ops[-1]
         from_python = b in python or (term.code is Code.CASES and term.op in inp.python)
+        # A cold post-action edge needs a path out of line, unless folding
+        # settles its terminator (the GIL build's obj.Lock is the constant 1)
+        if folds(term, static, inp):
+            continue
         for e in term_edges_of(tpl, term):
             if (e.freq == FREQ[Freq.cold] and e.resume and not e.implicit
                     and e.block != NO_BLOCK and not from_python):
@@ -1255,6 +1345,12 @@ typedef struct {
     uint8_t part;           // a group projection's slot after the field's
     uint8_t local;          // a home: 1 a local, 2 a temporary, 0 the word's flag says
     uint8_t flag;           // a head field's home: its IR_F_LOCAL_* bit's number, else 0
+    /* SPAN, whose field is its count: the head's element fields and the
+     * fixed operand words (_PyIR_SpanElementAt), and the span operand
+     * before it among the word's spans, or _PyTRACE_TPL_NO_OPERAND */
+    uint8_t nhead;
+    uint8_t fixed;
+    uint8_t prior;
 } _PyTraceTplOperand;
 
 /* A value of a template (tpl_values): its _PyTraceRep, whether it is an
@@ -1338,7 +1434,8 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
             values.append(f"_PyTRACE_REP_{rep} | {owned << 4} | {kind << 5}")
         for o in t.operands:
             operands.append(f"{{_PyTRACE_TPLOPD_{o.kind}, {o.position}, {o.offset}, {o.bits}, "
-                            f"{o.part}, {o.local}, {o.flag}}}")
+                            f"{o.part}, {o.local}, {o.flag}, {o.nhead}, {o.fixed}, "
+                            f"{o.prior}}}")
         # A trace instruction's location holds the macro instance in 12 bits
         assert len(t.locs) <= 1 << 12, t.arm
         for chain, parent in t.locs:
@@ -1353,7 +1450,9 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
               f"#define _PyTRACE_TPL_EXIT_REDIRECT {EXIT_REDIRECT}\n")
     out.write(f"#define _PyTRACE_TPL_NO_VALUE {NO_VALUE:#x}\n"
               f"#define _PyTRACE_TPL_NO_BLOCK {NO_BLOCK:#x}\n"
-              f"#define _PyTRACE_TPL_NO_TRAIL {NO_TRAIL:#x}\n")
+              f"#define _PyTRACE_TPL_NO_TRAIL {NO_TRAIL:#x}\n"
+              f"#define _PyTRACE_TPL_FB_GUARDED {FB_GUARDED}\n"
+              f"#define _PyTRACE_TPL_NO_OPERAND {NO_OPERAND:#x}\n")
     walked = [t for t in tpls if t.traceable and not t.backedge]
     out.write(f"#define _PyTRACE_TPL_MAX_VALUES {max(len(t.reps) for t in walked)}\n"
               f"#define _PyTRACE_TPL_MAX_OPERANDS {max(len(t.operands) for t in walked)}\n\n")

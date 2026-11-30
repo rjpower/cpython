@@ -2271,6 +2271,7 @@ regen-rop:
 	    --metadata $(srcdir)/Include/internal/pycore_rop_metadata.h.new \
 	    --stencil-decls $(srcdir)/Python/generated_jit_stencil_decls.h.new \
 	    --macros $(srcdir)/Include/internal/pycore_rop_macros.h.new \
+	    --spans $(srcdir)/Python/generated_rop_spans.h.new \
 	    --eval-table $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h.new \
 	    --trace-templates $(srcdir)/Python/generated_trace_templates.h.new \
 	    --trace-ops $(srcdir)/Include/internal/pycore_trace_ops.h.new \
@@ -2285,6 +2286,7 @@ regen-rop:
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_trace_ops.h $(srcdir)/Include/internal/pycore_trace_ops.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_trace_ops.c.h $(srcdir)/Python/generated_trace_ops.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_rop_macros.h $(srcdir)/Include/internal/pycore_rop_macros.h.new
+	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_spans.h $(srcdir)/Python/generated_rop_spans.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_trace_templates.h $(srcdir)/Python/generated_trace_templates.h.new
 
 .PHONY: regen-ir-metadata
@@ -2324,6 +2326,7 @@ Python/ceval.o Python/ceval_call.o Python/ceval_leaves.o Python/ceval_steps.o Py
 		$(srcdir)/Python/generated_rop_cases.c.h \
 		$(srcdir)/Python/generated_rop_completions.c.h \
 		$(srcdir)/Python/generated_rop_inline.h \
+		$(srcdir)/Python/generated_rop_spans.h \
 		$(srcdir)/Include/internal/pycore_rop_metadata.h \
 		$(srcdir)/Include/internal/pycore_ir.h \
 		$(srcdir)/Include/internal/pycore_ir_metadata.h

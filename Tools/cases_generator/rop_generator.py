@@ -36,7 +36,8 @@ from rop_layouts import Layouts
 from generators_common import root_relative_path, write_header
 from handler_table import first_arm, handler_ids
 from rop_cgen import (ColdRegion, Lowering, Unsupported, inline_rows, lower_arm,
-                      macro_functions, pending_blockers, row_signature)
+                      macro_functions, pending_blockers, row_signature, span_params,
+                      span_wrapper, value_span)
 from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind, RowKind,
                          Handle, Select, Slot, Wrap)
 from rop_check import Program, enum_c_name, select_dimension, source_files
@@ -384,6 +385,38 @@ def write_macros(out: TextIO, p: Products, sources: list[str]) -> None:
     for line in lines:
         out.write(line + "\n")
     out.write("#endif /* !Py_INTERNAL_ROP_MACROS_H */\n")
+
+
+def write_spans(out: TextIO, p: Products, sources: list[str]) -> None:
+    """The wrapper of each leaf that takes a value span: the arm passes the
+    word's span descriptor, the wrapper gathers the values into an array of
+    its own C frame (an arm with one could not tail-call) and calls the leaf
+    with the array and its count.  Declared for the arms; defined where
+    ROP_SPAN_DEFINITIONS is set, in ceval_leaves.c."""
+    write_header(__file__, sources, out)
+    leaves = [x for x in p.program.externs.values()
+              if x.c is not None and span_params(x)]
+    declarations, definitions = [], []
+    for x in leaves:
+        if len(span_params(x)) != 1:
+            raise GenerateError(f"{x.name}: a leaf takes one value span")
+        ret, params = row_signature(x, p.program.layouts, "void *", wrapper=True)
+        sig = f"{span_wrapper(x)}({', '.join(f'{t} a{i}' for i, t in enumerate(params))})"
+        names = [f"a{i}" for i in range(len(params))]
+        kind = value_span(span_params(x)[0].type)
+        k = next(i for i, t in enumerate(params) if t == "const _PyRopSpan *")
+        count = f"a{k}->count"
+        gather = ("_PyEval_rop_take_items" if kind is Handle.O else "_PyEval_rop_borrow_items")
+        vals_t = "PyValue" if kind is Handle.O else "PyValueBorrow"
+        args = [*names[:k], "vals", f"(Py_ssize_t){count}",
+                *names[k + 1:]]
+        declarations.append(f"PyAPI_FUNC({ret}) {sig};")
+        definitions.append("\n".join([
+            f"Py_NO_INLINE {ret}", f"{sig}", "{",
+            f"    {vals_t} vals[{count} + 1];", f"    {gather}(a{k}, vals);",
+            f"    return {x.c.symbol}({', '.join(args)});", "}"]))
+    out.write("\n#ifndef ROP_SPAN_DEFINITIONS\n" + "\n".join(declarations)
+              + "\n#else\n\n" + "\n\n".join(definitions) + "\n#endif\n")
 
 
 def emitted_arm_ids(p: Products) -> dict[int, ir_arms.ArmEntry]:
@@ -1274,6 +1307,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stencil-decls", help="the declarations of the JIT's stencils")
     parser.add_argument("--eval-table", help="the reference evaluator's table of the build")
     parser.add_argument("--macros", help="the macros that runtime C calls")
+    parser.add_argument("--spans", help="the gathers of the leaves that take value spans")
     parser.add_argument("--trace-templates", help="the tracing JIT's templates")
     parser.add_argument("--trace-ops", help="the tracing JIT's op and field ids")
     parser.add_argument("--trace-table", help="the tracing JIT's op table and row copies")
@@ -1294,7 +1328,8 @@ def main(argv: list[str] | None = None) -> int:
                            ("targets", write_targets),
                            ("metadata", write_metadata),
                            ("stencil_decls", write_stencil_decls),
-                           ("macros", write_macros)):
+                           ("macros", write_macros),
+                           ("spans", write_spans)):
         target = getattr(args, option)
         if target:
             with open(target, "w") as out:

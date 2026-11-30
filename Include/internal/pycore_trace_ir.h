@@ -162,14 +162,17 @@ typedef struct {
      * i, it takes the owner of operand i (a field op takes its value's
      * owner when the field owns).  fresh: case 0's payload is a new object
      * (obj.Allocate's row).  pure: equal operands give an equal result, so
-     * it folds and CSEs.  frame_args: it takes a call's Args, the word's
-     * address, and reads the homes the call names through the frame, which
-     * a trace.Flush before it stores. */
+     * it folds and CSEs.  sets: the init field of the new object that an
+     * allocator row sets from its size operand (its layout's
+     * `alloc(SYM sets(f))`), or _PyTRACE_FIELD_COUNT.  frame_args: it
+     * takes a call's Args, the word's address, and reads the homes the call
+     * names through the frame, which a trace.Flush before it stores. */
     uint64_t writes[_PyTRACE_FIELD_WORDS];
     uint8_t spends;
     uint8_t fresh;
     uint8_t pure;
     uint8_t frame_args;
+    uint16_t sets;
 } _PyTraceOpInfo;
 
 /* The result of a row's out-of-line copy: the case it took, by position,
@@ -413,6 +416,30 @@ PyAPI_FUNC(int) _PyTraceIR_Writes(const _PyTraceIR *ir, uint32_t k);
 /* Whether instruction k takes the owner of its operand i: own.Close, a
  * spent operand of a row, the value of a store into a field that owns */
 PyAPI_FUNC(int) _PyTraceIR_Spends(const _PyTraceIR *ir, uint32_t k, int i);
+
+/* A trace's writes by field: for each field, the instructions that may
+ * write it, in order (a store, its own field; another op, each field its
+ * table entry writes).  Begin() starts an empty index and Add(k) appends
+ * instruction k, which follows every instruction added before; Init()
+ * adds every write of the trace.  Between() is the first write w with
+ * from < w < to that may reach access a, or UINT32_MAX; with a loop and
+ * from < loop <= to, every write after from counts, since the body runs
+ * again before the next use.  removed, if not NULL, marks instructions that
+ * do not count.  A query costs a binary search and the writes of a's field
+ * that do not alias it. */
+typedef struct {
+    const _PyTraceIR *ir;
+    uint32_t *pos[_PyTRACE_FIELD_COUNT];
+    uint32_t n[_PyTRACE_FIELD_COUNT], cap[_PyTRACE_FIELD_COUNT];
+} _PyTraceWrites;
+
+PyAPI_FUNC(void) _PyTraceWrites_Begin(_PyTraceWrites *w, const _PyTraceIR *ir);
+PyAPI_FUNC(int) _PyTraceWrites_Init(_PyTraceWrites *w, const _PyTraceIR *ir);
+PyAPI_FUNC(void) _PyTraceWrites_Fini(_PyTraceWrites *w);
+PyAPI_FUNC(int) _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k);
+PyAPI_FUNC(uint32_t) _PyTraceWrites_Between(const _PyTraceWrites *w, const _PyTraceAccess *a,
+                                            uint32_t from, uint32_t to, uint32_t loop,
+                                            const uint8_t *removed);
 
 /* What a forward walk knows of each word's kind (jit.md 4.6): the declared
  * kind and ownership of each value, and the facts that a trace.Guard on a

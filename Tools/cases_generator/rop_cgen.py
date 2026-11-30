@@ -27,7 +27,7 @@ from rop_check import COLD_EXITS, FRAME_ALLOCATE, TAKE_RANGE, GraphInfo, Program
 from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        flat_stmts, reachable, successors,
                        Cases, Debt, Each, Edge, Encoding, Exit, Family, Operand, Extern, Goto, Guard,
-                       HandleType, Let, Name, Nat, Null, Placement, Publish,
+                       HandleType, Let, Name, Nat, Null, Param, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
                        Returns, WrapType, Freq, term_edges, FieldRef,
                        InlineKind, LayoutRef, LayoutType, PtrKind, WordKind, Macro,
@@ -207,7 +207,26 @@ def writes_feedback(x: Extern) -> bool:
     return any(a.mode is AccessMode.write for a in x.contract.feedback)
 
 
-def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None) -> tuple[str, list[str]]:
+def value_span(t: Type) -> Handle | None:
+    """B or O for a value span type (`Span<B>`, `Span<O>`), else None"""
+    if (isinstance(t, WrapType) and t.wrap is Wrap.Span and isinstance(t.arg, HandleType)
+            and t.arg.handle in (Handle.B, Handle.O)):
+        return t.arg.handle
+    return None
+
+
+def span_wrapper(x: Extern) -> str:
+    """The C function that gathers the values of the value span of leaf x from the
+    word's span descriptor and calls the leaf"""
+    return f"_PyRopSpan_{x.name}"
+
+
+def span_params(x: Extern) -> list[Param]:
+    return [p for p in x.params if value_span(p.type) is not None]
+
+
+def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
+                  wrapper: bool = False) -> tuple[str, list[str]]:
     """The C return type and parameter types of a row's entry point, from
     its declaration, the way a call passes them (c_args).  The C compiler
     checks them against the body.  A feedback entry is const unless the
@@ -223,7 +242,14 @@ def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None) -> tup
             continue
         if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Ticket:
             continue
-        if t in (HandleType(Handle.Src), HandleType(Handle.Local),
+        if value_span(t) is not None:
+            if wrapper:
+                params.append("const _PyRopSpan *")
+            elif value_span(t) is Handle.O:
+                params += ["PyValue *", "Py_ssize_t"]
+            else:
+                params += ["const PyValueBorrow *", "Py_ssize_t"]
+        elif t in (HandleType(Handle.Src), HandleType(Handle.Local),
                  WrapType(Wrap.Maybe, HandleType(Handle.Src))):
             params.append("PyValue *")
         elif isinstance(t, SchemaType) and t.ctor is SchemaCtor.Fb:
@@ -268,7 +294,7 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     taken = {
         label: frozenset(
             s.value.args[0].name for s in block.stmts
-            if isinstance(s, Let) and s.value.callee == "own.Take")
+            if isinstance(s, Let) and s.value.callee in ("own.Take", "own.Evict"))
         for label, block in blocks.items()}
     entry = next(iter(blocks))
     result: dict[str, frozenset[str]] = {entry: frozenset()}
@@ -514,6 +540,10 @@ class ArmLowerer:
         self.targeted: set[str] = set()      # blocks reached by a goto
         self.next_label: str | None = None
         self.acquired: set[str] = set()      # operands whose owner acquire() took
+        # value spans: the span operand each name stands for, until the leaf call
+        # that takes it gathers the values (_PyRopSpan_<leaf>)
+        self.value_spans: dict[str, tuple[str, str]] = {}
+        self.span_call = False
         self.acquired_in: dict[str, frozenset[str]] = {}  # ... on every path into a block
         # The point being lowered and the facts the verifier proved there
         self.at: rop_facts.Point = ("", ())
@@ -763,7 +793,7 @@ class ArmLowerer:
         if isinstance(e, Call):
             if e.callee == "frame.Use":
                 return HandleType(Handle.B)
-            if e.callee in ("own.Dup", "own.Take"):
+            if e.callee in ("own.Dup", "own.Take", "own.Evict"):
                 return HandleType(Handle.O)
             if e.callee in ("own.Close", UNLOCK):
                 return ScalarType(Scalar.Unit)
@@ -773,6 +803,8 @@ class ArmLowerer:
                 return None
             if e.callee == "val.Count":
                 return ScalarType(Scalar.Size)
+            if e.callee == "frame.Slot":
+                return ScalarType(Scalar.U16)
             if e.callee == "val.Unwrap":
                 have = self.type_of(e.args[0])
                 assert isinstance(have, WrapType)
@@ -836,6 +868,11 @@ class ArmLowerer:
 
     def row_symbol(self, x: Extern) -> str:
         assert x.c is not None
+        if self.span_call:
+            # The out-of-line wrapper that gathers the span's values and calls the
+            # leaf (span_wrapper, rop_generator.write_spans)
+            self.span_call = False
+            return span_wrapper(x)
         return x.c.symbol
 
     def c_args(self, args, params) -> list[str]:
@@ -848,7 +885,10 @@ class ArmLowerer:
                 continue
             if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Ticket:
                 continue
-            if isinstance(a, SpanLit):
+            if isinstance(a, Name) and a.name in self.value_spans:
+                out.append(self.span(self.value_spans[a.name][1]))
+                self.span_call = True
+            elif isinstance(a, SpanLit):
                 out.append(self.srcs(a))
             elif self.is_span(a):
                 out.append(self.span(a.name))
@@ -869,9 +909,9 @@ class ArmLowerer:
     def expr(self, e: Operand, want: Type | None = None) -> str:
         if isinstance(e, Call) and e.callee in rop_layouts.ARITH:
             return self.arith_expr(e, want)
-        if (isinstance(e, Call) and e.callee == "own.Take" and len(e.args) == 1
+        if (isinstance(e, Call) and e.callee in ("own.Take", "own.Evict") and len(e.args) == 1
                 and want == WrapType(Wrap.Maybe, HandleType(Handle.O))):
-            return self.maybe_take(e.args[0])
+            return self.maybe_take(e.args[0], e.callee == "own.Evict")
         text = self.expr_text(e)
         if want is None:
             return text
@@ -1218,12 +1258,14 @@ class ArmLowerer:
             # The store check of a home (Py_DEBUG only)
             self.emit(f"_PyValue_CheckHome({lvalue});")
 
-    def maybe_take(self, arg: Operand) -> str:
+    def maybe_take(self, arg: Operand, evict: bool = False) -> str:
         """own.Take x : Maybe<O>: the owner of a home that may be vacant; a
         local keeps its binding and counts it, if it has one"""
         assert isinstance(arg, Name)
         load, take = self.home_load(arg.name), self.home_take(arg.name)
         self.acquired.add(arg.name)
+        if evict:
+            return take
         fixed = self.is_local(arg.name)
         if fixed is not None:
             return f"PyValue_XDUP({load})" if fixed else take
@@ -1251,6 +1293,12 @@ class ArmLowerer:
             # A close drains the finalizers its zero path queued
             (arg,) = e.args
             return f"_PyValue_XCloseDraining({self.expr_text(arg)})"
+        if e.callee == "own.Evict":
+            # The owner of a local, which is left vacant
+            (arg,) = e.args
+            assert isinstance(arg, Name)
+            self.acquired.add(arg.name)
+            return self.home_take(arg.name)
         if e.callee == "own.Take":
             # The owner of a dying source: a local keeps its binding, so the
             # instruction takes a count of its own; a temporary gives its own
@@ -1265,6 +1313,10 @@ class ArmLowerer:
         if e.callee == "val.Unwrap":
             (arg,) = e.args
             return self.expr_text(arg)
+        if e.callee == "frame.Slot":
+            (arg,) = e.args
+            assert isinstance(arg, Name)
+            return f"(uint16_t){self.home_index(arg.name)}"
         if e.callee == "val.Count":
             (arg,) = e.args
             assert isinstance(arg, Name)
@@ -1297,7 +1349,8 @@ class ArmLowerer:
             raise Unsupported(f"{self.arm.name}: {e.callee} has cases; use a call")
         if row_reads_pc(x):
             self.escape(row_sets_pc(x))
-        return f"{self.row_symbol(x)}({', '.join(self.c_args(e.args, x.params))})"
+        args = self.c_args(e.args, x.params)
+        return f"{self.row_symbol(x)}({', '.join(args)})"
 
     # Statements
 
@@ -1627,6 +1680,14 @@ class ArmLowerer:
         self.emit(f"_PyEval_rop_take_items(&{geometry}, {dest});")
 
     def lower_let(self, s: Let) -> None:
+        if (s.value.callee in ("own.Take", "frame.Use") and isinstance(s.value.args[0], Name)
+                and self.is_span(s.value.args[0])):
+            # A value span: gathered where the next call takes it
+            operand = s.value.args[0].name
+            self.value_spans[s.name] = (s.value.callee, operand)
+            if s.value.callee == "own.Take":
+                self.acquired.add(operand)
+            return
         if s.value.callee == STORE_FIELD:
             self.lower_store_field(s)
             return

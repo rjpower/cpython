@@ -95,10 +95,9 @@ leaf @value_store_slice(%c: B, %a: B, %b: B, %v: B)
 
 // The slice of two or three parts; each temporary part is taken out of its
 // home and closed on every path, a local is left as it is.
-leaf @slice_from_parts(parts: Span<Src>)
+leaf @slice_from_parts(%parts: Span<O>)
   -> O
   effects(allocates, writes(Frame.slots), releases(nodrain))
-  spends(parts)
   c _PyRop_SliceFromParts as value_or_null
   evidence(
     review: "Reviewed IT. sliceobject.c _PySlice_FromValues, then the closes of the old"
@@ -236,10 +235,9 @@ macro obj.GetItemFrameClaimable(%t: Thread, %o: B)
   cf.Exit false
 }
 
-leaf @push_getitem(%t: Thread, %f: Frame, %at: Site, o: Src, k: Src)
+leaf @push_getitem(%t: Thread, %f: Frame, %o: O, %k: O)
   -> NewFrame
   effects(reads, writes(Frame.*, Thread.*), releases(nodrain))
-  spends(o, k)
   c _PyRop_PushGetItem as pointer
   evidence(
     review: "bytecodes.c _BINARY_OP_SUBSCR_INIT_CALL: the frame of the cached __getitem__, with"
@@ -259,7 +257,9 @@ arm py.GetItem.Getitem split
   %obj_v = frame.Use obj : B
   %get_item_frame_ready = obj.GetItemFrameReady %thread, %obj_v : Bool
   cf.Check %get_item_frame_ready
-  %c = call.Leaf @push_getitem(%thread, %frame, %site, obj, key) : NewFrame
+  %owner = own.Take obj : O
+  %subscript = own.Take key : O
+  %c = call.Leaf @push_getitem(%thread, %frame, %owner, %subscript) : NewFrame
   frame.Enter %c resume py.GetItem.Returned
 }
 
@@ -279,7 +279,9 @@ arm py.GetItem.Generic split
 // The new frame and the switch into __getitem__: one function, as
 // Call.Generic's Python callee
 ^Framed outline:
-  %c = call.Leaf @push_getitem(%thread, %frame, %site, obj, key) : NewFrame
+  %owner = own.Take obj : O
+  %subscript = own.Take key : O
+  %c = call.Leaf @push_getitem(%thread, %frame, %owner, %subscript) : NewFrame
   frame.Enter %c resume py.GetItem.Returned
 ^Lookup:
   %a0 = frame.Use obj : B
@@ -375,7 +377,8 @@ arm py.BuildSlice.Generic shared
   exits(next)
 {
 ^entry:
-  %slice_from_parts = call.Leaf @slice_from_parts(parts) : O
+  %owned = own.Take parts : Span<O>
+  %slice_from_parts = call.Leaf @slice_from_parts(%owned) : O
   cf.Goto ^Result(%slice_from_parts)
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.BuildSlice.Done
@@ -557,7 +560,8 @@ leaf @dict_first_probe(%v: B, %k: B)
 // _STORE_SUBSCR_LIST_INT did: check the bounds again under the lock and swap
 // the item.  absent: the lock was not taken or the index is out of bounds
 // under it; nothing changed and x was not counted, so the arm runs the
-// generic store.
+// generic store.  Both are cold: the arm's guards checked the bounds, and
+// only another thread's resize between the check and the lock fails them.
 macro obj.ListExchangeLocked(%v: B, %k: B, %x: B)
   cases(hit(%old: O), absent())
   effects(reads(List.size, List.items), writes(List.items))
@@ -571,10 +575,10 @@ macro obj.ListExchangeLocked(%v: B, %k: B, %x: B)
   %index = val.IntIndex %k : Size
   %folded = arith.FoldFromEnd %index, %size : Size
   %negative = arith.Lt %folded, 0 : Bool
-  cf.Branch %negative -> ^Out, ^Front
+  cf.Branch %negative -> cold ^Out, ^Front
 ^Front:
   %in = arith.Lt %folded, %size : Bool
-  cf.Branch %in -> ^Store, ^Out
+  cf.Branch %in -> ^Store, cold ^Out
 ^Store:
   %new = own.Dup %x : O
   %old = obj.StoreField %l, List.items[%folded], %new : O

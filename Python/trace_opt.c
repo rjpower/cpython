@@ -48,11 +48,15 @@ _PyTraceOpt_SetPasses(unsigned passes)
 
 /* ---- The forward rules (passes 3 and 4, at emission) ------------------- */
 
-/* What a load or a store left in a field: the value and where */
+/* What a load or a store left in a field: the value and where.  The table
+ * keeps the latest per access; checked counts the writes of the access's
+ * field that a lookup has found unable to reach it, and dead says one may. */
 typedef struct {
     _PyTraceAccess access;
     _PyTraceRef value;
     uint32_t at;
+    uint32_t checked;
+    uint8_t used, dead;
 } mem_entry;
 
 struct _PyTraceOpt {
@@ -61,10 +65,9 @@ struct _PyTraceOpt {
     uint32_t loop;              // trace.Loop, or UINT32_MAX
     _PyTraceRef *cse;           // open addressing over pure instructions
     uint32_t cse_cap, cse_used;
-    mem_entry *mem;
-    uint32_t nmem, mem_cap;
-    uint32_t *writes;           // the instructions that write a field
-    uint32_t nwrites, writes_cap;
+    mem_entry *mem;             // open addressing by access
+    uint32_t mem_cap, mem_used;
+    _PyTraceWrites writes;
     _PyTraceRef *guard_of;      // by Bool: the guard that proved it, else NO_REF
     uint32_t guard_cap;
     _PyTraceOptStats stats;
@@ -80,6 +83,7 @@ _PyTraceOpt_New(_PyTraceIR *ir, unsigned passes)
     opt->ir = ir;
     opt->passes = passes;
     opt->loop = UINT32_MAX;
+    _PyTraceWrites_Begin(&opt->writes, ir);
     return opt;
 }
 
@@ -91,7 +95,7 @@ _PyTraceOpt_Free(_PyTraceOpt *opt)
     }
     PyMem_RawFree(opt->cse);
     PyMem_RawFree(opt->mem);
-    PyMem_RawFree(opt->writes);
+    _PyTraceWrites_Fini(&opt->writes);
     PyMem_RawFree(opt->guard_of);
     PyMem_RawFree(opt);
 }
@@ -201,38 +205,92 @@ forwardable(const _PyTraceIR *ir, uint16_t field, _PyTraceRef v)
            ins->kind == _PyTRACE_KIND_IMMORTAL;
 }
 
+static uint32_t
+hash_access(const _PyTraceAccess *a)
+{
+    uint64_t h = (uint64_t)a->field * 0x9E3779B97F4A7C15ULL;
+    h = (h ^ a->obj) * 0x100000001B3ULL;
+    h = (h ^ a->index) * 0x100000001B3ULL;
+    if (a->index == _PyTRACE_NO_REF) {
+        h = (h ^ (uint64_t)a->imm) * 0x100000001B3ULL;
+    }
+    return (uint32_t)(h ^ (h >> 29));
+}
+
+/* The slot of access a: its entry, or the free slot it would take */
+static mem_entry *
+mem_slot(_PyTraceOpt *opt, const _PyTraceAccess *a)
+{
+    uint32_t h = hash_access(a) & (opt->mem_cap - 1);
+    while (opt->mem[h].used && !same_access(&opt->mem[h].access, a)) {
+        h = (h + 1) & (opt->mem_cap - 1);
+    }
+    return &opt->mem[h];
+}
+
 /* What the field of access a holds as the trace knows it: the value of the
  * last load or store of it with no write that may reach it since (and none
  * from before the loop), or NO_REF */
 static _PyTraceRef
 mem_lookup(_PyTraceOpt *opt, const _PyTraceAccess *a, int *stored)
 {
-    for (uint32_t i = opt->nmem; i-- > 0;) {
-        const mem_entry *e = &opt->mem[i];
-        if (!same_access(&e->access, a)) {
-            continue;
-        }
-        if (opt->loop != UINT32_MAX && e->at < opt->loop) {
-            return _PyTRACE_NO_REF;
-        }
-        for (uint32_t w = opt->nwrites; w-- > 0 && opt->writes[w] > e->at;) {
-            if (_PyTraceIR_MayWrite(opt->ir, opt->writes[w], a)) {
-                return _PyTRACE_NO_REF;
-            }
-        }
-        *stored = opt->ir->ins[e->at].op != _PyTRACE_OP_obj_LoadField;
-        return e->value;
+    if (opt->mem_cap == 0) {
+        return _PyTRACE_NO_REF;
     }
-    return _PyTRACE_NO_REF;
+    mem_entry *e = mem_slot(opt, a);
+    if (!e->used || e->dead) {
+        return _PyTRACE_NO_REF;
+    }
+    if (opt->loop != UINT32_MAX && e->at < opt->loop) {
+        e->dead = 1;
+        return _PyTRACE_NO_REF;
+    }
+    /* Writes only accumulate, so the ones already checked need no repeat */
+    const _PyTraceWrites *w = &opt->writes;
+    uint32_t nw = w->n[a->field];
+    uint32_t from = e->at;
+    if (e->checked && w->pos[a->field][e->checked - 1] > from) {
+        from = w->pos[a->field][e->checked - 1];
+    }
+    if (_PyTraceWrites_Between(w, a, from, UINT32_MAX, UINT32_MAX, NULL) != UINT32_MAX) {
+        e->dead = 1;
+        return _PyTRACE_NO_REF;
+    }
+    e->checked = nw;
+    *stored = opt->ir->ins[e->at].op != _PyTRACE_OP_obj_LoadField;
+    return e->value;
+}
+
+static int
+mem_grow(_PyTraceOpt *opt)
+{
+    uint32_t old_cap = opt->mem_cap;
+    mem_entry *old = opt->mem;
+    uint32_t cap = old_cap ? old_cap * 2 : 256;
+    opt->mem = PyMem_RawCalloc(cap, sizeof(mem_entry));
+    if (opt->mem == NULL) {
+        opt->mem = old;
+        return -1;
+    }
+    opt->mem_cap = cap;
+    for (uint32_t i = 0; i < old_cap; i++) {
+        if (old[i].used) {
+            *mem_slot(opt, &old[i].access) = old[i];
+        }
+    }
+    PyMem_RawFree(old);
+    return 0;
 }
 
 static int
 mem_add(_PyTraceOpt *opt, const _PyTraceAccess *a, _PyTraceRef value, uint32_t at)
 {
-    if (grow((void **)&opt->mem, &opt->mem_cap, opt->nmem, sizeof(mem_entry)) < 0) {
+    if (opt->mem_used * 2 >= opt->mem_cap && mem_grow(opt) < 0) {
         return -1;
     }
-    opt->mem[opt->nmem++] = (mem_entry){*a, value, at};
+    mem_entry *e = mem_slot(opt, a);
+    opt->mem_used += !e->used;
+    *e = (mem_entry){*a, value, at, 0, 1, 0};
     return 0;
 }
 
@@ -243,13 +301,9 @@ emit_raw(_PyTraceOpt *opt, const _PyTraceIns *proto, const _PyTraceRef *args)
     if (r == _PyTRACE_NO_REF) {
         return r;
     }
-    if (_PyTraceIR_Writes(opt->ir, r)) {
-        if (grow((void **)&opt->writes, &opt->writes_cap, opt->nwrites,
-                 sizeof(uint32_t)) < 0) {
-            opt->ir->error = 1;
-            return _PyTRACE_NO_REF;
-        }
-        opt->writes[opt->nwrites++] = r;
+    if (_PyTraceIR_Writes(opt->ir, r) && _PyTraceWrites_Add(&opt->writes, r) < 0) {
+        opt->ir->error = 1;
+        return _PyTRACE_NO_REF;
     }
     return r;
 }
@@ -389,8 +443,12 @@ typedef struct {
     uint8_t *removed;
     uint8_t *live;
     uint16_t *snap_of;          // each instruction's snapshot after sharing
-    uint32_t *writes;
-    uint32_t nwrites;
+    _PyTraceWrites writes;
+    /* By value, after the uncounted removals: the instructions that name it
+     * or a value replaced by it (touch), and those that take its owner
+     * (take), each in trace order; CSR offsets in *_at */
+    uint32_t *touch, *touch_at;
+    uint32_t *take, *take_at;
     _PyTraceOptStats *stats;
 } backward;
 
@@ -451,14 +509,90 @@ names(const backward *b, uint32_t k, _PyTraceRef v)
 static int
 written_between(const backward *b, const _PyTraceAccess *a, uint32_t from, uint32_t to)
 {
-    int round = b->loop != UINT32_MAX && from < b->loop && b->loop <= to;
-    for (uint32_t i = 0; i < b->nwrites; i++) {
-        uint32_t w = b->writes[i];
-        if (!b->removed[w] && ((w > from && w < to) || (round && w > b->loop)) &&
-            _PyTraceIR_MayWrite(b->ir, w, a)) {
-            return 1;
+    return _PyTraceWrites_Between(&b->writes, a, from, to, b->loop, b->removed) != UINT32_MAX;
+}
+
+/* Calls each(b, k, v, take) for every value v that instruction k names, in
+ * trace order; take says whether k takes v's owner */
+typedef void (*naming_fn)(backward *b, uint32_t k, _PyTraceRef v, int take);
+
+static void
+for_each_naming(backward *b, naming_fn each)
+{
+    const _PyTraceIR *ir = b->ir;
+    for (uint32_t k = 0; k < b->n; k++) {
+        const _PyTraceIns *ins = &ir->ins[k];
+        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+        for (int i = 0; i < ins->nargs; i++) {
+            each(b, k, args[i], ins->op == _PyTRACE_OP_trace_Phi || _PyTraceIR_Spends(ir, k, i));
+        }
+        if (ins->keeper != _PyTRACE_NO_REF) {
+            each(b, k, ins->keeper, 0);
+        }
+        if (ins->snap != _PyTRACE_NO_SNAP) {
+            const _PyTraceSnap *s = &ir->snaps[ins->snap];
+            for (uint32_t h = 0; h < s->nhomes; h++) {
+                each(b, k, ir->homes[s->homes + h].value, 0);
+            }
+            for (uint32_t r = 0; r < s->nreleases; r++) {
+                each(b, k, ir->releases[s->releases + r], 0);
+            }
         }
     }
+}
+
+static void
+count_naming(backward *b, uint32_t k, _PyTraceRef v, int take)
+{
+    v = resolve(b, v);
+    if (v < b->n) {
+        b->touch_at[v + 1]++;
+        b->take_at[v + 1] += take;
+    }
+}
+
+/* Fills touch and take, the counts in touch_at and take_at having become
+ * each list's end (so filling moves them back to the starts) */
+static void
+fill_naming(backward *b, uint32_t k, _PyTraceRef v, int take)
+{
+    v = resolve(b, v);
+    if (v < b->n) {
+        b->touch[b->touch_at[v]++] = k;
+        if (take) {
+            b->take[b->take_at[v]++] = k;
+        }
+    }
+}
+
+/* One walk counting each value's namings, one filling them: every later
+ * query asks a value's list rather than scanning the trace */
+static int
+index_namings(backward *b)
+{
+    uint32_t n = b->n;
+    b->touch_at = PyMem_RawCalloc(n + 2, sizeof(uint32_t));
+    b->take_at = PyMem_RawCalloc(n + 2, sizeof(uint32_t));
+    if (b->touch_at == NULL || b->take_at == NULL) {
+        return -1;
+    }
+    for_each_naming(b, count_naming);
+    for (uint32_t v = 0; v < n; v++) {
+        b->touch_at[v + 1] += b->touch_at[v];
+        b->take_at[v + 1] += b->take_at[v];
+    }
+    b->touch = PyMem_RawMalloc((b->touch_at[n] + 1) * sizeof(uint32_t));
+    b->take = PyMem_RawMalloc((b->take_at[n] + 1) * sizeof(uint32_t));
+    if (b->touch == NULL || b->take == NULL) {
+        return -1;
+    }
+    for_each_naming(b, fill_naming);
+    /* Filling advanced each start to the next one's: shift back */
+    for (uint32_t v = n; v > 0; v--) {
+        b->touch_at[v] = b->touch_at[v - 1];
+        b->take_at[v] = b->take_at[v - 1];
+    }
+    b->touch_at[0] = b->take_at[0] = 0;
     return 0;
 }
 
@@ -487,8 +621,13 @@ borrow_holds(const backward *b, _PyTraceRef v, uint32_t from, uint32_t to)
             return 1;
         }
         if (ins->rep == _PyTRACE_REP_WORD && ins->own == _PyTRACE_OWN_OWNED) {
-            for (uint32_t k = v + 1; k < to; k++) {
-                if (!b->removed[k] && consumes(b, k, v)) {
+            /* A replaced value is nothing a later instruction takes */
+            if (resolve(b, v) != v) {
+                return 1;
+            }
+            for (uint32_t i = b->take_at[v]; i < b->take_at[v + 1] && b->take[i] < to; i++) {
+                uint32_t k = b->take[i];
+                if (k > v && !b->removed[k] && consumes(b, k, v)) {
                     return 0;
                 }
             }
@@ -539,9 +678,13 @@ cancel_pair(backward *b, uint32_t dup)
     if (src->rep != _PyTRACE_REP_WORD || src->own != _PyTRACE_OWN_BORROWED) {
         return 0;
     }
+    /* Only instructions that name dup can stop the pair or close it.  Pairs
+     * cancelled earlier replace an owned dup by a borrow, so no value comes
+     * to stand for dup after the lists were made. */
     uint32_t close = UINT32_MAX;
-    for (uint32_t k = dup + 1; k < b->n; k++) {
-        if (b->removed[k]) {
+    for (uint32_t i = b->touch_at[dup]; i < b->touch_at[dup + 1]; i++) {
+        uint32_t k = b->touch[i];
+        if (k <= dup || b->removed[k] || (i > b->touch_at[dup] && k == b->touch[i - 1])) {
             continue;
         }
         if (close != UINT32_MAX) {
@@ -577,7 +720,7 @@ cancel_pair(backward *b, uint32_t dup)
     return 1;
 }
 
-static void
+static int
 refcount_pass(backward *b, _PyTraceKinds *kinds)
 {
     const _PyTraceIR *ir = b->ir;
@@ -599,11 +742,15 @@ refcount_pass(backward *b, _PyTraceKinds *kinds)
         }
         _PyTraceKinds_Step(kinds, k);
     }
+    if (index_namings(b) < 0) {
+        return -1;
+    }
     for (uint32_t k = 0; k < b->n; k++) {
         if (!b->removed[k] && ir->ins[k].op == _PyTRACE_OP_own_Dup && cancel_pair(b, k)) {
             b->stats->pairs++;
         }
     }
+    return 0;
 }
 
 static int
@@ -785,6 +932,7 @@ compact(backward *b)
     uint16_t *snap_to = PyMem_RawMalloc((ir->nsnaps + 1) * sizeof(uint16_t));
     _PyTraceHome *homes = NULL;
     _PyTraceRef *releases = NULL;
+    _PyTraceRef *next = NULL;
     uint32_t most = 1;
     for (uint32_t i = 0; i < ir->nsnaps; i++) {
         uint32_t m = ir->snaps[i].nhomes > ir->snaps[i].nreleases ? ir->snaps[i].nhomes
@@ -847,33 +995,40 @@ compact(backward *b)
             out->operands[out->ins[to[k]].args + 1] = to[back];
         }
     }
+    /* next[k]: where instruction k, or the first kept one after it, went */
+    next = PyMem_RawMalloc((b->n + 1) * sizeof(_PyTraceRef));
+    if (next == NULL) {
+        goto fail;
+    }
+    next[b->n] = out->nins;
+    for (uint32_t k = b->n; k-- > 0;) {
+        next[k] = to[k] != _PyTRACE_NO_REF ? to[k] : next[k + 1];
+    }
     for (uint32_t i = 0; i < ir->nelided; i++) {
         const _PyTraceElided *e = &ir->elided[i];
         _PyTraceRef cond = resolve(b, e->cond);
         if (cond >= b->n || to[cond] == _PyTRACE_NO_REF) {
             continue;
         }
-        uint32_t at = e->at;
-        while (at < b->n && to[at] == _PyTRACE_NO_REF) {
-            at++;
-        }
         if (out->error || grow((void **)&out->elided, &out->elided_cap, out->nelided,
                                sizeof(_PyTraceElided)) < 0) {
             goto fail;
         }
         out->elided[out->nelided++] = (_PyTraceElided){
-            at < b->n ? to[at] : out->nins, to[cond], e->want};
+            next[e->at < b->n ? e->at : b->n], to[cond], e->want};
     }
     if (out->error) {
         goto fail;
     }
     PyMem_RawFree(to);
+    PyMem_RawFree(next);
     PyMem_RawFree(snap_to);
     PyMem_RawFree(homes);
     PyMem_RawFree(releases);
     return out;
 fail:
     _PyTraceIR_Free(out);
+    PyMem_RawFree(next);
     PyMem_RawFree(to);
     PyMem_RawFree(snap_to);
     PyMem_RawFree(homes);
@@ -892,11 +1047,11 @@ _PyTraceOpt_Run(_PyTraceIR **pir, unsigned passes, _PyTraceOptStats *stats)
     b.removed = PyMem_RawCalloc(n + 1, 1);
     b.live = PyMem_RawCalloc(n + 1, 1);
     b.snap_of = PyMem_RawMalloc((n + 1) * sizeof(uint16_t));
-    b.writes = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
+    _PyTraceWrites_Begin(&b.writes, ir);
     _PyTraceKinds kinds = {0};
     int rc = -1;
     if (b.subst == NULL || b.removed == NULL || b.live == NULL || b.snap_of == NULL ||
-        b.writes == NULL || _PyTraceKinds_Init(&kinds, ir) < 0) {
+        _PyTraceWrites_Init(&b.writes, ir) < 0 || _PyTraceKinds_Init(&kinds, ir) < 0) {
         goto done;
     }
     for (uint32_t k = 0; k < n; k++) {
@@ -905,12 +1060,9 @@ _PyTraceOpt_Run(_PyTraceIR **pir, unsigned passes, _PyTraceOptStats *stats)
         if (ir->ins[k].op == _PyTRACE_OP_trace_Loop) {
             b.loop = k;
         }
-        if (_PyTraceIR_Writes(ir, k)) {
-            b.writes[b.nwrites++] = k;
-        }
     }
-    if (passes & _PyTRACE_PASS_REFCOUNT) {
-        refcount_pass(&b, &kinds);
+    if ((passes & _PyTRACE_PASS_REFCOUNT) && refcount_pass(&b, &kinds) < 0) {
+        goto done;
     }
     if (passes & _PyTRACE_PASS_DCE) {
         dce_pass(&b);
@@ -932,7 +1084,11 @@ done:
     PyMem_RawFree(b.removed);
     PyMem_RawFree(b.live);
     PyMem_RawFree(b.snap_of);
-    PyMem_RawFree(b.writes);
+    _PyTraceWrites_Fini(&b.writes);
+    PyMem_RawFree(b.touch);
+    PyMem_RawFree(b.touch_at);
+    PyMem_RawFree(b.take);
+    PyMem_RawFree(b.take_at);
     return rc;
 }
 

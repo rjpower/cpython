@@ -756,3 +756,19 @@ EVIDENCE_KEYS = ("review", "contract")
 
 
 __all__ = [n for n in dir() if not n.startswith("_")]
+
+
+# A leaf receives values, never homes (jit.md 3.7).  The leaves that keep a
+# home parameter, each for a stated reason:
+# - RETIRING_LEAVES close the homes of an operation that failed: the homes
+#   are what they act on, so no value can stand for them;
+# - HOME_PERMUTATIONS only move the owners of homes among those homes (a
+#   rename, not an operation on a value);
+# - a leaf with an `Args` parameter reads its call's descriptor through the
+#   frame (unit CL's calls), so its callable home goes with it.
+RETIRING_LEAVES = frozenset({
+    "retire_failed_call", "retire_failed_operand", "retire_failed_args",
+    "retire_failed_held", "retire_failed_held_ex", "retire_sources",
+})
+HOME_PERMUTATIONS = frozenset({"rotate_homes"})
+HOME_HANDLES = frozenset({Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free})

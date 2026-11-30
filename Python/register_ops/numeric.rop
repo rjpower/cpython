@@ -386,10 +386,9 @@ point py.AppendText.Done(current, next_head, clear) keep() spent(y, x) defs(dst)
 // appends r to it.  The result is the grown string, which is the same object
 // when nothing else holds it.  On failure the home stays vacant, as the old
 // handler left it.
-leaf @append_text(x: Src, %r: B)
+leaf @append_text(%x: O, %r: B)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, writes, allocates, raises, runs_python)
-  spends(x)
   ensures(ok.obj.IsExact(z, str))
   c _PyRop_AppendText as value_or_null
   evidence(
@@ -410,7 +409,8 @@ arm py.AppendText.Text shared
   %r = frame.Use y : B
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
-  call.Leaf @append_text(x, %r) -> ok ^Result, cold err ^Failed
+  %left = own.Evict x : O
+  call.Leaf @append_text(%left, %r) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent y, old dst] at py.AppendText.Done
   cf.Exit next

@@ -1144,8 +1144,9 @@ class FrameStack:
 
     def load(self, level, name, own="borrowed"):
         f = self.levels[level][0]
+        keeper = dict(keeper=f) if own == "borrowed" else {}
         return self.add("obj.LoadField", f, field="Frame.slots", imm=self.slot(level, name),
-                        own=own, keeper=f if own == "borrowed" else None)
+                        own=own, **keeper)
 
     def push(self, container, sub, func, homes=()):
         """At the innermost level's call word (its GetItem), as the
@@ -1331,6 +1332,45 @@ class InlinedFrameTests(unittest.TestCase):
         self.assertIn("BaseException", result[2])
         self.assertEqual(capi.trace_code_info(trace)["exits"], [1, 0])
 
+    def test_flush_at_depth_1_before_python(self):
+        """A flush inside the callee stores the dirty homes of every frame
+        and the callee's instr_ptr; Python that a row then runs sees both
+        frames' values through its caller chain, and the exit after it keeps
+        the committed homes"""
+        seen = []
+
+        class Spy:
+            def __str__(self):
+                # Names and ints only: the test counts g's references
+                f = sys._getframe(1)
+                callee, caller = f.f_locals, f.f_back.f_locals
+                seen.append((f.f_code.co_name, callee["k"], callee["y"],
+                             type(callee["self"]).__name__, f.f_back.f_code.co_name,
+                             caller["t"], caller["i"]))
+                return "spy"
+
+        g = Leaf(1)
+        warm(outer, g, 3)
+        fs = FrameStack(outer.__code__)
+        fs.push("g", 7, Leaf.__getitem__)
+        word = lambda v: fs.add("val.FromIntScaled",
+                                fs.add("trace.Const", imm=v << SHIFT, rep="scaled"),
+                                own="uncounted")
+        y, t = word(55), word(1000)
+        add = word_named(Leaf.__getitem__.__code__, "Add.")
+        homes = [(fs.slot(1, "y"), y, 1), (fs.slot(0, "t"), t, 0)]
+        fs.add("trace.Flush", snap=fs.snap("before", add, homes))
+        committed = [h + ("keep",) for h in homes]
+        spy = fs.load(0, "aux")
+        text = fs.add("leaf.call_str_1", spy, own="owned",
+                      snap=fs.snap("raise", add, committed))
+        ret = word_named(Leaf.__getitem__.__code__, "Return.")
+        fs.add("trace.Exit", snap=fs.snap("before", ret, committed, releases=[text]))
+        self.assertIsNone(fs.verify())
+        result, _ = self.run_root(fs, outer, g, 4, Spy())
+        self.assertEqual(result, 1000 + 55 + 3 + 4)
+        self.assertEqual(seen, [("__getitem__", 7, 55, "Leaf", "outer", 1000, 1)])
+
     def test_side_inlined_counts_exits_inside_callees(self):
         g = Leaf(1)
         warm(outer, g, 3)
@@ -1340,6 +1380,121 @@ class InlinedFrameTests(unittest.TestCase):
         before = capi.trace_side_stats()["side_inlined"]
         self.run_root(fs, outer, g, 4)
         self.assertEqual(capi.trace_side_stats()["side_inlined"], before + 1)
+
+
+class InlinedVerifierTests(unittest.TestCase):
+    """The verifier's and pass 7's checks of frame stacks
+    (Python/trace_verify.c)"""
+
+    def stack(self):
+        "A depth-1 trace ending in an exit at the callee's return"
+        g = Leaf(1)
+        warm(outer, g, 3)
+        fs = FrameStack(outer.__code__)
+        fs.push("g", 7, Leaf.__getitem__)
+        self.y = fs.add("trace.Const", imm=100 << SHIFT, rep="scaled")
+        self.ret = word_named(Leaf.__getitem__.__code__, "Return.")
+        return fs
+
+    def exit(self, fs, homes=(), frames=None, **kw):
+        k = fs.snap("before", self.ret, homes, **kw)
+        if frames is not None:
+            fs.snaps[k]["frames"] = frames
+        fs.add("trace.Exit", snap=k)
+        return fs.verify()
+
+    def test_accepts_a_frame_stack(self):
+        fs = self.stack()
+        self.assertIsNone(self.exit(fs, [(fs.slot(1, "y"), self.y, 1)]))
+
+    def test_refuses_a_home_of_a_frame_not_in_its_snapshot(self):
+        fs = self.stack()
+        self.assertIn("names no frame of its snapshot",
+                      self.exit(fs, [(fs.slot(1, "y"), self.y, 2)]))
+
+    def test_refuses_a_home_past_its_frames_slots(self):
+        fs = self.stack()
+        nslots = 64
+        self.assertIn("is past its frame's slots",
+                      self.exit(fs, [(nslots + 1000, self.y, 1)]))
+
+    def test_refuses_a_home_listed_twice(self):
+        fs = self.stack()
+        slot = fs.slot(1, "y")
+        self.assertIn("is listed twice", self.exit(fs, [(slot, self.y, 1), (slot, self.y, 1)]))
+        # The same slot of two frames is two homes
+        fs = self.stack()
+        self.assertIsNone(self.exit(fs, [(slot, self.y, 1), (slot, self.y, 0)]))
+
+    def test_refuses_a_wrong_restore_action(self):
+        for action in ("store", "dup", "bool", "double", "index", "keep"):
+            with self.subTest(restore=action):
+                fs = self.stack()
+                msg = self.exit(fs, [(fs.slot(1, "y"), self.y, 1, action)])
+                self.assertIsNotNone(msg)
+                if action != "keep":
+                    self.assertIn("is not restored as its value", msg)
+                else:
+                    self.assertIn("committed home", msg)
+
+    def test_refuses_a_frame_value_defined_after_its_snapshot(self):
+        fs = self.stack()
+        frames = [(1, 0, word_named(outer.__code__, "GetItem.")),
+                  (len(fs.ins) + 1, 1, self.ret)]
+        self.assertIn("frame 1 of its snapshot is not a pushed frame defined before it",
+                      self.exit(fs, frames=frames))
+
+    def test_refuses_a_callee_frame_that_no_push_made(self):
+        fs = self.stack()
+        frames = [(1, 0, word_named(outer.__code__, "GetItem.")), (1, 1, self.ret)]
+        self.assertIn("is not a pushed frame", self.exit(fs, frames=frames))
+        fs = self.stack()
+        frames = [(fs.frame, 0, 0), (fs.frame, 1, self.ret)]
+        self.assertIn("frame 0 of its snapshot is not the trace's frame",
+                      self.exit(fs, frames=frames))
+
+    def test_refuses_a_caller_that_waits_elsewhere_than_a_call_word(self):
+        fs = self.stack()
+        head = word_named(outer.__code__, "TestBranch.")
+        frames = [(1, 0, head), (fs.frame, 1, self.ret)]
+        self.assertIn("not a call word", self.exit(fs, frames=frames))
+
+    def test_committed_home_of_a_callee(self):
+        """A committed (KEEP) home of a callee is what the last flush or a
+        store of that frame slot put there"""
+        fs = self.stack()
+        slot = fs.slot(1, "y")
+        fs.add("obj.StoreField", fs.frame, self.y, field="Frame.slots", imm=slot)
+        self.assertIsNone(self.exit(fs, [(slot, self.y, 1, "keep")]))
+        fs = self.stack()
+        self.assertIn("committed home", self.exit(fs, [(slot, self.y, 1, "keep")]))
+        # A store into another frame's slot of the same index commits nothing
+        fs = self.stack()
+        fs.add("obj.StoreField", 1, self.y, field="Frame.slots", imm=slot)
+        self.assertIn("committed home", self.exit(fs, [(slot, self.y, 1, "keep")]))
+
+    def test_refuses_an_uncovered_owner_at_depth_1(self):
+        "An owner held at a callee's exit is a home or a release"
+        fs = self.stack()
+        owned = fs.add("own.Dup", fs.load(1, "self"), own="owned")
+        self.assertIn(f"loses the owner %{owned}", self.exit(fs))
+        fs = self.stack()
+        owned = fs.add("own.Dup", fs.load(1, "self"), own="owned")
+        self.assertIsNone(self.exit(fs, [(fs.slot(1, "y"), owned, 1)]))
+        fs = self.stack()
+        owned = fs.add("own.Dup", fs.load(1, "self"), own="owned")
+        self.assertIsNone(self.exit(fs, releases=[owned]))
+
+    def test_a_callee_slots_owner_stays_in_its_home(self):
+        """An owned load of a callee's slot is that home's count while no
+        snapshot writes the home (pass 7 by frame value and slot)"""
+        fs = self.stack()
+        fs.load(1, "self", own="owned")
+        self.assertIsNone(self.exit(fs))
+        fs = self.stack()
+        taken = fs.load(1, "self", own="owned")
+        self.assertIn(f"loses the owner %{taken}",
+                      self.exit(fs, [(fs.slot(1, "self"), self.y, 1)]))
 
 
 class PerfMapTests(unittest.TestCase):

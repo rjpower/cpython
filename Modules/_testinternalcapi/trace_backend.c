@@ -10,12 +10,16 @@
      snapshot:    {"kind": "before" | "at" | "raise", "word": 7,
                    "raise_entry": 0, "homes": ((slot, value[, frame[, restore]]), ...),
                    "releases": (value, ...),
-                   "frames": ((pointer, code, word), ...)}
+                   "frames": ((pointer, code, word), ...),
+                   "cont": (arm, block, op)}
 
    A snapshot without "frames" in a trace of frames has one, the root's,
    whose pointer is the trace's trace.Frame (none if it has no trace.Frame).
    A home's restore action ("keep", "store", "dup", "int", "index", "bool",
    "double") is its value's (_PyTraceIR_RestoreOf) unless it names one.
+
+   A snapshot with "cont" is a continuation that runs the named arm's
+   template from the start of op of block (_PyTRACE_CONT_AT, no values).
 
    Every key but "op" may be left out.  An entry {"elide": cond, "want": 1}
    in the instructions records a guard that cond is want, removed before
@@ -28,6 +32,7 @@
 #include "pycore_code.h"            // _PyCode_GetExec()
 #include "pycore_jit.h"
 #include "pycore_jit_memory.h"
+#include "pycore_rop_metadata.h"    // _PyRop_Arms
 #include "pycore_trace.h"
 #include "pycore_value.h"           // PyValue_AsObject()
 
@@ -61,6 +66,22 @@ static const char *const _PyTestCapi_TraceRestores[] = {
 #define REPS _PyTestCapi_TraceReps
 #define OWNS _PyTestCapi_TraceOwns
 #define SNAPS _PyTestCapi_TraceSnaps
+
+static int
+handler_named(PyObject *name)
+{
+    const char *s = PyUnicode_AsUTF8(name);
+    if (s == NULL) {
+        return -1;
+    }
+    for (int i = 0; i < ROP_NUM_ARMS; i++) {
+        if (strcmp(_PyRop_Arms[i].name, s) == 0) {
+            return ROP_FIRST_HANDLER + i;
+        }
+    }
+    PyErr_Format(PyExc_KeyError, "no arm %R", name);
+    return -1;
+}
 
 /* item key of dict d as a C long, or dflt when absent */
 static int
@@ -206,10 +227,34 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
             return -1;
         }
     }
-    _PyTraceIR_Snapshot(ir, (_PyTraceSnapKind)kind, (uint32_t)word, (uint32_t)raise_entry,
-                        frames, (uint32_t)nframes, homes, (uint32_t)nhomes,
-                        releases, (uint32_t)nreleases);
-    return ir->error ? -1 : 0;
+    uint16_t snap = _PyTraceIR_Snapshot(ir, (_PyTraceSnapKind)kind, (uint32_t)word,
+                                        (uint32_t)raise_entry, frames, (uint32_t)nframes,
+                                        homes, (uint32_t)nhomes, releases,
+                                        (uint32_t)nreleases);
+    if (ir->error) {
+        return -1;
+    }
+    /* A continuation from the start of an op of the word's template */
+    if (PyDict_GetItemStringRef(d, "cont", &v) < 0) {
+        return -1;
+    }
+    if (v != NULL) {
+        PyObject *arm;
+        int block, op;
+        int ok = PyArg_ParseTuple(v, "Oii", &arm, &block, &op);
+        int handler = ok ? handler_named(arm) : -1;
+        Py_DECREF(v);
+        if (handler < 0) {
+            return -1;
+        }
+        _PyTraceCont cont = {.handler = (uint16_t)handler, .block = (uint16_t)block,
+                             .op = (uint16_t)op, .start = _PyTRACE_CONT_AT,
+                             .payload = _PyTRACE_NO_REF};
+        if (_PyTraceIR_Continue(ir, snap, &cont, NULL, 0) < 0) {
+            return -1;
+        }
+    }
+    return 0;
 }
 
 static int

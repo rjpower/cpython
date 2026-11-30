@@ -825,7 +825,7 @@ def sweep_template(h: Harness, arm: str, count: int = 4) -> ArmReport:
     and counts are the interpreter's.  A case the template cannot run (a row
     with no out-of-line copy, an exit it does not model) is unverified."""
     try:
-        cases = inputs(h.program, arm, h.nfixed, count * 30)
+        cases = inputs(h, arm, count * 30)
     except Uncovered as e:
         return ArmReport(arm, "uncovered", str(e))
     report = ArmReport(arm, "covered")

@@ -109,6 +109,16 @@ def calling_loop(n):
         total = callee(total)
     return total
 
+def framing_callee(x):
+    # A generic attribute read of a frame is not traceable
+    return x + sys._getframe().f_lineno
+
+def framing_loop(n):
+    total = 0
+    for i in range(n):
+        total = framing_callee(total)
+    return total
+
 def building(n):
     for i in range(n):
         pair = [i, i]
@@ -469,17 +479,29 @@ class SettledCaseTests(unittest.TestCase):
         self.assertTrue(any(re.search(r"val\.FloatWord .* #0 \[before", i)
                             for i in loop_body(out["trace"])), out["trace"])
 
-    def test_entered_callee_runs_residually(self):
-        # The log entered the callee: the call runs as a nested activation
-        # (the generic arm's native call) after a C stack guard, and the
-        # callee's entries are not compiled
+    def test_entered_callee_is_inlined(self):
+        # The log entered the callee: the call's template pushes its frame,
+        # the callee's words compile against it, and its return retires it
         out = probe("calling_loop(20)")
+        self.assertEqual(out["status"], "closed")
+        self.assertIsNotNone(out["trace"], out["why"])
+        body = "\n".join(loop_body(out["trace"]))
+        self.assertIn("frame.Allocate", body)
+        self.assertIn("leaf.retire_frame_empty", body)
+        self.assertNotIn("leaf.call_native", body)
+
+    def test_callee_refused_inside_runs_residually(self):
+        # A word of the callee refuses: the compilation runs again with the
+        # call as a nested activation (the generic arm's native call) after
+        # a C stack guard, and the callee's entries are not compiled
+        out = probe("framing_loop(20)")
         self.assertEqual(out["status"], "closed")
         self.assertIsNotNone(out["trace"], out["why"])
         body = "\n".join(loop_body(out["trace"]))
         self.assertIn("py.Call.Exact as Call.Generic", out["trace"])
         self.assertIn("trace.CStackOk", body)
         self.assertIn("leaf.call_native", body)
+        self.assertNotIn("frame.Allocate", body)
 
 
 @JIT
@@ -715,14 +737,11 @@ class EndToEndTests(unittest.TestCase):
 class TemplateTests(unittest.TestCase):
     def test_template_info(self):
         self.assertEqual(template_info("Add.Int_TLL"), {"calls": False, "reason": ""})
-        # A call is recorded as frame events; its own template is not
-        # traceable
-        info = template_info("Call.Exact")
-        self.assertTrue(info["calls"])
-        self.assertNotEqual(info["reason"], "")
-        info = template_info("Return.Ordinary")
-        self.assertTrue(info["calls"])
-        self.assertIn("the exit return", info["reason"])
+        # A call's template pushes the callee's frame (an enter exit), and
+        # a return's retires it (a return exit)
+        for arm in ("Call.Exact", "Call.BoundExact", "Return.Empty", "Return.Ordinary"):
+            with self.subTest(arm=arm):
+                self.assertEqual(template_info(arm), {"calls": True, "reason": ""})
         # Global reads view the keys' entries
         self.assertEqual(template_info("GlobalRead.Module")["reason"], "")
 

@@ -824,9 +824,10 @@ class TraceTemplateTests(unittest.TestCase):
         observers = [t for t in self.tpls.values()
                      if t.reason == "an observer or completion arm"]
         self.assertTrue(observers)
-        # A call that switches frames is logged as frame events, not
-        # compiled; a row that runs Python is compiled after a trace.Flush
-        self.assertFalse(self.tpls["Call.Exact"].traceable)
+        # A call that switches frames compiles from its template, whose
+        # enter exit pushes the callee; a row that runs Python is compiled
+        # after a trace.Flush
+        self.assertTrue(self.tpls["Call.Exact"].traceable, self.tpls["Call.Exact"].reason)
         self.assertTrue(self.tpls["Call.Exact"].calls)
         for arm in ("Unary.Generic", "ForIter.Slot", "GetItem.Dict_TTT"):
             with self.subTest(arm=arm):

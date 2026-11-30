@@ -119,7 +119,13 @@ typedef struct {
     uint32_t call_word, ret_word;
     uint16_t dst;
     int python;
+    int call_entry;         // the log entry of the call word
 } level;
+
+/* The calls a compilation runs residually though it could inline them:
+ * after a refusal inside an inlined callee, the compilation runs again with
+ * that callee's call residual (_PyTrace_CompileLog) */
+#define MAX_RESIDUAL_RETRIES 4
 
 #define MAX_LEVELS (_PyTrace_MAX_DEPTH + 1)
 
@@ -180,6 +186,9 @@ typedef struct {
     int python;             // the word ran a row that runs Python (Calls into Python)
     int returned;           // the word's callee level returned: the frame is its caller
     int inlining;           // the word is a call whose callee the trace inlines
+    const int *residual;    // the log entries of calls not to inline
+    int nresidual;
+    int refused_call;       // the call entered the frame of the first refusal, or -1
     int cur_block, cur_op;  // the template op being expanded
     int ncases;             // the case trail's entries used
     /* The trace's frames, root first; depth is the innermost's level */
@@ -211,6 +220,9 @@ refuse(compiler *c, const char *format, ...)
 {
     if (c->why[0] != '\0') {
         return -1;
+    }
+    if (c->depth > 0) {
+        c->refused_call = c->lv[c->depth - 1].call_entry;
     }
     int n = 0;
     if (c->entry != NULL) {
@@ -1857,6 +1869,7 @@ enter_callee(compiler *c, _PyTraceRef f, int dst)
     level *l = &c->lv[c->depth];
     save_level(c);
     l->call_word = call;
+    l->call_entry = c->k;
     l->ret_word = after;
     l->dst = (uint16_t)dst;
     l->python = 0;
@@ -3047,8 +3060,12 @@ entry_template(compiler *c, int *block)
         r = c->k + 1;
     }
     *block = 0;
+    int residual = 0;
+    for (int i = 0; i < c->nresidual; i++) {
+        residual |= c->residual[i] == c->k;
+    }
     if (r >= 0 && after->event == _PyTrace_EVENT_ENTER && _PyTrace_InlinesCall(e->arm) &&
-        c->depth + 1 < MAX_LEVELS) {
+        c->depth + 1 < MAX_LEVELS && !residual) {
         /* An inlined call: the word's own template pushes and enters the
          * callee, whose words follow */
         const _PyTraceTpl *own = template_of(e->arm);
@@ -3116,6 +3133,16 @@ prepare_word(compiler *c)
 {
     c->effect = 0;
     c->npending = 0;
+    const _PyTraceLog *log = c->log;
+    if (c->depth > 0 && c->knext < log->nentries) {
+        /* A callee's backedge: its loop is its own trace's, and the trace
+         * runs the call residually instead (_PyTrace_CompileLog) */
+        const _PyTraceLogEntry *n = &log->entries[c->knext];
+        if (n->event == _PyTrace_EVENT_NONE && n->depth == c->entry->depth &&
+            n->code == c->entry->code && n->word <= c->entry->word) {
+            return refuse(c, "a loop in an inlined callee");
+        }
+    }
     if (c->inlining) {
         _PyTraceRef left = emit_node(
             c, _PyTraceB_obj_LoadField(c->thread, _PyTRACE_NO_REF,
@@ -3129,7 +3156,6 @@ prepare_word(compiler *c)
         }
         c->recursion_left = left;
     }
-    const _PyTraceLog *log = c->log;
     if (c->depth > 0 && c->lv[c->depth - 1].python && c->knext < log->nentries &&
         log->entries[c->knext].event == _PyTrace_EVENT_RETURN) {
         const level *l = &c->lv[c->depth - 1];
@@ -3359,12 +3385,16 @@ optimize(_PyTraceIR **ir, char *why, size_t size)
     return 0;
 }
 
-_PyTraceIR *
-_PyTrace_CompileLog(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size)
+static _PyTraceIR *
+compile_log(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size,
+            const int *residual, int nresidual, int *refused_call)
 {
     compiler c;
     memset(&c, 0, sizeof(c));
     c.zone = zone;
+    c.residual = residual;
+    c.nresidual = nresidual;
+    c.refused_call = -1;
     c.log = log;
     c.why = why;
     c.whysize = size;
@@ -3372,13 +3402,13 @@ _PyTrace_CompileLog(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_
     _PyTraceIR scratch_check = {0};
     c.ir = &scratch_check;  // refusals before any trace exists
     if (check_log(&c) < 0) {
-        return NULL;
+        goto fail;
     }
     c.code = log->codes[0].code;
     _PyCodeExec *exec = c.code->_co_exec;
     if (exec == NULL) {
         (void)refuse(&c, "the root code has no executing copy");
-        return NULL;
+        goto fail;
     }
     c.words = exec->words;
     c.nslots = _PyFrame_NumSlotsForCodeObject(c.code);
@@ -3388,7 +3418,7 @@ _PyTrace_CompileLog(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_
     char *mem = _PyTraceZone_Alloc(zone, n * (3 * sizeof(_PyTraceRef) + sizeof(uint16_t) + 5) + 16);
     if (mem == NULL) {
         (void)refuse(&c, "no memory");
-        return NULL;
+        goto fail;
     }
     c.home = (_PyTraceRef *)mem;
     c.phi = c.home + n;
@@ -3406,7 +3436,7 @@ _PyTrace_CompileLog(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_
     c.em = ir == NULL ? NULL : _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
     if (c.em == NULL) {
         (void)refuse(&c, "no memory");
-        return NULL;
+        goto fail;
     }
     c.ir = ir;
     c.analysis = 1;
@@ -3439,7 +3469,7 @@ _PyTrace_CompileLog(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_
     }
     if (status < 0) {
         c.ir = &scratch_check;
-        return NULL;
+        goto fail;
     }
 
     /* The second walk, into the trace */
@@ -3448,7 +3478,7 @@ _PyTrace_CompileLog(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_
     if (c.em == NULL) {
         c.ir = &scratch_check;
         (void)refuse(&c, "no memory");
-        return NULL;
+        goto fail;
     }
     c.ir = ir;
     c.analysis = 0;
@@ -3464,10 +3494,33 @@ _PyTrace_CompileLog(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_
     }
     status = status < 0 ? -1 : optimize(&ir, why, size);
     if (status < 0) {
-        return NULL;
+        goto fail;
     }
     ir->opt.zone_bytes = (uint32_t)zone->used;
     return ir;
+fail:
+    *refused_call = c.refused_call;
+    return NULL;
+}
+
+_PyTraceIR *
+_PyTrace_CompileLog(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size)
+{
+    /* A refusal inside an inlined callee: the call runs residually instead,
+     * except in the default mode, which traces no loop that calls Python
+     * residually */
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    int retry = interp->ceval.trace == NULL || interp->ceval.trace->mode != _PyTRACE_ON;
+    int residual[MAX_RESIDUAL_RETRIES];
+    int nresidual = 0;
+    for (;;) {
+        int refused_call = -1;
+        _PyTraceIR *ir = compile_log(zone, log, why, size, residual, nresidual, &refused_call);
+        if (ir != NULL || !retry || refused_call < 0 || nresidual == MAX_RESIDUAL_RETRIES) {
+            return ir;
+        }
+        residual[nresidual++] = refused_call;
+    }
 }
 
 /* ---- Dumps ------------------------------------------------------------ */

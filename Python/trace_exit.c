@@ -202,6 +202,11 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     state->out_next = next;
     state->out_word = *next;
     _PyTraceManager *mgr = tstate->interp->ceval.trace;
+    if (mgr->mode == _PyTRACE_ON && trace->base.tree != NULL) {
+        /* The exits of a tree that has none to spare leave the loop to the
+         * copy; this exit goes there too */
+        (void)_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree);
+    }
     if (info->kind == _PyTRACE_SNAP_CONT) {
         /* The rest of the word, then the interpreter's copy; a continuation
          * exit has no side trace (it starts inside the word) */

@@ -452,6 +452,30 @@ _PyTrace_Unlink(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTraceUnlink
     arm(entry, armed_count(entry));
 }
 
+int
+_PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *root)
+{
+    if (++root->window_exits < _PyTRACE_THRASH_WINDOW) {
+        return 0;
+    }
+    root->window_exits = 0;
+    if (root->iterations == NULL) {
+        return 0;
+    }
+    uint32_t now = (uint32_t)root->iterations->count;
+    uint32_t iterations = now - root->seen_iters;
+    root->seen_iters = now;
+    if (iterations >= _PyTRACE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW) {
+        return 0;
+    }
+    _PyTraceEntry *entry = root->base.owner;
+    _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EXITS);
+    entry->aborts = _PyTRACE_MAX_ABORTS;
+    entry->state = _PyTRACE_BLACKLISTED;
+    arm(entry, armed_count(entry));
+    return 1;
+}
+
 /* Side traces */
 
 int

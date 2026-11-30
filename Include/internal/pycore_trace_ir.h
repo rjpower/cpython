@@ -37,8 +37,47 @@ extern "C" {
    stores it, the frame's slot still holds the old owner, which the trace
    has already closed (frame.Publish's retire).  Nothing reads a home in
    that window: the collector runs only at polls, Python runs only after a
-   trace.Flush, and a deallocator reads no home.  trace.Flush is not lowered
-   yet, so the verifier refuses a call of a row that runs Python or polls.
+   trace.Flush, and a deallocator reads no home.
+
+   Committed homes: trace.Flush stores every dirty home of its snapshot
+   over its slot and sets the frame's instr_ptr to the snapshot's word.  A
+   home it stored is committed until the trace writes it again: the
+   frame's slot holds the value, and the slot's count is the value's
+   owner, as a dirty home's is.  Later snapshots list it with
+   _PyTRACE_HOME_COMMITTED (role _PyTRACE_SREF_COMMITTED): pass 7 counts
+   it as the home's owner, the verifier checks that the last trace.Flush
+   before the snapshot stored that value there, and no exit stores it, so
+   an exit after a call keeps a write that a frame-locals proxy made during
+   the call (the proxy parks the old owner and disturbs the frame).  The
+   verifier refuses a row that runs Python, polls or reads the call's
+   operands through the frame (frame_args) unless a trace.Flush comes
+   after the last write of a home.
+
+   Continuations: a continuation snapshot (CONT) resumes inside the word.
+   Its exit writes the dirty homes, sets instr_ptr to the word, takes the
+   frame's disturbed bit, then runs the rest of the word's template in the
+   evaluation mode (_PyTrace_EvalContinuation()):
+   - entry: the template of the arm `handler` at op (block, op); AT runs
+     that op on, CASE takes the op's edge ncase with the payload value,
+     RETURNED takes the edge of the case the call at that op returned (the
+     exit's rax) with its payload (rdx);
+   - captures: the template values the paths from the entry read and do
+     not define, each with the trace value it is;
+   - ownership: the template disposes of every owner the word holds on
+     those paths, a captured owner and an owned payload included (so a
+     call's lowering passes an unfollowed case's payload on, not drops
+     it), and the snapshot has no releases;
+   - exception state: none set at entry, but for a RETURNED error case,
+     whose exception the call set;
+   - exits: the next word, a target, the frame's return_pc (a redirect),
+     or a raise at a template's error entry with the exception set.  A
+     check, a miss, an unsupported op or another exit on the paths makes
+     the compiler refuse the trace, as the word's effects cannot be undone.
+   It is the exit of a case or edge that a post-action call does not
+   follow, of a guard after a row that ran Python, and of the
+   frame.Disturbed guard.  Stress forcing (exits, deopt) takes a
+   continuation guard after the call it follows, never before a call whose
+   continuation reads what the call returned.
 
    A value is a 16-bit index: a trace of more than 65,535 instructions
    fails to build (_PyTraceIR_Emit() returns _PyTRACE_NO_REF and sets
@@ -123,11 +162,14 @@ typedef struct {
      * i, it takes the owner of operand i (a field op takes its value's
      * owner when the field owns).  fresh: case 0's payload is a new object
      * (obj.Allocate's row).  pure: equal operands give an equal result, so
-     * it folds and CSEs. */
+     * it folds and CSEs.  frame_args: it takes a call's Args, the word's
+     * address, and reads the homes the call names through the frame, which
+     * a trace.Flush before it stores. */
     uint64_t writes[_PyTRACE_FIELD_WORDS];
     uint8_t spends;
     uint8_t fresh;
     uint8_t pure;
+    uint8_t frame_args;
 } _PyTraceOpInfo;
 
 /* The result of a row's out-of-line copy: the case it took, by position,
@@ -185,11 +227,40 @@ typedef enum {
     _PyTRACE_SNAP_BEFORE,   // before word: the word runs again
     _PyTRACE_SNAP_AT,       // at a point: execution goes on at word
     _PyTRACE_SNAP_RAISE,    // at a raise point of word, with the exception set
+    _PyTRACE_SNAP_CONT,     // inside word: the rest of its template runs (cont)
 } _PyTraceSnapKind;
+
+/* How a continuation starts at template op (block, op) */
+typedef enum {
+    _PyTRACE_CONT_AT,       // run op and what follows it
+    _PyTRACE_CONT_CASE,     // op has cases: take case and payload's edge
+    _PyTRACE_CONT_RETURNED, // op has cases: take the edge of the case the
+                            // call returned (the exit's rax), its payload rdx
+} _PyTraceContStart;
+
+/* A template value of a continuation and the trace value it has */
+typedef struct {
+    uint16_t index;
+    _PyTraceRef value;
+} _PyTraceContValue;
+
+typedef struct {
+    uint16_t handler;       // the arm whose template runs (a candidate's own)
+    uint16_t block, op;
+    uint8_t start;          // _PyTraceContStart
+    uint8_t ncase;          // CASE: the case
+    _PyTraceRef payload;    // CASE: its payload, or _PyTRACE_NO_REF
+    uint32_t values, nvalues;   // in _PyTraceIR.cont_values
+} _PyTraceCont;
+
+enum {
+    _PyTRACE_HOME_COMMITTED = 1 << 0,   // stored by a trace.Flush since its last write
+};
 
 typedef struct {
     uint16_t slot;          // the home's index in the frame's slots
     uint8_t depth;          // the inlined frame (0: the root's, the only one exits write)
+    uint8_t flags;          // _PyTRACE_HOME_*
     _PyTraceRef value;      // its value: rep, kind and own say how to store it
 } _PyTraceHome;
 
@@ -201,6 +272,7 @@ typedef struct {
     uint32_t nhomes;
     uint32_t releases;      // the first release in _PyTraceIR.releases
     uint32_t nreleases;
+    uint32_t cont;          // CONT: its _PyTraceIR.conts entry
 } _PyTraceSnap;
 
 /* A guard that the optimizer removed because an earlier one proves it: at
@@ -235,6 +307,10 @@ typedef struct _PyTraceIR {
     uint32_t nhomes, homes_cap;
     _PyTraceRef *releases;
     uint32_t nreleases, releases_cap;
+    _PyTraceCont *conts;
+    uint32_t nconts, conts_cap;
+    _PyTraceContValue *cont_values;
+    uint32_t ncont_values, cont_values_cap;
     _PyTraceElided *elided;
     uint32_t nelided, elided_cap;
     /* Each instruction's location, ir->loc when it was emitted: what the
@@ -267,6 +343,33 @@ PyAPI_FUNC(uint16_t) _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind,
                                          uint32_t word, uint32_t raise_entry,
                                          const _PyTraceHome *homes, uint32_t nhomes,
                                          const _PyTraceRef *releases, uint32_t nreleases);
+
+/* Make snapshot snap (just appended) a continuation: kind CONT with cont
+ * and its nvalues values; -1 with ir->error set on failure */
+PyAPI_FUNC(int) _PyTraceIR_Continue(_PyTraceIR *ir, uint16_t snap, const _PyTraceCont *cont,
+                                    const _PyTraceContValue *values, uint32_t nvalues);
+
+/* A value that a snapshot reads, and what for */
+typedef enum {
+    _PyTRACE_SREF_HOME,     // a dirty home: the exit stores it
+    _PyTRACE_SREF_COMMITTED,    // a committed home (trace.Flush stored it): the frame's slot holds it
+    _PyTRACE_SREF_RELEASE,  // an owner the exit closes
+    _PyTRACE_SREF_PAYLOAD,  // CONT: the payload of its case (may be _PyTRACE_NO_REF)
+    _PyTRACE_SREF_CAPTURE,  // CONT: a template value of the continuation
+} _PyTraceSnapRole;
+
+typedef struct {
+    _PyTraceRef value;
+    uint8_t role;           // _PyTraceSnapRole
+} _PyTraceSnapRef;
+
+/* The one enumeration of what snapshot s reads, which every consumer
+ * (naming, dead code, allocation, verification) walks: its homes, its
+ * releases, then a continuation's payload and captures, in that order;
+ * i < _PyTraceSnap_NRefs() */
+PyAPI_FUNC(uint32_t) _PyTraceSnap_NRefs(const _PyTraceIR *ir, const _PyTraceSnap *s);
+PyAPI_FUNC(_PyTraceSnapRef) _PyTraceSnap_Ref(const _PyTraceIR *ir, const _PyTraceSnap *s,
+                                             uint32_t i);
 
 /* Record a guard that cond is want, removed before the next instruction;
  * -1 with ir->error set on failure */

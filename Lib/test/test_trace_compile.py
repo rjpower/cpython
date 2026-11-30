@@ -509,7 +509,7 @@ class TemplateTests(unittest.TestCase):
         self.assertNotEqual(info["reason"], "")
         info = template_info("Return.Ordinary")
         self.assertTrue(info["calls"])
-        self.assertIn("runs Python", info["reason"])
+        self.assertIn("the exit return", info["reason"])
         # Global reads view the keys' entries
         self.assertEqual(template_info("GlobalRead.Module")["reason"], "")
 

@@ -150,7 +150,8 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
                 return -1;
             }
             Py_DECREF(pair);
-            homes[i] = (_PyTraceHome){(uint16_t)slot, (uint8_t)depth, (_PyTraceRef)value};
+            homes[i] = (_PyTraceHome){.slot = (uint16_t)slot, .depth = (uint8_t)depth,
+                                      .value = (_PyTraceRef)value};
         }
         Py_DECREF(v);
     }

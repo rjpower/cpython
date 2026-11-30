@@ -1,0 +1,341 @@
+"""Calls in traces (jit.md §6.5): a row that runs Python follows a
+trace.Flush, which stores the dirty homes and the word's instr_ptr; the
+finalizer queue drains where the row returns; a guard that the frame is not
+disturbed (a write through f_locals while the row ran) follows; and the
+cases the row does not follow, and that guard, leave through continuation
+exits, which run the rest of the word's template in the evaluation mode.
+
+Each case runs a program in a child process under PYTHON_JIT=always, with
+tracing off and under each trace mode (always, exits, deopt).  The program
+prints the same lines in every run, and under PYTHON_TRACE=always its loop
+compiled and its trace ran.
+"""
+
+import textwrap
+import unittest
+
+from test.support import import_helper, script_helper
+
+_testinternalcapi = import_helper.import_module("_testinternalcapi")
+if not hasattr(_testinternalcapi, "trace_compile_last"):
+    raise unittest.SkipTest("tracing is compiled out")
+
+PRELUDE = """
+import sys
+import _testinternalcapi as t
+
+def traced(fn):
+    # A trace is installed at a backedge of fn and has exited: it ran
+    entries = t.trace_entries(fn.__code__)
+    return any(e[5] for e in entries) and sum(
+        sum(t.trace_installed_exits(fn.__code__, e[0]) or [0]) for e in entries) > 0
+
+class Neg:
+    # -x runs Python: Unary.Generic calls leaf.unary_op
+    def __init__(self, value, hook=None):
+        self.value = value
+        self.hook = hook
+        self.calls = 0
+    def __neg__(self):
+        self.calls += 1
+        if self.hook is not None:
+            self.hook(self)
+        return self.value
+"""
+
+MODES = ("always", "exits", "deopt")
+
+
+def run(source, trace):
+    script = textwrap.dedent(PRELUDE) + "\n" + textwrap.dedent(source)
+    res = script_helper.assert_python_ok(
+        "-c", script, PYTHON_JIT="always", PYTHON_TRACE=trace, __isolated=False)
+    return res.out.decode().splitlines()
+
+
+class CallTests(unittest.TestCase):
+
+    def check(self, source, loop="loop", compiles=True):
+        """source prints its results; the trace of loop() gives them too"""
+        source = textwrap.dedent(source) + f"\nprint('traced', traced({loop}))\n"
+        want = run(source, "off")
+        self.assertEqual(want[-1], "traced False")
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                got = run(source, mode)
+                self.assertEqual(got[:-1], want[:-1])
+                if mode == "always" and compiles:
+                    self.assertEqual(got[-1], "traced True")
+        return want[:-1]
+
+    def test_unary_generic(self):
+        self.check("""
+            def loop(x, n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += -x
+                    i += 1
+                return s
+            x = Neg(3)
+            print(loop(x, 500), x.calls)
+        """)
+
+    def test_for_iter_slot(self):
+        # ForIter.Slot calls a Python __next__; its end leaves through the
+        # continuation of the case the call returned
+        self.check("""
+            class It:
+                def __init__(self, n):
+                    self.i = 0
+                    self.n = n
+                def __iter__(self):
+                    return self
+                def __next__(self):
+                    if self.i >= self.n:
+                        raise StopIteration
+                    self.i += 1
+                    return self.i
+            def loop(n):
+                s = 0
+                for v in It(n):
+                    s += v
+                return s
+            print(loop(500), loop(3), loop(0))
+        """)
+
+    def test_callee_reads_the_callers_locals(self):
+        # The flush stores the homes and instr_ptr before the call
+        self.check("""
+            seen = []
+            def look(x):
+                f = sys._getframe(2)
+                seen.append((f.f_locals["i"], f.f_locals["s"], f.f_lineno))
+            def loop(x, n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += -x
+                    i += 1
+                return s
+            print(loop(Neg(2, look), 300))
+            print(seen)
+        """)
+
+    def test_callee_writes_a_callers_local(self):
+        # A write through f_locals disturbs the frame: the guard after the
+        # call leaves, and the loop goes on with the written value
+        self.check("""
+            def jump(x):
+                f = sys._getframe(2)
+                if f.f_locals["i"] == 100:
+                    f.f_locals["i"] = 400
+                    f.f_locals["s"] = -1000
+            def loop(x, n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += -x
+                    i += 1
+                return s, i
+            x = Neg(2, jump)
+            print(loop(x, 500), x.calls)
+        """)
+
+    def test_callee_writes_an_object_local(self):
+        # The written local holds an object: the proxy parks its old owner
+        # until the frame's next poll, and the trace's borrow of it stays
+        # valid; the parked owner is closed once
+        self.check("""
+            import weakref
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+            refs = []
+            def swap(x):
+                f = sys._getframe(2)
+                if x.calls == 120:
+                    refs.append(weakref.ref(f.f_locals["box"]))
+                    f.f_locals["box"] = Box(10)
+            def loop(x, n):
+                box = Box(1)
+                s = 0
+                i = 0
+                while i < n:
+                    s += -x + box.v
+                    i += 1
+                return s
+            x = Neg(1, swap)
+            print(loop(x, 300), x.calls, [r() is None for r in refs])
+        """)
+
+    def test_unfollowed_case_with_an_owned_payload(self):
+        # ForIter.Slot's end case carries the completion value, an owner:
+        # the continuation of the case the call returned takes it, so it is
+        # closed once
+        self.check("""
+            dead = []
+            class Done:
+                def __del__(self):
+                    dead.append(1)
+            class It:
+                def __init__(self, n):
+                    self.i = 0
+                    self.n = n
+                def __iter__(self):
+                    return self
+                def __next__(self):
+                    if self.i >= self.n:
+                        raise StopIteration(Done())
+                    self.i += 1
+                    return self.i
+            def loop(n):
+                s = 0
+                for v in It(n):
+                    s += v
+                return s
+            print([loop(n) for n in (300, 5, 300)], len(dead))
+        """)
+
+    def test_finalizer_during_the_call_writes_a_callers_local(self):
+        # The drain after the call runs the finalizer, which writes a local
+        # of the loop's frame; the guard after the drain sees it
+        self.check("""
+            frames = []
+            class Fin:
+                def __init__(self, k):
+                    self.k = k
+                def __del__(self):
+                    if self.k == 150:
+                        frames[-1].f_locals["i"] = 450
+            def churn(x):
+                x.held = Fin(x.calls)
+            def loop(x, n):
+                frames.append(sys._getframe())
+                s = 0
+                i = 0
+                while i < n:
+                    s += -x
+                    i += 1
+                return s, i
+            x = Neg(1, churn)
+            x.held = None
+            print(loop(x, 500), x.calls)
+        """)
+
+    def test_raise_in_the_call_caught_in_the_loop(self):
+        self.check("""
+            def fail(x):
+                if x.calls % 7 == 0:
+                    raise ValueError(x.calls)
+            def loop(x, n):
+                s = 0
+                caught = 0
+                i = 0
+                while i < n:
+                    try:
+                        s += -x
+                    except ValueError:
+                        caught += 1
+                    i += 1
+                return s, caught
+            print(loop(Neg(5, fail), 500))
+        """)
+
+    def test_raise_in_the_call_caught_outside(self):
+        # The raise leaves through the continuation's raise exit: the
+        # traceback has the loop's frame at the line of the call
+        self.check("""
+            import traceback
+            def fail(x):
+                if x.calls == 250:
+                    raise KeyError(x.calls)
+            def loop(x, n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += -x
+                    i += 1
+                return s
+            x = Neg(1, fail)
+            try:
+                loop(x, 500)
+            except KeyError as e:
+                tb = traceback.extract_tb(e.__traceback__)
+                print(e, x.calls, [(f.name, f.lineno - loop.__code__.co_firstlineno)
+                                   for f in tb])
+        """)
+
+    def test_monitoring_turned_on_in_the_call(self):
+        # Instrumenting the loop's code drops its trace: the line events
+        # after the call are the interpreter's
+        self.check("""
+            M = sys.monitoring
+            lines = []
+            def on_line(code, line):
+                lines.append(line - loop.__code__.co_firstlineno)
+            def start(x):
+                if x.calls == 200:
+                    M.use_tool_id(M.DEBUGGER_ID, "test")
+                    M.register_callback(M.DEBUGGER_ID, M.events.LINE, on_line)
+                    M.set_local_events(M.DEBUGGER_ID, loop.__code__, M.events.LINE)
+            def loop(x, n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += -x
+                    i += 1
+                return s
+            x = Neg(1, start)
+            print(loop(x, 300))
+            M.set_local_events(M.DEBUGGER_ID, loop.__code__, 0)
+            M.free_tool_id(M.DEBUGGER_ID)
+            print(len(lines), lines[:8])
+        """, compiles=False)
+
+    def test_generator_call(self):
+        # A generator's frames are not compiled: the results are the
+        # interpreter's
+        self.check("""
+            def gen(n):
+                yield from range(n)
+            def loop(n):
+                s = 0
+                for v in gen(n):
+                    s += v
+                return s
+            print(loop(500))
+        """, compiles=False)
+
+    def test_census_leaves(self):
+        # The rows that run Python in the census loops; each loop gives the
+        # interpreter's results, compiled or not
+        self.check("""
+            class H:
+                def __init__(self, v):
+                    self.v = v
+                def __hash__(self):
+                    return self.v
+                def __eq__(self, o):
+                    return isinstance(o, H) and o.v == self.v
+            class S:
+                def __getitem__(self, k):
+                    return k.stop
+            def loop(n):
+                d = {"a": 1}
+                k = "a"
+                h = H(1)
+                o = S()
+                x = -3
+                s = 0
+                i = 0
+                while i < n:
+                    s += d[k] + o[1:3] + abs(x) + len({h: i})
+                    i += 1
+                return s
+            print(loop(400))
+        """, compiles=False)
+
+
+if __name__ == "__main__":
+    unittest.main()

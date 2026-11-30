@@ -204,6 +204,10 @@ static_assert(sizeof(((_PyInterpreterFrame *)0)->return_pc) == sizeof(_PyInstr *
               "layout Frame.return_pc: _PyInterpreterFrame.return_pc is not the size of _PyInstr *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->return_pc, _PyInstr *: 1, default: 0),
               "layout Frame.return_pc: _PyInterpreterFrame.return_pc is not _PyInstr *");
+static_assert(sizeof(((_PyInterpreterFrame *)0)->disturbed) == sizeof(uint8_t),
+              "layout Frame.disturbed: _PyInterpreterFrame.disturbed is not the size of uint8_t");
+static_assert(_Generic(((_PyInterpreterFrame *)0)->disturbed, uint8_t: 1, default: 0),
+              "layout Frame.disturbed: _PyInterpreterFrame.disturbed is not uint8_t");
 static_assert(sizeof(((PyThreadState *)0)->interp) == sizeof(PyInterpreterState *),
               "layout Thread.interp: PyThreadState.interp is not the size of PyInterpreterState *");
 static_assert(_Generic(((PyThreadState *)0)->interp, PyInterpreterState *: 1, const PyInterpreterState *: 1, default: 0),

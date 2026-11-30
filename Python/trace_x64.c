@@ -724,14 +724,21 @@ intervals(compiler *c)
             use_at(c, (_PyTraceRef)k, n);
         }
         if (ins->snap != _PyTRACE_NO_SNAP) {
-            /* A call's guard reads its snapshot after the call */
+            /* A call's guard reads its snapshot after the call; a committed
+             * home is not read */
             uint32_t at = is_call(ir, ins) ? k + 1 : k;
             const _PyTraceSnap *s = &ir->snaps[ins->snap];
-            for (uint32_t h = 0; h < s->nhomes; h++) {
-                use_at(c, ir->homes[s->homes + h].value, at);
-            }
-            for (uint32_t r = 0; r < s->nreleases; r++) {
-                use_at(c, ir->releases[s->releases + r], at);
+            uint32_t nrefs = _PyTraceSnap_NRefs(ir, s);
+            for (uint32_t i = 0; i < nrefs; i++) {
+                _PyTraceSnapRef r = _PyTraceSnap_Ref(ir, s, i);
+                if (r.value == _PyTRACE_NO_REF || r.role == _PyTRACE_SREF_COMMITTED) {
+                    continue;
+                }
+                use_at(c, r.value, at);
+                if (r.role == _PyTRACE_SREF_PAYLOAD || r.role == _PyTRACE_SREF_CAPTURE) {
+                    /* A continuation reads the value: a test stays a Bool */
+                    c->uses[r.value]++;
+                }
             }
         }
     }
@@ -873,14 +880,23 @@ new_exit(compiler *c, uint16_t snap)
     return c->nexits++;
 }
 
+static int
+returned_cont(const _PyTraceIR *ir, uint16_t snap)
+{
+    const _PyTraceSnap *s = &ir->snaps[snap];
+    return s->kind == _PyTRACE_SNAP_CONT && ir->conts[s->cont].start == _PyTRACE_CONT_RETURNED;
+}
+
 /* The stress modes' test before exit e: under exits a countdown, under
  * deopt the exit's byte.  Not before a raise exit, whose exception exists
- * only when the guard really fails. */
+ * only when the guard really fails, nor before the call of a continuation
+ * that reads what the call returned. */
 static void
 stress_check(compiler *c, int e)
 {
+    uint16_t snap = c->exits[e].snap;
     if (!_PyTrace_IsStress(c->stress) ||
-        c->ir->snaps[c->exits[e].snap].kind == _PyTRACE_SNAP_RAISE) {
+        c->ir->snaps[snap].kind == _PyTRACE_SNAP_RAISE || returned_cont(c->ir, snap)) {
         return;
     }
     if (c->stress == _PyTRACE_EXITS) {
@@ -1269,7 +1285,8 @@ lower_call(compiler *c, _PyTraceRef k, const _PyTraceIns *ins, const _PyTraceRef
     if (e >= 0) {
         alu_imm(c, 7, RAX, (int32_t)ins->imm);  // cmp rax, case
         unsigned int others = info->owned & ~(1u << ins->imm);
-        if (others == 0) {
+        if (others == 0 || returned_cont(c->ir, ins->snap)) {
+            /* A continuation exit reads the case and payload in rax, rdx */
             jcc(c, CC_NE, c->exits[e].label);
         }
         else {
@@ -1295,6 +1312,35 @@ lower_call(compiler *c, _PyTraceRef k, const _PyTraceIns *ins, const _PyTraceRef
         mov_rr(c, dst, RDX);
     }
     def_done(c, k, dst);
+}
+
+/* trace.Flush: each dirty home of the snapshot stored over its slot, as an
+ * exit stores it, then the frame's instr_ptr set to the snapshot's word */
+static void
+lower_flush(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    const _PyTraceIR *ir = c->ir;
+    const _PyTraceSnap *s = &ir->snaps[ins->snap];
+    /* r11 = frame->base */
+    load(c, R11, RSP, NO_INDEX, 1, 8, 8, 0);
+    load(c, R11, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, base), 8, 0);
+    for (uint32_t h = 0; h < s->nhomes; h++) {
+        const _PyTraceHome *home = &ir->homes[s->homes + h];
+        if (home->flags & _PyTRACE_HOME_COMMITTED) {
+            continue;
+        }
+        const _PyTraceIns *v = &ir->ins[home->value];
+        if (v->rep != _PyTRACE_REP_WORD || v->own == _PyTRACE_OWN_BORROWED) {
+            FAIL(c, "%%%u: a flush of slot %u, which holds no owned word", k,
+                 (unsigned)home->slot);
+        }
+        int r = use_gpr(c, home->value, R10);
+        store(c, r, R11, NO_INDEX, 1, (int32_t)(sizeof(PyValue) * home->slot), 8);
+    }
+    load(c, R11, RSP, NO_INDEX, 1, 8, 8, 0);
+    load(c, R10, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+    lea(c, R10, R10, NO_INDEX, 1, (int32_t)(sizeof(_PyInstr) * s->word));
+    store(c, R10, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
 }
 
 static void
@@ -1628,6 +1674,9 @@ lower(compiler *c, _PyTraceRef k)
             }
             return;
         }
+        case _PyTRACE_OP_trace_Flush:
+            lower_flush(c, k, ins);
+            return;
         case _PyTRACE_OP_obj_LoadField:
             lower_load_field(c, k, ins, args);
             return;
@@ -1857,6 +1906,38 @@ write_frame(compiler *c, uint8_t *buffer, size_t code_size)
 
 /* ---- The compiled trace ----------------------------------------------- */
 
+/* A continuation exit's start, with the locations of what it reads */
+static int
+exit_cont(compiler *c, const _PyTraceSnap *s, _PyTraceExitInfo *x)
+{
+    if (s->kind != _PyTRACE_SNAP_CONT) {
+        return 0;
+    }
+    const _PyTraceIR *ir = c->ir;
+    const _PyTraceCont *cont = &ir->conts[s->cont];
+    _PyTraceExitCont *xc = PyMem_RawCalloc(1, sizeof(_PyTraceExitCont));
+    if (xc == NULL) {
+        return -1;
+    }
+    x->cont = xc;
+    *xc = (_PyTraceExitCont){cont->handler, cont->block, cont->op, cont->start, cont->ncase};
+    if (cont->payload != _PyTRACE_NO_REF) {
+        xc->payload = c->loc[cont->payload];
+    }
+    xc->index = PyMem_RawCalloc(cont->nvalues + 1, sizeof(uint16_t));
+    xc->values = PyMem_RawCalloc(cont->nvalues + 1, sizeof(_PyTraceLoc));
+    if (xc->index == NULL || xc->values == NULL) {
+        return -1;
+    }
+    xc->nvalues = cont->nvalues;
+    for (uint32_t i = 0; i < cont->nvalues; i++) {
+        const _PyTraceContValue *v = &ir->cont_values[cont->values + i];
+        xc->index[i] = v->index;
+        xc->values[i] = c->loc[v->value];
+    }
+    return 0;
+}
+
 static _PyTraceExitInfo *
 exit_infos(compiler *c)
 {
@@ -1872,19 +1953,22 @@ exit_infos(compiler *c)
         x->kind = s->kind;
         x->word = s->word;
         x->raise_entry = s->raise_entry;
-        x->nhomes = s->nhomes;
         x->nreleases = s->nreleases;
         x->homes = PyMem_RawCalloc(s->nhomes + 1, sizeof(_PyTraceExitHome));
         x->releases = PyMem_RawCalloc(s->nreleases + 1, sizeof(_PyTraceLoc));
-        if (x->homes == NULL || x->releases == NULL) {
+        if (x->homes == NULL || x->releases == NULL || exit_cont(c, s, x) < 0) {
             c->trace->exits = exits;
             c->trace->nexits = (uint32_t)e + 1;
             return NULL;
         }
         for (uint32_t h = 0; h < s->nhomes; h++) {
             const _PyTraceHome *home = &ir->homes[s->homes + h];
+            if (home->flags & _PyTRACE_HOME_COMMITTED) {
+                continue;
+            }
             const _PyTraceIns *v = &ir->ins[home->value];
-            x->homes[h] = (_PyTraceExitHome){home->slot, v->rep, v->own, c->loc[home->value]};
+            x->homes[x->nhomes++] = (_PyTraceExitHome){home->slot, v->rep, v->own,
+                                                       c->loc[home->value]};
         }
         for (uint32_t r = 0; r < s->nreleases; r++) {
             x->releases[r] = c->loc[ir->releases[s->releases + r]];
@@ -1907,6 +1991,11 @@ _PyCompiledTrace_Free(_PyCompiledTrace *trace)
     for (uint32_t e = 0; trace->exits != NULL && e < trace->nexits; e++) {
         PyMem_RawFree(trace->exits[e].homes);
         PyMem_RawFree(trace->exits[e].releases);
+        if (trace->exits[e].cont != NULL) {
+            PyMem_RawFree(trace->exits[e].cont->index);
+            PyMem_RawFree(trace->exits[e].cont->values);
+            PyMem_RawFree(trace->exits[e].cont);
+        }
     }
     PyMem_RawFree(trace->exits);
     for (uint32_t i = 0; i < trace->ninlined; i++) {

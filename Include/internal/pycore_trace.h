@@ -410,6 +410,24 @@ PyAPI_FUNC(int) _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log,
 PyAPI_FUNC(int) _PyTrace_EvalTemplate(PyThreadState *tstate,
                                       struct _PyInterpreterFrame *frame, uint32_t word,
                                       uint32_t *next, char *why, size_t size);
+
+/* The most template values a continuation names */
+#define _PyTRACE_MAX_CONT_VALUES 64
+
+/* The evaluation mode from inside a word, for a continuation exit
+ * (_PyTraceCont, Include/internal/pycore_trace_ir.h): run the template of
+ * handler on the word at index word of frame from op (block, op), started
+ * as start (_PyTraceContStart) says with the case index and payload, the
+ * template value indices[i] being values[i].  0: the word went on to
+ * *next; 2: it raised at the error entry *entry with origin word *next; 1
+ * and -1 as for _PyTrace_EvalTemplate(). */
+PyAPI_FUNC(int) _PyTrace_EvalContinuation(PyThreadState *tstate,
+                                          struct _PyInterpreterFrame *frame, uint32_t word,
+                                          int handler, int block, int op, int start,
+                                          uint64_t index, uint64_t payload,
+                                          const uint16_t *indices, const uint64_t *values,
+                                          uint32_t nvalues, uint32_t *next, uint32_t *entry,
+                                          char *why, size_t size);
 #endif
 
 /* The backend (§6.8-6.10, Python/trace_ir.c, Python/trace_x64.c,
@@ -449,14 +467,28 @@ typedef struct {
     _PyTraceLoc loc;
 } _PyTraceExitHome;
 
+/* A continuation exit's start (_PyTraceCont): where its payload and its
+ * template values are; a RETURNED start's case and payload are the call's
+ * rax and rdx */
+typedef struct {
+    uint16_t handler, block, op;
+    uint8_t start;          // _PyTraceContStart
+    uint8_t ncase;          // CASE: the case
+    _PyTraceLoc payload;    // CASE: _PyTRACE_LOC_NONE if it has none
+    uint32_t nvalues;
+    uint16_t *index;        // the template values
+    _PyTraceLoc *values;    // where each is
+} _PyTraceExitCont;
+
 typedef struct {
     uint8_t kind;           // _PyTraceSnapKind
     uint32_t word;          // the word to resume at, or the raising word
     uint32_t raise_entry;
     uint32_t nhomes;
     uint32_t nreleases;
-    _PyTraceExitHome *homes;
+    _PyTraceExitHome *homes;    // the dirty homes: a committed one is not stored
     _PyTraceLoc *releases;
+    _PyTraceExitCont *cont;     // CONT
     uint64_t count;         // the exits taken
 } _PyTraceExitInfo;
 

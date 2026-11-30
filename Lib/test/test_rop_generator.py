@@ -821,23 +821,20 @@ class TraceTemplateTests(unittest.TestCase):
         observers = [t for t in self.tpls.values()
                      if t.reason == "an observer or completion arm"]
         self.assertTrue(observers)
-        # A call that runs Python is logged as frame events, not compiled:
-        # a traceable template that names such a row is a backedge, whose
-        # poll is trace.PollGuard, or holds the row on a path it refuses
-        calls = [t for t in self.tpls.values() if t.calls]
+        # A call that switches frames is logged as frame events, not
+        # compiled; a row that runs Python is compiled after a trace.Flush
         self.assertFalse(self.tpls["Call.Exact"].traceable)
         self.assertTrue(self.tpls["Call.Exact"].calls)
-        for t in calls:
-            if t.traceable and not t.backedge:
-                with self.subTest(arm=t.arm):
-                    self.assertTrue(any(op.code is rop_templates.Code.UNSUPPORTED
-                                        for b in t.blocks for op in b.ops))
+        for arm in ("Unary.Generic", "ForIter.Slot", "GetItem.Dict_TTT"):
+            with self.subTest(arm=arm):
+                self.assertTrue(self.tpls[arm].calls)
+                self.assertTrue(self.tpls[arm].traceable, self.tpls[arm].reason)
 
     def test_a_refined_element_is_decoded_like_an_operand(self):
         # PatternClass.Match reads its three parts as homes of the word; what
-        # keeps it untraceable is its row, which runs Python
+        # keeps it untraceable is a row with no lowering
         t = self.tpls["PatternClass.Match"]
-        self.assertEqual(t.reason, "leaf.match_class runs Python (trace.Flush is not lowered)")
+        self.assertEqual(t.reason, "leaf.retire_sources has no lowering")
         position = [p.operand for p in self.products.program.encodings["PatternClass"].placements
                     ].index("parts")
         elements = [o for o in t.operands if o.position == position]

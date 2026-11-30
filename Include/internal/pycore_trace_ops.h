@@ -422,6 +422,7 @@ typedef enum {
     _PyTRACE_FIELD_Frame_frame_obj,
     _PyTRACE_FIELD_Frame_return_slot,
     _PyTRACE_FIELD_Frame_return_pc,
+    _PyTRACE_FIELD_Frame_disturbed,
     _PyTRACE_FIELD_Thread_interp,
     _PyTRACE_FIELD_Thread_datastack_top,
     _PyTRACE_FIELD_Thread_datastack_limit,

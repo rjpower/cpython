@@ -34,7 +34,7 @@ import rop_record
 import rop_trace_ops
 from generators_common import write_header
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, FieldKind, Handle, Wrap,
-                         RowKind, Scalar, SchemaCtor, Select)
+                         PcRole, RowKind, Scalar, SchemaCtor, Select)
 from rop_cgen import ArmLowerer, Unsupported, c_type
 from rop_check import Program, expand_debts, expand_group
 from rop_expand import FlatGraph, c_name
@@ -63,12 +63,18 @@ class Code(enum.IntEnum):
     CLOSE = 11      # own.Close args[0]: a retired owner of the publish
     POINT = 12      # the publish's homes are written: closes after it are at its point
     UNSUPPORTED = 13  # compilation fails if it reaches this op: aux is the reason
+    # The call's argument temporaries are taken and closed, last first, all
+    # but the home of operand aux (_PyRop_SpendArgs; NO_VALUE: none kept)
+    ARGS_SPEND = 14
     # Terminators
     CHECK = 16      # cf.Check args[0]: continue, else restart (a guard before the word)
     BRANCH = 17     # cf.Branch args[0]: edges aux (true), aux + 1 (false)
     CASES = 18      # an op with cases: op, args; edges aux .. aux + nedges - 1 in case order
     GOTO = 19       # edge aux
-    EXIT = 20       # the word ends: aux 0 next, 1 a target exit (args[0]), 2 any other
+    # The word ends: aux 0 next, 1 a target exit (args[0]), 2 any other, 3 a
+    # raise at the point whose checkpoint is args[0] (the origin is the
+    # word, or frame->instr_ptr if args[1] is 1), 4 a redirect (return_pc)
+    EXIT = 20
     MISS = 21       # cf.Miss: restart in the generic arm
 
 
@@ -113,6 +119,10 @@ OPERAND_KINDS = ("HOME", "IMM", "FLAG", "TARGET", "FB", "CALL_HOME")
 # at byte offset k of an object is element 0 of the values of a struct that
 # starts k - VALUES_OFFSET bytes in (rop_layouts.SLOT_VIEWS)
 VALUES_FIELD = ("InlineValues", "values")
+
+
+EXIT_RAISE = 3
+EXIT_REDIRECT = 4
 
 
 class Untraceable(Exception):
@@ -512,16 +522,22 @@ class Builder:
         if entry is None or entry.lowering is rop_trace_ops.Lowering.NONE:
             return self.unsupported(f"{name} has no lowering")
         effects = x.contract.effect_set
-        if effects & {Effect.runs_python, Effect.polls, Effect.switches_frame}:
-            return self.unsupported(f"{name} runs Python (trace.Flush is not lowered)")
+        if Effect.switches_frame in effects:
+            return self.unsupported(f"{name} switches frames")
         wired = {p.name for p in rop_trace_ops.wired_params(x)}
         ops = []
         consume = 0
         try:
             for p, a in zip(x.params, args):
-                if p.name in wired:
-                    if is_owner(p.type) and p.name not in x.contract.borrows:
-                        consume |= 1 << len(ops)
+                if p.name not in wired:
+                    continue
+                if is_owner(p.type) and p.name not in x.contract.borrows:
+                    consume |= 1 << len(ops)
+                if rop_check.is_args(p.type):
+                    # The call's head: the row reads the homes it names
+                    # through the frame (_PyTraceOpInfo.frame_args)
+                    ops.append((Arg.SITE, 0))
+                else:
                     ops.append(self.arg(a))
         except Untraceable as e:
             return self.unsupported(str(e))
@@ -627,8 +643,11 @@ class Builder:
         ops: list[Op] = []
         owners: dict[str, int | None] = {}
         for d in spent:
-            if low.is_span_operand(d.subject) or low.is_vector(d.subject):
-                return [self.unsupported("a publish that spends a span or arguments")]
+            if low.is_vector(d.subject):
+                # Spent after the bindings, as rop_cgen does (ARGS_SPEND)
+                continue
+            if low.is_span_operand(d.subject):
+                return [self.unsupported("a publish that spends a span")]
             if d.subject in low.acquired:
                 owners[d.subject] = None
                 continue
@@ -656,8 +675,14 @@ class Builder:
             v = (Arg.NULL, 0) if isinstance(b.value, Null) else self.arg(b.value)
             ops.append(Op(Code.HOME_WRITE, args=[v], aux=self.operand(b.target)))
         ops.append(Op(Code.POINT, aux=self.pool.string(s.point)))
+        # The home a binding now holds is not an argument the call spends
+        scalar = [b for b in s.bindings if not b.vector]
+        kept = (self.operand(scalar[0].target) if len(s.bindings) == 1 and scalar
+                else NO_VALUE)
         for d in s_debts:
-            if d.kind is DebtKind.owned:
+            if d.kind is DebtKind.spent and low.is_vector(d.subject):
+                ops.append(Op(Code.ARGS_SPEND, aux=kept))
+            elif d.kind is DebtKind.owned:
                 ops.append(Op(Code.CLOSE, args=[self.arg(Name(d.subject))]))
             elif d.kind is DebtKind.spent and owners.get(d.subject) is not None:
                 ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, owners[d.subject])]))
@@ -741,6 +766,10 @@ class Builder:
                 and t.args[0].name in self.low.placements
                 and self.low.placements[t.args[0].name].kind is FieldKind.target):
             return Exits.TARGET, 1
+        if t.kind == "raise":
+            return Exits.OTHER, EXIT_RAISE
+        if t.kind == "redirect":
+            return Exits.OTHER, EXIT_REDIRECT
         return Exits.OTHER, 2
 
     def lower_term(self, label: str) -> list[Op]:
@@ -780,6 +809,14 @@ class Builder:
                 return [Op(Code.MISS)]
             kind, aux = self.exit_kind(t)
             args = [self.arg(t.args[0])] if aux == 1 else []
+            if aux == EXIT_RAISE:
+                # The error entry's checkpoint, as PROCESS_ERROR_AT names it;
+                # its ingress, RAISE, is 0 (_PyIR_ERROR_ENTRY)
+                point = t.args[0]
+                assert isinstance(point, Name)
+                left = self.program.points[point.name].pc is PcRole.left
+                args = [self.const(str(self.low.points[point.name])),
+                        self.const("1" if left else "0")]
             op = Op(Code.EXIT, args=args, aux=aux)
             if aux == 2:
                 op.flags = self.pool.string(f"the exit {t.kind}")
@@ -922,6 +959,7 @@ class ContractInput:
     logged: frozenset[int]            # the positions of the logged operands
     tests: Mapping[str, tuple]        # op id -> its test facts
     pure: frozenset[str]              # op ids that fold on constants
+    python: frozenset[str] = frozenset()  # op ids of rows that run Python or poll
 
 
 def static_values(tpl: Template, inp: ContractInput) -> set[int]:
@@ -1042,7 +1080,29 @@ def check_contract(tpl: Template, inp: ContractInput) -> str | None:
     return None
 
 
+def after_python(tpl: Template, inp: ContractInput) -> set[int]:
+    """The blocks a row that runs Python or polls may precede: their
+    post-action edges leave the trace through a continuation, which runs the
+    rest of the template in the exit (jit.md 6.5, Python/trace_compile.c)"""
+    todo = []
+    for i, b in enumerate(tpl.blocks):
+        for op in b.ops:
+            if op.code is Code.OP and op.op in inp.python:
+                todo.append(i)
+            elif op.code is Code.CASES and op.op in inp.python:
+                todo.extend(e.block for e in term_edges_of(tpl, op))
+    seen: set[int] = set()
+    while todo:
+        b = todo.pop()
+        if b in seen or b == NO_BLOCK:
+            continue
+        seen.add(b)
+        todo.extend(e.block for e in term_edges_of(tpl, tpl.blocks[b].ops[-1]))
+    return seen
+
+
 def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str]) -> str | None:
+    python = after_python(tpl, inp)
     for b in hot_blocks(tpl):
         for op in tpl.blocks[b].ops:
             if op.code is Code.UNSUPPORTED:
@@ -1050,8 +1110,10 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
             if op.code is Code.EXIT and op.aux == 2:
                 return strings[op.flags]
         term = tpl.blocks[b].ops[-1]
+        from_python = b in python or (term.code is Code.CASES and term.op in inp.python)
         for e in term_edges_of(tpl, term):
-            if e.freq == FREQ[Freq.cold] and e.resume and not e.implicit and e.block != NO_BLOCK:
+            if (e.freq == FREQ[Freq.cold] and e.resume and not e.implicit
+                    and e.block != NO_BLOCK and not from_python):
                 return (f"a cold post-action edge at ^{tpl.blocks[b].label} needs an "
                         "out-of-line path")
     return check_contract(tpl, inp)
@@ -1098,6 +1160,8 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
     pool = Pool()
     tests = test_facts(entries)
     pure = pure_ops(program, table)
+    python = frozenset(rop_trace_ops.op_id(n) for n, e in table.items()
+                       if e.effects & {Effect.runs_python, Effect.polls})
     out: list[Template] = []
     for name in products.lowered:
         arm = program.arms[name]
@@ -1116,7 +1180,8 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
             tpl.reason = ""
         else:
             strings = {v: k for k, v in pool.strings.items()}
-            why = check_traceable(tpl, ContractInput(program, logged, tests, pure), strings)
+            why = check_traceable(tpl, ContractInput(program, logged, tests, pure, python),
+                                  strings)
             tpl.reason = why or ""
         tpl.traceable = not tpl.reason
         tpl.candidates = [f"ROP_HANDLER_{c.replace('.', '_')}"
@@ -1284,6 +1349,8 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     write_enum(out, "_PyTRACE_TPLEXIT_", Exits)
     out.write("enum {\n" + "".join(f"    _PyTRACE_TPLOPD_{k} = {i},\n" for i, k in
                                    enumerate(OPERAND_KINDS)) + "};\n\n")
+    out.write(f"#define _PyTRACE_TPL_EXIT_RAISE {EXIT_RAISE}\n"
+              f"#define _PyTRACE_TPL_EXIT_REDIRECT {EXIT_REDIRECT}\n")
     out.write(f"#define _PyTRACE_TPL_NO_VALUE {NO_VALUE:#x}\n"
               f"#define _PyTRACE_TPL_NO_BLOCK {NO_BLOCK:#x}\n"
               f"#define _PyTRACE_TPL_NO_TRAIL {NO_TRAIL:#x}\n")

@@ -10,10 +10,15 @@
  * the old owner, which the trace has already closed.  That is sound because
  * nothing reads the homes in that window: the collector runs only at polls
  * (jit.md 2.8), which exit first, Python runs only after trace.Flush, and a
- * deallocator reads no home.  trace.Flush is not lowered, so the verifier
- * refuses a call of a row that runs Python or polls (_PyTraceIR_Verify()).
- * The exit stores every dirty home over its slot without closing what the
- * slot held. */
+ * deallocator reads no home.  The exit stores every dirty home over its
+ * slot without closing what the slot held; a committed home (stored by a
+ * trace.Flush since its last write) is not stored again, so that a write
+ * through f_locals during a call stays.
+ *
+ * A continuation exit (CONT) then runs the rest of the word's template in
+ * the evaluation mode and resumes where the template leaves: the next word,
+ * a target, the frame's return_pc, or the error routine at a raise.  The
+ * frame's disturbed bit is taken first: the template reads the homes. */
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PyEvalActivation
@@ -22,6 +27,7 @@
 #include "pycore_jit.h"
 #include "pycore_pystate.h"         // _PyThreadState_GET()
 #include "pycore_trace.h"
+#include "pycore_trace_ir.h"        // _PyTRACE_CONT_RETURNED
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_value.h"
 
@@ -85,6 +91,72 @@ home_word(const _PyTraceExitHome *home, uint64_t bits)
     Py_UNREACHABLE();
 }
 
+static const void *
+resume_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
+          _PyTraceExitState *state)
+{
+    _PyInstr *next = frame->ir_words + word;
+    state->out_frame = frame;
+    state->out_next = next;
+    state->out_word = *next;
+    const void *const *entries = _PyFrame_JitEntries(frame);
+    if (entries != NULL && entries[word] != NULL) {
+        return entries[word];
+    }
+    return (const void *)_PyEval_JitDispatch;
+}
+
+static const void *
+raise_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t origin, uint32_t entry,
+         _PyTraceExitState *state)
+{
+    assert(PyErr_Occurred());
+    _PyInstr *next = frame->ir_words + origin;
+    state->out_frame = frame;
+    state->out_next = next;
+    state->out_word = *next;
+    _PyEvalActivation *activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
+    activation->exit_next = next;
+    activation->exit_entry = entry;
+    return (const void *)_PyEval_JitProcessError;
+}
+
+/* The rest of the word from a continuation exit */
+static const void *
+run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                 const _PyTraceExitInfo *info, _PyTraceExitState *state)
+{
+    const _PyTraceExitCont *cont = info->cont;
+    uint64_t index = cont->ncase, payload = 0;
+    if (cont->start == _PyTRACE_CONT_RETURNED) {
+        /* The case and payload that the call returned (_PyTraceRet) */
+        index = state->gpr[0];
+        payload = state->gpr[2];
+    }
+    else if (cont->payload.where != _PyTRACE_LOC_NONE) {
+        payload = read_loc(state, cont->payload);
+    }
+    uint64_t values[_PyTRACE_MAX_CONT_VALUES];
+    for (uint32_t i = 0; i < cont->nvalues; i++) {
+        values[i] = read_loc(state, cont->values[i]);
+    }
+    (void)_PyFrame_TakeDisturbed(frame);
+    uint32_t next = 0, entry = 0;
+    char why[256];
+    int r = _PyTrace_EvalContinuation(tstate, frame, info->word, cont->handler, cont->block,
+                                      cont->op, cont->start, index, payload, cont->index,
+                                      values, cont->nvalues, &next, &entry, why, sizeof(why));
+    switch (r) {
+        case 0:
+            return resume_at(tstate, frame, next, state);
+        case 2:
+            return raise_at(tstate, frame, next, entry, state);
+    }
+    /* The compiler admits only continuations the evaluation mode runs to
+     * the word's end; the word's effects cannot be undone */
+    Py_FatalError(r == 1 ? "trace exit: a continuation restarted its word" : why);
+}
+
 const void *
 _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
               _PyCompiledTrace *trace, uint32_t exit, _PyTraceExitState *state)
@@ -115,21 +187,13 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         trace->stress_state->countdown = 1 + (s & 15);
         trace->stress_state->taken[exit] = 1;
     }
-    state->out_frame = frame;
-    state->out_next = next;
-    state->out_word = *next;
+    if (info->kind == _PyTRACE_SNAP_CONT) {
+        return run_continuation(tstate, frame, info, state);
+    }
     if (info->kind == _PyTRACE_SNAP_RAISE) {
-        assert(PyErr_Occurred());
-        _PyEvalActivation *activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
-        activation->exit_next = next;
-        activation->exit_entry = info->raise_entry;
-        return (const void *)_PyEval_JitProcessError;
+        return raise_at(tstate, frame, info->word, info->raise_entry, state);
     }
-    const void *const *entries = _PyFrame_JitEntries(frame);
-    if (entries != NULL) {
-        return entries[info->word];
-    }
-    return (const void *)_PyEval_JitDispatch;
+    return resume_at(tstate, frame, info->word, state);
 }
 
 int

@@ -175,6 +175,9 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   // Where a callee's result goes, and the head where the frame goes on
   return_slot: U16 mutable c return_slot;
   return_pc: Head mutable c return_pc;
+  // Set by a frame-locals write while the frame waits on a call (jit.md
+  // 2.6), from any thread; a trace tests it after a call that runs Python
+  disturbed: U8 shared c disturbed;
 }
 
 layout Thread c PyThreadState {

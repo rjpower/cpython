@@ -35,7 +35,7 @@ from generators_common import write_header as write_generated_header
 from rop_catalog import (CONVENTIONS, CReturn, CSource, Effect, Handle, RowKind, Scalar,
                          SchemaCtor)
 from rop_cgen import TOKENS, Unsupported, c_type, row_signature
-from rop_check import Program, allocator_name
+from rop_check import Program, allocator_name, is_args
 from rop_eval_table import INTEGERS, result_c_type, test_c
 from rop_model import (ArrayKind, Cases, Extern, GuardedKind, HandleType, InlineKind, Layout,
                        LayoutField, LayoutType, PtrKind, ScalarType, SchemaType, Type,
@@ -129,8 +129,8 @@ PURE_BUILTINS = frozenset((*rop_layouts.ARITH, *rop_layouts.COMPARES, "obj.Addre
 # The ops lowered to machine code (jit.md 6.10)
 MACHINE = frozenset((
     "trace.Const", "trace.Thread", "trace.Frame", "trace.Guard", "trace.Loop", "trace.Phi",
-    "trace.PollGuard", "trace.Exit", "trace.Arg", "trace.Result", "trace.Return",
-    rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD, "obj.AddressAt",
+    "trace.PollGuard", "trace.Exit", "trace.Flush", "trace.Arg", "trace.Result",
+    "trace.Return", rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD, "obj.AddressAt",
     "own.Dup", "own.Close", *rop_layouts.ARITH, *rop_layouts.COMPARES,
     "arith.AddChecked", "arith.AddDoubles", "arith.SameBool",
     "val.BothInlineInt", "val.BothInlineFloat", "val.IsObject", "val.IsTaggedIndex",
@@ -354,6 +354,9 @@ class Entry:
     # No effects, no feedback, and not a leaf unless a `pure leaf`: equal
     # operands give an equal result (jit.md 3.7), so it folds and CSEs
     pure: bool = False
+    # It takes a call's Args: it reads the homes the call names through the
+    # frame, which a trace flushes before it (jit.md 6.5)
+    frame_args: bool = False
 
 
 def field_index(program: Program) -> dict[str, int]:
@@ -453,7 +456,8 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
             continue
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
                         pure=not effects and not x.contract.feedback
-                        and (x.kind is not RowKind.leaf or x.pure))
+                        and (x.kind is not RowKind.leaf or x.pure),
+                        frame_args=any(is_args(p.type) for p in wired_params(x)))
         # A row lowered to machine code keeps its copy: the log compiler
         # folds constant operands and evaluates templates through it
         lowering = Lowering.MACHINE if name in MACHINE else Lowering.CALL
@@ -583,7 +587,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
                   f'{call}, {len(e.tests)}, {tests_text(e.tests)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
-                  f'{int(e.pure)}}},\n')
+                  f'{int(e.pure)}, {int(e.frame_args)}}},\n')
     out.write("};\n\nconst _PyTraceFieldInfo _PyTrace_Fields[_PyTRACE_FIELD_COUNT] = {\n")
     for lay, f in fields(program):
         shape = field_shape(f.kind)

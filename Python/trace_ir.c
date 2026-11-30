@@ -84,6 +84,8 @@ _PyTraceIR_Free(_PyTraceIR *ir)
     PyMem_RawFree(ir->snaps);
     PyMem_RawFree(ir->homes);
     PyMem_RawFree(ir->releases);
+    PyMem_RawFree(ir->conts);
+    PyMem_RawFree(ir->cont_values);
     PyMem_RawFree(ir->elided);
     PyMem_RawFree(ir->locs);
     PyMem_RawFree(ir);
@@ -176,6 +178,59 @@ _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind, uint32_t word,
 }
 
 int
+_PyTraceIR_Continue(_PyTraceIR *ir, uint16_t snap, const _PyTraceCont *cont,
+                    const _PyTraceContValue *values, uint32_t nvalues)
+{
+    if (ir->error || snap >= ir->nsnaps ||
+        grow((void **)&ir->conts, &ir->conts_cap, ir->nconts, 1, sizeof(_PyTraceCont)) < 0 ||
+        grow((void **)&ir->cont_values, &ir->cont_values_cap, ir->ncont_values, nvalues,
+             sizeof(_PyTraceContValue)) < 0)
+    {
+        ir->error = 1;
+        return -1;
+    }
+    _PyTraceCont *c = &ir->conts[ir->nconts];
+    *c = *cont;
+    c->values = ir->ncont_values;
+    c->nvalues = nvalues;
+    memcpy(&ir->cont_values[ir->ncont_values], values, nvalues * sizeof(_PyTraceContValue));
+    ir->ncont_values += nvalues;
+    ir->snaps[snap].kind = _PyTRACE_SNAP_CONT;
+    ir->snaps[snap].cont = ir->nconts++;
+    return 0;
+}
+
+uint32_t
+_PyTraceSnap_NRefs(const _PyTraceIR *ir, const _PyTraceSnap *s)
+{
+    uint32_t n = s->nhomes + s->nreleases;
+    if (s->kind == _PyTRACE_SNAP_CONT) {
+        n += 1 + ir->conts[s->cont].nvalues;
+    }
+    return n;
+}
+
+_PyTraceSnapRef
+_PyTraceSnap_Ref(const _PyTraceIR *ir, const _PyTraceSnap *s, uint32_t i)
+{
+    if (i < s->nhomes) {
+        const _PyTraceHome *h = &ir->homes[s->homes + i];
+        return (_PyTraceSnapRef){h->value, h->flags & _PyTRACE_HOME_COMMITTED
+                                           ? _PyTRACE_SREF_COMMITTED : _PyTRACE_SREF_HOME};
+    }
+    i -= s->nhomes;
+    if (i < s->nreleases) {
+        return (_PyTraceSnapRef){ir->releases[s->releases + i], _PyTRACE_SREF_RELEASE};
+    }
+    i -= s->nreleases;
+    const _PyTraceCont *c = &ir->conts[s->cont];
+    if (i == 0) {
+        return (_PyTraceSnapRef){c->payload, _PyTRACE_SREF_PAYLOAD};
+    }
+    return (_PyTraceSnapRef){ir->cont_values[c->values + i - 1].value, _PyTRACE_SREF_CAPTURE};
+}
+
+int
 _PyTraceIR_Elide(_PyTraceIR *ir, _PyTraceRef cond, int want)
 {
     if (ir->error ||
@@ -245,6 +300,80 @@ verify_word(const _PyTraceIR *ir, _PyTraceRef v, uint32_t at, char *msg, size_t 
     }
 }
 
+static int
+runs_python(const _PyTraceIns *ins)
+{
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    return info->lowering == _PyTRACE_LOWER_CALL &&
+           (info->effects & (_PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_polls));
+}
+
+static int
+is_call_ins(const _PyTraceIns *ins)
+{
+    return _PyTrace_Ops[ins->op].lowering == _PyTRACE_LOWER_CALL;
+}
+
+/* Whether the call at k that runs Python follows a trace.Flush with
+ * nothing between that writes or has a snapshot, other than calls that run
+ * Python (the drain after a call) */
+static int
+flushed(const _PyTraceIR *ir, uint32_t k)
+{
+    while (k-- > 0) {
+        const _PyTraceIns *ins = &ir->ins[k];
+        if (ins->op == _PyTRACE_OP_trace_Flush) {
+            return 1;
+        }
+        if (runs_python(ins)) {
+            continue;
+        }
+        if (ins->snap != _PyTRACE_NO_SNAP ||
+            (_PyTrace_Ops[ins->op].effects & (_PyTRACE_EFFECT_writes |
+                                              _PyTRACE_EFFECT_releases))) {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+/* A committed home of snapshot s at instruction k (pycore_trace_ir.h) is a
+ * value that the last trace.Flush before k stored over its slot: that
+ * flush's snapshot lists the home with the same value, and no trace.Loop
+ * comes between (a phi makes the home dirty again) */
+static int
+check_committed(const _PyTraceIR *ir, uint32_t k, const _PyTraceSnap *s)
+{
+    uint32_t f = k;
+    for (uint32_t h = 0; h < s->nhomes; h++) {
+        const _PyTraceHome *home = &ir->homes[s->homes + h];
+        if (!(home->flags & _PyTRACE_HOME_COMMITTED)) {
+            continue;
+        }
+        if (f == k) {
+            while (f-- > 0 && ir->ins[f].op != _PyTRACE_OP_trace_Flush) {
+                if (ir->ins[f].op == _PyTRACE_OP_trace_Loop) {
+                    return -1;
+                }
+            }
+            if (f == UINT32_MAX || ir->ins[f].snap >= ir->nsnaps) {
+                return -1;
+            }
+        }
+        const _PyTraceSnap *fs = &ir->snaps[ir->ins[f].snap];
+        int found = 0;
+        for (uint32_t g = 0; g < fs->nhomes && !found; g++) {
+            const _PyTraceHome *stored = &ir->homes[fs->homes + g];
+            found = stored->slot == home->slot && stored->depth == home->depth &&
+                    stored->value == home->value;
+        }
+        if (!found) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int
 _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
 {
@@ -307,6 +436,7 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
         }
         int guards = ins->op == _PyTRACE_OP_trace_Guard ||
                      ins->op == _PyTRACE_OP_trace_PollGuard ||
+                     ins->op == _PyTRACE_OP_trace_Flush ||
                      ins->op == _PyTRACE_OP_trace_Exit || info->ncases > 1;
         if (guards && ins->snap == _PyTRACE_NO_SNAP) {
             return fail(msg, size, "%%%u: %s needs a snapshot", k, info->name);
@@ -320,11 +450,9 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
                 return fail(msg, size, "%%%u: own.Close of a counted value needs a snapshot", k);
             }
         }
-        if (info->lowering == _PyTRACE_LOWER_CALL &&
-            (info->effects & (_PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_polls)))
-        {
-            return fail(msg, size, "%%%u: %s runs Python, which needs trace.Flush", k,
-                        info->name);
+        if ((runs_python(ins) || info->frame_args) && !flushed(ir, k)) {
+            return fail(msg, size, "%%%u: %s reads the frame with no trace.Flush before it",
+                        k, info->name);
         }
         if (ins->op == _PyTRACE_OP_trace_Loop) {
             if (loop != UINT32_MAX) {
@@ -346,19 +474,43 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
                 return fail(msg, size, "%%%u: no snapshot %u", k, ins->snap);
             }
             const _PyTraceSnap *s = &ir->snaps[ins->snap];
-            for (uint32_t h = 0; h < s->nhomes; h++) {
-                if (verify_word(ir, ir->homes[s->homes + h].value, k, msg, size, "home") < 0) {
-                    return -1;
+            if (s->kind == _PyTRACE_SNAP_CONT &&
+                (s->cont >= ir->nconts || s->nreleases != 0)) {
+                return fail(msg, size, "%%%u: a continuation with no entry or with "
+                            "releases", k);
+            }
+            /* A call's own result is defined at the call, which its
+             * continuation follows */
+            uint32_t at = is_call_ins(ins) ? k + 1 : k;
+            uint32_t nrefs = _PyTraceSnap_NRefs(ir, s);
+            for (uint32_t i = 0; i < nrefs; i++) {
+                _PyTraceSnapRef r = _PyTraceSnap_Ref(ir, s, i);
+                switch (r.role) {
+                    case _PyTRACE_SREF_HOME:
+                    case _PyTRACE_SREF_COMMITTED:
+                        if (verify_word(ir, r.value, k, msg, size, "home") < 0) {
+                            return -1;
+                        }
+                        break;
+                    case _PyTRACE_SREF_RELEASE:
+                        if (verify_word(ir, r.value, k, msg, size, "release") < 0) {
+                            return -1;
+                        }
+                        if (ir->ins[r.value].own != _PyTRACE_OWN_OWNED) {
+                            return fail(msg, size, "%%%u: release %%%u is not owned", k,
+                                        r.value);
+                        }
+                        break;
+                    default:
+                        if (r.value != _PyTRACE_NO_REF && r.value >= at) {
+                            return fail(msg, size, "%%%u: continuation value %%%u is not "
+                                        "defined before it", k, r.value);
+                        }
                 }
             }
-            for (uint32_t r = 0; r < s->nreleases; r++) {
-                _PyTraceRef v = ir->releases[s->releases + r];
-                if (verify_word(ir, v, k, msg, size, "release") < 0) {
-                    return -1;
-                }
-                if (ir->ins[v].own != _PyTRACE_OWN_OWNED) {
-                    return fail(msg, size, "%%%u: release %%%u is not owned", k, v);
-                }
+            if (check_committed(ir, k, s) < 0) {
+                return fail(msg, size, "%%%u: a committed home is not what the last "
+                            "trace.Flush stored", k);
             }
         }
     }
@@ -617,6 +769,21 @@ typedef struct {
     size_t size;
 } pass_check;
 
+/* Whether write w leaves the home that access a reads by borrow: a home the
+ * trace reads by borrow is not one it writes, and trace.Flush stores only
+ * those; Python that a call runs writes a home only through f_locals, which
+ * parks the old value until the frame's next poll (trace.PollGuard exits
+ * for it) and disturbs the frame, which the guard after the call tests. */
+static int
+keeps_homes(const _PyTraceIR *ir, uint32_t w, const _PyTraceAccess *a)
+{
+    if (a->field != _PyTRACE_FIELD_Frame_slots) {
+        return 0;
+    }
+    const _PyTraceIns *ins = &ir->ins[w];
+    return ins->op == _PyTRACE_OP_trace_Flush || runs_python(ins);
+}
+
 /* The write that may reach access a after instruction from and before to,
  * or UINT32_MAX.  A value defined before the loop and used in it sees every
  * write of the loop's body, which runs again before the next use. */
@@ -628,7 +795,7 @@ write_between(pass_check *pc, const _PyTraceAccess *a, uint32_t from, uint32_t t
         uint32_t w = pc->writes[i];
         int between = w > from && w < to;
         if ((between || (round && w > pc->loop)) &&
-            _PyTraceIR_MayWrite(pc->ir, w, a)) {
+            _PyTraceIR_MayWrite(pc->ir, w, a) && !keeps_homes(pc->ir, w, a)) {
             return w;
         }
     }
@@ -689,22 +856,38 @@ check_snapshot(pass_check *pc, uint32_t k)
 {
     const _PyTraceIR *ir = pc->ir;
     const _PyTraceSnap *s = &ir->snaps[ir->ins[k].snap];
+    uint32_t nrefs = _PyTraceSnap_NRefs(ir, s);
     int rc = 0;
-    for (uint32_t i = 0; i < s->nhomes + s->nreleases && rc == 0; i++) {
-        int home = i < s->nhomes;
-        _PyTraceRef v = home ? ir->homes[s->homes + i].value
-                             : ir->releases[s->releases + i - s->nhomes];
-        if (home && check_borrow(pc, v, k) < 0) {
-            return -1;
-        }
-        if (!owner(ir, v) || _PyTraceKinds_Uncounted(&pc->kinds, v)) {
+    /* A home holds its owner whether the exit stores it (dirty) or the
+     * frame's slot already holds it (committed by a trace.Flush); a release
+     * is closed by the exit */
+    for (uint32_t i = 0; i < nrefs && rc == 0; i++) {
+        _PyTraceSnapRef r = _PyTraceSnap_Ref(ir, s, i);
+        int home = r.role == _PyTRACE_SREF_HOME || r.role == _PyTRACE_SREF_COMMITTED;
+        if (!home && r.role != _PyTRACE_SREF_RELEASE) {
             continue;
         }
-        if (!pc->live[v]) {
-            rc = fail(pc->msg, pc->size, "%%%u: snapshot %u writes %%%u, an owner the trace "
-                      "no longer holds", k, ir->ins[k].snap, v);
+        if (home && check_borrow(pc, r.value, k) < 0) {
+            return -1;
         }
-        pc->count[v]++;
+        if (!owner(ir, r.value) || _PyTraceKinds_Uncounted(&pc->kinds, r.value)) {
+            continue;
+        }
+        if (!pc->live[r.value]) {
+            rc = fail(pc->msg, pc->size, "%%%u: snapshot %u writes %%%u, an owner the trace "
+                      "no longer holds", k, ir->ins[k].snap, r.value);
+        }
+        pc->count[r.value]++;
+    }
+    /* A continuation's template disposes of the owners it captures (and of
+     * its payload) that no home holds */
+    for (uint32_t i = 0; i < nrefs && rc == 0; i++) {
+        _PyTraceSnapRef r = _PyTraceSnap_Ref(ir, s, i);
+        if ((r.role == _PyTRACE_SREF_PAYLOAD || r.role == _PyTRACE_SREF_CAPTURE) &&
+            r.value != _PyTRACE_NO_REF && r.value < k && owner(ir, r.value) &&
+            pc->live[r.value] && pc->count[r.value] == 0) {
+            pc->count[r.value] = 1;
+        }
     }
     for (uint32_t v = 0; v < k && rc == 0; v++) {
         if (pc->live[v] && pc->count[v] != 1 && !_PyTraceKinds_Uncounted(&pc->kinds, v) &&
@@ -714,11 +897,11 @@ check_snapshot(pass_check *pc, uint32_t k)
                       k, ir->ins[k].snap, v);
         }
     }
-    for (uint32_t i = 0; i < s->nhomes; i++) {
-        pc->count[ir->homes[s->homes + i].value] = 0;
-    }
-    for (uint32_t i = 0; i < s->nreleases; i++) {
-        pc->count[ir->releases[s->releases + i]] = 0;
+    for (uint32_t i = 0; i < nrefs; i++) {
+        _PyTraceSnapRef r = _PyTraceSnap_Ref(ir, s, i);
+        if (r.value != _PyTRACE_NO_REF) {
+            pc->count[r.value] = 0;
+        }
     }
     return rc;
 }

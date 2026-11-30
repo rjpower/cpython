@@ -94,8 +94,8 @@ class VerifierTests(unittest.TestCase):
         self.assertIsNone(capi.trace_verify(INT_LOOP, [dict(word=0)], True))
 
     def test_refuses_a_call_that_runs_python_or_polls(self):
-        """trace.Flush is not lowered, so no row that runs Python or polls is
-        called out of line: the dirty homes would be read"""
+        """A row that runs Python or polls is called out of line only after a
+        trace.Flush: the dirty homes would be read"""
         refused = 0
         for name, x in sorted(PROGRAM.externs.items()):
             info = capi.trace_op(name if "." in name else f"leaf.{name}")
@@ -109,7 +109,7 @@ class VerifierTests(unittest.TestCase):
                           I("trace.Return")]
             with self.subTest(row=name):
                 msg = self.refuse(ins, [dict(word=0)])
-                self.assertRegex(msg, "runs Python|polls")
+                self.assertIn("reads the frame with no trace.Flush before it", msg)
             refused += 1
         self.assertGreater(refused, 10)
 

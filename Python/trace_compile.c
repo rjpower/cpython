@@ -122,7 +122,8 @@ typedef struct {
     _PyTraceOpt *opt;       // the forward rules (trace_opt.c) of the walk's trace
     _PyTraceRef frame, thread;
     /* The root frame's slots: the value the trace has for each, whether it
-     * is dirty, and the dirty ones in the order they became so */
+     * is dirty or committed (HOME_*), and those the trace has written in the
+     * order it first wrote them */
     _PyTraceRef *home;
     uint8_t *dirty;
     uint16_t *dirty_list;
@@ -132,6 +133,7 @@ typedef struct {
      * that the iteration writes and clears); and the second walk's phis */
     uint8_t *read_first, *written, *tag, *cleared;
     _PyTraceRef *phi;
+    int flushes;            // the first walk emitted a trace.Flush
     /* The word being expanded */
     int k;
     const _PyTraceLogEntry *entry;
@@ -152,10 +154,19 @@ typedef struct {
     int nwrote;
     int effect;             // the word had an effect: a guard now is post-action
     int published;          // the word's homes are written (frame.Publish's point)
+    int python;             // the word ran a row that runs Python (Calls into Python)
+    int cur_block, cur_op;  // the template op being expanded
     int ncases;             // the case trail's entries used
     char *why;
     size_t whysize;
 } compiler;
+
+/* A home's state in the slot map (compiler.dirty) */
+enum {
+    HOME_UNTOUCHED,         // the frame's slot holds the value; no snapshot lists it
+    HOME_DIRTY,             // written by the trace and not stored: exits store it
+    HOME_COMMITTED,             // stored by a trace.Flush since the trace wrote it
+};
 
 static int
 refuse(compiler *c, const char *format, ...)
@@ -513,19 +524,20 @@ set_home(compiler *c, int slot, _PyTraceRef r)
     if (c->nwrote < MAX_PENDING) {
         c->wrote[c->nwrote++] = (uint16_t)slot;
     }
-    if (!c->dirty[slot]) {
-        c->dirty[slot] = 1;
+    if (c->dirty[slot] == HOME_UNTOUCHED) {
         c->dirty_list[c->ndirty++] = (uint16_t)slot;
     }
+    c->dirty[slot] = HOME_DIRTY;
     if (c->analysis) {
         c->written[slot] = 1;
     }
 }
 
-/* A snapshot of the frame as the trace has it: every dirty home of the root
- * frame with its value, and the owners to close after them */
+/* A snapshot of the frame as the trace has it: every home of the root frame
+ * that the trace has written, with its value (a committed one marked so), and,
+ * with releases, the owners to close after them */
 static uint16_t
-snapshot(compiler *c, _PyTraceSnapKind kind, uint32_t word)
+snapshot_of(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
 {
     _PyTraceHome homes[256];
     if (c->ndirty > (int)Py_ARRAY_LENGTH(homes)) {
@@ -534,15 +546,26 @@ snapshot(compiler *c, _PyTraceSnapKind kind, uint32_t word)
     }
     for (int i = 0; i < c->ndirty; i++) {
         int slot = c->dirty_list[i];
-        homes[i] = (_PyTraceHome){(uint16_t)slot, 0, c->home[slot]};
+        uint8_t flags = c->dirty[slot] == HOME_COMMITTED ? _PyTRACE_HOME_COMMITTED : 0;
+        homes[i] = (_PyTraceHome){(uint16_t)slot, 0, flags, c->home[slot]};
     }
     return _PyTraceIR_Snapshot(c->ir, kind, word, 0, homes, (uint32_t)c->ndirty,
-                               c->pending, (uint32_t)c->npending);
+                               c->pending, releases ? (uint32_t)c->npending : 0);
 }
 
-/* Guard that Bool cond is want; the guard resumes before the word */
+static uint16_t
+snapshot(compiler *c, _PyTraceSnapKind kind, uint32_t word)
+{
+    return snapshot_of(c, kind, word, 1);
+}
+
+static uint16_t cont_snapshot(compiler *c, int start, int block, int op, int ncase,
+                              _PyTraceRef payload);
+
+/* Guard that Bool cond is want; the guard resumes before the word, or with
+   cont inside it, from the template op being expanded */
 static int
-guard(compiler *c, _PyTraceRef cond, int want)
+guard_with(compiler *c, _PyTraceRef cond, int want, int cont)
 {
     if (is_const(c, cond)) {
         if ((const_value(c, cond) != 0) != want) {
@@ -559,7 +582,7 @@ guard(compiler *c, _PyTraceRef cond, int want)
     if (c->known[cond].truth != 0) {
         return refuse(c, "the logged path fails a test the trace has passed");
     }
-    if (c->effect) {
+    if (c->effect && !cont) {
         return refuse(c, "a guard after the word's effects needs an out-of-line path");
     }
     _PyTraceRef test = cond;
@@ -567,7 +590,9 @@ guard(compiler *c, _PyTraceRef cond, int want)
         _PyTraceRef args[2] = {cond, konst(c, _PyTRACE_REP_BOOL, 0)};
         test = emit_pure(c, _PyTRACE_OP_arith_Eq, _PyTRACE_REP_NONE, 0, 0, 0, 0, args, 2);
     }
-    uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
+    uint16_t snap = cont ? cont_snapshot(c, _PyTRACE_CONT_AT, c->cur_block, c->cur_op, -1,
+                                         _PyTRACE_NO_REF)
+                         : snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
     if (failed(c)) {
         return -1;
     }
@@ -578,6 +603,14 @@ guard(compiler *c, _PyTraceRef cond, int want)
         learn(c, cond);
     }
     return failed(c) ? -1 : 0;
+}
+
+/* A guard of the word's tests: after a row that ran Python, its exit runs
+   the template from the op that tests */
+static int
+guard(compiler *c, _PyTraceRef cond, int want)
+{
+    return guard_with(c, cond, want, c->python && c->effect);
 }
 
 /* ---- Homes ------------------------------------------------------------ */
@@ -719,14 +752,13 @@ root_of(compiler *c, _PyTraceRef r)
     return -1;
 }
 
-/* The value of the home that operand i names */
+/* The value of the home slot; position is its operand's in the family's
+   placements, or -1 for one that is not a template operand */
 static _PyTraceRef
-read_home(compiler *c, int i)
+read_slot(compiler *c, int slot, int position, int part)
 {
-    const _PyTraceTplOperand *o = TPL_OPERAND(c->tpl, i);
-    int slot = (int)c->opd[i];
     if (slot >= c->nslots) {
-        (void)refuse(c, "operand %d names no slot of the frame", o->position);
+        (void)refuse(c, "operand %d names no slot of the frame", position);
         return _PyTRACE_NO_REF;
     }
     if (c->home[slot] == _PyTRACE_NO_REF) {
@@ -741,13 +773,21 @@ read_home(compiler *c, int i)
             c->read_first[slot] = 1;
             /* A fact is of an operand's first home: a group's later
                parts have no logged tag */
-            if (c->tag[slot] == 0 && o->part == 0) {
-                c->tag[slot] = (uint8_t)logged_tag(c, o->position);
+            if (c->tag[slot] == 0 && part == 0 && position >= 0) {
+                c->tag[slot] = (uint8_t)logged_tag(c, position);
             }
         }
         c->home[slot] = load_home(c, slot, c->tag[slot], 1);
     }
     return c->home[slot];
+}
+
+/* The value of the home that operand i names */
+static _PyTraceRef
+read_home(compiler *c, int i)
+{
+    const _PyTraceTplOperand *o = TPL_OPERAND(c->tpl, i);
+    return read_slot(c, (int)c->opd[i], o->position, o->part);
 }
 
 /* ---- Operands --------------------------------------------------------- */
@@ -951,6 +991,281 @@ close_owner(compiler *c, _PyTraceRef r)
     return failed(c) ? -1 : 0;
 }
 
+/* ---- Calls into Python ------------------------------------------------
+
+   A row that runs Python or polls reads the frame as the interpreter's arm
+   leaves it, its Args parameter (the call's operands) through the word's
+   address: trace.Flush before it stores the dirty homes and the word's
+   instr_ptr, and the homes it stored are committed from then on.  A row that
+   runs Python drains the finalizer queue where it returns, as the arm does
+   (ROP_LEAF_DRAIN), and a guard that the frame is not disturbed (a write
+   through f_locals while it ran) follows.  The edges such a row does not
+   follow, and that guard, leave through continuation snapshots: the exit
+   runs the rest of the word's template concretely (_PyTrace_EvalContinuation()). */
+
+/* The most blocks of a template that a continuation walks */
+#define MAX_CONT_BLOCKS 512
+
+static int
+python_row(int op)
+{
+    return (_PyTrace_Ops[op].effects &
+            (_PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_polls)) != 0;
+}
+
+/* Whether a row reads the frame: it runs Python or reads the call's
+   operands through the word */
+static int
+reads_frame(const _PyTraceTplOp *op)
+{
+    return python_row(op->op) || _PyTrace_Ops[op->op].frame_args;
+}
+
+static int
+flush(compiler *c)
+{
+    for (int i = 0; i < c->ndirty; i++) {
+        int slot = c->dirty_list[i];
+        if (c->dirty[slot] == HOME_DIRTY &&
+            c->ir->ins[c->home[slot]].rep != _PyTRACE_REP_WORD) {
+            return refuse(c, "a flush of slot %d, whose value is not a word", slot);
+        }
+    }
+    uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
+    if (failed(c)) {
+        return -1;
+    }
+    emit(c, _PyTRACE_OP_trace_Flush, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
+         NULL, 0);
+    c->flushes |= c->analysis;
+    for (int i = 0; i < c->ndirty; i++) {
+        int slot = c->dirty_list[i];
+        if (c->dirty[slot] == HOME_DIRTY) {
+            c->dirty[slot] = HOME_COMMITTED;
+        }
+    }
+    return failed(c) ? -1 : 0;
+}
+
+/* Whether the evaluation mode runs row op: a builtin it computes, or a row
+   with an out-of-line copy whose operands fit the registers call_row() fills */
+static int
+runnable_row(const _PyTraceTplOp *op)
+{
+    int64_t out;
+    switch (op->op) {
+        case _PyTRACE_OP_obj_LoadField:
+        case _PyTRACE_OP_obj_StoreField:
+        case _PyTRACE_OP_obj_InitField:
+        case _PyTRACE_OP_obj_AddressAt:
+        case _PyTRACE_OP_own_Dup:
+        case _PyTRACE_OP_own_Close:
+            return 1;
+    }
+    if (op->nargs == 2 && fold_builtin(op->op, op->rep, 0, 0, &out)) {
+        return 1;
+    }
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
+    if (info->call == NULL) {
+        return 0;
+    }
+    int ng = 0, nx = 0;
+    for (int i = 0; i < op->nargs && i < info->nargs; i++) {
+        if (info->args[i] == _PyTRACE_REP_F64) {
+            nx++;
+        }
+        else {
+            ng++;
+        }
+    }
+    return ng <= 6 && nx <= 8;
+}
+
+/* What a continuation reads: the template values used on its paths and
+   not defined on them */
+typedef struct {
+    compiler *c;
+    uint8_t used[_PyTRACE_TPL_MAX_VALUES];
+    uint8_t defined[_PyTRACE_TPL_MAX_VALUES];
+    uint8_t seen[MAX_CONT_BLOCKS];
+} cont_walk;
+
+static void
+cont_use(cont_walk *w, const _PyTraceTplArg *a)
+{
+    if (a->kind == _PyTRACE_TPLARG_VALUE) {
+        w->used[a->index] = 1;
+    }
+}
+
+static int cont_block(cont_walk *w, int block, int first);
+
+static int
+cont_edge(cont_walk *w, int edge)
+{
+    const _PyTraceTpl *t = w->c->tpl;
+    const _PyTraceTplEdge *e = TPL_EDGE(t, edge);
+    if (e->block == _PyTRACE_TPL_NO_BLOCK) {
+        if (e->implicit) {
+            return 0;       // allocation failure in the generic arm: not taken here
+        }
+        return refuse(w->c, "a continuation reaches the generic arm");
+    }
+    for (int i = 0; i < e->nargs; i++) {
+        cont_use(w, TPL_EDGE_ARG(t, e, i));
+    }
+    const _PyTraceTplBlock *b = TPL_BLOCK(t, e->block);
+    for (int i = 0; i < b->nparams; i++) {
+        w->defined[TPL_PARAM(t, b, i)] = 1;
+    }
+    if (w->seen[e->block]) {
+        return 0;
+    }
+    w->seen[e->block] = 1;
+    return cont_block(w, e->block, 0);
+}
+
+static int
+cont_block(cont_walk *w, int block, int first)
+{
+    const _PyTraceTpl *t = w->c->tpl;
+    const _PyTraceTplBlock *b = TPL_BLOCK(t, block);
+    for (int i = first; i < b->nops; i++) {
+        const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+        switch (op->code) {
+            case _PyTRACE_TPL_UNSUPPORTED:
+                return refuse(w->c, "a continuation reaches: %s", tpl_strings[op->aux]);
+            case _PyTRACE_TPL_MISS:
+                return refuse(w->c, "a continuation reaches the generic arm");
+            case _PyTRACE_TPL_CHECK:
+                return refuse(w->c, "a continuation reaches a check (a restart after "
+                              "the word's effects)");
+            case _PyTRACE_TPL_EXIT:
+                if (op->aux == 2) {
+                    return refuse(w->c, "a continuation reaches %s", tpl_strings[op->flags]);
+                }
+                break;
+            case _PyTRACE_TPL_OP:
+            case _PyTRACE_TPL_CASES:
+                if (!runnable_row(op)) {
+                    return refuse(w->c, "a continuation reaches %s, which the evaluation "
+                                  "mode cannot run", _PyTrace_Ops[op->op].name);
+                }
+                break;
+        }
+        for (int j = 0; j < op->nargs; j++) {
+            cont_use(w, TPL_ARG(t, op, j));
+        }
+        if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+            w->defined[op->dst] = 1;
+        }
+        int status = 0;
+        switch (op->code) {
+            case _PyTRACE_TPL_BRANCH:
+                status = cont_edge(w, op->aux) < 0 || cont_edge(w, op->aux + 1) < 0 ? -1 : 0;
+                return status;
+            case _PyTRACE_TPL_CASES:
+                for (int j = 0; j < op->flags && status == 0; j++) {
+                    status = cont_edge(w, op->aux + j);
+                }
+                return status;
+            case _PyTRACE_TPL_GOTO:
+                return cont_edge(w, op->aux);
+            case _PyTRACE_TPL_EXIT:
+                return 0;
+        }
+    }
+    return refuse(w->c, "block %d has no terminator", block);
+}
+
+/* A continuation snapshot of the word at template op (block, op): AT runs
+   op on, CASE takes edge ncase of CASES op with payload, RETURNED takes the
+   edge of the case the call at op returned (every edge but ncase, the one
+   the trace follows) */
+static uint16_t
+cont_snapshot(compiler *c, int start, int block, int op, int ncase, _PyTraceRef payload)
+{
+    const _PyTraceTpl *t = c->tpl;
+    if (t->nblocks > MAX_CONT_BLOCKS) {
+        (void)refuse(c, "a continuation in a template of %u blocks", (unsigned)t->nblocks);
+        return _PyTRACE_NO_SNAP;
+    }
+    cont_walk w;
+    memset(&w, 0, sizeof(w));
+    w.c = c;
+    int status = 0;
+    if (start == _PyTRACE_CONT_AT) {
+        status = cont_block(&w, block, op);
+    }
+    else {
+        const _PyTraceTplOp *o = TPL_OP(t, TPL_BLOCK(t, block)->ops + op);
+        for (int j = 0; j < o->flags && status == 0; j++) {
+            if ((start == _PyTRACE_CONT_CASE) == (j == ncase)) {
+                status = cont_edge(&w, o->aux + j);
+            }
+        }
+    }
+    if (status < 0) {
+        return _PyTRACE_NO_SNAP;
+    }
+    _PyTraceContValue values[_PyTRACE_TPL_MAX_VALUES];
+    uint32_t nvalues = 0;
+    for (int v = 0; v < t->nvalues; v++) {
+        if (!w.used[v] || w.defined[v]) {
+            continue;
+        }
+        _PyTraceRef r = c->val[v];
+        if (r == _PyTRACE_NO_REF || r >= REF_RECIPE) {
+            (void)refuse(c, "a continuation reads value %d, which the trace does not have", v);
+            return _PyTRACE_NO_SNAP;
+        }
+        values[nvalues++] = (_PyTraceContValue){(uint16_t)v, r};
+    }
+    uint16_t snap = snapshot_of(c, _PyTRACE_SNAP_AT, c->entry->word, 0);
+    if (failed(c)) {
+        return _PyTRACE_NO_SNAP;
+    }
+    _PyTraceCont cont = {
+        .handler = (uint16_t)(ROP_FIRST_HANDLER + (t - tpl_templates)),
+        .block = (uint16_t)block, .op = (uint16_t)op, .start = (uint8_t)start,
+        .ncase = (uint8_t)(ncase < 0 ? 0 : ncase), .payload = payload,
+    };
+    if (_PyTraceIR_Continue(c->ir, snap, &cont, values, nvalues) < 0) {
+        (void)failed(c);
+        return _PyTRACE_NO_SNAP;
+    }
+    return snap;
+}
+
+/* After a row that ran Python, whose continuation is (start, block, op,
+   ncase, payload): the drain where the arm drains, then the guard that the
+   frame is not disturbed */
+static int
+after_python(compiler *c, const _PyTraceTplOp *row, int start, int block, int op, int ncase,
+             _PyTraceRef payload)
+{
+    c->python = 1;
+    if ((_PyTrace_Ops[row->op].effects & _PyTRACE_EFFECT_runs_python) &&
+        row->op != _PyTRACE_OP_leaf_drain_finalizers) {
+        emit(c, _PyTRACE_OP_leaf_drain_finalizers, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+             _PyTRACE_NO_SNAP, 0, 0, &c->thread, 1);
+    }
+    _PyTraceRef d = emit(c, _PyTRACE_OP_obj_LoadField, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+                         _PyTRACE_NO_SNAP, _PyTRACE_FIELD_Frame_disturbed, 0, &c->frame, 1);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyTraceRef args[2] = {d, konst(c, c->ir->ins[d].rep, 0)};
+    _PyTraceRef test = emit_pure(c, _PyTRACE_OP_arith_Eq, _PyTRACE_REP_NONE, 0, 0, 0, 0, args, 2);
+    uint16_t snap = cont_snapshot(c, start, block, op, ncase, payload);
+    if (failed(c)) {
+        return -1;
+    }
+    emit(c, _PyTRACE_OP_trace_Guard, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
+         &test, 1);
+    return failed(c) ? -1 : 0;
+}
+
 static int
 expand_op(compiler *c, const _PyTraceTplOp *op)
 {
@@ -1002,6 +1317,9 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
                           0, 0, args, n);
         }
         else {
+            if (reads_frame(op) && flush(c) < 0) {
+                return -1;
+            }
             uint16_t v = op->dst == _PyTRACE_TPL_NO_VALUE ? 0 : TPL_VALUE(c->tpl, op->dst);
             _PyTraceRef keeper;
             uint8_t own = own_of(c, op->dst, rep, &keeper);
@@ -1027,7 +1345,14 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
             add_root(c, r, pos);
         }
     }
-    return failed(c) ? -1 : 0;
+    if (failed(c)) {
+        return -1;
+    }
+    if (python_row(op->op) && !_PyTrace_Ops[op->op].pure) {
+        return after_python(c, op, _PyTRACE_CONT_AT, c->cur_block, c->cur_op + 1, -1,
+                            _PyTRACE_NO_REF);
+    }
+    return 0;
 }
 
 static int
@@ -1212,15 +1537,15 @@ logged_test(compiler *c, _PyTraceRef cond)
     return 1;
 }
 
-/* An edge not followed must resume before the word: refuse one whose
- * label says post-action */
+/* Whether an edge not followed is post-action: its guard cannot resume
+ * before the word, and leaves through a continuation (Calls into Python) */
 static int
-check_resume(compiler *c, int first, int n, int chosen)
+post_action_untaken(compiler *c, int first, int n, int chosen)
 {
     for (int i = 0; i < n; i++) {
         const _PyTraceTplEdge *e = TPL_EDGE(c->tpl, first + i);
         if (i != chosen && !e->implicit && e->resume) {
-            return refuse(c, "a post-action edge not taken needs an out-of-line path");
+            return 1;
         }
     }
     return 0;
@@ -1284,7 +1609,8 @@ expand_branch(compiler *c, const _PyTraceTplOp *op, int *block)
             return refuse(c, "the case edge at block %u is not settled by the log",
                           (unsigned)(op - TPL_OP(c->tpl, 0)));
         }
-        if (check_resume(c, op->aux, 2, chosen) < 0 || guard(c, cond, chosen == 0) < 0) {
+        int cont = (c->python && c->effect) || post_action_untaken(c, op->aux, 2, chosen);
+        if (guard_with(c, cond, chosen == 0, cont) < 0) {
             return -1;
         }
     }
@@ -1318,15 +1644,33 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
         if (chosen >= info->ncases) {
             return refuse(c, "%s has no case %d", info->name, chosen);
         }
-        if (check_resume(c, op->aux, op->flags, chosen) < 0) {
+        /* A row that runs Python, and a call after one or with a
+           post-action case it does not follow, leave by the cases they do
+           not follow through a continuation (Calls into Python) */
+        int python = python_row(op->op);
+        int post = post_action_untaken(c, op->aux, op->flags, chosen);
+        int returned = python || ((c->python || post) &&
+                                  info->lowering == _PyTRACE_LOWER_CALL);
+        if (post && !returned) {
+            return refuse(c, "a post-action case not taken of %s, which is not a call",
+                          info->name);
+        }
+        if (reads_frame(op) && flush(c) < 0) {
             return -1;
         }
         uint16_t snap = _PyTRACE_NO_SNAP;
-        if (info->ncases > 1) {
+        if (info->ncases > 1 && returned) {
+            snap = cont_snapshot(c, _PyTRACE_CONT_RETURNED, c->cur_block, c->cur_op, chosen,
+                                 _PyTRACE_NO_REF);
+        }
+        else if (info->ncases > 1) {
             if (c->effect) {
                 return refuse(c, "a guard after the word's effects needs an out-of-line path");
             }
             snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
+        }
+        if (failed(c)) {
+            return -1;
         }
         /* The payload's value: the followed edge's target's first parameter */
         const _PyTraceTplEdge *e = TPL_EDGE(c->tpl, op->aux + chosen);
@@ -1353,6 +1697,10 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
         }
         if (pvalue == _PyTRACE_TPL_NO_VALUE) {
             payload = _PyTRACE_NO_REF;
+        }
+        if (python && after_python(c, op, _PyTRACE_CONT_CASE, c->cur_block, c->cur_op, chosen,
+                                   payload) < 0) {
+            return -1;
         }
     }
     if (failed(c)) {
@@ -1419,6 +1767,49 @@ check_destinations(compiler *c)
     return 0;
 }
 
+/* The call's operand temporaries, all but the home of operand op->aux,
+   are taken, then closed last first (_PyRop_SpendArgs) */
+static int
+spend_args(compiler *c, const _PyTraceTplOp *op)
+{
+    const _PyIRWord *head = &c->words[c->entry->word];
+    int kept = op->aux == _PyTRACE_TPL_NO_VALUE ? -1 : (int)c->opd[op->aux];
+    int operands = _PyIR_CallSlotOperands(head[0]);
+    _PyTraceRef owners[_PyTRACE_MAX_ARGS * 4];
+    int taken = 0;
+    for (int w = 1, left = operands; left > 0; w++, left -= IR_OPERANDS_PER_WORD) {
+        _PyIRWord ops = head[w];
+        uint64_t homes = ops >> 16;
+        int count = Py_MIN(left, IR_OPERANDS_PER_WORD);
+        for (int k = 0; k < count; k++, homes >>= 12) {
+            int slot = (int)(homes & IR_FIELD_MAX);
+            if (slot == kept || (ops & (IR_F_LOCAL_A << k))) {
+                continue;
+            }
+            if (taken == (int)Py_ARRAY_LENGTH(owners)) {
+                return refuse(c, "a call of more than %d temporaries", taken);
+            }
+            _PyTraceRef r = read_slot(c, slot, -1, 0);
+            if (failed(c)) {
+                return -1;
+            }
+            if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+                return refuse(c, "a take of a home the trace does not own");
+            }
+            pending_add(c, r);
+            set_home(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
+            owners[taken++] = r;
+        }
+    }
+    c->effect = 1;
+    while (taken > 0) {
+        if (close_owner(c, owners[--taken]) < 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int
 expand_word(compiler *c)
 {
@@ -1427,7 +1818,7 @@ expand_word(compiler *c)
         c->val[i] = _PyTRACE_NO_REF;
     }
     c->nrecipes = c->nroots = c->npending = c->nwrote = 0;
-    c->effect = c->published = c->ncases = 0;
+    c->effect = c->published = c->ncases = c->python = 0;
     decode_operands(c);
     int block = 0;
     for (;;) {
@@ -1436,6 +1827,8 @@ expand_word(compiler *c)
         for (int i = 0; i < b->nops && next < 0; i++) {
             const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
             c->ir->loc = LOC(c->k, c->tpl, op->loc);
+            c->cur_block = block;
+            c->cur_op = i;
             int status = 0;
             switch (op->code) {
                 case _PyTRACE_TPL_OP:
@@ -1559,6 +1952,9 @@ expand_word(compiler *c)
                     status = failed(c) ? -1 : close_owner(c, r);
                     break;
                 }
+                case _PyTRACE_TPL_ARGS_SPEND:
+                    status = spend_args(c, op);
+                    break;
                 case _PyTRACE_TPL_UNSUPPORTED:
                     status = refuse(c, "%s", tpl_strings[op->aux]);
                     break;
@@ -1583,6 +1979,12 @@ expand_word(compiler *c)
                     }
                     else if (op->aux == 1) {
                         to = (uint32_t)c->opd[TPL_ARG(t, op, 0)->index];
+                    }
+                    else if (op->aux == _PyTRACE_TPL_EXIT_RAISE) {
+                        return refuse(c, "the logged path raises");
+                    }
+                    else if (op->aux == _PyTRACE_TPL_EXIT_REDIRECT) {
+                        return refuse(c, "the logged path redirects the frame");
                     }
                     else {
                         return refuse(c, "%s", tpl_strings[op->flags]);
@@ -1723,7 +2125,8 @@ admits(compiler *c, const _PyTraceTpl *t)
 }
 
 /* The template to expand for the logged word: its arm's, or for a generic
- * arm the first candidate, in the adaptation's order, that admits it */
+ * arm the first candidate, in the adaptation's order (those that call
+ * last), that admits it, else the generic arm's own */
 static const _PyTraceTpl *
 template_for_entry(compiler *c)
 {
@@ -1732,22 +2135,28 @@ template_for_entry(compiler *c)
         (void)refuse(c, "handler %u has no arm", (unsigned)c->entry->arm);
         return NULL;
     }
-    if (t->traceable || t->ncands == 0) {
-        if (!t->traceable) {
-            c->tpl = t;
-            (void)refuse(c, "the arm is not traceable: %s", tpl_strings[t->reason]);
-            return NULL;
+    c->tpl = t;
+    /* A candidate that calls is admitted after every one that does not: its
+       admission facts do not cover what the call decides */
+    for (int calls = 0; calls < 2; calls++) {
+        for (int i = 0; i < t->ncands; i++) {
+            const _PyTraceTpl *cand = template_of(tpl_candidates[t->cands + i]);
+            if (cand != NULL && cand->traceable && !cand->backedge && cand->calls == calls &&
+                admits(c, cand)) {
+                return cand;
+            }
         }
+    }
+    /* A generic arm that runs Python is its own last candidate */
+    if (t->traceable) {
         return t;
     }
-    c->tpl = t;
-    for (int i = 0; i < t->ncands; i++) {
-        const _PyTraceTpl *cand = template_of(tpl_candidates[t->cands + i]);
-        if (cand != NULL && cand->traceable && !cand->backedge && admits(c, cand)) {
-            return cand;
-        }
+    if (t->ncands > 0) {
+        (void)refuse(c, "no candidate of the generic arm admits the logged facts");
     }
-    (void)refuse(c, "no candidate of the generic arm admits the logged facts");
+    else {
+        (void)refuse(c, "the arm is not traceable: %s", tpl_strings[t->reason]);
+    }
     return NULL;
 }
 
@@ -1800,8 +2209,13 @@ emit_loop(compiler *c)
     for (int slot = 0; slot < c->nslots; slot++) {
         if (c->cleared[slot]) {
             /* Not loop-carried: NULL at the header as at the iteration's
-             * end, with no phi */
+             * end, with no phi.  A flush in the body may have stored a
+             * value there that the iteration's end cleared in the trace
+             * only: the exits store the NULL. */
             c->home[slot] = konst(c, _PyTRACE_REP_WORD, 0);
+            if (c->flushes) {
+                set_home(c, slot, c->home[slot]);
+            }
         }
         else if (c->read_first[slot] || c->written[slot]) {
             c->home[slot] = load_home(c, slot, c->tag[slot], c->written[slot]);
@@ -2202,13 +2616,18 @@ eval_home(evaluator *e, int operand)
     return &e->frame->base[e->opd[operand]];
 }
 
-int
-_PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
-                      uint32_t *next, char *why, size_t size)
+/* The release of a call's temporaries (Python/ceval_call.c), which
+   ARGS_SPEND names */
+extern void _PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
+                             const PyValue *kept);
+
+/* Decode the operands of the word at index word of frame for template t */
+static void
+eval_init(evaluator *e, PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
+          const _PyTraceTpl *t, char *why, size_t size)
 {
-    evaluator ev;
-    evaluator *e = &ev;
     memset(e, 0, offsetof(evaluator, val));
+    e->nrecipes = 0;
     e->tstate = tstate;
     e->frame = frame;
     e->words = frame->ir_words;
@@ -2216,11 +2635,7 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
     e->why = why;
     e->whysize = size;
     why[0] = '\0';
-    e->tpl = template_of(IR_HANDLER(e->words[word]));
-    const _PyTraceTpl *t = e->tpl;
-    if (t == NULL || !t->traceable || t->backedge) {
-        return eval_refuse(e, "the arm has no template to evaluate");
-    }
+    e->tpl = t;
     tpl_init_consts(e->consts);
     /* Decode as the compiler does */
     const _PyIRWord *w = &e->words[word];
@@ -2244,11 +2659,21 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
             e->opd[i] = v;
         }
     }
-    int block = 0;
+}
+
+/* Run the template from op first of block: 0, the word went on to *next;
+   1, a miss or a failed check; 2, a raise at the error entry *entry whose
+   origin is the word *next; -1, a refusal */
+static int
+eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
+{
+    const _PyTraceTpl *t = e->tpl;
+    _PyInterpreterFrame *frame = e->frame;
+    uint32_t word = e->word;
     for (;;) {
         const _PyTraceTplBlock *b = TPL_BLOCK(t, block);
         int to = -1;
-        for (int i = 0; i < b->nops && to == -1; i++) {
+        for (int i = first; i < b->nops && to == -1; i++) {
             const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
             uint64_t args[_PyTRACE_MAX_ARGS + 1], out = 0;
             int64_t index, field_index;
@@ -2338,6 +2763,11 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
                 case _PyTRACE_TPL_CLOSE:
                     eval_close(e, eval_arg(e, TPL_ARG(t, op, 0)));
                     break;
+                case _PyTRACE_TPL_ARGS_SPEND:
+                    _PyRop_SpendArgs(frame, &e->words[word],
+                                     op->aux == _PyTRACE_TPL_NO_VALUE ? NULL
+                                                                      : eval_home(e, op->aux));
+                    break;
                 case _PyTRACE_TPL_UNSUPPORTED:
                     return eval_refuse(e, "%s", tpl_strings[op->aux]);
                 case _PyTRACE_TPL_CHECK:
@@ -2364,16 +2794,24 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
                     eval_edge(e, op->aux, 0, &to);
                     break;
                 case _PyTRACE_TPL_EXIT:
-                    if (op->aux == 0 && t->size) {
-                        *next = word + t->size;
-                        return 0;
+                    switch (op->aux) {
+                        case 0:
+                            *next = word + (t->size ? t->size
+                                                    : (uint32_t)_PyIR_WordLength(e->words[word]));
+                            return 0;
+                        case 1:
+                            *next = (uint32_t)e->opd[TPL_ARG(t, op, 0)->index];
+                            return 0;
+                        case _PyTRACE_TPL_EXIT_RAISE:
+                            *entry = (uint32_t)eval_arg(e, TPL_ARG(t, op, 0));
+                            *next = eval_arg(e, TPL_ARG(t, op, 1))
+                                    ? (uint32_t)(frame->instr_ptr - e->words) : word;
+                            return 2;
+                        case _PyTRACE_TPL_EXIT_REDIRECT:
+                            *next = (uint32_t)(frame->return_pc - e->words);
+                            return 0;
                     }
-                    if (op->aux == 1) {
-                        *next = (uint32_t)e->opd[TPL_ARG(t, op, 0)->index];
-                        return 0;
-                    }
-                    return eval_refuse(e, "%s", op->aux == 2 ? tpl_strings[op->flags]
-                                                             : "a word of variable size");
+                    return eval_refuse(e, "%s", tpl_strings[op->flags]);
                 case _PyTRACE_TPL_MISS:
                     return 1;
                 default:
@@ -2390,7 +2828,63 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
             return eval_refuse(e, "block %d has no terminator", block);
         }
         block = to;
+        first = 0;
     }
+}
+
+int
+_PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
+                      uint32_t *next, char *why, size_t size)
+{
+    const _PyTraceTpl *t = template_of(IR_HANDLER(frame->ir_words[word]));
+    if (t == NULL || !t->traceable || t->backedge) {
+        PyOS_snprintf(why, size, "the arm has no template to evaluate");
+        return -1;
+    }
+    evaluator ev;
+    eval_init(&ev, tstate, frame, word, t, why, size);
+    uint32_t entry = 0;
+    int r = eval_run(&ev, 0, 0, next, &entry);
+    if (r == 2) {
+        return eval_refuse(&ev, "the template raised at checkpoint %u", (unsigned)entry);
+    }
+    return r;
+}
+
+static_assert(_PyTRACE_TPL_MAX_VALUES <= _PyTRACE_MAX_CONT_VALUES,
+              "a continuation exit holds every value of a template");
+
+int
+_PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
+                          int handler, int block, int op, int start, uint64_t index,
+                          uint64_t payload, const uint16_t *indices, const uint64_t *values,
+                          uint32_t nvalues, uint32_t *next, uint32_t *entry, char *why,
+                          size_t size)
+{
+    const _PyTraceTpl *t = template_of(handler);
+    if (t == NULL) {
+        PyOS_snprintf(why, size, "handler %d has no template", handler);
+        return -1;
+    }
+    evaluator ev;
+    evaluator *e = &ev;
+    eval_init(e, tstate, frame, word, t, why, size);
+    for (uint32_t i = 0; i < nvalues; i++) {
+        e->val[indices[i]] = values[i];
+    }
+    if (start == _PyTRACE_CONT_AT) {
+        return eval_run(e, block, op, next, entry);
+    }
+    const _PyTraceTplOp *o = TPL_OP(t, TPL_BLOCK(t, block)->ops + op);
+    if ((int64_t)index < 0 || (int64_t)index >= o->flags) {
+        return eval_refuse(e, "%s took case %lld", _PyTrace_Ops[o->op].name, (long long)index);
+    }
+    int to = -1;
+    eval_edge(e, o->aux + (int)index, payload, &to);
+    if (to < 0) {
+        return 1;
+    }
+    return eval_run(e, to, 0, next, entry);
 }
 
 /* ---- Dumps ------------------------------------------------------------ */
@@ -2431,19 +2925,41 @@ write_ins(FILE *out, const _PyTraceIR *ir, uint32_t k)
     }
     if (ins->snap != _PyTRACE_NO_SNAP) {
         const _PyTraceSnap *s = &ir->snaps[ins->snap];
-        static const char *const kinds[] = {"before", "at", "raise"};
-        if (fprintf(out, " [%s w%u", kinds[s->kind % 3], (unsigned)s->word) < 0) {
+        static const char *const kinds[] = {"before", "at", "raise", "cont"};
+        if (fprintf(out, " [%s w%u", kinds[s->kind % 4], (unsigned)s->word) < 0) {
             return -1;
         }
+        /* A committed home (stored by a trace.Flush) is s<slot>~ */
         for (uint32_t h = 0; h < s->nhomes; h++) {
             const _PyTraceHome *home = &ir->homes[s->homes + h];
-            if (fprintf(out, " s%u=%%%u", (unsigned)home->slot, (unsigned)home->value) < 0) {
+            if (fprintf(out, " s%u%s%%%u", (unsigned)home->slot,
+                        home->flags & _PyTRACE_HOME_COMMITTED ? "~" : "=",
+                        (unsigned)home->value) < 0) {
                 return -1;
             }
         }
         for (uint32_t r = 0; r < s->nreleases; r++) {
             if (fprintf(out, " close %%%u", (unsigned)ir->releases[s->releases + r]) < 0) {
                 return -1;
+            }
+        }
+        if (s->kind == _PyTRACE_SNAP_CONT) {
+            /* The template op it runs from, and its values: v<index>=%ref */
+            const _PyTraceCont *ct = &ir->conts[s->cont];
+            static const char *const starts[] = {"at", "case", "returned"};
+            if (fprintf(out, " from %s b%u.%u", starts[ct->start % 3], (unsigned)ct->block,
+                        (unsigned)ct->op) < 0 ||
+                (ct->start == _PyTRACE_CONT_CASE &&
+                 fprintf(out, " #%u", (unsigned)ct->ncase) < 0) ||
+                (ct->payload != _PyTRACE_NO_REF &&
+                 fprintf(out, " payload %%%u", (unsigned)ct->payload) < 0)) {
+                return -1;
+            }
+            for (uint32_t i = 0; i < ct->nvalues; i++) {
+                const _PyTraceContValue *v = &ir->cont_values[ct->values + i];
+                if (fprintf(out, " v%u=%%%u", (unsigned)v->index, (unsigned)v->value) < 0) {
+                    return -1;
+                }
             }
         }
         if (fputc(']', out) == EOF) {

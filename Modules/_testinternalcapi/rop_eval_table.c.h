@@ -217,6 +217,7 @@ static const _RopMember rop_members[] = {
     {"Frame.frame_obj", (int64_t)offsetof(_PyInterpreterFrame, frame_obj), (int64_t)sizeof(((_PyInterpreterFrame *)0)->frame_obj)},
     {"Frame.return_slot", (int64_t)offsetof(_PyInterpreterFrame, return_slot), (int64_t)sizeof(((_PyInterpreterFrame *)0)->return_slot)},
     {"Frame.return_pc", (int64_t)offsetof(_PyInterpreterFrame, return_pc), (int64_t)sizeof(((_PyInterpreterFrame *)0)->return_pc)},
+    {"Frame.disturbed", (int64_t)offsetof(_PyInterpreterFrame, disturbed), (int64_t)sizeof(((_PyInterpreterFrame *)0)->disturbed)},
     {"Thread.interp", (int64_t)offsetof(PyThreadState, interp), (int64_t)sizeof(((PyThreadState *)0)->interp)},
     {"Thread.datastack_top", (int64_t)offsetof(PyThreadState, datastack_top), (int64_t)sizeof(((PyThreadState *)0)->datastack_top)},
     {"Thread.datastack_limit", (int64_t)offsetof(PyThreadState, datastack_limit), (int64_t)sizeof(((PyThreadState *)0)->datastack_limit)},

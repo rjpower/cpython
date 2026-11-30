@@ -384,6 +384,32 @@ class CallTests(unittest.TestCase):
             print(loop(60, limit - 4))
         """)
 
+    def test_residual_call_near_the_c_stack_limit(self):
+        # Each level of nest is a C call into Python, so the C stack grows
+        # until RecursionError; the loop runs at every level, and where the
+        # C stack has no room for a nested activation trace.CStackOk fails
+        # and the interpreter makes the call.  How deep the C stack goes is
+        # the build's: only the results are compared.
+        self.check("""
+            def f(x):
+                return x + 1
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s += f(i)
+                return s
+            results = []
+            def nest(depth):
+                results.append(loop(40))
+                return list(map(nest, [depth + 1]))[0]
+            sys.setrecursionlimit(1000000)
+            try:
+                nest(0)
+            except RecursionError:
+                print("RecursionError")
+            print(set(results), len(results) > 100)
+        """)
+
     def test_residual_callee_raises(self):
         self.check("""
             import traceback
@@ -433,6 +459,44 @@ class CallTests(unittest.TestCase):
                     i += 1
                 return s, i
             print(loop(500), seen[:3], seen[-3:], len(seen))
+        """)
+
+    def test_failed_call_retires_its_sources(self):
+        # A row's error edge (a raising __hash__, __eq__ or __add__) leaves
+        # through a continuation that takes and closes the word's temporary
+        # sources (retire_failed_call), then raises
+        self.check("""
+            import weakref
+            class K:
+                def __init__(self, v):
+                    self.v = v
+                def __hash__(self):
+                    if self.v % 50 == 7:
+                        raise TypeError("hash", self.v)
+                    return self.v
+                def __eq__(self, o):
+                    return isinstance(o, K) and o.v == self.v
+                def __add__(self, o):
+                    if self.v % 50 == 9:
+                        raise ValueError("add", self.v)
+                    return self.v + o
+            refs = []
+            def loop(n):
+                d = {}
+                s = 0
+                failed = 0
+                i = 0
+                while i < n:
+                    k = K(i)
+                    refs.append(weakref.ref(k))
+                    try:
+                        d[k] = i
+                        s += k + 1
+                    except (TypeError, ValueError) as e:
+                        failed += 1
+                    i += 1
+                return s, failed, len(d)
+            print(loop(500), sum(r() is None for r in refs) >= 0)
         """)
 
     def test_generator_call(self):

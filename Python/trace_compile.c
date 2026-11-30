@@ -2310,6 +2310,9 @@ expand_from(compiler *c, int block)
                 case _PyTRACE_TPL_ARGS_SPEND:
                     status = spend_args(c, op);
                     break;
+                case _PyTRACE_TPL_RETIRE:
+                    status = refuse(c, "the logged path retires a failed call's sources");
+                    break;
                 case _PyTRACE_TPL_COUNT:
                     c->val[op->dst] = konst(c, _PyTRACE_REP_SIZE, (int64_t)c->opd[op->aux]);
                     break;
@@ -2594,13 +2597,19 @@ entry_template(compiler *c, int *block)
         r = c->k + 1;
     }
     *block = 0;
-    if (r < 0) {
-        const _PyTraceTpl *t = template_for_entry(c, 1);
-        if (t != NULL || failed(c)) {
-            return t;
+    int native = 0;
+    const _PyTraceTpl *t = residual_template(e, &native);
+    /* The generic call arm runs its own native block: its candidates are
+       admitted by the logged facts, which do not decide the word's own
+       conditions (a self operand) */
+    int generic = t != NULL && template_of(e->arm) == t;
+    if (r < 0 && !generic) {
+        const _PyTraceTpl *own = template_for_entry(c, 1);
+        if (own != NULL || failed(c)) {
+            return own;
         }
     }
-    const _PyTraceTpl *t = residual_template(e, block);
+    *block = native;
     if (t == NULL) {
         if (r >= 0) {
             (void)refuse(c, "a callee entered from py.%s, which has no residual form",
@@ -3345,6 +3354,17 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                                      op->aux == _PyTRACE_TPL_NO_VALUE ? NULL
                                                                       : eval_home(e, op->aux));
                     break;
+                case _PyTRACE_TPL_RETIRE: {
+                    uint32_t slots[_PyTRACE_MAX_ARGS];
+                    uint8_t local[_PyTRACE_MAX_ARGS];
+                    for (int j = 0; j < op->nargs; j++) {
+                        int i = TPL_ARG(t, op, j)->index;
+                        slots[j] = (uint32_t)e->opd[i];
+                        local[j] = e->opd_local[i];
+                    }
+                    _PyTrace_RetireFailed(frame, slots, local, op->nargs);
+                    break;
+                }
                 case _PyTRACE_TPL_UNSUPPORTED:
                     return eval_refuse(e, "%s", tpl_strings[op->aux]);
                 case _PyTRACE_TPL_CHECK:

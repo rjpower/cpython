@@ -26,6 +26,7 @@
 #include "pycore_interpframe.h"     // _PyFrame_JitEntries()
 #include "pycore_jit.h"
 #include "pycore_pystate.h"         // _PyThreadState_GET()
+#include "pycore_rop_rows.h"        // _PyRop_RetireFailedSrcs()
 #include "pycore_trace.h"
 #include "pycore_trace_ir.h"        // _PyTRACE_CONT_RETURNED
 #include "pycore_tstate.h"          // _PyThreadStateImpl
@@ -235,6 +236,19 @@ uint64_t
 _PyTrace_TakeHomeWord(_PyInterpreterFrame *frame, PyValue *home)
 {
     return _PyFrame_TakeHome(frame, home).bits;
+}
+
+void
+_PyTrace_RetireFailed(_PyInterpreterFrame *frame, const uint32_t *slots, const uint8_t *local,
+                      int n)
+{
+    assert(n <= _PY_ROP_MAX_SRCS);
+    _PyRopSrcs s = {.frame = frame, .n = (uint8_t)n};
+    for (int i = 0; i < n; i++) {
+        s.local[i] = local[i];
+        s.home[i] = &frame->base[slots[i]];
+    }
+    _PyRop_RetireFailedSrcs(&s);
 }
 
 void

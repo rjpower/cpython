@@ -562,6 +562,11 @@ PyAPI_FUNC(int) _PyTrace_RefClose(uint64_t word);
  * read or taken, a word written to a home, and a known object's address */
 PyAPI_FUNC(uint64_t) _PyTrace_HomeWord(const PyValue *home);
 PyAPI_FUNC(uint64_t) _PyTrace_TakeHomeWord(struct _PyInterpreterFrame *frame, PyValue *home);
+/* The temporaries among the n listed homes of frame (the slots, and
+ * whether each is a local) taken and closed in order, with the exception
+ * set aside: retire_failed_call over a list of operands */
+PyAPI_FUNC(void) _PyTrace_RetireFailed(_PyInterpreterFrame *frame, const uint32_t *slots,
+                                       const uint8_t *local, int n);
 PyAPI_FUNC(void) _PyTrace_WriteHomeWord(struct _PyInterpreterFrame *frame, PyValue *home,
                                         uint64_t word);
 PyAPI_FUNC(uint64_t) _PyTrace_ObjectOfWord(uint64_t word);

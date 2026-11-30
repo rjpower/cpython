@@ -43,7 +43,7 @@ from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBE
 from rop_model import (ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Block, BoolLit, Branch, Call, CallTerm,
                        Cases, Each, Edge, Exit, FieldRef, Freq, GuardedKind, Goto, Guard,
                        HandleType, InlineKind, Let, Macro, Name, Nat, Null, Operand, Publish,
-                       Resume, ScalarType, SchemaType, Target, Type, WrapType, successors,
+                       Resume, ScalarType, SchemaType, SpanLit, Target, Type, WrapType, successors,
                        term_edges)
 
 
@@ -75,6 +75,10 @@ class Code(enum.IntEnum):
     # The call's argument temporaries are taken and closed, last first, all
     # but the home of operand aux (_PyRop_SpendArgs; NO_VALUE: none kept)
     ARGS_SPEND = 24
+    # The listed homes (HOME arguments) of a failed call: each temporary is
+    # taken and closed, in order, with the exception set aside
+    # (retire_failed_call over a list of operands)
+    RETIRE = 25
     # Terminators
     CHECK = 16      # cf.Check args[0]: continue, else restart (a guard before the word)
     BRANCH = 17     # cf.Branch args[0]: edges aux (true), aux + 1 (false)
@@ -589,6 +593,9 @@ class Builder:
             return [Op(Code.CONST, dst=dst, args=[self.const("1")], rep=rep)]
         if callee == "obj.Unlock":
             return []
+        if (callee == "retire_failed_call" and isinstance(args[0], SpanLit)
+                and all(self.is_home(a) for a in args[0].items)):
+            return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(a.name)) for a in args[0].items])]
         x = self.program.externs.get(callee)
         if x is None:
             return [self.unsupported(f"{callee} has no trace lowering")]

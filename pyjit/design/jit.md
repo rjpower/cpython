@@ -1645,11 +1645,30 @@ That is an extension (§8.3).
 
 ```
 #s = trace.Snapshot (before wN py.F.A | at point py.F.P | raise py.F.P, exception pending | inside wN, continuation)
-       frames:   [(depth, code, word)]
-       homes:    [(depth, slot) -> %value, ownership]      -- dirty or committed
+       frames:   [(%frame, code, word)]                    -- root first; frame 0 is trace.Frame
+       homes:    [(frame, slot) -> %value, restore]        -- dirty or committed
        releases: [%value]                                   -- owners closed after the homes are written
 ```
 
+- **Frames.**  A snapshot lists its frames from the root to the innermost.
+  Each frame is named by the trace value of its frame pointer: the root's
+  is `trace.Frame`, and an inlined frame's is the result of the op that
+  pushed it (an op whose declared result is a `NewFrame`), defined before
+  the snapshot.  The innermost frame resumes at the snapshot's word.  A
+  caller resumes at its call word, which the op table marks by its arm's
+  declared enter exit (`enters`).  A frame pointer stays live to every
+  snapshot that names it, so allocation keeps it in a register or a spill
+  slot.
+- **Restore actions.**  Each home names its frame and slot, and says how an
+  exit makes the slot's word from the value:
+  - `KEEP`: the home is committed, and no exit stores it.
+  - `STORE`: an owned or uncounted word, stored as it is.
+  - `DUP`: a borrowed word, counted, then stored.
+  - `INT`, `INDEX`, `BOOL`, `DOUBLE`: an unboxed value, built into its
+    inline word.
+
+  The action must agree with the value's rep and ownership, which the
+  verifier checks.
 - Only homes the trace has written are listed.  LuaJIT likewise records
   only modified slots *(memory)*.
   - A home is **dirty** from the trace's write until a `trace.Flush`
@@ -1659,8 +1678,10 @@ That is an extension (§8.3).
     again.  The frame's slot holds the value, and the slot's count is its
     owner.  An exit does not store a committed home, so a write that a
     frame-locals proxy made during a call survives the exit (§2.6).  The
-    verifier checks that the last flush before the snapshot stored that
-    value in that slot.
+    verifier keys committed homes by (frame value, slot).  It checks that
+    the last `trace.Flush` of that frame before the snapshot stored that
+    value in that slot.  A store into a pushed frame's slots commits the
+    home in the same way.
 - *releases* lists owners the trace holds that the interpreter state
   does not.  They are closed after the homes are written, in
   `frame.Publish` order.
@@ -1673,8 +1694,9 @@ That is an extension (§8.3).
 - A **continuation** snapshot resumes inside a word.  It names the arm's
   template, the block and op to resume at, the case taken and its payload,
   and the template values that the rest of the word reads.  Its exit writes
-  the dirty homes, sets `instr_ptr` to the word, takes the frame's
-  `disturbed` bit, and runs the rest of the word in the template evaluator
+  the dirty homes, sets the innermost frame's `instr_ptr` to the word, takes
+  the `disturbed` bit of every frame, and runs the rest of the word on the
+  innermost frame in the template evaluator
   (§6.3), which disposes of every owner the word holds.  It has no
   releases.  A row that runs Python uses it for the edges the trace does
   not follow and for the `disturbed` guard.
@@ -1687,10 +1709,19 @@ That is an extension (§8.3).
 - **The path.**  Each guard jumps to a small stub, which loads its exit
   number and jumps to one generic handler.  The handler saves the GPRs
   and XMMs to an `ExitState`, then calls `_PyTrace_Exit(tstate, frame,
-  trace, exit, state)`.  That function writes each dirty home from its
-  register or spill slot (boxing inline numbers, applying `own.Dup` to borrowed
-  values), sets `instr_ptr` and the current frame, closes the releases,
-  bumps the exit's counter, and returns the target.
+  trace, exit, state)`.  That function works in five steps:
+  1. It reads each frame pointer from the exit map: frame 0 is the trace's
+     frame, and the others come from their registers or spill slots.
+  2. It writes each dirty home into its frame's slot from its register or
+     spill slot, by the home's restore action.  It never closes the slot's
+     old content: the trace closed a dirty home's old owner, and a pushed
+     frame's slot holds NULL or an owner the trace moved out.
+  3. It sets only the innermost frame's `instr_ptr` and the thread's
+     current frame.  The callers' `instr_ptr`, `return_slot` and
+     `return_pc` are their call words', which the trace stored when it
+     pushed each frame (eager links).
+  4. It closes the releases and drains the finalizer queue.
+  5. It bumps the exit's counter and returns the target.
 - **The target** is `exec->jit_entries[X]` if the code's unit is
   published, else the evaluator's dispatch.  The stub restores the stack
   pointer, and the callee-saved registers where the convention needs it,
@@ -1699,11 +1730,13 @@ That is an extension (§8.3).
   already set.
 - Exits in a trace never build a frame, because inlined frames are real.
   Hot exits grow side traces rather than faster exits, as in LuaJIT's
-  `lj_snap_restore` *(memory)*.
+  `lj_snap_restore` *(memory)*.  An exit inside an inlined frame grows no
+  side trace yet; the manager counts it as `side_inlined`.
 
 **Calls into Python.**  Before an opaque `runs_python` call:
-1. `trace.Flush`: store the dirty homes with their owners and set
-   `instr_ptr`.  Readers of a waiting frame (`f_locals`, tracebacks,
+1. `trace.Flush`: store every frame's dirty homes with their owners,
+   through each frame's value, and set the innermost frame's `instr_ptr`.
+   Readers of a waiting frame (`f_locals`, tracebacks,
    `inspect`, the monitoring walk) see coherent homes.
 2. `call.Leaf`.  After it, the trace drains the finalizer queue, as the
    arm does.

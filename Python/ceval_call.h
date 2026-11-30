@@ -608,10 +608,10 @@ _PyRop_InitFrameReady(PyThreadState *tstate, PyValueBorrow fn)
         tstate, code->co_framesize + _Py_InitCleanup.co_framesize);
 }
 
-Py_NO_INLINE void
+Py_NO_INLINE PyAPI_FUNC(void)
 _PyEval_rop_call_retire_operands(_PyInterpreterFrame *frame, const _PyIRWord *head);
 
-Py_NO_INLINE _PyInterpreterFrame *
+Py_NO_INLINE PyAPI_FUNC(_PyInterpreterFrame *)
 _PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue *fn,
                 _PyInstr *head);
 
@@ -632,15 +632,18 @@ static inline bool _PyRop_PythonTarget(PyThreadState *tstate,
                                        _PyInterpreterFrame *frame,
                                        PyValue *fn, const _PyIRWord *head);
 
-_PyInterpreterFrame *_PyRop_PushPython(PyThreadState *tstate,
+PyAPI_FUNC(_PyInterpreterFrame *)
+_PyRop_PushPython(PyThreadState *tstate,
                                               _PyInterpreterFrame *frame,
                                               PyValue *fn, _PyInstr *head);
 
-Py_NO_INLINE PyValue _PyRop_CallNative(PyThreadState *tstate,
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallNative(PyThreadState *tstate,
                                        _PyInterpreterFrame *frame, PyValue *fn,
                                        const _PyIRWord *head);
 
-int _PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
+PyAPI_FUNC(int)
+_PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             _PyInstr *site, PyValue *fn,
                             const _PyIRWord *head);
 
@@ -648,7 +651,8 @@ PyAPI_FUNC(PyValue) _PyRop_StarTuple(PyThreadState *tstate,
                                 _PyInterpreterFrame *frame, PyValue *fn,
                                 _PyInstr *head);
 
-_PyInterpreterFrame *_PyRop_PushPythonEx(PyThreadState *tstate,
+PyAPI_FUNC(_PyInterpreterFrame *)
+_PyRop_PushPythonEx(PyThreadState *tstate,
                                                 _PyInterpreterFrame *frame,
                                                 PyValue *fn, PyValue fo,
                                                 PyValue ko, PyValue tup,
@@ -659,11 +663,13 @@ PyAPI_FUNC(PyValue) _PyRop_CallNativeEx(PyThreadState *tstate,
                                    _PyInterpreterFrame *frame, PyValue fo,
                                    PyValue ko, PyValue tup, _PyInstr *head);
 
-PyValue _PyRop_CallEventEx(PyThreadState *tstate,
+PyAPI_FUNC(PyValue)
+_PyRop_CallEventEx(PyThreadState *tstate,
                                   _PyInterpreterFrame *frame, _PyInstr *site,
                                   PyValue fo, PyValue tup, _PyInstr *head);
 
-PyValue _PyRop_CallNativeObservedEx(PyThreadState *tstate,
+PyAPI_FUNC(PyValue)
+_PyRop_CallNativeObservedEx(PyThreadState *tstate,
                                            _PyInterpreterFrame *frame,
                                            _PyInstr *site, PyValue fo,
                                            PyValue ko, PyValue tup,
@@ -673,12 +679,14 @@ PyAPI_FUNC(bool) _PyRop_PythonTargetHeld(PyThreadState *tstate,
                                     _PyInterpreterFrame *frame, PyValue fo,
                                     const _PyIRWord *head);
 
-_PyInterpreterFrame *_PyRop_PushPythonHeld(PyThreadState *tstate,
+PyAPI_FUNC(_PyInterpreterFrame *)
+_PyRop_PushPythonHeld(PyThreadState *tstate,
                                                   _PyInterpreterFrame *frame,
                                                   PyValue *fn, PyValue fo,
                                                   _PyInstr *head);
 
-PyValue _PyRop_CallNativeObservedHeld(PyThreadState *tstate,
+PyAPI_FUNC(PyValue)
+_PyRop_CallNativeObservedHeld(PyThreadState *tstate,
                                              _PyInterpreterFrame *frame,
                                              _PyInstr *site, PyValue *fn,
                                              PyValue fo,
@@ -700,7 +708,8 @@ static bool _PyRop_PlanFits(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             PyValueBorrow fn, const _PyIRWord *head,
                             const _PyFbCall *fb);
 
-_PyInterpreterFrame *_PyRop_PushPlan(PyThreadState *tstate,
+PyAPI_FUNC(_PyInterpreterFrame *)
+_PyRop_PushPlan(PyThreadState *tstate,
                                             _PyInterpreterFrame *frame,
                                             PyValue *fn, _PyInstr *head,
                                             const _PyFbCall *fb);
@@ -740,7 +749,7 @@ gen_prologue(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *code)
     return _PyEval_gen_prologue_run(tstate, gen, code);
 }
 
-Py_NO_INLINE PyValue
+Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_NewIterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         PyValueBorrow iterable);
 
@@ -771,7 +780,7 @@ call_new_generator(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return PyValue_FromObjectSteal((PyObject *)gen);
 }
 
-Py_NO_INLINE PyValue
+Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_NewGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue *fn, const _PyIRWord *head);
 
@@ -1487,7 +1496,7 @@ rop_call_oparg(const _PyIRWord *head)
     return (int)IR_C(head[0]) - _PyIR_CallHasSelf(head[0]);
 }
 
-Py_NO_INLINE PyValue
+Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_CallBuiltinO(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue *fn, const _PyIRWord *head);
 

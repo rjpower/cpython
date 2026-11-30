@@ -13,7 +13,7 @@ One product, written from the checked `Program`:
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TextIO
 
@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CONSTANTS = (
     "Py_PTR_LIMIT", "Py_INDEX_BASE", "Py_DOUBLE_OFFSET", "Py_INT_SHIFT", "Py_INT_BASE",
     "Py_INT_MIN", "Py_INT_MAX", "Py_OWNED_MASK", "Py_TAG_REFCNT", "_PY_EVAL_EVENTS_MASK", "UNREACHABLE_BACKOFF",
+    "MANAGED_DICT_OFFSET", "IR_OPERANDS",
 )
 # Static objects whose addresses the models compare words with
 SYMBOLS = (
@@ -40,13 +41,39 @@ SYMBOLS = (
 )
 # Members that no layout declares and the models read: (name, C struct, member)
 EXTRA_MEMBERS = (("Object.refcnt", "PyObject", "ob_refcnt"),
+                 ("RopSpan", "_PyRopSpan", None), ("RopSrcs", "_PyRopSrcs", None),
                  ("FbHeader.counter", "_PyFbHeader", "counter"))
+# The C type of a parameter that has none of its own (a name, a site, a span of homes): the
+# wrapper passes the address that the evaluator holds
+OPAQUE = "void *"
 # Where definitions of out-of-line rows are looked for
 SOURCE_DIRS = ("Python", "Objects")
 
 
 class TableError(Exception):
     pass
+
+
+# Rows whose C symbol is a type-dispatching macro, with the function it picks for the row's operand
+MACRO_PICKS = {"_PyRop_RetireFailedCall": "_PyRop_RetireFailedSpan"}
+LISTED_PICKS = {"_PyRop_RetireFailedCall": "_PyRop_RetireFailedSrcs"}
+
+
+def callee(x: Extern) -> str:
+    return MACRO_PICKS.get(x.c.symbol, x.c.symbol)
+
+
+def linkable_symbols() -> set[str]:
+    """The functions that the test module can call: those that a header of Include/ (or
+    the evaluator's ceval headers) declares PyAPI_FUNC and those it defines static inline"""
+    decl = re.compile(r"(?:PyAPI_FUNC\([^)]*\)|static\s+inline)[\w\s*]*?\b(\w+)\s*\(")
+    found: set[str] = set()
+    for header in (*(ROOT / "Include").rglob("*.h"), *(ROOT / "Python").glob("ceval*.h")):
+        text = header.read_text()
+        found.update(decl.findall(text))
+        # pycore_value.h defines the type checks through a macro of static inline functions
+        found.update(f"PyValue_{t}Check" for t in re.findall(r"^VALUE_CHECK_FUNC\((\w+)\)", text, re.M))
+    return found
 
 
 def result_c_type(x: Extern, ret: str, program: Program) -> str:
@@ -77,7 +104,7 @@ def wired(x: Extern, program: Program) -> list[Wire]:
         if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Ticket:
             continue
         out.append(p)
-    ret, ctypes_ = row_signature(x, program.layouts)
+    ret, ctypes_ = row_signature(x, program.layouts, OPAQUE)
     return [Wire(p, c) for p, c in zip(out, ctypes_)]
 
 
@@ -129,7 +156,7 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
     conv = CONVENTIONS[x.c.convention]
     if conv.transfer:
         raise Unsupported(f"{x.name}: a transfer row")
-    ret, params = row_signature(x, program.layouts)
+    ret, params = row_signature(x, program.layouts, OPAQUE)
     ret = result_c_type(x, ret, program)
     wires = wired(x, program)
     args = [decode(w.ctype, k) for k, w in enumerate(wires)]
@@ -137,18 +164,29 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
     out_ctype = None
     if len(params) > len(wires):
         out_ctype = params[-1][:-1].strip()
+    elif conv.indexed and cases is not None:
+        # The recipe of a case, which the row writes through its last parameter
+        recipe = next((c.params[0].type for c in cases if c.params), None)
+        out_ctype = c_type(recipe, program.layouts) if recipe is not None else None
     lines = [f"static int rop_leaf_{index}(const uint64_t *in, uint64_t *out)", "{"]
     if out_ctype is not None:
         lines.append(f"    {out_ctype} o;")
+        lines.append("    memset(&o, 0, sizeof o);")
         args.append("&o")
     if x.kind is RowKind.constant:
         # a `const` row names a C constant expression, not a function
         call = f"(({ret})({x.c.symbol}))"
     else:
-        call = f"{x.c.symbol}({', '.join(args)})"
+        call = f"{callee(x)}({', '.join(args)})"
     if conv.returns is CReturn.void:
         lines.append(f"    {call};")
         subject = None
+    elif ret == "void":
+        # A handle that only tokens a failure (Err): the call runs for its effect
+        lines.append(f"    {call};")
+        lines.append("    int r = 0;")
+        ret = "int"
+        subject = "r"
     else:
         lines.append(f"    {ret} r = {call};")
         subject = "r"
@@ -187,13 +225,15 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
     return lines
 
 
-def layout_members(program: Program) -> list[tuple[str, str, str]]:
-    "(`Layout.field`, C struct, C member path) of each declared layout member"
+def layout_members(program: Program) -> list[tuple[str, str, str | None]]:
+    "(`Layout.field`, C struct, C member path) of each declared layout member, and (`Layout`, C struct, None) of each layout"
     out = []
     for lay in program.layouts.by_name.values():
         for f in lay.fields:
             out.append((f"{lay.name}.{f.name}", lay.ctype, f.member))
-    return [*out, *EXTRA_MEMBERS]
+    # A layout's own size, keyed by its name, from offset 0
+    return [*out, *((lay.name, lay.ctype, None) for lay in program.layouts.by_name.values()),
+            *EXTRA_MEMBERS]
 
 
 def write_eval_table(out: TextIO, program: Program, sources: list[str]) -> None:
@@ -214,13 +254,21 @@ def write_eval_table(out: TextIO, program: Program, sources: list[str]) -> None:
         out.write(f'    {{"{s}", (int64_t)(uintptr_t)&{s}}},\n')
     out.write("};\n\nstatic const _RopMember rop_members[] = {\n")
     for path, ctype, member in layout_members(program):
+        if member is None:
+            out.write(f'    {{"{path}", 0, (int64_t)sizeof({ctype})}},\n')
+            continue
         out.write(f'    {{"{path}", (int64_t)offsetof({ctype}, {member}), '
                   f'(int64_t)sizeof((({ctype} *)0)->{member})}},\n')
     out.write("};\n\n")
     entries = []
     skipped = []
+    linkable = linkable_symbols()
     for x in program.externs.values():
         if x.c is None or x.c.symbol in ("",):
+            continue
+        if x.kind is not RowKind.constant and callee(x) not in linkable:
+            skipped.append(f"{x.name}: {callee(x)} is neither declared PyAPI_FUNC nor defined "
+                           "static inline in a header")
             continue
         try:
             body = wrapper(x, program, len(entries))
@@ -229,6 +277,11 @@ def write_eval_table(out: TextIO, program: Program, sources: list[str]) -> None:
             continue
         out.write("\n".join(body) + "\n\n")
         entries.append(x)
+        if x.c.symbol in MACRO_PICKS:
+            # The macro's other function, for the listed operands (a `_PyRopSrcs`)
+            other = replace(x, name=x.name + ".srcs", c=replace(x.c, symbol=LISTED_PICKS[x.c.symbol]))
+            out.write("\n".join(wrapper(other, program, len(entries))) + "\n\n")
+            entries.append(other)
     out.write("static const _RopLeaf rop_leaves[] = {\n")
     for i, x in enumerate(entries):
         out.write(f'    {{"{x.name}", rop_leaf_{i}, {len(wired(x, program))}}},\n')

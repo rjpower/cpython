@@ -721,7 +721,7 @@ _PyRop_OwnerPresent(PyValue v)
 }
 
 /* Python/ceval.c: the error of an empty cell */
-void _PyRop_UnboundCell(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(void) _PyRop_UnboundCell(_PyInterpreterFrame *frame, PyValue *home);
 /* The binding taken out of the local into a new cell, or NULL with the
  * exception set (the binding is closed) */
 PyAPI_FUNC(PyValue) _PyRop_MakeCell(_PyInterpreterFrame *frame, PyValue *home);
@@ -998,12 +998,12 @@ PyAPI_FUNC(bool) _PyRop_ValidateGenMethod(PyValueBorrow v);
 PyAPI_FUNC(bool) _PyRop_ValidateSlot(_PyFbUnary *fb, PyValueBorrow v);
 PyAPI_FUNC(int) _PyRop_ClassifyGetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k);
 PyAPI_FUNC(int) _PyRop_ClassifySetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k);
-int _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
-                        const _PyIRWord *head);
-int _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
-                          const _PyIRWord *head);
-int _PyRop_ClassifyCallEx(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
-                          const _PyIRWord *head);
+PyAPI_FUNC(int) _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
+                                    const _PyIRWord *head);
+PyAPI_FUNC(int) _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
+                                      const _PyIRWord *head);
+PyAPI_FUNC(int) _PyRop_ClassifyCallEx(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
+                                      const _PyIRWord *head);
 
 #ifdef __cplusplus
 }

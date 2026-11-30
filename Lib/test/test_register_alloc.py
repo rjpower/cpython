@@ -59,7 +59,7 @@ macro obj.Boxed(%a: B, %b: B)
 }
 
 arm py.A.Box shared
-  effects(writes, allocates, releases on (dst))
+  effects(writes(*), allocates, releases on (dst))
   feedback()
   exits(next)
   ensures(next.obj.IsExact(dst, int))
@@ -73,7 +73,7 @@ arm py.A.Box shared
 }
 
 arm py.A.Held shared
-  effects(writes, allocates, releases on (dst))
+  effects(writes(*), allocates, releases on (dst))
   feedback()
   exits(next)
 {
@@ -87,7 +87,7 @@ arm py.A.Held shared
 }
 
 arm py.A.Hash shared
-  effects(writes, allocates, raises, releases on (dst))
+  effects(writes(*), allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
@@ -228,10 +228,10 @@ class RuleTest(unittest.TestCase):
 
     def test_raises_on_allocation_only_arm(self):
         self.check("""arm py.A.Box shared
-  effects(writes, allocates, releases on (dst))
+  effects(writes(*), allocates, releases on (dst))
   feedback()
   exits(next)""", """arm py.A.Box shared
-  effects(writes, allocates, raises, releases on (dst))
+  effects(writes(*), allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)""",
                    "A.Box: effects: A.Box declares raises and exit raise, but it raises "

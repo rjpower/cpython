@@ -233,36 +233,39 @@ pure leaf @branch_keeps(%mode: Enum<BranchMode>)
 // Records the operand's type version in the entry, as specialize_truth begins
 leaf @begin_truth(%f: Fb<Truth>, %v: B)
   -> Unit
-  effects(writes)
+  effects(writes(TruthEntry.type_version))
   feedback(write(entry.type_version))
   c _PyRop_BeginTruth as unit
   evidence(
     review: "Reviewed P5. specialize.c fb_begin_unary(): the entry takes the type version.",
-    contract: "One store to the entry. No Python, no failure.");
+    contract: "One store to the entry. No Python, no failure."
+              "Writes: the entry's type_version (_PyRop_BeginTruth).");
 
 // A heap type with no __bool__ or __len__ (its version is then the guard), or
 // a type whose slots decide: hit stores the validated version in the entry
 leaf @validate_plain(%f: Fb<Truth>, %v: B)
   cases(hit(), absent())
-  effects(reads, writes)
+  effects(reads, writes(TruthEntry.*, Type.version))
   feedback(write(entry.type_version))
   requires(val.IsObject(v))
   c _PyRop_ValidatePlain as bool_cases
   evidence(
     review: "Reviewed P5. specialize.c specialize_truth: a heap type that check_type_always_true"
             "accepts, through _PyType_Validate.",
-    contract: "No Python. May assign a type version. hit: the entry holds it.");
+    contract: "No Python. May assign a type version. hit: the entry holds it."
+              "Writes: the entry's type_version and the type's version tag (_PyType_Validate, assign_version_tag).");
 
 leaf @validate_slot(%f: Fb<Truth>, %v: B)
   cases(hit(), absent())
-  effects(reads, writes)
+  effects(reads, writes(TruthEntry.*, Type.version))
   feedback(write(entry.type_version))
   requires(val.IsObject(v))
   c _PyRop_ValidateSlot as bool_cases
   evidence(
     review: "Reviewed P5. specialize.c specialize_truth: type_valid through _PyType_Validate, the"
             "last case.",
-    contract: "No Python. May assign a type version. hit: the entry holds it.");
+    contract: "No Python. May assign a type version. hit: the entry holds it."
+              "Writes: as validate_plain (_PyRop_ValidateSlot).");
 
 // Calls the generic test once on the operand, as binary_at_origin does
 macro frame.TruthAtOrigin(%a0: B)
@@ -309,7 +312,7 @@ macro frame.SlotTruthAtOrigin(%a0: B)
 
 macro fb.AdaptBeforeUseTruth(%f: Fb<Truth>, v: Src)
   cases(run(), cold changed(%tk: Ticket<Truth>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Raw.*, TruthEntry.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -382,7 +385,7 @@ macro fb.AdaptBeforeUseTruth(%f: Fb<Truth>, v: Src)
 
 macro fb.AdaptBeforeUseBranchTruth(%f: Fb<Truth>, v: Src, %mode: Enum<BranchMode>)
   cases(run(), cold changed(%tk: Ticket<Truth>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Raw.*, TruthEntry.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -455,7 +458,7 @@ macro fb.AdaptBeforeUseBranchTruth(%f: Fb<Truth>, v: Src, %mode: Enum<BranchMode
 }
 
 arm py.Truth.Bool inline
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, bool))
@@ -473,7 +476,7 @@ arm py.Truth.Bool inline
 }
 
 arm py.Truth.Int inline
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, bool))
@@ -491,7 +494,7 @@ arm py.Truth.Int inline
 }
 
 arm py.Truth.List inline
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, bool))
@@ -509,7 +512,7 @@ arm py.Truth.List inline
 }
 
 arm py.Truth.None inline
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, bool))
@@ -526,7 +529,7 @@ arm py.Truth.None inline
 }
 
 arm py.Truth.Str inline
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, bool))
@@ -544,7 +547,7 @@ arm py.Truth.Str inline
 }
 
 arm py.Truth.Plain inline
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry.type_version))
   exits(next, miss)
   ensures(next.obj.IsExact(dst, bool))
@@ -615,7 +618,7 @@ arm py.Truth.Generic shared
 }
 
 arm py.BranchTruth.Bool inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE) over(locals: BRANCH_IF_FALSE.T; rest)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots), releases)
   feedback()
   exits(next, branch, miss)
 {
@@ -637,7 +640,7 @@ arm py.BranchTruth.Bool inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE) over(
 }
 
 arm py.BranchTruth.Int inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE) over(locals: BRANCH_IF_FALSE.L; rest)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots), releases)
   feedback()
   exits(next, branch, miss)
 {
@@ -659,7 +662,7 @@ arm py.BranchTruth.Int inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE) over(l
 }
 
 arm py.BranchTruth.List inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots), releases)
   feedback()
   exits(next, branch, miss)
 {
@@ -681,7 +684,7 @@ arm py.BranchTruth.List inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
 }
 
 arm py.BranchTruth.None inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots), releases)
   feedback()
   exits(next, branch, miss)
 {
@@ -702,7 +705,7 @@ arm py.BranchTruth.None inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
 }
 
 arm py.BranchTruth.Str inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots), releases)
   feedback()
   exits(next, branch, miss)
 {
@@ -724,7 +727,7 @@ arm py.BranchTruth.Str inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
 }
 
 arm py.BranchTruth.Plain inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots), releases)
   feedback(read(entry.type_version))
   exits(next, branch, miss)
 {
@@ -813,7 +816,7 @@ arm py.BranchTruth.Generic shared
 
 // BranchNone: an identity test with None, in either sense
 arm py.BranchNone.Test inline over(locals: L; rest)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots), releases)
   feedback()
   exits(next, branch)
 {

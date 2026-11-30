@@ -71,18 +71,19 @@ macro frame.DelattrAtOrigin(%n: Name, %a0: B)
 // descriptor rules) and installed by the macro below.
 leaf @classify_setattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(instance(%r: Recipe<Attr>), shape(%r: Recipe<Attr>), shape_add(%r: Recipe<Attr>), hint(%r: Recipe<Attr>), slot(%r: Recipe<Attr>), none())
-  effects(reads, writes)
+  effects(reads, writes(AttrEntry.*, Type.version, Function.version, Code.*, DictKeys.version))
   feedback(read(entry), write(entry))
   c _PyAttr_ClassifySetAttr as case_index
   evidence(
     review: "specialize.c attr_classify: runs the store specializer with its handler choice"
             "collected; the case is the choice, the recipe is the entry it wrote.",
     contract: "Writes the site's entry and poly table and sets no handler. No Python runs: the"
-              "lookups are NoAlloc.");
+              "lookups are NoAlloc."
+              "Writes: the site's entry and poly rows (attr_specialize_store, fb_record), type and function version tags, the dictionary keys' version and the lowering of a callee's code.");
 
 macro fb.AdaptBeforeUseSetattr(%f: Fb<Attr>, o: Src, %n: Name)
   cases(run(), cold changed(%t: Ticket<Attr>))
-  effects(reads, writes)
+  effects(reads, writes(AttrEntry.*, Code.*, DictKeys.version, Function.version, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -369,7 +370,7 @@ macro obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
 // attribute.
 macro obj.StoreInstanceLocked(%v: B, %r: Recipe<Attr>, %x: B)
   cases(hit(%old: Maybe<O>), absent())
-  effects(reads, writes)
+  effects(reads, writes(InlineValues.*, Slot.*))
   feedback()
   requires(val.IsObject(v))
   locked(v) else absent
@@ -400,18 +401,19 @@ macro obj.StoreInstanceLocked(%v: B, %r: Recipe<Attr>, %x: B)
 // obj.StoreValuesReady found
 leaf @append_values_slot(%v: B, %r: Recipe<Attr>)
   -> Unit
-  effects(reads, writes)
+  effects(reads, writes(InlineValues.*))
   c _PyAttr_AppendValuesSlot as unit
   evidence(
     review: "The old STORE_ATTR_INSTANCE_VALUE after the store of a vacant slot:"
             "_PyDictValues_AddToInsertionOrder and the shape transition.",
     contract: "Writes the owner's insertion order, its size and its shape. No memory, no"
-              "callback.");
+              "callback."
+              "Writes: the insertion order, size and shape of the inline values (_PyDictValues_AddToInsertionOrder, _PyDictValues_SetShape).");
 
 // A member slot of the owner
 macro obj.StoreMemberLocked(%v: B, %r: Recipe<Attr>, %x: B)
   cases(hit(%old: Maybe<O>), absent())
-  effects(reads, writes)
+  effects(reads, writes(Slot.*))
   feedback()
   requires(val.IsObject(v))
   locked(v) else absent
@@ -433,13 +435,14 @@ macro obj.StoreMemberLocked(%v: B, %r: Recipe<Attr>, %x: B)
 // a locked macro, so the row stays C.
 leaf @store_hinted_locked(%v: B, %n: Name, %r: Recipe<Attr>, %x: B)
   cases(hit(%old: O), absent())
-  effects(reads, writes)
+  effects(reads, writes(UnicodeEntry.value, InlineValues.values))
   c _PyRop_StoreHintedLocked as bool_out_hit
   evidence(
     review: "The old STORE_ATTR_WITH_HINT: LOCK_OBJECT of the dictionary, the hint, the key, the"
             "value and the watchers checked under it, the swap of the entry, UNLOCK_OBJECT.",
     contract: "The owner and x are borrowed; a hit counts x. Nothing runs: no Python, no failure."
-              "The previous owner is never NULL and the caller's to close.");
+              "The previous owner is never NULL and the caller's to close."
+              "Writes: the hinted slot, an entry's value in a combined table or a value in a split table's values (_PyAttr_StoreHinted, _PyValueSlot_ExchangeFilled).");
 
 // After obj.FillSlot: the slot joins the insertion order of the owner's
 // inline values, and the owner takes the recipe's shape (shape_to).  The slot
@@ -447,13 +450,14 @@ leaf @store_hinted_locked(%v: B, %n: Name, %r: Recipe<Attr>, %x: B)
 // reads a filled slot.
 leaf @append_shape_slot(%v: B, %r: Recipe<Attr>)
   -> Unit
-  effects(reads, writes)
+  effects(reads, writes(InlineValues.*))
   c _PyAttr_AppendShapeSlot as unit
   evidence(
     review: "The old _STORE_ATTR_SHAPE_ADD after the fill: _PyDictValues_AddToInsertionOrder,"
             "then _PyDictValues_SetShape.",
     contract: "Writes the owner's insertion order, its size and its shape. No memory, no"
-              "callback.");
+              "callback."
+              "Writes: the insertion order, size and shape of the inline values (_PyAttr_AppendShapeSlot).");
 
 arm py.AttrWrite.Instance inline entry(instance)
   effects(runs_python, raises, reads, writes, releases)
@@ -491,7 +495,7 @@ arm py.AttrWrite.Instance inline entry(instance)
 }
 
 arm py.AttrWrite.Shape inline over(locals: TT, LL; rest) entry(shape)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots, Slot.*), releases)
   feedback(read(entry.type_version), read(entry.shape), read(entry.shape_to), read(entry.offset))
   exits(next, miss)
 {
@@ -515,7 +519,7 @@ arm py.AttrWrite.Shape inline over(locals: TT, LL; rest) entry(shape)
 }
 
 arm py.AttrWrite.ShapeAdd inline over(locals: LL; rest) entry(shape_add)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots, InlineValues.*, Slot.*), releases)
   feedback(read(entry.type_version), read(entry.shape), read(entry.shape_to), read(entry.offset))
   exits(next, miss)
 {
@@ -709,7 +713,7 @@ leaf @classify_super(parts: Span<Src>, %at: Site, %f: Fb<Super>)
 
 macro fb.AdaptBeforeUseSuper(%f: Fb<Super>, p: Span<Src>)
   cases(run(), cold changed(%t: Ticket<Super>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -730,7 +734,7 @@ macro fb.AdaptBeforeUseSuper(%f: Fb<Super>, p: Span<Src>)
 
 macro fb.AdaptBeforeUseSuperExplicit(%f: Fb<Super>, p: Span<Src>)
   cases(run(), cold changed(%t: Ticket<Super>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -936,7 +940,7 @@ leaf @super_lookup_builtin_method(parts: Span<Src>, %n: Name)
 
 macro fb.AdaptBeforeUseSuperMethod(%f: Fb<Super>, p: Span<Src>)
   cases(run(), cold changed(%t: Ticket<Super>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -1010,7 +1014,7 @@ arm py.SuperMethod.Observed split observes
 
 macro fb.AdaptBeforeUseSuperMethodExplicit(%f: Fb<Super>, p: Span<Src>)
   cases(run(), cold changed(%t: Ticket<Super>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

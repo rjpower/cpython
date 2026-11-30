@@ -130,7 +130,7 @@ extern primitive val.Slot(%o: Obj, %r: Recipe<Binary>)
 
 leaf @scribble()
   -> Unit
-  effects(writes)
+  effects(writes(*))
   pending;
 
 extern primitive val.Peek(%v: B)
@@ -160,19 +160,19 @@ leaf @close_one()
 
 leaf @tick<K>(%f: Fb<K>)
   cases(quiet(), due())
-  effects(reads, writes)
+  effects(reads, writes(*))
   feedback(read(counter), write(counter))
   pending;
 
 leaf @install<K>(%f: Fb<K>, %c: Candidate<K>)
   cases(changed(%t: Ticket<K>), same())
-  effects(reads, writes, allocates)
+  effects(reads, writes(*), allocates)
   feedback(read(entry), write(entry), write(handler))
   pending;
 
 leaf @commit<K>(%t: Ticket<K>)
   -> Unit
-  effects(writes)
+  effects(writes(*))
   pending;
 
 leaf @finish(%f: Fb<Binary>)
@@ -209,7 +209,7 @@ macro val.CallAt(%a: B)
 
 macro val.RetireFailed(s: Span<Src>, %e: Err)
   -> Err
-  effects(writes, releases)
+  effects(writes(*), releases)
   feedback()
   spends(s)
   pending;
@@ -222,7 +222,7 @@ macro val.RetireGone(%r: Route)
 
 macro val.Adapt(%f: Fb<Binary>, x: Src, y: Src)
   cases(run(), changed(%t: Ticket<Binary>))
-  effects(reads, writes, allocates)
+  effects(reads, writes(*), allocates)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -243,7 +243,7 @@ macro val.Adapt(%f: Fb<Binary>, x: Src, y: Src)
 
 macro val.TakeBoth(h: InOut<O>, k: InOut<O>)
   cases(ok(%a: O, %b: O))
-  effects(writes)
+  effects(writes(*))
   feedback()
 {
 ^entry:
@@ -278,7 +278,7 @@ macro val.KeepPin(%a: Pin)
 
 macro val.RetireAll(s: Span<Src>, %e: Err)
   -> Err
-  effects(writes, releases)
+  effects(writes(*), releases)
   feedback()
   spends(s)
 {
@@ -301,7 +301,7 @@ macro val.WalkAll(s: Span<Src>)
 }
 
 arm py.F.Int inline
-  effects(writes, allocates, raises, releases on (dst))
+  effects(writes(*), allocates, raises, releases on (dst))
   feedback()
   exits(next, miss, raise)
   ensures(next.obj.IsExact(dst, int))
@@ -327,7 +327,7 @@ arm py.F.Int inline
 }
 
 arm py.F.Slot inline
-  effects(reads, writes, allocates, releases on (dst))
+  effects(reads, writes(*), allocates, releases on (dst))
   feedback(read(entry.descr))
   exits(next, miss)
 {
@@ -416,7 +416,7 @@ family py.Two(p: Dst, q: Dst, x: Src)
 point py.Two.Done(current, next_head, clear) keep() spent(x) defs(p, q);
 
 arm py.Two.Both inline
-  effects(writes, releases on (p, q))
+  effects(writes(*), releases on (p, q))
   feedback()
   exits(next)
 {
@@ -513,9 +513,9 @@ VERIFY_CASES = [
          (282, 3, 'F.Int', 'points: raise at F.Gone: F.Gone lists y in spent, but y is intact'),
      ]),
     ('undeclared effect',
-     '  effects(writes, allocates, raises, releases on (dst))\n  feedback()\n  exits(next, miss, raise)',
-     '  effects(writes, raises, releases on (dst))\n  feedback()\n  exits(next, miss, raise)', [
-         (280, 3, 'F.Int', 'effects: call.Leaf @box may allocates, which effects(writes, raises, releases on (dst)) does not declare'),
+     '  effects(writes(*), allocates, raises, releases on (dst))\n  feedback()\n  exits(next, miss, raise)',
+     '  effects(writes(*), raises, releases on (dst))\n  feedback()\n  exits(next, miss, raise)', [
+         (280, 3, 'F.Int', 'effects: call.Leaf @box may allocates, which effects(writes(*), raises, releases on (dst)) does not declare'),
      ]),
     ('requires unproven',
      '  %both = val.Both %l, %r : Bool\n  cf.Check %both\n  %a = val.Scale %l : Scaled51\n',
@@ -574,8 +574,8 @@ VERIFY_CASES = [
          (235, 3, 'val.KeepPin', 'ownership: call.Leaf @unpin: a is borrowed from the caller (borrows); the macro cannot consume it'),
      ]),
     ('macro ensures',
-     'macro val.TakeBoth(h: InOut<O>, k: InOut<O>)\n  cases(ok(%a: O, %b: O))\n  effects(writes)\n  feedback()\n',
-     'macro val.TakeBoth(h: InOut<O>, k: InOut<O>)\n  cases(ok(%a: O, %b: O))\n  effects(writes)\n  feedback()\n  ensures(ok.val.IsInlineInt(a))\n', [
+     'macro val.TakeBoth(h: InOut<O>, k: InOut<O>)\n  cases(ok(%a: O, %b: O))\n  effects(writes(*))\n  feedback()\n',
+     'macro val.TakeBoth(h: InOut<O>, k: InOut<O>)\n  cases(ok(%a: O, %b: O))\n  effects(writes(*))\n  feedback()\n  ensures(ok.val.IsInlineInt(a))\n', [
          (212, 3, 'val.TakeBoth', 'facts: cf.Exit ok ensures val.IsInlineInt(a), which no dominating fact proves'),
      ]),
     ('heap kill',
@@ -616,13 +616,13 @@ VERIFY_CASES = [
     ('reentry identity',
      '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
      '  cf.Check %both\n  call.Leaf @reenter() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51', [
-         (273, 3, 'F.Int', 'effects: call.Leaf @reenter may runs_python, which effects(writes, allocates, raises, releases on (dst)) does not declare'),
+         (273, 3, 'F.Int', 'effects: call.Leaf @reenter may runs_python, which effects(writes(*), allocates, raises, releases on (dst)) does not declare'),
          (275, 3, 'F.Int', 'facts: val.Scale requires val.IsInlineInt(x_v), which no dominating fact proves'),
      ]),
     ('publish releases',
-     'arm py.Two.Both inline\n  effects(writes, releases on (p, q))',
-     'arm py.Two.Both inline\n  effects(writes)', [
-         (386, 3, 'Two.Both', 'effects: frame.Publish at py.Two.Done (spent(x)) may releases (a release that may drain the finalizer queue), which effects(writes) does not declare'),
+     'arm py.Two.Both inline\n  effects(writes(*), releases on (p, q))',
+     'arm py.Two.Both inline\n  effects(writes(*))', [
+         (386, 3, 'Two.Both', 'effects: frame.Publish at py.Two.Done (spent(x)) may releases (a release that may drain the finalizer queue), which effects(writes(*)) does not declare'),
          (386, 52, 'Two.Both', "effects: frame.Publish at py.Two.Done: old(p) releases the binding p displaces when it names a local's home, which may run Python: declare releases on (p)"),
          (386, 59, 'Two.Both', "effects: frame.Publish at py.Two.Done: old(q) releases the binding q displaces when it names a local's home, which may run Python: declare releases on (q)"),
      ]),
@@ -872,7 +872,7 @@ family py.Q(dst: Dst)
 point py.Q.Done(current, next_head, clear) keep() spent() defs(dst);
 
 arm py.Q.Store inline
-  effects(writes, releases(nodrain) on (dst))
+  effects(writes(*), releases(nodrain) on (dst))
   feedback()
   exits(next)
 {
@@ -881,7 +881,7 @@ arm py.Q.Store inline
   cf.Exit next
 }
 """, [
-        (7, 19, 'Q.Store', "releases(nodrain) on (dst): the release of a local's binding may drain"),
+        (7, 22, 'Q.Store', "releases(nodrain) on (dst): the release of a local's binding may drain"),
     ]),
     ('h03 each body owner left live', """\
 macro val.Bad(%v: B)
@@ -937,7 +937,7 @@ macro val.Bad(%l: Obj<List>)
     ('h04 completion at redirect', """\
 leaf @eat(s: Src)
   -> Unit
-  effects(writes, releases)
+  effects(writes(*), releases)
   spends(s)
   pending;
 
@@ -950,7 +950,7 @@ family py.F(x: Src)
   exits(next, redirect);
 
 arm py.F.Bad split
-  effects(reads, writes, releases)
+  effects(reads, writes(*), releases)
   feedback()
   exits(next, redirect)
 {
@@ -1055,7 +1055,7 @@ arm py.F.Bad split
     ('h10 feedback through a block parameter', """\
 leaf @write(%f: Fb<Binary>)
   -> Unit
-  effects(writes)
+  effects(writes(*))
   feedback(write(entry))
   pending;
 
@@ -1063,7 +1063,7 @@ family py.F(fb: Fb<Binary>)
   exits(next);
 
 arm py.F.Bad shared
-  effects(writes)
+  effects(writes(*))
   feedback()
   exits(next)
 {
@@ -1098,7 +1098,7 @@ macro val.Bad(%o: O)
      """\
 leaf @write(%f: Fb<Binary>)
   -> Unit
-  effects(writes)
+  effects(writes(*))
   feedback(write(entry))
   pending;
 
@@ -1106,7 +1106,7 @@ family py.F(fb: Fb<Binary>)
   exits(next);
 
 arm py.F.Bad shared
-  effects(writes)
+  effects(writes(*))
   feedback()
   exits(next)
 {
@@ -1132,7 +1132,7 @@ point py.F.A(current, next_head, clear) keep() spent(x) defs(dst);
 point py.F.B(current, next_head, clear) keep() spent(x) defs(dst);
 
 arm py.F.Bad inline
-  effects(writes, releases on (dst))
+  effects(writes(*), releases on (dst))
   feedback()
   exits(next)
 {
@@ -1183,7 +1183,7 @@ arm py.F.Bad split
     ('row takes no destination', """\
 leaf @put(d: Dst, %v: O)
   -> Unit
-  effects(writes)
+  effects(writes(*))
   pending;
 
 macro val.M(d: Span<Dst>)
@@ -1198,7 +1198,7 @@ macro val.M(d: Span<Dst>)
     ('old of a local runs python', """\
 leaf @take(%fr: Frame, x: Local)
   cases(ok(%old: O), err(%e: Err))
-  effects(reads, writes, raises)
+  effects(reads, writes(*), raises)
   spends(x)
   pending;
 
@@ -1210,7 +1210,7 @@ point py.F.Unbound(current, site, pending) keep() spent(local) defs();
 point py.F.Done(current, next_head, clear) keep() spent(local) defs(local);
 
 arm py.F.Bad shared
-  effects(reads, writes, raises, releases)
+  effects(reads, writes(*), raises, releases)
   feedback()
   exits(next, raise)
 {
@@ -1223,7 +1223,7 @@ arm py.F.Bad shared
   cf.Exit next
 }
 """, [
-        (24, 40, 'F.Bad', "effects: frame.Publish at py.F.Done (old(local) closes a local's binding) may runs_python, which effects(reads, writes, raises, releases) does not declare"),
+        (24, 40, 'F.Bad', "effects: frame.Publish at py.F.Done (old(local) closes a local's binding) may runs_python, which effects(reads, writes(*), raises, releases) does not declare"),
     ]),
     ('vector binding operands', """\
 family py.F(dsts: Span<Dst>, srcs: Span<Src>, x: Src)
@@ -1232,7 +1232,7 @@ family py.F(dsts: Span<Dst>, srcs: Span<Src>, x: Src)
 point py.F.Done(current, next_head, clear) keep() spent(srcs) defs(dsts);
 
 arm py.F.Bad shared
-  effects(writes, releases)
+  effects(writes(*), releases)
   feedback()
   exits(next)
 {
@@ -1303,7 +1303,7 @@ arm py.F.Read inline
     ('optional operand', """\
 leaf @eat(s: Src)
   -> Unit
-  effects(writes, releases)
+  effects(writes(*), releases)
   spends(s)
   pending;
 
@@ -1319,7 +1319,7 @@ family py.F(x: Maybe<Src>)
 point py.F.Done(current, next_head, clear) keep() spent(x) defs();
 
 arm py.F.Bad shared
-  effects(writes, releases)
+  effects(writes(*), releases)
   feedback()
   exits(next)
 {
@@ -1347,7 +1347,7 @@ family py.F(dsts: Span<Dst>, srcs: Span<Src>, x: Src)
 point py.F.Done(current, next_head, clear) keep(x) spent(srcs) defs(dsts);
 
 arm py.F.Bad shared
-  effects(allocates, writes, releases)
+  effects(allocates, writes(*), releases)
   feedback()
   exits(next)
 {
@@ -1391,7 +1391,7 @@ family py.F(dsts: Span<Dst>, x: Src)
 point py.F.Done(current, next_head, clear) keep(x) spent() defs(dsts);
 
 arm py.F.Unretired shared
-  effects(allocates, writes)
+  effects(allocates, writes(*))
   feedback()
   exits(next)
 {
@@ -1403,7 +1403,7 @@ arm py.F.Unretired shared
 }
 
 arm py.F.Undeclared shared
-  effects(allocates, writes, releases)
+  effects(allocates, writes(*), releases)
   feedback()
   exits(next)
 {
@@ -1492,7 +1492,7 @@ class LanguageTests(unittest.TestCase):
     def test_owners_binding(self):
         src = dict((n, s) for n, s, _ in LANGUAGE_CASES)["owners binding retires"]
         src = src[:src.index("arm py.F.Unretired")] + src[src.index("arm py.F.Undeclared"):]
-        src = src.replace("  effects(allocates, writes, releases)",
+        src = src.replace("  effects(allocates, writes(*), releases)",
                           "  effects(allocates, writes, releases on (dsts), runs_python)")
         self.assertEqual(language_diagnostics(src), [])
 
@@ -1514,7 +1514,7 @@ class LanguageTests(unittest.TestCase):
             "^entry:\n  %present_src = call.Leaf @present_src(x) : Bool\n"
             "  cf.Branch %present_src -> ^Yes, ^No\n"
             "^No:\n  cf.Exit next\n^Yes:\n  %v = frame.Use x : B", 1)
-        tested = tested.replace("shared\n  effects(writes", "shared\n  effects(reads, writes", 1)
+        tested = tested.replace("shared\n  effects(writes(*)", "shared\n  effects(reads, writes(*)", 1)
         self.assertEqual(language_diagnostics(tested), [])
 
     def test_binding_values_are_operands(self):
@@ -1550,7 +1550,7 @@ family py.F(dst: Dst, x: Src)
 point py.F.Done(current, next_head, clear) keep() spent(x) defs(dst);
 
 arm py.F.Bad inline
-  effects(writes, releases on (dst))
+  effects(writes(*), releases on (dst))
   feedback()
   exits(next)
 {
@@ -1580,7 +1580,7 @@ leaf @keep_o(%o: O)
   pending;
 
 arm py.H.A inline
-  effects(writes, releases, raises)
+  effects(writes(*), releases, raises)
   feedback()
   exits(next, raise)
 {
@@ -1619,7 +1619,7 @@ extern primitive val.Admits(%v: B)
 
 leaf @push(%t: Thread, fn: Src, a: Args)
   -> NewFrame
-  effects(writes, releases)
+  effects(writes(*), releases)
   spends(fn, a)
   pending;
 
@@ -1645,7 +1645,7 @@ point py.R.ConsumerFailed(consumer, saved_origin, pending) keep() spent(value) d
 
 leaf @mark_departure()
   -> Unit
-  effects(writes)
+  effects(writes(*))
   pending;
 
 extern primitive val.CallerOf(%f: Frame)
@@ -1655,7 +1655,7 @@ extern primitive val.CallerOf(%f: Frame)
 
 leaf @unlink(%t: Thread, %f: Frame)
   -> DeadFrame
-  effects(writes)
+  effects(writes(*))
   pending;
 
 leaf @retire_frame(%t: Thread, %d: DeadFrame)
@@ -1665,7 +1665,7 @@ leaf @retire_frame(%t: Thread, %d: DeadFrame)
 
 leaf @deliver(%c: Frame, %v: O)
   -> Head
-  effects(writes)
+  effects(writes(*))
   pending;
 
 leaf @gen_return(%t: Thread, %v: O)
@@ -1708,7 +1708,7 @@ arm py.R.Generator split select(generator_frame)
 }
 
 arm py.R.External split select(entry_frame)
-  effects(writes)
+  effects(writes(*))
   feedback()
   exits(exit)
 {
@@ -1786,8 +1786,8 @@ TRANSFER_CASES = [
          (32, 3, 'K.Exact', 'points: exit enter resume K.Returned: dst is defined by frame.Publish at py.K.Early at t.rop:30 before the frame resumes there; the resumption defines it'),
      ]),
     ('spent source missing',
-     '  -> NewFrame\n  effects(writes, releases)\n  spends(fn, a)',
-     '  -> NewFrame\n  effects(writes, releases)\n  spends(fn)', [
+     '  -> NewFrame\n  effects(writes(*), releases)\n  spends(fn, a)',
+     '  -> NewFrame\n  effects(writes(*), releases)\n  spends(fn)', [
          (29, 3, 'K.Exact', 'points: exit enter resume K.Returned: K.Returned lists a in spent, but a is intact'),
      ]),
     ('return unpinned',
@@ -1966,10 +1966,10 @@ UNWIND_CASES = [
      ]),
     ('unwind without raises',
      '  effects(runs_python, raises)\n  feedback()',
-     '  effects(writes)\n  feedback()', [
-         (20, 3, 'U.Restore', 'effects: call.Leaf @restore may raises, which effects(writes) does not declare'),
-         (20, 3, 'U.Restore', 'effects: call.Leaf @restore may runs_python, which effects(writes) does not declare'),
-         (22, 3, 'U.Restore', 'effects: cf.Exit unwind may raises, which effects(writes) does not declare'),
+     '  effects(writes(*))\n  feedback()', [
+         (20, 3, 'U.Restore', 'effects: call.Leaf @restore may raises, which effects(writes(*)) does not declare'),
+         (20, 3, 'U.Restore', 'effects: call.Leaf @restore may runs_python, which effects(writes(*)) does not declare'),
+         (22, 3, 'U.Restore', 'effects: cf.Exit unwind may raises, which effects(writes(*)) does not declare'),
      ]),
     ('unwind in a transfer row',
      '  cases(err(%x: Err))\n  effects(runs_python, raises)\n  c RESTORE as raised',
@@ -2019,7 +2019,7 @@ leaf @next_index(%c: B)
     contract: "c");
 
 arm py.G.Step split
-  effects(reads, allocates, writes, releases on (item))
+  effects(reads, allocates, writes(*), releases on (item))
   feedback()
   exits(next, branch)
 {
@@ -2042,7 +2042,7 @@ family py.W(window: SendWindow)
 point py.W.Done(current, next_head, clear) keep(window.receiver) spent(window.cursor, window.value) defs();
 
 arm py.W.Drop shared
-  effects(writes, releases)
+  effects(writes(*), releases)
   feedback()
   exits(next)
 {
@@ -2059,7 +2059,7 @@ point py.O.Done(current, next_head, clear) keep() spent(source, pair) defs(pair)
 point py.O.Failed(current, site, pending) keep(pair, source) spent() defs();
 
 arm py.O.Open shared
-  effects(reads, writes, releases)
+  effects(reads, writes(*), releases)
   feedback()
   exits(next)
 {
@@ -2118,9 +2118,9 @@ GROUPS_CASES = [
          (53, 42, 'W.Drop', 'publish: spent(window.cursor) is retired twice: a repeated operand makes one claim on its temporary'),
      ]),
     ('cursor release undeclared',
-     'arm py.W.Drop shared\n  effects(writes, releases)',
-     'arm py.W.Drop shared\n  effects(writes)', [
-         (53, 3, 'W.Drop', 'effects: frame.Publish at py.W.Done (spent(window.value), spent(window.cursor)) may releases (a release that may drain the finalizer queue), which effects(writes) does not declare'),
+     'arm py.W.Drop shared\n  effects(writes(*), releases)',
+     'arm py.W.Drop shared\n  effects(writes(*))', [
+         (53, 3, 'W.Drop', 'effects: frame.Publish at py.W.Done (spent(window.value), spent(window.cursor)) may releases (a release that may drain the finalizer queue), which effects(writes(*)) does not declare'),
      ]),
     ('vacant names no operand',
      'vacant(pair.cursor)',
@@ -2198,12 +2198,12 @@ point py.S.Failed(current, site, pending) keep(window.receiver, window.cursor) s
 
 leaf @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
   cases(entered(%c: NewFrame), err(%e: Err))
-  effects(reads, writes, raises)
+  effects(reads, writes(*), raises)
   ensures(entered.generator_frame(c))
   c ENTER_GENERATOR as pointer_or_raised
   evidence(
     review: "r",
-    contract: "c");
+    contract: "writes(*): a test fixture. c");
 
 arm py.S.Generator split
   effects(runs_python, reads, writes, raises, switches_frame)
@@ -2221,7 +2221,7 @@ arm py.S.Generator split
 }
 
 arm py.S.Complete completion(py.S.Yielded) split
-  effects(writes, releases on (completed))
+  effects(writes(*), releases on (completed))
   feedback()
   exits(branch)
 {
@@ -2235,7 +2235,7 @@ arm py.S.Complete completion(py.S.Yielded) split
 
 COMPLETE_SECOND = """\
 arm py.S.Twice completion(py.S.Yielded) split
-  effects(writes, releases on (completed))
+  effects(writes(*), releases on (completed))
   feedback()
   exits(branch)
 {
@@ -2283,7 +2283,7 @@ COMPLETE_CASES = [
      ]),
     ('two plain completions',
      '  cf.Exit branch(%done)\n}\n',
-     '  cf.Exit branch(%done)\n}\n\narm py.S.Twice completion(py.S.Yielded) split\n  effects(writes, releases on (completed))\n  feedback()\n  exits(branch)\n{\n^entry(%v: O):\n  frame.Publish {completed = %v} retire [spent window.receiver, spent window.cursor,\n      old completed] at py.S.Completed\n  cf.Exit branch(%done)\n}\n', [
+     '  cf.Exit branch(%done)\n}\n\narm py.S.Twice completion(py.S.Yielded) split\n  effects(writes(*), releases on (completed))\n  feedback()\n  exits(branch)\n{\n^entry(%v: O):\n  frame.Publish {completed = %v} retire [spent window.receiver, spent window.cursor,\n      old completed] at py.S.Completed\n  cf.Exit branch(%done)\n}\n', [
          (45, 1, 'S.Twice', 'S has two plain completions (S.Complete, S.Twice)'),
      ]),
     ('a generator entered without complete',
@@ -2526,12 +2526,12 @@ class PilotTests(unittest.TestCase):
         branch_observed = at("truth.rop", "cf.Raise py.BranchTruth.Failed, %saved", 3, last=True)
         mutations = [
             # The call and its generated failure edge both allocate
-            ("add.rop", "  effects(writes, allocates, releases on (dst))\n",
-             "  effects(writes, releases on (dst))\n",
+            ("add.rop", "  effects(writes(Frame.slots), allocates, releases on (dst))\n",
+             "  effects(writes(Frame.slots), releases on (dst))\n",
              [f"{box}: Add.Int: effects: call.Leaf @box_i64 may allocates, which "
-              "effects(writes, releases on (dst)) does not declare",
+              "effects(writes(Frame.slots), releases on (dst)) does not declare",
               f"{box}: Add.Int: effects: cf.Raise may allocates, which "
-              "effects(writes, releases on (dst)) does not declare"]),
+              "effects(writes(Frame.slots), releases on (dst)) does not declare"]),
             ("add.rop", "point py.Add.OpFailed(current, site, pending) keep() spent(y, x) defs();",
              "point py.Add.OpFailed(current, site, pending) keep(x, y) spent() defs();",
              [f"{raise_ext}: Add.Extended: points: raise at Add.OpFailed: Add.OpFailed "

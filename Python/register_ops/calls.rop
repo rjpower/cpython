@@ -72,14 +72,15 @@ macro obj.FunctionVersion(%fn: B, %f: Fb<Call>)
 // reference; the last callable's address is compared, never dereferenced.
 leaf @record_call_target(%fn: B, %f: Fb<Call>)
   -> Unit
-  effects(writes)
+  effects(writes(CallEntry.*))
   feedback(write(entry.target), write(entry.count))
   c _PyRop_RecordCallTarget as unit inline
   evidence(
     review: "Item 11. A function's identity is its version, so closures of one code are one"
             "target; a shared entry is skipped.",
     contract: "Reads the callable's value bits, writes the two fields; the key is worked out of"
-              "line. No memory, no Python, no failure, no reference kept.");
+              "line. No memory, no Python, no failure, no reference kept."
+              "Writes: the entry's seen.key, seen.count and seen.last (_PyRop_RecordCallTarget); seen.last has no declared field.");
 
 // The callee's facts (`entry.callee`) follow from the code that the version
 // guard pins: classification checked co_argcount against the site's
@@ -322,7 +323,7 @@ leaf @init_frame_ready(%t: Thread, %fn: B)
 // operands still in their homes are closed with the exception set aside.
 leaf @push_init(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
-  effects(reads, writes, allocates, raises)
+  effects(reads, writes(Frame.*, Thread.*), allocates, raises)
   spends(fn, a)
   c _PyRop_PushInit as pointer_or_raised
   evidence(
@@ -330,7 +331,8 @@ leaf @push_init(%t: Thread, %f: Frame, fn: Src, a: Args)
             "in their homes on failure (_PyEval_call_release_rest).",
     contract: "The allocation may collect, and a finalizer may run Python before anything moves;"
               "the cache was counted first.  A failure's closes queue their finalizers.  The child"
-              "is current on return: its previous frame is the cleanup frame.");
+              "is current on return: its previous frame is the cleanup frame."
+              "Writes: the caller's return_slot, return_pc and operand homes, the shim and __init__ frames, the thread's frame chain and arena (_PyEval_CreateInitFrame, _PyFrame_PushUnchecked).");
 
 // The generator that a call of a generator function creates, with no frame of
 // the thread: the operands fill the generator's frame, and the code's prologue
@@ -368,7 +370,7 @@ leaf @python_target(%t: Thread, %f: Frame, fn: Src, a: Args)
 // (defaults, *args, **kwargs); the operands move or are counted
 leaf @push_python(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
-  effects(reads, writes, allocates, raises)
+  effects(reads, writes(Frame.*, Thread.*, BindPlan.*, Code.*), allocates, raises)
   spends(fn, a)
   c _PyRop_PushPython as pointer_or_raised
   evidence(
@@ -377,7 +379,8 @@ leaf @push_python(%t: Thread, %f: Frame, fn: Src, a: Args)
             "closed with the exception set aside.",
     contract: "The child is current on return and the method operand of an expanded bound method"
               "was released with it current, as the old call did; its finalizer is queued.  A"
-              "binding error raises.");
+              "binding error raises."
+              "Writes: the caller's return_slot, return_pc and operand homes, the child frame, the thread's frame chain and arena, exec->call_plan (_PyBindPlan_ForCall) and a first-use lowering of the code (_PyCode_GetExec); Frame, Thread and Code fields beyond the declared ones are covered by the whole layout.");
 
 // The vectorcall of a native callee (or of anything call_native is given) on
 // the operands in their homes, which it borrows: a temporary cannot change,
@@ -392,7 +395,7 @@ leaf @call_native(%t: Thread, %f: Frame, fn: Src, a: Args)
 
 leaf @retire_failed_args(%f: Frame, fn: Src, a: Args, %e: Err)
   -> Err
-  effects(writes, releases(nodrain))
+  effects(writes(Frame.slots), releases(nodrain))
   spends(fn, a)
   c _PyRop_RetireFailedArgs as handle
   evidence(
@@ -400,7 +403,8 @@ leaf @retire_failed_args(%f: Frame, fn: Src, a: Args, %e: Err)
             "pending exception set aside.",
     contract: "Closes each temporary operand and the callable; their finalizers are queued.  The"
               "exception is pending again on return."
-              "Drains nothing: its closes queue finalizers for a later drain point.");
+              "Drains nothing: its closes queue finalizers for a later drain point."
+              "Writes: the temporaries' homes, emptied by _PyFrame_TakeHome; the pending exception is set aside and put back.");
 
 // Whether the word polls after its call: a flag of the word, folded where the
 // word is compiled
@@ -461,7 +465,7 @@ leaf @generator_frame(%f: Frame)
 // mode fills the site's entry and answers with the arm the call stands for
 leaf @classify_call(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
   cases(exact(), bound_exact(), init(), generator(), plan(), plan_generator(), bound_general(), type_1(), str_1(), tuple_1(), builtin_class(), builtin_o(), builtin_fast(), builtin_fast_keywords(), len(), isinstance(), list_append(), descriptor_o(), descriptor_fast(), descriptor_fast_keywords(), descriptor_noargs(), other())
-  effects(reads, writes)
+  effects(reads, writes(CallEntry.*, Type.version, HeapType.*, Function.version, Code.*))
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyCall as case_index
   evidence(
@@ -471,7 +475,8 @@ leaf @classify_call(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
             "cases, the native specializations follow (CALL_TYPE_1 to"
             "CALL_METHOD_DESCRIPTOR_FAST), anything else is other.",
     contract: "Writes the site's entry (func_version, type_version, the type's init cache, the"
-              "binding plan) and sets no handler.  No Python runs.");
+              "binding plan) and sets no handler.  No Python runs."
+              "Writes: the site's entry (memset, func_version, type_version, plan, callee), the callee type's version tag, the type's cached __init__ (_PyType_CacheInitForSpecialization), a function version and the lowering of the callee's code (prepare_function_exec).");
 
 // The native callees (bytecodes.c of golden87 684a98eb30e, CALL_TYPE_1 to
 // CALL_METHOD_DESCRIPTOR_FAST): guards that read the callable and the call's
@@ -684,13 +689,14 @@ leaf @call_isinstance(%f: Frame, a: Args)
 
 leaf @call_list_append(%f: Frame, a: Args)
   -> O
-  effects(allocates, writes)
+  effects(allocates, writes(List.*))
   c _PyRop_CallListAppend as value_or_null
   evidence(
     review: "Item 4. ceval.c: _CALL_LIST_APPEND.",
     contract: "The list takes a count of the argument, which stays the frame's until the call"
               "publishes its result; the list's lock is held across the append. The result is"
-              "None.");
+              "None."
+              "Writes: the list's size and item array, with allocated on a resize (_PyList_AppendTakeValue, list_resize); allocated has no declared field.");
 
 leaf @call_builtin_o(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(ok(%z: O), err(%e: Err))
@@ -745,7 +751,7 @@ leaf @call_descriptor_noargs(%t: Thread, %f: Frame, fn: Src, a: Args)
 
 macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
-  effects(reads, writes)
+  effects(reads, writes(CallEntry.*, Code.*, Function.version, HeapType.*, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -875,12 +881,13 @@ leaf @previous_frame(%f: Frame)
 // The frame leaves the recursion budget and the thread's frame chain
 leaf @depart(%t: Thread, %f: Frame)
   -> DeadFrame
-  effects(writes)
+  effects(writes(Thread.*))
   c _PyRop_Depart as pointer
   evidence(
     review: "P4. ceval.c: DTRACE_FUNCTION_RETURN, _Py_LeaveRecursiveCallPy, then current_frame ="
             "previous (GH-99729: unlink before clearing).",
-    contract: "Writes the thread state; no failure, no callback.");
+    contract: "Writes the thread state; no failure, no callback."
+              "Writes: the thread's recursion budget and current_frame (_PyRop_Depart); current_frame has no declared field.");
 
 leaf @retire_frame(%t: Thread, %d: DeadFrame)
   -> Unit
@@ -980,12 +987,13 @@ leaf @generator_return_empty(%c: Frame, %v: O, %d: DeadFrame)
 // The evaluator's entry frame: the value leaves the activation
 leaf @leave_activation(%t: Thread, %f: Frame)
   -> Unit
-  effects(writes)
+  effects(writes(Thread.*))
   requires(entry_frame(f))
   c _PyRop_LeaveActivation as unit
   evidence(
     review: "P4. ceval.c: INTERPRETER_EXIT's current_frame = frame->previous.",
-    contract: "Writes the thread state; no failure, no callback.");
+    contract: "Writes the thread state; no failure, no callback."
+              "Writes: the thread's current_frame (_PyRop_LeaveActivation); no declared field.");
 
 // Arms
 
@@ -1130,7 +1138,7 @@ arm py.Call.Generic split
 }
 
 arm py.InitResult.Check split
-  effects(writes, allocates, raises, releases)
+  effects(writes(Frame.slots), allocates, raises, releases)
   feedback()
   exits(next, raise)
 {
@@ -1326,7 +1334,7 @@ arm py.Return.Observed split observes
 }
 
 arm py.Return.External split select(entry_frame)
-  effects(writes)
+  effects(writes(Frame.slots, Thread.*))
   feedback()
   exits(exit)
 {
@@ -1388,12 +1396,13 @@ leaf @python_target_held(%t: Thread, %f: Frame, %fo: O, a: Args)
 
 leaf @push_python_held(%t: Thread, %f: Frame, fn: Src, %fo: O, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
-  effects(reads, writes, allocates, raises)
+  effects(reads, writes(Frame.*, Thread.*, BindPlan.*, Code.*), allocates, raises)
   spends(fn, a)
   c _PyRop_PushPythonHeld as pointer_or_raised
   evidence(
     review: "2A. ceval_call.c: _PyRop_PushPython on the held callable.",
-    contract: "As push_python; takes the held callable on both cases.");
+    contract: "As push_python; takes the held callable on both cases."
+              "Writes: as push_python (_PyRop_PushPythonHeld calls _PyRop_PushPython).");
 
 leaf @call_native_observed_held(%t: Thread, %f: Frame, %at: Site, fn: Src, %fo: O, a: Args)
   cases(ok(%z: O), err(%e: Err))
@@ -1405,13 +1414,14 @@ leaf @call_native_observed_held(%t: Thread, %f: Frame, %at: Site, fn: Src, %fo: 
 
 leaf @retire_failed_held(%f: Frame, fn: Src, %fo: O, a: Args, %e: Err)
   -> Err
-  effects(writes, releases(nodrain))
+  effects(writes(Frame.slots), releases(nodrain))
   spends(fn, a)
   c _PyRop_RetireFailedHeld as handle
   evidence(
     review: "2A. ceval_call.h: _PyRop_RetireFailedArgs, and the held callable closed.",
     contract: "As retire_failed_args; closes the held callable."
-              "Drains nothing: its closes queue finalizers for a later drain point.");
+              "Drains nothing: its closes queue finalizers for a later drain point."
+              "Writes: as retire_failed_args (_PyRop_RetireFailedHeld).");
 
 leaf @hold_kwargs(%f: Frame, a: Args)
   -> O
@@ -1423,13 +1433,14 @@ leaf @hold_kwargs(%f: Frame, a: Args)
 
 leaf @retire_failed_held_ex(%f: Frame, fn: Src, %fo: O, %ko: O, a: Args, %e: Err)
   -> Err
-  effects(writes, releases(nodrain))
+  effects(writes(Frame.slots), releases(nodrain))
   spends(fn, a)
   c _PyRop_RetireFailedHeldEx as handle
   evidence(
     review: "2A. ceval_call.h: _PyRop_RetireFailedArgs, and the held callable and kwargs closed.",
     contract: "As retire_failed_args; closes the held callable and kwargs."
-              "Drains nothing: its closes queue finalizers for a later drain point.");
+              "Drains nothing: its closes queue finalizers for a later drain point."
+              "Writes: as retire_failed_args (_PyRop_RetireFailedHeldEx).");
 
 // CallEx rows
 
@@ -1447,7 +1458,7 @@ leaf @star_tuple(%t: Thread, %f: Frame, fn: Src, a: Args)
 // place; the operands and the tuple are released once it is current
 leaf @push_python_ex(%t: Thread, %f: Frame, fn: Src, %fo: O, %ko: O, %tup: O, a: Args, %fb: Fb<Call>)
   cases(entered(%c: NewFrame), err(%e: Err))
-  effects(reads, writes, allocates, raises)
+  effects(reads, writes(Frame.*, Thread.*, BindPlan.*, Code.*), allocates, raises)
   feedback(read(entry.func_version), read(entry.plan))
   spends(fn, a)
   c _PyRop_PushPythonEx as pointer_or_raised
@@ -1456,7 +1467,8 @@ leaf @push_python_ex(%t: Thread, %f: Frame, fn: Src, %fo: O, %ko: O, %tup: O, a:
             "eval_frame_push_and_init_ex_code with one code snapshot).",
     contract: "Takes the held callable, the held kwargs and the tuple on both cases; on failure"
               "the operands are closed with the exception set aside.  The operands stay in their"
-              "homes while the binding runs.");
+              "homes while the binding runs."
+              "Writes: as push_python, for the frame of a call with unpacked arguments (rop_push_python_ex).");
 
 leaf @call_native_ex(%t: Thread, %f: Frame, %fo: O, %ko: O, %tup: O, a: Args)
   cases(ok(%z: O), err(%e: Err))
@@ -1503,11 +1515,12 @@ leaf @kwargs_pending(%f: Frame, x: Local)
 // The dict that the pending binding stands for; the pending state is cleared
 leaf @new_kwargs(%f: Frame, x: Local)
   -> O
-  effects(allocates, writes)
+  effects(allocates, writes(Frame.*))
   c _PyRop_NewKwargs as value_or_null
   evidence(
     review: "2A. frame.c: _PyFrame_MaterializeKwargs, without the store of the home.",
-    contract: "PyDict_New runs no Python; the state is cleared only on success.");
+    contract: "PyDict_New runs no Python; the state is cleared only on success."
+              "Writes: the frame's pending_kwargs (_PyRop_NewKwargs); no declared field.");
 
 arm py.MaterializeKwargs.Pending split
   effects(reads, writes, allocates, releases, runs_python)
@@ -1533,7 +1546,7 @@ arm py.MaterializeKwargs.Pending split
 // have a binding plan for the function, which this writes in the site's entry
 leaf @classify_call_kw(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
   cases(plan(), generator(), bound(), nonpy(), other())
-  effects(reads, writes)
+  effects(reads, writes(CallEntry.*, Type.version, Function.version, Code.*))
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyCallKw as case_index
   evidence(
@@ -1542,7 +1555,8 @@ leaf @classify_call_kw(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
             "of one is bound (CALL_KW_BOUND_METHOD), any other callable that is no function and no"
             "method is nonpy (CALL_KW_NON_PY); the rest is other.",
     contract: "Writes the site's entry (callable_type_version, func_version, plan) and sets no"
-              "handler.  No Python runs.");
+              "handler.  No Python runs."
+              "Writes: the site's entry, type and function versions and the lowering of the callee's code (_PyRop_ClassifyCallKw, prepare_function_exec).");
 
 // Every test of the binding that precedes a change: the plan holds for this
 // call's self slot, the arena has room, the function's defaults and
@@ -1562,7 +1576,7 @@ leaf @plan_fits(%t: Thread, %f: Frame, %fn: B, a: Args, %fb: Fb<Call>)
 // the plan does not fit binds as push_python does.
 leaf @push_plan(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   cases(entered(%c: NewFrame), err(%e: Err))
-  effects(reads, writes, allocates, raises)
+  effects(reads, writes(Frame.*, Thread.*, BindPlan.*, Code.*), allocates, raises)
   feedback(read(entry.plan))
   spends(fn, a)
   requires(obj.IsExact(fn, function))
@@ -1572,7 +1586,8 @@ leaf @push_plan(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
             "precedes any change, _PyRop_PushPython.",
     contract: "The binder's tests decide: a decline changes nothing and the call binds generally. "
               "The **kwargs dict and the *args tuple allocate, and a failure closes the operands"
-              "with the exception set aside.");
+              "with the exception set aside."
+              "Writes: as push_python (call_bind_core, with the fallback to _PyRop_PushPython).");
 
 // The callable is neither a function nor a bound method: CallKw.NonPy
 leaf @not_python_callable(%fn: B)
@@ -1600,7 +1615,7 @@ leaf @plan_generator(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
 
 macro fb.AdaptBeforeUseCallKw(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
-  effects(reads, writes)
+  effects(reads, writes(CallEntry.*, Code.*, Function.version, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -1750,7 +1765,7 @@ arm py.Call.BoundGeneral split
 // the callee on the operands in their homes, and publishes the result
 
 arm py.Call.Type1 split over(locals: LT; rest)
-  effects(writes, reads, releases on (dst), allocates)
+  effects(writes(Frame.slots), reads, releases on (dst), allocates)
   feedback()
   exits(next, miss)
 {
@@ -1998,7 +2013,7 @@ arm py.Call.Isinstance split over(locals: TT; rest)
 }
 
 arm py.Call.ListAppend split
-  effects(reads, allocates, writes, releases on (dst))
+  effects(reads, allocates, writes(Frame.slots, List.*), releases on (dst))
   feedback()
   exits(next, miss)
 {
@@ -2337,18 +2352,19 @@ leaf @not_py_callable_ex(%fn: B)
 // sees in the site's entry
 leaf @classify_call_ex(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
   cases(py(), nonpy(), other())
-  effects(reads, writes)
+  effects(reads, writes(CallEntry.*))
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyCallEx as case_index
   evidence(
     review: "2A. specialize.c: the old _Py_Specialize_CallFunctionEx: a function with the standard"
             "vectorcall is py (CALL_EX_PY), any other object nonpy (CALL_EX_NON_PY_GENERAL).",
     contract: "Writes the site's entry (callable_type_version, func_version, plan) and sets no"
-              "handler.  No Python runs.");
+              "handler.  No Python runs."
+              "Writes: the site's entry (memset, callable_type_version, plan, func_version) (_PyRop_ClassifyCallEx, _PyBindPlan_Init).");
 
 macro fb.AdaptBeforeUseCallEx(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
-  effects(reads, writes)
+  effects(reads, writes(CallEntry.*, Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

@@ -27,9 +27,9 @@ typedef struct {
 
 /* The position of the case among the cases of classify_global: module,
    builtin, none */
-extern int _PyGlobal_Classify(_PyInterpreterFrame *frame, _PyInstr *site,
-                              const _PyFbGlobal *fb, PyObject *name,
-                              _PyGlobalRecipe *recipe);
+PyAPI_FUNC(int) _PyGlobal_Classify(_PyInterpreterFrame *frame, _PyInstr *site,
+                                   const _PyFbGlobal *fb, PyObject *name,
+                                   _PyGlobalRecipe *recipe);
 
 #ifdef __cplusplus
 }

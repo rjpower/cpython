@@ -351,6 +351,30 @@ class CallTests(unittest.TestCase):
             print(loop(a, 500), a.t)
         """)
 
+    def test_method_call_keeps_counts(self):
+        # GetMethod reads the function from the class dict as a borrow of
+        # its pointer (val.FromObject), and the call takes a count of it:
+        # the function's and the receiver's counts balance
+        out = self.check("""
+            class A:
+                def m(self, x):
+                    return x + 1
+            def loop(a, n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += a.m(i)
+                    i += 1
+                return s
+            a = A()
+            f = A.__dict__["m"]
+            loop(a, 500)
+            before = sys.getrefcount(f), sys.getrefcount(a)
+            r = loop(a, 500) + loop(a, 500)
+            print(r, (sys.getrefcount(f), sys.getrefcount(a)) == before)
+        """)
+        self.assertEqual(out[-1], "250500 True")
+
     def test_residual_recursion(self):
         # The callee recurses: the log has its entry and a residual call
         # inside it; the trace calls it once per iteration

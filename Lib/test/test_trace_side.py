@@ -316,13 +316,13 @@ class LimitTests(unittest.TestCase):
     def test_exit_whose_side_trace_aborts_is_blacklisted(self):
         got = run("""
             # The loop's end exit grows a side trace that never reaches the
-            # header again: the function returns, and each recording aborts
-            for _ in range(3):
-                branching(100, 100)
+            # header again: the function returns, and each recording aborts.
+            # The count starts before the first call: which call compiles
+            # the root depends on the loops that ran before it
             def aborts():
                 return t.trace_aborts().get("return", 0)
             start = aborts()
-            for _ in range(200):
+            for _ in range(203):
                 branching(100, 100)
             tree = tree_of(branching)
             ends = [x for x in tree[0]["exits"] if x["aborts"]]
@@ -332,7 +332,7 @@ class LimitTests(unittest.TestCase):
         ends, aborted = got
         # Thresholds 1, 2, 4 and 8 exits: four recordings, then no more
         self.assertEqual(ends, [(4, 0, False)])
-        self.assertGreaterEqual(aborted, 3)
+        self.assertGreaterEqual(aborted, 4)
         self.assertLess(aborted, 10)
 
 

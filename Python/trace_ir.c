@@ -474,6 +474,90 @@ _PyTraceIR_Writes(const _PyTraceIR *ir, uint32_t k)
     return 0;
 }
 
+void
+_PyTraceWrites_Begin(_PyTraceWrites *w, const _PyTraceIR *ir)
+{
+    memset(w, 0, sizeof(*w));
+    w->ir = ir;
+}
+
+void
+_PyTraceWrites_Fini(_PyTraceWrites *w)
+{
+    for (int f = 0; f < _PyTRACE_FIELD_COUNT; f++) {
+        PyMem_RawFree(w->pos[f]);
+        w->pos[f] = NULL;
+    }
+}
+
+static int
+writes_append(_PyTraceWrites *w, int f, uint32_t k)
+{
+    if (grow((void **)&w->pos[f], &w->cap[f], w->n[f], 1, sizeof(uint32_t)) < 0) {
+        return -1;
+    }
+    w->pos[f][w->n[f]++] = k;
+    return 0;
+}
+
+int
+_PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
+{
+    const _PyTraceIns *ins = &w->ir->ins[k];
+    if (is_store(ins->op)) {
+        return writes_append(w, ins->field, k);
+    }
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    for (int i = 0; i < _PyTRACE_FIELD_WORDS; i++) {
+        for (uint64_t bits = info->writes[i]; bits != 0; bits &= bits - 1) {
+            int f = i * 64 + __builtin_ctzll(bits);
+            if (f < _PyTRACE_FIELD_COUNT && writes_append(w, f, k) < 0) {
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+int
+_PyTraceWrites_Init(_PyTraceWrites *w, const _PyTraceIR *ir)
+{
+    _PyTraceWrites_Begin(w, ir);
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        if (_PyTraceWrites_Add(w, k) < 0) {
+            _PyTraceWrites_Fini(w);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+uint32_t
+_PyTraceWrites_Between(const _PyTraceWrites *w, const _PyTraceAccess *a, uint32_t from,
+                       uint32_t to, uint32_t loop, const uint8_t *removed)
+{
+    if (loop != UINT32_MAX && from < loop && loop <= to) {
+        to = UINT32_MAX;
+    }
+    const uint32_t *pos = w->pos[a->field];
+    uint32_t lo = 0, hi = w->n[a->field];
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (pos[mid] <= from) {
+            lo = mid + 1;
+        }
+        else {
+            hi = mid;
+        }
+    }
+    for (uint32_t i = lo; i < w->n[a->field] && pos[i] < to; i++) {
+        if ((removed == NULL || !removed[pos[i]]) && _PyTraceIR_MayWrite(w->ir, pos[i], a)) {
+            return pos[i];
+        }
+    }
+    return UINT32_MAX;
+}
+
 int
 _PyTraceIR_Spends(const _PyTraceIR *ir, uint32_t k, int i)
 {
@@ -607,9 +691,12 @@ test_holds(const _PyTraceKinds *w, _PyTraceRef cond)
 typedef struct {
     const _PyTraceIR *ir;
     uint32_t loop;          // trace.Loop, or UINT32_MAX
-    uint32_t *writes;       // the instructions that write a field, in order
-    uint32_t nwrites;
+    _PyTraceWrites writes;
     uint8_t *live;          // an owner the trace holds
+    /* The owners the trace has held, in order of definition; a snapshot's
+     * check drops those it no longer holds (live clear) */
+    uint32_t *held;
+    uint32_t nheld;
     uint8_t *guarded;       // bit 0: a guard proved it true; bit 1: false
     uint16_t *count;
     _PyTraceKinds kinds;
@@ -623,16 +710,28 @@ typedef struct {
 static uint32_t
 write_between(pass_check *pc, const _PyTraceAccess *a, uint32_t from, uint32_t to)
 {
-    int round = pc->loop != UINT32_MAX && from < pc->loop && pc->loop <= to;
-    for (uint32_t i = 0; i < pc->nwrites; i++) {
-        uint32_t w = pc->writes[i];
-        int between = w > from && w < to;
-        if ((between || (round && w > pc->loop)) &&
-            _PyTraceIR_MayWrite(pc->ir, w, a)) {
-            return w;
+    return _PyTraceWrites_Between(&pc->writes, a, from, to, pc->loop, NULL);
+}
+
+/* Instruction k's owner: each k comes once, in trace order */
+static void
+hold(pass_check *pc, uint32_t k)
+{
+    pc->live[k] = 1;
+    pc->held[pc->nheld++] = k;
+}
+
+/* Drops the owners the trace no longer holds from the held list */
+static void
+prune_held(pass_check *pc)
+{
+    uint32_t j = 0;
+    for (uint32_t i = 0; i < pc->nheld; i++) {
+        if (pc->live[pc->held[i]]) {
+            pc->held[j++] = pc->held[i];
         }
     }
-    return UINT32_MAX;
+    pc->nheld = j;
 }
 
 /* A use of v at instruction k: an interior borrow must not have been
@@ -706,8 +805,10 @@ check_snapshot(pass_check *pc, uint32_t k)
         }
         pc->count[v]++;
     }
-    for (uint32_t v = 0; v < k && rc == 0; v++) {
-        if (pc->live[v] && pc->count[v] != 1 && !_PyTraceKinds_Uncounted(&pc->kinds, v) &&
+    prune_held(pc);
+    for (uint32_t i = 0; i < pc->nheld && rc == 0; i++) {
+        uint32_t v = pc->held[i];
+        if (pc->count[v] != 1 && !_PyTraceKinds_Uncounted(&pc->kinds, v) &&
             !(pc->count[v] == 0 && home_keeps(ir, s, v))) {
             rc = fail(pc->msg, pc->size, pc->count[v] ? "%%%u: snapshot %u writes the owner "
                       "%%%u twice" : "%%%u: snapshot %u loses the owner %%%u",
@@ -813,7 +914,7 @@ check_pass_ins(pass_check *pc, uint32_t k)
         return -1;
     }
     if (owner(ir, k)) {
-        pc->live[k] = 1;
+        hold(pc, k);
     }
     _PyTraceKinds_Step(&pc->kinds, k);
     if (ins->op == _PyTRACE_OP_trace_Guard) {
@@ -865,12 +966,14 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
 {
     pass_check pc = {.ir = ir, .loop = UINT32_MAX, .msg = msg, .size = size};
     uint32_t n = ir->nins;
-    pc.writes = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
+    _PyTraceWrites_Begin(&pc.writes, ir);
     pc.live = PyMem_RawCalloc(n + 1, 1);
     pc.guarded = PyMem_RawCalloc(n + 1, 1);
     pc.count = PyMem_RawCalloc(n + 1, sizeof(uint16_t));
+    pc.held = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
     int rc = -1;
-    if (pc.writes == NULL || pc.live == NULL || pc.guarded == NULL || pc.count == NULL ||
+    if (pc.live == NULL || pc.guarded == NULL || pc.count == NULL || pc.held == NULL ||
+        _PyTraceWrites_Init(&pc.writes, ir) < 0 ||
         _PyTraceKinds_Init(&pc.kinds, ir) < 0) {
         fail(msg, size, "out of memory");
         goto done;
@@ -878,9 +981,6 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
     for (uint32_t k = 0; k < n; k++) {
         if (ir->ins[k].op == _PyTRACE_OP_trace_Loop) {
             pc.loop = k;
-        }
-        if (_PyTraceIR_Writes(ir, k)) {
-            pc.writes[pc.nwrites++] = k;
         }
     }
     uint32_t e = 0;
@@ -905,7 +1005,8 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
     rc = 0;
 done:
     _PyTraceKinds_Fini(&pc.kinds);
-    PyMem_RawFree(pc.writes);
+    _PyTraceWrites_Fini(&pc.writes);
+    PyMem_RawFree(pc.held);
     PyMem_RawFree(pc.live);
     PyMem_RawFree(pc.guarded);
     PyMem_RawFree(pc.count);

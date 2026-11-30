@@ -708,5 +708,39 @@ class PassCountTests(unittest.TestCase):
                           f"snapshots {n['snapshots']:2}  {opt}")
 
 
+LONG_PROGRAM = """
+import time
+names = ", ".join("v%d" % i for i in range(10))
+lines = ["def long_unpack(n, items):", "    " + names.replace(",", " =") + " = None",
+         "    for i in range(n):"]
+lines += ["        " + names + " = items"] * {words}
+lines.append("    return v0, v9")
+exec("\\n".join(lines))
+start = time.perf_counter()
+result = long_unpack(30, tuple(range(10)))
+elapsed = time.perf_counter() - start
+out = t.trace_compile_last()
+print(repr((result, out["why"], out["counts"], elapsed)))
+"""
+
+
+@unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
+class LongTraceTests(unittest.TestCase):
+    """The passes take time linear in the trace's length"""
+
+    def test_long_trace_compiles_quickly(self):
+        # 1200 Unpack.Tuple words: some 38,000 instructions, each word with
+        # ten dups and closes and its snapshots.  Recording, compiling and
+        # running take under 0.1 s; with a scan to the trace's end per dup
+        # they took 1.3 s at 800 words and grow with the square.
+        words = 1200
+        result, why, counts, elapsed = child(LONG_PROGRAM.format(words=words), "always")
+        self.assertEqual(result, (0, 9))
+        self.assertEqual(why, "")
+        self.assertGreater(counts["instructions"], 20 * words)
+        self.assertGreaterEqual(counts["snapshots"], words)
+        self.assertLess(elapsed, 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()

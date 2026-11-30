@@ -524,7 +524,10 @@ _PyTrace_SideAbort(PyInterpreterState *interp, _PyCompiledTrace *parent, uint32_
         info->side_count = 0;
         return;
     }
-    info->side_threshold = penalised(mgr, info->side_threshold);
+    /* Doubled, without the loops' random part: side recordings leave the
+     * loops' penalty sequence as it is */
+    int32_t t = info->side_threshold;
+    info->side_threshold = t > INT32_MAX / 4 ? INT32_MAX / 2 : 2 * t;
     info->side_count = info->side_threshold;
 }
 

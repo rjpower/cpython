@@ -34,10 +34,6 @@ PRELUDE = """
 import sys
 import _testinternalcapi as t
 
-# No side traces (test_trace_side's topic): a loop's exits would record
-# them, and the thread's last log would not be the loop's
-t.trace_configure(-1, 0)
-
 def int_counter(n):
     i = 0
     while i < n:
@@ -167,10 +163,14 @@ def exits(fn):
                for e in t.trace_entries(fn.__code__))
 """
 
+# No side traces (test_trace_side's topic): a loop's exits would record them,
+# and the thread's last log would not be the loop's
+NO_SIDES = "t.trace_configure(-1, 0)\n"
+
 
 def child(source):
     """Run source after PRELUDE in a child; it prints one literal"""
-    script = textwrap.dedent(PRELUDE) + "\n" + textwrap.dedent(source)
+    script = textwrap.dedent(PRELUDE) + NO_SIDES + textwrap.dedent(source)
     res = script_helper.assert_python_ok(
         "-c", script, PYTHON_JIT="always", PYTHON_TRACE="always", __isolated=False)
     return ast.literal_eval(res.out.decode().splitlines()[-1])

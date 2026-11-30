@@ -166,7 +166,8 @@ print(repr(row))
 
 def child(source, mode="always"):
     """Run source after PRELUDE in a child; it prints one literal"""
-    script = textwrap.dedent(PRELUDE) + "\n" + textwrap.dedent(source)
+    script = (textwrap.dedent(PRELUDE) + test_trace_compile.NO_SIDES +
+              textwrap.dedent(source))
     res = script_helper.assert_python_ok(
         "-c", script, PYTHON_JIT="always", PYTHON_TRACE=mode, __isolated=False)
     return ast.literal_eval(res.out.decode().splitlines()[-1])

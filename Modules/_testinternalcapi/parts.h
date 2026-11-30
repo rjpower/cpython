@@ -29,5 +29,16 @@ int _PyTestInternalCapi_Init_RopEval(PyObject *module);
 int _PyTestInternalCapi_Init_JitMemory(PyObject *module);
 int _PyTestInternalCapi_Init_TraceBackend(PyObject *module);
 int _PyTestInternalCapi_Init_TraceRecord(PyObject *module);
+int _PyTestInternalCapi_Init_TraceOpt(PyObject *module);
+
+/* The trace builder of the backend's hooks (trace_backend.c), which the
+   optimizer's hooks share: a _PyTraceIR from lists of dicts */
+struct _PyTraceIR;
+struct _PyTraceIR *_PyTestCapi_TraceBuild(PyObject *instructions, PyObject *snapshots,
+                                          int kernel);
+extern const char *const _PyTestCapi_TraceReps[];
+extern const char *const _PyTestCapi_TraceKinds[];
+extern const char *const _PyTestCapi_TraceOwns[];
+extern const char *const _PyTestCapi_TraceSnaps[];
 
 #endif // Py_TESTINTERNALCAPI_PARTS_H

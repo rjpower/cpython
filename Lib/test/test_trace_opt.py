@@ -1,0 +1,541 @@
+"""The optimizer's passes over traces (jit.md §6.8) and the verifier's checks
+behind them (pass 7).
+
+Traces are built by hand as the backend's tests build them
+(test_trace_backend): lists of instruction and snapshot dicts.
+_testinternalcapi.trace_optimize replays such a trace through the forward
+rules, as the log compiler emits, then runs the backward passes; it returns
+the optimized trace in the same form.  An optimized kernel or frame trace is
+compiled and run again where its behaviour matters.
+"""
+
+import sys
+import unittest
+
+from test import test_tools
+from test.support import import_helper
+
+capi = import_helper.import_module("_testinternalcapi")
+if not hasattr(capi, "trace_optimize") or capi.jit_memory_info() is None:
+    raise unittest.SkipTest("the tracing JIT is not available")
+from test import test_trace_backend as backend
+from test.test_trace_backend import I, S, SLOT, h, loop_trace, run_kernel
+
+test_tools.skip_if_missing("cases_generator")
+with test_tools.imports_under_tool("cases_generator"):
+    import rop_check
+    import rop_trace_ops
+
+ALL = capi.TRACE_PASS_ALL
+LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE = 1, 2, 4, 8, 16
+
+
+def optimize(ins, snaps=(), passes=ALL, kernel=True):
+    out = capi.trace_optimize(ins, list(snaps), passes, kernel)
+    return out
+
+
+def as_input(ins):
+    """Optimized instructions in the form the builder takes"""
+    keep = []
+    for d in ins:
+        d = {k: v for k, v in d.items()
+             if not (v is None or (k in ("snap", "keeper") and v == -1))}
+        keep.append(d)
+    return keep
+
+
+def ops(out):
+    return [d["op"] for d in out["instructions"]]
+
+
+class TableTests(unittest.TestCase):
+    """The op table states what the optimizer reads of each contract"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_check.load(sorted(rop_check.ROP_DIR.rglob("*.rop")))
+        cls.entries, _, _ = rop_trace_ops.table(cls.program)
+        cls.fields = [f"{lay.name}.{f.name}" for lay, f in rop_trace_ops.fields(cls.program)]
+
+    def test_table_matches_the_generator(self):
+        for e in self.entries:
+            with self.subTest(op=e.name):
+                info = capi.trace_op(e.name)
+                writes, spends, fresh, pure, tests = info[5:]
+                if e.writes is rop_trace_ops.ALL_FIELDS:
+                    self.assertIsNone(writes)
+                else:
+                    self.assertEqual(sorted(writes), sorted(self.fields[i] for i in e.writes))
+                self.assertEqual(spends, e.spends)
+                self.assertEqual(fresh, int(e.fresh))
+                self.assertEqual(pure, int(e.pure))
+                self.assertEqual(tests, tuple((t.fact, t.arg) for t in e.tests))
+
+    def test_kill_model_from_declarations(self):
+        # A field op writes its own field; runs_python writes every field
+        self.assertEqual(capi.trace_op("obj.StoreField")[5], [])
+        self.assertIsNone(capi.trace_op("trace.CallResidual")[5])
+        self.assertEqual(capi.trace_op("trace.Flush")[5], ["Frame.slots"])
+        # own.Close writes nothing (heap facts survive a release)
+        self.assertEqual(capi.trace_op("own.Close")[5], [])
+        # obj.Allocate's rows give new objects
+        self.assertEqual(capi.trace_op("leaf.alloc_Tuple")[7], 1)
+        # val.BothInlineInt establishes IsInlineInt of both operands
+        self.assertEqual(capi.trace_op("val.BothInlineInt")[9], ((1, 0), (1, 1)))
+
+
+# A kernel's frame: in[0] an object pointer, in[1] another
+def args2():
+    return [I("trace.Arg", imm=0, rep="ptr"), I("trace.Arg", imm=1, rep="ptr")]
+
+
+def version_guard(obj, version_const):
+    """obj.TypeIs's expansion: Object.type, Type.version, arith.Eq, guard"""
+    return [I("obj.LoadField", obj, field="Object.type", imm=-1),
+            I("obj.LoadField", None, field="Type.version", imm=-1),
+            I("arith.Eq", None, version_const),
+            I("trace.Guard", None, snap=0)]
+
+
+def place(ins, block):
+    """Append block to ins, its None operands naming the instruction before"""
+    for d in block:
+        d = dict(d)
+        d["args"] = tuple(len(ins) - 1 if a is None else a for a in d.get("args", ()))
+        ins.append(d)
+    return len(ins) - 1
+
+
+class ForwardRuleTests(unittest.TestCase):
+    """Passes 3 and 4 and guard elimination, at emission"""
+
+    def test_load_cse(self):
+        ins = args2() + [
+            I("obj.LoadField", 0, field="List.size"),          # 2
+            I("obj.LoadField", 0, field="List.size"),          # 3: is 2
+            I("arith.Add", 2, 3),
+            I("trace.Result", 4, imm=0),
+            I("trace.Return"),
+        ]
+        out = optimize(ins)
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["loads_cse"], 1)
+        self.assertEqual(ops(out).count("obj.LoadField"), 1)
+        add = out["instructions"][ops(out).index("arith.Add")]
+        self.assertEqual(add["args"][0], add["args"][1])
+
+    def test_guard_eliminated_as_compare_cse(self):
+        ins = args2() + [I("trace.Const", imm=1234, rep="i64")]   # 2
+        g1 = place(ins, version_guard(0, 2))
+        g2 = place(ins, version_guard(0, 2))
+        ins += [I("trace.Return")]
+        out = optimize(ins, [dict(word=0)])
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(ops(out).count("trace.Guard"), 1)
+        self.assertEqual(out["stats"]["guards_elided"], 1)
+        self.assertEqual(out["stats"]["loads_cse"], 2)
+        self.assertEqual(len(out["elided"]), 1)
+
+    def test_guard_after_a_store_to_its_field_stays(self):
+        ins = args2() + [I("trace.Const", imm=1234, rep="i64")]   # 2
+        place(ins, version_guard(0, 2))                            # 3..6
+        ins.append(I("obj.StoreField", 3, 2, field="Type.version", imm=-1))
+        place(ins, version_guard(0, 2))
+        ins += [I("trace.Return")]
+        out = optimize(ins, [dict(word=0)])
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(ops(out).count("trace.Guard"), 2)
+        self.assertEqual(out["stats"]["guards_elided"], 0)
+        # Object.type is not written, so its load is shared; Type.version is
+        self.assertEqual(out["stats"]["loads_cse"], 1)
+
+    def test_store_to_a_different_field_keeps_the_guard_away(self):
+        "A store kills facts over its own field only (jit.md 6.9, self.x += 1)"
+        ins = args2() + [I("trace.Const", imm=1234, rep="i64")]
+        place(ins, version_guard(0, 2))
+        ins.append(I("obj.StoreField", 0, 2, field="List.size"))
+        place(ins, version_guard(0, 2))
+        ins += [I("trace.Return")]
+        out = optimize(ins, [dict(word=0)])
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(ops(out).count("trace.Guard"), 1)
+
+    def test_load_after_store_takes_the_stored_value(self):
+        ins = args2() + [
+            I("trace.Const", imm=7, rep="size"),               # 2
+            I("obj.StoreField", 0, 2, field="List.size"),      # 3
+            I("obj.LoadField", 0, field="List.size"),          # 4: is 2
+            I("trace.Result", 4, imm=0),
+            I("trace.Return"),
+        ]
+        out = optimize(ins)
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["loads_forwarded"], 1)
+        self.assertNotIn("obj.LoadField", ops(out))
+        result = out["instructions"][ops(out).index("trace.Result")]
+        self.assertEqual(out["instructions"][result["args"][0]]["op"], "trace.Const")
+        # The store stays: other code can see the object
+        self.assertIn("obj.StoreField", ops(out))
+
+    def test_store_to_another_object_may_alias(self):
+        ins = args2() + [
+            I("obj.LoadField", 0, field="List.size"),          # 2
+            I("trace.Const", imm=7, rep="size"),               # 3
+            I("obj.StoreField", 1, 3, field="List.size"),      # 4: may be in[0]
+            I("obj.LoadField", 0, field="List.size"),          # 5
+            I("arith.Add", 2, 5),
+            I("trace.Result", 6, imm=0),
+            I("trace.Return"),
+        ]
+        out = optimize(ins)
+        self.assertEqual(ops(out).count("obj.LoadField"), 2)
+        self.assertEqual(out["stats"]["loads_cse"], 0)
+
+    def allocations(self):
+        return [
+            I("trace.Const", imm=2, rep="size"),                            # 0
+            I("leaf.alloc_Tuple", 0, imm=0, snap=0, own="owned", kind="object"),  # 1
+            I("leaf.alloc_Tuple", 0, imm=0, snap=0, own="owned", kind="object"),  # 2
+            I("val.AsObject", 1),                                           # 3
+            I("val.AsObject", 2),                                           # 4
+        ]
+
+    def test_different_allocations_do_not_alias(self):
+        ins = self.allocations() + [
+            I("obj.LoadField", 3, field="Tuple.size"),         # 5
+            I("obj.StoreField", 4, 0, field="Tuple.size"),     # 6: the other tuple
+            I("obj.LoadField", 3, field="Tuple.size"),         # 7: is 5
+            I("arith.Add", 5, 7),
+            I("trace.Result", 8, imm=0),
+            I("own.Close", 1, snap=2),
+            I("own.Close", 2, snap=3),
+            I("trace.Return"),
+        ]
+        ins[2] = dict(ins[2], snap=1)
+        snaps = [dict(word=0), dict(word=0, releases=[1]), dict(word=0, releases=[2]),
+                 dict(word=0)]
+        out = optimize(ins, snaps)
+        self.assertIsNone(out["verify_before"], out)
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["loads_cse"], 1)
+        self.assertEqual(ops(out).count("obj.LoadField"), 1)
+
+    def test_an_allocation_does_not_alias_an_older_object(self):
+        ins = [I("trace.Arg", imm=0, rep="ptr")] + [
+            dict(d, args=tuple(a + 1 for a in d.get("args", ())))
+            for d in self.allocations()[:2]] + [
+            I("val.AsObject", 2),                              # 3
+            I("obj.LoadField", 0, field="Tuple.size"),         # 4
+            I("obj.StoreField", 3, 1, field="Tuple.size"),     # 5: the new tuple
+            I("obj.LoadField", 0, field="Tuple.size"),         # 6: is 4
+            I("arith.Add", 4, 6),
+            I("trace.Result", 7, imm=0),
+            I("own.Close", 2, snap=0),
+            I("trace.Return"),
+        ]
+        out = optimize(ins, [dict(word=0)])
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["loads_cse"], 1)
+
+    def test_loop_header_drops_loads(self):
+        "A store later in the body changes the field for the next iteration"
+        ins = args2() + [
+            I("obj.LoadField", 0, field="List.size"),          # 2
+            I("trace.Const", imm=1, rep="size"),               # 3
+            I("trace.Loop"),                                   # 4
+            I("trace.Phi", 2, 8),                              # 5
+            I("obj.LoadField", 0, field="List.size"),          # 6: not 2
+            I("arith.Lt", 6, 5),                               # 7
+            I("arith.Add", 5, 3),                              # 8
+            I("trace.Guard", 7, snap=0),
+        ]
+        out = optimize(ins, [dict(word=0)])
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(ops(out).count("obj.LoadField"), 2)
+
+    def test_pure_values_survive_the_header(self):
+        ins = args2() + [
+            I("obj.LoadField", 0, field="List.size"),          # 2
+            I("trace.Const", imm=1, rep="size"),               # 3
+            I("arith.Add", 2, 3),                              # 4
+            I("trace.Loop"),                                   # 5
+            I("trace.Phi", 3, 8),                              # 6
+            I("arith.Add", 2, 3),                              # 7: is 4
+            I("arith.Add", 6, 7),                              # 8
+            I("arith.Lt", 6, 7),                               # 9
+            I("trace.Guard", 9, snap=0),
+        ]
+        out = optimize(ins, [dict(word=0)])
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(ops(out).count("arith.Add"), 2)
+
+    def test_runs_python_kills_every_field(self):
+        for call, guards in ((I("trace.Flush"), 1),                 # Frame.slots only
+                             (I("trace.CallResidual", 0, 1, own="owned"), 2)):
+            with self.subTest(op=call["op"]):
+                ins = args2() + [I("trace.Const", imm=1234, rep="i64")]
+                place(ins, version_guard(0, 2))
+                ins.append(call)
+                place(ins, version_guard(0, 2))
+                ins += [I("trace.Return")]
+                out = optimize(ins, [dict(word=0)])
+                self.assertEqual(ops(out).count("trace.Guard"), guards)
+
+
+# The kernel of test_trace_backend's list walk: each item is loaded,
+# duplicated, compared and closed
+LIST_KERNEL = [
+    I("trace.Arg", imm=0, rep="ptr"),                     # 0 list
+    I("trace.Arg", imm=1, rep="word", kind="object",
+      own="borrowed", keeper=0),                           # 1 marker
+    I("obj.LoadField", 0, field="List.size"),             # 2 size
+    I("trace.Const", imm=0, rep="size"),                  # 3
+    I("trace.Const", imm=1, rep="size"),                  # 4
+    I("trace.Loop"),                                      # 5
+    I("trace.Phi", 3, 15),                                # 6 i
+    I("trace.Phi", 3, 16),                                # 7 count
+    I("trace.Result", 7, imm=0),                          # 8
+    I("arith.Lt", 6, 2),                                  # 9
+    I("trace.Guard", 9, snap=0),                          # 10
+    I("obj.LoadField", 0, 6, field="List.items",
+      own="borrowed", keeper=0),                           # 11 item
+    I("own.Dup", 11, own="owned"),                        # 12
+    I("val.Same", 12, 1),                                 # 13
+    I("own.Close", 12, snap=0),                           # 14
+    I("arith.Add", 6, 4),                                 # 15
+    I("arith.Add", 7, 13),                                # 16
+]
+
+# The same with a store into the list's items between the Dup and the Close
+LIST_KERNEL_WRITTEN = [
+    *LIST_KERNEL[:6],
+    I("trace.Phi", 3, 18),                                # 6 i
+    I("trace.Phi", 3, 19),                                # 7 count
+    *LIST_KERNEL[8:13],
+    I("trace.Const", imm=0, rep="word", own="uncounted"), # 13
+    I("obj.StoreField", 0, 6, 13, field="List.items",
+      own="owned"),                                        # 14 the old item
+    I("own.Close", 14, snap=1),                           # 15
+    I("val.Same", 12, 1),                                 # 16
+    I("own.Close", 12, snap=0),                           # 17
+    I("arith.Add", 6, 4),                                 # 18
+    I("arith.Add", 7, 16),                                # 19
+]
+
+
+class RefcountTests(unittest.TestCase):
+    """Pass 5"""
+
+    def test_pair_cancelled(self):
+        out = optimize(LIST_KERNEL, [dict(word=0)])
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["pairs"], 1)
+        self.assertNotIn("own.Dup", ops(out))
+        self.assertNotIn("own.Close", ops(out))
+        # The optimized kernel runs with the same result and refcounts
+        marker = object()
+        items = [marker, 1, marker, "x", 2.5, marker, None] * 5
+        before = sys.getrefcount(marker)
+        t = capi.trace_compile(as_input(out["instructions"]), out["snapshots"])
+        for _ in range(3):
+            status, outs, _ = run_kernel(t, id(items), backend.HARNESS.object_word(marker))
+            self.assertEqual(status, 1)
+            self.assertEqual(outs[0], items.count(marker))
+        self.assertEqual(sys.getrefcount(marker), before)
+
+    def test_pair_kept_when_its_keeper_is_written(self):
+        ins, snaps = LIST_KERNEL_WRITTEN, [dict(word=0), dict(word=0, releases=[12])]
+        self.assertIsNone(capi.trace_verify(ins, snaps, True))
+        out = optimize(ins, snaps)
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["pairs"], 0)
+        self.assertIn("own.Dup", ops(out))
+
+    def test_no_op_on_an_uncounted_value(self):
+        ins = [
+            I("trace.Arg", imm=0, rep="word", own="owned"),        # 0
+            I("own.Dup", 0, own="owned"),                          # 1
+            I("val.BothInlineInt", 1, 1),                          # 2
+            I("trace.Guard", 2, snap=0),                           # 3: 1, and so 0, is an int
+            I("own.Close", 0, snap=1),                             # 4: goes
+            I("trace.Const", imm=S, rep="word", kind="int",
+              own="uncounted"),                                    # 5
+            I("own.Dup", 5, own="owned"),                          # 6: goes
+            I("trace.Result", 6, imm=0),
+            I("trace.Result", 1, imm=1),
+            I("trace.Return"),
+        ]
+        snaps = [dict(word=0, releases=[0, 1]), dict(word=0, releases=[1])]
+        self.assertIsNone(capi.trace_verify(ins, snaps, True))
+        out = optimize(ins, snaps)
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["closes"], 1)
+        self.assertEqual(out["stats"]["dups"], 1)
+        self.assertEqual(ops(out).count("own.Dup"), 1)
+        self.assertNotIn("own.Close", ops(out))
+
+
+class DeadCodeTests(unittest.TestCase):
+    """Pass 6 keeps guards, effects and values a snapshot names"""
+
+    def test_dead_code(self):
+        ins = args2() + [
+            I("trace.Const", imm=5, rep="size"),                    # 2: dead
+            I("obj.LoadField", 0, field="List.size"),               # 3: dead
+            I("arith.Add", 3, 2),                                   # 4: dead
+            I("obj.LoadField", 0, field="Tuple.size"),              # 5: a guard's
+            I("arith.Lt", 5, 5),                                    # 6
+            I("trace.Guard", 6, snap=0),                            # 7
+            I("obj.LoadField", 0, field="List.items", imm=1,
+              own="borrowed", keeper=0),                             # 8: a snapshot's
+            I("trace.Const", imm=0, rep="size"),                    # 9
+            I("obj.StoreField", 1, 9, field="List.size"),           # 10: an effect
+            I("arith.LtU", 5, 5),                                   # 11
+            I("trace.Guard", 11, snap=1),                           # 12
+            I("trace.Return"),
+        ]
+        snaps = [dict(word=0), dict(word=1, homes=[(0, 8)])]
+        out = optimize(ins, snaps, passes=DCE)
+        self.assertIsNone(out["verify_before"], out)
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["dead"], 3)
+        self.assertEqual(out["stats"]["dead_loads"], 1)
+        names = ops(out)
+        self.assertEqual(names.count("obj.LoadField"), 2)
+        self.assertIn("obj.StoreField", names)
+        self.assertEqual(names.count("trace.Guard"), 2)
+        home = out["snapshots"][out["instructions"][-2]["snap"]]["homes"][0]
+        self.assertEqual(out["instructions"][home[1]]["field"], "List.items")
+
+
+class SnapshotSharingTests(unittest.TestCase):
+    def test_equal_snapshots_are_shared(self):
+        ins = args2() + [
+            I("obj.LoadField", 0, field="List.size"),          # 2
+            I("arith.Lt", 2, 2),                               # 3
+            I("trace.Guard", 3, snap=0),                       # 4
+            I("arith.Eq", 2, 2),                               # 5
+            I("trace.Guard", 5, snap=1),                       # 6: same state
+            I("arith.LtU", 2, 2),                              # 7
+            I("trace.Guard", 7, snap=2),                       # 8: another word
+            I("trace.Return"),
+        ]
+        snaps = [dict(word=3, homes=[(0, 2)]), dict(word=3, homes=[(0, 2)]),
+                 dict(word=4, homes=[(0, 2)])]
+        out = optimize(ins, snaps, passes=SHARE)
+        self.assertEqual(out["stats"]["snaps_shared"], 1)
+        self.assertEqual(len(out["snapshots"]), 2)
+        guards = [d for d in out["instructions"] if d["op"] == "trace.Guard"]
+        self.assertEqual(guards[0]["snap"], guards[1]["snap"])
+        self.assertNotEqual(guards[1]["snap"], guards[2]["snap"])
+
+    def test_shared_snapshot_restores_the_right_homes(self):
+        """h's loop with a second guard after the bound test, which fails at
+        i == 4 and leaves through the bound test's snapshot: the
+        interpreter goes on from there with i written back"""
+        ins, snaps, head, jump = loop_trace([])
+        loop = next(k for k, d in enumerate(ins) if d["op"] == "trace.Loop")
+        phi, guard = loop + 1, loop + 3
+        ins[guard + 1:guard + 1] = [
+            I("trace.Const", imm=4 * S, rep="scaled"),
+            I("arith.Ne", phi, guard + 1),
+            I("trace.Guard", guard + 2, snap=len(snaps)),
+        ]
+        for d in ins[guard + 4:]:
+            d["args"] = tuple(a + 3 if a > guard else a for a in d.get("args", ()))
+        ins[phi]["args"] = (ins[phi]["args"][0], ins[phi]["args"][1] + 3)
+        snaps.append(dict(snaps[ins[guard]["snap"]]))
+        out = optimize(ins, snaps, kernel=False)
+        self.assertIsNone(out["verify_after"], out)
+        self.assertGreaterEqual(out["stats"]["snaps_shared"], 1)
+        guards = [d for d in out["instructions"] if d["op"] == "trace.Guard"]
+        self.assertEqual(guards[-2]["snap"], guards[-1]["snap"])
+        t = capi.trace_compile(as_input(out["instructions"]), out["snapshots"], h.__code__,
+                               head)
+        for n in (3, 10):
+            with self.subTest(n=n):
+                result, entered = capi.trace_run(t, h, jump, (n, None, 1.0))
+                self.assertEqual(entered, 1)
+                self.assertEqual(result, h(n, None, 1.0))
+
+
+class VerifierTests(unittest.TestCase):
+    """Pass 7: what the verifier refuses"""
+
+    def refuse(self, ins, snaps, kernel=True):
+        msg = capi.trace_verify(ins, snaps, kernel)
+        self.assertIsNotNone(msg)
+        return msg
+
+    def owner_trace(self, homes, releases, close=True):
+        ins = [
+            I("trace.Arg", imm=0, rep="word", own="borrowed", kind="object"),   # 0
+            I("own.Dup", 0, own="owned"),                                       # 1
+            I("trace.Const", imm=1, rep="bool"),                                # 2
+            I("trace.Guard", 2, snap=0),                                        # 3
+        ]
+        if close:
+            ins.append(I("own.Close", 1, snap=1))
+        ins.append(I("trace.Return"))
+        return ins, [dict(word=0, homes=homes, releases=releases), dict(word=0)]
+
+    def test_snapshot_ownership(self):
+        ok = self.owner_trace([], [1])
+        self.assertIsNone(capi.trace_verify(*ok, True))
+        ok = self.owner_trace([(0, 1)], [])
+        self.assertIsNone(capi.trace_verify(*ok, True))
+        self.assertIn("loses the owner", self.refuse(*self.owner_trace([], [])))
+        self.assertIn("twice", self.refuse(*self.owner_trace([(0, 1)], [1])))
+        ins, snaps = self.owner_trace([], [1])
+        snaps[1] = dict(word=0, releases=[1])       # the close's snapshot
+        self.assertIn("no longer holds", self.refuse(ins, snaps))
+
+    def test_owner_leaking_round_the_loop(self):
+        ins = [
+            I("trace.Arg", imm=0, rep="word", own="borrowed", kind="object"),   # 0
+            I("trace.Const", imm=1, rep="bool"),                                # 1
+            I("trace.Loop"),                                                    # 2
+            I("own.Dup", 0, own="owned"),                                       # 3
+            I("trace.Guard", 1, snap=0),                                        # 4
+        ]
+        self.assertIn("neither spent nor carried",
+                      self.refuse(ins, [dict(word=0, releases=[3])]))
+
+    def test_removed_guard_whose_fact_is_killed(self):
+        ins = args2() + [I("trace.Const", imm=1234, rep="i64")]   # 2
+        place(ins, version_guard(0, 2))                            # 3..6
+        cond = 5
+        good = ins + [dict(elide=cond), I("trace.Return")]
+        self.assertIsNone(capi.trace_verify(good, [dict(word=0)], True))
+        bad = ins + [I("obj.StoreField", 3, 2, field="Type.version", imm=-1),
+                     dict(elide=cond), I("trace.Return")]
+        self.assertIn("writes before it", self.refuse(bad, [dict(word=0)]))
+        unproved = args2() + [I("arith.Eq", 0, 1), dict(elide=2), I("trace.Return")]
+        self.assertIn("nothing proves", self.refuse(unproved, []))
+
+    def test_borrow_used_after_a_write_to_its_field(self):
+        ins = [
+            I("trace.Arg", imm=0, rep="ptr"),                                   # 0
+            I("trace.Const", imm=0, rep="size"),                                # 1
+            I("obj.LoadField", 0, 1, field="List.items", own="borrowed",
+              keeper=0),                                                        # 2
+            I("trace.Const", imm=S, rep="word", kind="int", own="uncounted"),   # 3
+            I("obj.StoreField", 0, 1, 3, field="List.items", own="owned"),      # 4
+            I("own.Close", 4, snap=0),                                          # 5
+            I("val.Same", 2, 3),                                                # 6
+            I("trace.Return"),
+        ]
+        self.assertIn("is used after", self.refuse(ins, [dict(word=0)]))
+        # Before the write it may be used
+        ok = ins[:4] + [
+            I("val.Same", 2, 3),                                                # 4
+            I("obj.StoreField", 0, 1, 3, field="List.items", own="owned"),      # 5
+            I("own.Close", 5, snap=0),
+            I("trace.Return"),
+        ]
+        self.assertIsNone(capi.trace_verify(ok, [dict(word=0)], True))
+
+
+if __name__ == "__main__":
+    unittest.main()

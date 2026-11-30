@@ -84,6 +84,7 @@ _PyTraceIR_Free(_PyTraceIR *ir)
     PyMem_RawFree(ir->snaps);
     PyMem_RawFree(ir->homes);
     PyMem_RawFree(ir->releases);
+    PyMem_RawFree(ir->elided);
     PyMem_RawFree(ir);
 }
 
@@ -169,6 +170,20 @@ _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind, uint32_t word,
     memcpy(&ir->releases[ir->nreleases], releases, nreleases * sizeof(_PyTraceRef));
     ir->nreleases += nreleases;
     return (uint16_t)ir->nsnaps++;
+}
+
+int
+_PyTraceIR_Elide(_PyTraceIR *ir, _PyTraceRef cond, int want)
+{
+    if (ir->error ||
+        grow((void **)&ir->elided, &ir->elided_cap, ir->nelided, 1,
+             sizeof(_PyTraceElided)) < 0)
+    {
+        ir->error = 1;
+        return -1;
+    }
+    ir->elided[ir->nelided++] = (_PyTraceElided){ir->nins, cond, (uint8_t)(want != 0)};
+    return 0;
 }
 
 static int
@@ -353,7 +368,524 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
     if (ir->nins == 0) {
         return fail(msg, size, "an empty trace");
     }
+#ifndef NDEBUG
+    return _PyTraceIR_VerifyPasses(ir, msg, size);
+#else
     return 0;
+#endif
+}
+
+/* ---- Fields and kinds -------------------------------------------------- */
+
+static int
+is_store(uint16_t op)
+{
+    return op == _PyTRACE_OP_obj_StoreField || op == _PyTRACE_OP_obj_InitField;
+}
+
+_PyTraceAccess
+_PyTraceIR_Access(const _PyTraceIR *ir, uint32_t k)
+{
+    const _PyTraceIns *ins = &ir->ins[k];
+    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+    int indexed = ins->nargs == _PyTrace_Ops[ins->op].nargs + 1;
+    return (_PyTraceAccess){ins->field, args[0], indexed ? args[1] : _PyTRACE_NO_REF,
+                            indexed ? 0 : ins->imm};
+}
+
+/* The word an object pointer is a view of: through val.AsObject and
+ * obj.AddressAt */
+static _PyTraceRef
+object_root(const _PyTraceIR *ir, _PyTraceRef p)
+{
+    while (p < ir->nins && (ir->ins[p].op == _PyTRACE_OP_val_AsObject ||
+                            ir->ins[p].op == _PyTRACE_OP_obj_AddressAt)) {
+        p = _PyTraceIR_Args(ir, &ir->ins[p])[0];
+    }
+    return p;
+}
+
+/* Whether value v is a new object: case 0 of an op whose result is one */
+static int
+is_fresh(const _PyTraceIR *ir, _PyTraceRef v)
+{
+    return v < ir->nins && _PyTrace_Ops[ir->ins[v].op].fresh && ir->ins[v].imm == 0;
+}
+
+int
+_PyTraceIR_MayAlias(const _PyTraceIR *ir, const _PyTraceAccess *a, const _PyTraceAccess *b)
+{
+    if (a->field != b->field) {
+        return 0;
+    }
+    if (a->obj == b->obj) {
+        if (a->index == _PyTRACE_NO_REF && b->index == _PyTRACE_NO_REF) {
+            return a->imm == b->imm;
+        }
+        return 1;
+    }
+    _PyTraceRef ra = object_root(ir, a->obj), rb = object_root(ir, b->obj);
+    if (ra == rb) {
+        return 1;
+    }
+    /* A new object is none that the trace held before it was made */
+    if (is_fresh(ir, ra) && (is_fresh(ir, rb) || rb < ra)) {
+        return 0;
+    }
+    if (is_fresh(ir, rb) && ra < rb) {
+        return 0;
+    }
+    return 1;
+}
+
+static int
+writes_field(const _PyTraceOpInfo *info, uint16_t field)
+{
+    return (info->writes[field / 64] >> (field % 64)) & 1;
+}
+
+int
+_PyTraceIR_MayWrite(const _PyTraceIR *ir, uint32_t k, const _PyTraceAccess *a)
+{
+    const _PyTraceIns *ins = &ir->ins[k];
+    if (is_store(ins->op)) {
+        _PyTraceAccess w = _PyTraceIR_Access(ir, k);
+        return _PyTraceIR_MayAlias(ir, &w, a);
+    }
+    return writes_field(&_PyTrace_Ops[ins->op], a->field);
+}
+
+int
+_PyTraceIR_Writes(const _PyTraceIR *ir, uint32_t k)
+{
+    const _PyTraceIns *ins = &ir->ins[k];
+    if (is_store(ins->op)) {
+        return 1;
+    }
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    for (int i = 0; i < _PyTRACE_FIELD_WORDS; i++) {
+        if (info->writes[i]) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int
+_PyTraceIR_Spends(const _PyTraceIR *ir, uint32_t k, int i)
+{
+    const _PyTraceIns *ins = &ir->ins[k];
+    if (is_store(ins->op)) {
+        return i == ins->nargs - 1 && _PyTrace_Fields[ins->field].owned;
+    }
+    return i < 8 && (_PyTrace_Ops[ins->op].spends >> i) & 1;
+}
+
+/* A word's kinds, as bits */
+enum {
+    KIND_INT = 1 << 0,
+    KIND_FLOAT = 1 << 1,
+    KIND_INDEX = 1 << 2,
+    KIND_OBJECT = 1 << 3,
+    KIND_UNCOUNTED = 1 << 4,    // an inline number, an immortal or NULL
+};
+
+static uint8_t
+kind_bits(uint8_t kind)
+{
+    switch (kind) {
+        case _PyTRACE_KIND_INT: return KIND_INT;
+        case _PyTRACE_KIND_FLOAT: return KIND_FLOAT;
+        case _PyTRACE_KIND_INDEX: return KIND_INDEX;
+        case _PyTRACE_KIND_OBJECT: return KIND_OBJECT;
+        case _PyTRACE_KIND_IMMORTAL: return KIND_UNCOUNTED;
+    }
+    return 0;
+}
+
+static uint8_t
+fact_bits(uint8_t fact)
+{
+    switch (fact) {
+        case _PyTRACE_FACT_INLINE_INT: return KIND_INT;
+        case _PyTRACE_FACT_INLINE_FLOAT: return KIND_FLOAT;
+        case _PyTRACE_FACT_INLINE_NUMBER: return KIND_UNCOUNTED;
+        case _PyTRACE_FACT_OBJECT: return KIND_OBJECT;
+        case _PyTRACE_FACT_TAGGED_INDEX: return KIND_INDEX;
+    }
+    return 0;
+}
+
+int
+_PyTraceKinds_Init(_PyTraceKinds *w, const _PyTraceIR *ir)
+{
+    w->ir = ir;
+    w->word = PyMem_RawMalloc((ir->nins + 1) * sizeof(_PyTraceRef));
+    w->kind = PyMem_RawCalloc(ir->nins + 1, 1);
+    if (w->word == NULL || w->kind == NULL) {
+        _PyTraceKinds_Fini(w);
+        return -1;
+    }
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        w->word[k] = (_PyTraceRef)k;
+    }
+    return 0;
+}
+
+void
+_PyTraceKinds_Fini(_PyTraceKinds *w)
+{
+    PyMem_RawFree(w->word);
+    PyMem_RawFree(w->kind);
+    w->word = NULL;
+    w->kind = NULL;
+}
+
+void
+_PyTraceKinds_Step(_PyTraceKinds *w, uint32_t k)
+{
+    const _PyTraceIR *ir = w->ir;
+    const _PyTraceIns *ins = &ir->ins[k];
+    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+    if (ins->op == _PyTRACE_OP_own_Dup) {
+        w->word[k] = w->word[args[0]];
+    }
+    uint8_t bits = kind_bits(ins->kind);
+    if (ins->rep == _PyTRACE_REP_WORD && ins->own == _PyTRACE_OWN_UNCOUNTED) {
+        bits |= KIND_UNCOUNTED;
+    }
+    w->kind[w->word[k]] |= bits;
+    if (ins->op != _PyTRACE_OP_trace_Guard) {
+        return;
+    }
+    const _PyTraceIns *cond = &ir->ins[args[0]];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[cond->op];
+    const _PyTraceRef *cargs = _PyTraceIR_Args(ir, cond);
+    for (int i = 0; i < info->ntests; i++) {
+        if (info->tests[i].arg < cond->nargs) {
+            w->kind[w->word[cargs[info->tests[i].arg]]] |= fact_bits(info->tests[i].fact);
+        }
+    }
+}
+
+int
+_PyTraceKinds_Uncounted(const _PyTraceKinds *w, _PyTraceRef v)
+{
+    const _PyTraceIns *ins = &w->ir->ins[v];
+    if (ins->rep != _PyTRACE_REP_WORD) {
+        return 1;
+    }
+    return (w->kind[w->word[v]] &
+            (KIND_INT | KIND_FLOAT | KIND_INDEX | KIND_UNCOUNTED)) != 0;
+}
+
+/* Whether the facts of test cond hold of its operands as w knows them */
+static int
+test_holds(const _PyTraceKinds *w, _PyTraceRef cond)
+{
+    const _PyTraceIns *ins = &w->ir->ins[cond];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    const _PyTraceRef *args = _PyTraceIR_Args(w->ir, ins);
+    if (info->ntests == 0) {
+        return 0;
+    }
+    for (int i = 0; i < info->ntests; i++) {
+        uint8_t want = fact_bits(info->tests[i].fact);
+        if (want == 0 || info->tests[i].arg >= ins->nargs ||
+            (w->kind[w->word[args[info->tests[i].arg]]] & want) == 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* ---- The checks behind the passes (pass 7) ----------------------------- */
+
+typedef struct {
+    const _PyTraceIR *ir;
+    uint32_t loop;          // trace.Loop, or UINT32_MAX
+    uint32_t *writes;       // the instructions that write a field, in order
+    uint32_t nwrites;
+    uint8_t *live;          // an owner the trace holds
+    uint8_t *guarded;       // bit 0: a guard proved it true; bit 1: false
+    uint16_t *count;
+    _PyTraceKinds kinds;
+    char *msg;
+    size_t size;
+} pass_check;
+
+/* The write that may reach access a after instruction from and before to,
+ * or UINT32_MAX.  A value defined before the loop and used in it sees every
+ * write of the loop's body, which runs again before the next use. */
+static uint32_t
+write_between(pass_check *pc, const _PyTraceAccess *a, uint32_t from, uint32_t to)
+{
+    int round = pc->loop != UINT32_MAX && from < pc->loop && pc->loop <= to;
+    for (uint32_t i = 0; i < pc->nwrites; i++) {
+        uint32_t w = pc->writes[i];
+        int between = w > from && w < to;
+        if ((between || (round && w > pc->loop)) &&
+            _PyTraceIR_MayWrite(pc->ir, w, a)) {
+            return w;
+        }
+    }
+    return UINT32_MAX;
+}
+
+/* A use of v at instruction k: an interior borrow must not have been
+ * overwritten */
+static int
+check_borrow(pass_check *pc, _PyTraceRef v, uint32_t k)
+{
+    const _PyTraceIns *ins = &pc->ir->ins[v];
+    if (ins->op != _PyTRACE_OP_obj_LoadField || ins->rep != _PyTRACE_REP_WORD ||
+        ins->own != _PyTRACE_OWN_BORROWED) {
+        return 0;
+    }
+    _PyTraceAccess a = _PyTraceIR_Access(pc->ir, v);
+    uint32_t w = write_between(pc, &a, v, k);
+    if (w != UINT32_MAX) {
+        return fail(pc->msg, pc->size,
+                    "%%%u: the borrow %%%u of %s is used after %%%u writes it",
+                    k, v, _PyTrace_Fields[a.field].name, w);
+    }
+    return 0;
+}
+
+static int
+owner(const _PyTraceIR *ir, _PyTraceRef v)
+{
+    return ir->ins[v].rep == _PyTRACE_REP_WORD && ir->ins[v].own == _PyTRACE_OWN_OWNED;
+}
+
+/* The snapshot of instruction k, after its operands are spent and before
+ * its result: every owner the trace holds is written once, as a home or a
+ * release, and nothing else that owns is */
+static int
+check_snapshot(pass_check *pc, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    const _PyTraceSnap *s = &ir->snaps[ir->ins[k].snap];
+    int rc = 0;
+    for (uint32_t i = 0; i < s->nhomes + s->nreleases && rc == 0; i++) {
+        int home = i < s->nhomes;
+        _PyTraceRef v = home ? ir->homes[s->homes + i].value
+                             : ir->releases[s->releases + i - s->nhomes];
+        if (home && check_borrow(pc, v, k) < 0) {
+            return -1;
+        }
+        if (!owner(ir, v) || _PyTraceKinds_Uncounted(&pc->kinds, v)) {
+            continue;
+        }
+        if (!pc->live[v]) {
+            rc = fail(pc->msg, pc->size, "%%%u: snapshot %u writes %%%u, an owner the trace "
+                      "no longer holds", k, ir->ins[k].snap, v);
+        }
+        pc->count[v]++;
+    }
+    for (uint32_t v = 0; v < k && rc == 0; v++) {
+        if (pc->live[v] && pc->count[v] != 1 && !_PyTraceKinds_Uncounted(&pc->kinds, v)) {
+            rc = fail(pc->msg, pc->size, pc->count[v] ? "%%%u: snapshot %u writes the owner "
+                      "%%%u twice" : "%%%u: snapshot %u loses the owner %%%u",
+                      k, ir->ins[k].snap, v);
+        }
+    }
+    for (uint32_t i = 0; i < s->nhomes; i++) {
+        pc->count[ir->homes[s->homes + i].value] = 0;
+    }
+    for (uint32_t i = 0; i < s->nreleases; i++) {
+        pc->count[ir->releases[s->releases + i]] = 0;
+    }
+    return rc;
+}
+
+/* The guard on cond that the optimizer removed before instruction k: an
+ * earlier guard, a test whose facts the kinds prove, or a constant proves
+ * it, and none of the loads it reads has been overwritten since */
+static int
+check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    _PyTraceRef cond = e->cond;
+    if (cond >= k) {
+        return fail(pc->msg, pc->size, "%%%u: the elided guard's %%%u is defined after it",
+                    k, cond);
+    }
+    const _PyTraceIns *c = &ir->ins[cond];
+    if (c->op == _PyTRACE_OP_trace_Const) {
+        if ((c->imm != 0) != e->want) {
+            return fail(pc->msg, pc->size, "%%%u: an elided guard fails: %%%u is constant",
+                        k, cond);
+        }
+        return 0;
+    }
+    int proved = (pc->guarded[cond] >> (e->want ? 0 : 1)) & 1;
+    if (!proved && !(e->want && test_holds(&pc->kinds, cond))) {
+        return fail(pc->msg, pc->size, "%%%u: nothing proves the elided guard on %%%u",
+                    k, cond);
+    }
+    _PyTraceRef stack[64];
+    int n = 0;
+    stack[n++] = cond;
+    while (n > 0) {
+        _PyTraceRef x = stack[--n];
+        const _PyTraceIns *ins = &ir->ins[x];
+        if (ins->op == _PyTRACE_OP_obj_LoadField) {
+            _PyTraceAccess a = _PyTraceIR_Access(ir, x);
+            uint32_t w = write_between(pc, &a, x, k);
+            if (w != UINT32_MAX) {
+                return fail(pc->msg, pc->size, "%%%u: the elided guard on %%%u reads %%%u "
+                            "of %s, which %%%u writes before it", k, cond, x,
+                            _PyTrace_Fields[a.field].name, w);
+            }
+        }
+        if (ins->op == _PyTRACE_OP_trace_Phi) {
+            continue;
+        }
+        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+        for (int i = 0; i < ins->nargs && n < (int)Py_ARRAY_LENGTH(stack); i++) {
+            stack[n++] = args[i];
+        }
+    }
+    return 0;
+}
+
+static int
+check_pass_ins(pass_check *pc, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    const _PyTraceIns *ins = &ir->ins[k];
+    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+    int phi = ins->op == _PyTRACE_OP_trace_Phi;
+    for (int i = 0; i < (phi ? 1 : ins->nargs); i++) {
+        if (check_borrow(pc, args[i], k) < 0) {
+            return -1;
+        }
+    }
+    if (ins->keeper != _PyTRACE_NO_REF && ins->keeper < k &&
+        check_borrow(pc, ins->keeper, k) < 0) {
+        return -1;
+    }
+    /* A phi takes its entry value's owner at the header */
+    for (int i = 0; i < (phi ? 1 : ins->nargs); i++) {
+        _PyTraceRef v = args[i];
+        if (!(phi || _PyTraceIR_Spends(ir, k, i)) || !owner(ir, v)) {
+            continue;
+        }
+        if (!phi && pc->loop != UINT32_MAX && v < pc->loop && k > pc->loop &&
+            !_PyTraceKinds_Uncounted(&pc->kinds, v)) {
+            return fail(pc->msg, pc->size, "%%%u: %s takes the owner %%%u, defined before "
+                        "the loop, on every iteration", k, _PyTrace_Ops[ins->op].name, v);
+        }
+        if (pc->live[v]) {
+            pc->live[v] = 0;
+        }
+        else if (!_PyTraceKinds_Uncounted(&pc->kinds, v)) {
+            return fail(pc->msg, pc->size, "%%%u: %s takes the owner %%%u, which the trace "
+                        "no longer holds", k, _PyTrace_Ops[ins->op].name, v);
+        }
+    }
+    if (ins->snap != _PyTRACE_NO_SNAP && check_snapshot(pc, k) < 0) {
+        return -1;
+    }
+    if (owner(ir, k)) {
+        pc->live[k] = 1;
+    }
+    _PyTraceKinds_Step(&pc->kinds, k);
+    if (ins->op == _PyTRACE_OP_trace_Guard) {
+        const _PyTraceIns *c = &ir->ins[args[0]];
+        pc->guarded[args[0]] |= 1;
+        /* A guard that b is false tests arith.Eq(b, 0) */
+        const _PyTraceRef *cargs = _PyTraceIR_Args(ir, c);
+        if (c->op == _PyTRACE_OP_arith_Eq && ir->ins[cargs[1]].op == _PyTRACE_OP_trace_Const &&
+            ir->ins[cargs[1]].imm == 0 && ir->ins[cargs[0]].rep == _PyTRACE_REP_BOOL) {
+            pc->guarded[cargs[0]] |= 2;
+        }
+    }
+    return 0;
+}
+
+/* At the backedge the owners the body made and still holds are its phis'
+ * back values; an owner from before the loop that it still holds is held
+ * round the loop */
+static int
+check_backedge(pass_check *pc)
+{
+    const _PyTraceIR *ir = pc->ir;
+    uint32_t end = ir->nins;
+    for (uint32_t p = pc->loop + 1; p < end && ir->ins[p].op == _PyTRACE_OP_trace_Phi; p++) {
+        _PyTraceRef back = _PyTraceIR_Args(ir, &ir->ins[p])[1];
+        if (check_borrow(pc, back, end) < 0) {
+            return -1;
+        }
+        if (!owner(ir, back) || _PyTraceKinds_Uncounted(&pc->kinds, back)) {
+            continue;
+        }
+        if (!pc->live[back] || back < pc->loop) {
+            return fail(pc->msg, pc->size, "the phi %%%u carries %%%u, an owner the body "
+                        "does not hold", p, back);
+        }
+        pc->live[back] = 0;
+    }
+    for (uint32_t v = pc->loop + 1; v < end; v++) {
+        if (pc->live[v] && !_PyTraceKinds_Uncounted(&pc->kinds, v)) {
+            return fail(pc->msg, pc->size, "the owner %%%u is neither spent nor carried "
+                        "round the loop", v);
+        }
+    }
+    return 0;
+}
+
+int
+_PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
+{
+    pass_check pc = {.ir = ir, .loop = UINT32_MAX, .msg = msg, .size = size};
+    uint32_t n = ir->nins;
+    pc.writes = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
+    pc.live = PyMem_RawCalloc(n + 1, 1);
+    pc.guarded = PyMem_RawCalloc(n + 1, 1);
+    pc.count = PyMem_RawCalloc(n + 1, sizeof(uint16_t));
+    int rc = -1;
+    if (pc.writes == NULL || pc.live == NULL || pc.guarded == NULL || pc.count == NULL ||
+        _PyTraceKinds_Init(&pc.kinds, ir) < 0) {
+        fail(msg, size, "out of memory");
+        goto done;
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        if (ir->ins[k].op == _PyTRACE_OP_trace_Loop) {
+            pc.loop = k;
+        }
+        if (_PyTraceIR_Writes(ir, k)) {
+            pc.writes[pc.nwrites++] = k;
+        }
+    }
+    uint32_t e = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        for (; e < ir->nelided && ir->elided[e].at <= k; e++) {
+            if (check_elided(&pc, &ir->elided[e], k) < 0) {
+                goto done;
+            }
+        }
+        if (check_pass_ins(&pc, k) < 0) {
+            goto done;
+        }
+    }
+    for (; e < ir->nelided; e++) {
+        if (check_elided(&pc, &ir->elided[e], n) < 0) {
+            goto done;
+        }
+    }
+    if (pc.loop != UINT32_MAX && check_backedge(&pc) < 0) {
+        goto done;
+    }
+    rc = 0;
+done:
+    _PyTraceKinds_Fini(&pc.kinds);
+    PyMem_RawFree(pc.writes);
+    PyMem_RawFree(pc.live);
+    PyMem_RawFree(pc.guarded);
+    PyMem_RawFree(pc.count);
+    return rc;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

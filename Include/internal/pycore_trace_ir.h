@@ -93,6 +93,25 @@ enum {
     _PyTRACE_EFFECT_switches_frame = 1 << 7,
 };
 
+/* The facts of a word that a `test` row establishes on its true result
+ * (rop_trace_ops.Fact) */
+typedef enum {
+    _PyTRACE_FACT_NONE,
+    _PyTRACE_FACT_INLINE_INT,
+    _PyTRACE_FACT_INLINE_FLOAT,
+    _PyTRACE_FACT_INLINE_NUMBER,
+    _PyTRACE_FACT_OBJECT,
+    _PyTRACE_FACT_TAGGED_INDEX,
+    _PyTRACE_FACT_PRESENT,
+    _PyTRACE_FACT_EXACT,
+} _PyTraceFactName;
+
+typedef struct {
+    uint8_t fact;           // _PyTraceFactName
+    uint8_t arg;            // of the operand at this position
+    const void *type;       // _PyTRACE_FACT_EXACT: the type object
+} _PyTraceTestFact;
+
 typedef struct {
     const char *name;       // "val.IntScaled", "leaf.box_i64", "trace.Guard"
     uint8_t lowering;       // _PyTraceLowering
@@ -106,6 +125,21 @@ typedef struct {
     /* _PyTRACE_LOWER_CALL: the row's copy, a SysV function of the row's C
      * parameters returning _PyTraceRet */
     const void *call;
+    /* What the optimizer and the verifier read of the contract (jit.md 3.6,
+     * 6.7).  writes: the fields it writes, bit i for field i, every field
+     * for a bare `writes` or `runs_python`; obj.StoreField and
+     * obj.InitField write their instruction's field instead.  spends: bit
+     * i, it takes the owner of operand i (a field op takes its value's
+     * owner when the field owns).  fresh: case 0's payload is a new object
+     * (obj.Allocate's row).  pure: equal operands give an equal result, so
+     * it folds and CSEs.  tests: the facts a `test` row's true result
+     * establishes. */
+    uint64_t writes[_PyTRACE_FIELD_WORDS];
+    uint8_t spends;
+    uint8_t fresh;
+    uint8_t pure;
+    uint8_t ntests;
+    _PyTraceTestFact tests[_PyTRACE_MAX_TESTS];
 } _PyTraceOpInfo;
 
 /* The result of a row's out-of-line copy: the case it took, by position,
@@ -181,6 +215,16 @@ typedef struct {
     uint32_t nreleases;
 } _PyTraceSnap;
 
+/* A guard that the optimizer removed because an earlier one proves it: at
+ * is the instruction it would have preceded, cond the Bool it tested and
+ * want the truth it required.  The verifier checks that the facts behind it
+ * still hold there (jit.md 6.8, pass 7). */
+typedef struct {
+    uint32_t at;
+    _PyTraceRef cond;
+    uint8_t want;
+} _PyTraceElided;
+
 typedef struct _PyTraceIR {
     _PyTraceIns *ins;
     uint32_t nins, ins_cap;
@@ -192,6 +236,8 @@ typedef struct _PyTraceIR {
     uint32_t nhomes, homes_cap;
     _PyTraceRef *releases;
     uint32_t nreleases, releases_cap;
+    _PyTraceElided *elided;
+    uint32_t nelided, elided_cap;
     /* The frameless form that tests compile: int fn(const uint64_t *in,
      * uint64_t *out), with trace.Arg, trace.Result and trace.Return */
     int kernel;
@@ -216,11 +262,64 @@ PyAPI_FUNC(uint16_t) _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind,
                                          const _PyTraceHome *homes, uint32_t nhomes,
                                          const _PyTraceRef *releases, uint32_t nreleases);
 
+/* Record a guard that cond is want, removed before the next instruction;
+ * -1 with ir->error set on failure */
+PyAPI_FUNC(int) _PyTraceIR_Elide(_PyTraceIR *ir, _PyTraceRef cond, int want);
+
 static inline const _PyTraceRef *
 _PyTraceIR_Args(const _PyTraceIR *ir, const _PyTraceIns *ins)
 {
     return &ir->operands[ins->args];
 }
+
+/* ---- Fields and kinds, for the optimizer and the verifier -------------- */
+
+/* The memory a field op reaches: field of object obj, element index (a
+ * value) or imm (a constant; -1 the member itself) */
+typedef struct {
+    uint16_t field;
+    _PyTraceRef obj;
+    _PyTraceRef index;      // _PyTRACE_NO_REF: the constant imm
+    int64_t imm;
+} _PyTraceAccess;
+
+/* The access of field op k (obj.LoadField, obj.StoreField, obj.InitField) */
+PyAPI_FUNC(_PyTraceAccess) _PyTraceIR_Access(const _PyTraceIR *ir, uint32_t k);
+
+/* Whether two accesses of a field may reach the same memory (jit.md 6.8,
+ * pass 4): the same object at equal or unknown indices, or different
+ * objects unless one is a new object (an op whose table entry is fresh)
+ * and the other was defined before it */
+PyAPI_FUNC(int) _PyTraceIR_MayAlias(const _PyTraceIR *ir, const _PyTraceAccess *a,
+                                    const _PyTraceAccess *b);
+
+/* Whether instruction k may write the memory of access a: a field op's
+ * store, or an op whose table entry writes a's field */
+PyAPI_FUNC(int) _PyTraceIR_MayWrite(const _PyTraceIR *ir, uint32_t k,
+                                    const _PyTraceAccess *a);
+
+/* Whether instruction k writes any field */
+PyAPI_FUNC(int) _PyTraceIR_Writes(const _PyTraceIR *ir, uint32_t k);
+
+/* Whether instruction k takes the owner of its operand i: own.Close, a
+ * spent operand of a row, the value of a store into a field that owns */
+PyAPI_FUNC(int) _PyTraceIR_Spends(const _PyTraceIR *ir, uint32_t k, int i);
+
+/* What a forward walk knows of each word's kind (jit.md 4.6): the declared
+ * kind and ownership of each value, and the facts that a trace.Guard on a
+ * `test` row establishes from there on.  An own.Dup is its operand's word.
+ * Step(k) applies instruction k; Uncounted(v) says whether v is an inline
+ * number, an immortal or NULL as far as the walk has come. */
+typedef struct {
+    const _PyTraceIR *ir;
+    _PyTraceRef *word;
+    uint8_t *kind;
+} _PyTraceKinds;
+
+PyAPI_FUNC(int) _PyTraceKinds_Init(_PyTraceKinds *w, const _PyTraceIR *ir);
+PyAPI_FUNC(void) _PyTraceKinds_Fini(_PyTraceKinds *w);
+PyAPI_FUNC(void) _PyTraceKinds_Step(_PyTraceKinds *w, uint32_t k);
+PyAPI_FUNC(int) _PyTraceKinds_Uncounted(const _PyTraceKinds *w, _PyTraceRef v);
 
 /* Check the trace's structure against the op table: operand counts and
  * reps, phis right after the loop, snapshots and their values defined
@@ -229,6 +328,66 @@ _PyTraceIR_Args(const _PyTraceIR *ir, const _PyTraceIns *ins)
  * and no op that needs a frame in a kernel.
  * Returns 0, or -1 with a message in msg. */
 PyAPI_FUNC(int) _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size);
+
+/* The verifier's checks of what the optimizer relies on (jit.md 6.8, pass
+ * 7): every owner the trace holds at a snapshot is a home or a release,
+ * once, and at the backedge it is carried by a phi; the facts behind each
+ * elided guard hold where it was; no interior borrow is used after a write
+ * that may reach its field.  Assert builds run them on every trace before
+ * and after the passes, and the test hooks always.  Returns 0, or -1 with
+ * a message in msg. */
+PyAPI_FUNC(int) _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size);
+
+/* ---- The optimizer (Python/trace_opt.c, jit.md 6.8) -------------------- */
+
+/* The passes after emission's folding and slot forwarding (passes 1 and 2) */
+enum {
+    _PyTRACE_PASS_LOAD_CSE = 1 << 0,    // 3: load CSE, and with it guard elimination
+    _PyTRACE_PASS_FORWARD = 1 << 1,     // 4: store-to-load forwarding
+    _PyTRACE_PASS_REFCOUNT = 1 << 2,    // 5: refcount elision
+    _PyTRACE_PASS_DCE = 1 << 3,         // 6: dead code elimination
+    _PyTRACE_PASS_SHARE = 1 << 4,       // snapshot sharing
+    _PyTRACE_PASS_ALL = (1 << 5) - 1,
+};
+
+/* What the passes removed */
+typedef struct {
+    uint32_t loads_cse;         // 3: loads that an earlier load gave
+    uint32_t loads_forwarded;   // 4: loads that an earlier store gave
+    uint32_t guards_elided;     // guards an earlier guard proves
+    uint32_t dups, closes;      // 5: refcount ops on uncounted values
+    uint32_t pairs;             // 5: own.Dup/own.Close pairs cancelled
+    uint32_t dead, dead_loads;  // 6: instructions removed, loads among them
+    uint32_t snaps_shared;      // guards that took the previous snapshot
+} _PyTraceOptStats;
+
+/* The passes compilation runs: _PyTRACE_PASS_ALL, or what a test set */
+PyAPI_FUNC(unsigned) _PyTraceOpt_Passes(void);
+PyAPI_FUNC(void) _PyTraceOpt_SetPasses(unsigned passes);
+
+/* The forward rules, which the builder runs as it emits (passes 3, 4 and
+ * guard elimination): _PyTraceOpt_Emit() appends proto to ir, or returns
+ * the earlier value that computes the same, the value a store left in the
+ * field, or for a trace.Guard that an earlier guard proves, that guard
+ * (recorded as elided).  NO_REF with ir->error set on failure. */
+typedef struct _PyTraceOpt _PyTraceOpt;
+PyAPI_FUNC(_PyTraceOpt *) _PyTraceOpt_New(_PyTraceIR *ir, unsigned passes);
+PyAPI_FUNC(void) _PyTraceOpt_Free(_PyTraceOpt *opt);
+PyAPI_FUNC(_PyTraceRef) _PyTraceOpt_Emit(_PyTraceOpt *opt, const _PyTraceIns *proto,
+                                         const _PyTraceRef *args);
+PyAPI_FUNC(const _PyTraceOptStats *) _PyTraceOpt_Stats(const _PyTraceOpt *opt);
+
+/* The backward passes on a finished trace (refcount elision, DCE, snapshot
+ * sharing, as passes selects): *ir is replaced by the compacted trace and
+ * stats counts what went.  -1 on memory failure (*ir is left as it was). */
+PyAPI_FUNC(int) _PyTraceOpt_Run(_PyTraceIR **ir, unsigned passes, _PyTraceOptStats *stats);
+
+/* The sizes the passes change, for dumps and tests */
+typedef struct {
+    uint32_t instructions, guards, loads, refcounts, snapshots;
+} _PyTraceCounts;
+
+PyAPI_FUNC(void) _PyTraceIR_Count(const _PyTraceIR *ir, _PyTraceCounts *counts);
 
 /* The op named name ("val.IntScaled", "leaf.box_i64"), or -1 */
 PyAPI_FUNC(int) _PyTrace_OpNamed(const char *name);

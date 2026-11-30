@@ -11,7 +11,11 @@
                    "raise_entry": 0, "homes": ((slot, value[, depth]), ...),
                    "releases": (value, ...)}
 
-   Every key but "op" may be left out. */
+   Every key but "op" may be left out.  An entry {"elide": cond, "want": 1}
+   in the instructions records a guard that cond is want, removed before
+   the next instruction (_PyTraceIR_Elide).  The optimizer's hooks
+   (_testinternalcapi/trace_opt.c) build traces the same way
+   (_PyTestCapi_TraceBuild). */
 
 #include "parts.h"
 
@@ -39,13 +43,17 @@ name_index(PyObject *value, const char *const *names, const char *what)
     return -1;
 }
 
-static const char *const REPS[] = {
+const char *const _PyTestCapi_TraceReps[] = {
     "none", "word", "ptr", "i64", "bool", "scaled", "size", "f64", NULL};
-static const char *const KINDS[] = {
+const char *const _PyTestCapi_TraceKinds[] = {
     "any", "int", "float", "index", "object", "immortal", NULL};
-static const char *const OWNS[] = {
+const char *const _PyTestCapi_TraceOwns[] = {
     "none", "owned", "borrowed", "uncounted", NULL};
-static const char *const SNAPS[] = {"before", "at", "raise", NULL};
+const char *const _PyTestCapi_TraceSnaps[] = {"before", "at", "raise", NULL};
+#define REPS _PyTestCapi_TraceReps
+#define KINDS _PyTestCapi_TraceKinds
+#define OWNS _PyTestCapi_TraceOwns
+#define SNAPS _PyTestCapi_TraceSnaps
 
 /* item key of dict d as a C long, or dflt when absent */
 static int
@@ -165,6 +173,13 @@ static int
 add_instruction(_PyTraceIR *ir, PyObject *d)
 {
     PyObject *v;
+    long cond, want;
+    if (dict_long(d, "elide", -1, &cond) < 0 || dict_long(d, "want", 1, &want) < 0) {
+        return -1;
+    }
+    if (cond >= 0) {
+        return _PyTraceIR_Elide(ir, (_PyTraceRef)cond, (int)want);
+    }
     if (PyDict_GetItemStringRef(d, "op", &v) <= 0) {
         if (!PyErr_Occurred()) {
             PyErr_SetString(PyExc_KeyError, "op");
@@ -254,8 +269,8 @@ add_instruction(_PyTraceIR *ir, PyObject *d)
     return ir->error ? -1 : 0;
 }
 
-static _PyTraceIR *
-build(PyObject *instructions, PyObject *snapshots, int kernel)
+_PyTraceIR *
+_PyTestCapi_TraceBuild(PyObject *instructions, PyObject *snapshots, int kernel)
 {
     _PyTraceIR *ir = _PyTraceIR_New(kernel);
     if (ir == NULL) {
@@ -290,7 +305,7 @@ fail:
 }
 
 /* trace_verify(instructions, snapshots, kernel) -> None, or the verifier's
-   message */
+   message; the checks behind the passes run in every build */
 static PyObject *
 trace_verify(PyObject *module, PyObject *args)
 {
@@ -299,12 +314,15 @@ trace_verify(PyObject *module, PyObject *args)
     if (!PyArg_ParseTuple(args, "OOp", &instructions, &snapshots, &kernel)) {
         return NULL;
     }
-    _PyTraceIR *ir = build(instructions, snapshots, kernel);
+    _PyTraceIR *ir = _PyTestCapi_TraceBuild(instructions, snapshots, kernel);
     if (ir == NULL) {
         return NULL;
     }
     char msg[256];
     int rc = _PyTraceIR_Verify(ir, msg, sizeof(msg));
+    if (rc == 0) {
+        rc = _PyTraceIR_VerifyPasses(ir, msg, sizeof(msg));
+    }
     _PyTraceIR_Free(ir);
     if (rc == 0) {
         Py_RETURN_NONE;
@@ -337,7 +355,7 @@ trace_compile(PyObject *module, PyObject *args)
     if (code != Py_None && _PyCode_GetExec((PyCodeObject *)code) == NULL) {
         return NULL;
     }
-    _PyTraceIR *ir = build(instructions, snapshots, code == Py_None);
+    _PyTraceIR *ir = _PyTestCapi_TraceBuild(instructions, snapshots, code == Py_None);
     if (ir == NULL) {
         return NULL;
     }
@@ -486,8 +504,9 @@ trace_code_info(PyObject *module, PyObject *capsule)
         "kernel", (int)trace->kernel);
 }
 
-/* trace_op(name) -> (lowering, test_only, args reps, case reps, effects), or
-   None for no such op */
+/* trace_op(name) -> (lowering, test_only, args reps, case reps, effects,
+   written field names or None for every field, spends, fresh, pure, test
+   facts as (fact, operand)), or None for no such op */
 static PyObject *
 trace_op(PyObject *module, PyObject *arg)
 {
@@ -514,8 +533,40 @@ trace_op(PyObject *module, PyObject *arg)
         PyTuple_SET_ITEM(cases, i, PyUnicode_FromString(info->cases[i] <= _PyTRACE_REP_F64 ? REPS[info->cases[i]] : "any"));
     }
     static const char *const LOWERINGS[] = {"none", "machine", "call"};
-    return Py_BuildValue("(siNNi)", LOWERINGS[info->lowering], (int)info->test_only,
-                         reps, cases, (int)info->effects);
+    int every = 1;
+    for (int f = 0; f < _PyTRACE_FIELD_COUNT; f++) {
+        every &= (int)((info->writes[f / 64] >> (f % 64)) & 1);
+    }
+    PyObject *writes = every ? Py_NewRef(Py_None) : PyList_New(0);
+    PyObject *tests = PyTuple_New(info->ntests);
+    if (writes == NULL || tests == NULL) {
+        Py_DECREF(reps);
+        Py_DECREF(cases);
+        Py_XDECREF(writes);
+        Py_XDECREF(tests);
+        return NULL;
+    }
+    for (int f = 0; f < _PyTRACE_FIELD_COUNT && !every; f++) {
+        if ((info->writes[f / 64] >> (f % 64)) & 1) {
+            PyObject *name = PyUnicode_FromString(_PyTrace_Fields[f].name);
+            if (name == NULL || PyList_Append(writes, name) < 0) {
+                Py_XDECREF(name);
+                Py_DECREF(reps);
+                Py_DECREF(cases);
+                Py_DECREF(writes);
+                Py_DECREF(tests);
+                return NULL;
+            }
+            Py_DECREF(name);
+        }
+    }
+    for (int i = 0; i < info->ntests; i++) {
+        PyTuple_SET_ITEM(tests, i, Py_BuildValue("(ii)", info->tests[i].fact,
+                                                 info->tests[i].arg));
+    }
+    return Py_BuildValue("(siNNiNiiiN)", LOWERINGS[info->lowering], (int)info->test_only,
+                         reps, cases, (int)info->effects, writes, (int)info->spends,
+                         (int)info->fresh, (int)info->pure, tests);
 }
 
 /* trace_field(name) -> (offset, size, shape, rep, signed, owned), or None */

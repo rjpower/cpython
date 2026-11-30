@@ -49,7 +49,7 @@ The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
 the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`90b44d3f828`, pushed; merge checks green).
+branch `pyjit/tj92` (`ee27983132c`, pushed; merge checks green).
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -90,17 +90,22 @@ branch `pyjit/tj92` (`90b44d3f828`, pushed; merge checks green).
     The reference evaluator's mismatches fall from 12 to 1 (OP);
   - log replay: tests save a loop's log and recompile it in-process, with
     perturbed facts, cases or length; no perturbation crashes the compiler
-    (LP).
+    (LP);
+  - trace-compiler coverage of loops without calls: spans whose length is
+    a constant of the word (`Unpack.Tuple`, `Build.Tuple`), feedback
+    fields read at compile time, and the list store's lock edge (TX).
+    16 of the kernels' loops compile (13 before): fannkuch,
+    unpack_sequence and regex_compile are new. unpack_sequence's trace
+    runs 0.61 of the baseline copy's instructions, but its compile is
+    quadratic in trace length (3.6 G instructions for 400 words), in one
+    optimizer pass, which OS is fixing.
 - The join's full suites pass with `PYTHON_JIT=always PYTHON_TRACE=always`
   on release (176,221 tests) and assert.
-- Coverage is narrow: 13 of the 427 closed logs on the 29 kernels compile.
-  The rest are refused by frame events (calls), span operations with
-  word-constant lengths, vector arguments, `ForIter.Slot`, a lock edge in
-  `SetItem.ListIndex` and unlowered rows.
-- Running: trace-compiler coverage of the refusals above other than
-  calls (TX); calls: rows that run Python, inlining and residual calls
+- Calls refuse most of the remaining loops (frame events in 94 loops;
+  rows that run Python in about 30 more).
+- Running: calls: rows that run Python, inlining and residual calls
   (CL); leaves take values, never homes, and the generator refuses the old
-  form (FA).
+  form (FA); a linear form of the optimizer's quadratic pass (OS).
 - Next: `CallKw`'s keyword names as their own operand (cut from OP); side
   traces.
 

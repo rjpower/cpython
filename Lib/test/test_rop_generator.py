@@ -633,19 +633,16 @@ class ColdRegionTests(unittest.TestCase):
                                r"->return_pc;\n\s*h = \1_head;")
         self.assertNotIn("_PyRop_Deliver(", body)
 
-    def test_exit_drain_follows_the_closes(self):
-        # Send.Observed's moved edge retires the send window and leaves by a
-        # redirect that drains: the closes come before the drain, whose tail
-        # call to drain_dispatch would skip them
-        body = "\n".join(self.region("Send.Observed", "Moved").body)
-        drain = body.index("ROP_EXIT_DRAIN_TO(frame->return_pc);")
-        for part in ("receiver", "cursor", "value"):
-            self.assertLess(body.index(f"_PyValue_XCloseDraining(own_send_{part});"), drain)
+    def test_leaf_drains_where_it_returns(self):
+        # A runs_python leaf drains the finalizer queue right after it
+        # returns, before the arm's outcome tests and publication, in the
+        # interpreter as in a trace (ROP_LEAF_DRAIN)
+        body = "\n".join(self.p.lowered["Unary.Generic"].body)
+        call = body.index("_PyRop_UnaryOp(")
+        self.assertLess(call, body.index("ROP_LEAF_DRAIN();"))
         for lowered in self.p.lowered.values():
             for lines in [lowered.body, *(c.body for c in lowered.cold)]:
-                for i, line in enumerate(lines):
-                    if line.lstrip().startswith("ROP_EXIT_DRAIN"):
-                        self.assertNotIn("Close", lines[i + 1])
+                self.assertFalse(any("ROP_EXIT_DRAIN" in line for line in lines))
 
     def test_generator_transfers_are_outlined_entries(self):
         # The generator transfers, with their delegation-chain walks, run

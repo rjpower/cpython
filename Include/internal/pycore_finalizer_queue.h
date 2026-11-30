@@ -14,7 +14,7 @@
  *
  * Entries run in FIFO order at the drain points: the zero path of an arm's
  * closes (close_dispatch, _PyValue_XCloseDraining()), process_error, the
- * exit of an arm after a runs_python leaf (drain_dispatch), polls (a push
+ * return of a runs_python leaf (ROP_LEAF_DRAIN), polls (a push
  * sets _PY_FINALIZERS_PENDING_BIT), gc.collect() and the collector's
  * finalization pass, PyThreadState_Clear and interpreter
  * finalization.  A drain runs until the queue is empty, including entries

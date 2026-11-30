@@ -43,7 +43,6 @@ IR_TAIL_FN(throw_error);
 IR_TAIL_FN(process_error);
 IR_TAIL_FN(gen_return);
 IR_TAIL_FN(close_dispatch);
-IR_TAIL_FN(drain_dispatch);
 #if IR_OBSERVING
 IR_TAIL_FN(observe_word);
 #endif
@@ -181,18 +180,6 @@ _PyEval_CloseParked(PyThreadState *tstate)
 IR_TAIL_FN(close_dispatch)
 {
     close_parked(tstate);
-    /* The cold exit of an outlined region that compiled code ran: the
-     * frame goes back to its unit */
-    IR_JIT_SWITCH();
-    int opcode;
-    DISPATCH();
-}
-
-/* The exit of an arm after a runs_python leaf whose finalizer queue has
- * entries (ROP_EXIT_DRAIN): drain, then dispatch next_instr */
-IR_TAIL_FN(drain_dispatch)
-{
-    _PyFinalizerQueue_Drain(tstate);
     /* The cold exit of an outlined region that compiled code ran: the
      * frame goes back to its unit */
     IR_JIT_SWITCH();

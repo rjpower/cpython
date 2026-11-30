@@ -78,6 +78,7 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
     IR_PUBLISH_IP();
     ret1 = _PyEval_value_binary_op(ROP_NUMERIC_NB_ADD, a0, a1);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
         goto rop_Add_Generic_binary_at_origin1_Failed;
     }
@@ -95,7 +96,6 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     ROP_TAIL_CLOSE(own_y, rop_Add_Generic_Tail0_0);
     ROP_TAIL_CLOSE(own_x, rop_Add_Generic_Tail0_1);
     ROP_TAIL_CLOSE(old_dst, rop_Add_Generic_Tail0_2);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Add_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_y);
@@ -350,6 +350,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Generic_binary_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyEval_value_binary_op(ROP_NUMERIC_NB_ADD, a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Add_Generic_binary_at_origin1_Failed;
             }
@@ -367,7 +368,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Generic_binary_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_y, rop_Add_Generic_Tail0_0);
             ROP_TAIL_CLOSE(own_x, rop_Add_Generic_Tail0_1);
             ROP_TAIL_CLOSE(old_dst, rop_Add_Generic_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Add_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -471,6 +471,7 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Store) {
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
     IR_PUBLISH_IP();
     ret1 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_AttrWrite_Generic_setattr_at_origin2_Failed;
     }
@@ -482,7 +483,6 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Store) {
     }
     ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Generic_Tail0_0);
     ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Generic_Tail0_1);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_AttrWrite_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_obj);
@@ -550,6 +550,7 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Delete) {
     d0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
     IR_PUBLISH_IP();
     ret2 = _PyRop_DelAttr(d0, _PyRop_NameAt(frame, IR_B(ir_word)));
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret2 < 0)) {
         goto rop_AttrWrite_Generic_delattr_at_origin1_Failed;
     }
@@ -557,7 +558,6 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Delete) {
         own_obj = IR_HOME_TAKE(home_obj, A, 0);
     }
     ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Generic_Tail1_0);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_AttrWrite_Generic_Tail1_0:
     ROP_TAIL_PARK_FIRST(own_obj);
@@ -904,6 +904,7 @@ IR_OUTLINED_FN(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample) {
     rop_SuperAttr_Generic_Run:
     IR_PUBLISH_IP();
     ret1 = _PyRop_SuperLookup(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
         goto rop_SuperAttr_Generic_Failed;
     }
@@ -914,7 +915,6 @@ IR_OUTLINED_FN(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample) {
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
     ROP_TAIL_CLOSE(old_dst, rop_SuperAttr_Generic_Tail0_0);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_SuperAttr_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(old_dst);
@@ -1010,6 +1010,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttr_Generic_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_SuperLookup(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttr_Generic_Failed;
             }
@@ -1020,7 +1021,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttr_Generic_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_SuperAttr_Generic_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperAttr_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -1083,6 +1083,7 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_S
     rop_SuperAttrExplicit_Generic_Run:
     IR_PUBLISH_IP();
     ret1 = _PyRop_SuperLookupExplicit(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
         goto rop_SuperAttrExplicit_Generic_Failed;
     }
@@ -1093,7 +1094,6 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_S
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
     ROP_TAIL_CLOSE(old_dst, rop_SuperAttrExplicit_Generic_Tail0_0);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_SuperAttrExplicit_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(old_dst);
@@ -1189,6 +1189,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttrExplicit_Generic_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_SuperLookupExplicit(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttrExplicit_Generic_Failed;
             }
@@ -1199,7 +1200,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttrExplicit_Generic_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_SuperAttrExplicit_Generic_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperAttrExplicit_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -1268,6 +1268,7 @@ IR_OUTLINED_FN(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample) {
     rop_SuperMethod_Generic_Run:
     IR_PUBLISH_IP();
     ret2 = _PyRop_SuperMethod(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
         goto rop_SuperMethod_Generic_Failed;
     }
@@ -1285,7 +1286,6 @@ IR_OUTLINED_FN(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample) {
     _PyValue_CheckHome(*home_self_dst);
     ROP_TAIL_CLOSE(old_callable, rop_SuperMethod_Generic_Tail0_0);
     ROP_TAIL_CLOSE(old_self_dst, rop_SuperMethod_Generic_Tail0_1);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_SuperMethod_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(old_callable);
@@ -1400,6 +1400,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethod_Generic_Failed)
             }
             IR_PUBLISH_IP();
             ret2 = _PyRop_SuperMethod(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethod_Generic_Failed;
             }
@@ -1417,7 +1418,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethod_Generic_Failed)
             _PyValue_CheckHome(*home_self_dst);
             ROP_TAIL_CLOSE(old_callable, rop_SuperMethod_Generic_Tail0_0);
             ROP_TAIL_CLOSE(old_self_dst, rop_SuperMethod_Generic_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperMethod_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_callable);
@@ -1493,6 +1493,7 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_ex
     rop_SuperMethodExplicit_Generic_Run:
     IR_PUBLISH_IP();
     ret2 = _PyRop_SuperMethodExplicit(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
         goto rop_SuperMethodExplicit_Generic_Failed;
     }
@@ -1510,7 +1511,6 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_ex
     _PyValue_CheckHome(*home_self_dst);
     ROP_TAIL_CLOSE(old_callable, rop_SuperMethodExplicit_Generic_Tail0_0);
     ROP_TAIL_CLOSE(old_self_dst, rop_SuperMethodExplicit_Generic_Tail0_1);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_SuperMethodExplicit_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(old_callable);
@@ -1625,6 +1625,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethodExplicit_Generic_Failed)
             }
             IR_PUBLISH_IP();
             ret2 = _PyRop_SuperMethodExplicit(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethodExplicit_Generic_Failed;
             }
@@ -1642,7 +1643,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethodExplicit_Generic_Failed)
             _PyValue_CheckHome(*home_self_dst);
             ROP_TAIL_CLOSE(old_callable, rop_SuperMethodExplicit_Generic_Tail0_0);
             ROP_TAIL_CLOSE(old_self_dst, rop_SuperMethodExplicit_Generic_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperMethodExplicit_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_callable);
@@ -2118,6 +2118,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call2_Sample) {
     goto rop_Call_Generic_adapt_before_use_call2_Run;
     rop_Call_Generic_Native:
     ret24 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret24))) {
         goto rop_Call_Generic_NativeFailed;
     }
@@ -2139,6 +2140,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call2_Sample) {
     goto rop_Call_Generic_Next;
     rop_Call_Generic_Poll:
     ret25 = _PyRop_EndPoll(tstate, frame, next_instr);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret25 > 0)) {
         goto rop_Call_Generic_PollSwitched;
     }
@@ -2146,14 +2148,12 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call2_Sample) {
         goto rop_Call_Generic_PollFailed;
     }
     rop_Call_Generic_Next:
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Call_Generic_NativeFailed:
     IR_OUTLINE_GOTO(Cold_Call_Generic_NativeFailed);
     rop_Call_Generic_PollFailed:
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
     rop_Call_Generic_PollSwitched:
-    ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_adapt_before_use_call2_Sample)
@@ -2315,6 +2315,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
             IR_OUTLINE_GOTO(Cold_Call_Generic_adapt_before_use_call2_Sample);
             rop_Call_Generic_Native:
             ret24 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret24))) {
                 goto rop_Call_Generic_NativeFailed;
             }
@@ -2336,6 +2337,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
             goto rop_Call_Generic_Next;
             rop_Call_Generic_Poll:
             ret25 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret25 > 0)) {
                 goto rop_Call_Generic_PollSwitched;
             }
@@ -2343,14 +2345,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
                 goto rop_Call_Generic_PollFailed;
             }
             rop_Call_Generic_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_Generic_NativeFailed:
             IR_OUTLINE_GOTO(Cold_Call_Generic_NativeFailed);
             rop_Call_Generic_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_Generic_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -2514,6 +2514,7 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw1_Sample) {
     goto rop_CallKw_Generic_adapt_before_use_call_kw1_Run;
     rop_CallKw_Generic_Native:
     ret7 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
         goto rop_CallKw_Generic_NativeFailed;
     }
@@ -2528,20 +2529,19 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw1_Sample) {
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
     ret8 = _PyRop_EndPoll(tstate, frame, next_instr);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret8 > 0)) {
         goto rop_CallKw_Generic_PollSwitched;
     }
     if (Py_UNLIKELY(ret8 < 0)) {
         goto rop_CallKw_Generic_PollFailed;
     }
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_CallKw_Generic_NativeFailed:
     IR_OUTLINE_GOTO(Cold_CallKw_Generic_NativeFailed);
     rop_CallKw_Generic_PollFailed:
     PROCESS_ERROR_AT(RAISE, 54, this_instr);
     rop_CallKw_Generic_PollSwitched:
-    ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
 }
 IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_adapt_before_use_call_kw1_Sample)
@@ -2631,6 +2631,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_NativeFailed)
             IR_OUTLINE_GOTO(Cold_CallKw_Generic_adapt_before_use_call_kw1_Sample);
             rop_CallKw_Generic_Native:
             ret7 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
                 goto rop_CallKw_Generic_NativeFailed;
             }
@@ -2645,20 +2646,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_NativeFailed)
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             ret8 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret8 > 0)) {
                 goto rop_CallKw_Generic_PollSwitched;
             }
             if (Py_UNLIKELY(ret8 < 0)) {
                 goto rop_CallKw_Generic_PollFailed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_CallKw_Generic_NativeFailed:
             IR_OUTLINE_GOTO(Cold_CallKw_Generic_NativeFailed);
             rop_CallKw_Generic_PollFailed:
             PROCESS_ERROR_AT(RAISE, 54, this_instr);
             rop_CallKw_Generic_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -4012,6 +4012,7 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample) {
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
     IR_PUBLISH_IP();
     ret16 = _PyValue_GetAttr(a0, _PyRop_NameAt(frame, IR_C(ir_word)));
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret16))) {
         goto rop_GetAttr_Generic_getattr_at_origin1_Failed;
     }
@@ -4025,7 +4026,6 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample) {
     _PyValue_CheckHome(*home_dst);
     ROP_TAIL_CLOSE(own_obj, rop_GetAttr_Generic_Tail0_0);
     ROP_TAIL_CLOSE(old_dst, rop_GetAttr_Generic_Tail0_1);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_GetAttr_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_obj);
@@ -4196,6 +4196,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             IR_PUBLISH_IP();
             ret16 = _PyValue_GetAttr(a0, _PyRop_NameAt(frame, IR_C(ir_word)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret16))) {
                 goto rop_GetAttr_Generic_getattr_at_origin1_Failed;
             }
@@ -4209,7 +4210,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_obj, rop_GetAttr_Generic_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_GetAttr_Generic_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetAttr_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_obj);
@@ -4289,6 +4289,7 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
     IR_PUBLISH_IP();
     ret2 = _PyAttr_GetMethod(a0, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
         goto rop_GetMethod_Generic_getmethod_at_origin1_Failed;
     }
@@ -4312,7 +4313,6 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     ROP_TAIL_CLOSE(own_obj, rop_GetMethod_Generic_Tail0_0);
     ROP_TAIL_CLOSE(old_callable, rop_GetMethod_Generic_Tail0_1);
     ROP_TAIL_CLOSE(old_self_dst, rop_GetMethod_Generic_Tail0_2);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_GetMethod_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_obj);
@@ -4550,6 +4550,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_Generic_getmethod_at_origin1_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
             IR_PUBLISH_IP();
             ret2 = _PyAttr_GetMethod(a0, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_GetMethod_Generic_getmethod_at_origin1_Failed;
             }
@@ -4573,7 +4574,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_Generic_getmethod_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_obj, rop_GetMethod_Generic_Tail0_0);
             ROP_TAIL_CLOSE(old_callable, rop_GetMethod_Generic_Tail0_1);
             ROP_TAIL_CLOSE(old_self_dst, rop_GetMethod_Generic_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetMethod_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_obj);
@@ -4941,6 +4941,7 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample) {
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
     IR_PUBLISH_IP();
     ret9 = _PyRop_Subscript(a0, a1);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret9))) {
         goto rop_GetItem_Generic_getitem_at_origin1_Failed;
     }
@@ -4958,7 +4959,6 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample) {
     ROP_TAIL_CLOSE(own_key, rop_GetItem_Generic_Tail0_0);
     ROP_TAIL_CLOSE(own_obj, rop_GetItem_Generic_Tail0_1);
     ROP_TAIL_CLOSE(old_dst, rop_GetItem_Generic_Tail0_2);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_GetItem_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_key);
@@ -5214,6 +5214,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             IR_PUBLISH_IP();
             ret9 = _PyRop_Subscript(a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret9))) {
                 goto rop_GetItem_Generic_getitem_at_origin1_Failed;
             }
@@ -5231,7 +5232,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_key, rop_GetItem_Generic_Tail0_0);
             ROP_TAIL_CLOSE(own_obj, rop_GetItem_Generic_Tail0_1);
             ROP_TAIL_CLOSE(old_dst, rop_GetItem_Generic_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_key);
@@ -5294,6 +5294,7 @@ IR_OUTLINED_FN(Cold_SetItem_Generic_adapt_before_use_setitem2_Sample) {
     a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
     IR_PUBLISH_IP();
     ret1 = _PyRop_SetItem(a0, a1, a2);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_SetItem_Generic_setitem_at_origin1_Failed;
     }
@@ -5309,7 +5310,6 @@ IR_OUTLINED_FN(Cold_SetItem_Generic_adapt_before_use_setitem2_Sample) {
     ROP_TAIL_CLOSE(own_key, rop_SetItem_Generic_Tail0_0);
     ROP_TAIL_CLOSE(own_obj, rop_SetItem_Generic_Tail0_1);
     ROP_TAIL_CLOSE(own_value, rop_SetItem_Generic_Tail0_2);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_SetItem_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_key);
@@ -5436,6 +5436,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Generic_setitem_at_origin1_Failed)
             a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetItem(a0, a1, a2);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_SetItem_Generic_setitem_at_origin1_Failed;
             }
@@ -5451,7 +5452,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Generic_setitem_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_key, rop_SetItem_Generic_Tail0_0);
             ROP_TAIL_CLOSE(own_obj, rop_SetItem_Generic_Tail0_1);
             ROP_TAIL_CLOSE(own_value, rop_SetItem_Generic_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_key);
@@ -5521,6 +5521,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
     IR_PUBLISH_IP();
     ret1 = _PyRop_OpenIter(frame, a0, (uint32_t)IR_D(ir_word));
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1.status < 0)) {
         goto rop_IterOpen_Generic_Failed;
     }
@@ -5542,7 +5543,6 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail0_0);
     ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail0_1);
     ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail0_2);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_IterOpen_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_source);
@@ -5637,7 +5637,6 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail1_0);
     ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail1_1);
     ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail1_2);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_IterOpen_Generic_Tail1_0:
     ROP_TAIL_PARK_FIRST(own_source);
@@ -5740,6 +5739,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_OpenIter(frame, a0, (uint32_t)IR_D(ir_word));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1.status < 0)) {
                 goto rop_IterOpen_Generic_Failed;
             }
@@ -5761,7 +5761,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
             ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail0_0);
             ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail0_1);
             ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_IterOpen_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
@@ -5796,7 +5795,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
             ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail1_0);
             ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail1_1);
             ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail1_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_IterOpen_Generic_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_source);
@@ -6015,6 +6013,7 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
     IR_PUBLISH_IP();
     ret8 = _PyRop_ForIterStep(tstate, frame, a0, a1, &out7);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret8.status < 0)) {
         goto rop_ForIter_Generic_Failed;
     }
@@ -6034,7 +6033,6 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     _PyValue_CheckTemp(*home_pair_cursor);
     ROP_TAIL_CLOSE(old_item, rop_ForIter_Generic_Tail0_0);
     ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Generic_Tail0_1);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_ForIter_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(old_item);
@@ -6054,7 +6052,6 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Generic_Tail1_0);
     ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Generic_Tail1_1);
     ROP_TAIL_CLOSE(ev, rop_ForIter_Generic_Tail1_2);
-    ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_ForIter_Generic_Tail1_0:
     ROP_TAIL_PARK_FIRST(own_pair_receiver);
@@ -6156,6 +6153,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             IR_PUBLISH_IP();
             ret8 = _PyRop_ForIterStep(tstate, frame, a0, a1, &out7);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret8.status < 0)) {
                 goto rop_ForIter_Generic_Failed;
             }
@@ -6175,7 +6173,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample)
             _PyValue_CheckTemp(*home_pair_cursor);
             ROP_TAIL_CLOSE(old_item, rop_ForIter_Generic_Tail0_0);
             ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Generic_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_ForIter_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_item);
@@ -6195,7 +6192,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample)
             ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Generic_Tail1_0);
             ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Generic_Tail1_1);
             ROP_TAIL_CLOSE(ev, rop_ForIter_Generic_Tail1_2);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_ForIter_Generic_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_pair_receiver);
@@ -6243,6 +6239,7 @@ IR_OUTLINED_FN(Cold_GlobalRead_Generic_adapt_before_use_global2_Sample) {
     rop_GlobalRead_Generic_adapt_before_use_global2_Run:
     rop_GlobalRead_Generic_Run:
     ret1 = _PyRop_LoadGlobal(frame, _PyRop_NameAt(frame, IR_B(ir_word)));
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
         goto rop_GlobalRead_Generic_global_at_origin1_Failed;
     }
@@ -6252,7 +6249,6 @@ IR_OUTLINED_FN(Cold_GlobalRead_Generic_adapt_before_use_global2_Sample) {
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
     ROP_TAIL_CLOSE(old_dst, rop_GlobalRead_Generic_Tail0_0);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_GlobalRead_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(old_dst);
@@ -6323,6 +6319,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GlobalRead_Generic_adapt_before_use_global2_Sample)
                 goto rop_GlobalRead_Generic_adapt_before_use_global2_Sample;
             }
             ret1 = _PyRop_LoadGlobal(frame, _PyRop_NameAt(frame, IR_B(ir_word)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_GlobalRead_Generic_global_at_origin1_Failed;
             }
@@ -6332,7 +6329,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GlobalRead_Generic_adapt_before_use_global2_Sample)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_GlobalRead_Generic_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GlobalRead_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -6730,6 +6726,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
     IR_PUBLISH_IP();
     ret7 = _PyEval_value_binary_op((uint32_t)IR_D(ir_word), a0, a1);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
         goto rop_Binary_Generic_binary_at_origin1_Failed;
     }
@@ -6747,7 +6744,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     ROP_TAIL_CLOSE(own_y, rop_Binary_Generic_Tail1_0);
     ROP_TAIL_CLOSE(own_x, rop_Binary_Generic_Tail1_1);
     ROP_TAIL_CLOSE(old_dst, rop_Binary_Generic_Tail1_2);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Binary_Generic_Tail1_0:
     ROP_TAIL_PARK_FIRST(own_y);
@@ -7127,6 +7123,7 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
     IR_PUBLISH_IP();
     ret1 = _PyEval_value_binary_op((uint32_t)IR_D(ir_word), a0, a1);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
         goto rop_AppendText_Generic_binary_at_origin1_Failed;
     }
@@ -7144,7 +7141,6 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     ROP_TAIL_CLOSE(own_y, rop_AppendText_Generic_Tail0_0);
     ROP_TAIL_CLOSE(own_x, rop_AppendText_Generic_Tail0_1);
     ROP_TAIL_CLOSE(old_dst, rop_AppendText_Generic_Tail0_2);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_AppendText_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_y);
@@ -7421,6 +7417,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Generic_binary_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyEval_value_binary_op((uint32_t)IR_D(ir_word), a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_AppendText_Generic_binary_at_origin1_Failed;
             }
@@ -7438,7 +7435,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Generic_binary_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_y, rop_AppendText_Generic_Tail0_0);
             ROP_TAIL_CLOSE(own_x, rop_AppendText_Generic_Tail0_1);
             ROP_TAIL_CLOSE(old_dst, rop_AppendText_Generic_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AppendText_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -7631,6 +7627,7 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     a2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
     IR_PUBLISH_IP();
     ret5 = _PyRop_SendStep(tstate, frame, a0, a1, a2, &out4);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret5.status < 0)) {
         goto rop_Send_Generic_Failed;
     }
@@ -7650,7 +7647,6 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     _PyValue_CheckHome(*home_send_value);
     ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Generic_Tail0_0);
     ROP_TAIL_CLOSE(old_send_value, rop_Send_Generic_Tail0_1);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Send_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(old_send_cursor);
@@ -7675,7 +7671,6 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     ROP_TAIL_CLOSE(own_send_cursor, rop_Send_Generic_Tail1_1);
     ROP_TAIL_CLOSE(own_send_value, rop_Send_Generic_Tail1_2);
     ROP_TAIL_CLOSE(old_completed, rop_Send_Generic_Tail1_3);
-    ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_Send_Generic_Tail1_0:
     ROP_TAIL_PARK_FIRST(own_send_receiver);
@@ -7788,6 +7783,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send1_Sample)
             a2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
             IR_PUBLISH_IP();
             ret5 = _PyRop_SendStep(tstate, frame, a0, a1, a2, &out4);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret5.status < 0)) {
                 goto rop_Send_Generic_Failed;
             }
@@ -7807,7 +7803,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send1_Sample)
             _PyValue_CheckHome(*home_send_value);
             ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Generic_Tail0_0);
             ROP_TAIL_CLOSE(old_send_value, rop_Send_Generic_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Send_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_send_cursor);
@@ -7832,7 +7827,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send1_Sample)
             ROP_TAIL_CLOSE(own_send_cursor, rop_Send_Generic_Tail1_1);
             ROP_TAIL_CLOSE(own_send_value, rop_Send_Generic_Tail1_2);
             ROP_TAIL_CLOSE(old_completed, rop_Send_Generic_Tail1_3);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_Send_Generic_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_send_receiver);
@@ -7938,6 +7932,7 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare4_Sample) {
     rop_Compare_Generic_compare_at_origin1_Truth:
     IR_PUBLISH_IP();
     ret1 = _PyRop_CompareTruth((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a0, a1);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_Compare_Generic_compare_test_at_origin2_Failed;
     }
@@ -7968,7 +7963,6 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare4_Sample) {
     ROP_TAIL_CLOSE(own_y, rop_Compare_Generic_Tail0_0);
     ROP_TAIL_CLOSE(own_x, rop_Compare_Generic_Tail0_1);
     ROP_TAIL_CLOSE(old_dst, rop_Compare_Generic_Tail0_2);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Compare_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_y);
@@ -8103,6 +8097,7 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare4_Sample) {
     rop_Compare_Generic_compare_at_origin1_Rich:
     IR_PUBLISH_IP();
     ret5 = _PyRop_RichCompare((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a0, a1);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
         goto rop_Compare_Generic_compare_at_origin1_Failed;
     }
@@ -8323,6 +8318,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             rop_Compare_Generic_compare_at_origin1_Truth:
             IR_PUBLISH_IP();
             ret1 = _PyRop_CompareTruth((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_Compare_Generic_compare_test_at_origin2_Failed;
             }
@@ -8353,7 +8349,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_y, rop_Compare_Generic_Tail0_0);
             ROP_TAIL_CLOSE(own_x, rop_Compare_Generic_Tail0_1);
             ROP_TAIL_CLOSE(old_dst, rop_Compare_Generic_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Compare_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -8375,6 +8370,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             rop_Compare_Generic_compare_at_origin1_Rich:
             IR_PUBLISH_IP();
             ret5 = _PyRop_RichCompare((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
                 goto rop_Compare_Generic_compare_at_origin1_Failed;
             }
@@ -8453,6 +8449,7 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
     IR_PUBLISH_IP();
     ret1 = _PyRop_ValueContains(a1, a0);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_Contains_Generic_contains_test_at_origin1_Failed;
     }
@@ -8483,7 +8480,6 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     ROP_TAIL_CLOSE(own_container, rop_Contains_Generic_Tail0_0);
     ROP_TAIL_CLOSE(own_item, rop_Contains_Generic_Tail0_1);
     ROP_TAIL_CLOSE(old_dst, rop_Contains_Generic_Tail0_2);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Contains_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_container);
@@ -8714,6 +8710,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_ValueContains(a1, a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_Contains_Generic_contains_test_at_origin1_Failed;
             }
@@ -8744,7 +8741,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_container, rop_Contains_Generic_Tail0_0);
             ROP_TAIL_CLOSE(own_item, rop_Contains_Generic_Tail0_1);
             ROP_TAIL_CLOSE(old_dst, rop_Contains_Generic_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Contains_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_container);
@@ -8907,6 +8903,7 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     rop_TestBranch_Generic_RunContains:
     IR_PUBLISH_IP();
     ret1 = _PyRop_ValueContains(a1, a0);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_TestBranch_Generic_contains_test_at_origin1_Failed;
     }
@@ -8939,7 +8936,6 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     }
     ROP_TAIL_CLOSE(own_y, rop_TestBranch_Generic_Tail1_0);
     ROP_TAIL_CLOSE(own_x, rop_TestBranch_Generic_Tail1_1);
-    ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_TestBranch_Generic_Tail1_0:
     ROP_TAIL_PARK_FIRST(own_y);
@@ -8955,6 +8951,7 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     rel = _PyRop_RelationOf((((uint32_t)IR_C(ir_word) >> 0) & 0x7));
     IR_PUBLISH_IP();
     ret8 = _PyRop_CompareTruth(rel, a0, a1);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret8 < 0)) {
         goto rop_TestBranch_Generic_compare_test_at_origin2_Failed;
     }
@@ -8996,7 +8993,6 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     }
     ROP_TAIL_CLOSE(own_y, rop_TestBranch_Generic_Tail2_0);
     ROP_TAIL_CLOSE(own_x, rop_TestBranch_Generic_Tail2_1);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_TestBranch_Generic_Tail2_0:
     ROP_TAIL_PARK_FIRST(own_y);
@@ -9775,6 +9771,7 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
     IR_PUBLISH_IP();
     ret1 = _PyRop_ValueTruth(a0);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_Truth_Generic_truth_at_origin1_Failed;
     }
@@ -9801,7 +9798,6 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     _PyValue_CheckHome(*home_dst);
     ROP_TAIL_CLOSE(own_value, rop_Truth_Generic_Tail0_0);
     ROP_TAIL_CLOSE(old_dst, rop_Truth_Generic_Tail0_1);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Truth_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_value);
@@ -10113,6 +10109,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_truth_at_origin1_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_ValueTruth(a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_Truth_Generic_truth_at_origin1_Failed;
             }
@@ -10139,7 +10136,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_truth_at_origin1_Failed)
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_value, rop_Truth_Generic_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Truth_Generic_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Truth_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_value);
@@ -10235,6 +10231,7 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
     IR_PUBLISH_IP();
     ret1 = _PyRop_ValueTruth(a0);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_BranchTruth_Generic_truth_at_origin1_Failed;
     }
@@ -10264,7 +10261,6 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     }
     goto rop_BranchTruth_Generic_Dropped;
     rop_BranchTruth_Generic_Kept:
-    ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample:
     adapt_before_use_branch_truth2_v_v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
@@ -10434,7 +10430,6 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
         own_value = IR_HOME_TAKE(home_value, A, 0);
     }
     ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail0_0);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_BranchTruth_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_value);
@@ -10444,7 +10439,6 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
         own_value = IR_HOME_TAKE(home_value, A, 0);
     }
     ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail1_0);
-    ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_BranchTruth_Generic_Tail1_0:
     ROP_TAIL_PARK_FIRST(own_value);
@@ -10586,6 +10580,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_ValueTruth(a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_BranchTruth_Generic_truth_at_origin1_Failed;
             }
@@ -10615,7 +10610,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
             }
             goto rop_BranchTruth_Generic_Dropped;
             rop_BranchTruth_Generic_Kept:
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Tick:
             if (_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h)) {
@@ -10635,7 +10629,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
             ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_BranchTruth_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_value);
@@ -10645,7 +10638,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
             ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail1_0);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Generic_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_value);
@@ -11403,6 +11395,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Extended_extension_at_origin1_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_RunExtension(((_PyFbBinary *)IR_FB(IR_D(ir_word))), l, r);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Add_Extended_extension_at_origin1_Failed;
             }
@@ -11420,7 +11413,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Extended_extension_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_y, rop_Add_Extended_Tail0_0);
             ROP_TAIL_CLOSE(own_x, rop_Add_Extended_Tail0_1);
             ROP_TAIL_CLOSE(old_dst, rop_Add_Extended_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Add_Extended_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -11813,6 +11805,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_AttrWrite_Instance_setattr_at_origin1_Failed;
             }
@@ -11824,7 +11817,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             }
             ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Instance_Tail1_0);
             ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Instance_Tail1_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AttrWrite_Instance_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_obj);
@@ -12769,6 +12761,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             ret4 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret4 < 0)) {
                 goto rop_AttrWrite_Hint_setattr_at_origin1_Failed;
             }
@@ -12780,7 +12773,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             }
             ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Hint_Tail1_0);
             ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Hint_Tail1_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AttrWrite_Hint_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_obj);
@@ -12962,12 +12954,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_AttrWrite_Slot_LT_setattr_at_origin1_Failed;
             }
             own_value = IR_HOME_TAKE(home_value, C, 0);
             ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_LT_Tail1_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AttrWrite_Slot_LT_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_value);
@@ -13152,6 +13144,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_AttrWrite_Slot_TT_setattr_at_origin1_Failed;
             }
@@ -13159,7 +13152,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             own_value = IR_HOME_TAKE(home_value, C, 0);
             ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Slot_TT_Tail1_0);
             ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_TT_Tail1_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AttrWrite_Slot_TT_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_obj);
@@ -13300,6 +13292,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_AttrWrite_Slot_setattr_at_origin1_Failed;
             }
@@ -13311,7 +13304,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             }
             ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Slot_Tail1_0);
             ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_Tail1_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AttrWrite_Slot_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_obj);
@@ -13393,6 +13385,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttr_Builtin_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_SuperLookupBuiltin(gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttr_Builtin_Failed;
             }
@@ -13403,7 +13396,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttr_Builtin_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_SuperAttr_Builtin_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperAttr_Builtin_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -13439,6 +13431,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttr_Builtin_Failed)
             sv = PyValue_Borrow((*home_self));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SuperLookupObserved(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttr_Observed_Failed;
             }
@@ -13449,7 +13442,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttr_Builtin_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_SuperAttr_Observed_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperAttr_Observed_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -13524,6 +13516,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttrExplicit_Builtin_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_SuperLookupBuiltin(gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttrExplicit_Builtin_Failed;
             }
@@ -13534,7 +13527,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttrExplicit_Builtin_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_SuperAttrExplicit_Builtin_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperAttrExplicit_Builtin_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -13570,6 +13562,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttrExplicit_Builtin_Failed)
             sv = PyValue_Borrow((*home_self));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SuperLookupExplicitObserved(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttrExplicit_Observed_Failed;
             }
@@ -13580,7 +13573,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttrExplicit_Builtin_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_SuperAttrExplicit_Observed_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperAttrExplicit_Observed_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -13667,6 +13659,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethod_Builtin_Failed)
             }
             IR_PUBLISH_IP();
             ret2 = _PyRop_SuperLookupBuiltinMethod(gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethod_Builtin_Failed;
             }
@@ -13684,7 +13677,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethod_Builtin_Failed)
             _PyValue_CheckHome(*home_self_dst);
             ROP_TAIL_CLOSE(old_callable, rop_SuperMethod_Builtin_Tail0_0);
             ROP_TAIL_CLOSE(old_self_dst, rop_SuperMethod_Builtin_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperMethod_Builtin_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_callable);
@@ -13733,6 +13725,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethod_Builtin_Failed)
             sv = PyValue_Borrow((*home_self));
             IR_PUBLISH_IP();
             ret2 = _PyRop_SuperMethodObserved(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethod_Observed_Failed;
             }
@@ -13750,7 +13743,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethod_Builtin_Failed)
             _PyValue_CheckHome(*home_self_dst);
             ROP_TAIL_CLOSE(old_callable, rop_SuperMethod_Observed_Tail0_0);
             ROP_TAIL_CLOSE(old_self_dst, rop_SuperMethod_Observed_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperMethod_Observed_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_callable);
@@ -13844,6 +13836,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethodExplicit_Builtin_Failed)
             }
             IR_PUBLISH_IP();
             ret2 = _PyRop_SuperLookupBuiltinMethod(gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethodExplicit_Builtin_Failed;
             }
@@ -13861,7 +13854,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethodExplicit_Builtin_Failed)
             _PyValue_CheckHome(*home_self_dst);
             ROP_TAIL_CLOSE(old_callable, rop_SuperMethodExplicit_Builtin_Tail0_0);
             ROP_TAIL_CLOSE(old_self_dst, rop_SuperMethodExplicit_Builtin_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperMethodExplicit_Builtin_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_callable);
@@ -13910,6 +13902,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethodExplicit_Builtin_Failed)
             sv = PyValue_Borrow((*home_self));
             IR_PUBLISH_IP();
             ret2 = _PyRop_SuperMethodExplicitObserved(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethodExplicit_Observed_Failed;
             }
@@ -13927,7 +13920,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethodExplicit_Builtin_Failed)
             _PyValue_CheckHome(*home_self_dst);
             ROP_TAIL_CLOSE(old_callable, rop_SuperMethodExplicit_Observed_Tail0_0);
             ROP_TAIL_CLOSE(old_self_dst, rop_SuperMethodExplicit_Observed_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SuperMethodExplicit_Observed_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_callable);
@@ -14012,6 +14004,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SpecialLookup_Generic_special_at_origin1_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
             IR_PUBLISH_IP();
             ret2 = _PyRop_LookupSpecial(a0, (uint32_t)IR_D(ir_word), &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SpecialLookup_Generic_special_at_origin1_Failed;
             }
@@ -14035,7 +14028,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SpecialLookup_Generic_special_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_obj, rop_SpecialLookup_Generic_Tail0_0);
             ROP_TAIL_CLOSE(old_fn, rop_SpecialLookup_Generic_Tail0_1);
             ROP_TAIL_CLOSE(old_self_dst, rop_SpecialLookup_Generic_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SpecialLookup_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_obj);
@@ -14750,6 +14742,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_NewGenerator(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_Generator_Failed;
             }
@@ -14758,7 +14751,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Call_Generator_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_Generator_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -15545,6 +15537,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             goto rop_Call_PlanGenerator_Vector;
             rop_Call_PlanGenerator_Planned:
             ret1 = _PyRop_PlanGenerator(tstate, frame, home_fn, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_PlanGenerator_Failed;
             }
@@ -15553,7 +15546,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Call_PlanGenerator_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_PlanGenerator_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -15566,6 +15558,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             goto rop_Call_PlanGenerator_function_version2_rest;
             rop_Call_PlanGenerator_Vector:
             ret2 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_Call_PlanGenerator_NativeFailed;
             }
@@ -15579,7 +15572,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             ROP_TAIL_CLOSE(own_fn, rop_Call_PlanGenerator_Tail1_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_PlanGenerator_Tail1_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_PlanGenerator_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_fn);
@@ -15734,6 +15726,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             goto rop_Call_BoundGeneral_method_version3_rest;
             rop_Call_BoundGeneral_Created:
             ret2 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_Call_BoundGeneral_NativeFailed;
             }
@@ -15747,7 +15740,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             ROP_TAIL_CLOSE(own_fn, rop_Call_BoundGeneral_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_BoundGeneral_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_BoundGeneral_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_fn);
@@ -16018,6 +16010,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             x = PyValue_Borrow((*home_obj));
             IR_PUBLISH_IP();
             ret1 = _PyRop_CallStr1(x);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_Str1_Failed;
             }
@@ -16039,6 +16032,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_Str1_Next;
             rop_Call_Str1_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_Str1_PollSwitched;
             }
@@ -16046,7 +16040,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_Str1_PollFailed;
             }
             rop_Call_Str1_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_Str1_self_present3_No:
             self_absent2_self_present = false;
@@ -16059,7 +16052,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             rop_Call_Str1_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_Str1_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -16119,6 +16111,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             x = PyValue_Borrow((*home_obj));
             IR_PUBLISH_IP();
             ret1 = _PyRop_CallTuple1(x);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_Tuple1_Failed;
             }
@@ -16140,6 +16133,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_Tuple1_Next;
             rop_Call_Tuple1_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_Tuple1_PollSwitched;
             }
@@ -16147,7 +16141,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_Tuple1_PollFailed;
             }
             rop_Call_Tuple1_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_Tuple1_self_present3_No:
             self_absent2_self_present = false;
@@ -16160,7 +16153,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             rop_Call_Tuple1_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_Tuple1_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -16196,6 +16188,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_CallClassValues(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinClass_Failed;
             }
@@ -16217,6 +16210,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_BuiltinClass_Next;
             rop_Call_BuiltinClass_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_BuiltinClass_PollSwitched;
             }
@@ -16224,14 +16218,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_BuiltinClass_PollFailed;
             }
             rop_Call_BuiltinClass_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_BuiltinClass_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_BuiltinClass_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_BuiltinClass_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -16267,6 +16259,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             ret1 = _PyRop_CallBuiltinO(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinO_Failed;
             }
@@ -16288,6 +16281,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_BuiltinO_Next;
             rop_Call_BuiltinO_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_BuiltinO_PollSwitched;
             }
@@ -16295,14 +16289,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_BuiltinO_PollFailed;
             }
             rop_Call_BuiltinO_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_BuiltinO_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_BuiltinO_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_BuiltinO_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -16339,6 +16331,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             ret1 = _PyRop_CallBuiltinValues(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinFast_LT_Failed;
             }
@@ -16358,6 +16351,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_BuiltinFast_LT_Next;
             rop_Call_BuiltinFast_LT_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_BuiltinFast_LT_PollSwitched;
             }
@@ -16365,14 +16359,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_BuiltinFast_LT_PollFailed;
             }
             rop_Call_BuiltinFast_LT_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_BuiltinFast_LT_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_BuiltinFast_LT_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_BuiltinFast_LT_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -16408,6 +16400,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             ret1 = _PyRop_CallBuiltinValues(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinFast_TT_Failed;
             }
@@ -16426,6 +16419,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_BuiltinFast_TT_Next;
             rop_Call_BuiltinFast_TT_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_BuiltinFast_TT_PollSwitched;
             }
@@ -16433,14 +16427,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_BuiltinFast_TT_PollFailed;
             }
             rop_Call_BuiltinFast_TT_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_BuiltinFast_TT_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_BuiltinFast_TT_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_BuiltinFast_TT_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -16476,6 +16468,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             ret1 = _PyRop_CallBuiltinValues(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinFast_Failed;
             }
@@ -16497,6 +16490,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_BuiltinFast_Next;
             rop_Call_BuiltinFast_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_BuiltinFast_PollSwitched;
             }
@@ -16504,14 +16498,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_BuiltinFast_PollFailed;
             }
             rop_Call_BuiltinFast_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_BuiltinFast_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_BuiltinFast_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_BuiltinFast_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -16547,6 +16539,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_CallBuiltinValues(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinFastKeywords_Failed;
             }
@@ -16568,6 +16561,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_BuiltinFastKeywords_Next;
             rop_Call_BuiltinFastKeywords_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_BuiltinFastKeywords_PollSwitched;
             }
@@ -16575,14 +16569,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_BuiltinFastKeywords_PollFailed;
             }
             rop_Call_BuiltinFastKeywords_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_BuiltinFastKeywords_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_BuiltinFastKeywords_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_BuiltinFastKeywords_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -16639,6 +16631,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             x = PyValue_Borrow((*home_obj));
             IR_PUBLISH_IP();
             ret1 = _PyRop_CallLen(x);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_Len_Failed;
             }
@@ -16652,7 +16645,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             ROP_TAIL_CLOSE(own_fn, rop_Call_Len_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_Len_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_Len_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_fn);
@@ -16730,6 +16722,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             c = PyValue_Borrow((*home_cls));
             IR_PUBLISH_IP();
             ret1 = _PyRop_CallIsinstance(x, c);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_Isinstance_TT_Failed;
             }
@@ -16740,7 +16733,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyValue_CheckHome(*home_dst);
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             ROP_TAIL_CLOSE(own_fn, rop_Call_Isinstance_TT_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_Isinstance_TT_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_fn);
@@ -16811,6 +16803,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             c = PyValue_Borrow((*home_cls));
             IR_PUBLISH_IP();
             ret1 = _PyRop_CallIsinstance(x, c);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_Isinstance_Failed;
             }
@@ -16824,7 +16817,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             ROP_TAIL_CLOSE(own_fn, rop_Call_Isinstance_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_Isinstance_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_Isinstance_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_fn);
@@ -16957,6 +16949,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             ret1 = _PyRop_CallDescriptorO(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorO_Failed;
             }
@@ -16978,6 +16971,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_DescriptorO_Next;
             rop_Call_DescriptorO_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_DescriptorO_PollSwitched;
             }
@@ -16985,14 +16979,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_DescriptorO_PollFailed;
             }
             rop_Call_DescriptorO_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_DescriptorO_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_DescriptorO_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_DescriptorO_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -17028,6 +17020,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             ret1 = _PyRop_CallDescriptorValues(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorFast_TT_Failed;
             }
@@ -17046,6 +17039,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_DescriptorFast_TT_Next;
             rop_Call_DescriptorFast_TT_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_DescriptorFast_TT_PollSwitched;
             }
@@ -17053,14 +17047,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_DescriptorFast_TT_PollFailed;
             }
             rop_Call_DescriptorFast_TT_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_DescriptorFast_TT_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_DescriptorFast_TT_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_DescriptorFast_TT_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -17097,6 +17089,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             ret1 = _PyRop_CallDescriptorValues(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorFast_LT_Failed;
             }
@@ -17116,6 +17109,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_DescriptorFast_LT_Next;
             rop_Call_DescriptorFast_LT_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_DescriptorFast_LT_PollSwitched;
             }
@@ -17123,14 +17117,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_DescriptorFast_LT_PollFailed;
             }
             rop_Call_DescriptorFast_LT_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_DescriptorFast_LT_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_DescriptorFast_LT_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_DescriptorFast_LT_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -17166,6 +17158,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             ret1 = _PyRop_CallDescriptorValues(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorFast_Failed;
             }
@@ -17187,6 +17180,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_DescriptorFast_Next;
             rop_Call_DescriptorFast_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_DescriptorFast_PollSwitched;
             }
@@ -17194,14 +17188,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_DescriptorFast_PollFailed;
             }
             rop_Call_DescriptorFast_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_DescriptorFast_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_DescriptorFast_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_DescriptorFast_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -17237,6 +17229,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             ret1 = _PyRop_CallDescriptorValues(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorFastKeywords_Failed;
             }
@@ -17258,6 +17251,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_DescriptorFastKeywords_Next;
             rop_Call_DescriptorFastKeywords_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_DescriptorFastKeywords_PollSwitched;
             }
@@ -17265,14 +17259,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_DescriptorFastKeywords_PollFailed;
             }
             rop_Call_DescriptorFastKeywords_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_DescriptorFastKeywords_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_DescriptorFastKeywords_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_DescriptorFastKeywords_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -17308,6 +17300,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             ret1 = _PyRop_CallDescriptorNoargs(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorNoargs_Failed;
             }
@@ -17329,6 +17322,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_Call_DescriptorNoargs_Next;
             rop_Call_DescriptorNoargs_Poll:
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_Call_DescriptorNoargs_PollSwitched;
             }
@@ -17336,14 +17330,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
                 goto rop_Call_DescriptorNoargs_PollFailed;
             }
             rop_Call_DescriptorNoargs_Next:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_DescriptorNoargs_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
             rop_Call_DescriptorNoargs_PollFailed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
             rop_Call_DescriptorNoargs_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -17434,6 +17426,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_CallKw_Generator_Vector;
             rop_CallKw_Generator_Planned:
             ret1 = _PyRop_PlanGenerator(tstate, frame, home_fn, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_CallKw_Generator_Failed;
             }
@@ -17442,7 +17435,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_CallKw_Generator_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_CallKw_Generator_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -17455,6 +17447,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             goto rop_CallKw_Generator_function_version2_rest;
             rop_CallKw_Generator_Vector:
             ret2 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_CallKw_Generator_NativeFailed;
             }
@@ -17468,7 +17461,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             ROP_TAIL_CLOSE(own_fn, rop_CallKw_Generator_Tail1_0);
             ROP_TAIL_CLOSE(old_dst, rop_CallKw_Generator_Tail1_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_CallKw_Generator_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_fn);
@@ -17638,6 +17630,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_CallKw_NonPy_NativeFailed;
             }
@@ -17652,20 +17645,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             ret2 = _PyRop_EndPoll(tstate, frame, next_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_CallKw_NonPy_PollSwitched;
             }
             if (Py_UNLIKELY(ret2 < 0)) {
                 goto rop_CallKw_NonPy_PollFailed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_CallKw_NonPy_NativeFailed:
             IR_OUTLINE_GOTO(Cold_CallKw_Generic_NativeFailed);
             rop_CallKw_NonPy_PollFailed:
             PROCESS_ERROR_AT(RAISE, 54, this_instr);
             rop_CallKw_NonPy_PollSwitched:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -18508,6 +18500,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_mapping, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_LoadFromDictCell(tstate, frame, a0, home_cell);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1.status < 0)) {
                 goto rop_CellMapRead_Lookup_Failed;
             }
@@ -18526,7 +18519,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_mapping, rop_CellMapRead_Lookup_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_CellMapRead_Lookup_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_CellMapRead_Lookup_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_mapping);
@@ -18680,6 +18672,7 @@ IR_OUTLINED_FN(Cold_CleanupThrow_Generic_Reraise) {
     rop_CleanupThrow_Generic_Reraise:
     IR_PUBLISH_IP();
     _PyRop_RestoreException(tstate, frame, this_instr, home_exc);
+    ROP_LEAF_DRAIN();
     PROCESS_ERROR_AT(UNWIND, 66, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_CleanupThrow_Generic_Reraise)
@@ -18787,6 +18780,7 @@ IR_OUTLINED_FN(Cold_EndAsyncFor_Generic_Reraise) {
     rop_EndAsyncFor_Generic_Reraise:
     IR_PUBLISH_IP();
     _PyRop_RestoreException(tstate, frame, this_instr, home_exc);
+    ROP_LEAF_DRAIN();
     PROCESS_ERROR_AT(UNWIND, 78, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Generic_Reraise)
@@ -18860,6 +18854,7 @@ IR_OUTLINED_FN(Cold_EndAsyncFor_Observed_Reraise) {
     goto rop_EndAsyncFor_Observed_Reraise;
     rop_EndAsyncFor_Observed_Reraise:
     _PyRop_RestoreException(tstate, frame, this_instr, home_exc);
+    ROP_LEAF_DRAIN();
     PROCESS_ERROR_AT(UNWIND, 78, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
@@ -18883,6 +18878,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue own_exc = PyValue_NULL;
             IR_PUBLISH_IP();
             ret1 = _PyRop_EndAsyncForEvent(tstate, frame, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 > 0)) {
                 goto rop_EndAsyncFor_Observed_Moved;
             }
@@ -18902,7 +18898,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             }
             ROP_TAIL_CLOSE(own_iter, rop_EndAsyncFor_Observed_Tail0_0);
             ROP_TAIL_CLOSE(own_exc, rop_EndAsyncFor_Observed_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_EndAsyncFor_Observed_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_iter);
@@ -18917,7 +18912,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             rop_EndAsyncFor_Observed_EventFailed:
             PROCESS_ERROR_AT(RAISE, 77, this_instr);
             rop_EndAsyncFor_Observed_Moved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
             rop_EndAsyncFor_Observed_Reraise:
             IR_OUTLINE_GOTO(Cold_EndAsyncFor_Observed_Reraise);
@@ -18959,6 +18953,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             a2 = PyValue_Borrow(IR_HOME_LOAD(home_exc, D, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_WithExitCall(a0, a1, a2);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_WithExit_Generic_MethodFailed;
             }
@@ -18967,7 +18962,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_WithExit_Generic_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_WithExit_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -18977,6 +18971,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             b1 = PyValue_Borrow(IR_HOME_LOAD(home_exc, D, 0));
             IR_PUBLISH_IP();
             ret2 = _PyRop_WithExitBound(b0, b1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_WithExit_Generic_BoundFailed;
             }
@@ -18985,7 +18980,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             IR_HOME_WRITE(home_dst, A, 0, y);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_WithExit_Generic_Tail1_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_WithExit_Generic_Tail1_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -19095,6 +19089,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 2, 0};
             IR_PUBLISH_IP();
             ret2 = _PyRop_BuildSet(&span1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_Build_Set_Failed;
             }
@@ -19103,7 +19098,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Build_Set_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Build_Set_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -19129,6 +19123,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 2, 0};
             IR_PUBLISH_IP();
             ret2 = _PyRop_BuildMap(&span1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_Build_Map_Failed;
             }
@@ -19137,7 +19132,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Build_Map_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Build_Map_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -19213,10 +19207,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             v = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_item, B, 0)) : IR_HOME_TAKE(home_item, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetAdd(home_container, v);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_AddElement_Add_Failed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AddElement_Add_Failed:
             PROCESS_ERROR_AT(RAISE, 6, this_instr);
@@ -19242,10 +19236,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             v = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_value, C, 0)) : IR_HOME_TAKE(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_DictPut(home_container, k, v);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_AddEntry_Put_Failed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AddEntry_Put_Failed:
             PROCESS_ERROR_AT(RAISE, 8, this_instr);
@@ -19266,6 +19260,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue own_source = PyValue_NULL;
             IR_PUBLISH_IP();
             ret1 = _PyRop_ListExtend(home_container, home_source);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_UpdateContainer_Extend_Failed;
             }
@@ -19273,7 +19268,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
                 own_source = IR_HOME_TAKE(home_source, B, 0);
             }
             ROP_TAIL_CLOSE(own_source, rop_UpdateContainer_Extend_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_UpdateContainer_Extend_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
@@ -19297,6 +19291,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue own_source = PyValue_NULL;
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetUnion(home_container, home_source);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_UpdateContainer_Union_Failed;
             }
@@ -19304,7 +19299,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
                 own_source = IR_HOME_TAKE(home_source, B, 0);
             }
             ROP_TAIL_CLOSE(own_source, rop_UpdateContainer_Union_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_UpdateContainer_Union_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
@@ -19328,6 +19322,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue own_source = PyValue_NULL;
             IR_PUBLISH_IP();
             ret1 = _PyRop_DictOverlay(home_container, home_source);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_UpdateContainer_Overlay_Failed;
             }
@@ -19335,7 +19330,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
                 own_source = IR_HOME_TAKE(home_source, B, 0);
             }
             ROP_TAIL_CLOSE(own_source, rop_UpdateContainer_Overlay_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_UpdateContainer_Overlay_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
@@ -19360,6 +19354,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue own_source = PyValue_NULL;
             IR_PUBLISH_IP();
             ret1 = _PyRop_MergeKeywords(home_fn, home_dict, home_source);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_MergeKeywords_Merge_Failed;
             }
@@ -19367,7 +19362,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
                 own_source = IR_HOME_TAKE(home_source, C, 0);
             }
             ROP_TAIL_CLOSE(own_source, rop_MergeKeywords_Merge_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_MergeKeywords_Merge_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
@@ -19508,6 +19502,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             count1 = (Py_ssize_t)IR_A(ir_word);
             IR_PUBLISH_IP();
             ret2 = _PyRop_UnpackList(home_source, count1, &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 < 0)) {
                 goto rop_Unpack_List_Failed;
             }
@@ -19518,7 +19513,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             span3 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
             _PyRop_PublishItems(&span3, &vals);
             ROP_TAIL_CLOSE(own_source, rop_Unpack_List_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Unpack_List_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
@@ -19550,6 +19544,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             _PyRopItems vals;
             IR_PUBLISH_IP();
             ret2 = _PyRop_UnpackStar(home_source, ((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)), &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 < 0)) {
                 goto rop_UnpackStar_Iterable_Failed;
             }
@@ -19560,7 +19555,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             span3 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 0, 0};
             _PyRop_PublishItems(&span3, &vals);
             ROP_TAIL_CLOSE(own_source, rop_UnpackStar_Iterable_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_UnpackStar_Iterable_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
@@ -19583,10 +19577,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 3, 0};
             IR_PUBLISH_IP();
             ret2 = _PyRop_RaiseArgs(tstate, &span1);
+            ROP_LEAF_DRAIN();
             if (ret2 < 0) {
                 goto rop_Raise_Throw_Failed;
             }
             _PyRop_ReraisePending(tstate, frame, this_instr);
+            ROP_LEAF_DRAIN();
             PROCESS_ERROR_AT(UNWIND, 156, this_instr);
             rop_Raise_Throw_Failed:
             PROCESS_ERROR_AT(RAISE, 155, this_instr);
@@ -19605,6 +19601,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_B(ir_word)))) && PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_B(ir_word))))));
             IR_PUBLISH_IP();
             _PyRop_RestoreException(tstate, frame, this_instr, home_exc);
+            ROP_LEAF_DRAIN();
             _PyRop_RetireFailedOperand(frame, home_exc);
             PROCESS_ERROR_AT(UNWIND, 158, this_instr);
         }
@@ -19624,6 +19621,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             IR_PUBLISH_IP();
             _PyRop_SetOrigin(frame, home_lasti);
             _PyRop_RestoreException(tstate, frame, this_instr, home_exc);
+            ROP_LEAF_DRAIN();
             _PyRop_RetireFailedOperand(frame, home_exc);
             PROCESS_ERROR_AT(UNWIND, 157, this_instr);
         }
@@ -19684,7 +19682,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             x = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_saved, A, 0)) : IR_HOME_TAKE(home_saved, A, 0));
             IR_PUBLISH_IP();
             _PyRop_RestoreHandled(tstate, x);
-            ROP_EXIT_DRAIN();
+            ROP_LEAF_DRAIN();
             DISPATCH();
         }
 
@@ -19831,6 +19829,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
                 goto rop_ExceptGroupMatch_Split_Invalid;
             }
             ret3 = _PyRop_GroupMatch(tstate, frame, home_exc, home_pattern, &out2);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
                 goto rop_ExceptGroupMatch_Split_Failed;
             }
@@ -19846,7 +19845,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             _PyValue_CheckHome(*home_match);
             ROP_TAIL_CLOSE(old_rest, rop_ExceptGroupMatch_Split_Tail0_0);
             ROP_TAIL_CLOSE(old_match, rop_ExceptGroupMatch_Split_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_ExceptGroupMatch_Split_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_rest);
@@ -19921,6 +19919,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             xo = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_x, C, 0)) : IR_HOME_TAKE(home_x, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_IntrinsicUnary(tstate, (uint32_t)IR_B(ir_word), xo);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Intrinsic_Unary_Failed;
             }
@@ -19929,7 +19928,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Intrinsic_Unary_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Intrinsic_Unary_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -19956,6 +19954,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             xo = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_x, C, 0)) : IR_HOME_TAKE(home_x, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_IntrinsicImportStar(tstate, xo);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Intrinsic_ImportStar_Failed;
             }
@@ -19964,7 +19963,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Intrinsic_ImportStar_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Intrinsic_ImportStar_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -19992,6 +19990,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             xo = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_x, C, 0)) : IR_HOME_TAKE(home_x, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_IntrinsicStopIteration(tstate, xo);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Intrinsic_StopIteration_Failed;
             }
@@ -20000,7 +19999,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Intrinsic_StopIteration_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Intrinsic_StopIteration_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -20031,6 +20029,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             yo = ((ir_word & IR_F_LOCAL_D) ? PyValue_DUP(IR_HOME_LOAD(home_y, D, 0)) : IR_HOME_TAKE(home_y, D, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_IntrinsicBinary(tstate, (uint32_t)IR_B(ir_word), xo, yo);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_IntrinsicPair_Binary_Failed;
             }
@@ -20039,7 +20038,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_IntrinsicPair_Binary_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_IntrinsicPair_Binary_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -20070,6 +20068,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             yo = ((ir_word & IR_F_LOCAL_D) ? PyValue_DUP(IR_HOME_LOAD(home_y, D, 0)) : IR_HOME_TAKE(home_y, D, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_IntrinsicAttr(tstate, (uint32_t)IR_B(ir_word), xo, yo);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_IntrinsicPair_Attr_Failed;
             }
@@ -20078,7 +20077,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_IntrinsicPair_Attr_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_IntrinsicPair_Attr_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -20393,6 +20391,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyAttr_GetSetRead(r, v);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_GetAttr_GetSet_getset_at_origin2_Failed;
             }
@@ -20406,7 +20405,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_obj, rop_GetAttr_GetSet_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_GetAttr_GetSet_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetAttr_GetSet_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_obj);
@@ -23120,6 +23118,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_DelItem_Generic_delitem_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_DelItem(a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_DelItem_Generic_delitem_at_origin1_Failed;
             }
@@ -23131,7 +23130,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_DelItem_Generic_delitem_at_origin1_Failed)
             }
             ROP_TAIL_CLOSE(own_key, rop_DelItem_Generic_Tail0_0);
             ROP_TAIL_CLOSE(own_obj, rop_DelItem_Generic_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_DelItem_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_key);
@@ -23212,6 +23210,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceRead_Generic_binary_slice_at_origin1_Failed)
             a2 = PyValue_Borrow(IR_HOME_LOAD(home_stop, D, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_BinarySlice(a0, a1, a2);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SliceRead_Generic_binary_slice_at_origin1_Failed;
             }
@@ -23233,7 +23232,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceRead_Generic_binary_slice_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_start, rop_SliceRead_Generic_Tail0_1);
             ROP_TAIL_CLOSE(own_obj, rop_SliceRead_Generic_Tail0_2);
             ROP_TAIL_CLOSE(old_dst, rop_SliceRead_Generic_Tail0_3);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SliceRead_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_stop);
@@ -23323,6 +23321,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             a3 = PyValue_Borrow(IR_HOME_LOAD(home_value, D, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_StoreSlice(a0, a1, a2, a3);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_SliceWrite_Generic_store_slice_at_origin1_Failed;
             }
@@ -23342,7 +23341,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_start, rop_SliceWrite_Generic_Tail0_1);
             ROP_TAIL_CLOSE(own_obj, rop_SliceWrite_Generic_Tail0_2);
             ROP_TAIL_CLOSE(own_value, rop_SliceWrite_Generic_Tail0_3);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SliceWrite_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_stop);
@@ -24237,6 +24235,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_ListSlice(l, s);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed;
             }
@@ -24249,7 +24248,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed)
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_key, rop_GetItem_ListSlice_TTT_Tail0_0);
             ROP_TAIL_CLOSE(own_obj, rop_GetItem_ListSlice_TTT_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_ListSlice_TTT_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_key);
@@ -24383,6 +24381,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_ListSlice(l, s);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_GetItem_ListSlice_list_slice_at_origin3_Failed;
             }
@@ -24400,7 +24399,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed)
             ROP_TAIL_CLOSE(own_key, rop_GetItem_ListSlice_Tail0_0);
             ROP_TAIL_CLOSE(own_obj, rop_GetItem_ListSlice_Tail0_1);
             ROP_TAIL_CLOSE(old_dst, rop_GetItem_ListSlice_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_ListSlice_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_key);
@@ -24515,6 +24513,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             IR_PUBLISH_IP();
             ret2 = _PyRop_Subscript(a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_GetItem_Dict_TTL_getitem_at_origin1_Failed;
             }
@@ -24525,7 +24524,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_obj, rop_GetItem_Dict_TTL_Tail1_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_Dict_TTL_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_obj);
@@ -24634,6 +24632,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             IR_PUBLISH_IP();
             ret2 = _PyRop_Subscript(a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_GetItem_Dict_TTT_getitem_at_origin1_Failed;
             }
@@ -24646,7 +24645,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed)
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_key, rop_GetItem_Dict_TTT_Tail1_0);
             ROP_TAIL_CLOSE(own_obj, rop_GetItem_Dict_TTT_Tail1_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_Dict_TTT_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_key);
@@ -24774,6 +24772,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_getitem_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             IR_PUBLISH_IP();
             ret2 = _PyRop_Subscript(a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_GetItem_Dict_getitem_at_origin1_Failed;
             }
@@ -24791,7 +24790,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_getitem_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_key, rop_GetItem_Dict_Tail1_0);
             ROP_TAIL_CLOSE(own_obj, rop_GetItem_Dict_Tail1_1);
             ROP_TAIL_CLOSE(old_dst, rop_GetItem_Dict_Tail1_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_Dict_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_key);
@@ -24975,6 +24973,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetItem(a0, a1, a2);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed;
             }
@@ -24982,7 +24981,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             own_value = IR_HOME_TAKE(home_value, C, 0);
             ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TLT_Tail0_0);
             ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TLT_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_ListIndex_TLT_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_obj);
@@ -25207,6 +25205,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetItem(a0, a1, a2);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed;
             }
@@ -25216,7 +25215,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_key, rop_SetItem_ListIndex_TTT_Tail0_0);
             ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TTT_Tail0_1);
             ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TTT_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_ListIndex_TTT_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_key);
@@ -25446,6 +25444,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetItem(a0, a1, a2);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_SetItem_ListIndex_setitem_at_origin1_Failed;
             }
@@ -25461,7 +25460,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_key, rop_SetItem_ListIndex_Tail0_0);
             ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_Tail0_1);
             ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_ListIndex_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_key);
@@ -25596,6 +25594,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
             a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_DictStore(l, a1, a2);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_SetItem_Dict_dict_store_at_origin1_Failed;
             }
@@ -25611,7 +25610,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_key, rop_SetItem_Dict_Tail0_0);
             ROP_TAIL_CLOSE(own_obj, rop_SetItem_Dict_Tail0_1);
             ROP_TAIL_CLOSE(own_value, rop_SetItem_Dict_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_Dict_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_key);
@@ -25867,6 +25865,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_NewIterGenerator(tstate, frame, v);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_IterOpen_GenMethod_Failed;
             }
@@ -25882,7 +25881,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             ROP_TAIL_CLOSE(own_source, rop_IterOpen_GenMethod_Tail0_0);
             ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_GenMethod_Tail0_1);
             ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_GenMethod_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_IterOpen_GenMethod_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
@@ -26360,6 +26358,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             IR_PUBLISH_IP();
             ret2 = _PyRop_IndexedStep(a0, a1, &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2.status < 0)) {
                 goto rop_ForIter_Indexed_Failed;
             }
@@ -26379,7 +26378,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             _PyValue_CheckTemp(*home_pair_cursor);
             ROP_TAIL_CLOSE(old_item, rop_ForIter_Indexed_Tail0_0);
             ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Indexed_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_ForIter_Indexed_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_item);
@@ -26399,7 +26397,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Indexed_Tail1_0);
             ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Indexed_Tail1_1);
             ROP_TAIL_CLOSE(ev, rop_ForIter_Indexed_Tail1_2);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_ForIter_Indexed_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_pair_receiver);
@@ -26599,6 +26596,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SlotStep(tstate, frame, a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1.status < 0)) {
                 goto rop_ForIter_Slot_Failed;
             }
@@ -26611,7 +26609,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             IR_HOME_WRITE(home_item, A, 0, iv);
             _PyValue_CheckHome(*home_item);
             ROP_TAIL_CLOSE(old_item, rop_ForIter_Slot_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_ForIter_Slot_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_item);
@@ -26624,7 +26621,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Slot_Tail1_0);
             ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Slot_Tail1_1);
             ROP_TAIL_CLOSE(ev, rop_ForIter_Slot_Tail1_2);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_ForIter_Slot_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_pair_receiver);
@@ -26714,7 +26710,6 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
     PyValue ev;
     goto rop_ForIter_Observed_StopMoved;
     rop_ForIter_Observed_StopMoved:
-    ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
 }
 IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
@@ -26752,6 +26747,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             IR_PUBLISH_IP();
             ret2 = _PyRop_ForIterStep(tstate, frame, a0, a1, &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2.status < 0)) {
                 goto rop_ForIter_Observed_Failed;
             }
@@ -26772,18 +26768,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             _PyValue_XCloseDraining(old_item);
             _PyValue_XCloseDraining(old_pair_cursor);
             ret5 = _PyRop_BranchEvent(tstate, frame, this_instr, false);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret5 > 0)) {
                 goto rop_ForIter_Observed_Moved;
             }
             if (Py_UNLIKELY(ret5 < 0)) {
                 goto rop_ForIter_Observed_StepEventFailed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_ForIter_Observed_Failed:
             PROCESS_ERROR_AT(RAISE, 91, this_instr);
             rop_ForIter_Observed_Exhausted:
             ret6 = _PyRop_StopIterationEvent(tstate, frame, this_instr, a0, ev);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret6 > 0)) {
                 goto rop_ForIter_Observed_StopMoved;
             }
@@ -26795,13 +26792,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             _PyValue_XCloseDraining(own_pair_receiver);
             _PyValue_XCloseDraining(own_pair_cursor);
             ret7 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret7 > 0)) {
                 goto rop_ForIter_Observed_ExitMoved;
             }
             if (Py_UNLIKELY(ret7 < 0)) {
                 goto rop_ForIter_Observed_ExitEventFailed;
             }
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_ForIter_Observed_StopFailed:
             IR_OUTLINE_GOTO(Cold_ForIter_Observed_StopFailed);
@@ -26810,12 +26807,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             rop_ForIter_Observed_ExitEventFailed:
             PROCESS_ERROR_AT(RAISE, 90, this_instr);
             rop_ForIter_Observed_ExitMoved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
             rop_ForIter_Observed_StepEventFailed:
             PROCESS_ERROR_AT(RAISE, 92, this_instr);
             rop_ForIter_Observed_Moved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -26871,18 +26866,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             _PyValue_XCloseDraining(own_pair_receiver);
             _PyValue_XCloseDraining(own_pair_cursor);
             ret1 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 > 0)) {
                 goto rop_IterClose_Observed_Moved;
             }
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_IterClose_Observed_Failed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_IterClose_Observed_Failed:
             PROCESS_ERROR_AT(RAISE, 124, this_instr);
             rop_IterClose_Observed_Moved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -27311,6 +27305,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             PyValue z;
             IR_PUBLISH_IP();
             ret1 = _PyRop_LoadName(tstate, frame, ((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_NamespaceRead_Name_Failed;
             }
@@ -27319,7 +27314,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_NamespaceRead_Name_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_NamespaceRead_Name_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -27408,6 +27402,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceRead_Locals_load_locals1_Missing)
             PyValue z;
             IR_PUBLISH_IP();
             ret1 = _PyRop_LoadBuildClass(tstate, frame);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_NamespaceRead_BuildClass_Failed;
             }
@@ -27416,7 +27411,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceRead_Locals_load_locals1_Missing)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_NamespaceRead_BuildClass_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_NamespaceRead_BuildClass_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -27476,6 +27470,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_mapping, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_LoadFromDict(tstate, frame, a0, ((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1.status < 0)) {
                 goto rop_NamespaceReadFrom_Mapping_Failed;
             }
@@ -27494,7 +27489,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_mapping, rop_NamespaceReadFrom_Mapping_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_NamespaceReadFrom_Mapping_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_NamespaceReadFrom_Mapping_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_mapping);
@@ -27508,6 +27502,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             ROP_TAIL_DISPATCH();
             rop_NamespaceReadFrom_Mapping_Fallback:
             ret2 = _PyRop_LoadGlobalOrBuiltin(frame, ((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)));
+            ROP_LEAF_DRAIN();
             if (!PyValue_IsNull(ret2)) {
                 z = ret2;
                 goto rop_NamespaceReadFrom_Mapping_Done;
@@ -27539,18 +27534,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             v = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_value, C, 0)) : IR_HOME_TAKE(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_StoreName(tstate, frame, ((uint32_t)IR_A(ir_word) | ((uint32_t)IR_B(ir_word) << 12)), v);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_NamespaceWrite_Name_Failed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_NamespaceWrite_Name_Delete:
             IR_PUBLISH_IP();
             ret2 = _PyRop_DeleteName(tstate, frame, ((uint32_t)IR_A(ir_word) | ((uint32_t)IR_B(ir_word) << 12)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 < 0)) {
                 goto rop_NamespaceWrite_Name_DeleteFailed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_NamespaceWrite_Name_DeleteFailed:
             PROCESS_ERROR_AT(RAISE, 146, this_instr);
@@ -27581,18 +27576,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             v = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_value, C, 0)) : IR_HOME_TAKE(home_value, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_StoreGlobal(tstate, frame, ((uint32_t)IR_A(ir_word) | ((uint32_t)IR_B(ir_word) << 12)), v);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_NamespaceWrite_Global_Failed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_NamespaceWrite_Global_Delete:
             IR_PUBLISH_IP();
             ret2 = _PyRop_DeleteGlobal(tstate, frame, ((uint32_t)IR_A(ir_word) | ((uint32_t)IR_B(ir_word) << 12)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 < 0)) {
                 goto rop_NamespaceWrite_Global_DeleteFailed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_NamespaceWrite_Global_DeleteFailed:
             PROCESS_ERROR_AT(RAISE, 146, this_instr);
@@ -27612,10 +27607,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             int ret1;
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetupAnnotations(tstate, frame);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_SetupAnnotations_Setup_Failed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetupAnnotations_Setup_Failed:
             PROCESS_ERROR_AT(RAISE, 178, this_instr);
@@ -27642,6 +27637,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             f = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_fromlist, C, 0)) : IR_HOME_TAKE(home_fromlist, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_ImportName(tstate, frame, _PyRop_NameAt(frame, IR_D(ir_word)), l, f, ROP_IMPORTKIND_IMPORT_EAGER);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Import_Eager_Failed;
             }
@@ -27650,7 +27646,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Import_Eager_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Import_Eager_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -27680,6 +27675,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             f = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_fromlist, C, 0)) : IR_HOME_TAKE(home_fromlist, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_ImportName(tstate, frame, _PyRop_NameAt(frame, IR_D(ir_word)), l, f, ROP_IMPORTKIND_IMPORT_POLICY);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Import_Policy_Failed;
             }
@@ -27688,7 +27684,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Import_Policy_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Import_Policy_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -27718,6 +27713,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             f = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_fromlist, C, 0)) : IR_HOME_TAKE(home_fromlist, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_ImportName(tstate, frame, _PyRop_NameAt(frame, IR_D(ir_word)), l, f, ROP_IMPORTKIND_IMPORT_LAZY);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Import_Lazy_Failed;
             }
@@ -27726,7 +27722,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Import_Lazy_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Import_Lazy_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -27755,6 +27750,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             m = PyValue_DUP(module_v);
             IR_PUBLISH_IP();
             ret1 = _PyRop_ImportFrom(tstate, frame, m, ((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_ImportFrom_From_Failed;
             }
@@ -27763,7 +27759,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_ImportFrom_From_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_ImportFrom_From_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -27790,6 +27785,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             m = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_module, B, 0)) : IR_HOME_TAKE(home_module, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_ImportFrom(tstate, frame, m, ((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_ImportFrom_FromLast_Failed;
             }
@@ -27798,7 +27794,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_ImportFrom_FromLast_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_ImportFrom_FromLast_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -30481,6 +30476,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_RunExtension(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), l, r);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Binary_Extended_extension_at_origin1_Failed;
             }
@@ -30498,7 +30494,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_y, rop_Binary_Extended_Tail0_0);
             ROP_TAIL_CLOSE(own_x, rop_Binary_Extended_Tail0_1);
             ROP_TAIL_CLOSE(old_dst, rop_Binary_Extended_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Binary_Extended_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -30537,6 +30532,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
             xo = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_value, B, 0)) : IR_HOME_TAKE(home_value, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_UnaryOp((uint32_t)IR_C(ir_word), xo);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Unary_Generic_Failed;
             }
@@ -30545,7 +30541,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Unary_Generic_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Unary_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -30668,6 +30663,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_AppendText(home_x, r);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_AppendText_Text_Failed;
             }
@@ -30680,7 +30676,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_y, rop_AppendText_Text_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_AppendText_Text_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AppendText_Text_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -30724,6 +30719,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_ValueLength(a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Length_Size_length_at_origin1_Failed;
             }
@@ -30733,7 +30729,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Length_Size_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Length_Size_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -30834,6 +30829,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_PatternClass_Match_Failed)
             n = PyValue_Borrow((*home_names));
             IR_PUBLISH_IP();
             ret1 = _PyRop_MatchClass(((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)), s, c, n);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_PatternClass_Match_Failed;
             }
@@ -30844,7 +30840,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_PatternClass_Match_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_PatternClass_Match_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_PatternClass_Match_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -30876,6 +30871,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_PatternClass_Match_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_keys, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_MatchKeys(a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_PatternKeys_Match_match_keys_at_origin1_Failed;
             }
@@ -30885,7 +30881,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_PatternClass_Match_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_PatternKeys_Match_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_PatternKeys_Match_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -30917,7 +30912,6 @@ IR_OUTLINED_FN(Cold_Resume_Poll_events_pending1_Pending) {
     rop_Resume_Poll_Done:
     IR_OUTLINE_DISPATCH();
     rop_Resume_Poll_Moved:
-    ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
     rop_Resume_Poll_events_pending1_Pending:
     ret2 = _PyRop_Poll(tstate, frame, this_instr);
@@ -30978,7 +30972,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Poll_events_pending1_Pending)
             if (ret1 == 0) {
                 goto rop_Resume_Poll_Current;
             }
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
             rop_Resume_Poll_InstrumentFailed:
             PROCESS_ERROR_AT(RAISE, 160, this_instr);
@@ -31101,19 +31094,19 @@ IR_OUTLINED_FN(Cold_Resume_Observed_events_pending1_Pending) {
     goto rop_Resume_Observed_events_pending1_Pending;
     rop_Resume_Observed_Event:
     ret1 = _PyRop_ResumeEvent(tstate, frame, this_instr, (((uint32_t)IR_A(ir_word) >> 0) & 0x7));
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 > 0)) {
         goto rop_Resume_Observed_Moved;
     }
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_Resume_Observed_EventFailed;
     }
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Resume_Observed_Moved:
-    ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
     rop_Resume_Observed_events_pending1_Pending:
     ret3 = _PyRop_Poll(tstate, frame, this_instr);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret3 > 0)) {
         goto rop_Resume_Observed_Moved;
     }
@@ -31164,16 +31157,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             }
             rop_Resume_Observed_Event:
             ret1 = _PyRop_ResumeEvent(tstate, frame, this_instr, (((uint32_t)IR_A(ir_word) >> 0) & 0x7));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 > 0)) {
                 goto rop_Resume_Observed_Moved;
             }
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_Resume_Observed_EventFailed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Resume_Observed_Stale:
             ret2 = _PyRop_ObserveIfStale(tstate, frame, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 < 0)) {
                 goto rop_Resume_Observed_InstrumentFailed;
             }
@@ -31181,7 +31175,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
                 goto rop_Resume_Observed_Current;
             }
             rop_Resume_Observed_Moved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
             rop_Resume_Observed_InstrumentFailed:
             PROCESS_ERROR_AT(RAISE, 160, this_instr);
@@ -31280,6 +31273,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             xo = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_GetAwaitable(xo, (uint32_t)IR_C(ir_word));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Awaitable_Await_Failed;
             }
@@ -31288,7 +31282,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Awaitable_Await_Tail1_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Awaitable_Await_Tail1_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -31315,6 +31308,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             xo = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyEval_GetAIter(tstate, xo);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_AsyncIterOpen_Open_Failed;
             }
@@ -31323,7 +31317,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_AsyncIterOpen_Open_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AsyncIterOpen_Open_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -31348,6 +31341,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             PyValue z;
             IR_PUBLISH_IP();
             ret1 = _PyRop_GetANext(home_aiter);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_AsyncIterNext_Next_Failed;
             }
@@ -31356,7 +31350,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_AsyncIterNext_Next_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AsyncIterNext_Next_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -31750,6 +31743,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
             IR_PUBLISH_IP();
             ret2 = _PyRop_SendVirtual(a0, a1, &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2.status < 0)) {
                 goto rop_Send_Virtual_Failed;
             }
@@ -31769,7 +31763,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             _PyValue_CheckHome(*home_send_value);
             ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Virtual_Tail0_0);
             ROP_TAIL_CLOSE(old_send_value, rop_Send_Virtual_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Send_Virtual_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_send_cursor);
@@ -31794,7 +31787,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             ROP_TAIL_CLOSE(own_send_cursor, rop_Send_Virtual_Tail1_1);
             ROP_TAIL_CLOSE(own_send_value, rop_Send_Virtual_Tail1_2);
             ROP_TAIL_CLOSE(old_completed, rop_Send_Virtual_Tail1_3);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_Send_Virtual_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_send_receiver);
@@ -31875,6 +31867,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             a2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
             IR_PUBLISH_IP();
             ret2 = _PyRop_SendStep(tstate, frame, a0, a1, a2, &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2.status < 0)) {
                 goto rop_Send_AsyncGen_Failed;
             }
@@ -31894,7 +31887,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             _PyValue_CheckHome(*home_send_value);
             ROP_TAIL_CLOSE(old_send_cursor, rop_Send_AsyncGen_Tail0_0);
             ROP_TAIL_CLOSE(old_send_value, rop_Send_AsyncGen_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Send_AsyncGen_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_send_cursor);
@@ -31922,7 +31914,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             ROP_TAIL_CLOSE(own_send_cursor, rop_Send_AsyncGen_Tail1_1);
             ROP_TAIL_CLOSE(own_send_value, rop_Send_AsyncGen_Tail1_2);
             ROP_TAIL_CLOSE(old_completed, rop_Send_AsyncGen_Tail1_3);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_Send_AsyncGen_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_send_receiver);
@@ -31995,7 +31986,6 @@ IR_OUTLINED_FN(Cold_Send_Observed_Moved) {
     _PyValue_XCloseDraining(own_send_receiver);
     _PyValue_XCloseDraining(own_send_cursor);
     _PyValue_XCloseDraining(own_send_value);
-    ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
@@ -32058,6 +32048,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             a2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
             IR_PUBLISH_IP();
             ret2 = _PyRop_SendStep(tstate, frame, a0, a1, a2, &out1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2.status < 0)) {
                 goto rop_Send_Observed_Failed;
             }
@@ -32077,7 +32068,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             _PyValue_CheckHome(*home_send_value);
             ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Observed_Tail0_0);
             ROP_TAIL_CLOSE(old_send_value, rop_Send_Observed_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Send_Observed_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_send_cursor);
@@ -32093,6 +32083,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PROCESS_ERROR_AT(RAISE, 172, this_instr);
             rop_Send_Observed_Done:
             ret5 = _PyRop_SendStopEvent(tstate, frame, this_instr, a0, rv);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret5.status > 0)) {
                 goto rop_Send_Observed_Moved;
             }
@@ -32111,13 +32102,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             _PyValue_XCloseDraining(own_send_value);
             _PyValue_XCloseDraining(old_completed);
             ret6 = _PyRop_SendExitEvent(tstate, frame, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret6 > 0)) {
                 goto rop_Send_Observed_ExitMoved;
             }
             if (Py_UNLIKELY(ret6 < 0)) {
                 goto rop_Send_Observed_ExitFailed;
             }
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_Send_Observed_StopFailed:
             PROCESS_ERROR_AT(RAISE, 172, this_instr);
@@ -32126,7 +32117,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             rop_Send_Observed_ExitFailed:
             PROCESS_ERROR_AT(RAISE, 171, this_instr);
             rop_Send_Observed_ExitMoved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -33051,6 +33041,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Set_set_test_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetContains(a1, a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_Contains_Set_set_test_at_origin1_Failed;
             }
@@ -33081,7 +33072,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Set_set_test_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_container, rop_Contains_Set_Tail0_0);
             ROP_TAIL_CLOSE(own_item, rop_Contains_Set_Tail0_1);
             ROP_TAIL_CLOSE(old_dst, rop_Contains_Set_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Contains_Set_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_container);
@@ -33180,6 +33170,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_DictContains(a1, a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_Contains_Dict_dict_test_at_origin1_Failed;
             }
@@ -33210,7 +33201,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_container, rop_Contains_Dict_Tail0_0);
             ROP_TAIL_CLOSE(own_item, rop_Contains_Dict_Tail0_1);
             ROP_TAIL_CLOSE(old_dst, rop_Contains_Dict_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Contains_Dict_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_container);
@@ -34642,6 +34632,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetContains(a1, a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_TestBranch_Set_TT_set_test_at_origin1_Failed;
             }
@@ -34669,7 +34660,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
             own_y = IR_HOME_TAKE(home_y, B, 0);
             ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_TT_Tail0_0);
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_TT_Tail0_1);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Set_TT_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -34694,7 +34684,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
             own_y = IR_HOME_TAKE(home_y, B, 0);
             ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_TT_Tail1_0);
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_TT_Tail1_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_TestBranch_Set_TT_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -34773,6 +34762,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SetContains(a1, a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_TestBranch_Set_set_test_at_origin1_Failed;
             }
@@ -34804,7 +34794,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
             }
             ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_Tail0_0);
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_Tail0_1);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Set_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -34833,7 +34822,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
             }
             ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_Tail1_0);
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_Tail1_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_TestBranch_Set_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -34912,6 +34900,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_DictContains(a1, a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_TestBranch_Dict_dict_test_at_origin1_Failed;
             }
@@ -34943,7 +34932,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
             }
             ROP_TAIL_CLOSE(own_y, rop_TestBranch_Dict_Tail0_0);
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Dict_Tail0_1);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Dict_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -34972,7 +34960,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
             }
             ROP_TAIL_CLOSE(own_y, rop_TestBranch_Dict_Tail1_0);
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Dict_Tail1_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_TestBranch_Dict_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -35051,6 +35038,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_SequenceContains(a1, a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_TestBranch_Sequence_sequence_test_at_origin1_Failed;
             }
@@ -35082,7 +35070,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
             }
             ROP_TAIL_CLOSE(own_y, rop_TestBranch_Sequence_Tail0_0);
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Sequence_Tail0_1);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Sequence_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -35111,7 +35098,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
             }
             ROP_TAIL_CLOSE(own_y, rop_TestBranch_Sequence_Tail1_0);
             ROP_TAIL_CLOSE(own_x, rop_TestBranch_Sequence_Tail1_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_TestBranch_Sequence_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_y);
@@ -35286,13 +35272,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             _PyValue_XCloseDraining(own_y);
             _PyValue_XCloseDraining(own_x);
             ret1 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 > 0)) {
                 goto rop_TestBranch_Observed_IdentityMoved;
             }
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_TestBranch_Observed_IdentityEventFailed;
             }
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Observed_Anchor:
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
@@ -35306,6 +35292,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             rop_TestBranch_Observed_RunContains:
             IR_PUBLISH_IP();
             ret2 = _PyRop_ValueContains(a1, a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 < 0)) {
                 goto rop_TestBranch_Observed_contains_test_at_origin1_Failed;
             }
@@ -35337,18 +35324,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             _PyValue_XCloseDraining(own_y);
             _PyValue_XCloseDraining(own_x);
             ret3 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret3 > 0)) {
                 goto rop_TestBranch_Observed_Moved;
             }
             if (Py_UNLIKELY(ret3 < 0)) {
                 goto rop_TestBranch_Observed_EventFailed;
             }
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Observed_RunCompare:
             rel = _PyRop_RelationOf((((uint32_t)IR_C(ir_word) >> 0) & 0x7));
             IR_PUBLISH_IP();
             ret4 = _PyRop_CompareTruth(rel, a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret4 < 0)) {
                 goto rop_TestBranch_Observed_compare_test_at_origin2_Failed;
             }
@@ -35389,18 +35377,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             _PyValue_XCloseDraining(own_y);
             _PyValue_XCloseDraining(own_x);
             ret6 = _PyRop_BranchEvent(tstate, frame, this_instr, false);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret6 > 0)) {
                 goto rop_TestBranch_Observed_Moved;
             }
             if (Py_UNLIKELY(ret6 < 0)) {
                 goto rop_TestBranch_Observed_EventFailed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_TestBranch_Observed_EventFailed:
             PROCESS_ERROR_AT(RAISE, 193, this_instr);
             rop_TestBranch_Observed_Moved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
             rop_TestBranch_Observed_IdentityFall:
             if (!(ir_word & IR_F_LOCAL_A)) {
@@ -35413,18 +35400,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             _PyValue_XCloseDraining(own_y);
             _PyValue_XCloseDraining(own_x);
             ret7 = _PyRop_BranchEvent(tstate, frame, this_instr, false);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret7 > 0)) {
                 goto rop_TestBranch_Observed_IdentityMoved;
             }
             if (Py_UNLIKELY(ret7 < 0)) {
                 goto rop_TestBranch_Observed_IdentityEventFailed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_TestBranch_Observed_IdentityEventFailed:
             PROCESS_ERROR_AT(RAISE, 193, this_instr);
             rop_TestBranch_Observed_IdentityMoved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -35519,6 +35505,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_BuildText_Interpolation_Failed)
             s = PyValue_Borrow((*home_text));
             IR_PUBLISH_IP();
             ret1 = _PyRop_BuildInterpolation(v, s, (uint32_t)IR_C(ir_word));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_BuildText_Interpolation_Failed;
             }
@@ -35529,7 +35516,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BuildText_Interpolation_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_BuildText_Interpolation_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_BuildText_Interpolation_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -35567,6 +35553,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_BuildText_Interpolation_Failed)
             f = PyValue_Borrow((*home_format));
             IR_PUBLISH_IP();
             ret1 = _PyRop_BuildInterpolationFormat(v, s, f, (uint32_t)IR_C(ir_word));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_BuildText_InterpolationFormat_Failed;
             }
@@ -35577,7 +35564,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BuildText_Interpolation_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_BuildText_InterpolationFormat_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_BuildText_InterpolationFormat_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -35612,6 +35598,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_BuildText_Interpolation_Failed)
             i = PyValue_Borrow((*home_interpolations));
             IR_PUBLISH_IP();
             ret1 = _PyRop_BuildTemplate(s, i);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_BuildText_Template_Failed;
             }
@@ -35622,7 +35609,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BuildText_Interpolation_Failed)
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_BuildText_Template_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_BuildText_Template_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
@@ -35682,6 +35668,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Convert_Text_convert_at_origin1_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_ConvertValue((uint32_t)IR_C(ir_word), a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Convert_Text_convert_at_origin1_Failed;
             }
@@ -35695,7 +35682,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Convert_Text_convert_at_origin1_Failed)
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_value, rop_Convert_Text_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Convert_Text_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Convert_Text_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_value);
@@ -35762,6 +35748,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Format_Simple_format_plain_at_origin1_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_FormatPlain(a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Format_Simple_format_plain_at_origin1_Failed;
             }
@@ -35775,7 +35762,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Format_Simple_format_plain_at_origin1_Failed)
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_value, rop_Format_Simple_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Format_Simple_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Format_Simple_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_value);
@@ -35849,6 +35835,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_spec, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_FormatValue(a0, a1);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_FormatSpec_Value_format_value_at_origin1_Failed;
             }
@@ -35866,7 +35853,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             ROP_TAIL_CLOSE(own_spec, rop_FormatSpec_Value_Tail0_0);
             ROP_TAIL_CLOSE(own_value, rop_FormatSpec_Value_Tail0_1);
             ROP_TAIL_CLOSE(old_dst, rop_FormatSpec_Value_Tail0_2);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_FormatSpec_Value_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_spec);
@@ -36382,6 +36368,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_SlotTruth(v);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_Truth_Slot_slot_truth_at_origin2_Failed;
             }
@@ -36408,7 +36395,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(own_value, rop_Truth_Slot_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Truth_Slot_Tail0_1);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Truth_Slot_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_value);
@@ -37381,6 +37367,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_SlotTruth(v);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed;
             }
@@ -37408,7 +37395,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
             ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_0);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_value);
@@ -37434,7 +37420,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
             ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail1_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_value);
@@ -37513,6 +37498,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             }
             IR_PUBLISH_IP();
             ret1 = _PyRop_SlotTruth(v);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Failed;
             }
@@ -37540,7 +37526,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
             ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_0);
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_value);
@@ -37566,7 +37551,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
             ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_value);
@@ -37704,6 +37688,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_ValueTruth(a0);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_BranchTruth_Observed_truth_at_origin1_Failed;
             }
@@ -37732,13 +37717,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             goto rop_BranchTruth_Observed_Dropped;
             rop_BranchTruth_Observed_Kept:
             ret2 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_BranchTruth_Observed_KeptMoved;
             }
             if (Py_UNLIKELY(ret2 < 0)) {
                 goto rop_BranchTruth_Observed_KeptEventFailed;
             }
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Observed_truth_at_origin1_Failed:
             IR_OUTLINE_GOTO(Cold_BranchTruth_Observed_truth_at_origin1_Failed);
@@ -37754,13 +37739,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             }
             _PyValue_XCloseDraining(own_value);
             ret4 = _PyRop_BranchEvent(tstate, frame, this_instr, false);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret4 > 0)) {
                 goto rop_BranchTruth_Observed_Moved;
             }
             if (Py_UNLIKELY(ret4 < 0)) {
                 goto rop_BranchTruth_Observed_EventFailed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_BranchTruth_Observed_Dropped:
             if (!(ir_word & IR_F_LOCAL_A)) {
@@ -37768,23 +37753,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             }
             _PyValue_XCloseDraining(own_value);
             ret5 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret5 > 0)) {
                 goto rop_BranchTruth_Observed_Moved;
             }
             if (Py_UNLIKELY(ret5 < 0)) {
                 goto rop_BranchTruth_Observed_EventFailed;
             }
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Observed_EventFailed:
             PROCESS_ERROR_AT(RAISE, 28, this_instr);
             rop_BranchTruth_Observed_Moved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
             rop_BranchTruth_Observed_KeptEventFailed:
             PROCESS_ERROR_AT(RAISE, 33, this_instr);
             rop_BranchTruth_Observed_KeptMoved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -37820,13 +37803,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             IR_PUBLISH_IP();
             _PyValue_XCloseDraining(own_value);
             ret1 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 > 0)) {
                 goto rop_BranchNone_Observed_Moved;
             }
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_BranchNone_Observed_EventFailed;
             }
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 12), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 12), 52)));
             rop_BranchNone_Observed_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
@@ -37835,18 +37818,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             IR_PUBLISH_IP();
             _PyValue_XCloseDraining(own_value);
             ret2 = _PyRop_BranchEvent(tstate, frame, this_instr, false);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_BranchNone_Observed_Moved;
             }
             if (Py_UNLIKELY(ret2 < 0)) {
                 goto rop_BranchNone_Observed_EventFailed;
             }
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_BranchNone_Observed_EventFailed:
             PROCESS_ERROR_AT(RAISE, 25, this_instr);
             rop_BranchNone_Observed_Moved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 
@@ -37902,7 +37884,6 @@ IR_OUTLINED_FN(Cold_Jump_Poll_events_pending1_Pending) {
     if (ret1 == 0) {
         goto rop_Jump_Poll_Go;
     }
-    ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
     rop_Jump_Poll_Failed:
     PROCESS_ERROR_AT(RAISE, 128, this_instr);
@@ -38016,30 +37997,29 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
     goto rop_Jump_Observed_events_pending1_Pending;
     rop_Jump_Observed_Event:
     ret1 = _PyRop_JumpEvent(tstate, frame, this_instr);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 > 0)) {
         goto rop_Jump_Observed_Moved;
     }
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_Jump_Observed_EventFailed;
     }
-    ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
     rop_Jump_Observed_events_pending1_Pending:
     ret2 = _PyRop_Poll(tstate, frame, this_instr);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret2 < 0)) {
         goto rop_Jump_Observed_PollFailed;
     }
     if (ret2 == 0) {
         goto rop_Jump_Observed_Event;
     }
-    ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
     rop_Jump_Observed_PollFailed:
     PROCESS_ERROR_AT(RAISE, 128, this_instr);
     rop_Jump_Observed_EventFailed:
     PROCESS_ERROR_AT(RAISE, 127, this_instr);
     rop_Jump_Observed_Moved:
-    ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
@@ -38074,20 +38054,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
             }
             rop_Jump_Observed_Event:
             ret1 = _PyRop_JumpEvent(tstate, frame, this_instr);
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 > 0)) {
                 goto rop_Jump_Observed_Moved;
             }
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_Jump_Observed_EventFailed;
             }
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
             rop_Jump_Observed_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Jump_Observed_events_pending1_Pending);
             rop_Jump_Observed_EventFailed:
             PROCESS_ERROR_AT(RAISE, 127, this_instr);
             rop_Jump_Observed_Moved:
-            ROP_EXIT_DRAIN_TO(frame->return_pc);
             IR_REDIRECT();
         }
 

@@ -815,6 +815,27 @@ class FactProofTests(unittest.TestCase):
         msg = self.verify(exact[:3] + [use])
         self.assertIn("val.BoolIsTrue needs obj.IsExact(%3) of bool", msg)
 
+    def test_uncounted_claim_needs_a_proof(self):
+        """A word that claims to own no count does, by its facts, where the
+        backend and pass 7 leave it uncounted"""
+        x = I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["x"], own="uncounted")
+        close = [I("own.Close", 3, snap=4), I("trace.Const", imm=S, rep="scaled")]
+        msg = self.verify([x] + close)
+        self.assertIsNotNone(msg)
+        self.assertIn("%4: %3 claims no count where it is counted", msg)
+        guard = [I("val.BothInlineInt", 3, 3), I("trace.Guard", 4, snap=4)]
+        self.assertIsNone(self.verify([x] + guard + [I("own.Close", 3, snap=4),
+                                                      I("trace.Const", imm=S, rep="scaled")]))
+        # A constant's claim is its bits': None is immortal, a new list is not
+        def homed(obj):
+            return self.verify([I("trace.Const", imm=HARNESS.object_word(obj), rep="word",
+                                  own="uncounted")])
+        self.assertIsNone(homed(None))
+        keep = []
+        msg = homed(keep)
+        self.assertIsNotNone(msg)
+        self.assertIn("%3 claims no count in a snapshot's home", msg)
+
 
 class FrameTraceTests(unittest.TestCase):
     def run_h(self, a_ins, a_home="home", n=10, obj=None, x=1.0):

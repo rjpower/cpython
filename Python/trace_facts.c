@@ -530,6 +530,75 @@ verify_doubles(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
     return 0;
 }
 
+/* Whether v owns no count at at: its facts prove it, or it is a kernel's
+ * argument, whose caller supplies it */
+static int
+proven_uncounted(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
+{
+    return v >= f->n || f->ir->ins[f->root[v]].op == _PyTRACE_OP_trace_Arg ||
+           _PyTraceFacts_Uncounted(f, v, at);
+}
+
+/* Whether v's claim to own no count (own UNCOUNTED), if it makes one, holds
+ * at at */
+static int
+claim_holds(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
+{
+    return v >= f->n || f->ir->ins[v].own != _PyTRACE_OWN_UNCOUNTED ||
+           proven_uncounted(f, v, at);
+}
+
+static int
+claim_fails(char *msg, size_t size, uint32_t k, _PyTraceRef v, const char *where)
+{
+    return fail(msg, size, "%%%u: %%%u claims no count %s, which nothing before it proves",
+                k, v, where);
+}
+
+/* Where a word's ownership matters (an own.Dup or own.Close, a spend, a
+ * snapshot's homes and releases, a phi and its back value), its claim to
+ * own no count is proven: the backend and pass 7 do not count it */
+static int
+verify_claims(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
+{
+    const _PyTraceIR *ir = f->ir;
+    const _PyTraceIns *ins = &ir->ins[k];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+    int counts = ins->op == _PyTRACE_OP_own_Dup || ins->op == _PyTRACE_OP_own_Close;
+    for (int i = 0; i < ins->nargs; i++) {
+        if ((counts || (i < 8 && (info->spends & (1u << i)))) && !claim_holds(f, args[i], k)) {
+            return claim_fails(msg, size, k, args[i], counts ? "where it is counted"
+                                                             : "where it is spent");
+        }
+    }
+    if (ins->op == _PyTRACE_OP_trace_Phi && ins->own == _PyTRACE_OWN_UNCOUNTED) {
+        if (!claim_holds(f, k, k + 1)) {
+            return claim_fails(msg, size, k, k, "at the loop's head");
+        }
+        if (!proven_uncounted(f, args[1], f->n)) {
+            return claim_fails(msg, size, k, args[1], "as the phi's back value");
+        }
+    }
+    if (ins->snap == _PyTRACE_NO_SNAP || ins->snap >= ir->nsnaps) {
+        return 0;
+    }
+    const _PyTraceSnap *s = &ir->snaps[ins->snap];
+    for (uint32_t h = 0; h < s->nhomes; h++) {
+        const _PyTraceHome *home = &ir->homes[s->homes + h];
+        if (!(home->flags & _PyTRACE_HOME_COMMITTED) && !claim_holds(f, home->value, k)) {
+            return claim_fails(msg, size, k, home->value, "in a snapshot's home");
+        }
+    }
+    for (uint32_t r = 0; r < s->nreleases; r++) {
+        _PyTraceRef v = ir->releases[s->releases + r];
+        if (!claim_holds(f, v, k)) {
+            return claim_fails(msg, size, k, v, "in a snapshot's releases");
+        }
+    }
+    return 0;
+}
+
 int
 _PyTraceFacts_Verify(const _PyTraceFacts *f, char *msg, size_t size)
 {
@@ -546,6 +615,9 @@ _PyTraceFacts_Verify(const _PyTraceFacts *f, char *msg, size_t size)
         }
         if (ins->snap != _PyTRACE_NO_SNAP && ins->snap < ir->nsnaps &&
             verify_doubles(f, k, msg, size) < 0) {
+            return -1;
+        }
+        if (verify_claims(f, k, msg, size) < 0) {
             return -1;
         }
     }

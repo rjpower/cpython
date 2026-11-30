@@ -49,7 +49,7 @@ The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
 the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`4d4452f1f88`, pushed; merge checks green).
+branch `pyjit/tj92` (`f987ad7672c`, pushed; merge checks green).
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -102,7 +102,21 @@ branch `pyjit/tj92` (`4d4452f1f88`, pushed; merge checks green).
     trace now uses a write index and per-value naming lists (OS);
   - leaves take values, never homes: a leaf reads a value the arm passes,
     returns a value the arm publishes, or takes a value span; the generator
-    refuses a leaf parameter that names a home (FA).
+    refuses a leaf parameter that names a home (FA);
+  - side traces: an exit taken often records from its word, compiles with
+    the root's templates and links back to the root's header; an inner
+    loop's end exit grows the rest of the outer iteration, so nested loops
+    form trees; 100 side traces per root, depth 8, blacklisting and
+    unlinking of a whole tree. A linked transition goes through memory
+    (about 326 instructions), which costs more than an exit to the copy on
+    a branch that alternates, so side traces move kernels by under 0.1%
+    until a compiled transfer replaces it (SL).
+- Tracing `on` against `off`, instructions for the whole process, one run:
+  go +3.5%, fannkuch +2.1%, comprehensions +1.6%, raytrace +0.4%,
+  regex_compile +0.3%, unpack_sequence −3.6%. A plain int loop's trace
+  calls six leaves per iteration (int compare and add, the admission
+  check, the range iterator's type), so making hot leaves visible to the
+  trace is the next speed step.
 - The join's full suites pass with `PYTHON_JIT=always PYTHON_TRACE=always`
   on release (176,221 tests) and assert.
 - Calls refuse most of the remaining loops (frame events in 94 loops;
@@ -114,8 +128,8 @@ branch `pyjit/tj92` (`4d4452f1f88`, pushed; merge checks green).
   optimizer's emission interface, bounds on alias queries, and six local
   defects.
 - Running: calls: rows that run Python, inlining and residual calls
-  (CL); side traces, linking and trees for nested loops (SL); the
-  review's six local defects (CX).
+  (CL); the review's six local defects, and spill-slot reuse so the one-page
+  frame bound keeps unpack_sequence's loop (CX).
 - Next, the safe point: the pass framework (one reference walker, a
   rewriter, cached analyses, a registry of passes with switches, dumps
   and scaling tests, one file per pass, and a guide to adding a pass) and

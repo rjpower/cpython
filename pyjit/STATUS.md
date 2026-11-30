@@ -49,7 +49,7 @@ The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
 the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`8a9d13943bf`, pushed; merge checks green).
+branch `pyjit/tj92` (`bf0a987b059`, pushed; merge checks green).
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -128,8 +128,15 @@ branch `pyjit/tj92` (`8a9d13943bf`, pushed; merge checks green).
   generators 1.99, unpack_sequence 0.83). A residual call is a nested C
   activation of the evaluator, dearer than the interpreter's own frame
   push; generators pay in recording even without calls; a plain int
-  loop's trace calls six leaves per iteration. So tracing stays `off` by
-  default, and unit TO makes losing traces not run.
+  loop's trace calls six leaves per iteration.
+- Tracing `on` at parity (TO): three rules of the default mode stop
+  losing traces: a recording ends at a call into Python (until inlining);
+  a generator abort returns the frames below to their evaluator (they had
+  stayed in the observing evaluator: generators' 2x) and blacklists the
+  loop; a tree that exits more than once per four header passes is
+  unlinked and its loop blacklisted. Instructions on/off: 0.993 geomean,
+  no kernel above 1.004; unpack_sequence keeps 0.81. Most kernels now run
+  no trace in their hot loops, so tracing gains little until inlining.
 - The join's full suites pass with `PYTHON_JIT=always PYTHON_TRACE=always`
   on release (176,221 tests) and assert.
 - Calls refuse most of the remaining loops (frame events in 94 loops;
@@ -146,9 +153,7 @@ branch `pyjit/tj92` (`8a9d13943bf`, pushed; merge checks green).
   tests, one file per pass, a guide to adding a pass; loom artifact
   `tj92-pass-framework`); one authority for facts (FX: required, result
   and guarded facts generated from the `.rop`, one positional analysis,
-  a verifier that proves them; loom artifact `tj92-fact-authority`); and
-  tracing `on` at parity (TO: attribution per kernel, then declared rules
-  so losing traces do not run).
+  a verifier that proves them; loom artifact `tj92-fact-authority`).
 - Next, the safe point: the pass framework (one reference walker, a
   rewriter, cached analyses, a registry of passes with switches, dumps
   and scaling tests, one file per pass, and a guide to adding a pass) and

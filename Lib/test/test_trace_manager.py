@@ -370,19 +370,27 @@ class TestDefaultModeRules(unittest.TestCase):
         # nothing to a unit: afterwards each pass through gen_return goes on
         # in the unit, a hand-off from the evaluator.  A test mode counts
         # each abort, and the frames stay in the observing evaluator until
-        # the call returns, so the warm-up is many short calls: how many
-        # attempts one long call makes depends on the penalty's jitter
+        # the call returns.  The warm-up runs short calls until every
+        # backedge is blacklisted, however many attempts the penalty's
+        # jitter takes, and the measured call starts in the unit.
         for trace in ("on", "always"):
             with self.subTest(trace=trace):
                 got = run(self.SHAPES, """
                     t.trace_configure(10, 0)
-                    for _ in range(50):
+                    def states():
+                        return {e[1] for e in t.trace_entries(enters_generator.__code__)}
+                    calls = 0
+                    while states() != {%d} and calls < 1000:
                         enters_generator(100)
+                        calls += 1
+                    blacklisted = states()
                     before = t.jit_stats()["handoffs"]
                     enters_generator(5000)
-                    print(t.jit_stats()["handoffs"] - before)
-                """, jit="always", trace=trace)
-                self.assertGreaterEqual(got, 4000)
+                    print((blacklisted, t.jit_stats()["handoffs"] - before))
+                """ % BLACKLISTED, jit="always", trace=trace)
+                blacklisted, handoffs = got
+                self.assertEqual(blacklisted, {BLACKLISTED})
+                self.assertGreaterEqual(handoffs, 4000)
 
     def test_the_test_modes_retry_a_generator(self):
         got = run(self.SHAPES, """

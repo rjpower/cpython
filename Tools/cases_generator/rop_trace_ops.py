@@ -37,7 +37,7 @@ from generators_common import write_header as write_generated_header
 from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, Effect, Handle, RowKind,
                          Scalar, SchemaCtor, Wrap)
 from rop_cgen import TOKENS, Unsupported, c_type, row_signature, value_span
-from rop_check import Program, allocator_name, is_args
+from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
 from rop_eval_table import INTEGERS, result_c_type, test_c
 from rop_model import (RESULT_CASE, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
                        InlineKind, Layout, LayoutField, LayoutType, PtrKind, ScalarType,
@@ -98,6 +98,9 @@ BUILTIN_OPS = (
     TraceOp("obj.AddressAt", (Rep.PTR, A), Rep.PTR),
     TraceOp("own.Dup", (Rep.WORD,), Rep.WORD),
     TraceOp("own.Close", (Rep.WORD,), Rep.NONE, frozenset({Effect.releases})),
+    # A frame of n slots on the thread's arena (rop_check.FRAME_ALLOCATE),
+    # whose room a dominating frame.Space proved: no failure
+    TraceOp(FRAME_ALLOCATE, (Rep.PTR, Rep.I64), Rep.PTR, frozenset({Effect.writes})),
     *(TraceOp(name, (A, A), A) for name in rop_layouts.ARITH),
     *(TraceOp(name, (A, A), Rep.BOOL) for name in sorted(rop_layouts.COMPARES)),
 )
@@ -125,7 +128,8 @@ TRACE_OPS = (
 
 # What the trace ops' contracts say beyond their effects: trace.Flush
 # stores the dirty homes (jit.md 6.5); own.Close takes its operand's owner
-TRACE_WRITES = {"trace.Flush": ("Frame.slots",)}
+TRACE_WRITES = {"trace.Flush": ("Frame.slots",),
+                FRAME_ALLOCATE: ("Thread.datastack_top", "Thread.datastack_limit")}
 TRACE_SPENDS = {"own.Close": 1}
 PURE_BUILTINS = frozenset((*rop_layouts.ARITH, *rop_layouts.COMPARES, "obj.AddressAt"))
 
@@ -183,6 +187,34 @@ def row_op_name(x: Extern) -> str:
 
 def field_id(layout: str, field: str) -> str:
     return f"_PyTRACE_FIELD_{layout}_{field}"
+
+
+@dataclass(frozen=True)
+class BuiltinCopy:
+    """The out-of-line copy of a built-in body op that the backend calls:
+    its C function, the C types of its operands and of its result"""
+    name: str
+    symbol: str
+    ctypes: tuple[str, ...]
+    ret: str
+
+
+# The built-in ops lowered to a call of their copy: the interpreter's
+# statement of the op (rop_cgen.call_expr), with the same C function
+BUILTIN_COPIES = {
+    FRAME_ALLOCATE: BuiltinCopy(FRAME_ALLOCATE, "_PyThreadState_PushFrameUnchecked",
+                                ("PyThreadState *", "int64_t"), "_PyInterpreterFrame *"),
+}
+
+
+def builtin_copy_lines(copy: BuiltinCopy, index: int) -> list[str]:
+    """The C of a built-in op's out-of-line copy: case 0, the result"""
+    params = [f"{c} a{k}" for k, c in enumerate(copy.ctypes)]
+    args = [f"a{k}" if c.endswith("*") else f"(int)a{k}" for k, c in enumerate(copy.ctypes)]
+    return [f"static _PyTraceRet",
+            f"_PyTraceRow_{index}({', '.join(params)})", "{",
+            f"    {copy.ret} r = {copy.symbol}({', '.join(args)});",
+            f"    return (_PyTraceRet){{0, {payload_c(copy.ret, 'r')}}};", "}"]
 
 
 @dataclass(frozen=True)
@@ -565,20 +597,26 @@ def test_facts(x: Extern) -> tuple[tuple[Fact, int, str | None], ...]:
     return tuple(facts)
 
 
-def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
+def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], list[str]]:
     """The ops, the out-of-line copies, and the rows that have no lowering"""
     entries: list[Entry] = []
-    copies: list[RowCopy] = []
+    copies: list[RowCopy | BuiltinCopy] = []
     refused: list[str] = []
     index = field_index(program)
     allocators = {allocator_name(lay.name): lay for lay in program.layouts.by_name.values()
                   if lay.alloc is not None}
     for op in (*BUILTIN_OPS, *TRACE_OPS):
         lowering = Lowering.MACHINE if op.name in MACHINE else Lowering.NONE
+        copy = None
+        if op.name in BUILTIN_COPIES:
+            lowering = Lowering.CALL
+            copy = len(copies)
+            copies.append(BUILTIN_COPIES[op.name])
         writes = ALL_FIELDS if Effect.runs_python in op.effects else frozenset(
             index[f] for f in TRACE_WRITES.get(op.name, ()))
         entries.append(Entry(op.name, op.args, (op.result,), op.effects, lowering,
-                             op.test_only, writes=writes, spends=TRACE_SPENDS.get(op.name, 0),
+                             op.test_only, copy=copy, writes=writes,
+                             spends=TRACE_SPENDS.get(op.name, 0),
                              pure=op.name in PURE_BUILTINS))
     for x in program.externs.values():
         if x.kind is RowKind.constant:
@@ -779,7 +817,9 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     entries, copies, refused = table(program)
     out.write("\n/* The out-of-line copies of the rows (rop_trace_ops.copy_lines) */\n\n")
     for i, copy in enumerate(copies):
-        out.write("\n".join(copy_lines(copy, program, i)) + "\n\n")
+        lines = (builtin_copy_lines(copy, i) if isinstance(copy, BuiltinCopy)
+                 else copy_lines(copy, program, i))
+        out.write("\n".join(lines) + "\n\n")
     out.write("const _PyTraceOpInfo _PyTrace_Ops[_PyTRACE_OP_COUNT] = {\n")
     nwords = field_words(program)
     for e in entries:

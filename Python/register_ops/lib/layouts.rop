@@ -163,6 +163,9 @@ layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
 layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   executable: Own<Ptr<Code>> init c f_executable;
   previous: Ptr<Frame> mutable c previous;
+  // The word the frame runs or waits at: a caller's call word while its
+  // callee runs (ROP_ENTER), a trace's flushes and exits
+  instr_ptr: Head mutable c instr_ptr;
   // frame.Allocate places them on the arena
   slots: Ptr<Array<V>> mutable c base;
   funcobj: Own<Ptr<Function>> init c f_funcobj;
@@ -189,6 +192,9 @@ layout Thread c PyThreadState {
   eval_breaker: U64 shared c eval_breaker;
   // Python calls take a unit on frame start and return it on frame exit
   recursion_remaining: I32 mutable c py_recursion_remaining;
+  // The innermost frame of the thread: a call's enter sets it to the
+  // callee, a return's departure back to the caller
+  current_frame: Ptr<Frame> mutable c current_frame;
 }
 
 layout Interp c PyInterpreterState {

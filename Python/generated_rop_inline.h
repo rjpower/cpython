@@ -174,6 +174,10 @@ static_assert(sizeof(((_PyInterpreterFrame *)0)->previous) == sizeof(_PyInterpre
               "layout Frame.previous: _PyInterpreterFrame.previous is not the size of _PyInterpreterFrame *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->previous, _PyInterpreterFrame *: 1, const _PyInterpreterFrame *: 1, default: 0),
               "layout Frame.previous: _PyInterpreterFrame.previous is not _PyInterpreterFrame *");
+static_assert(sizeof(((_PyInterpreterFrame *)0)->instr_ptr) == sizeof(_PyInstr *),
+              "layout Frame.instr_ptr: _PyInterpreterFrame.instr_ptr is not the size of _PyInstr *");
+static_assert(_Generic(((_PyInterpreterFrame *)0)->instr_ptr, _PyInstr *: 1, default: 0),
+              "layout Frame.instr_ptr: _PyInterpreterFrame.instr_ptr is not _PyInstr *");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->base) == sizeof(PyValue *),
               "layout Frame.slots: _PyInterpreterFrame.base is not the size of PyValue *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->base, PyValue *: 1, const PyValue *: 1, default: 0),
@@ -224,6 +228,10 @@ static_assert(sizeof(((PyThreadState *)0)->py_recursion_remaining) == sizeof(int
               "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not the size of int32_t");
 static_assert(_Generic(((PyThreadState *)0)->py_recursion_remaining, int32_t: 1, default: 0),
               "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not int32_t");
+static_assert(sizeof(((PyThreadState *)0)->current_frame) == sizeof(_PyInterpreterFrame *),
+              "layout Thread.current_frame: PyThreadState.current_frame is not the size of _PyInterpreterFrame *");
+static_assert(_Generic(((PyThreadState *)0)->current_frame, _PyInterpreterFrame *: 1, const _PyInterpreterFrame *: 1, default: 0),
+              "layout Thread.current_frame: PyThreadState.current_frame is not _PyInterpreterFrame *");
 static_assert(sizeof(((PyInterpreterState *)0)->common_consts[0]) == sizeof(PyValue),
               "layout Interp.common_consts: PyInterpreterState.common_consts holds PyValue elements");
 static_assert(sizeof(((PyInterpreterState *)0)->eval_frame) == sizeof(void *),

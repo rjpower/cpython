@@ -114,7 +114,7 @@ fold_const(const _PyTraceIR *ir, int op, const _PyTraceRef *args, int nargs,
         if (!is_const(ir, args[i])) {
             return 0;
         }
-        v[i] = (uint64_t)ir->ins[args[i]].imm;
+        v[i] = (uint64_t)_PyTraceV_trace_Const_of(ir, args[i]).value;
     }
     *index = 0;
     uint8_t rep = nargs ? ir->ins[args[0]].rep : _PyTRACE_REP_I64;
@@ -232,7 +232,7 @@ same_ins(const _PyTraceIR *ir, _PyTraceRef r, const _PyTraceIns *ins, const _PyT
         o->nargs != ins->nargs || (ins->rep != _PyTRACE_REP_NONE && o->rep != ins->rep)) {
         return 0;
     }
-    return memcmp(_PyTraceIR_Args(ir, o), args, ins->nargs * sizeof(_PyTraceRef)) == 0;
+    return memcmp(_PyTraceIR_Operands(ir, o), args, ins->nargs * sizeof(_PyTraceRef)) == 0;
 }
 
 static int
@@ -250,7 +250,7 @@ cse_grow(_PyTraceEmitter *em)
             continue;
         }
         const _PyTraceIns *ins = &em->ir->ins[r];
-        uint32_t h = hash_ins(ins, _PyTraceIR_Args(em->ir, ins)) & (cap - 1);
+        uint32_t h = hash_ins(ins, _PyTraceIR_Operands(em->ir, ins)) & (cap - 1);
         while (table[h] != _PyTRACE_NO_REF) {
             h = (h + 1) & (cap - 1);
         }
@@ -302,13 +302,15 @@ guard_proven(const _PyTraceEmitter *em, _PyTraceRef t, _PyTraceRef *cond, int *w
         return 1;
     }
     const _PyTraceIns *ins = &ir->ins[t];
-    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
-    if (ins->op == _PyTRACE_OP_arith_Eq && ins->nargs == 2 && is_const(ir, args[1]) &&
-        ir->ins[args[1]].imm == 0 && ir->ins[args[0]].rep == _PyTRACE_REP_BOOL &&
-        _PyTraceFacts_Truth(&em->facts, args[0], at) == 0) {
-        *cond = args[0];
-        *want = 0;
-        return 1;
+    if (ins->op == _PyTRACE_OP_arith_Eq) {
+        _PyTraceV_arith_Eq eq = _PyTraceV_arith_Eq_of(ir, t);
+        if (is_const(ir, eq.b) && _PyTraceV_trace_Const_of(ir, eq.b).value == 0 &&
+            ir->ins[eq.a].rep == _PyTRACE_REP_BOOL &&
+            _PyTraceFacts_Truth(&em->facts, eq.a, at) == 0) {
+            *cond = eq.a;
+            *want = 0;
+            return 1;
+        }
     }
     return _PyTrace_Ops[ins->op].ntests && _PyTraceFacts_Test(&em->facts, t, at) == 1;
 }
@@ -328,7 +330,7 @@ rule_guard(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 {
     _PyTraceRef cond;
     int want;
-    if (!guard_proven(em, args[0], &cond, &want)) {
+    if (!guard_proven(em, _PyTraceV_trace_Guard_from(proto, args).cond, &cond, &want)) {
         return _PyTRACE_RULE_NEXT;
     }
     if (_PyTraceIR_Elide(em->ir, cond, want) < 0) {
@@ -497,11 +499,10 @@ _PyTraceEmit_Const(_PyTraceEmitter *em, uint8_t rep, int64_t v)
     /* Only a word that owns no count is a constant: NULL, or the result of
      * a pure row (an inline number or an immortal object), which its bits
      * prove (trace_facts.c) */
-    _PyTraceIns proto = {
-        .op = _PyTRACE_OP_trace_Const, .rep = rep,
-        .own = rep == _PyTRACE_REP_WORD ? _PyTRACE_OWN_UNCOUNTED : _PyTRACE_OWN_NONE,
-        .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = v};
-    return _PyTraceEmit(em, &proto, NULL);
+    _PyTraceNode n = _PyTraceB_trace_Const(v);
+    n.ins.rep = rep;
+    n.ins.own = rep == _PyTRACE_REP_WORD ? _PyTRACE_OWN_UNCOUNTED : _PyTRACE_OWN_NONE;
+    return _PyTraceEmit(em, &n.ins, n.args);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

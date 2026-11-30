@@ -1560,6 +1560,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_trace_ir.h \
 		$(srcdir)/Include/internal/pycore_trace_pass.h \
 		$(srcdir)/Include/internal/pycore_trace_ops.h \
+		$(srcdir)/Include/internal/pycore_trace_views.h \
 		$(srcdir)/Include/internal/pycore_traceback.h \
 		$(srcdir)/Include/internal/pycore_tracemalloc.h \
 		$(srcdir)/Include/internal/pycore_tstate.h \
@@ -2289,6 +2290,7 @@ regen-rop:
 	    --eval-table $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h.new \
 	    --trace-templates $(srcdir)/Python/generated_trace_templates.h.new \
 	    --trace-ops $(srcdir)/Include/internal/pycore_trace_ops.h.new \
+	    --trace-views $(srcdir)/Include/internal/pycore_trace_views.h.new \
 	    --trace-table $(srcdir)/Python/generated_trace_ops.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_cases.c.h $(srcdir)/Python/generated_rop_cases.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_completions.c.h $(srcdir)/Python/generated_rop_completions.c.h.new
@@ -2298,6 +2300,7 @@ regen-rop:
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_jit_stencil_decls.h $(srcdir)/Python/generated_jit_stencil_decls.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_trace_ops.h $(srcdir)/Include/internal/pycore_trace_ops.h.new
+	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_trace_views.h $(srcdir)/Include/internal/pycore_trace_views.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_trace_ops.c.h $(srcdir)/Python/generated_trace_ops.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_rop_macros.h $(srcdir)/Include/internal/pycore_rop_macros.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_spans.h $(srcdir)/Python/generated_rop_spans.h.new

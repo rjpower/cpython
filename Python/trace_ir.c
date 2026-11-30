@@ -95,7 +95,7 @@ _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *arg
     ir->noperands += proto->nargs;
     if (ins.rep == _PyTRACE_REP_NONE && ins.op < _PyTRACE_OP_COUNT) {
         const _PyTraceOpInfo *info = &_PyTrace_Ops[ins.op];
-        uint8_t rep = info->cases[info->ncases > 1 ? ins.imm : 0];
+        uint8_t rep = info->cases[_PyTraceIR_Case(&ins)];
         if (ins.op == _PyTRACE_OP_obj_LoadField && ins.field < _PyTRACE_FIELD_COUNT) {
             const _PyTraceFieldInfo *f = &_PyTrace_Fields[ins.field];
             int member = f->shape != _PyTRACE_SHAPE_SCALAR && ins.nargs == 1 && ins.imm < 0;
@@ -215,7 +215,7 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
             return -1;
         }
     }
-    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+    const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
     for (int i = 0; i < ins->nargs; i++) {
         if (fprintf(out, i ? ", %%%u" : " %%%u", (unsigned)args[i]) < 0) {
             return -1;

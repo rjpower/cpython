@@ -23,6 +23,7 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_record
     import rop_syntax
     import rop_templates
+    import rop_trace_ops
     import rop_verify
 
 # The declared layouts, which a fixture's feedback clauses and field
@@ -1743,3 +1744,87 @@ class SyntaxFormTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TraceOpNamesTests(unittest.TestCase):
+    """The trace IR's operand names and views (rop_trace_ops, jit.md §4.3)"""
+
+    @classmethod
+    def setUpClass(cls):
+        program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        assert not program.diagnostics
+        cls.program = program
+        cls.entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
+
+    def view(self, name):
+        return "\n".join(rop_trace_ops.view_lines(self.entries[name]))
+
+    def build(self, name):
+        return "\n".join(rop_trace_ops.builder_lines(self.entries[name]))
+
+    def test_every_operand_has_a_name(self):
+        for e in self.entries.values():
+            with self.subTest(op=e.name):
+                self.assertEqual(len(e.names), len(e.args))
+                self.assertEqual(len(set(e.names)), len(e.names))
+
+    def test_row_names_come_from_the_signature(self):
+        self.assertEqual(self.entries["arith.AddChecked"].names, ("a", "b"))
+        self.assertEqual(self.entries["val.FloatWord"].names, ("z",))
+        for name, e in self.entries.items():
+            if not name.startswith(("leaf.", "val.", "arith.")) or not e.args:
+                continue
+            row = self.program.externs.get(name.removeprefix("leaf."))
+            if row is None:
+                continue
+            with self.subTest(op=name):
+                self.assertEqual(e.names,
+                                 tuple(p.name for p in rop_trace_ops.wired_params(row)))
+
+    def test_refused_names(self):
+        e = self.entries["arith.AddChecked"]
+        for names, imm in (((), None), (("a", "a"), None), (("a", "b"), "a"),
+                           (("a", "if"), None), (("a", "1b"), None)):
+            with self.subTest(names=names, imm=imm):
+                bad = dataclasses.replace(e, names=names, imm=imm)
+                with self.assertRaises(rop_trace_ops.OpNamesError):
+                    rop_trace_ops.check_names([bad])
+        rop_trace_ops.check_names([e])
+
+    def test_row_view(self):
+        v = self.view("arith.AddChecked")
+        self.assertIn("_PyTraceRef a; _PyTraceRef b; int64_t ncase;", v)
+        self.assertIn("_PyTraceView_Check(ins, _PyTRACE_OP_arith_AddChecked, 2, 2)", v)
+        self.assertIn("_PyTraceV_arith_AddChecked_of(const _PyTraceIR *ir, uint32_t k)", v)
+        self.assertIn("_PyTraceV_arith_AddChecked_from(const _PyTraceIns *ins", v)
+
+    def test_primitive_view(self):
+        v = self.view("own.Close")
+        self.assertIn("_PyTraceRef value;", v)
+        self.assertNotIn("imm", v)
+        self.assertIn("_PyTraceRef obj; _PyTraceRef offset;", self.view("obj.AddressAt"))
+
+    def test_field_view(self):
+        v = self.view("obj.StoreField")
+        self.assertIn("_PyTraceRef obj; _PyTraceRef index; _PyTraceRef value; uint16_t field; "
+                      "int64_t at;", v)
+        self.assertIn("ins->nargs == 3 ? x[1] : _PyTRACE_NO_REF", v)
+        self.assertIn("int64_t at;", self.view("obj.LoadField"))
+        self.assertNotIn("value", self.view("obj.LoadField"))
+
+    def test_trace_op_views(self):
+        self.assertIn("int64_t value;", self.view("trace.Const"))
+        self.assertIn("_PyTraceRef entry; _PyTraceRef back;", self.view("trace.Phi"))
+        self.assertIn("_PyTraceRef cond;", self.view("trace.Guard"))
+        self.assertIn("_PyTraceRef value; int64_t index;", self.view("trace.Result"))
+        self.assertEqual(self.view("trace.Loop"), "")
+
+    def test_builders(self):
+        self.assertIn("_PyTraceB_trace_Phi(_PyTraceRef entry, _PyTraceRef back)",
+                      self.build("trace.Phi"))
+        self.assertIn("_PyTraceB_obj_LoadField(_PyTraceRef obj, _PyTraceRef index, "
+                      "uint16_t field, int64_t at)", self.build("obj.LoadField"))
+        self.assertIn("_PyTraceB_trace_Loop(void)", self.build("trace.Loop"))
+
+    def test_call_residual_is_gone(self):
+        self.assertNotIn("trace.CallResidual", self.entries)

@@ -24,7 +24,7 @@ static int
 same_access(const _PyTraceAccess *a, const _PyTraceAccess *b)
 {
     return a->field == b->field && a->obj == b->obj && a->index == b->index &&
-           (a->index != _PyTRACE_NO_REF || a->imm == b->imm);
+           (a->index != _PyTRACE_NO_REF || a->at == b->at);
 }
 
 /* Whether a store's value may stand for later loads: the trace's ownership
@@ -50,7 +50,7 @@ hash_access(const _PyTraceAccess *a)
     h = (h ^ a->obj) * 0x100000001B3ULL;
     h = (h ^ a->index) * 0x100000001B3ULL;
     if (a->index == _PyTRACE_NO_REF) {
-        h = (h ^ (uint64_t)a->imm) * 0x100000001B3ULL;
+        h = (h ^ (uint64_t)a->at) * 0x100000001B3ULL;
     }
     return (uint32_t)(h ^ (h >> 29));
 }
@@ -136,9 +136,8 @@ mem_add(_PyTraceEmitter *em, const _PyTraceAccess *a, _PyTraceRef value, uint32_
 static _PyTraceAccess
 load_access(const _PyTraceIns *proto, const _PyTraceRef *args)
 {
-    int indexed = proto->nargs == _PyTrace_Ops[proto->op].nargs + 1;
-    return (_PyTraceAccess){proto->field, args[0], indexed ? args[1] : _PyTRACE_NO_REF,
-                            indexed ? 0 : proto->imm};
+    _PyTraceV_obj_LoadField v = _PyTraceV_obj_LoadField_from(proto, args);
+    return (_PyTraceAccess){v.field, v.obj, v.index, v.index != _PyTRACE_NO_REF ? 0 : v.at};
 }
 
 /* What the trace knows the field of load proto holds, and whether a store
@@ -185,17 +184,20 @@ _PyTraceRef
 _PyTraceRule_InitField(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 {
     const _PyTraceIR *ir = em->ir;
-    if (proto->nargs != 1 || proto->imm != -1) {
+    _PyTraceV_obj_LoadField load = _PyTraceV_obj_LoadField_from(proto, args);
+    if (load.index != _PyTRACE_NO_REF || load.at != -1) {
         return _PyTRACE_RULE_NEXT;
     }
-    const _PyTraceIns *o = &ir->ins[args[0]];
-    if (o->op == _PyTRACE_OP_val_AsObject) {
-        o = &ir->ins[_PyTraceIR_Args(ir, o)[0]];
+    _PyTraceRef k = load.obj;
+    if (ir->ins[k].op == _PyTRACE_OP_val_AsObject) {
+        k = _PyTraceV_val_AsObject_of(ir, k).v;
     }
-    if (_PyTrace_Ops[o->op].sets != proto->field || o->nargs < 1) {
+    const _PyTraceIns *o = &ir->ins[k];
+    if (_PyTrace_Ops[o->op].sets != load.field || o->nargs < 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    return _PyTraceIR_Args(ir, o)[0];
+    /* The allocator row's size operand: the first, whatever its name */
+    return _PyTraceIR_Operands(ir, o)[0];
 }
 
 int
@@ -215,7 +217,7 @@ _PyTraceMem_Note(_PyTraceEmitter *em, _PyTraceRef k)
         }
         case _PyTRACE_OP_obj_StoreField:
         case _PyTRACE_OP_obj_InitField: {
-            _PyTraceRef value = _PyTraceIR_Args(em->ir, ins)[ins->nargs - 1];
+            _PyTraceRef value = _PyTraceIR_StoredValue(em->ir, k);
             if (!forwardable(em, ins->field, value, k)) {
                 return 0;
             }

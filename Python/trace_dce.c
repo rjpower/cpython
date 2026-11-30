@@ -56,7 +56,7 @@ _PyTracePass_Dce(_PyTracePass *p)
         }
         /* A phi's backedge value is defined after it */
         if (ins->op == _PyTRACE_OP_trace_Phi) {
-            mark(p, live, _PyTraceIR_Args(ir, ins)[1]);
+            mark(p, live, _PyTraceV_trace_Phi_in(ir, ins).back);
         }
     }
     _PyTracePass_ForInsBackward(p, k) {

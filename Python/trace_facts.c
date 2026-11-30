@@ -160,7 +160,8 @@ guarded(_PyTraceFacts *f, _PyTraceRef cond, uint32_t k)
     establish_truth(f, cond, 1, k);
     const _PyTraceIns *c = &ir->ins[cond];
     const _PyTraceOpInfo *info = &_PyTrace_Ops[c->op];
-    const _PyTraceRef *args = _PyTraceIR_Args(ir, c);
+    /* A test fact names its operand by position, whatever the row */
+    const _PyTraceRef *args = _PyTraceIR_Operands(ir, c);
     for (int i = 0; i < info->ntests; i++) {
         if (info->tests[i].arg < c->nargs) {
             establish(f, args[info->tests[i].arg], info->tests[i].fact, info->tests[i].type, k);
@@ -169,23 +170,26 @@ guarded(_PyTraceFacts *f, _PyTraceRef cond, uint32_t k)
     if (c->op != _PyTRACE_OP_arith_Eq) {
         return;
     }
-    const _PyTraceIns *a = &ir->ins[args[0]], *b = &ir->ins[args[1]];
+    _PyTraceV_arith_Eq eq = _PyTraceV_arith_Eq_in(ir, c);
+    const _PyTraceIns *a = &ir->ins[eq.a], *b = &ir->ins[eq.b];
     /* arith.Eq(b, 0) of a Bool: b is false */
-    if (b->op == _PyTRACE_OP_trace_Const && b->imm == 0 && a->rep == _PyTRACE_REP_BOOL) {
-        establish_truth(f, args[0], 0, k);
+    if (b->op == _PyTRACE_OP_trace_Const && _PyTraceV_trace_Const_in(ir, b).value == 0 &&
+        a->rep == _PyTRACE_REP_BOOL) {
+        establish_truth(f, eq.a, 0, k);
         return;
     }
     /* obj.IsExact(v, T) of a static type T: v's Object.type is T, which
      * only __class__ assignment rewrites, and a static type refuses it */
     if (a->op == _PyTRACE_OP_obj_LoadField && a->field == _PyTRACE_FIELD_Object_type &&
-        a->nargs == 1 && b->op == _PyTRACE_OP_trace_Const && b->imm != 0) {
-        const _PyTraceIns *view = &ir->ins[_PyTraceIR_Args(ir, a)[0]];
+        a->nargs == 1 && b->op == _PyTRACE_OP_trace_Const &&
+        _PyTraceV_trace_Const_in(ir, b).value != 0) {
+        const _PyTraceIns *view = &ir->ins[_PyTraceV_obj_LoadField_of(ir, eq.a).obj];
         if (view->op != _PyTRACE_OP_val_AsObject) {
             return;
         }
-        PyTypeObject *type = (PyTypeObject *)(uintptr_t)b->imm;
+        PyTypeObject *type = (PyTypeObject *)(uintptr_t)_PyTraceV_trace_Const_in(ir, b).value;
         if (!(type->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
-            establish(f, _PyTraceIR_Args(ir, view)[0], _PyTRACE_FACT_EXACT, type, k);
+            establish(f, _PyTraceV_val_AsObject_in(ir, view).v, _PyTRACE_FACT_EXACT, type, k);
         }
     }
 }
@@ -200,7 +204,6 @@ _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k)
     }
     f->n = k + 1;
     const _PyTraceIns *ins = &ir->ins[k];
-    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
     _PyTraceFactRoot *r = &f->of[k];
     *r = (_PyTraceFactRoot){.truth_at = NEVER};
     for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
@@ -209,26 +212,28 @@ _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k)
     f->root[k] = (_PyTraceRef)k;
     switch (ins->op) {
         case _PyTRACE_OP_own_Dup:
-            f->root[k] = f->root[args[0]];
+            f->root[k] = f->root[_PyTraceV_own_Dup_of(ir, k).value];
             return 0;
-        case _PyTRACE_OP_trace_Const:
+        case _PyTRACE_OP_trace_Const: {
+            int64_t value = _PyTraceV_trace_Const_of(ir, k).value;
             if (ins->rep == _PyTRACE_REP_WORD) {
-                word_facts(f, k, (uint64_t)ins->imm);
+                word_facts(f, k, (uint64_t)value);
             }
             else if (ins->rep == _PyTRACE_REP_BOOL) {
-                establish_truth(f, (_PyTraceRef)k, ins->imm != 0, k);
+                establish_truth(f, (_PyTraceRef)k, value != 0, k);
             }
-            else if (ins->rep == _PyTRACE_REP_I64 && !_PyValue_IntFitsInline(ins->imm)) {
+            else if (ins->rep == _PyTRACE_REP_I64 && !_PyValue_IntFitsInline(value)) {
                 establish(f, (_PyTraceRef)k, _PyTRACE_FACT_INT_OUTSIDE, NULL, k);
             }
             else if (ins->rep == _PyTRACE_REP_F64) {
                 double d;
-                memcpy(&d, &ins->imm, sizeof(d));
+                memcpy(&d, &value, sizeof(d));
                 if (!isnan(d)) {
                     establish(f, (_PyTraceRef)k, _PyTRACE_FACT_NOT_NAN, NULL, k);
                 }
             }
             return 0;
+        }
         case _PyTRACE_OP_trace_Loop:
             f->loop = k;
             return 0;
@@ -236,7 +241,7 @@ _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k)
             /* Its entry value's tag class, which all of its facts hold by
              * trace.Loop, and which the back value must have (the compiler
              * guards it): a class and what it implies, an inline number */
-            _PyTraceFactSet entry = f->of[f->root[args[0]]].facts &
+            _PyTraceFactSet entry = f->of[f->root[_PyTraceV_trace_Phi_of(ir, k).entry]].facts &
                                     (CLASSES | _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_NUMBER));
             for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
                 if (entry & _PyTRACE_FACT_BIT(b)) {
@@ -246,11 +251,13 @@ _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k)
             return 0;
         }
         case _PyTRACE_OP_trace_Guard:
-            guarded(f, args[0], k);
+            guarded(f, _PyTraceV_trace_Guard_of(ir, k).cond, k);
             return 0;
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-    int ncase = info->ncases > 1 ? (int)ins->imm : 0;
+    int ncase = (int)_PyTraceIR_Case(ins);
+    /* An ensured fact names its operand by position, whatever the row */
+    const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
     for (int i = 0; i < info->nensures; i++) {
         if (info->ensures[i].ncase != ncase) {
             continue;
@@ -414,7 +421,8 @@ _PyTraceFacts_Test(const _PyTraceFacts *f, _PyTraceRef cond, uint32_t at)
     }
     const _PyTraceIns *c = &f->ir->ins[cond];
     const _PyTraceOpInfo *info = &_PyTrace_Ops[c->op];
-    const _PyTraceRef *args = _PyTraceIR_Args(f->ir, c);
+    /* A test fact names its operand by position, whatever the row */
+    const _PyTraceRef *args = _PyTraceIR_Operands(f->ir, c);
     if (info->ntests == 0) {
         return -1;
     }
@@ -462,7 +470,8 @@ verify_requires(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
 {
     const _PyTraceIns *ins = &f->ir->ins[k];
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-    const _PyTraceRef *args = _PyTraceIR_Args(f->ir, ins);
+    /* A required fact names its operand by position, whatever the row */
+    const _PyTraceRef *args = _PyTraceIR_Operands(f->ir, ins);
     for (int i = 0; i < info->nrequires; i++) {
         int fact = info->requires[i].fact;
         _PyTraceRef v = args[info->requires[i].arg];
@@ -492,7 +501,7 @@ verify_phi(const _PyTraceFacts *f, uint32_t p, char *msg, size_t size)
             at_header |= _PyTRACE_FACT_BIT(b);
         }
     }
-    _PyTraceRef back = _PyTraceIR_Args(f->ir, &f->ir->ins[p])[1];
+    _PyTraceRef back = _PyTraceV_trace_Phi_of(f->ir, p).back;
     _PyTraceFactSet missing = at_header & ~facts_at(f, back, f->n);
     if (missing == 0 && (r->type == NULL || r->at[_PyTRACE_FACT_EXACT] != p ||
                          _PyTraceFacts_Type(f, back, f->n) == r->type)) {
@@ -555,7 +564,8 @@ verify_claims(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
     const _PyTraceIR *ir = f->ir;
     const _PyTraceIns *ins = &ir->ins[k];
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+    /* A claim is made of each operand by position: every op alike */
+    const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
     int counts = ins->op == _PyTRACE_OP_own_Dup || ins->op == _PyTRACE_OP_own_Close;
     for (int i = 0; i < ins->nargs; i++) {
         if ((counts || (i < 8 && (info->spends & (1u << i)))) && !claim_holds(f, args[i], k)) {
@@ -567,8 +577,9 @@ verify_claims(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
         if (!claim_holds(f, k, k + 1)) {
             return claim_fails(msg, size, k, k, "at the loop's head");
         }
-        if (!proven_uncounted(f, args[1], f->n)) {
-            return claim_fails(msg, size, k, args[1], "as the phi's back value");
+        _PyTraceRef back = _PyTraceV_trace_Phi_in(ir, ins).back;
+        if (!proven_uncounted(f, back, f->n)) {
+            return claim_fails(msg, size, k, back, "as the phi's back value");
         }
     }
     if (ins->snap == _PyTRACE_NO_SNAP || ins->snap >= ir->nsnaps) {

@@ -34,7 +34,7 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
     memset(snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyTraceIns proto = ir->ins[k];
-        const _PyTraceRef *args = _PyTraceIR_Args(ir, &proto);
+        const _PyTraceRef *args = _PyTraceIR_Operands(ir, &proto);
         _PyTraceRef nargs[_PyTRACE_MAX_ARGS + 2];
         for (int i = 0; i < proto.nargs; i++) {
             int back = proto.op == _PyTRACE_OP_trace_Phi && i == 1;
@@ -72,8 +72,7 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
         if (ir->ins[k].op == _PyTRACE_OP_trace_Phi) {
-            _PyTraceRef back = _PyTraceIR_Args(ir, &ir->ins[k])[1];
-            out->operands[out->ins[to[k]].args + 1] = to[back];
+            _PyTraceIR_SetPhiBack(out, to[k], to[_PyTraceV_trace_Phi_of(ir, k).back]);
         }
     }
     *stats = em->stats;
@@ -104,7 +103,7 @@ describe_ins(const _PyTraceIR *ir, uint32_t k)
     int field_op = ins->op == _PyTRACE_OP_obj_LoadField ||
                    ins->op == _PyTRACE_OP_obj_StoreField ||
                    ins->op == _PyTRACE_OP_obj_InitField;
-    PyObject *args = refs_tuple(_PyTraceIR_Args(ir, ins), ins->nargs);
+    PyObject *args = refs_tuple(_PyTraceIR_Operands(ir, ins), ins->nargs);
     if (args == NULL) {
         return NULL;
     }
@@ -410,8 +409,6 @@ trace_pass_work_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
     return PyLong_FromUnsignedLongLong(work);
 }
 
-
-
 static PyObject *
 trace_pass_work(PyObject *module, PyObject *args)
 {
@@ -554,10 +551,81 @@ trace_zone_rounds(PyObject *module, PyObject *args)
     return list;
 }
 
+static PyObject *
+view_dict(const _PyTraceIR *ir, uint32_t k, const char *name)
+{
+#define NO_REF_AS_MINUS(r) ((r) == _PyTRACE_NO_REF ? -1 : (long long)(r))
+    if (strcmp(name, "trace.Const") == 0) {
+        _PyTraceV_trace_Const v = _PyTraceV_trace_Const_of(ir, k);
+        return Py_BuildValue("{s:L}", "value", (long long)v.value);
+    }
+    if (strcmp(name, "trace.Phi") == 0) {
+        _PyTraceV_trace_Phi v = _PyTraceV_trace_Phi_of(ir, k);
+        return Py_BuildValue("{s:L,s:L}", "entry", NO_REF_AS_MINUS(v.entry), "back",
+                             NO_REF_AS_MINUS(v.back));
+    }
+    if (strcmp(name, "arith.AddChecked") == 0) {
+        _PyTraceV_arith_AddChecked v = _PyTraceV_arith_AddChecked_of(ir, k);
+        return Py_BuildValue("{s:L,s:L,s:L}", "a", NO_REF_AS_MINUS(v.a), "b",
+                             NO_REF_AS_MINUS(v.b), "ncase", (long long)v.ncase);
+    }
+    if (strcmp(name, "obj.LoadField") == 0) {
+        _PyTraceV_obj_LoadField v = _PyTraceV_obj_LoadField_of(ir, k);
+        return Py_BuildValue("{s:L,s:L,s:s,s:L}", "obj", NO_REF_AS_MINUS(v.obj), "index",
+                             NO_REF_AS_MINUS(v.index), "field", _PyTrace_Fields[v.field].name,
+                             "at", (long long)v.at);
+    }
+    if (strcmp(name, "obj.StoreField") == 0) {
+        _PyTraceV_obj_StoreField v = _PyTraceV_obj_StoreField_of(ir, k);
+        return Py_BuildValue("{s:L,s:L,s:L,s:s,s:L}", "obj", NO_REF_AS_MINUS(v.obj), "index",
+                             NO_REF_AS_MINUS(v.index), "value", NO_REF_AS_MINUS(v.value),
+                             "field", _PyTrace_Fields[v.field].name, "at", (long long)v.at);
+    }
+#undef NO_REF_AS_MINUS
+    PyErr_Format(PyExc_ValueError, "no view hook for %s", name);
+    return NULL;
+}
+
+/* trace_view(instructions, k, op) -> the named operands and immediate of
+   instruction k read through the view of op.  An instruction that is not op
+   fails the view's assert in an assert build. */
+static PyObject *
+trace_view(PyObject *module, PyObject *args)
+{
+    PyObject *instructions;
+    unsigned int k;
+    const char *name;
+    if (!PyArg_ParseTuple(args, "OIs", &instructions, &k, &name)) {
+        return NULL;
+    }
+    PyObject *snapshots = PyList_New(0);
+    if (snapshots == NULL) {
+        return NULL;
+    }
+    _PyTraceZone zone;
+    _PyTraceZone_Init(&zone);
+    PyObject *result = NULL;
+    _PyTraceIR *ir = _PyTestCapi_TraceBuild(&zone, instructions, snapshots, 1);
+    Py_DECREF(snapshots);
+    if (ir == NULL) {
+        _PyTraceZone_Fini(&zone);
+        return NULL;
+    }
+    if (k >= ir->nins) {
+        PyErr_SetString(PyExc_IndexError, "no such instruction");
+    }
+    else {
+        result = view_dict(ir, k, name);
+    }
+    _PyTraceZone_Fini(&zone);
+    return result;
+}
+
 static PyMethodDef test_methods[] = {
     {"trace_zone_vectors", trace_zone_vectors, METH_VARARGS},
     {"trace_zone_alloc", trace_zone_alloc, METH_O},
     {"trace_zone_rounds", trace_zone_rounds, METH_VARARGS},
+    {"trace_view", trace_view, METH_VARARGS},
     {"trace_optimize", trace_optimize, METH_VARARGS},
     {"trace_passes", trace_passes, METH_NOARGS},
     {"trace_pass_work", trace_pass_work, METH_VARARGS},

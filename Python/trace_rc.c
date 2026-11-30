@@ -31,9 +31,13 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, _PyTraceRef v, uint3
             case _PyTRACE_OP_trace_Arg:
                 return 1;
             case _PyTRACE_OP_val_AsObject:
+                v = _PyTraceV_val_AsObject_in(ir, ins).v;
+                continue;
             case _PyTRACE_OP_val_FromObject:
+                v = _PyTraceV_val_FromObject_in(ir, ins).o;
+                continue;
             case _PyTRACE_OP_obj_AddressAt:
-                v = _PyTraceIR_Args(ir, ins)[0];
+                v = _PyTraceV_obj_AddressAt_in(ir, ins).obj;
                 continue;
         }
         if (ins->rep == _PyTRACE_REP_WORD && (ins->own == _PyTRACE_OWN_UNCOUNTED ||
@@ -78,7 +82,7 @@ static int
 cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, uint32_t dup)
 {
     const _PyTraceIR *ir = p->ir;
-    _PyTraceRef s = _PyTraceRw_Resolve(p, _PyTraceIR_Args(ir, &ir->ins[dup])[0]);
+    _PyTraceRef s = _PyTraceRw_Resolve(p, _PyTraceV_own_Dup_of(ir, dup).value);
     const _PyTraceIns *src = &ir->ins[s];
     if (src->rep != _PyTRACE_REP_WORD || src->own != _PyTRACE_OWN_BORROWED) {
         return 0;
@@ -137,7 +141,9 @@ _PyTracePass_Refcount(_PyTracePass *p)
         if (ins->op != _PyTRACE_OP_own_Close && ins->op != _PyTRACE_OP_own_Dup) {
             continue;
         }
-        _PyTraceRef v = _PyTraceRw_Resolve(p, _PyTraceIR_Args(ir, ins)[0]);
+        _PyTraceRef v = _PyTraceRw_Resolve(p, ins->op == _PyTRACE_OP_own_Dup
+                                           ? _PyTraceV_own_Dup_in(ir, ins).value
+                                           : _PyTraceV_own_Close_in(ir, ins).value);
         if (_PyTraceFacts_Uncounted(facts, v, k)) {
             _PyTraceRw_Erase(p, k);
             if (ins->op == _PyTRACE_OP_own_Dup) {

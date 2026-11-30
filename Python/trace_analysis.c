@@ -24,11 +24,29 @@ is_store(uint16_t op)
 _PyTraceAccess
 _PyTraceIR_Access(const _PyTraceIR *ir, uint32_t k)
 {
-    const _PyTraceIns *ins = &ir->ins[k];
-    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
-    int indexed = ins->nargs == _PyTrace_Ops[ins->op].nargs + 1;
-    return (_PyTraceAccess){ins->field, args[0], indexed ? args[1] : _PyTRACE_NO_REF,
-                            indexed ? 0 : ins->imm};
+    switch (ir->ins[k].op) {
+        case _PyTRACE_OP_obj_LoadField: {
+            _PyTraceV_obj_LoadField v = _PyTraceV_obj_LoadField_of(ir, k);
+            return (_PyTraceAccess){v.field, v.obj, v.index, v.index != _PyTRACE_NO_REF ? 0 : v.at};
+        }
+        case _PyTRACE_OP_obj_StoreField: {
+            _PyTraceV_obj_StoreField v = _PyTraceV_obj_StoreField_of(ir, k);
+            return (_PyTraceAccess){v.field, v.obj, v.index, v.index != _PyTRACE_NO_REF ? 0 : v.at};
+        }
+        default: {
+            _PyTraceV_obj_InitField v = _PyTraceV_obj_InitField_of(ir, k);
+            return (_PyTraceAccess){v.field, v.obj, v.index, v.index != _PyTRACE_NO_REF ? 0 : v.at};
+        }
+    }
+}
+
+_PyTraceRef
+_PyTraceIR_StoredValue(const _PyTraceIR *ir, uint32_t k)
+{
+    if (ir->ins[k].op == _PyTRACE_OP_obj_StoreField) {
+        return _PyTraceV_obj_StoreField_of(ir, k).value;
+    }
+    return _PyTraceV_obj_InitField_of(ir, k).value;
 }
 
 /* The object a pointer is a view of: through val.AsObject and
@@ -38,7 +56,8 @@ object_root(const _PyTraceIR *ir, _PyTraceRef p)
 {
     while (p < ir->nins && (ir->ins[p].op == _PyTRACE_OP_val_AsObject ||
                             ir->ins[p].op == _PyTRACE_OP_obj_AddressAt)) {
-        p = _PyTraceIR_Args(ir, &ir->ins[p])[0];
+        p = ir->ins[p].op == _PyTRACE_OP_val_AsObject
+            ? _PyTraceV_val_AsObject_of(ir, p).v : _PyTraceV_obj_AddressAt_of(ir, p).obj;
     }
     return p;
 }
@@ -47,7 +66,8 @@ object_root(const _PyTraceIR *ir, _PyTraceRef p)
 static int
 is_fresh(const _PyTraceIR *ir, _PyTraceRef v)
 {
-    return v < ir->nins && _PyTrace_Ops[ir->ins[v].op].fresh && ir->ins[v].imm == 0;
+        return v < ir->nins && _PyTrace_Ops[ir->ins[v].op].fresh &&
+           _PyTraceIR_Case(&ir->ins[v]) == 0;
 }
 
 /* Whether objects of roots ra and rb, which differ, may be one: a new
@@ -75,7 +95,7 @@ _PyTraceIR_MayAlias(const _PyTraceIR *ir, const _PyTraceAccess *a, const _PyTrac
     }
     if (a->obj == b->obj) {
         if (a->index == _PyTRACE_NO_REF && b->index == _PyTRACE_NO_REF) {
-            return a->imm == b->imm;
+            return a->at == b->at;
         }
         return 1;
     }
@@ -162,15 +182,30 @@ _PyTraceRoots_Add(_PyTraceRoots *r, uint32_t k)
         r->source = source;
         r->cap = cap;
     }
-    const _PyTraceIns *ins = &r->ir->ins[k];
-    _PyTraceRef arg = ins->nargs ? _PyTraceIR_Args(r->ir, ins)[0] : _PyTRACE_NO_REF;
-    int has = arg < k;
-    r->word[k] = has && ins->op == _PyTRACE_OP_own_Dup ? r->word[arg] : (_PyTraceRef)k;
-    r->object[k] = has && (ins->op == _PyTRACE_OP_val_AsObject ||
-                           ins->op == _PyTRACE_OP_obj_AddressAt)
-                   ? r->object[arg] : (_PyTraceRef)k;
-    r->source[k] = has && ins->op == _PyTRACE_OP_val_FromObject ? r->source[arg]
-                                                                : (_PyTraceRef)k;
+    const _PyTraceIR *ir = r->ir;
+    r->word[k] = r->object[k] = r->source[k] = (_PyTraceRef)k;
+    switch (ir->ins[k].op) {
+        case _PyTRACE_OP_own_Dup: {
+            _PyTraceRef v = _PyTraceV_own_Dup_of(ir, k).value;
+            r->word[k] = v < k ? r->word[v] : (_PyTraceRef)k;
+            break;
+        }
+        case _PyTRACE_OP_val_AsObject: {
+            _PyTraceRef v = _PyTraceV_val_AsObject_of(ir, k).v;
+            r->object[k] = v < k ? r->object[v] : (_PyTraceRef)k;
+            break;
+        }
+        case _PyTRACE_OP_obj_AddressAt: {
+            _PyTraceRef v = _PyTraceV_obj_AddressAt_of(ir, k).obj;
+            r->object[k] = v < k ? r->object[v] : (_PyTraceRef)k;
+            break;
+        }
+        case _PyTRACE_OP_val_FromObject: {
+            _PyTraceRef v = _PyTraceV_val_FromObject_of(ir, k).o;
+            r->source[k] = v < k ? r->source[v] : (_PyTraceRef)k;
+            break;
+        }
+    }
     r->n = k + 1;
     return 0;
 }
@@ -252,27 +287,27 @@ struct _PyTraceWriteKey {
     uint16_t field;
     uint8_t kind;
     _PyTraceRef obj;
-    int64_t imm;
+    int64_t at;
     _PyTraceWriteList list;
 };
 
 static uint32_t
-hash_key(uint16_t field, uint8_t kind, _PyTraceRef obj, int64_t imm)
+hash_key(uint16_t field, uint8_t kind, _PyTraceRef obj, int64_t at)
 {
     uint64_t h = ((uint64_t)field << 24 | (uint64_t)kind << 16 | obj) * 0x9E3779B97F4A7C15ULL;
-    h ^= (uint64_t)imm * 0xC2B2AE3D27D4EB4FULL;
+    h ^= (uint64_t)at * 0xC2B2AE3D27D4EB4FULL;
     return (uint32_t)(h ^ (h >> 31));
 }
 
 static _PyTraceWriteKey *
 key_slot(_PyTraceWriteKey *keys, uint32_t cap, uint16_t field, uint8_t kind,
-         _PyTraceRef obj, int64_t imm)
+         _PyTraceRef obj, int64_t at)
 {
-    uint32_t h = hash_key(field, kind, obj, imm) & (cap - 1);
+    uint32_t h = hash_key(field, kind, obj, at) & (cap - 1);
     for (;;) {
         _PyTraceWriteKey *e = &keys[h];
         if (e->kind == KEY_EMPTY ||
-            (e->field == field && e->kind == kind && e->obj == obj && e->imm == imm)) {
+            (e->field == field && e->kind == kind && e->obj == obj && e->at == at)) {
             return e;
         }
         h = (h + 1) & (cap - 1);
@@ -280,12 +315,12 @@ key_slot(_PyTraceWriteKey *keys, uint32_t cap, uint16_t field, uint8_t kind,
 }
 
 static const _PyTraceWriteList *
-key_find(const _PyTraceWrites *w, uint16_t field, uint8_t kind, _PyTraceRef obj, int64_t imm)
+key_find(const _PyTraceWrites *w, uint16_t field, uint8_t kind, _PyTraceRef obj, int64_t at)
 {
     if (w->keys_cap == 0) {
         return NULL;
     }
-    _PyTraceWriteKey *e = key_slot(w->keys, w->keys_cap, field, kind, obj, imm);
+    _PyTraceWriteKey *e = key_slot(w->keys, w->keys_cap, field, kind, obj, at);
     return e->kind == KEY_EMPTY ? NULL : &e->list;
 }
 
@@ -300,7 +335,7 @@ list_append(_PyTraceZone *zone, _PyTraceWriteList *l, uint32_t k)
 }
 
 static int
-key_append(_PyTraceWrites *w, uint16_t field, uint8_t kind, _PyTraceRef obj, int64_t imm,
+key_append(_PyTraceWrites *w, uint16_t field, uint8_t kind, _PyTraceRef obj, int64_t at,
            uint32_t k)
 {
     if (2 * (w->nkeys + 1) > w->keys_cap) {
@@ -312,15 +347,15 @@ key_append(_PyTraceWrites *w, uint16_t field, uint8_t kind, _PyTraceRef obj, int
         for (uint32_t i = 0; i < w->keys_cap; i++) {
             _PyTraceWriteKey *e = &w->keys[i];
             if (e->kind != KEY_EMPTY) {
-                *key_slot(keys, cap, e->field, e->kind, e->obj, e->imm) = *e;
+                *key_slot(keys, cap, e->field, e->kind, e->obj, e->at) = *e;
             }
         }
         w->keys = keys;
         w->keys_cap = cap;
     }
-    _PyTraceWriteKey *e = key_slot(w->keys, w->keys_cap, field, kind, obj, imm);
+    _PyTraceWriteKey *e = key_slot(w->keys, w->keys_cap, field, kind, obj, at);
     if (e->kind == KEY_EMPTY) {
-        *e = (_PyTraceWriteKey){field, kind, obj, imm, {NULL, 0, 0}};
+        *e = (_PyTraceWriteKey){field, kind, obj, at, {NULL, 0, 0}};
         w->nkeys++;
     }
     return list_append(w->ir->zone, &e->list, k);
@@ -383,7 +418,7 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
         if (a.index != _PyTRACE_NO_REF) {
             return key_append(w, a.field, KEY_VAR, a.obj, 0, k);
         }
-        return key_append(w, a.field, KEY_IMM, a.obj, a.imm, k);
+        return key_append(w, a.field, KEY_IMM, a.obj, a.at, k);
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
     for (int i = 0; i < _PyTRACE_FIELD_WORDS; i++) {
@@ -466,7 +501,7 @@ _PyTraceWrites_Between(const _PyTraceWrites *w, const _PyTraceAccess *a, uint32_
         best = list_first(key_find(w, a->field, KEY_ANY, a->obj, 0), from, to, removed);
     }
     else {
-        best = list_first(key_find(w, a->field, KEY_IMM, a->obj, a->imm), from, to, removed);
+        best = list_first(key_find(w, a->field, KEY_IMM, a->obj, a->at), from, to, removed);
         uint32_t var = list_first(key_find(w, a->field, KEY_VAR, a->obj, 0), from, to,
                                   removed);
         best = var < best ? var : best;

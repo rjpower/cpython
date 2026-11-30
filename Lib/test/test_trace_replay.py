@@ -125,6 +125,13 @@ CORPUS = [
     ("contains_loop", "dict.fromkeys(range(20)), list(range(20))"),
 ]
 
+# The loops that compile with every pass but not with none (mask 0), and
+# why: a branch on a test that the fold rules decide from constants, which
+# the log does not settle
+BARE_REFUSES = {
+    ("calling_loop", "20"): "is not settled by the log",
+}
+
 # What one loop's replay does; prints a literal.  "wrong" lists perturbed
 # traces that ran to a result other than the interpreter's.
 REPLAY = """
@@ -354,7 +361,13 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(row["wrong"], [], row)
         if row["outcome"] != "trace":
             self.assertNotEqual(row["outcome"], "")
-        self.assertEqual(row["bare"] == "trace", row["outcome"] == "trace", row)
+        if (name, argsrc) in BARE_REFUSES:
+            # With no pass the trace keeps a test that folding decides and
+            # the log does not record
+            self.assertEqual(row["outcome"], "trace", row)
+            self.assertIn(BARE_REFUSES[name, argsrc], row["bare"], row)
+        else:
+            self.assertEqual(row["bare"] == "trace", row["outcome"] == "trace", row)
         for kind, outcomes in row["perturbed"].items():
             for cause in outcomes:
                 self.assertNotEqual(cause, "", (kind, row))

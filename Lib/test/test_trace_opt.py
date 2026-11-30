@@ -33,7 +33,7 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_trace_ops
 
 ALL = capi.TRACE_PASS_ALL
-LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE = 1, 2, 4, 8, 16
+LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE, FOLD, CSE, GUARDS = 1, 2, 4, 8, 16, 32, 64, 128
 
 
 def optimize(ins, snaps=(), passes=ALL, kernel=True):
@@ -666,9 +666,11 @@ print(repr(rows))
 """
 
 # The cumulative pass masks of the per-pass counts
-PASS_STEPS = [("none", 0), ("load CSE", LOAD_CSE), ("forwarding", LOAD_CSE | FORWARD),
-              ("refcount", LOAD_CSE | FORWARD | REFCOUNT),
-              ("DCE", LOAD_CSE | FORWARD | REFCOUNT | DCE), ("sharing", ALL)]
+_EMIT = FOLD | CSE | GUARDS
+PASS_STEPS = [("none", 0), ("fold", FOLD), ("CSE", FOLD | CSE), ("guards", _EMIT),
+              ("load CSE", _EMIT | LOAD_CSE), ("forwarding", _EMIT | LOAD_CSE | FORWARD),
+              ("refcount", _EMIT | LOAD_CSE | FORWARD | REFCOUNT),
+              ("DCE", _EMIT | LOAD_CSE | FORWARD | REFCOUNT | DCE), ("sharing", ALL)]
 
 
 def child(source, mode, sides=False):
@@ -694,6 +696,10 @@ class DifferentialTests(unittest.TestCase):
                                sides=True)
         for off, on in zip(rows[0], rows[ALL]):
             with self.subTest(mode=mode, loop=f"{off[0]}({off[1]})"):
+                if mode == "exits":
+                    # Every guard exits once in this mode, and the passes
+                    # remove guards: the exits differ, the rest does not
+                    on, off = on[:-1], off[:-1]
                 self.assertEqual(on, off)
                 # Each loop's objects keep their counts
                 self.assertEqual(on[3], [0] * len(on[3]))

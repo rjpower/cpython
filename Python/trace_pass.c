@@ -26,7 +26,17 @@ pass_verify(_PyTracePass *p)
     return _PyTraceIR_Verify(p->ir, p->why, p->whysize);
 }
 
+/* In pipeline order: the emitter's rules (Python/trace_fold.c,
+ * Python/trace_mem.c), whose bits select rules in _PyTrace_Rules, then the
+ * whole-trace passes.  The emitter's mandatory lowering (the log
+ * compiler's, and the "evaluate" rule) has no row. */
 const _PyTracePassInfo _PyTrace_Passes[] = {
+    {"fold", _PyTRACE_PASS_FOLD, _PyTRACE_FORM_RULES, _PyTRACE_COST_LINEAR,
+     _PyTRACE_AN_FACTS, 0, NULL, "folds"},
+    {"cse", _PyTRACE_PASS_CSE, _PyTRACE_FORM_RULES, _PyTRACE_COST_LINEAR, 0, 0, NULL,
+     "pure_cse"},
+    {"guards", _PyTRACE_PASS_GUARDS, _PyTRACE_FORM_RULES, _PyTRACE_COST_LINEAR,
+     _PyTRACE_AN_FACTS, 0, NULL, "guards_elided"},
     {"load_cse", _PyTRACE_PASS_LOAD_CSE, _PyTRACE_FORM_RULES, _PyTRACE_COST_NLOGN,
      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0, NULL, "loads_cse"},
     {"forward", _PyTRACE_PASS_FORWARD, _PyTRACE_FORM_RULES, _PyTRACE_COST_NLOGN,

@@ -35,6 +35,8 @@ int _PyTestInternalCapi_Init_TraceCompile(PyObject *module);
 /* The trace builder of the backend's hooks (trace_backend.c), which the
    optimizer's hooks share: a _PyTraceIR from lists of dicts */
 struct _PyTraceIR;
+struct _PyTraceOptStats;
+PyObject *_PyTestCapi_TraceOptStats(const struct _PyTraceOptStats *s);
 struct _PyTraceIR *_PyTestCapi_TraceBuild(PyObject *instructions, PyObject *snapshots,
                                           int kernel);
 extern const char *const _PyTestCapi_TraceReps[];

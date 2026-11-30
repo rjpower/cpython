@@ -545,8 +545,9 @@ PYTHON_OBJS=	\
 		Python/trace_analysis.o \
 		Python/trace_dce.o \
 		Python/trace_facts.o \
+		Python/trace_fold.o \
 		Python/trace_ir.o \
-		Python/trace_opt.o \
+		Python/trace_mem.o \
 		Python/trace_pass.o \
 		Python/trace_rc.o \
 		Python/trace_rewrite.o \

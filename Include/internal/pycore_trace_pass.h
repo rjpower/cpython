@@ -340,7 +340,10 @@ enum {
     _PyTRACE_PASS_REFCOUNT = 1 << 2,    // refcount elision
     _PyTRACE_PASS_DCE = 1 << 3,         // dead code elimination
     _PyTRACE_PASS_SHARE = 1 << 4,       // snapshot sharing
-    _PyTRACE_PASS_ALL = (1 << 5) - 1,
+    _PyTRACE_PASS_FOLD = 1 << 5,        // constant arithmetic, tests from facts
+    _PyTRACE_PASS_CSE = 1 << 6,         // pure CSE
+    _PyTRACE_PASS_GUARDS = 1 << 7,      // repeated and proven guards
+    _PyTRACE_PASS_ALL = (1 << 8) - 1,
 };
 
 typedef enum {
@@ -390,19 +393,127 @@ PyAPI_FUNC(int) _PyTracePasses_Run(_PyTraceIR **ir, unsigned mask, _PyTraceOptSt
 PyAPI_FUNC(int) _PyTracePasses_RunOne(_PyTraceIR **ir, const char *name,
                                       _PyTraceOptStats *stats);
 
-/* ---- The emitter's rules (Python/trace_opt.c) -------------------------- */
+/* ---- The emitter and its rules (Python/trace_fold.c, Python/trace_mem.c) -- */
 
-/* The forward rules, which the builder runs as it emits (passes 3, 4 and
- * guard elimination): _PyTraceOpt_Emit() appends proto to ir, or returns
- * the earlier value that computes the same, the value a store left in the
- * field, or for a trace.Guard that an earlier guard proves, that guard
- * (recorded as elided).  NO_REF with ir->error set on failure. */
-typedef struct _PyTraceOpt _PyTraceOpt;
-PyAPI_FUNC(_PyTraceOpt *) _PyTraceOpt_New(_PyTraceIR *ir, unsigned passes);
-PyAPI_FUNC(void) _PyTraceOpt_Free(_PyTraceOpt *opt);
-PyAPI_FUNC(_PyTraceRef) _PyTraceOpt_Emit(_PyTraceOpt *opt, const _PyTraceIns *proto,
+/* A builder appends every instruction through _PyTraceEmit(), which runs
+ * the rules for its op in the rule table's order, then appends it if no
+ * rule answered.  A rule is LuaJIT's FOLD form: fn(em, proto, args) returns
+ * - a value: the instruction is that earlier value (a constant, the
+ *   instruction that computes the same, the value a store left);
+ * - _PyTRACE_DROPPED: an instruction with no result that need not run (a
+ *   guard the trace has proven);
+ * - _PyTRACE_RULE_NEXT: the next rule;
+ * - _PyTRACE_RULE_RETRY, after rewriting *proto and args in place: the
+ *   rules again on the new instruction, at most _PyTRACE_RULE_DEPTH times.
+ * A rule may emit helper instructions through _PyTraceEmit() (a constant).
+ * The rules of a pass whose bit the emitter's mask lacks do not run; those
+ * with bit 0 are mandatory lowering.  A rule reads the trace only through
+ * its operands' definitions and the emitter's analyses (FACTS, ROOTS,
+ * WRITES), each O(1) or O(log n) per question, so emission is linear or
+ * n log n in the trace.
+ *
+ * The emitter keeps, as it appends: FACTS, ROOTS and WRITES of the trace
+ * so far; the pure instructions by hash (CSE); and per field access the
+ * value its last load or store left (load CSE and forwarding). */
+
+#define _PyTRACE_DROPPED ((_PyTraceRef)0xFFFE)
+#define _PyTRACE_RULE_NEXT ((_PyTraceRef)0xFFFD)
+#define _PyTRACE_RULE_RETRY ((_PyTraceRef)0xFFFC)
+#define _PyTRACE_RULE_DEPTH 4
+
+/* What a load or a store left in a field: the value and where.  checked
+ * counts the writes of the field that lookups have found unable to reach
+ * it, and dead says one may. */
+typedef struct {
+    _PyTraceAccess access;
+    _PyTraceRef value;
+    uint32_t at;
+    uint32_t checked;
+    uint8_t used, dead;
+} _PyTraceMemEntry;
+
+typedef struct _PyTraceEmitter {
+    _PyTraceIR *ir;
+    unsigned passes;            // the mask
+    uint32_t loop;              // trace.Loop, or UINT32_MAX
+    int depth;                  // the rules' nesting (RETRY and helpers)
+    _PyTraceRoots roots;
+    _PyTraceFacts facts;
+    _PyTraceWrites writes;
+    _PyTraceRef *cse;           // open addressing over pure instructions
+    uint32_t cse_cap, cse_used;
+    _PyTraceMemEntry *mem;      // open addressing by access
+    uint32_t mem_cap, mem_used;
+    _PyTraceOptStats stats;
+} _PyTraceEmitter;
+
+typedef _PyTraceRef (*_PyTraceRuleFn)(_PyTraceEmitter *em, _PyTraceIns *proto,
+                                      _PyTraceRef *args);
+
+/* The rule's op, or one of these classes */
+enum {
+    _PyTRACE_RULE_ANY = _PyTRACE_OP_COUNT,      // every op
+    _PyTRACE_RULE_ANY_PURE,                     // the op table's pure rows
+    _PyTRACE_RULE_ANY_TEST,                     // the rows with test facts
+};
+
+typedef struct {
+    uint16_t op;            // an op or a _PyTRACE_RULE_ANY* class
+    unsigned pass;          // its pass's mask bit; 0: mandatory
+    /* Its answer depends only on the operands' definitions and facts, not
+     * on memory, so a builder may ask it (_PyTraceEmit_Try) before it
+     * prepares the instruction (a flush, a snapshot) */
+    uint8_t operands_only;
+    _PyTraceRuleFn fn;
+    const char *name;
+} _PyTraceRule;
+
+PyAPI_DATA(const _PyTraceRule) _PyTrace_Rules[];
+PyAPI_DATA(const int) _PyTrace_NRules;
+
+PyAPI_FUNC(_PyTraceEmitter *) _PyTraceEmit_New(_PyTraceIR *ir, unsigned passes);
+PyAPI_FUNC(void) _PyTraceEmit_Free(_PyTraceEmitter *em);
+/* Append proto with args, or what a rule made of it: a value,
+ * _PyTRACE_DROPPED, or NO_REF with ir->error set on failure */
+PyAPI_FUNC(_PyTraceRef) _PyTraceEmit(_PyTraceEmitter *em, const _PyTraceIns *proto,
+                                     const _PyTraceRef *args);
+/* The operands-only rules on proto: their answer, or NO_REF */
+PyAPI_FUNC(_PyTraceRef) _PyTraceEmit_Try(_PyTraceEmitter *em, const _PyTraceIns *proto,
                                          const _PyTraceRef *args);
-PyAPI_FUNC(const _PyTraceOptStats *) _PyTraceOpt_Stats(const _PyTraceOpt *opt);
+/* The constant v of rep */
+PyAPI_FUNC(_PyTraceRef) _PyTraceEmit_Const(_PyTraceEmitter *em, uint8_t rep, int64_t v);
+/* The truth of Bool cond that the guard rule elides a guard by: 1, 0, or
+ * -1 if unknown or the rule is off */
+PyAPI_FUNC(int) _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyTraceRef cond);
+/* Fold a pure row with cases on constant operands: 1 with the case *index
+ * and its payload *value, or 0 (also when the fold rules are off and the
+ * row has a lowering) */
+PyAPI_FUNC(int) _PyTraceEmit_FoldCases(const _PyTraceEmitter *em, int op,
+                                       const _PyTraceRef *args, int nargs, int64_t *index,
+                                       int64_t *value);
+static inline const _PyTraceFacts *
+_PyTraceEmit_Facts(const _PyTraceEmitter *em)
+{
+    return &em->facts;
+}
+
+/* The builtin arithmetic on constants, as the backend computes it: 1 with
+ * *out, or 0 for another op */
+PyAPI_FUNC(int) _PyTraceFold_Builtin(int op, uint8_t rep, int64_t a, int64_t b, int64_t *out);
+/* A row's out-of-line copy on args: 0 with *ret, or -1 if it has none or
+ * its operands do not fit the registers */
+PyAPI_FUNC(int) _PyTraceFold_CallRow(int op, const uint64_t *args, int nargs, _PyTraceRet *ret);
+
+/* trace_mem.c: the load rules, and what the emitter notes of each
+ * instruction it appends */
+extern _PyTraceRef _PyTraceRule_InitField(_PyTraceEmitter *em, _PyTraceIns *proto,
+                                          _PyTraceRef *args);
+extern _PyTraceRef _PyTraceRule_Forward(_PyTraceEmitter *em, _PyTraceIns *proto,
+                                        _PyTraceRef *args);
+extern _PyTraceRef _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyTraceIns *proto,
+                                        _PyTraceRef *args);
+extern int _PyTraceMem_Note(_PyTraceEmitter *em, _PyTraceRef k);
+extern void _PyTraceMem_Fini(_PyTraceEmitter *em);
 
 #ifdef __cplusplus
 }

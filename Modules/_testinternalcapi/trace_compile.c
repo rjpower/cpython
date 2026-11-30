@@ -428,11 +428,7 @@ trace_compile_last(PyObject *module, PyObject *args)
     PyObject *counts = Py_BuildValue(
         "{s:I,s:I,s:I,s:I,s:I}", "instructions", n.instructions, "guards", n.guards,
         "loads", n.loads, "refcounts", n.refcounts, "snapshots", n.snapshots);
-    PyObject *opt = Py_BuildValue(
-        "{s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I}", "loads_cse", o->loads_cse,
-        "loads_forwarded", o->loads_forwarded, "guards_elided", o->guards_elided,
-        "dups", o->dups, "closes", o->closes, "pairs", o->pairs, "dead", o->dead,
-        "dead_loads", o->dead_loads, "snaps_shared", o->snaps_shared);
+    PyObject *opt = _PyTestCapi_TraceOptStats(o);
     _PyTraceIR_Free(ir);
     if (text == NULL || counts == NULL || opt == NULL) {
         Py_XDECREF(text);

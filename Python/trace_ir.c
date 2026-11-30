@@ -216,4 +216,18 @@ _PyTraceIR_Elide(_PyTraceIR *ir, _PyTraceRef cond, int want)
     return 0;
 }
 
+void
+_PyTraceIR_Count(const _PyTraceIR *ir, _PyTraceCounts *counts)
+{
+    memset(counts, 0, sizeof(*counts));
+    counts->instructions = ir->nins;
+    counts->snapshots = ir->nsnaps;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        uint16_t op = ir->ins[k].op;
+        counts->guards += op == _PyTRACE_OP_trace_Guard || _PyTrace_Ops[op].ncases > 1;
+        counts->loads += op == _PyTRACE_OP_obj_LoadField;
+        counts->refcounts += op == _PyTRACE_OP_own_Dup || op == _PyTRACE_OP_own_Close;
+    }
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

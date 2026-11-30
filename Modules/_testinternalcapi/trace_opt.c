@@ -1,10 +1,10 @@
 /* Hooks for Lib/test/test_trace_opt.py: the optimizer's passes
-   (Python/trace_opt.c) on hand-built traces, and the passes that
+   (Python/trace_pass.c and its rules) on hand-built traces, and the passes that
    compilation runs.
 
    trace_optimize() replays a trace built as the backend's hooks build them
    (trace_backend.c) through the forward rules, instruction by instruction,
-   as the log compiler emits, then runs the backward passes.  It returns
+   as the log compiler emits, then the whole-trace passes.  It returns
    the result in the same form, with what each pass removed. */
 
 #include "parts.h"
@@ -21,8 +21,8 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
     _PyTraceIR *out = _PyTraceIR_New(ir->kernel);
     _PyTraceRef *to = PyMem_RawMalloc((ir->nins + 1) * sizeof(_PyTraceRef));
     uint16_t *snap_to = PyMem_RawMalloc((ir->nsnaps + 1) * sizeof(uint16_t));
-    _PyTraceOpt *opt = out == NULL ? NULL : _PyTraceOpt_New(out, passes);
-    if (to == NULL || snap_to == NULL || opt == NULL) {
+    _PyTraceEmitter *em = out == NULL ? NULL : _PyTraceEmit_New(out, passes);
+    if (to == NULL || snap_to == NULL || em == NULL) {
         goto fail;
     }
     memset(snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
@@ -59,7 +59,7 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
             }
             proto.snap = snap_to[s];
         }
-        to[k] = _PyTraceOpt_Emit(opt, &proto, nargs);
+        to[k] = _PyTraceEmit(em, &proto, nargs);
         if (to[k] == _PyTRACE_NO_REF) {
             goto fail;
         }
@@ -70,13 +70,13 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
             out->operands[out->ins[to[k]].args + 1] = to[back];
         }
     }
-    *stats = *_PyTraceOpt_Stats(opt);
-    _PyTraceOpt_Free(opt);
+    *stats = em->stats;
+    _PyTraceEmit_Free(em);
     PyMem_RawFree(to);
     PyMem_RawFree(snap_to);
     return out;
 fail:
-    _PyTraceOpt_Free(opt);
+    _PyTraceEmit_Free(em);
     _PyTraceIR_Free(out);
     PyMem_RawFree(to);
     PyMem_RawFree(snap_to);
@@ -156,10 +156,11 @@ counts_dict(const _PyTraceIR *ir)
                          "snapshots", c.snapshots);
 }
 
-static PyObject *
-stats_dict(const _PyTraceOptStats *s)
+PyObject *
+_PyTestCapi_TraceOptStats(const _PyTraceOptStats *s)
 {
-    return Py_BuildValue("{s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I}",
+    return Py_BuildValue("{s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I}",
+                         "folds", s->folds, "pure_cse", s->pure_cse,
                          "loads_cse", s->loads_cse, "loads_forwarded", s->loads_forwarded,
                          "guards_elided", s->guards_elided, "dups", s->dups,
                          "closes", s->closes, "pairs", s->pairs, "dead", s->dead,
@@ -270,7 +271,7 @@ trace_optimize(PyObject *module, PyObject *args)
     return Py_BuildValue(
         "{s:N,s:N,s:N,s:N,s:N,s:N,s:N,s:N}",
         "instructions", ins, "snapshots", snaps, "elided", elided,
-        "stats", stats_dict(&stats), "before", before, "after", after,
+        "stats", _PyTestCapi_TraceOptStats(&stats), "before", before, "after", after,
         "verify_before", verify_before, "verify_after", verify_after);
 }
 

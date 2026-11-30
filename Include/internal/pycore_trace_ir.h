@@ -205,7 +205,7 @@ PyAPI_DATA(const _PyTraceFieldInfo) _PyTrace_Fields[_PyTRACE_FIELD_COUNT];
 typedef uint16_t _PyTraceRef;
 #define _PyTRACE_NO_REF ((_PyTraceRef)0xFFFF)
 #define _PyTRACE_NO_SNAP ((uint16_t)0xFFFF)
-#define _PyTRACE_MAX_INS 0xFFFF
+#define _PyTRACE_MAX_INS 0xFFF0   // refs above it are the emitter's markers
 
 typedef struct {
     uint16_t op;            // _PyTraceOpId
@@ -288,8 +288,10 @@ typedef struct {
     uint8_t want;
 } _PyTraceElided;
 
-/* What the passes removed */
-typedef struct {
+/* What the passes removed (the registry's counters, Python/trace_pass.c) */
+typedef struct _PyTraceOptStats {
+    uint32_t folds;             // ops that fold to a constant
+    uint32_t pure_cse;          // pure ops that an earlier one gave
     uint32_t loads_cse;         // 3: loads that an earlier load gave
     uint32_t loads_forwarded;   // 4: loads that an earlier store gave
     uint32_t guards_elided;     // guards an earlier guard proves

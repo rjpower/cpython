@@ -244,6 +244,43 @@ class KernelTests(unittest.TestCase):
             self.assertEqual(out[0], items.count(marker))
         self.assertEqual(sys.getrefcount(marker), before)
 
+    def test_dup_of_a_value_that_dies_there(self):
+        """own.Dup of a borrow whose interval ends at the dup, in each
+        caller-saved register in turn: out[0] is the duplicate's word.  In
+        a build that counts references the dup is a call, which clobbers
+        the operand's register"""
+        item = object()
+        items = [item]
+        before = sys.getrefcount(item)
+        for nfill in range(8):
+            with self.subTest(fillers=nfill):
+                # The fillers live until after the load, so the item takes
+                # the register after theirs; their sum outlives the dup
+                ins = [I("trace.Arg", imm=0, rep="ptr")]
+                ins += [I("trace.Arg", imm=1 + f, rep="i64") for f in range(nfill)]
+                ins += [I("trace.Const", imm=0, rep="size"),
+                        I("obj.LoadField", 0, nfill + 1, field="List.items",
+                          own="borrowed", keeper=0)]
+                item_ref = len(ins) - 1
+                acc = 1 if nfill else None
+                for f in range(2, nfill + 1):
+                    ins.append(I("arith.Add", acc, f))
+                    acc = len(ins) - 1
+                ins.append(I("own.Dup", item_ref, own="owned"))
+                dup = len(ins) - 1
+                ins.append(I("trace.Result", dup, imm=0))
+                if acc is not None:
+                    ins.append(I("trace.Result", acc, imm=1))
+                ins += [I("own.Close", dup, snap=0), I("trace.Return")]
+                t = kernel(ins, [dict(word=0)])
+                fills = [3 * f + 1 for f in range(nfill)]
+                status, out, exc = run_kernel(t, id(items), *fills)
+                self.assertEqual((status, exc), (0, None))
+                self.assertEqual(out[0], HARNESS.object_word(item))
+                if nfill:
+                    self.assertEqual(out[1], sum(fills))
+                self.assertEqual(sys.getrefcount(item), before)
+
     def test_leaf_called_out_of_line(self):
         """A loop calling a row's C function, leaf.box_i64, which allocates;
         the loop's values stay live across the call, and own.Close of the

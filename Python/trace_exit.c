@@ -247,11 +247,12 @@ _PyTrace_DropPayload(int64_t index, uint64_t payload, uint32_t owned)
     }
 }
 
-void
+uint64_t
 _PyTrace_RefDup(uint64_t word)
 {
     PyValue v = {word};
     (void)PyValue_XDUP(v);
+    return word;
 }
 
 int

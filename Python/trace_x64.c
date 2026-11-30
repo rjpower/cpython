@@ -1248,12 +1248,13 @@ lower_dup(compiler *c, _PyTraceRef k, _PyTraceRef v)
     mov_rr(c, dst, use_gpr(c, v, R10));
     if (!uncounted(&c->ir->ins[v])) {
 #ifdef Py_REF_DEBUG
+        /* v's interval may end here, in a register the call clobbers: the
+         * call gives the word back */
         mov_rr(c, RDI, dst);
         call_abs(c, (const void *)_PyTrace_RefDup);
         (void)count_op;
         (void)skip_uncounted;
-        dst = def_reg(c, k);
-        mov_rr(c, dst, use_gpr(c, v, R10));
+        mov_rr(c, dst, RAX);
 #else
         int done = new_label(c);
         skip_uncounted(c, dst, done);

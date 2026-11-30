@@ -664,8 +664,9 @@ PyAPI_FUNC(int) _PyTrace_Dealloc(PyObject *op);
  * exit, after the homes are written. */
 PyAPI_FUNC(void) _PyTrace_DropPayload(int64_t index, uint64_t payload, uint32_t owned);
 /* own.Dup and own.Close in a build that counts references (Py_REF_DEBUG),
- * where their machine form would not keep the total */
-PyAPI_FUNC(void) _PyTrace_RefDup(uint64_t word);
+ * where their machine form would not keep the total.  _PyTrace_RefDup gives
+ * back its word: the register that held it does not survive the call */
+PyAPI_FUNC(uint64_t) _PyTrace_RefDup(uint64_t word);
 PyAPI_FUNC(int) _PyTrace_RefClose(uint64_t word);
 /* The words of the log compiler's evaluation mode (_PyTrace_EvalTemplate),
  * which holds values as the out-of-line copies take them: a home's word,

@@ -289,6 +289,25 @@ class AllocationTests(unittest.TestCase):
             acc = len(ins) - 1
         return ins + [I("trace.Result", acc, imm=0), I("trace.Return")]
 
+    def test_spill_slots_are_reused(self):
+        """out[0] = 40 * 30 * (in[0] + 1): in 40 rounds, 30 values are live
+        together and then summed, so each round reuses the last one's slots"""
+        ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Const", imm=1, rep="i64"),
+               I("trace.Const", imm=0, rep="i64")]
+        total = 2
+        for _ in range(40):
+            first = len(ins)
+            ins += [I("arith.Add", 0, 1) for _ in range(30)]
+            acc = first
+            for v in range(first + 1, first + 30):
+                ins.append(I("arith.Add", acc, v))
+                acc = len(ins) - 1
+            ins.append(I("arith.Add", total, acc))
+            total = len(ins) - 1
+        ins += [I("trace.Result", total, imm=0), I("trace.Return")]
+        t = kernel(ins)
+        self.assertEqual(run_kernel(t, 4)[1][0], 40 * 30 * 5)
+
     def test_spill_frame_is_bounded_by_a_page(self):
         t = kernel(self.live_sum(100))
         self.assertEqual(run_kernel(t, 4)[1][0], 100 * 5)

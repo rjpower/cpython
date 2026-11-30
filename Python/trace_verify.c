@@ -253,6 +253,11 @@ typedef struct {
     uint32_t *key_epoch;
     _PyTraceRef *key_value;
     uint32_t *key_stamp;    // a snapshot's check of homes listed once
+    /* By frame value: the position after the op that retired it (an op
+     * with a dead_frame operand), or 0 while it lives; and the last
+     * snapshot that names it, or _PyTRACE_NO_SNAP */
+    uint32_t *retired;
+    uint16_t *last_snap;
 } flush_state;
 
 static void
@@ -342,6 +347,10 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
             return fail(msg, size, "%%%u: frame %u of its snapshot is not %s defined before "
                         "it", at, i, i == 0 ? "the trace's frame" : "a pushed frame");
         }
+        if (fs->retired[f->frame]) {
+            return fail(msg, size, "%%%u: frame %u of its snapshot is %%%u, which %%%u "
+                        "retired", at, i, f->frame, fs->retired[f->frame] - 1);
+        }
         if (ir->ncodes ? f->code >= ir->ncodes : f->code != 0) {
             return fail(msg, size, "%%%u: frame %u of its snapshot has no code", at, i);
         }
@@ -387,6 +396,56 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
     return 0;
 }
 
+/* The op at k retires the frame value its dead_frame operand names,
+ * closing every owner in its slots: a pushed frame, pushed in the loop if
+ * the op is (each iteration retires the frame it pushes).  Its committed
+ * homes are spent there, as a Close spends; a dirty owner home of it, in
+ * the last snapshot that names it, would leak, as the trace still holds
+ * it.  No instruction or snapshot names the frame after it. */
+static int
+retire(flush_state *fs, const _PyTraceIR *ir, uint32_t k, uint32_t loop, char *msg,
+       size_t size)
+{
+    const _PyTraceIns *ins = &ir->ins[k];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    _PyTraceRef f = _PyTraceIR_Operands(ir, ins)[info->dead_frame - 1];
+    if (!_PyTrace_Ops[ir->ins[f].op].new_frame) {
+        return fail(msg, size, "%%%u: %s retires %%%u, not a pushed frame", k, info->name, f);
+    }
+    if (loop != UINT32_MAX && f < loop) {
+        return fail(msg, size, "%%%u: %s retires %%%u, pushed before the loop, in it", k,
+                    info->name, f);
+    }
+    uint16_t snap = fs->last_snap[f];
+    if (snap != _PyTRACE_NO_SNAP) {
+        const _PyTraceSnap *s = &ir->snaps[snap];
+        uint32_t at = 0;
+        while (ir->frames[s->frames + at].frame != f) {
+            at++;
+        }
+        for (uint32_t h = 0; h < s->nhomes; h++) {
+            const _PyTraceHome *home = &ir->homes[s->homes + h];
+            const _PyTraceIns *v = &ir->ins[home->value];
+            if (home->frame != at || home->restore == _PyTRACE_RESTORE_KEEP ||
+                v->rep != _PyTRACE_REP_WORD || v->own != _PyTRACE_OWN_OWNED) {
+                continue;
+            }
+            int64_t key = home_key(&fs->fk, ir, s, home);
+            if (key < 0 || fs->key_epoch[key] != fs->epoch ||
+                fs->key_value[key] != home->value) {
+                return fail(msg, size, "%%%u: %s retires %%%u with the dirty owner home "
+                            "f%u.s%u %%%u", k, info->name, f, at, (unsigned)home->slot,
+                            home->value);
+            }
+        }
+    }
+    for (uint32_t i = 0; i < fs->fk.size[f]; i++) {
+        fs->key_epoch[fs->fk.base[f] + i] = 0;
+    }
+    fs->retired[f] = k + 1;
+    return 0;
+}
+
 static int verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size);
 
 int
@@ -399,9 +458,14 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
         (fs.key_value = _PyTraceZone_Alloc(ir->zone, (fs.fk.total + 1) * sizeof(_PyTraceRef)))
             == NULL ||
         (fs.key_stamp = _PyTraceZone_Alloc(ir->zone, (fs.fk.total + 1) * sizeof(uint32_t)))
+            == NULL ||
+        (fs.retired = _PyTraceZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(uint32_t)))
+            == NULL ||
+        (fs.last_snap = _PyTraceZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(uint16_t)))
             == NULL) {
         return fail(msg, size, "out of memory");
     }
+    memset(fs.last_snap, 0xFF, (ir->nins + 1) * sizeof(uint16_t));
     return verify(ir, &fs, msg, size);
 }
 
@@ -452,6 +516,10 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
             int backedge = ins->op == _PyTRACE_OP_trace_Phi && i == 1;
             if (backedge ? args[i] >= ir->nins : args[i] >= k) {
                 return fail(msg, size, "%%%u: operand %d is not defined before it", k, i);
+            }
+            if (fs->retired[args[i]]) {
+                return fail(msg, size, "%%%u: operand %d of %s is the frame %%%u, which %%%u "
+                            "retired", k, i, info->name, args[i], fs->retired[args[i]] - 1);
             }
             uint8_t want = !indexed || i == 0 ? info->args[i]
                            : i == 1 ? _PyTRACE_REP_SIZE : info->args[i - 1];
@@ -524,6 +592,9 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
             if (verify_frames(fs, ir, s, k, msg, size) < 0) {
                 return -1;
             }
+            for (uint32_t i = 0; i < s->nframes; i++) {
+                fs->last_snap[ir->frames[s->frames + i].frame] = ins->snap;
+            }
             while (_PyTraceUses_Next(&it, &r)) {
                 switch (r.role) {
                     case _PyTRACE_USE_FRAME:
@@ -555,6 +626,9 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
                 return fail(msg, size, "%%%u: a committed home is not what the last "
                             "trace.Flush stored", k);
             }
+        }
+        if (info->dead_frame && retire(fs, ir, k, loop, msg, size) < 0) {
+            return -1;
         }
         flush_step(fs, ir, k);
     }
@@ -603,6 +677,12 @@ typedef struct {
     frame_keys fk;
     _PyTraceRef *slot_owner;
     int ambiguous;
+    /* By key, what the frame's slot holds as far as the walk knows (the
+     * value a trace.Flush or a store put there, or an owned load of it);
+     * by instruction, the position after the retirement that spent the
+     * owner, or 0 */
+    _PyTraceRef *slot_value;
+    uint32_t *spent_by;
     /* The owners that stop being counted words at each position (FACTS'
      * UncountedFrom), by position */
     uint32_t *uncount_at, *uncount;
@@ -985,6 +1065,63 @@ check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
     return holds ? 0 : elided_reads(pc, cond, k);
 }
 
+/* What instruction k puts in the slots of the frames: a trace.Flush its
+ * snapshot's dirty homes, a store of a frame slot its value, an owned load
+ * of one its own count, which stays there */
+static void
+track_slots(pass_check *pc, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    const _PyTraceIns *ins = &ir->ins[k];
+    if (ins->op == _PyTRACE_OP_trace_Flush) {
+        const _PyTraceSnap *s = &ir->snaps[ins->snap];
+        for (uint32_t h = 0; h < s->nhomes; h++) {
+            const _PyTraceHome *home = &ir->homes[s->homes + h];
+            int64_t key = home_key(&pc->fk, ir, s, home);
+            if (key >= 0 && home->restore != _PyTRACE_RESTORE_KEEP) {
+                pc->slot_value[key] = home->value;
+            }
+        }
+        return;
+    }
+    int64_t key = field_key(&pc->fk, ir, k);
+    if (key < 0) {
+        return;
+    }
+    if (ins->op == _PyTRACE_OP_obj_StoreField) {
+        pc->slot_value[key] = _PyTraceV_obj_StoreField_of(ir, k).value;
+    }
+    else if (ins->op == _PyTRACE_OP_obj_InitField) {
+        pc->slot_value[key] = _PyTraceV_obj_InitField_of(ir, k).value;
+    }
+    else if (owner(ir, k)) {
+        pc->slot_value[key] = (_PyTraceRef)k;
+    }
+}
+
+/* The retirement at k closes every owner in its frame's slots: each one
+ * the trace holds there is spent, as a Close spends (the verifier proves
+ * that no dirty owner home of the frame is left, and that nothing names
+ * the frame after it) */
+static void
+retire_owners(pass_check *pc, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    const _PyTraceIns *ins = &ir->ins[k];
+    _PyTraceRef f = _PyTraceIR_Operands(ir, ins)[_PyTrace_Ops[ins->op].dead_frame - 1];
+    if (pc->fk.base[f] == UINT32_MAX) {
+        return;
+    }
+    for (uint32_t i = 0; i < pc->fk.size[f]; i++) {
+        _PyTraceRef v = pc->slot_value[pc->fk.base[f] + i];
+        if (v != _PyTRACE_NO_REF && owner(ir, v) && pc->live[v]) {
+            pc->live[v] = 0;
+            uncount(pc, v);
+            pc->spent_by[v] = k + 1;
+        }
+    }
+}
+
 static int
 check_pass_ins(pass_check *pc, uint32_t k)
 {
@@ -1009,6 +1146,11 @@ check_pass_ins(pass_check *pc, uint32_t k)
         if (check_borrow(pc, u.value, k) < 0) {
             return -1;
         }
+        if (pc->spent_by[u.value]) {
+            return fail(pc->msg, pc->size, "%%%u: %s uses %%%u, which the retirement at "
+                        "%%%u closed", k, _PyTrace_Ops[ins->op].name, u.value,
+                        pc->spent_by[u.value] - 1);
+        }
     }
     /* A phi takes its entry value's owner at the header */
     _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_OPERANDS);
@@ -1031,12 +1173,16 @@ check_pass_ins(pass_check *pc, uint32_t k)
                         "no longer holds", k, _PyTrace_Ops[ins->op].name, v);
         }
     }
+    if (_PyTrace_Ops[ins->op].dead_frame) {
+        retire_owners(pc, k);
+    }
     if (ins->snap != _PyTRACE_NO_SNAP && check_snapshot(pc, k) < 0) {
         return -1;
     }
     if (owner(ir, k)) {
         hold(pc, k);
     }
+    track_slots(pc, k);
     if (ins->op == _PyTRACE_OP_trace_Guard) {
         _PyTraceRef cond = _PyTraceV_trace_Guard_in(ir, ins).cond;
         const _PyTraceIns *c = &ir->ins[cond];
@@ -1149,11 +1295,13 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
     pc.dirty_post = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint32_t));
     if (frame_keys_build(&pc.fk, ir) == 0) {
         pc.slot_owner = _PyTraceZone_Alloc(zone, (pc.fk.total + 1) * sizeof(_PyTraceRef));
+        pc.slot_value = _PyTraceZone_Alloc(zone, (pc.fk.total + 1) * sizeof(_PyTraceRef));
     }
+    pc.spent_by = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint32_t));
     if (pc.live == NULL || pc.counted == NULL || pc.guarded == NULL || pc.summarized == NULL ||
         pc.seen == NULL ||
         pc.count == NULL || pc.dirty_pre == NULL || pc.dirty_post == NULL ||
-        pc.slot_owner == NULL ||
+        pc.slot_owner == NULL || pc.slot_value == NULL || pc.spent_by == NULL ||
         _PyTraceRoots_Build(&pc.roots, ir) < 0 ||
         _PyTraceFacts_Build(&pc.facts, ir) < 0 ||
         _PyTraceWrites_Build(&pc.writes, ir, &pc.roots, 1) < 0 ||
@@ -1165,6 +1313,7 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
         return -1;
     }
     memset(pc.slot_owner, 0xFF, (pc.fk.total + 1) * sizeof(_PyTraceRef));
+    memset(pc.slot_value, 0xFF, (pc.fk.total + 1) * sizeof(_PyTraceRef));
     uint32_t e = 0;
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;

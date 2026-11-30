@@ -441,6 +441,10 @@ class Entry:
     # Its declared result is a NewFrame: a frame it pushes, which a
     # snapshot may name as a callee frame
     new_frame: bool = False
+    # The wired operand, counting from 1, of declared type DeadFrame that it
+    # does not borrow: the frame it retires, closing every owner in its
+    # slots; 0 if none
+    dead_frame: int = 0
     # An allocator row: the init field ("Layout.field") that it sets from
     # its size operand, its layout's `alloc(SYM sets(f))`
     sets: str | None = None
@@ -469,6 +473,17 @@ def written_fields(effects, index: dict[str, int]) -> frozenset[int] | None:
             else:
                 out.add(index[name])
     return frozenset(out)
+
+
+def row_dead_frame(x: Extern) -> int:
+    """The wired operand, counting from 1, of declared type DeadFrame that
+    `borrows` does not list (the frame the row retires), or 0; a row
+    retires one frame at most"""
+    dead = [i + 1 for i, p in enumerate(wired_params(x))
+            if p.type == HandleType(Handle.DeadFrame) and p.name not in x.contract.borrows]
+    if len(dead) > 1:
+        raise ValueError(f"{x.name}: retires {len(dead)} frames")
+    return dead[0] if dead else 0
 
 
 def row_spends(x: Extern) -> int:
@@ -665,7 +680,8 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
                         and (x.kind is not RowKind.leaf or x.pure),
                         frame_args=any(is_args(p.type) for p in wired_params(x)),
                         new_frame=not isinstance(x.result, Cases)
-                        and x.result.type == HandleType(Handle.NewFrame))
+                        and x.result.type == HandleType(Handle.NewFrame),
+                        dead_frame=row_dead_frame(x))
         # A row lowered to machine code keeps its copy: the log compiler
         # folds constant operands and evaluates templates through it
         lowering = Lowering.MACHINE if name in MACHINE else Lowering.CALL
@@ -1003,7 +1019,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
                   f'{call}, {len(e.tests)}, {tests_text(e.tests)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
-                  f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, '
+                  f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {e.dead_frame}, '
                   f'{sets_text(e.sets)}, '
                   f'{len(e.requires)}, {requires_text(e.requires)}, '
                   f'{len(e.ensures)}, {ensures_text(e.ensures)}}},\n')

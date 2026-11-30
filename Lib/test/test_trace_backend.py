@@ -1191,6 +1191,23 @@ class FrameStack:
         return capi.trace_verify(self.ins, self.snaps, False, self.codes)
 
 
+def retire_callee(fs, homes):
+    """At the innermost level's return word: a flush that stores homes (the
+    callee's dirty homes), the departure (the budget back, the caller
+    current), and leaf.retire_frame_empty, which closes the callee's slots
+    and pops it; the caller is the innermost level after it"""
+    ret = word_named(fs.codes[fs.levels[-1][1]], "Return.")
+    fs.add("trace.Flush", snap=fs.snap("before", ret, homes))
+    budget = fs.add("obj.LoadField", fs.thread, field="Thread.recursion_remaining")
+    fs.add("obj.StoreField", fs.thread,
+           fs.add("arith.Add", budget, fs.add("trace.Const", imm=1, rep="i64")),
+           field="Thread.recursion_remaining")
+    fs.add("obj.StoreField", fs.thread, fs.levels[-2][0], field="Thread.current_frame")
+    retire = fs.add("leaf.retire_frame_empty", fs.thread, fs.frame)
+    fs.levels.pop()
+    return retire
+
+
 def warm(func, g, *args):
     """Run func, and make the __getitem__ of g and of what it holds the
     cached one that leaf.push_getitem pushes (a site of a fresh code
@@ -1299,6 +1316,26 @@ class InlinedFrameTests(unittest.TestCase):
         for name, (value, want) in cases.items():
             with self.subTest(restore=name):
                 self.assertEqual(self.restored(value), want)
+
+    def test_retired_callee_closes_its_committed_homes(self):
+        """A flush commits the callee's owner home (a dup of aux) to its
+        slot, the retirement closes it, and an exit of the caller alone at
+        its call word runs the call again: the counts balance"""
+        g = Leaf(1)
+        aux = object()
+        warm(outer, g, 3, aux)
+        fs = FrameStack(outer.__code__)
+        fs.push("g", 7, Leaf.__getitem__)
+        owned = fs.add("own.Dup", fs.load(0, "aux"), own="owned")
+        retire_callee(fs, [(fs.slot(1, "y"), owned, 1)])
+        call = word_named(outer.__code__, "GetItem.")
+        fs.add("trace.Exit", snap=fs.snap("before", call))
+        self.assertIsNone(fs.verify())
+        before = sys.getrefcount(aux)
+        result, trace = self.run_root(fs, outer, g, 4, aux=aux)
+        self.assertEqual(sys.getrefcount(aux), before)
+        self.assertEqual(result, outer(g, 4))
+        self.assertEqual(capi.trace_code_info(trace)["exits"], [1])
 
     def test_owner_restores(self):
         """A borrowed word (the root's aux) is counted as the callee's home
@@ -1514,6 +1551,63 @@ class InlinedVerifierTests(unittest.TestCase):
         taken = fs.load(1, "self", own="owned")
         self.assertIn(f"loses the owner %{taken}",
                       self.exit(fs, [(fs.slot(1, "self"), self.y, 1)]))
+
+    def retired(self, flush_homes=None):
+        """A depth-1 trace whose callee holds an owner (a dup of self) in
+        its y and is retired after a flush of flush_homes (by default, that
+        home)"""
+        fs = self.stack()
+        self.owned = fs.add("own.Dup", fs.load(1, "self"), own="owned")
+        self.callee = fs.frame
+        home = (fs.slot(1, "y"), self.owned, 1)
+        self.retire = retire_callee(fs, [home] if flush_homes is None else flush_homes)
+        self.call = word_named(outer.__code__, "GetItem.")
+        return fs
+
+    def caller_exit(self, fs):
+        fs.add("trace.Exit", snap=fs.snap("before", self.call))
+        return fs.verify()
+
+    def test_accepts_a_retired_callee(self):
+        self.assertIsNone(self.caller_exit(self.retired()))
+
+    def test_refuses_a_dirty_owner_home_at_retirement(self):
+        """An owner the last snapshot of the callee lists as a dirty home,
+        which no flush stored, would leak at the retirement"""
+        fs = self.stack()
+        owned = fs.add("own.Dup", fs.load(1, "self"), own="owned")
+        callee = fs.frame
+        y = fs.slot(1, "y")
+        ret = word_named(Leaf.__getitem__.__code__, "Return.")
+        fs.add("trace.Guard", fs.add("trace.Const", imm=1, rep="bool"),
+               snap=fs.snap("before", ret, [(y, owned, 1)]))
+        fs.levels[-1][2] = ret
+        fs.add("obj.StoreField", fs.thread, 1, field="Thread.current_frame")
+        retire = fs.add("leaf.retire_frame_empty", fs.thread, callee)
+        fs.levels.pop()
+        self.assertIn(f"%{retire}: leaf.retire_frame_empty retires %{callee} with the dirty "
+                      f"owner home f1.s{y} %{owned}", fs.verify() or "")
+
+    def test_refuses_a_retired_frame_named_after(self):
+        "No snapshot frame or operand names the frame after its retirement"
+        fs = self.retired()
+        fs.levels.append([self.callee, 1, None])
+        self.assertIn(f"frame 1 of its snapshot is %{self.callee}, which %{self.retire} "
+                      "retired", self.exit(fs) or "")
+        fs = self.retired()
+        fs.add("obj.LoadField", self.callee, field="Frame.instr_ptr")
+        self.assertIn(f"is the frame %{self.callee}, which %{self.retire} retired",
+                      self.caller_exit(fs) or "")
+
+    def test_refuses_a_use_of_a_home_the_retirement_closed(self):
+        fs = self.retired()
+        fs.add("own.Dup", self.owned, own="owned")
+        self.assertIn(f"uses %{self.owned}, which the retirement at %{self.retire} closed",
+                      self.caller_exit(fs) or "")
+        fs = self.retired()
+        fs.add("own.Close", self.owned, snap=fs.snap("before", self.call))
+        self.assertIn(f"uses %{self.owned}, which the retirement at %{self.retire} closed",
+                      self.caller_exit(fs) or "")
 
 
 class PerfMapTests(unittest.TestCase):

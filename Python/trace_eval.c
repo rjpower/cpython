@@ -126,6 +126,11 @@ eval_field(int op, int field, uint64_t obj, int64_t index, uint64_t value)
         return load_bytes(at, f->size, f->is_signed);
     }
     uint64_t old = f->owned ? load_bytes(at, 8, 0) : 0;
+    if (f->owned && f->rep == _PyTRACE_REP_PTR) {
+        /* An owner word into an Own<Ptr<...>> field: its object
+         * (_PyValue_ObjectOwnerSteal) */
+        value &= ~(uint64_t)Py_TAG_REFCNT;
+    }
     store_bytes(at, f->size, value);
     return old;
 }

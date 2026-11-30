@@ -139,7 +139,8 @@ _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *arg
             rep = member ? _PyTRACE_REP_PTR : f->rep;
         }
         else if (ins.op == _PyTRACE_OP_obj_StoreField && ins.field < _PyTRACE_FIELD_COUNT) {
-            rep = _PyTrace_Fields[ins.field].owned ? _PyTRACE_REP_WORD : _PyTRACE_REP_NONE;
+            rep = _PyTrace_Fields[ins.field].owned ? _PyTrace_Fields[ins.field].rep
+                                                   : _PyTRACE_REP_NONE;
         }
         if (rep == _PyTRACE_REP_ANY) {
             /* An op of any rep (arith.Add, trace.Phi) has its first

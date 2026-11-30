@@ -47,7 +47,7 @@ from rop_cgen import TOKENS, Unsupported, c_type, row_signature, value_span
 from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
 from rop_eval_table import INTEGERS, result_c_type, test_c
 from rop_model import (RESULT_CASE, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
-                       InlineKind, Layout, LayoutField, LayoutType, PtrKind, ScalarType,
+                       InlineKind, Layout, LayoutField, LayoutRef, LayoutType, PtrKind, ScalarType,
                        SchemaType, Type, WordKind, WrapType)
 import rop_layouts
 from rop_facts import (INT_OUTSIDE_INLINE, IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT,
@@ -750,9 +750,12 @@ def element_of(kind):
 
 
 def owns_elements(kind) -> bool:
-    """Whether the field's elements are owners: a store takes the stored
-    value's owner and gives back the one it replaces"""
+    """Whether the field's elements are owners (V, or Own<Ptr<L>>, whose
+    store of an owner word is _PyValue_ObjectOwnerSteal): a store takes
+    the stored value's owner and gives back the one it replaces"""
     element = element_of(kind)
+    if isinstance(element, PtrKind):
+        return element.own and isinstance(element.to, LayoutRef)
     return isinstance(element, WordKind) and element.owned
 
 

@@ -1179,6 +1179,17 @@ lower_store_field(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
         return;
     }
     int rv = use_gpr(c, value, R11);
+    if (_PyTrace_Fields[access.field].owned &&
+        _PyTrace_Fields[access.field].rep == _PyTRACE_REP_PTR &&
+        c->ir->ins[value].rep == _PyTRACE_REP_WORD) {
+        /* An owner word into an Own<Ptr<...>> field: its object without
+         * the immortal tag (_PyValue_ObjectOwnerSteal) */
+        if (rv != R11) {
+            mov_rr(c, R11, rv);
+            rv = R11;
+        }
+        alu_imm(c, 4, R11, ~(int32_t)Py_TAG_REFCNT);
+    }
     if (has_result(ins)) {
         /* The old owner, before the store */
         _PyTraceLoc l = c->loc[k];

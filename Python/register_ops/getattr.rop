@@ -234,10 +234,9 @@ leaf @attr_frame_ready(%t: Thread, %r: Recipe<Attr>)
             "the function's version is the recipe's and the thread has frame space for its frame.",
     contract: "Reads the function and its code; no memory, no failure.");
 
-leaf @push_property(%t: Thread, %f: Frame, %at: Site, o: Src, %r: Recipe<Attr>)
+leaf @push_property(%t: Thread, %f: Frame, %o: O, %r: Recipe<Attr>)
   -> NewFrame
   effects(reads, writes(Frame.*, Thread.*), releases(nodrain))
-  spends(o)
   c _PyAttr_PushProperty as pointer
   evidence(
     review: "bytecodes.c _LOAD_ATTR_PROPERTY_FRAME: the getter's frame, with the owner moved into"
@@ -248,10 +247,9 @@ leaf @push_property(%t: Thread, %f: Frame, %at: Site, o: Src, %r: Recipe<Attr>)
               "function's count; no finalizer or weakref callback is reachable."
               "Writes: the caller's owner home, the new frame and the thread's arena (_PyAttr_PushFunction, _PyFrame_PushUnchecked).");
 
-leaf @push_getattribute(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name, %r: Recipe<Attr>)
+leaf @push_getattribute(%t: Thread, %f: Frame, %o: O, %n: Name, %r: Recipe<Attr>)
   -> NewFrame
   effects(reads, writes(Frame.*, Thread.*), releases(nodrain))
-  spends(o)
   c _PyAttr_PushGetattribute as pointer
   evidence(
     review: "bytecodes.c _LOAD_ATTR_GETATTRIBUTE_OVERRIDDEN_FRAME: the frame of __getattribute__,"
@@ -280,7 +278,8 @@ arm py.GetAttr.Property split entry(property)
   cf.Check %default_eval_frame
   %attr_frame_ready = call.Leaf @attr_frame_ready(%thread, %r) : Bool
   cf.Check %attr_frame_ready
-  %c = call.Leaf @push_property(%thread, %frame, %site, obj, %r) : NewFrame
+  %owner = own.Take obj : O
+  %c = call.Leaf @push_property(%thread, %frame, %owner, %r) : NewFrame
   frame.Enter %c resume py.GetAttr.Returned
 }
 
@@ -302,7 +301,8 @@ arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden)
   cf.Check %default_eval_frame
   %attr_frame_ready = call.Leaf @attr_frame_ready(%thread, %r) : Bool
   cf.Check %attr_frame_ready
-  %c = call.Leaf @push_getattribute(%thread, %frame, %site, obj, %name, %r) : NewFrame
+  %owner = own.Take obj : O
+  %c = call.Leaf @push_getattribute(%thread, %frame, %owner, %name, %r) : NewFrame
   frame.Enter %c resume py.GetAttr.Returned
 }
 
@@ -321,10 +321,9 @@ leaf @attr_frame_claimable(%t: Thread, %o: B, %n: Name)
     contract: "Reads the owner's type and the function; no memory, no failure. The answer holds"
               "until Python runs.");
 
-leaf @push_attr_frame(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name)
+leaf @push_attr_frame(%t: Thread, %f: Frame, %o: O, %n: Name)
   -> NewFrame
   effects(reads, writes(Frame.*, Thread.*), releases(nodrain))
-  spends(o)
   c _PyAttr_PushFrame as pointer
   evidence(
     review: "specialize.c: the function of attr_frame_claimable, entered as the two arms above"
@@ -351,7 +350,8 @@ arm py.GetAttr.Generic split
 // The new frame and the switch into the getter: one function, as
 // Call.Generic's Python callee
 ^Framed outline:
-  %c = call.Leaf @push_attr_frame(%thread, %frame, %site, obj, %name) : NewFrame
+  %owner = own.Take obj : O
+  %c = call.Leaf @push_attr_frame(%thread, %frame, %owner, %name) : NewFrame
   frame.Enter %c resume py.GetAttr.Returned
 ^Lookup:
   %a0 = frame.Use obj : B

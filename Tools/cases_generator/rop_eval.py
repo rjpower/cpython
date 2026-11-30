@@ -599,11 +599,11 @@ class Interpreter:
             return ws.homes[e.args[0].name]
         if c == "own.Dup":
             return dup(cx, self.eval(e.args[0]))
-        if c == "own.Take":
+        if c in ("own.Take", "own.Evict"):
             operand = e.args[0].name
             self.acquired.add(operand)
             i = ws.homes[operand]
-            if self.is_local(operand):
+            if c == "own.Take" and self.is_local(operand):
                 return dup(cx, ws.slots[i])
             w, ws.slots[i] = ws.slots[i], 0
             return w

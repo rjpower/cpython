@@ -629,7 +629,7 @@ _PyRop_CallDescriptorNoargs(PyThreadState *tstate, _PyInterpreterFrame *frame,
 void
 _PyRop_UnboundCell(_PyInterpreterFrame *frame, uint16_t slot);
 
-PyAPI_FUNC(PyValue) _PyRop_MakeCell(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(PyValue) _PyRop_MakeCell(PyValue binding);
 
 _PyStatusValue
 _PyRop_LoadFromDictCell(PyThreadState *tstate, _PyInterpreterFrame *frame,
@@ -754,8 +754,8 @@ PyAPI_FUNC(bool) _PyRop_ExceptionMatches(PyValueBorrow exc, PyValueBorrow patter
 PyAPI_FUNC(int) _PyRop_CheckExceptStarType(PyThreadState *tstate, PyValueBorrow home);
 
 PyAPI_FUNC(PyValue) _PyRop_GroupMatch(PyThreadState *tstate,
-                                 _PyInterpreterFrame *frame, PyValue *exc,
-                                 PyValue *pattern, PyValue *rest);
+                                 _PyInterpreterFrame *frame, PyValue exc,
+                                 PyValue pattern, PyValue *rest);
 
 /* Raise, Reraise, ExceptEnter, ExceptLeave, ExceptMatch and ExceptGroupMatch:
  * the rows (exceptions.rop) */
@@ -783,7 +783,7 @@ PyAPI_FUNC(bool) _PyRop_ExceptionMatches(PyValueBorrow exc, PyValueBorrow patter
 PyAPI_FUNC(int) _PyRop_CheckExceptStarType(PyThreadState *tstate, PyValueBorrow home);
 
 PyAPI_FUNC(PyValue) _PyRop_GroupMatch(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyValue *exc, PyValue *pattern, PyValue *rest);
+                  PyValue exc, PyValue pattern, PyValue *rest);
 
 /* ---- Python/register_ops/functions.rop ---- */
 
@@ -837,21 +837,12 @@ _PyAttr_FrameReady(PyThreadState *tstate, _PyAttrRecipe r)
             tstate, ((PyCodeObject *)func->func_code)->co_framesize);
 }
 
-/* Push the frame of func for the load at site: the owner moves from its
- * home (a local is counted) into the first slot, and the name, when the
- * function takes one, into the second */
+/* Push the frame of func for the load: the owner moves into the first slot,
+ * and the name, when the function takes one, into the second */
 static inline _PyInterpreterFrame *
 _PyAttr_PushFunction(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                     const _PyIRWord *site, PyValue *home, PyObject *func,
-                     PyObject *name)
+                     PyValue owner, PyObject *func, PyObject *name)
 {
-    PyValue owner = *home;
-    if (site[0] & IR_F_LOCAL_B) {
-        owner = PyValue_DUP(owner);
-    }
-    else {
-        *home = PyValue_NULL;
-    }
     _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(
         tstate, PyValue_DUP(PyValue_FromObjectBorrow(func)), frame);
     pushed->base[0] = owner;
@@ -863,21 +854,20 @@ _PyAttr_PushFunction(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 static inline _PyInterpreterFrame *
 _PyAttr_PushProperty(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                     const _PyIRWord *site, PyValue *owner, _PyAttrRecipe r)
+                     PyValue owner, _PyAttrRecipe r)
 {
     return _PyAttr_PushFunction(
-        tstate, frame, site, owner,
+        tstate, frame, owner,
         PyValue_AsKnownObjectBorrow(_PyValueGuarded_LoadObject(r.class_value)),
         NULL);
 }
 
 static inline _PyInterpreterFrame *
 _PyAttr_PushGetattribute(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                         const _PyIRWord *site, PyValue *owner, PyObject *name,
-                         _PyAttrRecipe r)
+                         PyValue owner, PyObject *name, _PyAttrRecipe r)
 {
     return _PyAttr_PushFunction(
-        tstate, frame, site, owner,
+        tstate, frame, owner,
         PyValue_AsKnownObjectBorrow(_PyValueGuarded_LoadObject(r.class_value)),
         name);
 }
@@ -905,13 +895,13 @@ _PyAttr_FrameClaimable(PyThreadState *tstate, PyValueBorrow owner, PyObject *nam
 
 static inline _PyInterpreterFrame *
 _PyAttr_PushFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  const _PyIRWord *site, PyValue *owner, PyObject *name)
+                  PyValue owner, PyObject *name)
 {
     bool getattribute;
-    PyObject *func = _PyAttr_FrameTarget(PyValue_AsKnownObjectBorrow(*owner), name,
+    PyObject *func = _PyAttr_FrameTarget(PyValue_AsKnownObjectBorrow(owner), name,
                                          &getattribute);
     assert(func != NULL);
-    return _PyAttr_PushFunction(tstate, frame, site, owner, func,
+    return _PyAttr_PushFunction(tstate, frame, owner, func,
                                 getattribute ? name : NULL);
 }
 
@@ -1096,29 +1086,14 @@ _PyRop_CachedGetItem(PyValueBorrow owner)
 
 static inline _PyInterpreterFrame *
 _PyRop_PushGetItem(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   const _PyIRWord *site, PyValue *container, PyValue *sub)
+                   PyValue container, PyValue sub)
 {
-    PyFunctionObject *getitem = _PyRop_CachedGetItem(PyValue_Borrow(*container));
+    PyFunctionObject *getitem = _PyRop_CachedGetItem(PyValue_Borrow(container));
     assert(getitem != NULL);
     _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(
         tstate, PyValue_DUP(PyValue_FromObjectBorrow((PyObject *)getitem)), frame);
-    _PyIRWord word = site[0];
-    PyValue owner = *container;
-    if (word & IR_F_LOCAL_B) {
-        owner = PyValue_DUP(owner);
-    }
-    else {
-        *container = PyValue_NULL;
-    }
-    PyValue key = *sub;
-    if (word & IR_F_LOCAL_C) {
-        key = PyValue_DUP(key);
-    }
-    else {
-        *sub = PyValue_NULL;
-    }
-    pushed->base[0] = owner;
-    pushed->base[1] = key;
+    pushed->base[0] = container;
+    pushed->base[1] = sub;
     return pushed;
 }
 
@@ -1553,7 +1528,7 @@ PyAPI_FUNC(PyValue) _PyRop_ImportFrom(PyThreadState *tstate, _PyInterpreterFrame
 
 PyAPI_FUNC(PyValue) _PyRop_UnaryOp(uint32_t op, PyValue x);
 
-PyAPI_FUNC(PyValue) _PyRop_AppendText(PyValue *home, PyValueBorrow right);
+PyAPI_FUNC(PyValue) _PyRop_AppendText(PyValue left, PyValueBorrow right);
 
 PyAPI_FUNC(PyValue) _PyRop_UnaryOp(uint32_t op, PyValue x);
 
@@ -1735,7 +1710,6 @@ _PyRop_GoesBack(_PyInstr *site, _PyInstr *target)
 
 PyAPI_FUNC(void) _PyRop_UnboundLocal(_PyInterpreterFrame *frame, uint16_t slot);
 
-PyAPI_FUNC(PyValue) _PyRop_DeleteLocal(_PyInterpreterFrame *frame, PyValue *home);
 
 void
 _PyRop_RotateHomes(_PyInterpreterFrame *frame, const _PyRopSpan *homes);

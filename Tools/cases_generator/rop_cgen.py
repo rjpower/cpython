@@ -354,7 +354,7 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     taken = {
         label: frozenset(
             s.value.args[0].name for s in block.stmts
-            if isinstance(s, Let) and s.value.callee == "own.Take")
+            if isinstance(s, Let) and s.value.callee in ("own.Take", "own.Evict"))
         for label, block in blocks.items()}
     entry = next(iter(blocks))
     result: dict[str, frozenset[str]] = {entry: frozenset()}
@@ -863,7 +863,7 @@ class ArmLowerer:
         if isinstance(e, Call):
             if e.callee == "frame.Use":
                 return HandleType(Handle.B)
-            if e.callee in ("own.Dup", "own.Take"):
+            if e.callee in ("own.Dup", "own.Take", "own.Evict"):
                 return HandleType(Handle.O)
             if e.callee in ("own.Close", UNLOCK):
                 return ScalarType(Scalar.Unit)
@@ -971,9 +971,9 @@ class ArmLowerer:
     def expr(self, e: Operand, want: Type | None = None) -> str:
         if isinstance(e, Call) and e.callee in rop_layouts.ARITH:
             return self.arith_expr(e, want)
-        if (isinstance(e, Call) and e.callee == "own.Take" and len(e.args) == 1
+        if (isinstance(e, Call) and e.callee in ("own.Take", "own.Evict") and len(e.args) == 1
                 and want == WrapType(Wrap.Maybe, HandleType(Handle.O))):
-            return self.maybe_take(e.args[0])
+            return self.maybe_take(e.args[0], e.callee == "own.Evict")
         text = self.expr_text(e)
         if want is None:
             return text
@@ -1320,12 +1320,14 @@ class ArmLowerer:
             # The store check of a home (Py_DEBUG only)
             self.emit(f"_PyValue_CheckHome({lvalue});")
 
-    def maybe_take(self, arg: Operand) -> str:
+    def maybe_take(self, arg: Operand, evict: bool = False) -> str:
         """own.Take x : Maybe<O>: the owner of a home that may be vacant; a
         local keeps its binding and counts it, if it has one"""
         assert isinstance(arg, Name)
         load, take = self.home_load(arg.name), self.home_take(arg.name)
         self.acquired.add(arg.name)
+        if evict:
+            return take
         fixed = self.is_local(arg.name)
         if fixed is not None:
             return f"PyValue_XDUP({load})" if fixed else take
@@ -1353,6 +1355,12 @@ class ArmLowerer:
             # A close drains the finalizers its zero path queued
             (arg,) = e.args
             return f"_PyValue_XCloseDraining({self.expr_text(arg)})"
+        if e.callee == "own.Evict":
+            # The owner of a local, which is left vacant
+            (arg,) = e.args
+            assert isinstance(arg, Name)
+            self.acquired.add(arg.name)
+            return self.home_take(arg.name)
         if e.callee == "own.Take":
             # The owner of a dying source: a local keeps its binding, so the
             # instruction takes a count of its own; a temporary gives its own

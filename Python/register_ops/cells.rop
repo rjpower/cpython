@@ -18,10 +18,9 @@ point py.CellMake.Done(current, next_head, clear) keep() spent(local) defs(local
 // The binding taken out of x moves into a new cell, which comes out as an
 // owner; x is left vacant.  An allocation failure closes the binding, so
 // the home is vacant on both cases.
-leaf @make_cell(%fr: Frame, x: Local)
+leaf @make_cell(%x: Maybe<O>)
   -> O
   effects(reads, writes(Frame.slots, GcLinks.*), allocates, releases(nodrain))
-  spends(x)
   c _PyRop_MakeCell as value_or_null
   evidence(
     review: "ceval_normal.c _PyRop_MakeCell: MAKE_CELL: PyCell_NewValue of the binding, the home left"
@@ -37,7 +36,8 @@ arm py.CellMake.Wrap shared
   exits(next)
 {
 ^entry:
-  %make_cell = call.Leaf @make_cell(%frame, local) : O
+  %binding = own.Evict local : Maybe<O>
+  %make_cell = call.Leaf @make_cell(%binding) : O
   cf.Goto ^Made(%make_cell)
 ^Made(%c: O):
   frame.Publish {local = %c} retire [old local] at py.CellMake.Done

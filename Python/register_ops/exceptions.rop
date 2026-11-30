@@ -249,10 +249,9 @@ leaf @check_except_star_type(%t: Thread, %x: B)
 // The split: the match and the rest, both new owners.  A match that is not
 // None becomes the handled exception.  The exception and the pattern are
 // closed on both outcomes.
-leaf @group_match(%t: Thread, %f: Frame, exc: Src, pattern: Src)
+leaf @group_match(%t: Thread, %f: Frame, %exc: O, %pattern: O)
   cases(ok(%match: O, %rest: O), err(%e: Err))
   effects(reads, writes, releases, runs_python, raises)
-  spends(exc, pattern)
   c _PyRop_GroupMatch as value_out_or_null
   evidence(
     review: "the former CHECK_EG_MATCH: value_exception_group_match, then"
@@ -268,7 +267,9 @@ arm py.ExceptGroupMatch.Split split
   %pattern_v = frame.Use pattern : B
   call.Leaf @check_except_star_type(%thread, %pattern_v) -> ok ^Checked, cold err ^Invalid
 ^Checked:
-  call.Leaf @group_match(%thread, %frame, exc, pattern) -> ok ^Done, cold err ^Failed
+  %owned_exc = own.Take exc : O
+  %owned_pattern = own.Take pattern : O
+  call.Leaf @group_match(%thread, %frame, %owned_exc, %owned_pattern) -> ok ^Done, cold err ^Failed
 ^Done(%m: O, %r: O):
   frame.Publish {rest = %r, match = %m} retire [old rest, old match] at py.ExceptGroupMatch.Done
   cf.Exit next

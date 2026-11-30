@@ -183,18 +183,23 @@ PRIMITIVES = {p.name: p for p in (
     Primitive("own.Dup", (B,), O),
     Primitive("own.Move", (WrapType(Wrap.InOut, O),), O),
     Primitive("own.Take", (SRC,), O),
+    # The binding of a local moves out and the local is left vacant, where
+    # own.Take counts it: for a row that needs the one reference
+    Primitive("own.Evict", (SRC,), O),
     # own.Close %v: the owner's decrement; at zero the deallocator, and a
     # drain of the finalizers it queued (jit.md §6.5)
     Primitive("own.Close", (O,), UNIT),
 )}
 TAKE = "own.Take"
+EVICT = "own.Evict"
+TAKES = frozenset((TAKE, EVICT))
 # own.TakeRange %o, L.f[%d], a[%first], %n: the owners of a[first ..
 # first + n - 1] move into elements d .. d + n - 1 of the array field L.f of
 # an unescaped allocation (rop_verify.take_range)
 TAKE_RANGE = "own.TakeRange"
 # frame.Use x : Maybe<B> and own.Take x : Maybe<O> read or take a home that
 # may be vacant
-MAYBE_HOME_OPS = frozenset(("frame.Use", TAKE))
+MAYBE_HOME_OPS = frozenset(("frame.Use", TAKE, EVICT))
 # unwrap(Maybe<T>) -> T, given `present` (F1); candidate(Family.Arm[, recipe]);
 # count(Span<T>) -> Size, the number of items, which neither reads nor
 # spends them
@@ -1847,7 +1852,7 @@ def check_element_use(c: Checker, a: Arm) -> None:
     for b in a.graph.blocks:
         for st in flat_stmts(b.stmts):
             if (isinstance(st, Let) and isinstance(st.value, Call)
-                    and st.value.callee == TAKE and st.value.args
+                    and st.value.callee in TAKES and st.value.args
                     and isinstance(st.value.args[0], Name)
                     and st.value.args[0].name in elements):
                 c.report(st.value.span, a.name, f"own.Take {st.value.args[0].name}: an "
@@ -2658,6 +2663,9 @@ def expect(c: Checker, scope: Scope, e: Operand | Call, want: Type, block: str, 
         return
     if want == SRC and have == T(Handle.Cell):
         # A cell home is a source home that holds a cell object
+        return
+    if want == SRC and have == T(Handle.Local):
+        # A local is a source home that its word may also write
         return
     if isinstance(want, LayoutType) and c.layouts.proves(have, want.layout):
         # A pointer to a layout is a pointer to each of its ancestors

@@ -1406,7 +1406,7 @@ static int rop_leaf_92(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_93(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_MakeCell((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValue *)(uintptr_t)in[1]);
+    PyValue r = _PyRop_MakeCell((PyValue){.bits = in[0]});
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -1844,7 +1844,7 @@ static int rop_leaf_128(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
-    PyValue r = _PyRop_GroupMatch((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue *)(uintptr_t)in[2], (PyValue *)(uintptr_t)in[3], &o);
+    PyValue r = _PyRop_GroupMatch((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (PyValue){.bits = in[3]}, &o);
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         out[1] = (uint64_t)(o).bits;
@@ -2000,7 +2000,7 @@ static int rop_leaf_139(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_140(const uint64_t *in, uint64_t *out)
 {
-    _PyInterpreterFrame * r = _PyAttr_PushProperty((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (void *)(uintptr_t)in[2], (PyValue *)(uintptr_t)in[3], *(const _PyAttrRecipe *)(uintptr_t)in[4]);
+    _PyInterpreterFrame * r = _PyAttr_PushProperty((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, *(const _PyAttrRecipe *)(uintptr_t)in[3]);
     if (1) {
         out[0] = (uint64_t)(uintptr_t)(r);
         return 0;
@@ -2010,7 +2010,7 @@ static int rop_leaf_140(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_141(const uint64_t *in, uint64_t *out)
 {
-    _PyInterpreterFrame * r = _PyAttr_PushGetattribute((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (void *)(uintptr_t)in[2], (PyValue *)(uintptr_t)in[3], (void *)(uintptr_t)in[4], *(const _PyAttrRecipe *)(uintptr_t)in[5]);
+    _PyInterpreterFrame * r = _PyAttr_PushGetattribute((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (void *)(uintptr_t)in[3], *(const _PyAttrRecipe *)(uintptr_t)in[4]);
     if (1) {
         out[0] = (uint64_t)(uintptr_t)(r);
         return 0;
@@ -2030,7 +2030,7 @@ static int rop_leaf_142(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_143(const uint64_t *in, uint64_t *out)
 {
-    _PyInterpreterFrame * r = _PyAttr_PushFrame((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (void *)(uintptr_t)in[2], (PyValue *)(uintptr_t)in[3], (void *)(uintptr_t)in[4]);
+    _PyInterpreterFrame * r = _PyAttr_PushFrame((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (void *)(uintptr_t)in[3]);
     if (1) {
         out[0] = (uint64_t)(uintptr_t)(r);
         return 0;
@@ -2207,7 +2207,7 @@ static int rop_leaf_156(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_157(const uint64_t *in, uint64_t *out)
 {
-    _PyInterpreterFrame * r = _PyRop_PushGetItem((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (void *)(uintptr_t)in[2], (PyValue *)(uintptr_t)in[3], (PyValue *)(uintptr_t)in[4]);
+    _PyInterpreterFrame * r = _PyRop_PushGetItem((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (PyValue){.bits = in[3]});
     if (1) {
         out[0] = (uint64_t)(uintptr_t)(r);
         return 0;
@@ -3410,7 +3410,7 @@ static int rop_leaf_261(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_262(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_AppendText((PyValue *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]});
+    PyValue r = _PyRop_AppendText((PyValue){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -4196,30 +4196,6 @@ static int rop_leaf_322(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_323(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_SaveLocal((PyValue *)(uintptr_t)in[0]);
-    if (1) {
-        out[0] = (uint64_t)(r).bits;
-        return 0;
-    }
-    return -1;
-}
-
-static int rop_leaf_324(const uint64_t *in, uint64_t *out)
-{
-    PyValue r = _PyRop_DeleteLocal((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValue *)(uintptr_t)in[1]);
-    if ((r).bits != 0) {
-        out[0] = (uint64_t)(r).bits;
-        return 0;
-    }
-    if ((r).bits == 0) {
-        out[0] = 0;
-        return 1;
-    }
-    return -1;
-}
-
-static int rop_leaf_325(const uint64_t *in, uint64_t *out)
-{
     _PyRop_RotateHomes((_PyInterpreterFrame *)(uintptr_t)in[0], (void *)(uintptr_t)in[1]);
     if (1) {
         return 0;
@@ -4227,7 +4203,7 @@ static int rop_leaf_325(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_326(const uint64_t *in, uint64_t *out)
+static int rop_leaf_324(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_TupleAlloc((size_t)in[0]);
     if ((r).bits != 0) {
@@ -4335,7 +4311,7 @@ static const _RopLeaf rop_leaves[] = {
     {"py_callable_ex", rop_leaf_90, 1},
     {"not_py_callable_ex", rop_leaf_91, 1},
     {"classify_call_ex", rop_leaf_92, 4},
-    {"make_cell", rop_leaf_93, 2},
+    {"make_cell", rop_leaf_93, 1},
     {"cell_get", rop_leaf_94, 1},
     {"cell_swap", rop_leaf_95, 2},
     {"cell_empty", rop_leaf_96, 1},
@@ -4382,10 +4358,10 @@ static const _RopLeaf rop_leaves[] = {
     {"poly_shape_ready", rop_leaf_137, 2},
     {"value_getset_read", rop_leaf_138, 2},
     {"attr_frame_ready", rop_leaf_139, 2},
-    {"push_property", rop_leaf_140, 5},
-    {"push_getattribute", rop_leaf_141, 6},
+    {"push_property", rop_leaf_140, 4},
+    {"push_getattribute", rop_leaf_141, 5},
     {"attr_frame_claimable", rop_leaf_142, 3},
-    {"push_attr_frame", rop_leaf_143, 5},
+    {"push_attr_frame", rop_leaf_143, 4},
     {"poly_shape", rop_leaf_144, 3},
     {"obj.GilBuilt", rop_leaf_145, 0},
     {"classmethod_function", rop_leaf_146, 1},
@@ -4399,7 +4375,7 @@ static const _RopLeaf rop_leaves[] = {
     {"value_binary_slice", rop_leaf_154, 3},
     {"value_store_slice", rop_leaf_155, 4},
     {"slice_from_parts", rop_leaf_156, 1},
-    {"push_getitem", rop_leaf_157, 5},
+    {"push_getitem", rop_leaf_157, 4},
     {"val.InlineIntKey", rop_leaf_158, 1},
     {"compact_ascii_str", rop_leaf_159, 1},
     {"str_in_bounds", rop_leaf_160, 2},
@@ -4565,10 +4541,8 @@ static const _RopLeaf rop_leaves[] = {
     {"jump_event", rop_leaf_320, 3},
     {"goes_back", rop_leaf_321, 2},
     {"unbound_local", rop_leaf_322, 2},
-    {"save_local", rop_leaf_323, 1},
-    {"delete_local", rop_leaf_324, 2},
-    {"rotate_homes", rop_leaf_325, 2},
-    {"alloc_Tuple", rop_leaf_326, 1},
+    {"rotate_homes", rop_leaf_323, 2},
+    {"alloc_Tuple", rop_leaf_324, 1},
 };
 
 /* Rows with no wrapper:

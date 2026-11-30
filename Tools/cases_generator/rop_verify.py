@@ -1104,7 +1104,7 @@ def call_value(w: Walk, st: State, e: Call, name: str | None,
     # `frame.Use x : Maybe<B>` and `own.Take x : Maybe<O>` read an optional
     # operand as what it is, present or not
     maybe = isinstance(want, WrapType) and want.wrap == Wrap.Maybe
-    if e.callee in ("frame.Use", "own.Take") and not maybe:
+    if e.callee in ("frame.Use", "own.Take", "own.Evict") and not maybe:
         require_present(w, st, e.args[0], e.span, f"{e.callee}({expr_text(e.args[0])})")
     if e.callee == "frame.Use":
         (arg,) = e.args
@@ -1127,12 +1127,12 @@ def call_value(w: Walk, st: State, e: Call, name: str | None,
     if e.callee == TAKE_RANGE:
         take_range(w, st, e)
         return vid
-    if e.callee == "own.Take":
+    if e.callee in ("own.Take", "own.Evict"):
         (arg,) = e.args
         src = value(w, st, arg)
-        set_action(w, st, e.span, f"own.Take {expr_text(arg)}", adaptation=False)
+        set_action(w, st, e.span, f"{e.callee} {expr_text(arg)}", adaptation=False)
         # A temporary's owner leaves its home
-        use_effect(w, st, Effect.writes, e.span, f"own.Take {expr_text(arg)}", HOME_SLOTS)
+        use_effect(w, st, Effect.writes, e.span, f"{e.callee} {expr_text(arg)}", HOME_SLOTS)
         if src is not None and src in st.homes:
             h = st.homes[src]
             if h.state == Home.acquired:

@@ -571,14 +571,8 @@ _PyRop_RaiseArgs(PyThreadState *tstate, const _PyRopSpan *args)
 /* The match is returned, the rest through *rest.  Both operands are spent. */
 PyValue
 _PyRop_GroupMatch(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyValue *exc, PyValue *pattern, PyValue *rest)
+                  PyValue held_exc, PyValue held_type, PyValue *rest)
 {
-    int nlocals = _PyCode_IRFixed(_PyFrame_GetCode(frame));
-    PyValue held_exc = exc - _PyFrame_Slots(frame) < nlocals
-        ? PyValue_DUP(PyValue_Borrow(*exc)) : _PyFrame_TakeHome(frame, exc);
-    PyValue held_type = pattern - _PyFrame_Slots(frame) < nlocals
-        ? PyValue_DUP(PyValue_Borrow(*pattern))
-        : _PyFrame_TakeHome(frame, pattern);
     // The exception being handled is an object
     PyObject *exc_value = PyValue_AsKnownObjectBorrow(held_exc);
     PyObject *match_type = PyValue_AsKnownObjectBorrow(held_type);
@@ -919,17 +913,15 @@ _PyRop_ImportName(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * that keeps a loop of appends linear.  Failure leaves the local vacant and
  * the string released, as the old handler did. */
 PyValue
-_PyRop_AppendText(PyValue *home, PyValueBorrow right)
+_PyRop_AppendText(PyValue left, PyValueBorrow right)
 {
-    PyValue held = *home;
-    assert(PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(held)));
-    *home = PyValue_NULL;
-    PyObject *left = value_unicode_append(PyValue_AsKnownObjectSteal(held),
-                                          PyValue_AsKnownObjectBorrow(right));
-    if (left == NULL) {
+    assert(PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(left)));
+    PyObject *grown = value_unicode_append(PyValue_AsKnownObjectSteal(left),
+                                           PyValue_AsKnownObjectBorrow(right));
+    if (grown == NULL) {
         return PyValue_NULL;
     }
-    return PyValue_FromNonNumberSteal(left);
+    return PyValue_FromNonNumberSteal(grown);
 }
 
 /* ---- Python/register_ops/resume.rop ---- */

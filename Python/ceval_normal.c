@@ -197,22 +197,9 @@ _PyRop_UnboundLocal(_PyInterpreterFrame *frame, uint16_t slot)
 }
 
 PyValue
-_PyRop_DeleteLocal(_PyInterpreterFrame *frame, PyValue *home)
+_PyRop_MakeCell(PyValue binding)
 {
-    if (PyValue_IsNull(*home)) {
-        _PyRop_UnboundLocal(frame, (uint16_t)(home - frame->base));
-        return PyValue_NULL;
-    }
-    return _PyFrame_TakeHome(frame, home);
-}
-
-PyValue
-_PyRop_MakeCell(_PyInterpreterFrame *frame, PyValue *home)
-{
-    (void)frame;
     // The cell holds its own count, so closing the binding cannot finalize it
-    PyValue binding = *home;
-    *home = PyValue_NULL;
     PyObject *cell = PyCell_NewValue(binding);
     PyValue_XCLOSE(binding);
     if (cell == NULL) {

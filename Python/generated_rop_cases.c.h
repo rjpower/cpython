@@ -3686,6 +3686,7 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
     bool attr_frame_claimable;
+    PyValue owner;
     _PyInterpreterFrame * c;
     PyValueBorrow adapt_before_use_getattr2_o_v;
     _PyAttrRecipe out1;
@@ -3740,8 +3741,9 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
     _PyAttrRecipe adapt_before_use_getattr2_rGetattribute;
     goto rop_GetAttr_Generic_Framed;
     rop_GetAttr_Generic_Framed:
+    owner = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_obj, B, 0)) : IR_HOME_TAKE(home_obj, B, 0));
     IR_PUBLISH_IP();
-    c = _PyAttr_PushFrame(tstate, frame, this_instr, home_obj, _PyRop_NameAt(frame, IR_C(ir_word)));
+    c = _PyAttr_PushFrame(tstate, frame, owner, _PyRop_NameAt(frame, IR_C(ir_word)));
     ROP_ENTER(c, IR_A(ir_word));
 }
 #undef IR_SHARED_REGION
@@ -3760,6 +3762,7 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample) {
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
     bool attr_frame_claimable;
+    PyValue owner;
     _PyInterpreterFrame * c;
     PyValueBorrow adapt_before_use_getattr2_o_v;
     _PyAttrRecipe out1;
@@ -4061,6 +4064,7 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed) {
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
     bool attr_frame_claimable;
+    PyValue owner;
     _PyInterpreterFrame * c;
     PyValueBorrow adapt_before_use_getattr2_o_v;
     _PyAttrRecipe out1;
@@ -4134,6 +4138,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow obj_v;
             bool attr_frame_claimable;
+            PyValue owner;
             _PyInterpreterFrame * c;
             PyValueBorrow adapt_before_use_getattr2_o_v;
             _PyAttrRecipe out1;
@@ -4652,7 +4657,9 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     size_t get_item_frame_ready3_bytes;
     size_t get_item_frame_ready3_room;
     bool get_item_frame_ready3_fits;
+    PyValue owner;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
+    PyValue subscript;
     _PyInterpreterFrame * c;
     PyValueBorrow adapt_before_use_getitem7_o_v;
     PyValueBorrow adapt_before_use_getitem7_k_v;
@@ -4688,8 +4695,10 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     bool get_item_frame_claimable2_default_eval_frame;
     goto rop_GetItem_Generic_Framed;
     rop_GetItem_Generic_Framed:
+    owner = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_obj, B, 0)) : IR_HOME_TAKE(home_obj, B, 0));
+    subscript = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_key, C, 0)) : IR_HOME_TAKE(home_key, C, 0));
     IR_PUBLISH_IP();
-    c = _PyRop_PushGetItem(tstate, frame, this_instr, home_obj, home_key);
+    c = _PyRop_PushGetItem(tstate, frame, owner, subscript);
     ROP_ENTER(c, IR_A(ir_word));
 }
 #undef IR_SHARED_REGION
@@ -4732,7 +4741,9 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample) {
     size_t get_item_frame_ready3_bytes;
     size_t get_item_frame_ready3_room;
     bool get_item_frame_ready3_fits;
+    PyValue owner;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
+    PyValue subscript;
     _PyInterpreterFrame * c;
     PyValueBorrow adapt_before_use_getitem7_o_v;
     PyValueBorrow adapt_before_use_getitem7_k_v;
@@ -5023,7 +5034,9 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     size_t get_item_frame_ready3_bytes;
     size_t get_item_frame_ready3_room;
     bool get_item_frame_ready3_fits;
+    PyValue owner;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
+    PyValue subscript;
     _PyInterpreterFrame * c;
     PyValueBorrow adapt_before_use_getitem7_o_v;
     PyValueBorrow adapt_before_use_getitem7_k_v;
@@ -5102,7 +5115,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             size_t get_item_frame_ready3_bytes;
             size_t get_item_frame_ready3_room;
             bool get_item_frame_ready3_fits;
+            PyValue owner;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
+            PyValue subscript;
             _PyInterpreterFrame * c;
             PyValueBorrow adapt_before_use_getitem7_o_v;
             PyValueBorrow adapt_before_use_getitem7_k_v;
@@ -18364,12 +18379,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_EventFailed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_CellMake_Wrap);
             PyValue *const home_local = &IR_SLOT(IR_A(ir_word));
+            PyValue binding;
             PyValue ret1;
             PyValue old_local;
             PyValue make_cell;
             PyValue c;
+            binding = IR_HOME_TAKE(home_local, A, 0);
             IR_PUBLISH_IP();
-            ret1 = _PyRop_MakeCell(frame, home_local);
+            ret1 = _PyRop_MakeCell(binding);
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_CellMake_Wrap_AllocFailed1;
             }
@@ -19881,6 +19898,8 @@ IR_OUTLINED_FN(Cold_ExceptGroupMatch_Split_Invalid) {
     PyValueBorrow pattern_v;
     int ret1;
     PyValue *const home_exc = &IR_SLOT(IR_C(ir_word));
+    PyValue owned_exc;
+    PyValue owned_pattern;
     PyValue out2;
     PyValue ret3;
     PyValue arg4;
@@ -19913,6 +19932,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             PyValueBorrow pattern_v;
             int ret1;
             PyValue *const home_exc = &IR_SLOT(IR_C(ir_word));
+            PyValue owned_exc;
+            PyValue owned_pattern;
             PyValue out2;
             PyValue ret3;
             PyValue arg4;
@@ -19929,7 +19950,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_ExceptGroupMatch_Split_Invalid;
             }
-            ret3 = _PyRop_GroupMatch(tstate, frame, home_exc, home_pattern, &out2);
+            owned_exc = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_exc, C, 0)) : IR_HOME_TAKE(home_exc, C, 0));
+            owned_pattern = ((ir_word & IR_F_LOCAL_D) ? PyValue_DUP(IR_HOME_LOAD(home_pattern, D, 0)) : IR_HOME_TAKE(home_pattern, D, 0));
+            ret3 = _PyRop_GroupMatch(tstate, frame, owned_exc, owned_pattern, &out2);
             if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
                 goto rop_ExceptGroupMatch_Split_Failed;
             }
@@ -20552,6 +20575,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             void * default_eval_frame2_hook;
             bool default_eval_frame2_unhooked;
             bool attr_frame_ready;
+            PyValue owner;
             _PyInterpreterFrame * c;
             _PyAttrRecipe r;
             bool instance_version;
@@ -20593,8 +20617,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!(attr_frame_ready))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
+            owner = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_obj, B, 0)) : IR_HOME_TAKE(home_obj, B, 0));
             IR_PUBLISH_IP();
-            c = _PyAttr_PushProperty(tstate, frame, this_instr, home_obj, r);
+            c = _PyAttr_PushProperty(tstate, frame, owner, r);
             ROP_ENTER(c, IR_A(ir_word));
             rop_GetAttr_Property_admitted_recipe3_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
@@ -20629,6 +20654,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             void * default_eval_frame2_hook;
             bool default_eval_frame2_unhooked;
             bool attr_frame_ready;
+            PyValue owner;
             _PyInterpreterFrame * c;
             _PyAttrRecipe r;
             bool instance_version;
@@ -20670,8 +20696,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!(attr_frame_ready))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
+            owner = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_obj, B, 0)) : IR_HOME_TAKE(home_obj, B, 0));
             IR_PUBLISH_IP();
-            c = _PyAttr_PushGetattribute(tstate, frame, this_instr, home_obj, _PyRop_NameAt(frame, IR_C(ir_word)), r);
+            c = _PyAttr_PushGetattribute(tstate, frame, owner, _PyRop_NameAt(frame, IR_C(ir_word)), r);
             ROP_ENTER(c, IR_A(ir_word));
             rop_GetAttr_GetattributeOverridden_admitted_recipe3_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
@@ -23102,7 +23129,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             size_t get_item_frame_ready2_bytes;
             size_t get_item_frame_ready2_room;
             bool get_item_frame_ready2_fits;
+            PyValue owner;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
+            PyValue subscript;
             _PyInterpreterFrame * c;
             bool default_eval_frame;
             bool get_item_frame_ready;
@@ -23161,8 +23190,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             if (Py_UNLIKELY(!(get_item_frame_ready))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
+            owner = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_obj, B, 0)) : IR_HOME_TAKE(home_obj, B, 0));
+            subscript = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_key, C, 0)) : IR_HOME_TAKE(home_key, C, 0));
             IR_PUBLISH_IP();
-            c = _PyRop_PushGetItem(tstate, frame, this_instr, home_obj, home_key);
+            c = _PyRop_PushGetItem(tstate, frame, owner, subscript);
             ROP_ENTER(c, IR_A(ir_word));
             rop_GetItem_Getitem_get_item_frame_ready2_No:
             get_item_frame_ready = false;
@@ -30683,6 +30714,7 @@ IR_OUTLINED_FN(Cold_AppendText_Text_Failed) {
     PyTypeObject * exact_str2_type;
     PyTypeObject * exact_str2_of;
     bool exact_str2_exact;
+    PyValue left;
     PyValue ret1;
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
@@ -30724,6 +30756,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             PyTypeObject * exact_str2_type;
             PyTypeObject * exact_str2_of;
             bool exact_str2_exact;
+            PyValue left;
             PyValue ret1;
             PyValue own_y = PyValue_NULL;
             PyValue old_dst;
@@ -30769,8 +30802,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             if (Py_UNLIKELY(!(both_exact_str))) {
                 JUMP_TO_PREDICTED(AppendText_Generic);
             }
+            left = IR_HOME_TAKE(home_x, B, 0);
             IR_PUBLISH_IP();
-            ret1 = _PyRop_AppendText(home_x, r);
+            ret1 = _PyRop_AppendText(left, r);
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_AppendText_Text_Failed;
             }
@@ -38523,7 +38557,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_LocalRead_Checked_Unbound)
             PyValue v;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            v = _PyRop_SaveLocal(home_local);
+            v = IR_HOME_TAKE(home_local, B, 0);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, v);
             _PyValue_CheckHome(*home_dst);
@@ -38535,6 +38569,33 @@ IR_OUTLINED_JIT_ENTRY(Cold_LocalRead_Checked_Unbound)
             ROP_TAIL_DISPATCH();
         }
 
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_LocalDelete_Checked_Unbound);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_LocalDelete_Checked_Unbound) {
+    // LocalDelete.Checked: the cold region from rop_LocalDelete_Checked_Unbound
+    int opcode = ROP_HANDLER_LocalDelete_Checked;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_local = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow m;
+    bool present;
+    PyValue old_local;
+    uint16_t local_s;
+    goto rop_LocalDelete_Checked_Unbound;
+    rop_LocalDelete_Checked_Unbound:
+    local_s = (uint16_t)IR_A(ir_word);
+    IR_PUBLISH_IP();
+    _PyRop_UnboundLocal(frame, local_s);
+    PROCESS_ERROR_AT(RAISE, 132, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_LocalDelete_Checked_Unbound)
+#endif
+
         TARGET(LocalDelete_Checked) {
             // LocalDelete.Checked (shared)
             int opcode = ROP_HANDLER_LocalDelete_Checked;
@@ -38545,32 +38606,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_LocalRead_Checked_Unbound)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_LocalDelete_Checked);
             PyValue *const home_local = &IR_SLOT(IR_A(ir_word));
-            PyValue ret1;
+            PyValueBorrow m;
+            bool present;
             PyValue old_local;
-            PyValue old;
-            IR_PUBLISH_IP();
-            ret1 = _PyRop_DeleteLocal(frame, home_local);
-            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-                goto rop_LocalDelete_Checked_Failed;
+            uint16_t local_s;
+            m = PyValue_Borrow(IR_HOME_LOAD(home_local, A, 0));
+            present = _PyValue_BorrowPresent(m);
+            if (Py_UNLIKELY(!(present))) {
+                goto rop_LocalDelete_Checked_Unbound;
             }
-            old = ret1;
             old_local = IR_HOME_LOAD(home_local, A, 0);
             IR_HOME_WRITE(home_local, A, 0, PyValue_NULL);
             ROP_TAIL_CLOSE(old_local, rop_LocalDelete_Checked_Tail0_0);
-            ROP_TAIL_CLOSE(old, rop_LocalDelete_Checked_Tail0_1);
             DISPATCH();
             rop_LocalDelete_Checked_Tail0_0:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old_local);
-            goto rop_LocalDelete_Checked_Tail0_Rest1;
-            rop_LocalDelete_Checked_Tail0_1:
-            ROP_TAIL_PARK_FIRST(old);
-            goto rop_LocalDelete_Checked_Tail0_Rest2;
-            rop_LocalDelete_Checked_Tail0_Rest1:
-            ROP_TAIL_PARK(old);
-            rop_LocalDelete_Checked_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
-            rop_LocalDelete_Checked_Failed:
-            PROCESS_ERROR_AT(RAISE, 132, this_instr);
+            rop_LocalDelete_Checked_Unbound:
+            IR_OUTLINE_GOTO(Cold_LocalDelete_Checked_Unbound);
         }
 
         TARGET(Move_Transfer) {

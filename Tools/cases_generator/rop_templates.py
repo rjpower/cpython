@@ -457,6 +457,8 @@ class Builder:
             return [Op(Code.USE, dst=dst, aux=self.operand(args[0].name), rep=rep)]
         if callee == rop_check.TAKE:
             return [Op(Code.TAKE, dst=dst, aux=self.operand(args[0].name), rep=rep)]
+        if callee == rop_check.EVICT:
+            return [self.unsupported("own.Evict: the trace compiler does not vacate a local")]
         if callee in ("own.Dup", "own.Close"):
             return [Op(Code.OP, rop_trace_ops.op_id(callee), dst, [self.arg(args[0])], rep=rep,
                        consume=int(callee == "own.Close"))]

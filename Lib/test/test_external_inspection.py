@@ -165,14 +165,14 @@ def _wait_for_n_signals(sock, signal_pattern, count, timeout=SHORT_TIMEOUT):
 
 
 @contextmanager
-def _managed_subprocess(args, timeout=SHORT_TIMEOUT):
+def _managed_subprocess(args, timeout=SHORT_TIMEOUT, env=None):
     """
     Context manager for subprocess lifecycle management.
 
     Ensures process is properly terminated and cleaned up even on exceptions.
     Uses graceful termination first, then forceful kill if needed.
     """
-    p = subprocess.Popen(args)
+    p = subprocess.Popen(args, env=env)
     try:
         yield p
     finally:
@@ -1954,7 +1954,12 @@ def leaf(depth):
 while True:
         leaf(300)
 """
-        with _managed_subprocess([sys.executable, "-c", script]) as process:
+        # Tracing's test modes run a recursive call in a trace as a nested
+        # activation of the evaluator, which the unwinder rightly marks
+        # <native>; the child runs tracing's default mode
+        env = {k: v for k, v in os.environ.items() if k != "PYTHON_TRACE"}
+        with _managed_subprocess([sys.executable, "-c", script],
+                                 env=env) as process:
             for _ in busy_retry(SHORT_TIMEOUT):
                 try:
                     unwinder = RemoteUnwinder(

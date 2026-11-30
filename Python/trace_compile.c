@@ -1203,12 +1203,14 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
             uint16_t v = op->dst == _PyTRACE_TPL_NO_VALUE ? 0 : TPL_VALUE(c->tpl, op->dst);
             _PyTraceRef keeper;
             uint8_t own = own_of(c, op->dst, rep, &keeper);
-            if (own == _PyTRACE_OWN_BORROWED) {
-                /* A pure row's word owns no count: it is inline or immortal */
-                own = _PyTRACE_OWN_UNCOUNTED;
+            if (own == _PyTRACE_OWN_BORROWED && n && c->ir->ins[args[0]].rep == _PyTRACE_REP_PTR) {
+                /* A pure row's borrowed word (val.FromObject) is the
+                 * object's, which may be counted: its keeper is the pointer
+                 * it views, so an own.Dup of it takes a count */
+                keeper = args[0];
             }
-            r = emit_pure(c, op->op, _PyTRACE_REP_NONE, (uint8_t)_PyTRACE_TPLV_KIND(v), own,
-                          0, 0, args, n);
+            r = emit(c, op->op, _PyTRACE_REP_NONE, (uint8_t)_PyTRACE_TPLV_KIND(v), own,
+                     keeper, _PyTRACE_NO_SNAP, 0, 0, args, n);
         }
         else if ((r = allocated_field(c, op, args, n, imm)) != _PyTRACE_NO_REF) {
             /* The init field its allocator set from its size operand */

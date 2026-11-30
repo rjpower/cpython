@@ -746,6 +746,10 @@ static int
 check_borrow(pass_check *pc, _PyTraceRef v, uint32_t k)
 {
     const _PyTraceIns *ins = &pc->ir->ins[v];
+    while (ins->op == _PyTRACE_OP_val_FromObject) {
+        v = _PyTraceIR_Args(pc->ir, ins)[0];
+        ins = &pc->ir->ins[v];
+    }
     if (ins->op != _PyTRACE_OP_obj_LoadField || ins->rep != _PyTRACE_REP_WORD ||
         ins->own != _PyTRACE_OWN_BORROWED) {
         return 0;

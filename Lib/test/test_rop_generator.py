@@ -56,7 +56,7 @@ extern primitive val.IsInt(%v: B)
     contract: "c");
 
 arm py.F.Copy shared
-  effects(writes, releases)
+  effects(writes(*), releases)
   feedback()
   exits(next, miss)
 {
@@ -70,7 +70,7 @@ arm py.F.Copy shared
 }
 
 arm py.F.Any shared
-  effects(writes, releases)
+  effects(writes(*), releases)
   feedback()
   exits(next)
 {
@@ -97,7 +97,7 @@ family py.Leak(x: Src)
   exits(next);
 
 arm py.Leak.Owner split
-  effects(reads, writes)
+  effects(reads, writes(*))
   feedback()
   exits(next)
 {

@@ -78,7 +78,7 @@ leaf @run_extension(%f: Fb<Binary>, %a: B, %b: B)
 
 macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cases(run(), cold changed(%t: Ticket<Binary>))
-  effects(reads, writes)
+  effects(reads, writes(BinaryEntry.descr, Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -124,7 +124,7 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
 }
 
 arm py.Add.Int inline over(locals: TLL, TTL; rest)
-  effects(writes, allocates, releases on (dst))
+  effects(writes(Frame.slots), allocates, releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, int))
@@ -150,7 +150,7 @@ arm py.Add.Int inline over(locals: TLL, TTL; rest)
 
 // Two admitted float or inline numbers: the sum is a float
 arm py.Add.Float shared over(locals: TTT; rest)
-  effects(writes, allocates, releases on (dst))
+  effects(writes(Frame.slots), allocates, releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, float))
@@ -174,7 +174,7 @@ arm py.Add.Float shared over(locals: TTT; rest)
 
 // Two exact strings
 arm py.Add.Text shared
-  effects(reads(Object.type), writes, allocates, releases on (dst))
+  effects(reads(Object.type), writes(Frame.slots), allocates, releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, str))

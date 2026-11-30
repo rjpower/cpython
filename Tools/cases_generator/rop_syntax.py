@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TypeVar
 
 import lexer
+import rop_layouts
 from lexer import Token
 from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole,
                          FrameRole, Keeps, LayoutRole, Mutability,
@@ -856,11 +857,17 @@ class Parser:
             self.expect(")")
             nodrain = True
         elif self.accept("("):
-            fields = self.nonempty(")", self.alias_class)
+            fields = self.nonempty(")", self.effect_class)
         on: tuple[str, ...] = ()
         if self.accept("on"):
             on = self.names()
         return EffectDecl(effect, on, tok.span, fields, nodrain)
+
+    def effect_class(self) -> str:
+        """`L.f`, `L.*` or `*`, every field"""
+        if self.accept("*"):
+            return rop_layouts.ANY_FIELD
+        return self.alias_class()
 
     def alias_class(self) -> str:
         """`L.f` or `L.*`"""

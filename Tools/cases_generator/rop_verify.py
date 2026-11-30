@@ -360,9 +360,9 @@ def fields_covered(declared: tuple[EffectDecl, ...], e: Effect,
     if any((d.effect == e and not d.fields and (nodrain or not d.nodrain))
            or e in COVERS.get(d.effect, ()) for d in declared):
         return True
-    if fields is None:
-        return False
     named = [f for d in declared if d.effect == e for f in d.fields]
+    if fields is None:
+        return rop_layouts.ANY_FIELD in named
     return all(rop_layouts.field_covered(named, f) for f in fields)
 
 
@@ -376,6 +376,8 @@ def written_fields(c: Contract) -> frozenset[str] | None:
         if Effect.writes in COVERS.get(d.effect, ()):
             return None
         if d.effect == Effect.writes:
+            if rop_layouts.ANY_FIELD in d.fields:
+                return None
             out |= set(d.fields)
     return frozenset(out)
 
@@ -1915,7 +1917,7 @@ def do_publish(w: Walk, st: State, s: Publish) -> None:
     effects: frozenset[Effect] = frozenset()
     if s.bindings or spents:
         effects |= {Effect.writes}
-        use_effect(w, st, Effect.writes, s.span, what)
+        use_effect(w, st, Effect.writes, s.span, what, HOME_SLOTS)
     if releases:
         effects |= {Effect.releases}
         use_effect(w, st, Effect.releases, s.span, f"{what} ({', '.join(releases)})")

@@ -426,7 +426,7 @@ macro obj.ClassifyContains(%c: B)
 
 macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<Relation>)
   cases(run(), cold changed(%t: Ticket<Compare>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -469,7 +469,7 @@ macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<
 
 macro fb.AdaptBeforeUseContains(%f: Fb<Contains>, item: Src, container: Src)
   cases(run(), cold changed(%t: Ticket<Contains>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -499,7 +499,7 @@ macro fb.AdaptBeforeUseContains(%f: Fb<Contains>, item: Src, container: Src)
 // A fused test chooses among the arms of either kind of test
 macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchTest>)
   cases(run(), cold changed(%t: Ticket<Compare>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -564,7 +564,7 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
 // constant
 
 arm py.Compare.Int shared over(relation: LT, LE, EQ, NE, GT, GE)
-  effects(writes, releases on (dst))
+  effects(writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, bool))
@@ -585,7 +585,7 @@ arm py.Compare.Int shared over(relation: LT, LE, EQ, NE, GT, GE)
 }
 
 arm py.Compare.Float shared over(relation: LT, LE, EQ, NE, GT, GE)
-  effects(writes, releases on (dst))
+  effects(writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, bool))
@@ -605,7 +605,7 @@ arm py.Compare.Float shared over(relation: LT, LE, EQ, NE, GT, GE)
 
 // Only the equality relations: the order of strings is the generic arm's
 arm py.Compare.Str shared over(relation: EQ, NE)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, bool))
@@ -769,7 +769,7 @@ arm py.TestBranch.Identity inline over(locals: TT; rest)
 // The compare tests: an arm per test (`over(test: ...)`), the test its
 // constant; the sense stays the word's
 arm py.TestBranch.Int shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TEST_GT, TEST_GE) over(locals: TEST_NE.LL, TEST_NE.TT, TEST_NE.TL, TEST_EQ.TT, TEST_GT.TL, TEST_GT.LL, TEST_LE.LL; rest)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots), releases)
   feedback()
   exits(next, branch, miss)
 {
@@ -795,7 +795,7 @@ arm py.TestBranch.Int shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TEST
 }
 
 arm py.TestBranch.Float shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TEST_GT, TEST_GE)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots), releases)
   feedback()
   exits(next, branch, miss)
 {
@@ -820,7 +820,7 @@ arm py.TestBranch.Float shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TE
 
 // Only the equality tests: the order of strings is the generic arm's
 arm py.TestBranch.Str shared over(test: TEST_EQ, TEST_NE)
-  effects(reads, writes, releases)
+  effects(reads, writes(Frame.slots), releases)
   feedback()
   exits(next, branch, miss)
 {

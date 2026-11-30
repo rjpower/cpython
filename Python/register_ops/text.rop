@@ -24,7 +24,7 @@ point py.BuildText.Done(current, next_head, clear) keep() spent(parts) defs(dst)
 
 leaf @join_text(parts: Span<Src>)
   -> O
-  effects(writes, allocates, releases(nodrain))
+  effects(writes(Frame.slots), allocates, releases(nodrain))
   spends(parts)
   ensures(result.obj.IsExact(result, str))
   c _PyRop_JoinText as value_or_null
@@ -34,7 +34,8 @@ leaf @join_text(parts: Span<Src>)
             "_Py_BuildString_ValueSteal did.",
     contract: "Every piece is spent on every outcome and closed after the join, which may queue a"
               "finalizer. NULL with an exception set when a piece is not a str or memory runs out."
-              "Drains nothing: its closes queue finalizers for a later drain point.");
+              "Drains nothing: its closes queue finalizers for a later drain point."
+              "Writes: the items' homes (_PyRop_JoinText); the new string is unpublished.");
 
 leaf @build_interpolation(parts: Span<Src>, %flags: U8)
   cases(ok(%z: O), err(%e: Err))
@@ -60,7 +61,7 @@ leaf @build_template(parts: Span<Src>)
               "(asserted). NULL with an exception set on failure.");
 
 arm py.BuildText.Join shared select(join)
-  effects(writes, allocates, releases on (dst))
+  effects(writes(Frame.slots), allocates, releases on (dst))
   feedback()
   exits(next)
   ensures(next.obj.IsExact(dst, str))

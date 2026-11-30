@@ -71,24 +71,26 @@ point py.Reraise.Origin(current, saved_origin, pending) keep(lasti) spent(exc) d
 // before it fires its event
 leaf @set_origin(%f: Frame, x: Src)
   -> Unit
-  effects(writes)
+  effects(writes(Frame.*))
   c _PyRop_SetOrigin as unit
   evidence(
     review: "the former RERAISE: frame->instr_ptr = INSTR_AT_OFFSET(lasti).",
     contract: "Writes the frame's instruction pointer; a value that is not a tagged index leaves"
-              "it alone. No failure, no callback.");
+              "it alone. No failure, no callback."
+              "Writes: the frame's instr_ptr (_PyRop_SetOrigin); no declared field.");
 
 // Closes the owner of one operand with the pending exception set aside
 leaf @retire_failed_operand(%f: Frame, x: Src, %e: Err)
   -> Err
-  effects(writes, releases(nodrain))
+  effects(writes(Frame.slots), releases(nodrain))
   spends(x)
   c _PyRop_RetireFailedOperand as handle
   evidence(
     review: "ceval_call.h: _PyRop_RetireFailedArgs for one operand.",
     contract: "Takes the home and closes it. The exception is pending"
               "again on return."
-              "Drains nothing: its closes queue finalizers for a later drain point.");
+              "Drains nothing: its closes queue finalizers for a later drain point."
+              "Writes: the temporary's home, emptied by _PyFrame_TakeHome; the pending exception is set aside and put back.");
 
 arm py.Reraise.Plain split select(absent)
   effects(writes, releases, runs_python, raises)
@@ -127,15 +129,16 @@ point py.ExceptEnter.Done(current, next_head, handled) keep() spent(exc) defs(pr
 // (None when there is none), and a new reference to `x` installed
 leaf @swap_handled(%t: Thread, x: Src)
   -> O
-  effects(reads, writes)
+  effects(reads, writes(Thread.*, Gen.*))
   c _PyRop_SwapHandled as value
   evidence(
     review: "the former PUSH_EXC_INFO: _PyErr_StackItemTakeValue, then the new reference in"
             "exc_info->exc_value.",
-    contract: "Reads and writes the exception state; no failure, no callback.");
+    contract: "Reads and writes the exception state; no failure, no callback."
+              "Writes: the thread's exc_info value, or the running generator's gi_exc_state (_PyRop_SwapHandled); no declared field.");
 
 arm py.ExceptEnter.Install shared
-  effects(reads, writes, releases on (prev, held))
+  effects(reads, writes(Frame.slots, Gen.*, Thread.*), releases on (prev, held))
   feedback()
   exits(next)
 {

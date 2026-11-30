@@ -526,10 +526,14 @@ def layout_checks(layouts: Layouts) -> list[str]:
 
 # Field alias classes (jit.md §3.6)
 
+# The spelling of "any field of any layout" in a `writes(*)` or `reads(*)`
+ANY_FIELD = "*"
+
+
 def field_covered(declared: Iterable[str], path: str) -> bool:
-    """A field `L.f` is in a declared alias class list (`L.f` or `L.*`)"""
+    """A field `L.f` is in a declared alias class list (`L.f`, `L.*` or `*`)"""
     layout = path.partition(".")[0]
-    return any(d == path or d == f"{layout}.*" for d in declared)
+    return any(d == path or d == f"{layout}.*" or d == ANY_FIELD for d in declared)
 
 
 def meets(written: frozenset[str] | None, fields: frozenset[str]) -> bool:

@@ -1094,7 +1094,7 @@ def check_point(c: Checker, p: Point) -> None:
 
 def check_contract(c: Checker, contract: Contract, definition: str,
                    params: tuple[Param, ...], edges: Mapping[str, tuple[Param, ...]],
-                   exits_allowed: bool) -> None:
+                   exits_allowed: bool, opaque: bool = False) -> None:
     effects = [e.effect for e in contract.effects]
     if len(set(effects)) != len(effects):
         c.report(contract.span, definition, "an effect is listed twice")
@@ -1127,6 +1127,17 @@ def check_contract(c: Checker, contract: Contract, definition: str,
     if Effect.switches_frame in effects and Effect.runs_python not in effects:
         c.report(contract.span, definition, "switches_frame pushes or "
                  "suspends a frame, which runs Python: declare runs_python")
+    # A row that runs Python writes every field already; any other row names
+    # the fields it writes.  The generator computes the set for a visible
+    # body, so a bare `writes` states nothing; a body that calls a
+    # `writes(*)` row declares `writes(*)` itself.
+    if not set(effects) & {Effect.runs_python, Effect.polls, Effect.switches_frame}:
+        for e in contract.effects:
+            if e.effect is Effect.writes and not e.fields:
+                how = ("name the fields it writes, or declare writes(*) with the reason in "
+                       "its contract evidence" if opaque else
+                       "name the fields its body and callees write")
+                c.report(e.span, definition, f"a bare writes means every field: {how}")
     names = {p.name for p in params}
     for e in contract.effects:
         for n in e.on:
@@ -1190,6 +1201,8 @@ def check_alias_classes(c: Checker, e: EffectDecl, definition: str) -> None:
         c.report(e.span, definition, f"{e.effect.value}(...): only reads and writes "
                  "name fields")
     for path in e.fields:
+        if path == rop_layouts.ANY_FIELD:
+            continue
         layout, _, name = path.partition(".")
         if layout not in c.layouts.by_name:
             c.report(e.span, definition, f"{e.effect.value}({path}): no layout {layout}")
@@ -1246,7 +1259,8 @@ def check_extern(c: Checker, x: Extern) -> None:
         return
     check_params(c, x.params, x.name)
     check_result(c, x.result, x.name, x.params)
-    check_contract(c, x.contract, x.name, x.params, result_cases(x.result), False)
+    check_contract(c, x.contract, x.name, x.params, result_cases(x.result), False,
+                   opaque=True)
     check_no_dst(c, x.params, x.name)
     check_declared_cases(c, x.name, x.result)
     if x.pure:
@@ -1305,6 +1319,11 @@ def check_extern(c: Checker, x: Extern) -> None:
                      f"{', '.join(EVIDENCE_KEYS)}")
     if len(set(keys)) != len(keys):
         c.report(x.c.span, x.name, "an evidence item is given twice")
+    wild = rop_layouts.ANY_FIELD in [f for e in x.contract.effects
+                                     if e.effect is Effect.writes for f in e.fields]
+    if wild and not any(e.key == "contract" and "writes(*)" in e.text for e in x.c.evidence):
+        c.report(x.c.span, x.name, "writes(*) needs its reason in the contract evidence, "
+                 "as `writes(*): <why the fields cannot be named>`")
     missing = [k for k in EVIDENCE_KEYS if k not in keys]
     if missing:
         c.report(x.c.span, x.name, f"c {x.c.symbol} needs evidence: "

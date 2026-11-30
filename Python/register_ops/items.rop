@@ -97,7 +97,7 @@ leaf @value_store_slice(%c: B, %a: B, %b: B, %v: B)
 // home and closed on every path, a local is left as it is.
 leaf @slice_from_parts(parts: Span<Src>)
   -> O
-  effects(allocates, writes, releases(nodrain))
+  effects(allocates, writes(Frame.slots), releases(nodrain))
   spends(parts)
   c _PyRop_SliceFromParts as value_or_null
   evidence(
@@ -105,7 +105,8 @@ leaf @slice_from_parts(parts: Span<Src>)
             "BUILD_SLICE's DECREF_INPUTS, before the error is raised.",
     contract: "Two or three parts. The slice takes counts of its own; a finalizer may be queued"
               "when a temporary closes. The pending error is set aside while it does."
-              "Drains nothing: its closes queue finalizers for a later drain point.");
+              "Drains nothing: its closes queue finalizers for a later drain point."
+              "Writes: the temporary parts' homes (_PyFrame_TakeHome); the new slice is unpublished.");
 
 // Each macro runs its row once on the operands as read before the call
 macro frame.GetitemAtOrigin(%a0: B, %a1: B)
@@ -237,14 +238,15 @@ macro obj.GetItemFrameClaimable(%t: Thread, %o: B)
 
 leaf @push_getitem(%t: Thread, %f: Frame, %at: Site, o: Src, k: Src)
   -> NewFrame
-  effects(reads, writes, releases(nodrain))
+  effects(reads, writes(Frame.*, Thread.*), releases(nodrain))
   spends(o, k)
   c _PyRop_PushGetItem as pointer
   evidence(
     review: "bytecodes.c _BINARY_OP_SUBSCR_INIT_CALL: the frame of the cached __getitem__, with"
             "the container and the subscript moved into its first two slots.",
     contract: "Infallible after the guards. A local operand is counted."
-              "Drains nothing: its closes queue finalizers for a later drain point.");
+              "Drains nothing: its closes queue finalizers for a later drain point."
+              "Writes: the caller's container and subscript homes, the new frame and the thread's arena (_PyRop_PushGetItem, _PyFrame_PushUnchecked).");
 
 arm py.GetItem.Getitem split
   effects(runs_python, reads, writes, releases, switches_frame)
@@ -368,7 +370,7 @@ arm py.SliceWrite.Generic shared
 }
 
 arm py.BuildSlice.Generic shared
-  effects(allocates, writes, releases on (dst))
+  effects(allocates, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next)
 {
@@ -543,12 +545,13 @@ leaf @dict_assign_slot(%v: B)
 // The first probe of an exact dict by an inline int, which runs no Python
 leaf @dict_first_probe(%v: B, %k: B)
   cases(hit(%z: O), absent())
-  effects(reads, writes)
+  effects(reads)
   c _PyRop_DictFirstProbe as bool_out_hit
   evidence(
     review: "Reviewed IT. dictobject.c _PyDict_TryGetFirstProbeValue.",
     contract: "A hit gives a new owner of the value; declining leaves everything as it was. No"
-              "hash or equality callback.");
+              "hash or equality callback."
+              "Writes: nothing: _PyDict_TryGetFirstProbeValue reads the dictionary and counts the value.");
 
 // Stores a value into a list slot under the list's lock, as the old
 // _STORE_SUBSCR_LIST_INT did: check the bounds again under the lock and swap
@@ -628,27 +631,29 @@ macro frame.DictStoreAtOrigin(%a0: B, %a1: B, %a2: B)
 // Adaptation (specialize.c): the evidence is the old nomination, collected
 leaf @classify_getitem(%f: Fb<Item>, %v: B, %k: B)
   cases(list_index(), tuple_index(), ascii(), unicode_char(), dict(), list_slice(), getitem(), none())
-  effects(reads, writes)
+  effects(reads, writes(ItemEntry.*, Type.version, HeapType.*, Function.version, Code.*))
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyGetItem as case_index
   evidence(
     review: "Reviewed IT. specialize.c: the NB_SUBSCR case of the old specialize_binary_op, its"
             "nomination collected as classify_call does.",
     contract: "Writes the site's entry (the operand type versions) and sets no handler. No Python"
-              "runs.");
+              "runs."
+              "Writes: the site's entry (item_record), type and function versions, the heap type's cached __getitem__ and its version (_PyType_CacheGetItemForSpecialization) and the lowering of its code.");
 
 leaf @classify_setitem(%f: Fb<Item>, %v: B, %k: B)
   cases(list_index(), dict(), none())
-  effects(reads, writes)
+  effects(reads, writes(ItemEntry.*, Type.version))
   feedback(read(entry), write(entry))
   c _PyRop_ClassifySetItem as case_index
   evidence(
     review: "Reviewed IT. specialize.c: the old _Py_Specialize_StoreSubscr, collected.",
-    contract: "Writes the site's entry and sets no handler. No Python runs.");
+    contract: "Writes the site's entry and sets no handler. No Python runs."
+              "Writes: the site's entry (item_record) and the type version tags (fb_type_version).");
 
 macro fb.AdaptBeforeUseGetitem(%f: Fb<Item>, o: Src, k: Src)
   cases(run(), cold changed(%t: Ticket<Item>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Function.version, HeapType.*, ItemEntry.*, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -697,7 +702,7 @@ macro fb.AdaptBeforeUseGetitem(%f: Fb<Item>, o: Src, k: Src)
 
 macro fb.AdaptBeforeUseSetitem(%f: Fb<Item>, o: Src, k: Src)
   cases(run(), cold changed(%t: Ticket<Item>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, ItemEntry.*, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -724,7 +729,7 @@ macro fb.AdaptBeforeUseSetitem(%f: Fb<Item>, o: Src, k: Src)
 // Arms
 
 arm py.GetItem.ListIndex inline over(locals: TLL, LLL; rest) entry(list_index)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
 {
@@ -746,7 +751,7 @@ arm py.GetItem.ListIndex inline over(locals: TLL, LLL; rest) entry(list_index)
 }
 
 arm py.GetItem.TupleIndex inline over(locals: TTL, TLL; rest) entry(tuple_index)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
 {
@@ -766,7 +771,7 @@ arm py.GetItem.TupleIndex inline over(locals: TTL, TLL; rest) entry(tuple_index)
 }
 
 arm py.GetItem.Ascii inline entry(ascii)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
 {
@@ -786,7 +791,7 @@ arm py.GetItem.Ascii inline entry(ascii)
 }
 
 arm py.GetItem.UnicodeAsciiChar inline entry(unicode_char)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
 {

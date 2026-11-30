@@ -40,14 +40,15 @@ leaf @load_global(%f: Frame, %n: Name)
 // entry the classification wrote.
 leaf @classify_global(%fr: Frame, %at: Site, %f: Fb<Global>, %n: Name)
   cases(module(%r: Recipe<Global>), builtin(%r: Recipe<Global>), none())
-  effects(reads, writes)
+  effects(reads, writes(GlobalEntry.*, DictKeys.version, Dict.watcher_tag))
   feedback(read(entry), write(entry))
   c _PyGlobal_Classify as case_index
   evidence(
     review: "specialize.c global_classify_lock_held: the old specialize_load_global_lock_held"
             "without its handler choice.",
     contract: "Writes the site's entry only for a nominated arm, assigns keys versions and watches"
-              "the dictionaries. No Python runs: the lookups are by index.");
+              "the dictionaries. No Python runs: the lookups are by index."
+              "Writes: the site's entry, the keys version of the globals and builtins (_PyDict_GetKeysVersionForCurrentState) and their watcher bits (PyDict_Watch, Dict.watcher_tag is the nearest class).");
 
 // The site's recipe when its entry holds the evidence of the arm
 macro fb.AdmittedGlobalModule(%f: Fb<Global>)
@@ -156,7 +157,7 @@ macro frame.BuiltinSlot(%fr: Frame, %r: Recipe<Global>)
 // nominate by evidence.
 macro fb.AdaptBeforeUseGlobal(%f: Fb<Global>, %n: Name)
   cases(run(), cold changed(%t: Ticket<Global>))
-  effects(reads, writes)
+  effects(reads, writes(Code.*, Dict.watcher_tag, DictKeys.version, GlobalEntry.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -200,7 +201,7 @@ arm py.GlobalRead.Generic shared
 }
 
 arm py.GlobalRead.Module inline over(locals: T; rest) entry(module)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry.globals_version), read(entry.index))
   exits(next, miss)
 {
@@ -215,7 +216,7 @@ arm py.GlobalRead.Module inline over(locals: T; rest) entry(module)
 }
 
 arm py.GlobalRead.Builtin inline over(locals: T; rest) entry(builtin)
-  effects(reads, writes, releases on (dst))
+  effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry.globals_version), read(entry.builtins_version), read(entry.index))
   exits(next, miss)
 {

@@ -153,13 +153,13 @@ PyAPI_FUNC(PyObject *) _PyRop_StageIterable(PyValue *source, int before,
                                              int after, Py_ssize_t count);
 PyAPI_FUNC(PyObject *) _PyRop_StageList(PyValue *source, Py_ssize_t n);
 
-/* The items of the exact tuple of n items in the source home (Unpack.Tuple).
- * A span longer than a park holds a count: a park's closes may close a
- * local source that a destination displaced. */
+/* The items of the exact tuple of n items v, borrowed from the source home
+ * (Unpack.Tuple).  A span longer than a park holds a count: a park's closes
+ * may close a local source that a destination displaced. */
 static inline Py_ALWAYS_INLINE _PyRopItems
-_PyRop_UnpackTuple(PyValue *source_home, size_t n)
+_PyRop_UnpackTuple(PyValueBorrow v, size_t n)
 {
-    PyObject *seq_o = PyValue_AsKnownObjectBorrow(PyValue_Borrow(*source_home));
+    PyObject *seq_o = PyValue_AsKnownObjectBorrow(v);
     assert(PyTuple_CheckExact(seq_o) && (size_t)PyTuple_GET_SIZE(seq_o) == n);
     return (_PyRopItems){_PyTuple_ITEMS(seq_o),
                          n > _PY_ROP_PARK ? Py_NewRef(seq_o) : NULL,

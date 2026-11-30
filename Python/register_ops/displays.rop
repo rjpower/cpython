@@ -398,16 +398,16 @@ macro obj.ListHasLength(%v: B, %n: Size)
 // The items, in target order.  The list's length is checked again in the
 // critical section that reads it; a list that changed since the guard goes
 // the generic way, which raises what the generic arm raises.
-leaf @tuple_items(source: Src, %n: Size)
+leaf @tuple_items(%v: B, %n: Size)
   -> Span<O>
   effects(reads)
   c _PyRop_UnpackTuple as handle inline
   evidence(
     review: "pycore_rop_rows.h _PyRop_UnpackTuple: the old _UNPACK_SEQUENCE_TUPLE: the tuple's"
             "items, which the publish duplicates.",
-    contract: "Reads the source home and keeps it. The n items of the tuple, held by the source"
-              "(and by a count of the tuple when n is more than a park). No memory, no failure, no"
-              "callback.");
+    contract: "The source's value, borrowed: its home keeps it. The n items of the tuple, held by"
+              "the source (and by a count of the tuple when n is more than a park). No memory, no"
+              "failure, no callback.");
 
 leaf @list_items(source: Src, %n: Size)
   cases(ok(%vals: Span<O>), err(%e: Err))
@@ -489,7 +489,7 @@ arm py.Unpack.Generic shared
   obj.UnpackShape %source_v, %count1 -> tuple ^Tuple, list ^List, cold other ^Iterable
 ^Tuple:
   %count2 = val.Count dsts : Size
-  %tuple_items = call.Leaf @tuple_items(source, %count2) : Span<O>
+  %tuple_items = call.Leaf @tuple_items(%source_v, %count2) : Span<O>
   cf.Goto ^Finish(%tuple_items)
 ^List:
   %count3 = val.Count dsts : Size
@@ -515,7 +515,7 @@ arm py.Unpack.Tuple shared entry(tuple)
   %tuple_has_length = obj.TupleHasLength %v, %count : Bool
   cf.Check %tuple_has_length
   %count1 = val.Count dsts : Size
-  %vals = call.Leaf @tuple_items(source, %count1) : Span<O>
+  %vals = call.Leaf @tuple_items(%v, %count1) : Span<O>
   frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.Unpack.Done
   cf.Exit next
 }

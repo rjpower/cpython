@@ -33,7 +33,7 @@ from typing import TextIO
 
 from generators_common import write_header as write_generated_header
 from rop_catalog import (CONVENTIONS, CReturn, CSource, Effect, Handle, RowKind, Scalar,
-                         SchemaCtor)
+                         SchemaCtor, Wrap)
 from rop_cgen import TOKENS, Unsupported, c_type, row_signature
 from rop_check import Program, allocator_name
 from rop_eval_table import INTEGERS, result_c_type, test_c
@@ -250,6 +250,12 @@ def row_copy(x: Extern, program: Program) -> RowCopy:
                              if words else Rep.NONE)
     elif conv.returns is CReturn.void:
         cases.append(Rep.NONE)
+    elif x.result.type == SPAN_O:
+        # A span of owners (_PyRopItems): its items, borrowed from the
+        # container, when it holds nothing; a span that holds its container
+        # (a count of it, or a staged copy) is a second case with the hold
+        cases += [Rep.PTR, Rep.WORD]
+        owned = 0b10
     else:
         rt = x.result.type
         owned = int(is_owner(rt))
@@ -298,6 +304,13 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
         lines += [f"    {call};", "    return (_PyTraceRet){0, 0};", "}"]
         return lines
     lines.append(f"    {ret} r = {call};")
+    if not isinstance(x.result, Cases) and x.result.type == SPAN_O:
+        lines += ["    if (r.hold == NULL) {",
+                  "        return (_PyTraceRet){0, (uint64_t)(uintptr_t)r.items};",
+                  "    }",
+                  "    return (_PyTraceRet){1, (uint64_t)PyValue_FromObjectSteal(r.hold).bits};",
+                  "}"]
+        return lines
     if conv.indexed:
         payload = payload_c(out_ctype, "o") if out_ctype is not None else "0"
         lines += [f"    return (_PyTraceRet){{(int64_t)r, {payload}}};", "}"]
@@ -330,6 +343,9 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
     return lines
 
 
+# A row's span of owners (Span<O>, C _PyRopItems)
+SPAN_O = WrapType(Wrap.Span, HandleType(Handle.O))
+
 # The writes of every field: a bare `writes`, or `runs_python`
 ALL_FIELDS = None
 
@@ -354,6 +370,9 @@ class Entry:
     # No effects, no feedback, and not a leaf unless a `pure leaf`: equal
     # operands give an equal result (jit.md 3.7), so it folds and CSEs
     pure: bool = False
+    # An allocator row: the init field ("Layout.field") that it sets from
+    # its size operand, its layout's `alloc(SYM sets(f))`
+    sets: str | None = None
 
 
 def field_index(program: Program) -> dict[str, int]:
@@ -430,7 +449,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
     copies: list[RowCopy] = []
     refused: list[str] = []
     index = field_index(program)
-    allocators = {allocator_name(lay.name) for lay in program.layouts.by_name.values()
+    allocators = {allocator_name(lay.name): lay for lay in program.layouts.by_name.values()
                   if lay.alloc is not None}
     for op in (*BUILTIN_OPS, *TRACE_OPS):
         lowering = Lowering.MACHINE if op.name in MACHINE else Lowering.NONE
@@ -452,6 +471,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
             entries.append(Entry(name, (), (Rep.NONE,), effects, Lowering.NONE, **contract))
             continue
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
+                        sets=allocator_set(program, allocators.get(x.name)),
                         pure=not effects and not x.contract.feedback
                         and (x.kind is not RowKind.leaf or x.pure))
         # A row lowered to machine code keeps its copy: the log compiler
@@ -461,6 +481,17 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
                              copy=len(copies), owned=copy.owned, **contract))
         copies.append(copy)
     return entries, copies, refused
+
+
+def allocator_set(program: Program, lay: Layout | None) -> str | None:
+    """The init field ("Layout.field") that layout lay's allocator sets from
+    its size operand (rop_layouts.allocator_sets), or None"""
+    if lay is None:
+        return None
+    sets = sorted(rop_layouts.allocator_sets(program.layouts, lay.name))
+    if len(sets) > 1:
+        raise Unsupported(f"layout {lay.name}: the op table names one field an allocator sets")
+    return sets[0] if sets else None
 
 
 def check(program: Program) -> list[str]:
@@ -568,6 +599,12 @@ def effects_text(effects: frozenset[Effect]) -> str:
     return " | ".join(bits) if bits else "0"
 
 
+def sets_text(sets: str | None) -> str:
+    if sets is None:
+        return "_PyTRACE_FIELD_COUNT"
+    return field_id(*sets.split("."))
+
+
 def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     write_generated_header(__file__, sources, out)
     entries, copies, refused = table(program)
@@ -583,7 +620,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
                   f'{call}, {len(e.tests)}, {tests_text(e.tests)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
-                  f'{int(e.pure)}}},\n')
+                  f'{int(e.pure)}, {sets_text(e.sets)}}},\n')
     out.write("};\n\nconst _PyTraceFieldInfo _PyTrace_Fields[_PyTRACE_FIELD_COUNT] = {\n")
     for lay, f in fields(program):
         shape = field_shape(f.kind)

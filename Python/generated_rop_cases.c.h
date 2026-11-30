@@ -2939,7 +2939,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     goto rop_Unpack_Generic_unpack_shape1_NotTuple;
     rop_Unpack_Generic_unpack_shape1_Tuple:
     count2 = (Py_ssize_t)IR_A(ir_word);
-    tuple_items = _PyRop_UnpackTuple(home_source, count2);
+    tuple_items = _PyRop_UnpackTuple(source_v, count2);
     vals = tuple_items;
     rop_Unpack_Generic_Finish:
     if (!(ir_word & IR_F_LOCAL_B)) {
@@ -3296,7 +3296,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape1_Other)
             goto rop_Unpack_Generic_unpack_shape1_NotTuple;
             rop_Unpack_Generic_unpack_shape1_Tuple:
             count2 = (Py_ssize_t)IR_A(ir_word);
-            tuple_items = _PyRop_UnpackTuple(home_source, count2);
+            tuple_items = _PyRop_UnpackTuple(source_v, count2);
             vals = tuple_items;
             rop_Unpack_Generic_Finish:
             if (!(ir_word & IR_F_LOCAL_B)) {
@@ -18864,7 +18864,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
                 JUMP_TO_PREDICTED(Unpack_Generic);
             }
             count1 = (Py_ssize_t)IR_A(ir_word);
-            vals = _PyRop_UnpackTuple(home_source, count1);
+            vals = _PyRop_UnpackTuple(v, count1);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_source = IR_HOME_TAKE(home_source, B, 0);
             }

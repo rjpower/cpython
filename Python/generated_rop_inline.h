@@ -434,7 +434,7 @@ static Py_ALWAYS_INLINE bool _PyRop_NotPythonCallable(PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_PyCallableEx(PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_NotPyCallableEx(PyValueBorrow);
 static Py_ALWAYS_INLINE int _PyRop_UnpackIterable(PyValue *, size_t, _PyRopItems *);
-static Py_ALWAYS_INLINE _PyRopItems _PyRop_UnpackTuple(PyValue *, size_t);
+static Py_ALWAYS_INLINE _PyRopItems _PyRop_UnpackTuple(PyValueBorrow, size_t);
 static Py_ALWAYS_INLINE int _PyRop_UnpackList(PyValue *, size_t, _PyRopItems *);
 static Py_ALWAYS_INLINE int _PyRop_UnpackStar(PyValue *, uint16_t, _PyRopItems *);
 static Py_ALWAYS_INLINE bool _PyRop_FloatOperands(PyValueBorrow, PyValueBorrow);

@@ -1702,7 +1702,7 @@ static int rop_leaf_115(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_116(const uint64_t *in, uint64_t *out)
 {
-    _PyRopItems r = _PyRop_UnpackTuple((PyValue *)(uintptr_t)in[0], (size_t)in[1]);
+    _PyRopItems r = _PyRop_UnpackTuple((PyValueBorrow){.bits = in[0]}, (size_t)in[1]);
     if (1) {
         out[0] = rop_struct_word(&r, sizeof(r));
         return 0;

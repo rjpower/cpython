@@ -522,6 +522,33 @@ class VerifierTests(unittest.TestCase):
         self.assertIn("neither spent nor carried",
                       self.refuse(ins, [dict(word=0, releases=[3])]))
 
+    def test_preheader_owner_spent_in_the_loop(self):
+        ins = [
+            I("trace.Arg", imm=0, rep="word", own="borrowed", kind="object"),   # 0
+            I("own.Dup", 0, own="owned"),                                       # 1
+            I("trace.Loop"),                                                    # 2
+            I("own.Close", 1, snap=0),                                          # 3
+        ]
+        self.assertIn("defined before the loop, on every iteration",
+                      self.refuse(ins, [dict(word=0)]))
+
+    def test_removed_guard_proved_by_kinds_or_an_earlier_guard(self):
+        def is_object(kind):
+            return [I("trace.Arg", imm=0, rep="word", own="borrowed", kind=kind),  # 0
+                    I("val.IsObject", 0),                                          # 1
+                    dict(elide=1), I("trace.Return")]
+        self.assertIsNone(capi.trace_verify(is_object("object"), [], True))
+        self.assertIn("nothing proves", self.refuse(is_object("any"), []))
+        # A guard that b is false is a guard on arith.Eq(b, 0)
+        def guarded_false(want):
+            return [I("trace.Arg", imm=0, rep="bool"),                          # 0
+                    I("trace.Const", imm=0, rep="bool"),                        # 1
+                    I("arith.Eq", 0, 1),                                        # 2
+                    I("trace.Guard", 2, snap=0),                                # 3
+                    dict(elide=0, want=want), I("trace.Return")]
+        self.assertIsNone(capi.trace_verify(guarded_false(0), [dict(word=0)], True))
+        self.assertIn("nothing proves", self.refuse(guarded_false(1), [dict(word=0)]))
+
     def test_removed_guard_whose_fact_is_killed(self):
         ins = args2() + [I("trace.Const", imm=1234, rep="i64")]   # 2
         place(ins, version_guard(0, 2))                            # 3..6

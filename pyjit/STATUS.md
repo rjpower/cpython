@@ -49,7 +49,7 @@ The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
 the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`bf0a987b059`, pushed; merge checks green).
+branch `pyjit/tj92` (`50b483cf046`, pushed; merge checks green).
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -137,6 +137,18 @@ branch `pyjit/tj92` (`bf0a987b059`, pushed; merge checks green).
   unlinked and its loop blacklisted. Instructions on/off: 0.993 geomean,
   no kernel above 1.004; unpack_sequence keeps 0.81. Most kernels now run
   no trace in their hot loops, so tracing gains little until inlining.
+- The trace compiler's pass framework (PF; loom artifact
+  `tj92-pass-framework`): one walker over every reference an instruction
+  holds; cached analyses (roots, facts, uses, writes, the alias query
+  bounded) with declared invalidation; a rewriter whose edits commit in
+  one compaction; rules at emission in LuaJIT's FOLD form, which now hold
+  the log compiler's folds; a static registry with a mask bit per
+  optional pass (mask 0 is optimization-free), dumps and verification
+  after each pass, and a scaling test over every pass and the allocator
+  (each grows 3.9-4.1x per 4x step; a forced quadratic path fails at 12x).
+  `trace_opt.c` became one file per pass; `InternalDocs/trace_passes.md`
+  is the guide, with a template and a checklist for adding a pass. Every
+  kernel's trace is unchanged.
 - The join's full suites pass with `PYTHON_JIT=always PYTHON_TRACE=always`
   on release (176,221 tests) and assert.
 - Calls refuse most of the remaining loops (frame events in 94 loops;
@@ -147,13 +159,12 @@ branch `pyjit/tj92` (`bf0a987b059`, pushed; merge checks green).
   one authority for facts that the verifier proves, folding behind the
   optimizer's emission interface, bounds on alias queries, and six local
   defects.
-- Running, the safe point's cleanup: the pass framework (PF: one
-  reference walker, cached analyses, a rewriter, rules at emission, a
-  registry with honest masks, dumps, per-pass verification and scaling
-  tests, one file per pass, a guide to adding a pass; loom artifact
-  `tj92-pass-framework`); one authority for facts (FX: required, result
-  and guarded facts generated from the `.rop`, one positional analysis,
-  a verifier that proves them; loom artifact `tj92-fact-authority`).
+- Running, the safe point's cleanup: one authority for facts (FX:
+  required, result and guarded facts generated from the `.rop`, one
+  positional analysis, a verifier that proves them; loom artifact
+  `tj92-fact-authority`); a debug-build crash in a traced
+  `getattr(sys.flags, ...)` loop with refcount elision, found by PF and
+  older than it (RB).
 - Next, the safe point: the pass framework (one reference walker, a
   rewriter, cached analyses, a registry of passes with switches, dumps
   and scaling tests, one file per pass, and a guide to adding a pass) and

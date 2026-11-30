@@ -70,14 +70,15 @@ def disjoint_writes(n):
 
 
 def held_owners(n):
-    """Owned home loads held across as many guards and their snapshots"""
+    """n // 3 owned home loads held across as many guards and their
+    snapshots (the frame's spill area holds 512 values)"""
     ins = [I("trace.Frame")]
-    for i in range(n):
+    for i in range(n // 3):
         ins.append(I("obj.LoadField", 0, field="Frame.slots", imm=i, rep="word",
-                     kind="object", own="owned"))
-    ins.append(I("trace.Const", imm=1, rep="bool"))
-    cond = len(ins) - 1
-    ins += [I("trace.Guard", cond, snap=0) for _ in range(n)]
+                     own="owned"))
+    for i in range(n // 3):
+        ins.append(I("val.IsObject", i + 1))
+        ins.append(I("trace.Guard", len(ins) - 1, snap=0))
     ins.append(I("trace.Exit", snap=0))
     return ins, [dict(word=0)], False
 

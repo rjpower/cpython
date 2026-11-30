@@ -131,6 +131,7 @@ typedef struct {
     /* The frame */
     int npushes;
     uint32_t frame_size, state_off;
+    int frame_too_large;
     /* A compare whose flags the next instruction's guard reads */
     _PyTraceRef fused_value;
     int fused_cc;
@@ -138,6 +139,10 @@ typedef struct {
 } compiler;
 
 #define SPILL_OFF 32
+/* The reservation is one subtraction: a trace whose frame, saved registers
+ * included, is over a page is refused (the guard page of the stack is not
+ * probed) */
+#define MAX_FRAME 4096
 #define FAIL(c, ...) do { compile_error((c), __VA_ARGS__); return; } while (0)
 
 static void
@@ -2101,6 +2106,11 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
             size += 8;
         }
         c.frame_size = size;
+        if (8 + 8 * pushes + size > MAX_FRAME) {
+            c.frame_too_large = 1;
+            compile_error(&c, "the frame is %u bytes, over %d", 8 + 8 * pushes + size,
+                          MAX_FRAME);
+        }
         c.loop_label = new_label(&c);
     }
     if (!c.failed) {
@@ -2135,7 +2145,9 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     free_compiler(&c);
     if (c.failed) {
         _PyCompiledTrace_Free(t);
-        PyErr_Format(PyExc_ValueError, "trace does not compile: %s", msg);
+        /* The one refusal the recorder counts apart (_PyTrace_ABORT_FRAME) */
+        PyErr_Format(c.frame_too_large ? PyExc_OverflowError : PyExc_ValueError,
+                     "trace does not compile: %s", msg);
         return NULL;
     }
     return t;

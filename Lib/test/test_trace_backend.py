@@ -279,6 +279,22 @@ class AllocationTests(unittest.TestCase):
     """More values than registers: spills, cycles of the backedge's moves,
     and values live across calls"""
 
+    def live_sum(self, n):
+        """out[0] = n * (in[0] + 1): n values are live until the sum"""
+        ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Const", imm=1, rep="i64")]
+        ins += [I("arith.Add", 0, 1) for _ in range(n)]
+        acc = 2
+        for v in range(3, 2 + n):
+            ins.append(I("arith.Add", acc, v))
+            acc = len(ins) - 1
+        return ins + [I("trace.Result", acc, imm=0), I("trace.Return")]
+
+    def test_spill_frame_is_bounded_by_a_page(self):
+        t = kernel(self.live_sum(100))
+        self.assertEqual(run_kernel(t, 4)[1][0], 100 * 5)
+        with self.assertRaisesRegex(OverflowError, "the frame is .* bytes"):
+            kernel(self.live_sum(700))
+
     def test_gpr_rotation(self):
         "14 integers rotate each iteration: a cycle of moves through spills"
         m = 14

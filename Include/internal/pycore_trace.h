@@ -89,6 +89,7 @@ typedef enum {
     _PyTrace_ABORT_DECLINED,    /* the recorder did not start */
     _PyTrace_ABORT_REFUSED,     /* the log compiler refused the closed log */
     _PyTrace_ABORT_BACKEND,     /* the backend did not compile its trace */
+    _PyTrace_ABORT_FRAME,       /* the trace's frame is over a page (OverflowError) */
     _PyTrace_STATUS_COUNT,
 } _PyTraceStatus;
 

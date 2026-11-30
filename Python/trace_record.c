@@ -73,6 +73,7 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_DECLINED] = "declined",
     [_PyTrace_ABORT_REFUSED] = "refused",
     [_PyTrace_ABORT_BACKEND] = "backend",
+    [_PyTrace_ABORT_FRAME] = "frame",
 };
 
 static const char *const event_names[] = {
@@ -692,8 +693,10 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTraceIR 
         if (trace == NULL) {
             /* An op the backend does not lower, or no code memory: the
              * caller restores the exception it had */
+            int too_large = PyErr_ExceptionMatches(PyExc_OverflowError);
             PyErr_Clear();
-            _PyTrace_Abort(interp, entry, _PyTrace_ABORT_BACKEND, NULL);
+            _PyTrace_Abort(interp, entry,
+                           too_large ? _PyTrace_ABORT_FRAME : _PyTrace_ABORT_BACKEND, NULL);
             return;
         }
         _PyTrace_Install(interp, entry, &trace->base);

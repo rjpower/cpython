@@ -239,8 +239,10 @@ class ReleaseDeclarationTests(unittest.TestCase):
             for path in rop_check.source_files():
                 text = path.read_text()
                 if path.name == "values.rop":
-                    text = text.replace("releases on (local), runs_python)",
-                                        "releases on (local))", 1)
+                    # Named writes, so the bare-writes rule (which a row
+                    # without runs_python must meet) does not report first
+                    text = text.replace("writes, releases on (local), runs_python)",
+                                        "writes(Frame.slots), releases on (local))", 1)
                 target = Path(d) / path.relative_to(rop_check.ROP_DIR)
                 target.parent.mkdir(exist_ok=True)
                 target.write_text(text)

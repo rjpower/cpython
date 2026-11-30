@@ -129,7 +129,7 @@ PURE_BUILTINS = frozenset((*rop_layouts.ARITH, *rop_layouts.COMPARES, "obj.Addre
 # The ops lowered to machine code (jit.md 6.10)
 MACHINE = frozenset((
     "trace.Const", "trace.Thread", "trace.Frame", "trace.Guard", "trace.Loop", "trace.Phi",
-    "trace.PollGuard", "trace.Exit", "trace.Flush", "trace.Arg", "trace.Result",
+    "trace.PollGuard", "trace.Exit", "trace.Flush", "trace.CStackOk", "trace.Arg", "trace.Result",
     "trace.Return", rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD, "obj.AddressAt",
     "own.Dup", "own.Close", *rop_layouts.ARITH, *rop_layouts.COMPARES,
     "arith.AddChecked", "arith.AddDoubles", "arith.SameBool",
@@ -261,7 +261,9 @@ def row_copy(x: Extern, program: Program) -> RowCopy:
     else:
         rt = x.result.type
         owned = int(is_owner(rt))
-        cases.append(Rep.NONE if isinstance(rt, ScalarType) and rt.scalar is Scalar.Unit
+        # A Unit, or an Err token of a row called for its effect, is no value
+        cases.append(Rep.NONE if (isinstance(rt, ScalarType) and rt.scalar is Scalar.Unit)
+                     or ret == "void"
                      else type_rep(rt, result_c_type(x, ret, program)))
     return RowCopy(x, args, tuple(ctypes[:len(params)]), tuple(cases), owned)
 
@@ -302,7 +304,7 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
         call = f"(({ret})({x.c.symbol}))"
     else:
         call = f"{x.c.symbol}({', '.join(args)})"
-    if conv.returns is CReturn.void:
+    if conv.returns is CReturn.void or ret == "void":
         lines += [f"    {call};", "    return (_PyTraceRet){0, 0};", "}"]
         return lines
     lines.append(f"    {ret} r = {call};")

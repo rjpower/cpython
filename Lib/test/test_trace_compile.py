@@ -403,11 +403,17 @@ class SettledCaseTests(unittest.TestCase):
         self.assertTrue(any(re.search(r"val\.FloatWord .* #0 \[before", i)
                             for i in loop_body(out["trace"])), out["trace"])
 
-    def test_frame_events_are_refused_with_their_cause(self):
+    def test_entered_callee_runs_residually(self):
+        # The log entered the callee: the call runs as a nested activation
+        # (the generic arm's native call) after a C stack guard, and the
+        # callee's entries are not compiled
         out = probe("calling_loop(20)")
         self.assertEqual(out["status"], "closed")
-        self.assertIsNone(out["trace"])
-        self.assertIn("frame events", out["why"])
+        self.assertIsNotNone(out["trace"], out["why"])
+        body = "\n".join(loop_body(out["trace"]))
+        self.assertIn("py.Call.Exact as Call.Generic", out["trace"])
+        self.assertIn("trace.CStackOk", body)
+        self.assertIn("leaf.call_native", body)
 
 
 @JIT

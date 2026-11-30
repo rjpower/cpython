@@ -293,6 +293,148 @@ class CallTests(unittest.TestCase):
             print(len(lines), lines[:8])
         """, compiles=False)
 
+    def test_builtin_calls(self):
+        # A builtin's call reads its callable and arguments through the
+        # flushed frame (the Args form)
+        self.check("""
+            def loop(n, xs):
+                s = 0
+                i = 0
+                while i < n:
+                    s += abs(i - 50) + len(xs) + max(i, 3)
+                    i += 1
+                return s
+            print(loop(500, [1, 2]))
+        """)
+
+    def test_residual_call(self):
+        # The log entered f: the call runs as a nested activation
+        self.check("""
+            def f(x):
+                return x + 1
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s += f(i)
+                return s
+            print(loop(500), loop(3))
+        """)
+
+    def test_residual_keyword_call(self):
+        self.check("""
+            def f(x, k=0):
+                return x * k
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s += f(i, k=3)
+                return s
+            print(loop(500))
+        """)
+
+    def test_residual_method_call(self):
+        self.check("""
+            class A:
+                def __init__(self):
+                    self.t = 0
+                def add(self, x):
+                    self.t += x
+                    return self.t
+            def loop(a, n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += a.add(i)
+                    i += 1
+                return s
+            a = A()
+            print(loop(a, 500), a.t)
+        """)
+
+    def test_residual_recursion(self):
+        # The callee recurses: the log has its entry and a residual call
+        # inside it; the trace calls it once per iteration
+        self.check("""
+            def fib(n):
+                return n if n < 2 else fib(n - 1) + fib(n - 2)
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s += fib(i % 10)
+                return s
+            print(loop(300))
+        """)
+
+    def test_residual_call_near_the_recursion_limit(self):
+        # The nested activation does not change where RecursionError falls
+        self.check("""
+            def deep(n):
+                return 0 if n == 0 else 1 + deep(n - 1)
+            def loop(n, d):
+                s = 0
+                errors = 0
+                for i in range(n):
+                    try:
+                        s += deep(d + i % 3)
+                    except RecursionError:
+                        errors += 1
+                return s, errors
+            limit = sys.getrecursionlimit()
+            print(loop(200, 50))
+            print(loop(60, limit - 4))
+        """)
+
+    def test_residual_callee_raises(self):
+        self.check("""
+            import traceback
+            def f(x):
+                if x % 7 == 3:
+                    raise ValueError(x)
+                return x
+            def loop(n):
+                s = 0
+                caught = 0
+                for i in range(n):
+                    try:
+                        s += f(i)
+                    except ValueError:
+                        caught += 1
+                return s, caught
+            def outside(n):
+                s = 0
+                for i in range(n):
+                    s += g(i)
+                return s
+            def g(x):
+                if x == 300:
+                    raise KeyError(x)
+                return x
+            print(loop(500))
+            try:
+                outside(500)
+            except KeyError as e:
+                print([(f.name, f.lineno) for f in traceback.extract_tb(e.__traceback__)])
+        """)
+
+    def test_residual_callee_reads_and_writes_the_callers_frame(self):
+        self.check("""
+            seen = []
+            def look(x):
+                f = sys._getframe(1)
+                seen.append((f.f_locals["i"], f.f_lineno))
+                if x == 100:
+                    f.f_locals["i"] = 400
+                return x
+            def loop(n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += look(i)
+                    i += 1
+                return s, i
+            print(loop(500), seen[:3], seen[-3:], len(seen))
+        """)
+
     def test_generator_call(self):
         # A generator's frames are not compiled: the results are the
         # interpreter's

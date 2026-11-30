@@ -103,6 +103,8 @@ class Arg(enum.IntEnum):
     SITE = 7        # the word's address
     NULL = 8
     NOINDEX = 9     # a field op of an array field without an index: the member itself
+    HOME = 10       # the address of home operand index, read by a row that takes Args
+    NEXT = 11       # the next word's address (next_head)
 
 
 class Exits(enum.IntFlag):
@@ -432,6 +434,13 @@ class Builder:
         self.tpl.operands.append(op)
         return self.operand_index[(name, 0)]
 
+    def is_home(self, e: Operand) -> bool:
+        """Whether e names a home operand of the family (not a value)"""
+        if not isinstance(e, Name) or e.name in self.values or e.name in self.low.elements:
+            return False
+        p = self.low.placements.get(e.name)
+        return p is not None and p.kind is FieldKind.home and e.name not in self.low.parts
+
     def const(self, expr: str) -> tuple[Arg, int]:
         return (Arg.CONST, self.pool.const(expr))
 
@@ -450,7 +459,7 @@ class Builder:
         if n in self.low.elements:
             raise Untraceable(f"a row reads the home {n} by address")
         if n in self.fg.types and n not in self.low.placements and n not in self.low.parts \
-                and n not in ("thread", "frame", "site"):
+                and n not in ("thread", "frame", "site", "next_head"):
             # A value defined later in block order: number it now
             return (Arg.VALUE, self.value(n, self.fg.types[n]))
         if n == "thread":
@@ -459,6 +468,8 @@ class Builder:
             return (Arg.FRAME, 0)
         if n == "site":
             return (Arg.SITE, 0)
+        if n == "next_head":
+            return (Arg.NEXT, 0)
         if n in self.low.parts:
             raise Untraceable(f"a row reads the home {n} by address")
         if n in self.low.placements:
@@ -595,6 +606,7 @@ class Builder:
         if Effect.switches_frame in effects:
             return self.unsupported(f"{name} switches frames")
         wired = {p.name for p in rop_trace_ops.wired_params(x)}
+        frame_args = any(rop_check.is_args(p.type) for p in x.params if p.name in wired)
         ops = []
         consume = 0
         try:
@@ -607,6 +619,10 @@ class Builder:
                     # The call's head: the row reads the homes it names
                     # through the frame (_PyTraceOpInfo.frame_args)
                     ops.append((Arg.SITE, 0))
+                elif frame_args and self.is_home(a):
+                    # A home beside the call's Args (the callable): read
+                    # through the frame as the Args are, after the flush
+                    ops.append((Arg.HOME, self.operand(a.name)))
                 else:
                     ops.append(self.arg(a))
         except Untraceable as e:
@@ -1411,8 +1427,9 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
                       f"{f'(const void *)&{ty}' if ty else 'NULL'}}}"
                       for f, pos, ty in t.admits)
         # Only a traceable arm's template is walked (an arm that is not
-        # aborts the recording at its word)
-        if not t.traceable or t.backedge:
+        # aborts the recording at its word), and a generic arm's block that
+        # runs a call residually (trace_compile.c's residual calls)
+        if not walked_template(t):
             continue
         for e in t.edges:
             first = len(args) - head["args"]
@@ -1453,7 +1470,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
               f"#define _PyTRACE_TPL_NO_TRAIL {NO_TRAIL:#x}\n"
               f"#define _PyTRACE_TPL_FB_GUARDED {FB_GUARDED}\n"
               f"#define _PyTRACE_TPL_NO_OPERAND {NO_OPERAND:#x}\n")
-    walked = [t for t in tpls if t.traceable and not t.backedge]
+    walked = [t for t in tpls if walked_template(t)]
     out.write(f"#define _PyTRACE_TPL_MAX_VALUES {max(len(t.reps) for t in walked)}\n"
               f"#define _PyTRACE_TPL_MAX_OPERANDS {max(len(t.operands) for t in walked)}\n\n")
     out.write(TYPES)
@@ -1493,7 +1510,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     table_of("_PyTraceTplAdmit", "tpl_admits", admits)
     out.write("static const _PyTraceTpl tpl_templates[ROP_NUM_ARMS] = {\n")
     for t, h in heads:
-        walked = t.traceable and not t.backedge
+        walked = walked_template(t)
         out.write(f"    [{t.handler} - ROP_FIRST_HANDLER] = {{\"{t.arm}\", {int(t.traceable)}, "
                   f"{int(t.backedge)}, {int(t.calls)}, {t.member if walked else 0xFF}, "
                   f"{t.member_value}, {pool.string(t.reason)}, {t.size}, "
@@ -1511,6 +1528,20 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     n = sum(t.traceable for t in tpls)
     out.write(f"\n/* {n} of {len(tpls)} arms are traceable */\n")
     out.write(f"#define _PyTRACE_TPL_TRACEABLE {n}\n")
+
+
+# The row of the block that runs a call of any callable as a nested
+# activation: a residual call (trace_compile.c) starts there
+RESIDUAL_ROW = "_PyTRACE_OP_leaf_call_native"
+
+
+def walked_template(t: Template) -> bool:
+    """Whether the compiler walks t: a traceable arm's, or a generic arm's
+    with a residual call's block"""
+    if t.backedge:
+        return False
+    return t.traceable or any(b.ops and b.ops[0].code is Code.CASES and b.ops[0].op == RESIDUAL_ROW
+                              for b in t.blocks)
 
 
 def traceable_table(products) -> list[tuple[str, bool, str]]:

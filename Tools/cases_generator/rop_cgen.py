@@ -275,9 +275,9 @@ def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
     elif conv.returns in (CReturn.pointer, CReturn.handle):
         if isinstance(x.result, Returns) and c_type(x.result.type, layouts) is not None:
             ret = c_type(x.result.type, layouts)
-        elif opaque is not None and x.result == Returns(HandleType(Handle.Err)):
-            # The evaluator's table calls the row for its effect: a result that is
-            # only a token of the failure (Err) has no C value
+        elif x.result == Returns(HandleType(Handle.Err)):
+            # The evaluator's table and a trace call the row for its effect: a
+            # result that is only a token of the failure (Err) has no C value
             ret = "void"
         else:
             raise Unsupported(f"{x.name}: no C result type for an inline row")

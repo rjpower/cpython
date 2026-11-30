@@ -38,6 +38,8 @@
 #include "pycore_jit_memory.h"
 #include "pycore_jit_unwind.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
+#include "pycore_pythonrun.h"       // _PyOS_STACK_MARGIN_BYTES
+#include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_trace.h"
 #include "pycore_value.h"
 
@@ -259,6 +261,10 @@ rex(compiler *c, int w, int r, int x, int b, int byte_regs)
 }
 
 #define NO_INDEX (-1)
+
+/* The C stack a residual call needs before it starts: the margin that
+   _Py_ReachedRecursionLimitWithMargin() counts in, four times over */
+#define RESIDUAL_STACK (4 * (int32_t)_PyOS_STACK_MARGIN_BYTES)
 
 /* A memory operand [base + index * scale + disp] with ModRM reg field reg */
 static void
@@ -1677,6 +1683,18 @@ lower(compiler *c, _PyTraceRef k)
         case _PyTRACE_OP_trace_Flush:
             lower_flush(c, k, ins);
             return;
+        case _PyTRACE_OP_trace_CStackOk: {
+            /* rsp - RESIDUAL_STACK > the thread's soft limit: a residual
+               call's activation has room (_Py_ReachedRecursionLimit) */
+            load(c, R11, RSP, NO_INDEX, 1, 0, 8, 0);
+            lea(c, R10, RSP, NO_INDEX, 1, -RESIDUAL_STACK);
+            rex(c, 1, R10, 0, R11, 0);
+            byte(c, 0x3B);      // cmp r10, [r11 + c_stack_soft_limit]
+            mem(c, R10, R11, NO_INDEX, 1,
+                (int32_t)offsetof(_PyThreadStateImpl, c_stack_soft_limit));
+            test_done(c, k, CC_A);
+            return;
+        }
         case _PyTRACE_OP_obj_LoadField:
             lower_load_field(c, k, ins, args);
             return;

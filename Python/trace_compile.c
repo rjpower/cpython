@@ -134,8 +134,11 @@ typedef struct {
     uint8_t *read_first, *written, *tag, *cleared;
     _PyTraceRef *phi;
     int flushes;            // the first walk emitted a trace.Flush
-    /* The word being expanded */
-    int k;
+    /* The word being expanded: its entry k, the entry of the word the
+     * trace goes on at (k + 1, or the caller's word after a residual call)
+     * and that word */
+    int k, knext;
+    uint32_t next;
     const _PyTraceLogEntry *entry;
     const _PyTraceTpl *tpl;
     uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
@@ -164,6 +167,8 @@ typedef struct {
     char *why;
     size_t whysize;
 } compiler;
+
+static uint32_t word_length(compiler *c);
 
 /* A home's state in the slot map (compiler.dirty) */
 enum {
@@ -877,6 +882,18 @@ arg_ref(compiler *c, const _PyTraceTplArg *a, uint8_t rep)
             return c->frame;
         case _PyTRACE_TPLARG_SITE:
             return konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)&c->words[c->entry->word]);
+        case _PyTRACE_TPLARG_NEXT:
+            return konst(c, _PyTRACE_REP_PTR,
+                         (int64_t)(uintptr_t)&c->words[c->entry->word + word_length(c)]);
+        case _PyTRACE_TPLARG_HOME: {
+            /* A home beside a call's Args: its address in the frame, which
+               the trace.Flush before the row stored */
+            _PyTraceRef base = emit_pure(c, _PyTRACE_OP_obj_LoadField, _PyTRACE_REP_PTR, 0, 0,
+                                         _PyTRACE_FIELD_Frame_slots, -1, &c->frame, 1);
+            _PyTraceRef args[2] = {
+                base, konst(c, _PyTRACE_REP_I64, (int64_t)(c->opd[a->index] * sizeof(PyValue)))};
+            return emit_pure(c, _PyTRACE_OP_obj_AddressAt, _PyTRACE_REP_PTR, 0, 0, 0, 0, args, 2);
+        }
         case _PyTRACE_TPLARG_NULL:
             return konst(c, _PyTRACE_REP_WORD, 0);
     }
@@ -1153,7 +1170,7 @@ close_owner(compiler *c, _PyTraceRef r)
     if (!c->published) {
         return refuse(c, "a close before the word's point needs an out-of-line path");
     }
-    uint16_t snap = snapshot(c, _PyTRACE_SNAP_AT, c->entry->next);
+    uint16_t snap = snapshot(c, _PyTRACE_SNAP_AT, c->next);
     emit(c, _PyTRACE_OP_own_Close, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
          &r, 1);
     c->effect = 1;
@@ -1251,13 +1268,99 @@ runnable_row(const _PyTraceTplOp *op)
 }
 
 /* What a continuation reads: the template values used on its paths and
-   not defined on them */
+   not defined on them.  known: the values that the word's operands fix
+   (word_consts()), which settle a branch on one. */
 typedef struct {
     compiler *c;
     uint8_t used[_PyTRACE_TPL_MAX_VALUES];
     uint8_t defined[_PyTRACE_TPL_MAX_VALUES];
     uint8_t seen[MAX_CONT_BLOCKS];
+    uint8_t known[_PyTRACE_TPL_MAX_VALUES];
+    int64_t kval[_PyTRACE_TPL_MAX_VALUES];
 } cont_walk;
+
+/* The value of template argument a if the word fixes it, in *out */
+static int
+static_arg(const cont_walk *w, const _PyTraceTplArg *a, int64_t *out)
+{
+    switch (a->kind) {
+        case _PyTRACE_TPLARG_CONST:
+            *out = w->c->consts[a->index];
+            return 1;
+        case _PyTRACE_TPLARG_IMM:
+            *out = (int64_t)w->c->opd[a->index];
+            return 1;
+        case _PyTRACE_TPLARG_VALUE:
+            *out = w->kval[a->index];
+            return w->known[a->index];
+    }
+    return 0;
+}
+
+/* The template values that the word's operands fix: builtin arithmetic on
+   constants and immediates, and a block parameter that every edge into
+   its block passes the same such value.  A fixed point over the whole
+   template, reachable or not, so a value it fixes is fixed on every path. */
+static void
+word_consts(cont_walk *w)
+{
+    const _PyTraceTpl *t = w->c->tpl;
+    for (int changed = 1, round = 0; changed && round < t->nvalues + 1; round++) {
+        changed = 0;
+        for (int bi = 0; bi < t->nblocks; bi++) {
+            const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+            for (int i = 0; i < b->nops; i++) {
+                const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+                int64_t x, y, out;
+                if (op->code != _PyTRACE_TPL_OP || op->nargs != 2 ||
+                    op->dst == _PyTRACE_TPL_NO_VALUE || w->known[op->dst] ||
+                    !static_arg(w, TPL_ARG(t, op, 0), &x) ||
+                    !static_arg(w, TPL_ARG(t, op, 1), &y) ||
+                    !fold_builtin(op->op, op->rep, x, y, &out)) {
+                    continue;
+                }
+                w->known[op->dst] = 1;
+                w->kval[op->dst] = out;
+                changed = 1;
+            }
+        }
+        for (int bi = 0; bi < t->nblocks; bi++) {
+            const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+            for (int p = 0; p < b->nparams; p++) {
+                int v = TPL_PARAM(t, b, p);
+                if (w->known[v]) {
+                    continue;
+                }
+                int n = 0, same = 1;
+                int64_t first = 0;
+                for (int from = 0; from < t->nblocks && same; from++) {
+                    const _PyTraceTplBlock *fb = TPL_BLOCK(t, from);
+                    const _PyTraceTplOp *term = TPL_OP(t, fb->ops + fb->nops - 1);
+                    int nedges = term->code == _PyTRACE_TPL_BRANCH ? 2
+                               : term->code == _PyTRACE_TPL_CASES ? term->flags
+                               : term->code == _PyTRACE_TPL_GOTO ? 1 : 0;
+                    for (int j = 0; j < nedges && same; j++) {
+                        const _PyTraceTplEdge *e = TPL_EDGE(t, term->aux + j);
+                        int64_t x = 0;
+                        if (e->block != bi) {
+                            continue;
+                        }
+                        if (p >= e->nargs || !static_arg(w, TPL_EDGE_ARG(t, e, p), &x) ||
+                            (n && x != first)) {
+                            same = 0;
+                        }
+                        first = n++ ? first : x;
+                    }
+                }
+                if (same && n) {
+                    w->known[v] = 1;
+                    w->kval[v] = first;
+                    changed = 1;
+                }
+            }
+        }
+    }
+}
 
 static void
 cont_use(cont_walk *w, const _PyTraceTplArg *a)
@@ -1330,9 +1433,14 @@ cont_block(cont_walk *w, int block, int first)
         }
         int status = 0;
         switch (op->code) {
-            case _PyTRACE_TPL_BRANCH:
+            case _PyTRACE_TPL_BRANCH: {
+                int64_t cond;
+                if (static_arg(w, TPL_ARG(t, op, 0), &cond)) {
+                    return cont_edge(w, op->aux + (cond ? 0 : 1));
+                }
                 status = cont_edge(w, op->aux) < 0 || cont_edge(w, op->aux + 1) < 0 ? -1 : 0;
                 return status;
+            }
             case _PyTRACE_TPL_CASES:
                 for (int j = 0; j < op->flags && status == 0; j++) {
                     status = cont_edge(w, op->aux + j);
@@ -1362,6 +1470,7 @@ cont_snapshot(compiler *c, int start, int block, int op, int ncase, _PyTraceRef 
     cont_walk w;
     memset(&w, 0, sizeof(w));
     w.c = c;
+    word_consts(&w);
     int status = 0;
     if (start == _PyTRACE_CONT_AT) {
         status = cont_block(&w, block, op);
@@ -1683,16 +1792,23 @@ expand_recipe(compiler *c, const _PyTraceTplOp *op)
 /* The exit of the word that the log took: _PyTRACE_TPLEXIT_TARGET if the
  * next word is a target the word names, _PyTRACE_TPLEXIT_NEXT if it is the
  * word after, else 0 */
+/* The words of the instruction being expanded */
+static uint32_t
+word_length(compiler *c)
+{
+    return c->tpl->size ? c->tpl->size : (uint32_t)_PyIR_WordLength(c->words[c->entry->word]);
+}
+
 static int
 logged_exit(compiler *c)
 {
     for (int i = 0; i < c->tpl->noperands; i++) {
         if (TPL_OPERAND(c->tpl, i)->kind == _PyTRACE_TPLOPD_TARGET &&
-            c->opd[i] == c->entry->next) {
+            c->opd[i] == c->next) {
             return _PyTRACE_TPLEXIT_TARGET;
         }
     }
-    if (c->tpl->size && c->entry->next == c->entry->word + c->tpl->size) {
+    if (c->next == c->entry->word + word_length(c)) {
         return _PyTRACE_TPLEXIT_NEXT;
     }
     return 0;
@@ -1964,10 +2080,10 @@ publish_slot(compiler *c, int operand)
 static int
 check_destinations(compiler *c)
 {
-    if (c->k + 1 >= c->log->nentries || c->nwrote == 0) {
+    if (c->knext >= c->log->nentries || c->nwrote == 0) {
         return 0;
     }
-    const _PyTraceLogEntry *next = &c->log->entries[c->k + 1];
+    const _PyTraceLogEntry *next = &c->log->entries[c->knext];
     const _PyTraceTpl *t = template_of(next->arm);
     if (t != NULL && t->noperands == 0 && t->ncands > 0) {
         /* A generic arm's template is not walked: its candidates share its
@@ -2049,8 +2165,9 @@ spend_args(compiler *c, const _PyTraceTplOp *op)
     return 0;
 }
 
+/* Expand the word's template from block on */
 static int
-expand_word(compiler *c)
+expand_from(compiler *c, int block)
 {
     const _PyTraceTpl *t = c->tpl;
     for (int i = 0; i < t->nvalues; i++) {
@@ -2059,7 +2176,6 @@ expand_word(compiler *c)
     c->nrecipes = c->nroots = c->npending = c->nwrote = c->nitems_old = 0;
     c->effect = c->published = c->ncases = c->python = 0;
     decode_operands(c);
-    int block = 0;
     for (;;) {
         const _PyTraceTplBlock *b = TPL_BLOCK(t, block);
         int next = -1;
@@ -2226,7 +2342,7 @@ expand_word(compiler *c)
                 case _PyTRACE_TPL_EXIT: {
                     uint32_t to;
                     if (op->aux == 0) {
-                        to = t->size ? c->entry->word + t->size : c->entry->next;
+                        to = c->entry->word + word_length(c);
                     }
                     else if (op->aux == 1) {
                         to = (uint32_t)c->opd[TPL_ARG(t, op, 0)->index];
@@ -2240,9 +2356,9 @@ expand_word(compiler *c)
                     else {
                         return refuse(c, "%s", tpl_strings[op->flags]);
                     }
-                    if (to != c->entry->next) {
+                    if (to != c->next) {
                         return refuse(c, "the template leaves at w%u, the log at w%u",
-                                      (unsigned)to, (unsigned)c->entry->next);
+                                      (unsigned)to, (unsigned)c->next);
                     }
                     if (c->npending) {
                         return refuse(c, "%d owners left at the word's end", c->npending);
@@ -2279,7 +2395,7 @@ expand_backedge(compiler *c, int last)
              0, 0, NULL, 0);
         return failed(c) ? -1 : 0;
     }
-    if (c->entry->next != c->log->header) {
+    if (c->next != c->log->header) {
         return refuse(c, "the loop does not close at its header");
     }
     if (c->analysis) {
@@ -2379,7 +2495,7 @@ admits(compiler *c, const _PyTraceTpl *t)
  * arm the first candidate, in the adaptation's order (those that call
  * last), that admits it, else the generic arm's own */
 static const _PyTraceTpl *
-template_for_entry(compiler *c)
+template_for_entry(compiler *c, int quiet)
 {
     const _PyTraceTpl *t = template_of(c->entry->arm);
     if (t == NULL) {
@@ -2402,6 +2518,9 @@ template_for_entry(compiler *c)
     if (t->traceable) {
         return t;
     }
+    if (quiet) {
+        return NULL;
+    }
     if (t->ncands > 0) {
         (void)refuse(c, "no candidate of the generic arm admits the logged facts");
     }
@@ -2411,20 +2530,135 @@ template_for_entry(compiler *c)
     return NULL;
 }
 
+/* ---- Residual calls ---------------------------------------------------
+
+   A call whose callee the log entered (ENTER .. RETURN) or ran unrecorded
+   (RESIDUAL), or whose arm has no template, runs as a nested activation
+   (§6.6): the family's generic arm from its block that calls a native
+   callable, which calls a Python function through its vectorcall as it
+   calls any other.  A guard that the C stack has room for the activation
+   comes first (trace.CStackOk); when it fails the interpreter makes the
+   call in place.  The callee's entries are not compiled: the trace goes on
+   at the caller's word after the call. */
+
+static const struct {
+    uint8_t family;
+    uint16_t generic;       // the arm whose template has the block
+    uint16_t native;        // the row its block calls
+} residual_arms[] = {
+    {ROP_FAMILY_Call, ROP_HANDLER_Call_Generic, _PyTRACE_OP_leaf_call_native},
+    {ROP_FAMILY_CallKw, ROP_HANDLER_CallKw_Generic, _PyTRACE_OP_leaf_call_native},
+};
+
+/* The template and block that run entry's call residually, or NULL */
+static const _PyTraceTpl *
+residual_template(const _PyTraceLogEntry *entry, int *block)
+{
+    int family = _PyRop_Arms[entry->arm - ROP_FIRST_HANDLER].family;
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(residual_arms); i++) {
+        if (residual_arms[i].family != family) {
+            continue;
+        }
+        const _PyTraceTpl *t = template_of(residual_arms[i].generic);
+        for (int b = 0; t != NULL && b < t->nblocks; b++) {
+            const _PyTraceTplBlock *tb = TPL_BLOCK(t, b);
+            const _PyTraceTplOp *op = TPL_OP(t, tb->ops);
+            if (op->code == _PyTRACE_TPL_CASES && op->op == residual_arms[i].native) {
+                *block = b;
+                return t;
+            }
+        }
+    }
+    return NULL;
+}
+
+/* The template of entry k and the block it starts at; for a residual call,
+   c->knext and c->next become the caller's word after it */
+static const _PyTraceTpl *
+entry_template(compiler *c, int *block)
+{
+    const _PyTraceLog *log = c->log;
+    const _PyTraceLogEntry *e = c->entry;
+    const _PyTraceLogEntry *after = c->k + 1 < log->nentries ? &log->entries[c->k + 1] : NULL;
+    int r = -1;
+    if (after != NULL && after->event == _PyTrace_EVENT_ENTER) {
+        for (r = c->k + 1; r < log->nentries && log->entries[r].depth > e->depth; r++) {
+        }
+        if (r == log->nentries || log->entries[r].event != _PyTrace_EVENT_RETURN) {
+            (void)refuse(c, "the callee entered at entry %d does not return in the log",
+                         c->k + 1);
+            return NULL;
+        }
+    }
+    else if (after != NULL && after->event == _PyTrace_EVENT_RESIDUAL) {
+        r = c->k + 1;
+    }
+    *block = 0;
+    if (r < 0) {
+        const _PyTraceTpl *t = template_for_entry(c, 1);
+        if (t != NULL || failed(c)) {
+            return t;
+        }
+    }
+    const _PyTraceTpl *t = residual_template(e, block);
+    if (t == NULL) {
+        if (r >= 0) {
+            (void)refuse(c, "a callee entered from py.%s, which has no residual form",
+                         _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].name);
+        }
+        else {
+            (void)template_for_entry(c, 0);
+        }
+        return NULL;
+    }
+    c->tpl = t;
+    if (r >= 0) {
+        uint32_t next = e->word + word_length(c);
+        if (log->entries[r].word != next) {
+            (void)refuse(c, "the caller goes on at w%u after the callee, not w%u",
+                         (unsigned)log->entries[r].word, (unsigned)next);
+            return NULL;
+        }
+        c->knext = r;
+        c->next = next;
+    }
+    return t;
+}
+
+/* The C stack guard, then the generic arm's template from block */
+static int
+expand_residual(compiler *c, int block)
+{
+    c->effect = c->python = 0;
+    _PyTraceRef ok = emit(c, _PyTRACE_OP_trace_CStackOk, _PyTRACE_REP_BOOL, 0, 0,
+                          _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
+    if (failed(c) || guard_with(c, ok, 1, 0) < 0) {
+        return -1;
+    }
+    return expand_from(c, block);
+}
+
 static int
 walk(compiler *c)
 {
     const _PyTraceLog *log = c->log;
-    for (c->k = 0; c->k < log->nentries; c->k++) {
+    for (c->k = 0; c->k < log->nentries; c->k = c->knext) {
         c->entry = &log->entries[c->k];
+        c->knext = c->k + 1;
+        c->next = c->entry->next;
         c->tpl = NULL;
-        c->tpl = template_for_entry(c);
+        if (c->entry->depth != 0) {
+            return refuse(c, "a callee's word the compiler does not skip");
+        }
+        int block;
+        c->tpl = entry_template(c, &block);
         if (c->tpl == NULL) {
             return -1;
         }
         c->ir->loc = LOC(c->k, c->tpl, 0);
         int status = c->tpl->backedge ? expand_backedge(c, c->k == log->nentries - 1)
-                                      : expand_word(c);
+                   : c->tpl->traceable && block == 0 ? expand_from(c, 0)
+                   : expand_residual(c, block);
         if (status < 0) {
             return -1;
         }
@@ -2508,12 +2742,11 @@ check_log(compiler *c)
     if (log->nentries < 1 || log->ncodes < 1) {
         return refuse(c, "an empty log");
     }
+    /* The callees' entries are skipped (residual calls) */
     for (int k = 0; k < log->nentries; k++) {
         const _PyTraceLogEntry *e = &log->entries[k];
-        if (e->event != _PyTrace_EVENT_NONE || e->depth != 0 || e->code != 0) {
-            static const char *const events[] = {"none", "enter", "return", "residual"};
-            return refuse(c, "a log with frame events: entry %d is a %s at depth %u", k,
-                          events[e->event & 3], (unsigned)e->depth);
+        if (e->depth == 0 && e->code != 0) {
+            return refuse(c, "entry %d is of code %u at depth 0", k, (unsigned)e->code);
         }
     }
     return 0;
@@ -2718,6 +2951,11 @@ eval_arg(evaluator *e, const _PyTraceTplArg *a)
         case _PyTRACE_TPLARG_THREAD: return (uint64_t)(uintptr_t)e->tstate;
         case _PyTRACE_TPLARG_FRAME: return (uint64_t)(uintptr_t)e->frame;
         case _PyTRACE_TPLARG_SITE: return (uint64_t)(uintptr_t)&e->words[e->word];
+        case _PyTRACE_TPLARG_HOME:
+            return (uint64_t)(uintptr_t)&e->frame->base[e->opd[a->index]];
+        case _PyTRACE_TPLARG_NEXT:
+            return (uint64_t)(uintptr_t)&e->words[e->word + (e->tpl->size ? e->tpl->size
+                : (uint32_t)_PyIR_WordLength(e->words[e->word]))];
         case _PyTRACE_TPLARG_FB:
             for (int i = 0; i < e->tpl->noperands; i++) {
                 if (TPL_OPERAND(e->tpl, i)->kind == _PyTRACE_TPLOPD_FB) {

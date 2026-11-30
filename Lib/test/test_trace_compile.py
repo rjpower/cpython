@@ -148,6 +148,21 @@ def list_store(items, n, v):
         items[i] = v
     return items
 
+LIMIT = 9
+KEEP = object()
+
+def global_int(n):
+    s = 0
+    for i in range(n):
+        s += LIMIT
+    return s
+
+def global_object(n):
+    v = None
+    for i in range(n):
+        v = KEEP
+    return v is KEEP
+
 def probe(fn, *args):
     result = fn(*args)
     out = t.trace_compile_last()
@@ -333,6 +348,29 @@ class SimpleLoopTests(unittest.TestCase):
         self.assertTrue(same)
         self.assertGreater(entered, 0)
         self.assertEqual(after, before)
+
+
+    def test_module_global_reads_compile_and_balance(self):
+        # GlobalRead.Module reads the global's borrowed word and duplicates
+        # it into the local: an inline int needs no count, an object takes
+        # one that the next iteration's close of the local returns
+        got = child("""
+            global_object(20)
+            before = sys.getrefcount(KEEP)
+            start = exits(global_object) + exits(global_int)
+            same = global_object(1000) and global_object(1000)
+            total = global_int(1000)
+            print(repr((before, sys.getrefcount(KEEP), total,
+                        exits(global_object) + exits(global_int) - start, same)))
+        """)
+        before, after, total, entered, same = got
+        self.assertTrue(same)
+        self.assertEqual(total, 9000)
+        self.assertGreater(entered, 0)
+        self.assertEqual(after, before)
+        for fn in ("global_int(100)", "global_object(100)"):
+            with self.subTest(fn=fn):
+                self.assertEqual(probe(fn)["why"], "")
 
 
 @JIT

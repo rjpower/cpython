@@ -2266,8 +2266,10 @@ expand_from(compiler *c, int block)
                     if (failed(c)) {
                         return -1;
                     }
+                    /* An inline number holds no count: a borrow of it is its
+                     * value, which own.Dup of it returns as it is */
                     if (c->ir->ins[r].rep != _PyTRACE_REP_WORD ||
-                        c->ir->ins[r].own == _PyTRACE_OWN_BORROWED) {
+                        (c->ir->ins[r].own == _PyTRACE_OWN_BORROWED && !uncounted(c, r))) {
                         status = refuse(c, "a home written with a borrow");
                         break;
                     }

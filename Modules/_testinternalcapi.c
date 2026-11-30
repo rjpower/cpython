@@ -5952,8 +5952,8 @@ trace_info(PyObject *self, PyObject *Py_UNUSED(ignored))
 }
 
 /* trace_configure(t_loop[, t_side]): t_loop is the threshold of entries
- * made from now on, t_side the side threshold of exits of traces installed
- * from now on (0: no side traces) */
+ * made from now on (-1 keeps it), t_side the side threshold of exits of
+ * traces installed from now on (0: no side traces) */
 static PyObject *
 trace_configure(PyObject *self, PyObject *args)
 {
@@ -5962,7 +5962,9 @@ trace_configure(PyObject *self, PyObject *args)
         return NULL;
     }
     _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
-    mgr->t_loop = t_loop;
+    if (t_loop >= 0) {
+        mgr->t_loop = t_loop;
+    }
     if (t_side >= 0) {
         mgr->t_side = t_side;
     }

@@ -311,8 +311,10 @@ def parse_log(text):
         entries.append({"code": int(code), "word": int(word), "arm": arm,
                         "next": int(nxt), "depth": int(depth), "event": event,
                         "facts": facts, "cases": cases})
+    # A side trace's log names its parent's exit after the entries
+    side = any(line.startswith("side ") for line in lines[2 + ncodes + n:])
     return {"status": status, "header": header, "backedge": backedge,
-            "codes": codes, "entries": entries}
+            "codes": codes, "entries": entries, "side": side}
 
 
 def parse_dump(text):
@@ -342,8 +344,9 @@ def run_child(*programs, flags=()):
 
 
 def logs_of(logs, function):
-    "The logs whose root code is function, in the order they were written"
-    return [log for log in logs if log["codes"][0] == function]
+    """The loop logs whose root code is function, in the order they were
+    written (side traces' logs are test_trace_side's)"""
+    return [log for log in logs if log["codes"][0] == function and not log["side"]]
 
 
 def statuses(logs):

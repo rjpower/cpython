@@ -34,6 +34,10 @@ PRELUDE = """
 import sys
 import _testinternalcapi as t
 
+# No side traces (test_trace_side's topic): a loop's exits would record
+# them, and the thread's last log would not be the loop's
+t.trace_configure(-1, 0)
+
 def int_counter(n):
     i = 0
     while i < n:

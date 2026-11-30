@@ -764,11 +764,20 @@ __all__ = [n for n in dir() if not n.startswith("_")]
 #   are what they act on, so no value can stand for them;
 # - HOME_PERMUTATIONS only move the owners of homes among those homes (a
 #   rename, not an operation on a value);
-# - a leaf with an `Args` parameter reads its call's descriptor through the
-#   frame (unit CL's calls), so its callable home goes with it.
+# - a leaf's `Args` parameter: the call's operands, which the leaf reads in
+#   place through the frame (a trace flushes the frame before the call);
+# - CALLEE_TAKERS take the callable's owner out of its home with the call's
+#   operands: they move a temporary's owner into the new frame or generator
+#   and duplicate a local's (IR_F_LOCAL_B), or release a bound method's
+#   operand, so the home, not a value, is what they act on.  The other call
+#   leaves take the callable as a value (`%fn: B`).
 RETIRING_LEAVES = frozenset({
     "retire_failed_call", "retire_failed_operand", "retire_failed_args",
     "retire_failed_held", "retire_failed_held_ex", "retire_sources",
 })
 HOME_PERMUTATIONS = frozenset({"rotate_homes"})
+CALLEE_TAKERS = frozenset({
+    "release_callable", "push_init", "new_generator", "push_python",
+    "push_python_held", "push_python_ex", "push_plan", "plan_generator",
+})
 HOME_HANDLES = frozenset({Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free})

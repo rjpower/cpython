@@ -580,34 +580,34 @@ _PyRop_CallListAppend(_PyInterpreterFrame *frame, const _PyIRWord *head)
 
 static inline PyValue
 _PyRop_CallBuiltinValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                         PyValue *fn, const _PyIRWord *head)
+                         PyValueBorrow fn, const _PyIRWord *head)
 {
-    return call_builtin_values(tstate, frame, head, head[0], *fn,
+    return call_builtin_values(tstate, frame, head, head[0], call_view(fn),
                                rop_call_first(frame, head));
 }
 
 static inline PyValue
 _PyRop_CallClassValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       PyValue *fn, const _PyIRWord *head)
+                       PyValueBorrow fn, const _PyIRWord *head)
 {
-    return call_class_values(tstate, frame, head, head[0], *fn,
+    return call_class_values(tstate, frame, head, head[0], call_view(fn),
                              rop_call_first(frame, head));
 }
 
 static inline PyValue
 _PyRop_CallDescriptorValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                            PyValue *fn, const _PyIRWord *head)
+                            PyValueBorrow fn, const _PyIRWord *head)
 {
-    return call_descriptor_values(tstate, frame, head, head[0], *fn,
+    return call_descriptor_values(tstate, frame, head, head[0], call_view(fn),
                                   rop_call_first(frame, head));
 }
 
 static inline PyValue
 _PyRop_CallDescriptorO(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       PyValue *fn, const _PyIRWord *head)
+                       PyValueBorrow fn, const _PyIRWord *head)
 {
     PyMethodDescrObject *method =
-        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(*fn);
+        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(fn);
     // ml_meth takes objects: the helper boxes numbers.  The receiver and the
     // argument are operands 0 and 1.
     return _PyEval_CallMethodDescriptorO(
@@ -617,10 +617,10 @@ _PyRop_CallDescriptorO(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 static inline PyValue
 _PyRop_CallDescriptorNoargs(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                            PyValue *fn, const _PyIRWord *head)
+                            PyValueBorrow fn, const _PyIRWord *head)
 {
     PyMethodDescrObject *method =
-        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(*fn);
+        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(fn);
     return _PyEval_CallMethodDescriptorNoArgs(
         tstate, method->d_method->ml_meth, rop_call_arg(frame, head, 0));
 }

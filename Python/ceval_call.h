@@ -202,6 +202,15 @@ call_gather_words(PyValue *slots, const _PyIRWord *head, int first, int n,
     }
 }
 
+/* The view that the call helpers take of a callable that a call leaf
+ * receives as a borrow (`%fn: B`): the helpers keep views as PyValue, and
+ * they read and borrow the callable, never close it */
+static inline PyValue
+call_view(PyValueBorrow fn)
+{
+    return (PyValue){fn.bits};
+}
+
 /* The native vectorcall of a call, on its operands as they stand in their
  * homes: they are borrowed for the call, as a temporary cannot change and a
  * local's old value survives a write through its frame's proxy.  The caller
@@ -630,7 +639,7 @@ _PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
 
 static inline bool _PyRop_PythonTarget(PyThreadState *tstate,
                                        _PyInterpreterFrame *frame,
-                                       PyValue *fn, const _PyIRWord *head);
+                                       PyValueBorrow fn, const _PyIRWord *head);
 
 PyAPI_FUNC(_PyInterpreterFrame *)
 _PyRop_PushPython(PyThreadState *tstate,
@@ -639,16 +648,16 @@ _PyRop_PushPython(PyThreadState *tstate,
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_CallNative(PyThreadState *tstate,
-                                       _PyInterpreterFrame *frame, PyValue *fn,
+                                       _PyInterpreterFrame *frame, PyValueBorrow fn,
                                        const _PyIRWord *head);
 
 PyAPI_FUNC(int)
 _PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                            _PyInstr *site, PyValue *fn,
+                            _PyInstr *site, PyValueBorrow fn,
                             const _PyIRWord *head);
 
 PyAPI_FUNC(PyValue) _PyRop_StarTuple(PyThreadState *tstate,
-                                _PyInterpreterFrame *frame, PyValue *fn,
+                                _PyInterpreterFrame *frame, PyValueBorrow fn,
                                 _PyInstr *head);
 
 PyAPI_FUNC(_PyInterpreterFrame *)
@@ -688,8 +697,7 @@ _PyRop_PushPythonHeld(PyThreadState *tstate,
 PyAPI_FUNC(PyValue)
 _PyRop_CallNativeObservedHeld(PyThreadState *tstate,
                                              _PyInterpreterFrame *frame,
-                                             _PyInstr *site, PyValue *fn,
-                                             PyValue fo,
+                                             _PyInstr *site, PyValue fo,
                                              const _PyIRWord *head);
 
 static inline void _PyRop_RetireFailedHeld(_PyInterpreterFrame *frame,
@@ -1450,10 +1458,10 @@ rop_call_keywords(const _PyIRWord *head)
 
 static inline bool
 _PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValue *fn, const _PyIRWord *head)
+                    PyValueBorrow fn, const _PyIRWord *head)
 {
     PyValue receiver;
-    PyValue callable = call_expand_method(*fn, rop_call_self_state(frame, head),
+    PyValue callable = call_expand_method(call_view(fn), rop_call_self_state(frame, head),
                                           &receiver);
     if (!call_is_python_function(tstate, callable)) {
         return false;
@@ -1498,7 +1506,7 @@ rop_call_oparg(const _PyIRWord *head)
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_CallBuiltinO(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValue *fn, const _PyIRWord *head);
+                    PyValueBorrow fn, const _PyIRWord *head);
 
 /* The row of the generator-creating plan arms (Python/register_ops/calls.rop):
  * plan_fits is every test that call_bind_core makes before it changes
@@ -1600,7 +1608,7 @@ _PyRop_NotPyCallableEx(PyValueBorrow fn)
 
 Py_NO_INLINE int
 _PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 _PyInstr *site, PyValue *fn, const _PyIRWord *head);
+                 _PyInstr *site, PyValueBorrow fn, const _PyIRWord *head);
 
 /* The rows of CallEx (Python/register_ops/calls.rop): the tuple, the CALL
  * event, the binding of a Python callee, and the native call.  The tuple that star_tuple made is an owner of the call: each
@@ -1624,7 +1632,7 @@ rop_ex_kwargs(PyValue ko)
 PyAPI_FUNC(PyValue) _PyRop_HoldKwargs(_PyInterpreterFrame *frame, const _PyIRWord *head);
 
 PyAPI_FUNC(PyValue) _PyRop_StarTuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 PyValue *fn, _PyInstr *head);
+                 PyValueBorrow fn, _PyInstr *head);
 
 PyValue
 _PyRop_CallEventEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
@@ -1664,7 +1672,7 @@ _PyRop_PushPythonHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 PyValue
 _PyRop_CallNativeObservedHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                              _PyInstr *site, PyValue *fn, PyValue fo,
+                              _PyInstr *site, PyValue fo,
                               const _PyIRWord *head);
 
 static inline void

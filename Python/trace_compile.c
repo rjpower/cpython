@@ -885,15 +885,11 @@ arg_ref(compiler *c, const _PyTraceTplArg *a, uint8_t rep)
         case _PyTRACE_TPLARG_NEXT:
             return konst(c, _PyTRACE_REP_PTR,
                          (int64_t)(uintptr_t)&c->words[c->entry->word + word_length(c)]);
-        case _PyTRACE_TPLARG_HOME: {
-            /* A home beside a call's Args: its address in the frame, which
-               the trace.Flush before the row stored */
-            _PyTraceRef base = emit_pure(c, _PyTRACE_OP_obj_LoadField, _PyTRACE_REP_PTR, 0, 0,
-                                         _PyTRACE_FIELD_Frame_slots, -1, &c->frame, 1);
-            _PyTraceRef args[2] = {
-                base, konst(c, _PyTRACE_REP_I64, (int64_t)(c->opd[a->index] * sizeof(PyValue)))};
-            return emit_pure(c, _PyTRACE_OP_obj_AddressAt, _PyTRACE_REP_PTR, 0, 0, 0, 0, args, 2);
-        }
+        case _PyTRACE_TPLARG_HOME:
+            /* A retiring leaf's home: only a failed call's path, which a
+               trace leaves by a continuation, closes homes by address */
+            (void)refuse(c, "a retiring leaf's home");
+            return _PyTRACE_NO_REF;
         case _PyTRACE_TPLARG_NULL:
             return konst(c, _PyTRACE_REP_WORD, 0);
     }
@@ -2563,12 +2559,15 @@ residual_template(const _PyTraceLogEntry *entry, int *block)
             continue;
         }
         const _PyTraceTpl *t = template_of(residual_arms[i].generic);
+        /* The block that calls the native row (after it reads the callable) */
         for (int b = 0; t != NULL && b < t->nblocks; b++) {
             const _PyTraceTplBlock *tb = TPL_BLOCK(t, b);
-            const _PyTraceTplOp *op = TPL_OP(t, tb->ops);
-            if (op->code == _PyTRACE_TPL_CASES && op->op == residual_arms[i].native) {
-                *block = b;
-                return t;
+            for (int j = 0; j < tb->nops; j++) {
+                const _PyTraceTplOp *op = TPL_OP(t, tb->ops + j);
+                if (op->code == _PyTRACE_TPL_CASES && op->op == residual_arms[i].native) {
+                    *block = b;
+                    return t;
+                }
             }
         }
     }

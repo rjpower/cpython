@@ -1696,6 +1696,7 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
+    PyValueBorrow fn_python_target;
     bool python_target;
     void * ret1;
     PyValueBorrow adapt_before_use_call2_fn_v;
@@ -1742,6 +1743,7 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     int ret22;
     int adapt_before_use_call2_cb;
     int ret23;
+    PyValueBorrow fn_call_native;
     PyValue ret24;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -1777,6 +1779,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call2_Sample) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
+    PyValueBorrow fn_python_target;
     bool python_target;
     void * ret1;
     PyValueBorrow adapt_before_use_call2_fn_v;
@@ -1823,6 +1826,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call2_Sample) {
     int ret22;
     int adapt_before_use_call2_cb;
     int ret23;
+    PyValueBorrow fn_call_native;
     PyValue ret24;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -1835,8 +1839,9 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call2_Sample) {
     goto rop_Call_Generic_adapt_before_use_call2_Sample;
     rop_Call_Generic_adapt_before_use_call2_Run:
     rop_Call_Generic_Run:
+    fn_python_target = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
     IR_PUBLISH_IP();
-    python_target = _PyRop_PythonTarget(tstate, frame, home_fn, this_instr);
+    python_target = _PyRop_PythonTarget(tstate, frame, fn_python_target, this_instr);
     if (python_target) {
         goto rop_Call_Generic_Python;
     }
@@ -2124,7 +2129,8 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call2_Sample) {
     }
     goto rop_Call_Generic_adapt_before_use_call2_Run;
     rop_Call_Generic_Native:
-    ret24 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+    fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret24 = _PyRop_CallNative(tstate, frame, fn_call_native, this_instr);
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret24))) {
         goto rop_Call_Generic_NativeFailed;
@@ -2176,6 +2182,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_NativeFailed) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
+    PyValueBorrow fn_python_target;
     bool python_target;
     void * ret1;
     PyValueBorrow adapt_before_use_call2_fn_v;
@@ -2222,6 +2229,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_NativeFailed) {
     int ret22;
     int adapt_before_use_call2_cb;
     int ret23;
+    PyValueBorrow fn_call_native;
     PyValue ret24;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -2250,6 +2258,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
             INSTRUCTION_STATS(ROP_HANDLER_Call_Generic);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
+            PyValueBorrow fn_python_target;
             bool python_target;
             void * ret1;
             PyValueBorrow adapt_before_use_call2_fn_v;
@@ -2296,6 +2305,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
             int ret22;
             int adapt_before_use_call2_cb;
             int ret23;
+            PyValueBorrow fn_call_native;
             PyValue ret24;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -2310,8 +2320,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h))) {
                 goto rop_Call_Generic_adapt_before_use_call2_Sample;
             }
+            fn_python_target = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            python_target = _PyRop_PythonTarget(tstate, frame, home_fn, this_instr);
+            python_target = _PyRop_PythonTarget(tstate, frame, fn_python_target, this_instr);
             if (python_target) {
                 goto rop_Call_Generic_Python;
             }
@@ -2321,7 +2332,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
             rop_Call_Generic_adapt_before_use_call2_Sample:
             IR_OUTLINE_GOTO(Cold_Call_Generic_adapt_before_use_call2_Sample);
             rop_Call_Generic_Native:
-            ret24 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret24 = _PyRop_CallNative(tstate, frame, fn_call_native, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret24))) {
                 goto rop_Call_Generic_NativeFailed;
@@ -2385,6 +2397,7 @@ IR_OUTLINED_FN(Out_CallKw_Generic_Python) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
+    PyValueBorrow fn_python_target;
     bool python_target;
     void * ret1;
     PyValueBorrow adapt_before_use_call_kw1_fn_v;
@@ -2397,6 +2410,7 @@ IR_OUTLINED_FN(Out_CallKw_Generic_Python) {
     int ret5;
     int adapt_before_use_call_kw1_cg;
     int ret6;
+    PyValueBorrow fn_call_native;
     PyValue ret7;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -2430,6 +2444,7 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw1_Sample) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
+    PyValueBorrow fn_python_target;
     bool python_target;
     void * ret1;
     PyValueBorrow adapt_before_use_call_kw1_fn_v;
@@ -2442,6 +2457,7 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw1_Sample) {
     int ret5;
     int adapt_before_use_call_kw1_cg;
     int ret6;
+    PyValueBorrow fn_call_native;
     PyValue ret7;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -2452,8 +2468,9 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw1_Sample) {
     goto rop_CallKw_Generic_adapt_before_use_call_kw1_Sample;
     rop_CallKw_Generic_adapt_before_use_call_kw1_Run:
     rop_CallKw_Generic_Run:
+    fn_python_target = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
     IR_PUBLISH_IP();
-    python_target = _PyRop_PythonTarget(tstate, frame, home_fn, this_instr);
+    python_target = _PyRop_PythonTarget(tstate, frame, fn_python_target, this_instr);
     if (python_target) {
         goto rop_CallKw_Generic_Python;
     }
@@ -2520,7 +2537,8 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw1_Sample) {
     }
     goto rop_CallKw_Generic_adapt_before_use_call_kw1_Run;
     rop_CallKw_Generic_Native:
-    ret7 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+    fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret7 = _PyRop_CallNative(tstate, frame, fn_call_native, this_instr);
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
         goto rop_CallKw_Generic_NativeFailed;
@@ -2564,6 +2582,7 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_NativeFailed) {
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
+    PyValueBorrow fn_python_target;
     bool python_target;
     void * ret1;
     PyValueBorrow adapt_before_use_call_kw1_fn_v;
@@ -2576,6 +2595,7 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_NativeFailed) {
     int ret5;
     int adapt_before_use_call_kw1_cg;
     int ret6;
+    PyValueBorrow fn_call_native;
     PyValue ret7;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -2602,6 +2622,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_NativeFailed)
             INSTRUCTION_STATS(ROP_HANDLER_CallKw_Generic);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
+            PyValueBorrow fn_python_target;
             bool python_target;
             void * ret1;
             PyValueBorrow adapt_before_use_call_kw1_fn_v;
@@ -2614,6 +2635,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_NativeFailed)
             int ret5;
             int adapt_before_use_call_kw1_cg;
             int ret6;
+            PyValueBorrow fn_call_native;
             PyValue ret7;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -2626,8 +2648,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_NativeFailed)
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h))) {
                 goto rop_CallKw_Generic_adapt_before_use_call_kw1_Sample;
             }
+            fn_python_target = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            python_target = _PyRop_PythonTarget(tstate, frame, home_fn, this_instr);
+            python_target = _PyRop_PythonTarget(tstate, frame, fn_python_target, this_instr);
             if (python_target) {
                 goto rop_CallKw_Generic_Python;
             }
@@ -2637,7 +2660,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_NativeFailed)
             rop_CallKw_Generic_adapt_before_use_call_kw1_Sample:
             IR_OUTLINE_GOTO(Cold_CallKw_Generic_adapt_before_use_call_kw1_Sample);
             rop_CallKw_Generic_Native:
-            ret7 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret7 = _PyRop_CallNative(tstate, frame, fn_call_native, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret7))) {
                 goto rop_CallKw_Generic_NativeFailed;
@@ -2698,6 +2722,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex1_Sample) {
     PyValueBorrow fn_v;
     PyValue fo;
     PyValue ko;
+    PyValueBorrow fn_star_tuple;
     PyValue ret1;
     PyValue arg2;
     PyValue arg3;
@@ -2743,7 +2768,8 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex1_Sample) {
     fo = PyValue_DUP(fn_v);
     IR_PUBLISH_IP();
     ko = _PyRop_HoldKwargs(frame, this_instr);
-    ret1 = _PyRop_StarTuple(tstate, frame, home_fn, this_instr);
+    fn_star_tuple = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret1 = _PyRop_StarTuple(tstate, frame, fn_star_tuple, this_instr);
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
         arg2 = fo;
@@ -2870,6 +2896,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_TupleFailed) {
     PyValueBorrow fn_v;
     PyValue fo;
     PyValue ko;
+    PyValueBorrow fn_star_tuple;
     PyValue ret1;
     PyValue arg2;
     PyValue arg3;
@@ -2932,6 +2959,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_NativeFailed) {
     PyValueBorrow fn_v;
     PyValue fo;
     PyValue ko;
+    PyValueBorrow fn_star_tuple;
     PyValue ret1;
     PyValue arg2;
     PyValue arg3;
@@ -2991,6 +3019,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_NativeFailed)
             PyValueBorrow fn_v;
             PyValue fo;
             PyValue ko;
+            PyValueBorrow fn_star_tuple;
             PyValue ret1;
             PyValue arg2;
             PyValue arg3;
@@ -3036,7 +3065,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_NativeFailed)
             fo = PyValue_DUP(fn_v);
             IR_PUBLISH_IP();
             ko = _PyRop_HoldKwargs(frame, this_instr);
-            ret1 = _PyRop_StarTuple(tstate, frame, home_fn, this_instr);
+            fn_star_tuple = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_StarTuple(tstate, frame, fn_star_tuple, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 arg2 = fo;
@@ -14905,6 +14935,7 @@ IR_OUTLINED_FN(Cold_Call_Observed_EventFailed) {
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
     PyValue fo;
+    PyValueBorrow fn_call_event;
     int ret1;
     bool python_target_held;
     void * ret2;
@@ -14944,6 +14975,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_EventFailed)
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
             PyValue fo;
+            PyValueBorrow fn_call_event;
             int ret1;
             bool python_target_held;
             void * ret2;
@@ -14962,8 +14994,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_EventFailed)
             bool polls;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             fo = PyValue_DUP(fn_v);
+            fn_call_event = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_CallEvent(tstate, frame, this_instr, home_fn, this_instr);
+            ret1 = _PyRop_CallEvent(tstate, frame, this_instr, fn_call_event, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 efo = fo;
@@ -14990,7 +15023,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_EventFailed)
             }
             IR_OUTLINE_GOTO(Cold_Call_Observed_EventFailed);
             rop_Call_Observed_Native:
-            ret3 = _PyRop_CallNativeObservedHeld(tstate, frame, this_instr, home_fn, nfo, this_instr);
+            ret3 = _PyRop_CallNativeObservedHeld(tstate, frame, this_instr, nfo, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
                 goto rop_Call_Observed_NativeFailed;
@@ -15539,6 +15572,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow fn_call_native;
             PyValue ret2;
             PyValue own_fn = PyValue_NULL;
             PyValue z;
@@ -15616,7 +15650,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             function_version = false;
             goto rop_Call_PlanGenerator_function_version2_rest;
             rop_Call_PlanGenerator_Vector:
-            ret2 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret2 = _PyRop_CallNative(tstate, frame, fn_call_native, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_Call_PlanGenerator_NativeFailed;
@@ -15679,8 +15714,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             uint32_t method_version3_version;
             uint32_t method_version3_want;
             bool method_version3_same;
+            PyValueBorrow fn_python_target;
             bool python_target;
             void * ret1;
+            PyValueBorrow fn_call_native;
             PyValue ret2;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -15758,8 +15795,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             if (Py_UNLIKELY(!(method_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
+            fn_python_target = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            python_target = _PyRop_PythonTarget(tstate, frame, home_fn, this_instr);
+            python_target = _PyRop_PythonTarget(tstate, frame, fn_python_target, this_instr);
             if (python_target) {
                 goto rop_Call_BoundGeneral_Python;
             }
@@ -15784,7 +15822,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             method_version = false;
             goto rop_Call_BoundGeneral_method_version3_rest;
             rop_Call_BoundGeneral_Created:
-            ret2 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret2 = _PyRop_CallNative(tstate, frame, fn_call_native, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_Call_BoundGeneral_NativeFailed;
@@ -16228,6 +16267,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool builtin_class;
             bool recursion_clear;
+            PyValueBorrow fn_call_class_values;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -16245,8 +16285,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
+            fn_call_class_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_CallClassValues(tstate, frame, home_fn, this_instr);
+            ret1 = _PyRop_CallClassValues(tstate, frame, fn_call_class_values, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinClass_Failed;
@@ -16299,6 +16340,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool builtin_o;
             bool recursion_clear;
+            PyValueBorrow fn_call_builtin_o;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -16317,7 +16359,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            ret1 = _PyRop_CallBuiltinO(tstate, frame, home_fn, this_instr);
+            fn_call_builtin_o = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_CallBuiltinO(tstate, frame, fn_call_builtin_o, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinO_Failed;
@@ -16370,6 +16413,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool builtin_fast;
             bool recursion_clear;
+            PyValueBorrow fn_call_builtin_values;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -16389,7 +16433,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            ret1 = _PyRop_CallBuiltinValues(tstate, frame, home_fn, this_instr);
+            fn_call_builtin_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_CallBuiltinValues(tstate, frame, fn_call_builtin_values, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinFast_LT_Failed;
@@ -16440,6 +16485,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool builtin_fast;
             bool recursion_clear;
+            PyValueBorrow fn_call_builtin_values;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -16458,7 +16504,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            ret1 = _PyRop_CallBuiltinValues(tstate, frame, home_fn, this_instr);
+            fn_call_builtin_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_CallBuiltinValues(tstate, frame, fn_call_builtin_values, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinFast_TT_Failed;
@@ -16508,6 +16555,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool builtin_fast;
             bool recursion_clear;
+            PyValueBorrow fn_call_builtin_values;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -16526,7 +16574,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            ret1 = _PyRop_CallBuiltinValues(tstate, frame, home_fn, this_instr);
+            fn_call_builtin_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_CallBuiltinValues(tstate, frame, fn_call_builtin_values, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinFast_Failed;
@@ -16579,6 +16628,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool builtin_fast_keywords;
             bool recursion_clear;
+            PyValueBorrow fn_call_builtin_values;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -16596,8 +16646,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
+            fn_call_builtin_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_CallBuiltinValues(tstate, frame, home_fn, this_instr);
+            ret1 = _PyRop_CallBuiltinValues(tstate, frame, fn_call_builtin_values, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_BuiltinFastKeywords_Failed;
@@ -16989,6 +17040,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool descriptor_o;
             bool recursion_clear;
+            PyValueBorrow fn_call_descriptor_o;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -17007,7 +17059,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            ret1 = _PyRop_CallDescriptorO(tstate, frame, home_fn, this_instr);
+            fn_call_descriptor_o = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_CallDescriptorO(tstate, frame, fn_call_descriptor_o, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorO_Failed;
@@ -17060,6 +17113,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool descriptor_fast;
             bool recursion_clear;
+            PyValueBorrow fn_call_descriptor_values;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -17078,7 +17132,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            ret1 = _PyRop_CallDescriptorValues(tstate, frame, home_fn, this_instr);
+            fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorFast_TT_Failed;
@@ -17128,6 +17183,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool descriptor_fast;
             bool recursion_clear;
+            PyValueBorrow fn_call_descriptor_values;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -17147,7 +17203,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            ret1 = _PyRop_CallDescriptorValues(tstate, frame, home_fn, this_instr);
+            fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorFast_LT_Failed;
@@ -17198,6 +17255,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool descriptor_fast;
             bool recursion_clear;
+            PyValueBorrow fn_call_descriptor_values;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -17216,7 +17274,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            ret1 = _PyRop_CallDescriptorValues(tstate, frame, home_fn, this_instr);
+            fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorFast_Failed;
@@ -17269,6 +17328,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool descriptor_fast_keywords;
             bool recursion_clear;
+            PyValueBorrow fn_call_descriptor_values;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -17287,7 +17347,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            ret1 = _PyRop_CallDescriptorValues(tstate, frame, home_fn, this_instr);
+            fn_call_descriptor_values = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_CallDescriptorValues(tstate, frame, fn_call_descriptor_values, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorFastKeywords_Failed;
@@ -17340,6 +17401,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValueBorrow fn_v;
             bool descriptor_noargs;
             bool recursion_clear;
+            PyValueBorrow fn_call_descriptor_noargs;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -17358,7 +17420,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            ret1 = _PyRop_CallDescriptorNoargs(tstate, frame, home_fn, this_instr);
+            fn_call_descriptor_noargs = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_CallDescriptorNoargs(tstate, frame, fn_call_descriptor_noargs, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_DescriptorNoargs_Failed;
@@ -17428,6 +17491,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow fn_call_native;
             PyValue ret2;
             PyValue own_fn = PyValue_NULL;
             PyValue z;
@@ -17505,7 +17569,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             function_version = false;
             goto rop_CallKw_Generator_function_version2_rest;
             rop_CallKw_Generator_Vector:
-            ret2 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret2 = _PyRop_CallNative(tstate, frame, fn_call_native, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_CallKw_Generator_NativeFailed;
@@ -17676,6 +17741,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
             bool not_python_callable;
+            PyValueBorrow fn_call_native;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -17687,8 +17753,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(not_python_callable))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
+            fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_CallNative(tstate, frame, home_fn, this_instr);
+            ret1 = _PyRop_CallNative(tstate, frame, fn_call_native, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_CallKw_NonPy_NativeFailed;
@@ -17739,6 +17806,7 @@ IR_OUTLINED_FN(Cold_CallKw_Observed_EventFailed) {
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
     PyValue fo;
+    PyValueBorrow fn_call_event;
     int ret1;
     bool python_target_held;
     void * ret2;
@@ -17776,6 +17844,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
             PyValue fo;
+            PyValueBorrow fn_call_event;
             int ret1;
             bool python_target_held;
             void * ret2;
@@ -17792,8 +17861,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             PyValue z;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             fo = PyValue_DUP(fn_v);
+            fn_call_event = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_CallEvent(tstate, frame, this_instr, home_fn, this_instr);
+            ret1 = _PyRop_CallEvent(tstate, frame, this_instr, fn_call_event, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
                 efo = fo;
@@ -17820,7 +17890,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             }
             IR_OUTLINE_GOTO(Cold_CallKw_Observed_EventFailed);
             rop_CallKw_Observed_Native:
-            ret3 = _PyRop_CallNativeObservedHeld(tstate, frame, this_instr, home_fn, nfo, this_instr);
+            ret3 = _PyRop_CallNativeObservedHeld(tstate, frame, this_instr, nfo, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
                 goto rop_CallKw_Observed_NativeFailed;
@@ -17872,6 +17942,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             PyValueBorrow fn_v1;
             PyValue fo;
             PyValue ko;
+            PyValueBorrow fn_star_tuple;
             PyValue ret1;
             PyValue arg2;
             PyValue arg3;
@@ -17921,7 +17992,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             fo = PyValue_DUP(fn_v1);
             IR_PUBLISH_IP();
             ko = _PyRop_HoldKwargs(frame, this_instr);
-            ret1 = _PyRop_StarTuple(tstate, frame, home_fn, this_instr);
+            fn_star_tuple = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_StarTuple(tstate, frame, fn_star_tuple, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 arg2 = fo;
@@ -18016,6 +18088,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             PyValueBorrow fn_v1;
             PyValue fo;
             PyValue ko;
+            PyValueBorrow fn_star_tuple;
             PyValue ret1;
             PyValue arg2;
             PyValue arg3;
@@ -18057,7 +18130,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             fo = PyValue_DUP(fn_v1);
             IR_PUBLISH_IP();
             ko = _PyRop_HoldKwargs(frame, this_instr);
-            ret1 = _PyRop_StarTuple(tstate, frame, home_fn, this_instr);
+            fn_star_tuple = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_StarTuple(tstate, frame, fn_star_tuple, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 arg2 = fo;
@@ -18158,6 +18232,7 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_EventFailed) {
     PyValueBorrow fn_v;
     PyValue fo;
     PyValue ko;
+    PyValueBorrow fn_star_tuple;
     PyValue ret1;
     PyValue arg2;
     PyValue arg3;
@@ -18226,6 +18301,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_EventFailed)
             PyValueBorrow fn_v;
             PyValue fo;
             PyValue ko;
+            PyValueBorrow fn_star_tuple;
             PyValue ret1;
             PyValue arg2;
             PyValue arg3;
@@ -18273,7 +18349,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_EventFailed)
             fo = PyValue_DUP(fn_v);
             IR_PUBLISH_IP();
             ko = _PyRop_HoldKwargs(frame, this_instr);
-            ret1 = _PyRop_StarTuple(tstate, frame, home_fn, this_instr);
+            fn_star_tuple = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            ret1 = _PyRop_StarTuple(tstate, frame, fn_star_tuple, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 arg2 = fo;

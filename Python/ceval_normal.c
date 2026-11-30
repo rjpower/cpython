@@ -479,7 +479,7 @@ bool
 _PyRop_PythonTargetHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         PyValue fo, const _PyIRWord *head)
 {
-    return _PyRop_PythonTarget(tstate, frame, &fo, head);
+    return _PyRop_PythonTarget(tstate, frame, PyValue_Borrow(fo), head);
 }
 
 _PyInterpreterFrame *

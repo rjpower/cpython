@@ -107,7 +107,8 @@ class Arg(enum.IntEnum):
     SITE = 7        # the word's address
     NULL = 8
     NOINDEX = 9     # a field op of an array field without an index: the member itself
-    HOME = 10       # the address of home operand index, read by a row that takes Args
+    HOME = 10       # the address of home operand index: a retiring leaf's home or
+                    # a callee taker's callable (continuations only)
     NEXT = 11       # the next word's address (next_head)
 
 
@@ -627,8 +628,8 @@ class Builder:
                     # through the frame (_PyTraceOpInfo.frame_args)
                     ops.append((Arg.SITE, 0))
                 elif frame_args and self.is_home(a):
-                    # A home beside the call's Args (the callable): read
-                    # through the frame as the Args are, after the flush
+                    # The callable of a leaf that spends its home
+                    # (rop_catalog.CALLEE_TAKERS, RETIRING_LEAVES)
                     ops.append((Arg.HOME, self.operand(a.name)))
                 else:
                     ops.append(self.arg(a))
@@ -1547,8 +1548,8 @@ def walked_template(t: Template) -> bool:
     with a residual call's block"""
     if t.backedge:
         return False
-    return t.traceable or any(b.ops and b.ops[0].code is Code.CASES and b.ops[0].op == RESIDUAL_ROW
-                              for b in t.blocks)
+    return t.traceable or any(op.code is Code.CASES and op.op == RESIDUAL_ROW
+                              for b in t.blocks for op in b.ops)
 
 
 def traceable_table(products) -> list[tuple[str, bool, str]]:

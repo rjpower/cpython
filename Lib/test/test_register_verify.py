@@ -1619,7 +1619,7 @@ extern primitive val.Admits(%v: B)
   effects()
   pending;
 
-leaf @push(%t: Thread, fn: Src, a: Args)
+leaf @push_python(%t: Thread, fn: Src, a: Args)
   -> NewFrame
   effects(writes(*), releases)
   spends(fn, a)
@@ -1634,7 +1634,7 @@ arm py.K.Exact split
   %fn_v = frame.Use fn : B
   %admits = val.Admits %fn_v : Bool
   cf.Check %admits
-  %c = call.Leaf @push(%thread, fn, a) : NewFrame
+  %c = call.Leaf @push_python(%thread, fn, a) : NewFrame
   frame.Enter %c resume py.K.Returned
 }
 
@@ -1782,8 +1782,8 @@ TRANSFER_CASES = [
          (99, 2, 'R.Generator', 'block Failed is unreachable'),
      ]),
     ('defined before the child returns',
-     '  %c = call.Leaf @push(%thread, fn, a) : NewFrame\n',
-     '  %fn_v2 = frame.Use fn : B\n  %o = own.Dup %fn_v2 : O\n  frame.Publish {dst = %o} retire [old dst] at py.K.Early\n  %c = call.Leaf @push(%thread, fn, a) : NewFrame\n', [
+     '  %c = call.Leaf @push_python(%thread, fn, a) : NewFrame\n',
+     '  %fn_v2 = frame.Use fn : B\n  %o = own.Dup %fn_v2 : O\n  frame.Publish {dst = %o} retire [old dst] at py.K.Early\n  %c = call.Leaf @push_python(%thread, fn, a) : NewFrame\n', [
          (30, 36, 'K.Exact', "effects: frame.Publish at py.K.Early: old(dst) releases the binding dst displaces when it names a local's home, which may run Python: declare releases on (dst)"),
          (32, 3, 'K.Exact', 'points: exit enter resume K.Returned: dst is defined by frame.Publish at py.K.Early at t.rop:30 before the frame resumes there; the resumption defines it'),
      ]),
@@ -2456,11 +2456,35 @@ class LeafHomeTests(unittest.TestCase):
                     f"leaf @{name}(x: Src)\n  -> Unit\n  effects(reads)\n  pending;\n")
                 self.assertEqual(got, [])
 
+    def test_args_exempt_only_themselves(self):
+        # A call leaf reads its Args through the frame; its callable is a
+        # value unless the leaf takes the callable's owner from its home
+        args = "(%t: Thread, %f: Frame, fn: Src, a: Args)"
+        got = self.check_diagnostics(
+            f"leaf @probe{args}\n  -> Unit\n  effects(reads)\n  pending;\n")
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("leaf probe: parameter fn is Src, a home", got[0])
+        got = self.check_diagnostics(
+            "leaf @probe(%t: Thread, %f: Frame, %fn: B, a: Args)\n"
+            "  -> Unit\n  effects(reads)\n  pending;\n")
+        self.assertEqual(got, [])
+        for name in sorted(rop_catalog.CALLEE_TAKERS):
+            with self.subTest(name=name):
+                got = self.check_diagnostics(
+                    f"leaf @{name}{args}\n  -> Unit\n  effects(writes(*), releases)\n"
+                    "  spends(fn, a)\n  pending;\n")
+                self.assertEqual(got, [])
+                # Only the callable it spends
+                got = self.check_diagnostics(
+                    f"leaf @{name}{args}\n  -> Unit\n  effects(reads)\n  pending;\n")
+                self.assertEqual(len(got), 1, got)
+
     def test_exception_sets_name_declared_leaves(self):
         declared = set()
         for path in sorted(ROP_DIR.rglob("*.rop")):
             declared.update(re.findall(r"^leaf @(\w+)", path.read_text(), re.M))
-        exempt = rop_catalog.RETIRING_LEAVES | rop_catalog.HOME_PERMUTATIONS
+        exempt = (rop_catalog.RETIRING_LEAVES | rop_catalog.HOME_PERMUTATIONS
+                  | rop_catalog.CALLEE_TAKERS)
         self.assertEqual(sorted(exempt - declared), [])
 
     def test_value_span_is_passed_by_the_next_statement(self):

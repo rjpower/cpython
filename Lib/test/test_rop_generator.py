@@ -1649,7 +1649,8 @@ class ArmSignatureTests(unittest.TestCase):
         # gets the element values
         found = self.diagnostics(
             "calls.rop", "  %x = frame.Use obj : B\n  call.Leaf @call_len(%x)",
-            "  %pt = call.Leaf @python_target(%thread, %frame, fn, args) : Bool\n"
+            "  %fv = frame.Use fn : B\n"
+            "  %pt = call.Leaf @python_target(%thread, %frame, %fv, args) : Bool\n"
             "  %x = frame.Use obj : B\n  call.Leaf @call_len(%x)")
         self.assertEqual(found, ["python_target receives args, which the arm refines: pass "
                                  "the element values it reads, not the list"])

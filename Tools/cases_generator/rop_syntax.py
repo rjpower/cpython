@@ -757,9 +757,11 @@ class Parser:
         result = self.result(schemas)
         contract = self.contract(exits=None, schemas=schemas)
         test: tuple[FactUse, ...] = ()
+        test_partial = False
         if self.accept("test"):
             self.expect("(")
             test = self.nonempty(")", self.fact)
+            test_partial = self.accept("partial") is not None
         binding: CBinding | None = None
         if not self.accept("pending"):
             c = self.expect("c")
@@ -774,7 +776,7 @@ class Parser:
             binding = CBinding(symbol.text, convention.text, evidence, c.span, inline)
         self.expect(";")
         return Extern(kind, name.text, schemas, params, result, contract, test,
-                      binding, start.span, pure)
+                      binding, start.span, pure, test_partial)
 
     def op_name(self, what: str) -> Tok:
         """`dialect.Name` of an operation row or macro"""

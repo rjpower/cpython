@@ -903,8 +903,12 @@ class CBinding:
 @dataclass(frozen=True, slots=True)
 class Extern:
     """A component row: the one declaration of its logical signature.
-    `test` lists the facts a `-> Bool` row establishes when true; `c` None
-    is a pending row whose C body F2 supplies."""
+    `test` lists the facts a `-> Bool` row establishes when true; a row
+    whose facts also decide it (false when one fails, true when all hold)
+    is a test the optimizer folds, and `test(...) partial` declares one
+    that tests more than its facts state (compact ASCII, an operator that
+    admits its operands).  `c` None is a pending row whose C body F2
+    supplies."""
     kind: RowKind
     name: str
     schema_params: tuple[str, ...]
@@ -916,6 +920,9 @@ class Extern:
     span: SrcSpan = _span()
     # `pure leaf`: foldable on constants (jit.md 3.7)
     pure: bool = False
+    # `test(...) partial`: its true result proves its facts, which do not
+    # decide it
+    test_partial: bool = False
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)

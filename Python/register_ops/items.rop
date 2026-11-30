@@ -421,7 +421,7 @@ macro obj.ExactSlice(%v: B)
 leaf @compact_ascii_str(%v: B)
   -> Bool
   effects(reads)
-  test(obj.IsExact(v, str))
+  test(obj.IsExact(v, str)) partial
   c _PyRop_CompactAsciiStr as bool
   evidence(
     review: "Reviewed IT. The old _GUARD_NOS_COMPACT_ASCII. Establishes obj.IsExact(v, str).",

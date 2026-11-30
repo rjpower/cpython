@@ -196,7 +196,7 @@ rule_fold_test(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
         }
         all &= v == 1;
     }
-    if (!all) {
+    if (!all || !info->tests_decide) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;

@@ -4,7 +4,7 @@
 leaf @float_operands(%a: B, %b: B)
   -> Bool
   effects()
-  test(val.IsInlineNumber(a), val.IsInlineNumber(b))
+  test(val.IsInlineNumber(a), val.IsInlineNumber(b)) partial
   c _PyRop_FloatOperands as bool inline
   evidence(
     review: "Reviewed P2. pycore_value.h PyValue_FloatOperandsCheck.",

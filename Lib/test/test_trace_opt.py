@@ -825,6 +825,43 @@ class DifferentialTests(unittest.TestCase):
 
 
 @unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
+class PartialTestTests(unittest.TestCase):
+    """A row declared `test(...) partial` tests more than its facts state:
+    the facts that its operands have do not fold it to true"""
+
+    # x == "]" proves x an exact str; x[0] (GetItem.Ascii) must still test
+    # that x is compact ASCII.  Folded by the exact-str fact, the trace read
+    # a Latin-1 string's character as an index into the ASCII singletons.
+    PROGRAM = """
+        def loop(xs):
+            n = 0
+            for x in xs:
+                if x == "]":
+                    n += 1
+                if x[0] == "\\\\":
+                    n += 2
+                else:
+                    n += 3
+            return n
+        print(loop(["a"] * 2000 + ["\\xe9", "\\\\", "\\xff"] * 3))
+    """
+
+    def test_compact_ascii_is_tested_on_an_exact_str(self):
+        for jit, trace in (("on", "on"), ("always", "always")):
+            with self.subTest(jit=jit, trace=trace):
+                res = script_helper.assert_python_ok(
+                    "-c", textwrap.dedent(self.PROGRAM), PYTHON_JIT=jit,
+                    PYTHON_TRACE=trace, __isolated=False)
+                self.assertEqual(res.out.decode().split(), ["6024"])
+
+    def test_regular_expression_parser(self):
+        # The case found: re's charset parser, under the test-mode pair
+        script_helper.assert_python_ok(
+            "-c", "import test.libregrtest.utils", PYTHON_JIT="always",
+            PYTHON_TRACE="always", __isolated=False)
+
+
+@unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
 class PassCountTests(unittest.TestCase):
     """What each pass removes from the loops' traces"""
 

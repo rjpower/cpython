@@ -555,6 +555,7 @@ class Entry:
     spends: int = 0             # bit i: it takes the owner of operand i
     fresh: bool = False         # case 0's payload is a new object (obj.Allocate)
     tests: tuple = ()           # its declared test facts (test_facts)
+    tests_decide: bool = True   # the facts decide it (not `test(...) partial`)
     requires: tuple = ()        # its required facts (row_requires)
     ensures: tuple = ()         # its result and case facts (row_ensures)
     # Its declared facts that the trace's facts cannot state (fact texts)
@@ -829,6 +830,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         requires, unchecked_r = row_requires(x)
         ensures, unchecked_e = row_ensures(x)
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
+                        tests_decide=not x.test_partial,
                         requires=requires, ensures=ensures, unchecked=unchecked_r + unchecked_e,
                         sets=allocator_set(program, allocators.get(x.name)),
                         pure=not effects and not x.contract.feedback
@@ -1191,7 +1193,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         out.write(f'    [{op_id(e.name)}] = {{"{e.name}", _PyTRACE_LOWER_{e.lowering.name}, '
                   f'{int(e.test_only)}, {len(e.args)}, {len(e.cases)}, {reps_text(e.args)}, '
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
-                  f'{call}, {len(e.tests)}, {tests_text(e.tests)}, '
+                  f'{call}, {len(e.tests)}, {tests_text(e.tests)}, {int(e.tests_decide)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
                   f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {e.dead_frame}, '
                   f'{sets_text(e.sets)}, '

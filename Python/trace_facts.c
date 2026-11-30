@@ -438,7 +438,7 @@ _PyTraceFacts_Test(const _PyTraceFacts *f, _PyTraceRef cond, uint32_t at)
         }
         all &= v == 1;
     }
-    return all ? 1 : -1;
+    return all && info->tests_decide ? 1 : -1;
 }
 
 /* ---- The verifier's proofs -------------------------------------------- */

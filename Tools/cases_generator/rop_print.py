@@ -510,7 +510,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
              f"{_params(d.params)}", f"  {_result(d.result)}"]
     lines += _contract(d.contract, False, False)
     if d.test:
-        lines.append(f"  test({', '.join(_fact(f) for f in d.test)})")
+        lines.append(f"  test({', '.join(_fact(f) for f in d.test)})"
+                     + (" partial" if d.test_partial else ""))
     if d.c is None:
         return lines + ["  pending;"]
     lines.append(f"  c {d.c.symbol} as {d.c.convention}" + (" inline" if d.c.inline else ""))

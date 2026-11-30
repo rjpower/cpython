@@ -37,6 +37,8 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_trace_ops
 
 ALL = capi.TRACE_PASS_ALL
+# The word of the inline int 1
+W = backend.HARNESS.int_word(1)
 F = rop_trace_ops.Fact
 RESULT = rop_trace_ops.RESULT
 
@@ -469,7 +471,7 @@ class RefcountTests(unittest.TestCase):
             I("val.BothInlineInt", 1, 1),                          # 2
             I("trace.Guard", 2, snap=0),                           # 3: 1, and so 0, is an int
             I("own.Close", 0, snap=1),                             # 4: goes
-            I("trace.Const", imm=S, rep="word", kind="int",
+            I("trace.Const", imm=W, rep="word", kind="int",
               own="uncounted"),                                    # 5
             I("own.Dup", 5, own="owned"),                          # 6: goes
             I("trace.Result", 6, imm=0),
@@ -610,7 +612,7 @@ class VerifierTests(unittest.TestCase):
                 I("trace.Frame"),                                               # 0
                 I("obj.LoadField", 0, field="Frame.slots", imm=1, rep="word",
                   kind="object", own="owned"),                                  # 1
-                I("trace.Const", imm=S, rep="word", kind="int", own="uncounted"),  # 2
+                I("trace.Const", imm=W, rep="word", kind="int", own="uncounted"),  # 2
                 I("trace.Const", imm=1, rep="bool"),                            # 3
                 I("trace.Guard", 3, snap=snap),                                 # 4
                 I("trace.Exit", snap=snap),                                     # 5
@@ -677,7 +679,7 @@ class VerifierTests(unittest.TestCase):
             I("trace.Const", imm=0, rep="size"),                                # 1
             I("obj.LoadField", 0, 1, field="List.items", own="borrowed",
               keeper=0),                                                        # 2
-            I("trace.Const", imm=S, rep="word", kind="int", own="uncounted"),   # 3
+            I("trace.Const", imm=W, rep="word", kind="int", own="uncounted"),   # 3
             I("obj.StoreField", 0, 1, 3, field="List.items", own="owned"),      # 4
             I("own.Close", 4, snap=0),                                          # 5
             I("val.Same", 2, 3),                                                # 6

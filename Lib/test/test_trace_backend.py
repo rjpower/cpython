@@ -736,6 +736,87 @@ def loop_trace(a_ins, a_home="home"):
     return ins, snaps, head, jump
 
 
+class FactProofTests(unittest.TestCase):
+    """The verifier proves every fact a frame trace relies on from the trace
+    alone (Python/trace_facts.c): a guard, a row's result or a constant's
+    bits, never an annotation"""
+
+    def verify(self, a_ins):
+        ins, snaps, _, _ = loop_trace(a_ins)
+        return capi.trace_verify(ins, snaps, False)
+
+    def test_required_fact_needs_a_proof(self):
+        x = I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["x"], own="borrowed",
+              keeper=0)
+        msg = self.verify([x, I("val.IntScaled", 3)])
+        self.assertIsNotNone(msg)
+        self.assertIn("val.IntScaled needs val.IsInlineInt(%3)", msg)
+        # The guard of the row's test proves it
+        self.assertIsNone(self.verify([x, I("val.BothInlineInt", 3, 3),
+                                       I("trace.Guard", 4, snap=4), I("val.IntScaled", 3)]))
+        # A guard of another fact does not
+        msg = self.verify([x, I("val.IsObject", 3), I("trace.Guard", 4, snap=4),
+                           I("val.IntScaled", 3)])
+        self.assertIn("val.IntScaled needs val.IsInlineInt(%3)", msg)
+
+    def test_result_fact_is_a_proof(self):
+        # val.FromIntScaled ensures an inline int
+        self.assertIsNone(self.verify([
+            I("trace.Const", imm=5 * S, rep="scaled"),
+            I("val.FromIntScaled", 3, own="uncounted"),
+            I("val.IntScaled", 4),
+        ]))
+
+    def test_fact_holds_after_its_guard_only(self):
+        x = I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["x"], own="borrowed",
+              keeper=0)
+        msg = self.verify([x, I("val.BothInlineInt", 3, 3), I("val.IntScaled", 3),
+                           I("trace.Guard", 4, snap=4), I("trace.Const", imm=S, rep="scaled")])
+        self.assertIn("val.IntScaled needs val.IsInlineInt(%3)", msg)
+
+    def phi_loop(self, back_guard):
+        """A loop carrying a word phi, an inline int on entry; its back value
+        is a home load, guarded or not"""
+        ins = [
+            I("trace.Frame"),                                                  # 0
+            I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["i"],
+              own="uncounted"),                                                # 1
+            I("val.BothInlineInt", 1, 1),                                      # 2
+            I("trace.Guard", 2, snap=0),                                       # 3
+            I("trace.Loop"),                                                   # 4
+            I("trace.Phi", 1, 7 if back_guard else 6, rep="word",
+              own="uncounted"),                                                # 5
+            I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["n"],
+              own="uncounted"),                                                # 6
+        ]
+        if back_guard:
+            ins[5]["args"] = (1, 6)
+            ins += [I("val.BothInlineInt", 6, 6), I("trace.Guard", 7, snap=0)]
+        ins.append(I("trace.PollGuard", snap=0))
+        head, _, _ = words_of(h)
+        return capi.trace_verify(ins, [dict(kind="before", word=head)], False)
+
+    def test_phi_back_value_keeps_its_class(self):
+        msg = self.phi_loop(back_guard=False)
+        self.assertIsNotNone(msg)
+        self.assertIn("the phi %5's back value %6 is not val.IsInlineInt", msg)
+        self.assertIsNone(self.phi_loop(back_guard=True))
+
+    def test_exact_type_from_its_definition(self):
+        """obj.IsExact(v, T)'s definition, a compare of Object.type with a
+        static type, proves the fact a row requires"""
+        x = I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["obj"], own="borrowed",
+              keeper=0)
+        exact = [x, I("val.IsObject", 3), I("trace.Guard", 4, snap=4),
+                 I("val.AsObject", 3), I("obj.LoadField", 6, field="Object.type", imm=-1),
+                 I("trace.Const", imm=id(bool), rep="ptr"), I("arith.Eq", 7, 8),
+                 I("trace.Guard", 9, snap=4)]
+        use = I("val.BoolIsTrue", 3)
+        self.assertIsNone(self.verify(exact + [use]))
+        msg = self.verify(exact[:3] + [use])
+        self.assertIn("val.BoolIsTrue needs obj.IsExact(%3) of bool", msg)
+
+
 class FrameTraceTests(unittest.TestCase):
     def run_h(self, a_ins, a_home="home", n=10, obj=None, x=1.0):
         ins, snaps, head, jump = loop_trace(a_ins, a_home)
@@ -756,25 +837,54 @@ class FrameTraceTests(unittest.TestCase):
         self.assertEqual(result, (10, -7))
 
     def test_double_boxed_back(self):
+        """A double an inline number gives is not NaN: an exit stores it as
+        the inline float word, allocating nothing"""
         x_slot = SLOT["x"]
-        result, _ = self.run_h([
-            I("obj.LoadField", 0, field="Frame.slots", imm=x_slot, kind="float",
-              own="uncounted"),
+        result, t = self.run_h([
+            I("obj.LoadField", 0, field="Frame.slots", imm=x_slot, own="uncounted"),
+            I("val.BothInlineFloat", 3, 3),
+            I("trace.Guard", 4, snap=4),
             I("val.AsDouble", 3),
-            I("arith.AddDoubles", 4, 4),
         ], x=1.25)
-        self.assertEqual(result, (10, 2.5))
+        # A stress mode may take the guard's exit (exit 0), before the loop
+        stored = capi.trace_code_info(t)["exits"][0] == 0
+        self.assertEqual(result, (10, 1.25 if stored else None))
 
-    def test_computed_nan(self):
-        "inf - inf at an exit is a float NaN, boxed as the float rows box it"
-        result, _ = self.run_h([
+    def computed(self, x, y):
+        "x + y, made a word before any snapshot stores it"
+        return [
+            I("trace.Const", imm=x, rep="f64"),
+            I("trace.Const", imm=y, rep="f64"),
+            I("arith.AddDoubles", 3, 4),
+            I("val.FloatWord", 5, imm=0, snap=4, own="uncounted"),
+        ]
+
+    def test_computed_double_is_made_a_word(self):
+        result, t = self.run_h(self.computed(1.5, 2.25))
+        stored = capi.trace_code_info(t)["exits"][0] == 0
+        self.assertEqual(result, (10, 3.75 if stored else None))
+
+    def test_computed_nan_leaves_before_the_word(self):
+        """inf - inf is NaN, which only a box holds: val.FloatWord's cold
+        case leaves before the loop writes the home, so no exit boxes it"""
+        result, t = self.run_h(self.computed(math.inf, -math.inf))
+        self.assertEqual(result, (10, None))
+        self.assertEqual(capi.trace_code_info(t)["exits"][0], 1)
+
+    def test_a_double_that_may_be_nan_is_not_stored(self):
+        """A snapshot stores a double only if the trace proves it is not
+        NaN, so an exit never allocates a box"""
+        ins, snaps, _, _ = loop_trace([
             I("trace.Const", imm=math.inf, rep="f64"),
             I("trace.Const", imm=-math.inf, rep="f64"),
             I("arith.AddDoubles", 3, 4),
         ])
-        self.assertEqual(result[0], 10)
-        self.assertIs(type(result[1]), float)
-        self.assertTrue(math.isnan(result[1]))
+        msg = capi.trace_verify(ins, snaps, False)
+        self.assertIsNotNone(msg)
+        self.assertIn("a double that may be NaN", msg)
+        # A constant that is not NaN is proven by its bits
+        ins, snaps, _, _ = loop_trace([I("trace.Const", imm=2.5, rep="f64")])
+        self.assertIsNone(capi.trace_verify(ins, snaps, False))
 
     def test_borrowed_object_duplicated(self):
         obj = object()

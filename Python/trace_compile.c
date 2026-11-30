@@ -652,6 +652,7 @@ tag_kind(int tag)
     switch (tag) {
         case _PyTrace_TAG_INT: return _PyTRACE_KIND_INT;
         case _PyTrace_TAG_FLOAT: return _PyTRACE_KIND_FLOAT;
+        case _PyTrace_TAG_INDEX: return _PyTRACE_KIND_INDEX;
         case _PyTrace_TAG_IMMORTAL:
         case _PyTrace_TAG_OBJECT: return _PyTRACE_KIND_OBJECT;
     }
@@ -665,8 +666,8 @@ kind_tag(int kind)
     switch (kind) {
         case _PyTRACE_KIND_INT: return _PyTrace_TAG_INT;
         case _PyTRACE_KIND_FLOAT: return _PyTrace_TAG_FLOAT;
+        case _PyTRACE_KIND_INDEX: return _PyTrace_TAG_INDEX;
     }
-    /* A tagged index has no test row to guard it with */
     return 0;
 }
 
@@ -683,6 +684,10 @@ kind_guard(compiler *c, _PyTraceRef r, int kind, uint32_t word)
         case _PyTRACE_KIND_FLOAT:
             op = _PyTRACE_TPL_GUARD_FLOAT;
             nargs = _PyTRACE_TPL_GUARD_FLOAT_ARGS;
+            break;
+        case _PyTRACE_KIND_INDEX:
+            op = _PyTRACE_TPL_GUARD_INDEX;
+            nargs = _PyTRACE_TPL_GUARD_INDEX_ARGS;
             break;
         case _PyTRACE_KIND_OBJECT:
             op = _PyTRACE_TPL_GUARD_OBJECT;
@@ -1584,6 +1589,42 @@ allocated_field(compiler *c, const _PyTraceTplOp *op, const _PyTraceRef *args, i
     return _PyTraceIR_Args(c->ir, o)[0];
 }
 
+/* The facts row op requires of its operands (_PyTraceOpInfo.requires): a
+ * tag class that the trace has not proven is guarded before the word, as
+ * the arm's own checks would have established it (a home group's cursor,
+ * which the open's guarantee makes a tagged index, has no logged tag); a
+ * fact the trace knows to be false refuses */
+static int
+require(compiler *c, int op, const _PyTraceRef *args, int n)
+{
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
+    for (int i = 0; i < info->nrequires; i++) {
+        if (info->requires[i].arg >= n) {
+            continue;
+        }
+        _PyTraceRef v = args[info->requires[i].arg];
+        int fact = info->requires[i].fact;
+        int known = known_fact(c, fact, v, (uintptr_t)info->requires[i].type);
+        if (known == 1) {
+            continue;
+        }
+        if (known == 0) {
+            return refuse(c, "%s's operand fails a fact it requires", info->name);
+        }
+        int kind = fact == _PyTRACE_FACT_INLINE_INT ? _PyTRACE_KIND_INT
+                   : fact == _PyTRACE_FACT_INLINE_FLOAT ? _PyTRACE_KIND_FLOAT
+                   : fact == _PyTRACE_FACT_TAGGED_INDEX ? _PyTRACE_KIND_INDEX
+                   : fact == _PyTRACE_FACT_OBJECT ? _PyTRACE_KIND_OBJECT : _PyTRACE_KIND_ANY;
+        if (kind == _PyTRACE_KIND_ANY || c->effect) {
+            continue;
+        }
+        if (kind_guard(c, v, kind, c->entry->word) < 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int
 expand_op(compiler *c, const _PyTraceTplOp *op)
 {
@@ -1591,6 +1632,9 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
     int64_t imm;
     int n = op_args(c, op, args, &imm);
     if (n < 0) {
+        return -1;
+    }
+    if (!is_field_op(op->op) && require(c, op->op, args, n) < 0) {
         return -1;
     }
     _PyTraceRef r = _PyTRACE_NO_REF;
@@ -2005,7 +2049,7 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
     _PyTraceRef args[_PyTRACE_MAX_ARGS + 1];
     int64_t imm, index, value;
     int n = op_args(c, op, args, &imm);
-    if (n < 0) {
+    if (n < 0 || require(c, op->op, args, n) < 0) {
         return -1;
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];

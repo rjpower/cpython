@@ -55,8 +55,10 @@ read_loc(const _PyTraceExitState *state, _PyTraceLoc loc)
     Py_UNREACHABLE();
 }
 
-/* The word that the home's value is in the interpreter: a double as the
- * float rows write it (PyValue_FromDouble(): inline, or a box for NaN) */
+/* The word that the home's value is in the interpreter.  A double is never
+ * NaN, which only a box holds: the verifier proves it of every double a
+ * snapshot stores (_PyTraceFacts_Verify), so an exit makes its inline word
+ * and allocates nothing. */
 static PyValue
 home_word(const _PyTraceExitHome *home, uint64_t bits)
 {
@@ -74,18 +76,10 @@ home_word(const _PyTraceExitHome *home, uint64_t bits)
         case _PyTRACE_REP_F64: {
             double d;
             memcpy(&d, &bits, sizeof(d));
-            PyValue v;
-            if (_PyValue_FloatWord(d, &v)) {
-                return v;
-            }
-            /* The exit cannot fail: the interpreter state it writes is the
-             * only state there is */
-            PyObject *exc = PyErr_GetRaisedException();
-            v = _PyValue_BoxDouble(d);
-            if (PyValue_IsNull(v)) {
-                Py_FatalError("trace exit: no memory to box a NaN");
-            }
-            PyErr_SetRaisedException(exc);
+            PyValue v = PyValue_NULL;
+            int inline_word = _PyValue_FloatWord(d, &v);
+            assert(inline_word);
+            (void)inline_word;
             return v;
         }
     }

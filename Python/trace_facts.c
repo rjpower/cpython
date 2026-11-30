@@ -1,0 +1,520 @@
+/* The facts of a trace's values (Include/internal/pycore_trace_facts.h). */
+
+#include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_object.h"          // _Py_IsImmortal()
+#include "pycore_trace_facts.h"
+#include "pycore_value.h"
+
+/* Tracing is compiled out where the JIT is not supported (the free-threaded
+ * build) */
+#ifdef _PY_JIT_SUPPORTED
+
+#include <math.h>
+#include <stdarg.h>
+#include <string.h>
+
+#define NEVER UINT32_MAX
+
+/* The tag classes of a word, which exclude each other (pycore_value.h) */
+#define CLASSES (_PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT) |      \
+                 _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT) |    \
+                 _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX) |    \
+                 _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT))
+
+static int
+grow(_PyTraceFacts *f, uint32_t n)
+{
+    if (n <= f->cap) {
+        return 0;
+    }
+    uint32_t cap = f->cap ? f->cap : 64;
+    while (cap < n) {
+        cap *= 2;
+    }
+    _PyTraceRef *root = PyMem_RawRealloc(f->root, cap * sizeof(_PyTraceRef));
+    if (root == NULL) {
+        return -1;
+    }
+    f->root = root;
+    _PyTraceFactRoot *of = PyMem_RawRealloc(f->of, cap * sizeof(_PyTraceFactRoot));
+    if (of == NULL) {
+        return -1;
+    }
+    f->of = of;
+    f->cap = cap;
+    return 0;
+}
+
+int
+_PyTraceFacts_Init(_PyTraceFacts *f, const _PyTraceIR *ir)
+{
+    *f = (_PyTraceFacts){.ir = ir, .loop = NEVER};
+    return grow(f, ir->nins + 1);
+}
+
+void
+_PyTraceFacts_Fini(_PyTraceFacts *f)
+{
+    PyMem_RawFree(f->root);
+    PyMem_RawFree(f->of);
+    f->root = NULL;
+    f->of = NULL;
+    f->n = f->cap = 0;
+}
+
+int
+_PyTraceFacts_Build(_PyTraceFacts *f, const _PyTraceIR *ir)
+{
+    if (_PyTraceFacts_Init(f, ir) < 0) {
+        return -1;
+    }
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        if (_PyTraceFacts_Add(f, k) < 0) {
+            _PyTraceFacts_Fini(f);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* What obj.IsExact(v, type) implies (_PyTrace_ExactTypes) */
+static _PyTraceFactSet
+exact_implies(const void *type)
+{
+    for (int i = 0; i < _PyTRACE_EXACT_TYPES; i++) {
+        if (_PyTrace_ExactTypes[i].type == type) {
+            return _PyTrace_ExactTypes[i].implies;
+        }
+    }
+    return _PyTRACE_FACT_BIT(_PyTRACE_FACT_EXACT) | _PyTRACE_FACT_BIT(_PyTRACE_FACT_PRESENT) |
+           _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT);
+}
+
+/* Fact (of type, for EXACT) holds of v from instruction k on, with what it
+ * implies */
+static void
+establish(_PyTraceFacts *f, _PyTraceRef v, int fact, const void *type, uint32_t k)
+{
+    _PyTraceFactRoot *r = &f->of[f->root[v]];
+    _PyTraceFactSet add = _PyTrace_Facts[fact].implies;
+    if (fact != _PyTRACE_FACT_EXACT) {
+        type = _PyTrace_Facts[fact].type;
+    }
+    if (type != NULL) {
+        add |= exact_implies(type);
+        if (r->type == NULL) {
+            r->type = type;
+        }
+    }
+    else {
+        /* An exact fact names its type */
+        add &= ~_PyTRACE_FACT_BIT(_PyTRACE_FACT_EXACT);
+    }
+    _PyTraceFactSet fresh = add & ~r->facts;
+    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+        if (fresh & _PyTRACE_FACT_BIT(b)) {
+            r->at[b] = k;
+        }
+    }
+    r->facts |= add;
+}
+
+static void
+establish_truth(_PyTraceFacts *f, _PyTraceRef v, int truth, uint32_t k)
+{
+    _PyTraceFactRoot *r = &f->of[f->root[v]];
+    if (r->truth == 0) {
+        r->truth = truth ? 2 : 1;
+        r->truth_at = k;
+    }
+}
+
+/* A constant word's facts, from its bits: the compiler makes a word
+ * constant only of NULL and of what a pure row gives on constants, an
+ * inline number or an immortal object */
+static void
+word_facts(_PyTraceFacts *f, uint32_t k, uint64_t bits)
+{
+    PyValue w = {(uintptr_t)bits};
+    if (PyValue_IsNull(w)) {
+        establish(f, (_PyTraceRef)k, _PyTRACE_FACT_IMMORTAL, NULL, k);
+    }
+    else if (PyValue_IsInlineInt(w)) {
+        establish(f, (_PyTraceRef)k, _PyTRACE_FACT_INLINE_INT, NULL, k);
+    }
+    else if (PyValue_IsInlineFloat(w)) {
+        establish(f, (_PyTraceRef)k, _PyTRACE_FACT_INLINE_FLOAT, NULL, k);
+    }
+    else if (PyValue_IsTaggedIndex(w)) {
+        establish(f, (_PyTraceRef)k, _PyTRACE_FACT_TAGGED_INDEX, NULL, k);
+    }
+    else if (PyValue_IsPointerSpace(w)) {
+        PyObject *o = PyValue_AsKnownObjectBorrow(w);
+        establish(f, (_PyTraceRef)k, _PyTRACE_FACT_EXACT, Py_TYPE(o), k);
+        if (_Py_IsImmortal(o)) {
+            establish(f, (_PyTraceRef)k, _PyTRACE_FACT_IMMORTAL, NULL, k);
+        }
+    }
+}
+
+/* A guard that cond is true: its truth, its row's test facts, and the
+ * facts of the compares that lib/facts.rop defines them by */
+static void
+guarded(_PyTraceFacts *f, _PyTraceRef cond, uint32_t k)
+{
+    const _PyTraceIR *ir = f->ir;
+    establish_truth(f, cond, 1, k);
+    const _PyTraceIns *c = &ir->ins[cond];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[c->op];
+    const _PyTraceRef *args = _PyTraceIR_Args(ir, c);
+    for (int i = 0; i < info->ntests; i++) {
+        if (info->tests[i].arg < c->nargs) {
+            establish(f, args[info->tests[i].arg], info->tests[i].fact, info->tests[i].type, k);
+        }
+    }
+    if (c->op != _PyTRACE_OP_arith_Eq) {
+        return;
+    }
+    const _PyTraceIns *a = &ir->ins[args[0]], *b = &ir->ins[args[1]];
+    /* arith.Eq(b, 0) of a Bool: b is false */
+    if (b->op == _PyTRACE_OP_trace_Const && b->imm == 0 && a->rep == _PyTRACE_REP_BOOL) {
+        establish_truth(f, args[0], 0, k);
+        return;
+    }
+    /* obj.IsExact(v, T) of a static type T: v's Object.type is T, which
+     * only __class__ assignment rewrites, and a static type refuses it */
+    if (a->op == _PyTRACE_OP_obj_LoadField && a->field == _PyTRACE_FIELD_Object_type &&
+        a->nargs == 1 && b->op == _PyTRACE_OP_trace_Const && b->imm != 0) {
+        const _PyTraceIns *view = &ir->ins[_PyTraceIR_Args(ir, a)[0]];
+        if (view->op != _PyTRACE_OP_val_AsObject) {
+            return;
+        }
+        PyTypeObject *type = (PyTypeObject *)(uintptr_t)b->imm;
+        if (!(type->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+            establish(f, _PyTraceIR_Args(ir, view)[0], _PyTRACE_FACT_EXACT, type, k);
+        }
+    }
+}
+
+int
+_PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k)
+{
+    const _PyTraceIR *ir = f->ir;
+    assert(k == f->n && k < ir->nins);
+    if (grow(f, k + 1) < 0) {
+        return -1;
+    }
+    f->n = k + 1;
+    const _PyTraceIns *ins = &ir->ins[k];
+    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+    _PyTraceFactRoot *r = &f->of[k];
+    *r = (_PyTraceFactRoot){.truth_at = NEVER};
+    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+        r->at[b] = NEVER;
+    }
+    f->root[k] = (_PyTraceRef)k;
+    switch (ins->op) {
+        case _PyTRACE_OP_own_Dup:
+            f->root[k] = f->root[args[0]];
+            return 0;
+        case _PyTRACE_OP_trace_Const:
+            if (ins->rep == _PyTRACE_REP_WORD) {
+                word_facts(f, k, (uint64_t)ins->imm);
+            }
+            else if (ins->rep == _PyTRACE_REP_BOOL) {
+                establish_truth(f, (_PyTraceRef)k, ins->imm != 0, k);
+            }
+            else if (ins->rep == _PyTRACE_REP_I64 && !_PyValue_IntFitsInline(ins->imm)) {
+                establish(f, (_PyTraceRef)k, _PyTRACE_FACT_INT_OUTSIDE, NULL, k);
+            }
+            else if (ins->rep == _PyTRACE_REP_F64) {
+                double d;
+                memcpy(&d, &ins->imm, sizeof(d));
+                if (!isnan(d)) {
+                    establish(f, (_PyTraceRef)k, _PyTRACE_FACT_NOT_NAN, NULL, k);
+                }
+            }
+            return 0;
+        case _PyTRACE_OP_trace_Loop:
+            f->loop = k;
+            return 0;
+        case _PyTRACE_OP_trace_Phi: {
+            /* Its entry value's tag class, which all of its facts hold by
+             * trace.Loop, and which the back value must have (the compiler
+             * guards it): a class and what it implies, an inline number */
+            _PyTraceFactSet entry = f->of[f->root[args[0]]].facts &
+                                    (CLASSES | _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_NUMBER));
+            for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+                if (entry & _PyTRACE_FACT_BIT(b)) {
+                    establish(f, (_PyTraceRef)k, b, NULL, k);
+                }
+            }
+            return 0;
+        }
+        case _PyTRACE_OP_trace_Guard:
+            guarded(f, args[0], k);
+            return 0;
+    }
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    int ncase = info->ncases > 1 ? (int)ins->imm : 0;
+    for (int i = 0; i < info->nensures; i++) {
+        if (info->ensures[i].ncase != ncase) {
+            continue;
+        }
+        uint8_t subject = info->ensures[i].subject;
+        if (subject == _PyTRACE_FACT_RESULT) {
+            establish(f, (_PyTraceRef)k, info->ensures[i].fact, info->ensures[i].type, k);
+        }
+        else if (subject < ins->nargs) {
+            establish(f, args[subject], info->ensures[i].fact, info->ensures[i].type, k);
+        }
+    }
+    return 0;
+}
+
+_PyTraceRef
+_PyTraceFacts_Root(const _PyTraceFacts *f, _PyTraceRef v)
+{
+    assert(v < f->n);
+    return f->root[v];
+}
+
+/* The facts of v that hold at at */
+static _PyTraceFactSet
+facts_at(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
+{
+    const _PyTraceFactRoot *r = &f->of[f->root[v]];
+    _PyTraceFactSet out = 0;
+    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+        if ((r->facts & _PyTRACE_FACT_BIT(b)) && r->at[b] < at) {
+            out |= _PyTRACE_FACT_BIT(b);
+        }
+    }
+    return out;
+}
+
+int
+_PyTraceFacts_Has(const _PyTraceFacts *f, _PyTraceRef v, _PyTraceFactSet facts, uint32_t at)
+{
+    return (facts_at(f, v, at) & facts) == facts;
+}
+
+int
+_PyTraceFacts_Uncounted(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
+{
+    if (f->ir->ins[v].rep != _PyTRACE_REP_WORD) {
+        return 1;
+    }
+    return (facts_at(f, v, at) & _PyTRACE_FACTS_UNCOUNTED) != 0;
+}
+
+const void *
+_PyTraceFacts_Type(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
+{
+    const _PyTraceFactRoot *r = &f->of[f->root[v]];
+    return (r->facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_EXACT)) &&
+           r->at[_PyTRACE_FACT_EXACT] < at ? r->type : NULL;
+}
+
+int
+_PyTraceFacts_Truth(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
+{
+    const _PyTraceFactRoot *r = &f->of[f->root[v]];
+    return r->truth && r->truth_at < at ? r->truth - 1 : -1;
+}
+
+_PyTraceKind
+_PyTraceFacts_Kind(const _PyTraceFacts *f, _PyTraceRef v, uint32_t at)
+{
+    _PyTraceFactSet s = facts_at(f, v, at);
+    if (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT)) {
+        return _PyTRACE_KIND_INT;
+    }
+    if (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT)) {
+        return _PyTRACE_KIND_FLOAT;
+    }
+    if (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX)) {
+        return _PyTRACE_KIND_INDEX;
+    }
+    if (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL)) {
+        return _PyTRACE_KIND_IMMORTAL;
+    }
+    if (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT)) {
+        return _PyTRACE_KIND_OBJECT;
+    }
+    return _PyTRACE_KIND_ANY;
+}
+
+int
+_PyTraceFacts_Decide(const _PyTraceFacts *f, int fact, const void *type, _PyTraceRef v,
+                     uint32_t at)
+{
+    _PyTraceFactSet s = facts_at(f, v, at);
+    const void *have = _PyTraceFacts_Type(f, v, at);
+    if (fact == _PyTRACE_FACT_EXACT) {
+        if (have != NULL) {
+            return have == type;
+        }
+        /* A tagged index is no object and no inline number */
+        return (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX)) ? 0 : -1;
+    }
+    _PyTraceFactSet want = _PyTRACE_FACT_BIT(fact);
+    if (s & want) {
+        return 1;
+    }
+    _PyTraceFactSet classes = s & CLASSES;
+    if (classes == 0) {
+        return -1;
+    }
+    /* A word of one tag class: what it implies holds, nothing else does */
+    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+        if ((classes & _PyTRACE_FACT_BIT(b)) && (_PyTrace_Facts[b].implies & want)) {
+            return 1;
+        }
+    }
+    if (want & (CLASSES | _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_NUMBER))) {
+        return 0;
+    }
+    return -1;
+}
+
+int
+_PyTraceFacts_Test(const _PyTraceFacts *f, _PyTraceRef cond, uint32_t at)
+{
+    int truth = _PyTraceFacts_Truth(f, cond, at);
+    if (truth >= 0) {
+        return truth;
+    }
+    const _PyTraceIns *c = &f->ir->ins[cond];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[c->op];
+    const _PyTraceRef *args = _PyTraceIR_Args(f->ir, c);
+    if (info->ntests == 0) {
+        return -1;
+    }
+    int all = 1;
+    for (int i = 0; i < info->ntests; i++) {
+        if (info->tests[i].arg >= c->nargs) {
+            return -1;
+        }
+        int v = _PyTraceFacts_Decide(f, info->tests[i].fact, info->tests[i].type,
+                                     args[info->tests[i].arg], at);
+        if (v == 0) {
+            return 0;
+        }
+        all &= v == 1;
+    }
+    return all ? 1 : -1;
+}
+
+/* ---- The verifier's proofs -------------------------------------------- */
+
+static int
+fail(char *msg, size_t size, const char *format, ...)
+{
+    va_list va;
+    va_start(va, format);
+    PyOS_vsnprintf(msg, size, format, va);
+    va_end(va);
+    return -1;
+}
+
+/* The first fact of set, by name */
+static const char *
+fact_name(_PyTraceFactSet set)
+{
+    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+        if (set & _PyTRACE_FACT_BIT(b)) {
+            return _PyTrace_Facts[b].name;
+        }
+    }
+    return "?";
+}
+
+static int
+verify_requires(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
+{
+    const _PyTraceIns *ins = &f->ir->ins[k];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    const _PyTraceRef *args = _PyTraceIR_Args(f->ir, ins);
+    for (int i = 0; i < info->nrequires; i++) {
+        int fact = info->requires[i].fact;
+        _PyTraceRef v = args[info->requires[i].arg];
+        int proved = fact == _PyTRACE_FACT_EXACT
+                     ? _PyTraceFacts_Type(f, v, k) == info->requires[i].type
+                     : _PyTraceFacts_Has(f, v, _PyTRACE_FACT_BIT(fact), k);
+        if (!proved) {
+            return fail(msg, size, "%%%u: %s needs %s(%%%u)%s%s, which nothing before it "
+                        "proves", k, info->name, _PyTrace_Facts[fact].name, v,
+                        fact == _PyTRACE_FACT_EXACT ? " of " : "",
+                        fact == _PyTRACE_FACT_EXACT
+                        ? ((PyTypeObject *)info->requires[i].type)->tp_name : "");
+        }
+    }
+    return 0;
+}
+
+/* A phi's facts, which its entry value gave it at the header, hold of its
+ * back value at the backedge */
+static int
+verify_phi(const _PyTraceFacts *f, uint32_t p, char *msg, size_t size)
+{
+    const _PyTraceFactRoot *r = &f->of[p];
+    _PyTraceFactSet at_header = 0;
+    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+        if ((r->facts & _PyTRACE_FACT_BIT(b)) && r->at[b] == p) {
+            at_header |= _PyTRACE_FACT_BIT(b);
+        }
+    }
+    _PyTraceRef back = _PyTraceIR_Args(f->ir, &f->ir->ins[p])[1];
+    _PyTraceFactSet missing = at_header & ~facts_at(f, back, f->n);
+    if (missing == 0 && (r->type == NULL || r->at[_PyTRACE_FACT_EXACT] != p ||
+                         _PyTraceFacts_Type(f, back, f->n) == r->type)) {
+        return 0;
+    }
+    return fail(msg, size, "the phi %%%u's back value %%%u is not %s at the backedge", p, back,
+                missing ? fact_name(missing) : "of the phi's exact type");
+}
+
+/* A double that a snapshot stores in a home is not NaN, so the exit makes
+ * its word without allocating (_PyTrace_Exit) */
+static int
+verify_doubles(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
+{
+    const _PyTraceIR *ir = f->ir;
+    const _PyTraceSnap *s = &ir->snaps[ir->ins[k].snap];
+    for (uint32_t h = 0; h < s->nhomes; h++) {
+        const _PyTraceHome *home = &ir->homes[s->homes + h];
+        if (home->value < f->n && ir->ins[home->value].rep == _PyTRACE_REP_F64 &&
+            !(home->flags & _PyTRACE_HOME_COMMITTED) &&
+            !_PyTraceFacts_Has(f, home->value, _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN), k)) {
+            return fail(msg, size, "%%%u: snapshot %u stores %%%u, a double that may be NaN",
+                        k, ir->ins[k].snap, home->value);
+        }
+    }
+    return 0;
+}
+
+int
+_PyTraceFacts_Verify(const _PyTraceFacts *f, char *msg, size_t size)
+{
+    const _PyTraceIR *ir = f->ir;
+    for (uint32_t k = 0; k < f->n; k++) {
+        const _PyTraceIns *ins = &ir->ins[k];
+        /* A kernel (the test-only frameless form) takes its operands from
+         * its caller, which meets the rows' requirements */
+        if (!ir->kernel && verify_requires(f, k, msg, size) < 0) {
+            return -1;
+        }
+        if (ins->op == _PyTRACE_OP_trace_Phi && verify_phi(f, k, msg, size) < 0) {
+            return -1;
+        }
+        if (ins->snap != _PyTRACE_NO_SNAP && ins->snap < ir->nsnaps &&
+            verify_doubles(f, k, msg, size) < 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+#endif  /* _PY_JIT_SUPPORTED */

@@ -138,6 +138,7 @@ extern primitive val.UntagIndex(%c: B)
 extern primitive val.TagIndex(%i: Size)
   -> O
   effects()
+  ensures(result.val.IsTaggedIndex(result))
   c PyValue_TagIndex as value
   evidence(
     review: "pycore_value.h: PyValue_TagIndex, for -1 <= i < 2**47 (asserted).",

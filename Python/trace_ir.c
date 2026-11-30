@@ -17,6 +17,7 @@
 #include "pycore_range.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_rop_rows.h"
+#include "pycore_trace_facts.h"
 #include "pycore_trace_ir.h"
 #include "pycore_tuple.h"
 #include "pycore_value.h"
@@ -1181,6 +1182,16 @@ check_backedge(pass_check *pc)
 int
 _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
 {
+    /* The facts the trace relies on are proven from the trace alone */
+    _PyTraceFacts facts;
+    if (_PyTraceFacts_Build(&facts, ir) < 0) {
+        return fail(msg, size, "out of memory");
+    }
+    int proved = _PyTraceFacts_Verify(&facts, msg, size);
+    _PyTraceFacts_Fini(&facts);
+    if (proved < 0) {
+        return -1;
+    }
     pass_check pc = {.ir = ir, .loop = UINT32_MAX, .msg = msg, .size = size};
     uint32_t n = ir->nins;
     _PyTraceWrites_Begin(&pc.writes, ir);

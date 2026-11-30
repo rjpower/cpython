@@ -542,6 +542,7 @@ PYTHON_OBJS=	\
 		Python/trace_record.o \
 		Python/thread.o \
 		Python/trace_exit.o \
+		Python/trace_facts.o \
 		Python/trace_ir.o \
 		Python/trace_opt.o \
 		Python/trace_x64.o \
@@ -1544,6 +1545,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_template.h \
 		$(srcdir)/Include/internal/pycore_time.h \
 		$(srcdir)/Include/internal/pycore_token.h \
+		$(srcdir)/Include/internal/pycore_trace_facts.h \
 		$(srcdir)/Include/internal/pycore_trace_ir.h \
 		$(srcdir)/Include/internal/pycore_trace_ops.h \
 		$(srcdir)/Include/internal/pycore_traceback.h \

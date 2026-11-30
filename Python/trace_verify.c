@@ -6,6 +6,7 @@
    Tracing is compiled out where the JIT is not supported. */
 
 #include "Python.h"
+#include "pycore_code.h"            // _Py_InitCleanup
 #include "pycore_ir.h"              // _PyCode_IR()
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_trace.h"           // _PyTrace_MAX_DEPTH
@@ -321,15 +322,37 @@ check_committed(const flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap 
     return 0;
 }
 
+/* The push that defines frame value v: v, the result of a push (an op
+ * whose declared result is a NewFrame), or for __init__'s cleanup shim,
+ * which push_init pushes under the initializer's frame it returns, the
+ * push_init whose frame's previous v loads; _PyTRACE_NO_REF for another
+ * value */
+static _PyTraceRef
+push_of(const _PyTraceIR *ir, _PyTraceRef v)
+{
+    const _PyTraceIns *ins = &ir->ins[v];
+    if (_PyTrace_Ops[ins->op].new_frame) {
+        return v;
+    }
+    if (ins->op == _PyTRACE_OP_obj_LoadField && ins->field == _PyTRACE_FIELD_Frame_previous) {
+        _PyTraceRef child = _PyTraceV_obj_LoadField_of(ir, v).obj;
+        if (ir->ins[child].op == _PyTRACE_OP_leaf_push_init) {
+            return child;
+        }
+    }
+    return _PyTRACE_NO_REF;
+}
+
 /* Snapshot s's frame stack, at instruction at: a kernel's has no frame,
  * a frame trace's has the root's first, at most _PyTrace_MAX_DEPTH callers
  * above the innermost.  Frame 0 is the trace's trace.Frame, a frame i > 0
- * the result of a push (an op whose declared result is a NewFrame) defined
- * before it and after its caller's; each frame is of a code of the trace,
+ * defined before it by a push after its caller's (push_of(): a push's
+ * result, or __init__'s shim); each frame is of a code of the trace,
  * and a caller waits at a call word of its code (an arm that calls a row
- * that runs Python or switches frames).  Each home names a frame of the
- * snapshot and a slot of that frame's code, once, and its restore action
- * is its value's (a committed home's, KEEP, check_committed proves). */
+ * that runs Python or switches frames; __init__'s shim at its first
+ * word).  Each home names a frame of the snapshot and a slot of that
+ * frame's code, once, and its restore action is its value's (a committed
+ * home's, KEEP, check_committed proves). */
 static int
 verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint32_t at,
               char *msg, size_t size)
@@ -342,8 +365,9 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
         const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
         if (f->frame >= at || ir->ins[f->frame].rep != _PyTRACE_REP_PTR ||
             (i == 0 ? ir->ins[f->frame].op != _PyTRACE_OP_trace_Frame
-                    : !_PyTrace_Ops[ir->ins[f->frame].op].new_frame ||
-                      (i > 1 && f->frame <= f[-1].frame))) {
+                    : push_of(ir, f->frame) == _PyTRACE_NO_REF ||
+                      (i > 1 && (push_of(ir, f->frame) < push_of(ir, f[-1].frame) ||
+                                 f->frame == f[-1].frame)))) {
             return fail(msg, size, "%%%u: frame %u of its snapshot is not %s defined before "
                         "it", at, i, i == 0 ? "the trace's frame" : "a pushed frame");
         }
@@ -358,7 +382,10 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
             return fail(msg, size, "%%%u: the innermost frame of its snapshot does not "
                         "resume at the snapshot's word", at);
         }
-        if (i < s->nframes - 1 && ir->ncodes) {
+        /* __init__'s shim waits at its first word, which takes the
+         * initializer's result */
+        if (i < s->nframes - 1 && ir->ncodes &&
+            !(ir->codes[f->code] == (void *)&_Py_InitCleanup && f->word == 0)) {
             if (!_PyTrace_IsCallWord((PyCodeObject *)ir->codes[f->code], f->word)) {
                 return fail(msg, size, "%%%u: frame %u of its snapshot waits at w%u, not a "
                             "call word", at, i, (unsigned)f->word);
@@ -409,7 +436,7 @@ retire(flush_state *fs, const _PyTraceIR *ir, uint32_t k, uint32_t loop, char *m
     const _PyTraceIns *ins = &ir->ins[k];
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
     _PyTraceRef f = _PyTraceIR_Operands(ir, ins)[info->dead_frame - 1];
-    if (!_PyTrace_Ops[ir->ins[f].op].new_frame) {
+    if (push_of(ir, f) == _PyTRACE_NO_REF) {
         return fail(msg, size, "%%%u: %s retires %%%u, not a pushed frame", k, info->name, f);
     }
     if (loop != UINT32_MAX && f < loop) {

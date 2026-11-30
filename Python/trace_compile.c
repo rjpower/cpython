@@ -80,7 +80,8 @@ int
 _PyTrace_InlinesCall(int handler)
 {
     return handler == ROP_HANDLER_Call_Exact || handler == ROP_HANDLER_Call_BoundExact ||
-           handler == ROP_HANDLER_Call_PyGeneral || handler == ROP_HANDLER_CallKw_Plan;
+           handler == ROP_HANDLER_Call_PyGeneral || handler == ROP_HANDLER_CallKw_Plan ||
+           handler == ROP_HANDLER_Call_Init;
 }
 
 /* An instruction's location (_PyTraceIR.locs): its log entry, the template
@@ -121,8 +122,11 @@ typedef struct {
     uint16_t dst;
     int python;
     int call_entry;         // the log entry of the call word
-    /* The frame was bound by a row (push_plan): its slots are in memory */
+    /* The frame was bound by a row (push_plan, push_init): its slots are
+     * in memory */
     int bound;
+    /* An __init__ frame, whose code the enter's guard checks */
+    int init;
 } level;
 
 /* The calls a compilation runs residually though it could inline them:
@@ -1930,21 +1934,59 @@ frame_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n, int64
     return 0;
 }
 
+/* A new innermost level for frame f running code, whose slots the trace
+ * has not touched; bound: the slots are in memory (a binder filled them) */
+static level *
+push_level(compiler *c, _PyTraceRef f, PyCodeObject *code, int bound)
+{
+    int code_index = _PyTraceIR_Code(c->ir, code);
+    int nslots = _PyFrame_NumSlotsForCodeObject(code);
+    char *mem = code_index < 0 ? NULL : _PyTraceZone_Alloc(
+        c->zone, (size_t)nslots * (sizeof(_PyTraceRef) + sizeof(uint16_t) + 1) + 16);
+    if (mem == NULL) {
+        (void)refuse(c, "no memory");
+        return NULL;
+    }
+    save_level(c);
+    c->depth++;
+    level *nl = &c->lv[c->depth];
+    memset(nl, 0, sizeof(*nl));
+    nl->frame = f;
+    nl->bound = bound;
+    nl->code = code;
+    nl->words = code->_co_exec->words;
+    nl->nslots = nslots;
+    nl->code_index = (uint16_t)code_index;
+    nl->home = (_PyTraceRef *)mem;
+    nl->dirty_list = (uint16_t *)(nl->home + nslots);
+    nl->dirty = (uint8_t *)(nl->dirty_list + nslots);
+    for (int i = 0; i < nslots; i++) {
+        nl->home[i] = _PyTRACE_NO_REF;
+    }
+    load_level(c);
+    return nl;
+}
+
 /* frame.Enter %f (EXIT_ENTER): the links of ROP_ENTER and IR_START_FRAME,
- * then a level for the callee, whose first word the log entered next */
+ * then a level for the callee, whose first word the log entered next.  An
+ * __init__ call (push_init) entered two frames: the cleanup shim, which
+ * holds the instance and takes the initializer's result, then the
+ * initializer */
 static int
 enter_callee(compiler *c, _PyTraceRef f, int dst)
 {
     const _PyTraceLog *log = c->log;
-    if (f != c->push_frame || f == _PyTRACE_NO_REF) {
+    int init = c->entry->arm == ROP_HANDLER_Call_Init;
+    int levels = init ? 2 : 1;
+    if (f != c->push_frame || f == _PyTRACE_NO_REF || (init && !c->push_bound)) {
         return refuse(c, "an enter of a frame the word did not push");
     }
     if (c->knext >= log->nentries ||
         log->entries[c->knext].event != _PyTrace_EVENT_ENTER ||
-        log->entries[c->knext].depth != c->depth + 1) {
+        log->entries[c->knext].depth != c->depth + levels) {
         return refuse(c, "the log does not enter the callee after the call");
     }
-    if (c->depth + 1 >= MAX_LEVELS || c->recursion_left == _PyTRACE_NO_REF) {
+    if (c->depth + levels >= MAX_LEVELS || c->recursion_left == _PyTRACE_NO_REF) {
         return refuse(c, "a call deeper than %d levels", _PyTrace_MAX_DEPTH);
     }
     if (c->npending) {
@@ -1952,19 +1994,14 @@ enter_callee(compiler *c, _PyTraceRef f, int dst)
     }
     const _PyTraceLogEntry *e = &log->entries[c->knext];
     PyCodeObject *code = log->codes[e->code].code;
-    _PyCodeExec *exec = code->_co_exec;
-    if (exec == NULL) {
+    if (code->_co_exec == NULL) {
         return refuse(c, "the callee's code has no executing copy");
-    }
-    int code_index = _PyTraceIR_Code(c->ir, code);
-    if (code_index < 0) {
-        return refuse(c, "no memory");
     }
     uint32_t call = c->entry->word, after = call + word_length(c);
     /* ROP_ENTER and IR_PUBLISH_IP: the caller waits at the call word, its
      * result goes to dst and it goes on after the call; IR_START_FRAME: the
      * callee is the thread's frame and takes a unit of the budget, which
-     * the guard before the word proved is there */
+     * the guard before the word proved is there (the shim took one more) */
     _PyTraceRef caller = c->frame;
     struct { int field; _PyTraceRef value; uint8_t rep; } links[] = {
         {_PyTRACE_FIELD_Frame_instr_ptr,
@@ -1982,55 +2019,60 @@ enter_callee(compiler *c, _PyTraceRef f, int dst)
                                           _PyTRACE_FIELD_Thread_current_frame, 0),
               _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     _PyTraceRef less = emit_node(
-        c, _PyTraceB_arith_Sub(c->recursion_left, konst(c, _PyTRACE_REP_I64, 1)),
+        c, _PyTraceB_arith_Sub(c->recursion_left, konst(c, _PyTRACE_REP_I64, levels)),
         _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     emit_node(c, _PyTraceB_obj_StoreField(c->thread, _PyTRACE_NO_REF, less,
                                           _PyTRACE_FIELD_Thread_recursion_remaining, 0),
               _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyTraceRef shim = _PyTRACE_NO_REF;
+    if (init) {
+        shim = emit_node(c, _PyTraceB_obj_LoadField(f, _PyTRACE_NO_REF,
+                                                    _PyTRACE_FIELD_Frame_previous, 0),
+                         _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+                         _PyTRACE_NO_SNAP);
+    }
     if (failed(c)) {
         return -1;
     }
-    /* The callee's level: its arguments are dirty homes */
-    int nslots = _PyFrame_NumSlotsForCodeObject(code);
-    char *mem = _PyTraceZone_Alloc(c->zone, (size_t)nslots * (sizeof(_PyTraceRef) +
-                                                              sizeof(uint16_t) + 1) + 16);
-    if (mem == NULL) {
-        return refuse(c, "no memory");
-    }
     level *l = &c->lv[c->depth];
-    save_level(c);
     l->call_word = call;
     l->call_entry = c->k;
     l->ret_word = after;
     l->dst = (uint16_t)dst;
     l->python = 0;
-    c->depth++;
-    level *nl = &c->lv[c->depth];
-    memset(nl, 0, sizeof(*nl));
-    nl->frame = f;
-    nl->bound = c->push_bound;
-    nl->code = code;
-    nl->words = exec->words;
-    nl->nslots = nslots;
-    nl->code_index = (uint16_t)code_index;
-    nl->home = (_PyTraceRef *)mem;
-    nl->dirty_list = (uint16_t *)(nl->home + nslots);
-    nl->dirty = (uint8_t *)(nl->dirty_list + nslots);
-    for (int i = 0; i < nslots; i++) {
-        nl->home[i] = _PyTRACE_NO_REF;
+    if (init) {
+        /* The shim waits at its first word, where the initializer's result
+         * goes to its slot 1 (_PyFrame_PushTrampolineUnchecked), which the
+         * arena left NULL; its instance is in slot 0 */
+        level *sl = push_level(c, shim, (PyCodeObject *)&_Py_InitCleanup, 1);
+        if (sl == NULL) {
+            return -1;
+        }
+        sl->call_entry = c->k;
+        sl->dst = 1;
+        c->home[1] = konst(c, _PyTRACE_REP_WORD, 0);
+        /* The instance is the shim's temporary, which its return takes:
+         * the trace holds its owner as a home, which a flush or an exit
+         * stores over the same value */
+        set_home(c, 0, load_home(c, 0, 0, 1, 0));
     }
+    level *nl = push_level(c, f, code, c->push_bound);
+    if (nl == NULL) {
+        return -1;
+    }
+    nl->init = init;
+    /* The pushed arguments of an exact call are dirty homes */
     for (int i = 0; i < c->npush; i++) {
         int slot = c->push_slot[i];
-        if (slot >= nslots) {
-            return refuse(c, "a push of slot %d of a frame of %d", slot, nslots);
+        if (slot >= c->nslots) {
+            return refuse(c, "a push of slot %d of a frame of %d", slot, c->nslots);
         }
-        if (nl->dirty[slot] == HOME_UNTOUCHED) {
-            nl->dirty_list[nl->ndirty++] = (uint16_t)slot;
+        if (c->dirty[slot] == HOME_UNTOUCHED) {
+            c->dirty_list[c->ndirty++] = (uint16_t)slot;
         }
-        nl->home[slot] = c->push_value[i];
-        nl->dirty[slot] = HOME_DIRTY;
+        c->home[slot] = c->push_value[i];
+        c->dirty[slot] = HOME_DIRTY;
     }
-    load_level(c);
     c->push_frame = _PyTRACE_NO_REF;
     c->recursion_left = _PyTRACE_NO_REF;
     return 0;
@@ -2717,7 +2759,12 @@ check_destinations(compiler *c)
                 if (c->wrote[m] != slot) {
                     continue;
                 }
+                /* An immortal object (None returned to __init__'s shim) is
+                 * an object's tag class */
                 uint8_t have = kind_of(c, c->home[slot]);
+                if (have == _PyTRACE_KIND_IMMORTAL && kind == _PyTRACE_KIND_OBJECT) {
+                    continue;
+                }
                 if (have != _PyTRACE_KIND_ANY && have != kind) {
                     return refuse(c, "the next entry's tag class of slot %d is not the "
                                   "kind the trace writes there (the log took an overflow "
@@ -3386,8 +3433,10 @@ prepare_word(compiler *c)
         /* The words inlined are the function's the log entered, and the
          * word's guard admits the function the entry names: the two agree
          * (a site that saw two functions may have respecialised between
-         * the recording and the compile) */
-        if (log->codes[log->entries[c->knext].code].func_version != fb->func_version) {
+         * the recording and the compile).  An __init__ call's entry names
+         * the class (its type_version); its frame's guard checks the code */
+        if (c->entry->arm != ROP_HANDLER_Call_Init &&
+            log->codes[log->entries[c->knext].code].func_version != fb->func_version) {
             (void)refuse(c, "the call's entry names another function than the log entered");
             /* A retry runs this call residually (_PyTrace_CompileLog) */
             c->refused_call = c->k;
@@ -3423,6 +3472,23 @@ prepare_word(compiler *c)
     return 0;
 }
 
+/* At an __init__ frame's first word: the frame runs the code the log
+ * entered.  push_init takes the initializer from the class's cache, which
+ * the class's version guard keeps, but the function's code may be
+ * replaced */
+static int
+init_code_guard(compiler *c)
+{
+    _PyTraceRef ex = emit_node(c, _PyTraceB_obj_LoadField(c->frame, _PyTRACE_NO_REF,
+                                                          _PyTRACE_FIELD_Frame_executable, 0),
+                               _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+                               _PyTRACE_NO_SNAP);
+    _PyTraceRef same = emit_node(
+        c, _PyTraceB_arith_Eq(ex, konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)c->code)),
+        _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    return failed(c) || guard_with(c, same, 1, 0) < 0 ? -1 : 0;
+}
+
 static int
 walk(compiler *c)
 {
@@ -3451,6 +3517,9 @@ walk(compiler *c)
                 uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
                 emit_node(c, _PyTraceB_trace_PollGuard(), _PyTRACE_REP_NONE, 0,
                           _PyTRACE_NO_REF, snap);
+                if (c->lv[c->depth].init && init_code_guard(c) < 0) {
+                    return -1;
+                }
             }
             if (failed(c)) {
                 return -1;

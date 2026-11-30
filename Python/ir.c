@@ -47,8 +47,10 @@ static_assert(FB_COUNTER < 16 && FB_CONTAINS < 16, "a kind has 4 bits in co_fbin
 
 
 /* _Py_InitCleanup (Python/specialize.c) runs with self in slot 0 and the
- * result of __init__ in slot 1: InitResult.Check checks slot 1, and the
- * Return arm of a thread frame returns slot 0. The explicit continuation names the first
+ * result of __init__ in slot 1: InitResult.Check checks slot 1 and retires
+ * it, and the Return arm of a thread frame returns slot 0 with no other
+ * slot live (Return.Empty, as rule_return_value selects for a return that
+ * finds only its value). The explicit continuation names the first
  * real word. Both slots are temporaries, so the words carry no slot-class
  * flag, and the header precedes the words, as in every executing copy, for
  * IR_IS_LOCAL(). */
@@ -61,7 +63,7 @@ _PyIRStaticExec _PyIR_InitCleanup = {
     },
     .words = {
         IR_WORD(ROP_HANDLER_InitResult_Check, 1, 0, 0, 0),
-        IR_WORD(_PyRop_SelectReturn(ROP_SELECT_THREAD_FRAME, ROP_SELECT_LIVE_SCRATCH),
+        IR_WORD(_PyRop_SelectReturn(ROP_SELECT_THREAD_FRAME, ROP_SELECT_VACANT_SCRATCH),
                 0, 0, 0, 0),
     },
 };

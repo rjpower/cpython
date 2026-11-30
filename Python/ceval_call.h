@@ -938,8 +938,11 @@ _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
         dying->f_locals = NULL;
         _PyObject_DecRefDraining(f_locals);
     }
-    assert(dying->f_funcobj != NULL);
-    _PyObject_DecRefDraining((PyObject *)dying->f_funcobj);
+    // __init__'s cleanup shim is a trampoline, with no function
+    PyObject *funcobj = (PyObject *)dying->f_funcobj;
+    if (funcobj != NULL) {
+        _PyObject_DecRefDraining(funcobj);
+    }
     _PyObject_DecRefDraining((PyObject *)dying->f_executable);
     _PyThreadState_PopFrame(tstate, dying);
 }

@@ -37,8 +37,9 @@ ALWAYS = t.trace_info()[0] == 2
 
 def first(fn, *args):
     # The first call compiles fn's loop: under always, whether that trace
-    # pushes a frame (frame.Allocate, or a plan's binder).  No side trace
-    # records meanwhile, so that the loop's log is the thread's last
+    # pushes a frame (frame.Allocate, or a binder: a plan's or __init__'s).
+    # No side trace records meanwhile, so that the loop's log is the
+    # thread's last
     if not ALWAYS:
         return fn(*args)
     t.trace_configure(-1, 1 << 30)
@@ -46,7 +47,7 @@ def first(fn, *args):
     t.trace_configure(-1, 1)
     last = t.trace_compile_last()
     INLINED.append(any(push in (last["trace"] or "")
-                       for push in ("frame.Allocate", "leaf.push_plan")))
+                       for push in ("frame.Allocate", "leaf.push_plan", "leaf.push_init")))
     return r
 """
 
@@ -481,6 +482,97 @@ class InlineTests(unittest.TestCase):
             print(first(loop, 500, b), loop(500, b))
             print(sys.getrefcount(b) - before)
         """)
+
+    def test_init(self):
+        # Call.Init: push_init's two frames, the cleanup shim and __init__;
+        # the shim checks the result and returns the instance
+        self.check("""
+            class P:
+                def __init__(self, x):
+                    self.x = x
+            class S:
+                __slots__ = ("x", "y")
+                def __init__(self, x, y=2):
+                    self.x = x
+                    self.y = y
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = (s + P(i).x + S(i).y) & 0xffff
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_init_raises(self):
+        # The initializer raises in the trace, with the instance half made;
+        # an __init__ that returns a value fails the shim's check
+        out = self.check("""
+            class R:
+                def __init__(self, x):
+                    if x > 400:
+                        raise ValueError(x)
+                    self.x = x
+            class W:
+                def __init__(self, x):
+                    return x if x > 400 else None
+            def loop(n):
+                s = 0
+                try:
+                    for i in range(n):
+                        s = (s + (R(i).x & 1)) & 0xffff
+                except ValueError as e:
+                    return s, type(e).__name__
+                return s
+            def wrong(n):
+                s = 0
+                try:
+                    for i in range(n):
+                        s = (s + (W(i) is not None)) & 0xffff
+                except TypeError as e:
+                    return s, type(e).__name__
+                return s
+            print(first(loop, 400), loop(500), sys.getrefcount(R))
+            print(wrong(500), wrong(500), sys.getrefcount(W))
+        """)
+        self.assertIn("'ValueError'", out[0])
+        self.assertIn("'TypeError'", out[1])
+
+    def test_init_code_replaced(self):
+        # The initializer's code is replaced: the class's version holds,
+        # the frame's guard sees the other code
+        self.check("""
+            class P:
+                def __init__(self, x):
+                    self.x = x
+            def other(self, x):
+                self.x = -x
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    if i == 300:
+                        P.__init__.__code__ = other.__code__
+                    s = (s + P(i).x) & 0xffff
+                return s
+            print(first(loop, 500))
+            print(loop(500))
+        """)
+
+    def test_init_getframe(self):
+        # sys._getframe() from __init__ under the trace: the caller is the
+        # loop, as in the interpreter
+        self.check("""
+            class P:
+                def __init__(self, x):
+                    f = sys._getframe(1)
+                    self.x = (f.f_code.co_name, f.f_locals["i"] == x)
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    p = P(i)
+                    s += p.x[1]
+                return s, p.x[0]
+            print(first(loop, 500), loop(500))
+        """, inlined=False, traced=False)
 
     def test_site_respecialised_after_the_recording(self):
         # The log enters f; the site then sees g, and its entry names g

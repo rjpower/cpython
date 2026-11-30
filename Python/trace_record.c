@@ -376,9 +376,13 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
      * (instructions per loop, tracing on over off: spectral_norm 1.58,
      * float 1.27, logging_silent 1.50, deepcopy_memo 1.32).  The test modes
      * record every call and run the others residually. */
-    int inlinable = levels == 1 && rec->log.nentries > 0 &&
+    /* An __init__ call (Call.Init) enters two levels: the cleanup shim,
+     * then the initializer above it */
+    int init = levels == 2 &&
+               _PyFrame_GetCode(frame->previous) == (PyCodeObject *)&_Py_InitCleanup;
+    int inlinable = (levels == 1 || init) && rec->log.nentries > 0 &&
                     _PyTrace_InlinesCall(rec->log.entries[rec->log.nentries - 1].arm) &&
-                    !recursive && !marked && d + 1 <= _PyTrace_MAX_DEPTH;
+                    !recursive && !marked && d + levels <= _PyTrace_MAX_DEPTH;
     if (on && !inlinable) {
         return _PyTrace_ABORT_CALL;
     }
@@ -394,13 +398,27 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
         *code = -1;
         return _PyTrace_RECORDING;
     }
-    /* The levels between are pushed with the callee's code: only the
-     * deepest frame's words are seen before it returns */
+    /* Each level with its own code: a level between runs its words when
+     * the deepest returns (the shim's InitResult.Check and return) */
+    int codes[_PyTrace_MAX_DEPTH + 1];
     _PyInterpreterFrame *f = frame;
-    for (int j = d + levels; j > d; j--) {
+    for (int j = d + levels; j > d; j--, f = f->previous) {
+        codes[j] = j == d + levels ? k
+                   : code_index(&rec->log, _PyFrame_GetCode(f), frame_func_version(f));
+        if (codes[j] < 0) {
+            if (on) {
+                return _PyTrace_ABORT_CALL;
+            }
+            rec->residual = 1;
+            rec->residual_code = (uint8_t)k;
+            *code = -1;
+            return _PyTrace_RECORDING;
+        }
+    }
+    f = frame;
+    for (int j = d + levels; j > d; j--, f = f->previous) {
         rec->stack[j] = f;
-        rec->stack_code[j] = (uint8_t)k;
-        f = f->previous;
+        rec->stack_code[j] = (uint8_t)codes[j];
     }
     rec->depth = d + levels;
     *code = k;

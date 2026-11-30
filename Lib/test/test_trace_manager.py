@@ -240,6 +240,16 @@ class TestDefaultModeRules(unittest.TestCase):
                 s = callee(*(s,))
             return s
 
+        class Box:
+            def __init__(self, x):
+                self.x = x
+
+        def constructs(n):
+            s = 0
+            for i in range(n):
+                s = Box(s).x + 1
+            return s
+
         def calls_builtin(n):
             s = 0
             for i in range(n):
@@ -293,17 +303,21 @@ class TestDefaultModeRules(unittest.TestCase):
     """
 
     def test_an_inlinable_call_is_recorded_through(self):
-        # An exact call, and a keyword call that the site's plan binds, of
-        # a function whose callee the compiler inlines: the recording goes
-        # on in the callee, and the loop compiles
+        # An exact call, a keyword call that the site's plan binds, and a
+        # class whose __init__ the compiler inlines with its cleanup shim:
+        # the recording goes on in the callee, and the loop compiles
         got = run(self.SHAPES, """
-            print((drive(calls_python), drive(calls_builtin), drive(calls_with_keyword)))
+            print((drive(calls_python), drive(calls_builtin), drive(calls_with_keyword),
+                   drive(constructs)))
         """, jit="always", trace="on")
-        (entries, aborts), (builtin_entries, builtin_aborts), (kw_entries, kw_aborts) = got
+        ((entries, aborts), (builtin_entries, builtin_aborts), (kw_entries, kw_aborts),
+         (init_entries, init_aborts)) = got
         self.assertEqual(entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", aborts)
         self.assertEqual(kw_entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", kw_aborts)
+        self.assertEqual(init_entries, [(COMPILED, 0, True)])
+        self.assertNotIn("call", init_aborts)
         # A call to a C function stays in the trace
         self.assertEqual(builtin_entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", builtin_aborts)

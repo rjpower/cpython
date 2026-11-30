@@ -108,21 +108,17 @@ _PyRop_SuperEventArg(PyValueBorrow cls, bool explicit)
                     : PyValue_FromObjectBorrow(&_PyInstrumentation_MISSING);
 }
 
-/* The attribute of super(...): the span holds super, the class and the
- * receiver, which the row owns and closes on both outcomes.  With observed
+/* The attribute of super(...) from super, the class and the receiver, all
+ * borrowed: the row retires them.  With observed
  * set, the CALL event runs before the call and C_RETURN or C_RAISE after it,
  * as INSTRUMENTED_LOAD_SUPER_ATTR did; a callback that raises in C_RETURN
  * closes the super object. */
 static inline PyValue
 rop_super_lookup(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 _PyInstr *site, const _PyRopSpan *parts, bool explicit,
-                 PyObject *name, bool observed)
+                 _PyInstr *site, PyValueBorrow sup, PyValueBorrow cls,
+                 PyValueBorrow self, bool explicit, PyObject *name,
+                 bool observed)
 {
-    PyValue vals[3];
-    _PyEval_rop_take_items(parts, vals);
-    PyValueBorrow sup = PyValue_Borrow(vals[0]);
-    PyValueBorrow cls = PyValue_Borrow(vals[1]);
-    PyValueBorrow self = PyValue_Borrow(vals[2]);
     PyValue attr = PyValue_NULL;
     PyValueBorrow arg = _PyRop_SuperEventArg(cls, explicit);
     if (observed &&
@@ -147,50 +143,34 @@ rop_super_lookup(PyThreadState *tstate, _PyInterpreterFrame *frame,
     attr = (_PyValue_GetAttr)(PyValue_Borrow(super), name);
     PyValue_CLOSE(super);
 done:
-    {
-        PyObject *exc = PyValue_IsNull(attr) ? PyErr_GetRaisedException()
-                                             : NULL;
-        for (int i = 0; i < 3; i++) {
-            PyValue_XCLOSE(vals[i]);
-        }
-        if (exc != NULL) {
-            PyErr_SetRaisedException(exc);
-        }
-    }
     return attr;
 }
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_SuperLookup(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site,
-                   const _PyRopSpan *parts, PyObject *name);
+                   PyValueBorrow global_super, PyValueBorrow cls,
+                   PyValueBorrow self, PyObject *name);
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_SuperLookupObserved(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site,
-                           const _PyRopSpan *parts, PyObject *name);
+                           PyValueBorrow global_super, PyValueBorrow cls,
+                   PyValueBorrow self, PyObject *name);
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_SuperLookupExplicit(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site,
-                           const _PyRopSpan *parts, PyObject *name);
+                           PyValueBorrow global_super, PyValueBorrow cls,
+                   PyValueBorrow self, PyObject *name);
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_SuperLookupExplicitObserved(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site,
-                                   const _PyRopSpan *parts, PyObject *name);
-
-/* The part i of a super span, borrowed from its home */
-static inline PyValueBorrow
-rop_super_part(const _PyRopSpan *parts, int i)
-{
-    int slot = _PyRopSpan_Slot(parts, i);
-    return PyValue_Borrow(parts->frame->base[slot]);
-}
+                                   PyValueBorrow global_super, PyValueBorrow cls,
+                   PyValueBorrow self, PyObject *name);
 
 /* `super` is the builtin and the class is a type: the lookup needs no super
  * object */
 static inline bool
-_PyRop_SuperBuiltinReady(const _PyRopSpan *parts)
+_PyRop_SuperBuiltinReady(PyValueBorrow sup, PyValueBorrow cls)
 {
-    PyValueBorrow sup = rop_super_part(parts, 0);
-    PyValueBorrow cls = rop_super_part(parts, 1);
     return _PyRop_IsObject(sup) && _PyRop_IsObject(cls)
         && PyValue_AsKnownObjectBorrow(sup) == (PyObject *)&PySuper_Type
         && PyType_Check(PyValue_AsKnownObjectBorrow(cls));
@@ -199,20 +179,22 @@ _PyRop_SuperBuiltinReady(const _PyRopSpan *parts)
 /* The case of the adaptation row: 0 when the site can use the builtin
  * lookup, 1 when it cannot */
 static inline int
-_PyRop_ClassifySuper(const _PyRopSpan *parts, _PyInstr *site,
+_PyRop_ClassifySuper(PyValueBorrow sup, PyValueBorrow cls, _PyInstr *site,
                      const _PyFbUnary *fb)
 {
     (void)site;
     (void)fb;
-    return _PyRop_SuperBuiltinReady(parts) ? 0 : 1;
+    return _PyRop_SuperBuiltinReady(sup, cls) ? 0 : 1;
 }
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
-_PyRop_SuperLookupBuiltin(const _PyRopSpan *parts, PyObject *name);
+_PyRop_SuperLookupBuiltin(PyValueBorrow global_super, PyValueBorrow cls,
+                   PyValueBorrow self, PyObject *name);
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
-_PyRop_SuperLookupBuiltinMethod(const _PyRopSpan *parts, PyObject *name,
-                                PyValue *self);
+_PyRop_SuperLookupBuiltinMethod(PyValueBorrow global_super, PyValueBorrow cls,
+                                PyValueBorrow self, PyObject *name,
+                                PyValue *self_out);
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_LookupSpecial(PyValueBorrow obj, int which, PyValue *self);
@@ -250,19 +232,23 @@ type_has_special_method(PyTypeObject *cls, PyObject *name)
 
 PyAPI_FUNC(PyValue)
 _PyRop_SuperMethod(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site,
-    const _PyRopSpan *parts, PyObject *attr_name, PyValue *self);
+    PyValueBorrow global_super, PyValueBorrow cls, PyValueBorrow self_in,
+    PyObject *attr_name, PyValue *self);
 
 PyAPI_FUNC(PyValue)
 _PyRop_SuperMethodObserved(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site,
-    const _PyRopSpan *parts, PyObject *attr_name, PyValue *self);
+    PyValueBorrow global_super, PyValueBorrow cls, PyValueBorrow self_in,
+    PyObject *attr_name, PyValue *self);
 
 PyAPI_FUNC(PyValue)
 _PyRop_SuperMethodExplicit(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site,
-    const _PyRopSpan *parts, PyObject *attr_name, PyValue *self);
+    PyValueBorrow global_super, PyValueBorrow cls, PyValueBorrow self_in,
+    PyObject *attr_name, PyValue *self);
 
 PyAPI_FUNC(PyValue)
 _PyRop_SuperMethodExplicitObserved(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site,
-    const _PyRopSpan *parts, PyObject *attr_name, PyValue *self);
+    PyValueBorrow global_super, PyValueBorrow cls, PyValueBorrow self_in,
+    PyObject *attr_name, PyValue *self);
 
 /* ---- Python/register_ops/calls.rop ---- */
 
@@ -529,32 +515,31 @@ _PyRop_ListReceiver(_PyInterpreterFrame *frame, const _PyIRWord *head)
     return true;
 }
 
-static inline PyValue
-_PyRop_CallType1(_PyInterpreterFrame *frame, const _PyIRWord *head)
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallType1(PyValueBorrow arg)
 {
-    PyValue arg = rop_call_arg(frame, head, 0);
     // A type is never an exact int or float, so it has no inline form
     return PyValue_DUP(_PyValue_PointerBorrow((PyObject *)PyValue_TYPE(arg)));
 }
 
-static inline PyValue
-_PyRop_CallStr1(_PyInterpreterFrame *frame, const _PyIRWord *head)
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallStr1(PyValueBorrow arg)
 {
-    PyObject *result = _PyValue_Str(rop_call_arg(frame, head, 0));
+    PyObject *result = _PyValue_Str(arg);
     return result == NULL ? PyValue_NULL : PyValue_FromObjectSteal(result);
 }
 
-static inline PyValue
-_PyRop_CallTuple1(_PyInterpreterFrame *frame, const _PyIRWord *head)
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallTuple1(PyValueBorrow arg)
 {
-    PyObject *result = _PyValue_SequenceTuple(rop_call_arg(frame, head, 0));
+    PyObject *result = _PyValue_SequenceTuple(arg);
     return result == NULL ? PyValue_NULL : PyValue_FromObjectSteal(result);
 }
 
-static inline PyValue
-_PyRop_CallLen(_PyInterpreterFrame *frame, const _PyIRWord *head)
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallLen(PyValueBorrow arg)
 {
-    Py_ssize_t length = _PyValue_Size(rop_call_arg(frame, head, 0));
+    Py_ssize_t length = _PyValue_Size(arg);
     if (length < 0) {
         return PyValue_NULL;
     }
@@ -562,11 +547,9 @@ _PyRop_CallLen(_PyInterpreterFrame *frame, const _PyIRWord *head)
     return PyValue_FromInt64(length);
 }
 
-static inline PyValue
-_PyRop_CallIsinstance(_PyInterpreterFrame *frame, const _PyIRWord *head)
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallIsinstance(PyValueBorrow instance, PyValueBorrow cls)
 {
-    PyValue instance = rop_call_arg(frame, head, 0);
-    PyValue cls = rop_call_arg(frame, head, 1);
     // An instance of cls itself is the common answer
     int retval = 1;
     if (!_PyValue_NamesObject(cls, (PyObject *)PyValue_TYPE(instance))) {
@@ -1580,8 +1563,8 @@ PyAPI_FUNC(PyValue) _PyRop_ValueLength(PyValueBorrow v);
 
 PyAPI_FUNC(int) _PyRop_TypeHasFlag(int kind, PyValueBorrow v);
 
-PyAPI_FUNC(PyValue)
-_PyRop_MatchClass(int count, const _PyRopSpan *parts);
+PyAPI_FUNC(PyValue) _PyRop_MatchClass(int count, PyValueBorrow subject, PyValueBorrow type,
+                                      PyValueBorrow names);
 
 PyAPI_FUNC(PyValue) _PyRop_MatchKeys(PyValueBorrow subject, PyValueBorrow keys);
 
@@ -1734,12 +1717,6 @@ PyAPI_FUNC(PyValue) _PyRop_FormatValue(PyValueBorrow v, PyValueBorrow spec);
 
 PyValue
 _PyRop_JoinText(const _PyRopSpan *parts);
-
-PyValue
-_PyRop_BuildInterpolation(const _PyRopSpan *parts, int flags);
-
-PyValue
-_PyRop_BuildTemplate(const _PyRopSpan *parts);
 
 /* ---- Python/register_ops/truth.rop ---- */
 

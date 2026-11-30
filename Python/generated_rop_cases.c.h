@@ -857,8 +857,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Generic_setattr_at_origin2_Failed)
             IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample);
         }
 
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow gv;
+    PyValueBorrow cv;
+    PyValueBorrow sv;
+} rop_in_Cold_SuperAttr_Generic_adapt_before_use_super1_Sample;
+static_assert(sizeof(rop_in_Cold_SuperAttr_Generic_adapt_before_use_super1_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperAttr_Generic_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -869,25 +879,37 @@ IR_OUTLINED_FN(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
-    _PyRopSpan span1;
-    PyValue ret2;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+    PyValueBorrow sv;
+    PyValue ret1;
+    _PyRopSpan span2;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopSpan span3;
-    int ret4;
+    int ret3;
     int adapt_before_use_super1_c;
-    int ret5;
+    int ret4;
+    _PyRopSpan span5;
     PyValue z;
+    { const rop_in_Cold_SuperAttr_Generic_adapt_before_use_super1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_SuperAttr_Generic_adapt_before_use_super1_Sample);
+      gv = ir_in->gv;
+      cv = ir_in->cv;
+      sv = ir_in->sv;
+    }
     goto rop_SuperAttr_Generic_adapt_before_use_super1_Sample;
     rop_SuperAttr_Generic_adapt_before_use_super1_Run:
     rop_SuperAttr_Generic_Run:
-    span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
     IR_PUBLISH_IP();
-    ret2 = _PyRop_SuperLookup(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_C(ir_word)));
-    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
+    ret1 = _PyRop_SuperLookup(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+    if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
         goto rop_SuperAttr_Generic_Failed;
     }
-    z = ret2;
+    z = ret1;
+    span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+    _PyRop_RetireSources(&span2);
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
@@ -898,19 +920,18 @@ IR_OUTLINED_FN(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample) {
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_SuperAttr_Generic_adapt_before_use_super1_Sample:
-    span3 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-    ret4 = _PyRop_ClassifySuper(&span3, this_instr, ((_PyFbUnary *)IR_FB(IR_D(ir_word))));
-    if (ret4 == 1) {
+    ret3 = _PyRop_ClassifySuper(gv, cv, this_instr, ((_PyFbUnary *)IR_FB(IR_D(ir_word))));
+    if (ret3 == 1) {
         IR_LOG_CASE(1);
         goto rop_SuperAttr_Generic_adapt_before_use_super1_Other;
     }
     IR_LOG_CASE(0);
     adapt_before_use_super1_c = ROP_HANDLER_SuperAttr_Builtin;
-    ret5 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_super1_c);
-    if (ret5 == 0) {
+    ret4 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_super1_c);
+    if (ret4 == 0) {
         goto rop_SuperAttr_Generic_adapt_before_use_super1_Run;
     }
-    if (ret5 < 0) {
+    if (ret4 < 0) {
         goto rop_SuperAttr_Generic_adapt_before_use_super1_Run;
     }
     next_instr = this_instr;
@@ -919,9 +940,41 @@ IR_OUTLINED_FN(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample) {
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h);
     goto rop_SuperAttr_Generic_Run;
     rop_SuperAttr_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 186, this_instr);
+    IR_OUTLINE_GOTO(Cold_SuperAttr_Generic_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample)
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperAttr_Generic_Failed) {
+    // SuperAttr.Generic: the cold region from rop_SuperAttr_Generic_Failed
+    int opcode = ROP_HANDLER_SuperAttr_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+    PyValueBorrow sv;
+    PyValue ret1;
+    _PyRopSpan span2;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    int ret3;
+    int adapt_before_use_super1_c;
+    int ret4;
+    _PyRopSpan span5;
+    PyValue z;
+    goto rop_SuperAttr_Generic_Failed;
+    rop_SuperAttr_Generic_Failed:
+    span5 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+    _PyRop_RetireFailedCall(&span5);
+    PROCESS_ERROR_AT(RAISE, 186, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_SuperAttr_Generic_Failed)
 #endif
 
         TARGET(SuperAttr_Generic) {
@@ -933,25 +986,36 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperAttr_Generic);
-            _PyRopSpan span1;
-            PyValue ret2;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+            PyValueBorrow sv;
+            PyValue ret1;
+            _PyRopSpan span2;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopSpan span3;
-            int ret4;
+            int ret3;
             int adapt_before_use_super1_c;
-            int ret5;
+            int ret4;
+            _PyRopSpan span5;
             PyValue z;
+            assert(IR_B(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h))) {
                 goto rop_SuperAttr_Generic_adapt_before_use_super1_Sample;
             }
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
             IR_PUBLISH_IP();
-            ret2 = _PyRop_SuperLookup(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_C(ir_word)));
-            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
+            ret1 = _PyRop_SuperLookup(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttr_Generic_Failed;
             }
-            z = ret2;
+            z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            _PyRop_RetireSources(&span2);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -962,13 +1026,28 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_SuperAttr_Generic_adapt_before_use_super1_Sample:
+            { rop_in_Cold_SuperAttr_Generic_adapt_before_use_super1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_SuperAttr_Generic_adapt_before_use_super1_Sample);
+              ir_in->gv = gv;
+              ir_in->cv = cv;
+              ir_in->sv = sv;
+            }
             IR_OUTLINE_GOTO(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample);
             rop_SuperAttr_Generic_Failed:
-            PROCESS_ERROR_AT(RAISE, 186, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperAttr_Generic_Failed);
         }
 
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow gv;
+    PyValueBorrow cv;
+    PyValueBorrow sv;
+} rop_in_Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample;
+static_assert(sizeof(rop_in_Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -979,25 +1058,37 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_S
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
-    _PyRopSpan span1;
-    PyValue ret2;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+    PyValueBorrow sv;
+    PyValue ret1;
+    _PyRopSpan span2;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopSpan span3;
-    int ret4;
+    int ret3;
     int adapt_before_use_super_explicit1_c;
-    int ret5;
+    int ret4;
+    _PyRopSpan span5;
     PyValue z;
+    { const rop_in_Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample);
+      gv = ir_in->gv;
+      cv = ir_in->cv;
+      sv = ir_in->sv;
+    }
     goto rop_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample;
     rop_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Run:
     rop_SuperAttrExplicit_Generic_Run:
-    span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
     IR_PUBLISH_IP();
-    ret2 = _PyRop_SuperLookupExplicit(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_C(ir_word)));
-    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
+    ret1 = _PyRop_SuperLookupExplicit(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+    if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
         goto rop_SuperAttrExplicit_Generic_Failed;
     }
-    z = ret2;
+    z = ret1;
+    span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+    _PyRop_RetireSources(&span2);
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
@@ -1008,19 +1099,18 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_S
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample:
-    span3 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-    ret4 = _PyRop_ClassifySuper(&span3, this_instr, ((_PyFbUnary *)IR_FB(IR_D(ir_word))));
-    if (ret4 == 1) {
+    ret3 = _PyRop_ClassifySuper(gv, cv, this_instr, ((_PyFbUnary *)IR_FB(IR_D(ir_word))));
+    if (ret3 == 1) {
         IR_LOG_CASE(1);
         goto rop_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Other;
     }
     IR_LOG_CASE(0);
     adapt_before_use_super_explicit1_c = ROP_HANDLER_SuperAttrExplicit_Builtin;
-    ret5 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_super_explicit1_c);
-    if (ret5 == 0) {
+    ret4 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_super_explicit1_c);
+    if (ret4 == 0) {
         goto rop_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Run;
     }
-    if (ret5 < 0) {
+    if (ret4 < 0) {
         goto rop_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Run;
     }
     next_instr = this_instr;
@@ -1029,9 +1119,41 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_S
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h);
     goto rop_SuperAttrExplicit_Generic_Run;
     rop_SuperAttrExplicit_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 188, this_instr);
+    IR_OUTLINE_GOTO(Cold_SuperAttrExplicit_Generic_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample)
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_Failed) {
+    // SuperAttrExplicit.Generic: the cold region from rop_SuperAttrExplicit_Generic_Failed
+    int opcode = ROP_HANDLER_SuperAttrExplicit_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+    PyValueBorrow sv;
+    PyValue ret1;
+    _PyRopSpan span2;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    int ret3;
+    int adapt_before_use_super_explicit1_c;
+    int ret4;
+    _PyRopSpan span5;
+    PyValue z;
+    goto rop_SuperAttrExplicit_Generic_Failed;
+    rop_SuperAttrExplicit_Generic_Failed:
+    span5 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+    _PyRop_RetireFailedCall(&span5);
+    PROCESS_ERROR_AT(RAISE, 188, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_SuperAttrExplicit_Generic_Failed)
 #endif
 
         TARGET(SuperAttrExplicit_Generic) {
@@ -1043,25 +1165,36 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_expl
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperAttrExplicit_Generic);
-            _PyRopSpan span1;
-            PyValue ret2;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+            PyValueBorrow sv;
+            PyValue ret1;
+            _PyRopSpan span2;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopSpan span3;
-            int ret4;
+            int ret3;
             int adapt_before_use_super_explicit1_c;
-            int ret5;
+            int ret4;
+            _PyRopSpan span5;
             PyValue z;
+            assert(IR_B(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h))) {
                 goto rop_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample;
             }
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
             IR_PUBLISH_IP();
-            ret2 = _PyRop_SuperLookupExplicit(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_C(ir_word)));
-            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
+            ret1 = _PyRop_SuperLookupExplicit(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttrExplicit_Generic_Failed;
             }
-            z = ret2;
+            z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            _PyRop_RetireSources(&span2);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -1072,13 +1205,28 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_expl
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample:
+            { rop_in_Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample);
+              ir_in->gv = gv;
+              ir_in->cv = cv;
+              ir_in->sv = sv;
+            }
             IR_OUTLINE_GOTO(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample);
             rop_SuperAttrExplicit_Generic_Failed:
-            PROCESS_ERROR_AT(RAISE, 188, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperAttrExplicit_Generic_Failed);
         }
 
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow gv;
+    PyValueBorrow cv;
+    PyValueBorrow sv;
+} rop_in_Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample;
+static_assert(sizeof(rop_in_Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperMethod_Generic_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -1089,34 +1237,46 @@ IR_OUTLINED_FN(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
-    _PyRopSpan span1;
-    PyValue out2;
-    PyValue ret3;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+    PyValueBorrow sv;
+    PyValue out1;
+    PyValue ret2;
+    PyValue arg3;
     PyValue arg4;
-    PyValue arg5;
+    _PyRopSpan span5;
     PyValue old_callable;
     PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
     PyValue old_self_dst;
     PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
-    _PyRopSpan span6;
-    int ret7;
+    int ret6;
     int adapt_before_use_super_method1_c;
-    int ret8;
+    int ret7;
+    _PyRopSpan span8;
     PyValue f;
     PyValue s;
+    { const rop_in_Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample);
+      gv = ir_in->gv;
+      cv = ir_in->cv;
+      sv = ir_in->sv;
+    }
     goto rop_SuperMethod_Generic_adapt_before_use_super_method1_Sample;
     rop_SuperMethod_Generic_adapt_before_use_super_method1_Run:
     rop_SuperMethod_Generic_Run:
-    span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
     IR_PUBLISH_IP();
-    ret3 = _PyRop_SuperMethod(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_D(ir_word)), &out2);
-    if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+    ret2 = _PyRop_SuperMethod(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
         goto rop_SuperMethod_Generic_Failed;
     }
-    arg4 = ret3;
-    arg5 = out2;
-    f = arg4;
-    s = arg5;
+    arg3 = ret2;
+    arg4 = out1;
+    f = arg3;
+    s = arg4;
+    span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+    _PyRop_RetireSources(&span5);
     old_callable = IR_HOME_LOAD(home_callable, A, 0);
     old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
     IR_HOME_WRITE(home_callable, A, 0, f);
@@ -1138,19 +1298,18 @@ IR_OUTLINED_FN(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample) {
     rop_SuperMethod_Generic_Tail0_Rest2:
     ROP_TAIL_DISPATCH();
     rop_SuperMethod_Generic_adapt_before_use_super_method1_Sample:
-    span6 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-    ret7 = _PyRop_ClassifySuper(&span6, this_instr, ((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))));
-    if (ret7 == 1) {
+    ret6 = _PyRop_ClassifySuper(gv, cv, this_instr, ((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))));
+    if (ret6 == 1) {
         IR_LOG_CASE(1);
         goto rop_SuperMethod_Generic_adapt_before_use_super_method1_Other;
     }
     IR_LOG_CASE(0);
     adapt_before_use_super_method1_c = ROP_HANDLER_SuperMethod_Builtin;
-    ret8 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_super_method1_c);
-    if (ret8 == 0) {
+    ret7 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_super_method1_c);
+    if (ret7 == 0) {
         goto rop_SuperMethod_Generic_adapt_before_use_super_method1_Run;
     }
-    if (ret8 < 0) {
+    if (ret7 < 0) {
         goto rop_SuperMethod_Generic_adapt_before_use_super_method1_Run;
     }
     next_instr = this_instr;
@@ -1159,9 +1318,47 @@ IR_OUTLINED_FN(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample) {
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
     goto rop_SuperMethod_Generic_Run;
     rop_SuperMethod_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 190, this_instr);
+    IR_OUTLINE_GOTO(Cold_SuperMethod_Generic_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample)
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperMethod_Generic_Failed) {
+    // SuperMethod.Generic: the cold region from rop_SuperMethod_Generic_Failed
+    int opcode = ROP_HANDLER_SuperMethod_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+    PyValueBorrow sv;
+    PyValue out1;
+    PyValue ret2;
+    PyValue arg3;
+    PyValue arg4;
+    _PyRopSpan span5;
+    PyValue old_callable;
+    PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
+    PyValue old_self_dst;
+    PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+    int ret6;
+    int adapt_before_use_super_method1_c;
+    int ret7;
+    _PyRopSpan span8;
+    PyValue f;
+    PyValue s;
+    goto rop_SuperMethod_Generic_Failed;
+    rop_SuperMethod_Generic_Failed:
+    span8 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+    _PyRop_RetireFailedCall(&span8);
+    PROCESS_ERROR_AT(RAISE, 190, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_SuperMethod_Generic_Failed)
 #endif
 
         TARGET(SuperMethod_Generic) {
@@ -1173,34 +1370,45 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sa
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperMethod_Generic);
-            _PyRopSpan span1;
-            PyValue out2;
-            PyValue ret3;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+            PyValueBorrow sv;
+            PyValue out1;
+            PyValue ret2;
+            PyValue arg3;
             PyValue arg4;
-            PyValue arg5;
+            _PyRopSpan span5;
             PyValue old_callable;
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
-            _PyRopSpan span6;
-            int ret7;
+            int ret6;
             int adapt_before_use_super_method1_c;
-            int ret8;
+            int ret7;
+            _PyRopSpan span8;
             PyValue f;
             PyValue s;
+            assert(IR_C(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h))) {
                 goto rop_SuperMethod_Generic_adapt_before_use_super_method1_Sample;
             }
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
             IR_PUBLISH_IP();
-            ret3 = _PyRop_SuperMethod(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_D(ir_word)), &out2);
-            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+            ret2 = _PyRop_SuperMethod(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethod_Generic_Failed;
             }
-            arg4 = ret3;
-            arg5 = out2;
-            f = arg4;
-            s = arg5;
+            arg3 = ret2;
+            arg4 = out1;
+            f = arg3;
+            s = arg4;
+            span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+            _PyRop_RetireSources(&span5);
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -1222,13 +1430,28 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sa
             rop_SuperMethod_Generic_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SuperMethod_Generic_adapt_before_use_super_method1_Sample:
+            { rop_in_Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample);
+              ir_in->gv = gv;
+              ir_in->cv = cv;
+              ir_in->sv = sv;
+            }
             IR_OUTLINE_GOTO(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample);
             rop_SuperMethod_Generic_Failed:
-            PROCESS_ERROR_AT(RAISE, 190, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperMethod_Generic_Failed);
         }
 
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow gv;
+    PyValueBorrow cv;
+    PyValueBorrow sv;
+} rop_in_Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample;
+static_assert(sizeof(rop_in_Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -1239,34 +1462,46 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_ex
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
-    _PyRopSpan span1;
-    PyValue out2;
-    PyValue ret3;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+    PyValueBorrow sv;
+    PyValue out1;
+    PyValue ret2;
+    PyValue arg3;
     PyValue arg4;
-    PyValue arg5;
+    _PyRopSpan span5;
     PyValue old_callable;
     PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
     PyValue old_self_dst;
     PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
-    _PyRopSpan span6;
-    int ret7;
+    int ret6;
     int adapt_before_use_super_method_explicit1_c;
-    int ret8;
+    int ret7;
+    _PyRopSpan span8;
     PyValue f;
     PyValue s;
+    { const rop_in_Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample);
+      gv = ir_in->gv;
+      cv = ir_in->cv;
+      sv = ir_in->sv;
+    }
     goto rop_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample;
     rop_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Run:
     rop_SuperMethodExplicit_Generic_Run:
-    span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
     IR_PUBLISH_IP();
-    ret3 = _PyRop_SuperMethodExplicit(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_D(ir_word)), &out2);
-    if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+    ret2 = _PyRop_SuperMethodExplicit(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
         goto rop_SuperMethodExplicit_Generic_Failed;
     }
-    arg4 = ret3;
-    arg5 = out2;
-    f = arg4;
-    s = arg5;
+    arg3 = ret2;
+    arg4 = out1;
+    f = arg3;
+    s = arg4;
+    span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+    _PyRop_RetireSources(&span5);
     old_callable = IR_HOME_LOAD(home_callable, A, 0);
     old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
     IR_HOME_WRITE(home_callable, A, 0, f);
@@ -1288,19 +1523,18 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_ex
     rop_SuperMethodExplicit_Generic_Tail0_Rest2:
     ROP_TAIL_DISPATCH();
     rop_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample:
-    span6 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-    ret7 = _PyRop_ClassifySuper(&span6, this_instr, ((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))));
-    if (ret7 == 1) {
+    ret6 = _PyRop_ClassifySuper(gv, cv, this_instr, ((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))));
+    if (ret6 == 1) {
         IR_LOG_CASE(1);
         goto rop_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Other;
     }
     IR_LOG_CASE(0);
     adapt_before_use_super_method_explicit1_c = ROP_HANDLER_SuperMethodExplicit_Builtin;
-    ret8 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_super_method_explicit1_c);
-    if (ret8 == 0) {
+    ret7 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_super_method_explicit1_c);
+    if (ret7 == 0) {
         goto rop_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Run;
     }
-    if (ret8 < 0) {
+    if (ret7 < 0) {
         goto rop_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Run;
     }
     next_instr = this_instr;
@@ -1309,9 +1543,47 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_ex
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
     goto rop_SuperMethodExplicit_Generic_Run;
     rop_SuperMethodExplicit_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 192, this_instr);
+    IR_OUTLINE_GOTO(Cold_SuperMethodExplicit_Generic_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample)
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_Failed) {
+    // SuperMethodExplicit.Generic: the cold region from rop_SuperMethodExplicit_Generic_Failed
+    int opcode = ROP_HANDLER_SuperMethodExplicit_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+    PyValueBorrow sv;
+    PyValue out1;
+    PyValue ret2;
+    PyValue arg3;
+    PyValue arg4;
+    _PyRopSpan span5;
+    PyValue old_callable;
+    PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
+    PyValue old_self_dst;
+    PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+    int ret6;
+    int adapt_before_use_super_method_explicit1_c;
+    int ret7;
+    _PyRopSpan span8;
+    PyValue f;
+    PyValue s;
+    goto rop_SuperMethodExplicit_Generic_Failed;
+    rop_SuperMethodExplicit_Generic_Failed:
+    span8 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+    _PyRop_RetireFailedCall(&span8);
+    PROCESS_ERROR_AT(RAISE, 192, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_SuperMethodExplicit_Generic_Failed)
 #endif
 
         TARGET(SuperMethodExplicit_Generic) {
@@ -1323,34 +1595,45 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_me
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperMethodExplicit_Generic);
-            _PyRopSpan span1;
-            PyValue out2;
-            PyValue ret3;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+            PyValueBorrow sv;
+            PyValue out1;
+            PyValue ret2;
+            PyValue arg3;
             PyValue arg4;
-            PyValue arg5;
+            _PyRopSpan span5;
             PyValue old_callable;
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
-            _PyRopSpan span6;
-            int ret7;
+            int ret6;
             int adapt_before_use_super_method_explicit1_c;
-            int ret8;
+            int ret7;
+            _PyRopSpan span8;
             PyValue f;
             PyValue s;
+            assert(IR_C(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h))) {
                 goto rop_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample;
             }
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
             IR_PUBLISH_IP();
-            ret3 = _PyRop_SuperMethodExplicit(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_D(ir_word)), &out2);
-            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+            ret2 = _PyRop_SuperMethodExplicit(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethodExplicit_Generic_Failed;
             }
-            arg4 = ret3;
-            arg5 = out2;
-            f = arg4;
-            s = arg5;
+            arg3 = ret2;
+            arg4 = out1;
+            f = arg3;
+            s = arg4;
+            span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+            _PyRop_RetireSources(&span5);
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -1372,9 +1655,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_me
             rop_SuperMethodExplicit_Generic_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample:
+            { rop_in_Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample);
+              ir_in->gv = gv;
+              ir_in->cv = cv;
+              ir_in->sv = sv;
+            }
             IR_OUTLINE_GOTO(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample);
             rop_SuperMethodExplicit_Generic_Failed:
-            PROCESS_ERROR_AT(RAISE, 192, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperMethodExplicit_Generic_Failed);
         }
 
 #ifndef IR_JIT_STENCILS
@@ -13039,6 +13327,40 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             IR_OUTLINE_GOTO(Cold_AttrWrite_Instance_setattr_at_origin1_Failed);
         }
 
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperAttr_Builtin_Failed);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperAttr_Builtin_Failed) {
+    // SuperAttr.Builtin: the cold region from rop_SuperAttr_Builtin_Failed
+    int opcode = ROP_HANDLER_SuperAttr_Builtin;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+    PyValueBorrow sv;
+    bool super_builtin_ready;
+    PyValue ret1;
+    _PyRopSpan span2;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    _PyRopSpan span3;
+    PyValue z;
+    goto rop_SuperAttr_Builtin_Failed;
+    rop_SuperAttr_Builtin_Failed:
+    span3 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+    _PyRop_RetireFailedCall(&span3);
+    PROCESS_ERROR_AT(RAISE, 186, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_SuperAttr_Builtin_Failed)
+#endif
+
         TARGET(SuperAttr_Builtin) {
             // SuperAttr.Builtin (inline)
             int opcode = ROP_HANDLER_SuperAttr_Builtin;
@@ -13048,25 +13370,35 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperAttr_Builtin);
-            _PyRopSpan span1;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+            PyValueBorrow sv;
             bool super_builtin_ready;
+            PyValue ret1;
             _PyRopSpan span2;
-            PyValue ret3;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            _PyRopSpan span3;
             PyValue z;
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            super_builtin_ready = _PyRop_SuperBuiltinReady(&span1);
+            assert(IR_B(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
+            super_builtin_ready = _PyRop_SuperBuiltinReady(gv, cv);
             if (Py_UNLIKELY(!(super_builtin_ready))) {
                 JUMP_TO_PREDICTED(SuperAttr_Generic);
             }
-            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
             IR_PUBLISH_IP();
-            ret3 = _PyRop_SuperLookupBuiltin(&span2, _PyRop_NameAt(frame, IR_C(ir_word)));
-            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+            ret1 = _PyRop_SuperLookupBuiltin(gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttr_Builtin_Failed;
             }
-            z = ret3;
+            z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            _PyRop_RetireSources(&span2);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -13077,7 +13409,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_SuperAttr_Builtin_Failed:
-            PROCESS_ERROR_AT(RAISE, 186, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperAttr_Builtin_Failed);
         }
 
         TARGET(SuperAttr_Observed) {
@@ -13089,18 +13421,30 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperAttr_Observed);
-            _PyRopSpan span1;
-            PyValue ret2;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+            PyValueBorrow sv;
+            PyValue ret1;
+            _PyRopSpan span2;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            _PyRopSpan span3;
             PyValue z;
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            assert(IR_B(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
             IR_PUBLISH_IP();
-            ret2 = _PyRop_SuperLookupObserved(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_C(ir_word)));
-            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
+            ret1 = _PyRop_SuperLookupObserved(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttr_Observed_Failed;
             }
-            z = ret2;
+            z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            _PyRop_RetireSources(&span2);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -13111,8 +13455,42 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_SuperAttr_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 186, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperAttr_Builtin_Failed);
         }
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperAttrExplicit_Builtin_Failed);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperAttrExplicit_Builtin_Failed) {
+    // SuperAttrExplicit.Builtin: the cold region from rop_SuperAttrExplicit_Builtin_Failed
+    int opcode = ROP_HANDLER_SuperAttrExplicit_Builtin;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+    PyValueBorrow sv;
+    bool super_builtin_ready;
+    PyValue ret1;
+    _PyRopSpan span2;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    _PyRopSpan span3;
+    PyValue z;
+    goto rop_SuperAttrExplicit_Builtin_Failed;
+    rop_SuperAttrExplicit_Builtin_Failed:
+    span3 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+    _PyRop_RetireFailedCall(&span3);
+    PROCESS_ERROR_AT(RAISE, 188, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_SuperAttrExplicit_Builtin_Failed)
+#endif
 
         TARGET(SuperAttrExplicit_Builtin) {
             // SuperAttrExplicit.Builtin (inline)
@@ -13123,25 +13501,35 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperAttrExplicit_Builtin);
-            _PyRopSpan span1;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+            PyValueBorrow sv;
             bool super_builtin_ready;
+            PyValue ret1;
             _PyRopSpan span2;
-            PyValue ret3;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            _PyRopSpan span3;
             PyValue z;
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            super_builtin_ready = _PyRop_SuperBuiltinReady(&span1);
+            assert(IR_B(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
+            super_builtin_ready = _PyRop_SuperBuiltinReady(gv, cv);
             if (Py_UNLIKELY(!(super_builtin_ready))) {
                 JUMP_TO_PREDICTED(SuperAttrExplicit_Generic);
             }
-            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
             IR_PUBLISH_IP();
-            ret3 = _PyRop_SuperLookupBuiltin(&span2, _PyRop_NameAt(frame, IR_C(ir_word)));
-            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+            ret1 = _PyRop_SuperLookupBuiltin(gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttrExplicit_Builtin_Failed;
             }
-            z = ret3;
+            z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            _PyRop_RetireSources(&span2);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -13152,7 +13540,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_SuperAttrExplicit_Builtin_Failed:
-            PROCESS_ERROR_AT(RAISE, 188, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperAttrExplicit_Builtin_Failed);
         }
 
         TARGET(SuperAttrExplicit_Observed) {
@@ -13164,18 +13552,30 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperAttrExplicit_Observed);
-            _PyRopSpan span1;
-            PyValue ret2;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+            PyValueBorrow sv;
+            PyValue ret1;
+            _PyRopSpan span2;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            _PyRopSpan span3;
             PyValue z;
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            assert(IR_B(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
             IR_PUBLISH_IP();
-            ret2 = _PyRop_SuperLookupExplicitObserved(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_C(ir_word)));
-            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
+            ret1 = _PyRop_SuperLookupExplicitObserved(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_C(ir_word)));
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_SuperAttrExplicit_Observed_Failed;
             }
-            z = ret2;
+            z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            _PyRop_RetireSources(&span2);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -13186,8 +13586,48 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_SuperAttrExplicit_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 188, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperAttrExplicit_Builtin_Failed);
         }
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperMethod_Builtin_Failed);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperMethod_Builtin_Failed) {
+    // SuperMethod.Builtin: the cold region from rop_SuperMethod_Builtin_Failed
+    int opcode = ROP_HANDLER_SuperMethod_Builtin;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+    PyValueBorrow sv;
+    bool super_builtin_ready;
+    PyValue out1;
+    PyValue ret2;
+    PyValue arg3;
+    PyValue arg4;
+    _PyRopSpan span5;
+    PyValue old_callable;
+    PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
+    PyValue old_self_dst;
+    PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+    _PyRopSpan span6;
+    PyValue f;
+    PyValue s;
+    goto rop_SuperMethod_Builtin_Failed;
+    rop_SuperMethod_Builtin_Failed:
+    span6 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+    _PyRop_RetireFailedCall(&span6);
+    PROCESS_ERROR_AT(RAISE, 190, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_SuperMethod_Builtin_Failed)
+#endif
 
         TARGET(SuperMethod_Builtin) {
             // SuperMethod.Builtin (inline)
@@ -13198,34 +13638,44 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperMethod_Builtin);
-            _PyRopSpan span1;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+            PyValueBorrow sv;
             bool super_builtin_ready;
-            _PyRopSpan span2;
-            PyValue out3;
-            PyValue ret4;
-            PyValue arg5;
-            PyValue arg6;
+            PyValue out1;
+            PyValue ret2;
+            PyValue arg3;
+            PyValue arg4;
+            _PyRopSpan span5;
             PyValue old_callable;
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+            _PyRopSpan span6;
             PyValue f;
             PyValue s;
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-            super_builtin_ready = _PyRop_SuperBuiltinReady(&span1);
+            assert(IR_C(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
+            super_builtin_ready = _PyRop_SuperBuiltinReady(gv, cv);
             if (Py_UNLIKELY(!(super_builtin_ready))) {
                 JUMP_TO_PREDICTED(SuperMethod_Generic);
             }
-            span2 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
             IR_PUBLISH_IP();
-            ret4 = _PyRop_SuperLookupBuiltinMethod(&span2, _PyRop_NameAt(frame, IR_D(ir_word)), &out3);
-            if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+            ret2 = _PyRop_SuperLookupBuiltinMethod(gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethod_Builtin_Failed;
             }
-            arg5 = ret4;
-            arg6 = out3;
-            f = arg5;
-            s = arg6;
+            arg3 = ret2;
+            arg4 = out1;
+            f = arg3;
+            s = arg4;
+            span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+            _PyRop_RetireSources(&span5);
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -13247,7 +13697,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             rop_SuperMethod_Builtin_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SuperMethod_Builtin_Failed:
-            PROCESS_ERROR_AT(RAISE, 190, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperMethod_Builtin_Failed);
         }
 
         TARGET(SuperMethod_Observed) {
@@ -13259,27 +13709,39 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperMethod_Observed);
-            _PyRopSpan span1;
-            PyValue out2;
-            PyValue ret3;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+            PyValueBorrow sv;
+            PyValue out1;
+            PyValue ret2;
+            PyValue arg3;
             PyValue arg4;
-            PyValue arg5;
+            _PyRopSpan span5;
             PyValue old_callable;
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+            _PyRopSpan span6;
             PyValue f;
             PyValue s;
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+            assert(IR_C(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
             IR_PUBLISH_IP();
-            ret3 = _PyRop_SuperMethodObserved(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_D(ir_word)), &out2);
-            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+            ret2 = _PyRop_SuperMethodObserved(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethod_Observed_Failed;
             }
-            arg4 = ret3;
-            arg5 = out2;
-            f = arg4;
-            s = arg5;
+            arg3 = ret2;
+            arg4 = out1;
+            f = arg3;
+            s = arg4;
+            span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+            _PyRop_RetireSources(&span5);
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -13301,8 +13763,48 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             rop_SuperMethod_Observed_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SuperMethod_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 190, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperMethod_Builtin_Failed);
         }
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperMethodExplicit_Builtin_Failed);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_SuperMethodExplicit_Builtin_Failed) {
+    // SuperMethodExplicit.Builtin: the cold region from rop_SuperMethodExplicit_Builtin_Failed
+    int opcode = ROP_HANDLER_SuperMethodExplicit_Builtin;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+    PyValueBorrow gv;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+    PyValueBorrow cv;
+    PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+    PyValueBorrow sv;
+    bool super_builtin_ready;
+    PyValue out1;
+    PyValue ret2;
+    PyValue arg3;
+    PyValue arg4;
+    _PyRopSpan span5;
+    PyValue old_callable;
+    PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
+    PyValue old_self_dst;
+    PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+    _PyRopSpan span6;
+    PyValue f;
+    PyValue s;
+    goto rop_SuperMethodExplicit_Builtin_Failed;
+    rop_SuperMethodExplicit_Builtin_Failed:
+    span6 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+    _PyRop_RetireFailedCall(&span6);
+    PROCESS_ERROR_AT(RAISE, 192, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_SuperMethodExplicit_Builtin_Failed)
+#endif
 
         TARGET(SuperMethodExplicit_Builtin) {
             // SuperMethodExplicit.Builtin (inline)
@@ -13313,34 +13815,44 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperMethodExplicit_Builtin);
-            _PyRopSpan span1;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+            PyValueBorrow sv;
             bool super_builtin_ready;
-            _PyRopSpan span2;
-            PyValue out3;
-            PyValue ret4;
-            PyValue arg5;
-            PyValue arg6;
+            PyValue out1;
+            PyValue ret2;
+            PyValue arg3;
+            PyValue arg4;
+            _PyRopSpan span5;
             PyValue old_callable;
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+            _PyRopSpan span6;
             PyValue f;
             PyValue s;
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-            super_builtin_ready = _PyRop_SuperBuiltinReady(&span1);
+            assert(IR_C(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
+            super_builtin_ready = _PyRop_SuperBuiltinReady(gv, cv);
             if (Py_UNLIKELY(!(super_builtin_ready))) {
                 JUMP_TO_PREDICTED(SuperMethodExplicit_Generic);
             }
-            span2 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
             IR_PUBLISH_IP();
-            ret4 = _PyRop_SuperLookupBuiltinMethod(&span2, _PyRop_NameAt(frame, IR_D(ir_word)), &out3);
-            if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
+            ret2 = _PyRop_SuperLookupBuiltinMethod(gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethodExplicit_Builtin_Failed;
             }
-            arg5 = ret4;
-            arg6 = out3;
-            f = arg5;
-            s = arg6;
+            arg3 = ret2;
+            arg4 = out1;
+            f = arg3;
+            s = arg4;
+            span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+            _PyRop_RetireSources(&span5);
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -13362,7 +13874,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             rop_SuperMethodExplicit_Builtin_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SuperMethodExplicit_Builtin_Failed:
-            PROCESS_ERROR_AT(RAISE, 192, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperMethodExplicit_Builtin_Failed);
         }
 
         TARGET(SuperMethodExplicit_Observed) {
@@ -13374,27 +13886,39 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperMethodExplicit_Observed);
-            _PyRopSpan span1;
-            PyValue out2;
-            PyValue ret3;
+            PyValue *const home_global_super = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 0));
+            PyValueBorrow gv;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 1));
+            PyValueBorrow cv;
+            PyValue *const home_self = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 1, 2));
+            PyValueBorrow sv;
+            PyValue out1;
+            PyValue ret2;
+            PyValue arg3;
             PyValue arg4;
-            PyValue arg5;
+            _PyRopSpan span5;
             PyValue old_callable;
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+            _PyRopSpan span6;
             PyValue f;
             PyValue s;
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+            assert(IR_C(ir_word) == 3);
+            gv = PyValue_Borrow((*home_global_super));
+            cv = PyValue_Borrow((*home_cls));
+            sv = PyValue_Borrow((*home_self));
             IR_PUBLISH_IP();
-            ret3 = _PyRop_SuperMethodExplicitObserved(tstate, frame, this_instr, &span1, _PyRop_NameAt(frame, IR_D(ir_word)), &out2);
-            if (Py_UNLIKELY(PyValue_IsNull(ret3))) {
+            ret2 = _PyRop_SuperMethodExplicitObserved(tstate, frame, this_instr, gv, cv, sv, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_SuperMethodExplicit_Observed_Failed;
             }
-            arg4 = ret3;
-            arg5 = out2;
-            f = arg4;
-            s = arg5;
+            arg3 = ret2;
+            arg4 = out1;
+            f = arg3;
+            s = arg4;
+            span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
+            _PyRop_RetireSources(&span5);
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -13416,7 +13940,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             rop_SuperMethodExplicit_Observed_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SuperMethodExplicit_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 192, this_instr);
+            IR_OUTLINE_GOTO(Cold_SuperMethodExplicit_Builtin_Failed);
         }
 
 #ifndef IR_JIT_STENCILS
@@ -15256,6 +15780,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
             bool callee_is_type;
+            PyValue *const home_obj = &IR_SLOT(_PyIR_CallOperand(this_instr, _PyIR_CallHasSelf(ir_word) + 0));
+            PyValueBorrow x;
             PyValue z;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -15263,6 +15789,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             bool self_absent;
             bool self_absent1_self_present;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_A));
+            assert((_PyIR_CallSlotOperands(ir_word) - _PyIR_CallHasSelf(ir_word)) == 1);
             self_present2_has_self = _PyRop_CallHasSelf(this_instr);
             if (self_present2_has_self) {
                 goto rop_Call_Type1_LT_self_present2_Self;
@@ -15288,12 +15815,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             if (Py_UNLIKELY(!(callee_is_type))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            IR_PUBLISH_IP();
-            z = _PyRop_CallType1(frame, this_instr);
+            x = PyValue_Borrow((*home_obj));
+            z = _PyRop_CallType1(x);
             own_fn = IR_HOME_TAKE(home_fn, B, 0);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
+            IR_PUBLISH_IP();
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             ROP_TAIL_CLOSE(own_fn, rop_Call_Type1_LT_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_Type1_LT_Tail0_1);
@@ -15331,12 +15859,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
             bool callee_is_type;
+            PyValue *const home_obj = &IR_SLOT(_PyIR_CallOperand(this_instr, _PyIR_CallHasSelf(ir_word) + 0));
+            PyValueBorrow x;
             PyValue z;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool self_absent;
             bool self_absent1_self_present;
+            assert((_PyIR_CallSlotOperands(ir_word) - _PyIR_CallHasSelf(ir_word)) == 1);
             self_present2_has_self = _PyRop_CallHasSelf(this_instr);
             if (self_present2_has_self) {
                 goto rop_Call_Type1_self_present2_Self;
@@ -15362,14 +15893,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             if (Py_UNLIKELY(!(callee_is_type))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            IR_PUBLISH_IP();
-            z = _PyRop_CallType1(frame, this_instr);
+            x = PyValue_Borrow((*home_obj));
+            z = _PyRop_CallType1(x);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_fn = IR_HOME_TAKE(home_fn, B, 0);
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
+            IR_PUBLISH_IP();
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             ROP_TAIL_CLOSE(own_fn, rop_Call_Type1_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_Type1_Tail0_1);
@@ -15410,6 +15942,8 @@ IR_OUTLINED_FN(Cold_Call_Str1_Failed) {
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow fn_v;
     bool callee_is_str;
+    PyValue *const home_obj = &IR_SLOT(_PyIR_CallOperand(this_instr, _PyIR_CallHasSelf(ir_word) + 0));
+    PyValueBorrow x;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -15443,6 +15977,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
             bool callee_is_str;
+            PyValue *const home_obj = &IR_SLOT(_PyIR_CallOperand(this_instr, _PyIR_CallHasSelf(ir_word) + 0));
+            PyValueBorrow x;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -15453,6 +15989,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             bool polls;
             bool self_absent;
             bool self_absent2_self_present;
+            assert((_PyIR_CallSlotOperands(ir_word) - _PyIR_CallHasSelf(ir_word)) == 1);
             self_present3_has_self = _PyRop_CallHasSelf(this_instr);
             if (self_present3_has_self) {
                 goto rop_Call_Str1_self_present3_Self;
@@ -15478,8 +16015,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(callee_is_str))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
+            x = PyValue_Borrow((*home_obj));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_CallStr1(frame, this_instr);
+            ret1 = _PyRop_CallStr1(x);
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_Str1_Failed;
             }
@@ -15540,6 +16078,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
             bool callee_is_tuple;
+            PyValue *const home_obj = &IR_SLOT(_PyIR_CallOperand(this_instr, _PyIR_CallHasSelf(ir_word) + 0));
+            PyValueBorrow x;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -15550,6 +16090,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             bool polls;
             bool self_absent;
             bool self_absent2_self_present;
+            assert((_PyIR_CallSlotOperands(ir_word) - _PyIR_CallHasSelf(ir_word)) == 1);
             self_present3_has_self = _PyRop_CallHasSelf(this_instr);
             if (self_present3_has_self) {
                 goto rop_Call_Tuple1_self_present3_Self;
@@ -15575,8 +16116,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(callee_is_tuple))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
+            x = PyValue_Borrow((*home_obj));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_CallTuple1(frame, this_instr);
+            ret1 = _PyRop_CallTuple1(x);
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_Tuple1_Failed;
             }
@@ -16059,6 +16601,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
             bool callee_is_len;
+            PyValue *const home_obj = &IR_SLOT(_PyIR_CallOperand(this_instr, _PyIR_CallHasSelf(ir_word) + 0));
+            PyValueBorrow x;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -16066,6 +16610,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValue z;
             bool self_absent;
             bool self_absent1_self_present;
+            assert((_PyIR_CallSlotOperands(ir_word) - _PyIR_CallHasSelf(ir_word)) == 1);
             self_present2_has_self = _PyRop_CallHasSelf(this_instr);
             if (self_present2_has_self) {
                 goto rop_Call_Len_self_present2_Self;
@@ -16091,8 +16636,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(callee_is_len))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
+            x = PyValue_Borrow((*home_obj));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_CallLen(frame, this_instr);
+            ret1 = _PyRop_CallLen(x);
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_Len_Failed;
             }
@@ -16143,6 +16689,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
             bool callee_is_isinstance;
+            PyValue *const home_inst = &IR_SLOT(_PyIR_CallOperand(this_instr, _PyIR_CallHasSelf(ir_word) + 0));
+            PyValueBorrow x;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_CallOperand(this_instr, _PyIR_CallHasSelf(ir_word) + 1));
+            PyValueBorrow c;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -16150,6 +16700,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             bool self_absent;
             bool self_absent1_self_present;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
+            assert((_PyIR_CallSlotOperands(ir_word) - _PyIR_CallHasSelf(ir_word)) == 2);
             self_present2_has_self = _PyRop_CallHasSelf(this_instr);
             if (self_present2_has_self) {
                 goto rop_Call_Isinstance_TT_self_present2_Self;
@@ -16175,8 +16726,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(callee_is_isinstance))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
+            x = PyValue_Borrow((*home_inst));
+            c = PyValue_Borrow((*home_cls));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_CallIsinstance(frame, this_instr);
+            ret1 = _PyRop_CallIsinstance(x, c);
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_Isinstance_TT_Failed;
             }
@@ -16217,6 +16770,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
             bool callee_is_isinstance;
+            PyValue *const home_inst = &IR_SLOT(_PyIR_CallOperand(this_instr, _PyIR_CallHasSelf(ir_word) + 0));
+            PyValueBorrow x;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_CallOperand(this_instr, _PyIR_CallHasSelf(ir_word) + 1));
+            PyValueBorrow c;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -16224,6 +16781,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValue z;
             bool self_absent;
             bool self_absent1_self_present;
+            assert((_PyIR_CallSlotOperands(ir_word) - _PyIR_CallHasSelf(ir_word)) == 2);
             self_present2_has_self = _PyRop_CallHasSelf(this_instr);
             if (self_present2_has_self) {
                 goto rop_Call_Isinstance_self_present2_Self;
@@ -16249,8 +16807,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             if (Py_UNLIKELY(!(callee_is_isinstance))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
+            x = PyValue_Borrow((*home_inst));
+            c = PyValue_Borrow((*home_cls));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_CallIsinstance(frame, this_instr);
+            ret1 = _PyRop_CallIsinstance(x, c);
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_Call_Isinstance_Failed;
             }
@@ -18148,6 +18708,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CleanupThrow_Generic_Reraise)
             PyValue own_exc = PyValue_NULL;
             PyValue old_completed;
             PyValue *const home_completed = &IR_SLOT(IR_A(ir_word));
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_C(ir_word)))) && PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_C(ir_word))))));
             exc_v = PyValue_Borrow(IR_HOME_LOAD(home_exc, C, 0));
             m = _PyRop_IsStopIteration(exc_v);
             if (Py_UNLIKELY(!(m))) {
@@ -18246,6 +18807,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Generic_Reraise)
             PyValue own_iter = PyValue_NULL;
             PyValue *const home_iter = &IR_SLOT(IR_A(ir_word));
             PyValue own_exc = PyValue_NULL;
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_B(ir_word)))) && PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_B(ir_word))))));
             exc_v = PyValue_Borrow(IR_HOME_LOAD(home_exc, B, 0));
             m = _PyRop_IsStopAsyncIteration(exc_v);
             if (Py_UNLIKELY(!(m))) {
@@ -18385,6 +18947,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue ret2;
             PyValue z;
             PyValue y;
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_D(ir_word)))) && PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_D(ir_word))))));
             present_src = _PyRop_SrcPresent(home_self);
             if (present_src) {
                 goto rop_WithExit_Generic_Method;
@@ -18597,6 +19160,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
             int ret1;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))), &PyList_Type));
             v = IR_HOME_TAKE(home_item, B, 0);
             IR_PUBLISH_IP();
             ret1 = _PyRop_ListAppend(home_container, v);
@@ -18621,6 +19185,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue v;
             PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
             int ret1;
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))), &PyList_Type));
             v = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_item, B, 0)) : IR_HOME_TAKE(home_item, B, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_ListAppend(home_container, v);
@@ -18672,6 +19237,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue v;
             PyValue *const home_container = &IR_SLOT(IR_A(ir_word));
             int ret1;
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))), &PyDict_Type));
             k = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_key, B, 0)) : IR_HOME_TAKE(home_key, B, 0));
             v = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_value, C, 0)) : IR_HOME_TAKE(home_value, C, 0));
             IR_PUBLISH_IP();
@@ -19036,6 +19602,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Reraise_Plain);
             PyValue *const home_exc = &IR_SLOT(IR_B(ir_word));
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_B(ir_word)))) && PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_B(ir_word))))));
             IR_PUBLISH_IP();
             _PyRop_RestoreException(tstate, frame, this_instr, home_exc);
             _PyRop_RetireFailedOperand(frame, home_exc);
@@ -19053,6 +19620,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             INSTRUCTION_STATS(ROP_HANDLER_Reraise_Origin);
             PyValue *const home_lasti = &IR_SLOT(IR_A(ir_word));
             PyValue *const home_exc = &IR_SLOT(IR_B(ir_word));
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_B(ir_word)))) && PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_B(ir_word))))));
             IR_PUBLISH_IP();
             _PyRop_SetOrigin(frame, home_lasti);
             _PyRop_RestoreException(tstate, frame, this_instr, home_exc);
@@ -19076,6 +19644,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue *const home_prev = &IR_SLOT(IR_A(ir_word));
             PyValue old_held;
             PyValue *const home_held = &IR_SLOT(IR_B(ir_word));
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_C(ir_word)))) && PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_C(ir_word))))));
             p = _PyRop_SwapHandled(tstate, home_exc);
             x = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_exc, C, 0)) : IR_HOME_TAKE(home_exc, C, 0));
             old_prev = IR_HOME_LOAD(home_prev, A, 0);
@@ -19312,6 +19881,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue function_make;
             PyValue fn;
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_B(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_B(ir_word)))), &PyCode_Type));
             held = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_code, B, 0)) : IR_HOME_TAKE(home_code, B, 0));
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 0};
             IR_PUBLISH_IP();
@@ -19418,6 +19988,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_C(ir_word)))) && PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_C(ir_word))))));
             xo = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_x, C, 0)) : IR_HOME_TAKE(home_x, C, 0));
             IR_PUBLISH_IP();
             ret1 = _PyRop_IntrinsicStopIteration(tstate, xo);
@@ -19455,6 +20026,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
+            assert((uint32_t)IR_B(ir_word) == ROP_INTRINSICID_INTRINSIC_PREP_RERAISE_STAR || (uint32_t)IR_B(ir_word) == ROP_INTRINSICID_INTRINSIC_TYPEVAR_WITH_BOUND || (uint32_t)IR_B(ir_word) == ROP_INTRINSICID_INTRINSIC_TYPEVAR_WITH_CONSTRAINTS || (uint32_t)IR_B(ir_word) == ROP_INTRINSICID_INTRINSIC_SET_FUNCTION_TYPE_PARAMS || (uint32_t)IR_B(ir_word) == ROP_INTRINSICID_INTRINSIC_SET_TYPEPARAM_DEFAULT || (uint32_t)IR_B(ir_word) == ROP_INTRINSICID_INTRINSIC_ADD_CONDITIONAL_ANNOTATION || (uint32_t)IR_B(ir_word) == ROP_INTRINSICID_INTRINSIC_MATCH_CLASS_ISINSTANCE);
             xo = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_x, C, 0)) : IR_HOME_TAKE(home_x, C, 0));
             yo = ((ir_word & IR_F_LOCAL_D) ? PyValue_DUP(IR_HOME_LOAD(home_y, D, 0)) : IR_HOME_TAKE(home_y, D, 0));
             IR_PUBLISH_IP();
@@ -19493,6 +20065,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
+            assert((uint32_t)IR_B(ir_word) == ROP_INTRINSICID_INTRINSIC_GETATTR || (uint32_t)IR_B(ir_word) == ROP_INTRINSICID_INTRINSIC_SETATTR);
             xo = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_x, C, 0)) : IR_HOME_TAKE(home_x, C, 0));
             yo = ((ir_word & IR_F_LOCAL_D) ? PyValue_DUP(IR_HOME_LOAD(home_y, D, 0)) : IR_HOME_TAKE(home_y, D, 0));
             IR_PUBLISH_IP();
@@ -30426,17 +30999,22 @@ IR_OUTLINED_FN(Cold_PatternClass_Match_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
-    _PyRopSpan span1;
-    PyValue ret2;
-    _PyRopSpan span3;
+    PyValue *const home_subject = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+    PyValueBorrow s;
+    PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+    PyValueBorrow c;
+    PyValue *const home_names = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+    PyValueBorrow n;
+    PyValue ret1;
+    _PyRopSpan span2;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopSpan span4;
+    _PyRopSpan span3;
     PyValue z;
     goto rop_PatternClass_Match_Failed;
     rop_PatternClass_Match_Failed:
-    span4 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-    _PyRop_RetireFailedCall(&span4);
+    span3 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+    _PyRop_RetireFailedCall(&span3);
     PROCESS_ERROR_AT(RAISE, 152, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_PatternClass_Match_Failed)
@@ -30451,22 +31029,31 @@ IR_OUTLINED_JIT_ENTRY(Cold_PatternClass_Match_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_PatternClass_Match);
-            _PyRopSpan span1;
-            PyValue ret2;
-            _PyRopSpan span3;
+            PyValue *const home_subject = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 0));
+            PyValueBorrow s;
+            PyValue *const home_cls = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 1));
+            PyValueBorrow c;
+            PyValue *const home_names = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2));
+            PyValueBorrow n;
+            PyValue ret1;
+            _PyRopSpan span2;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopSpan span4;
+            _PyRopSpan span3;
             PyValue z;
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            assert(IR_B(ir_word) == 3);
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 0, 0, 2)))), &PyTuple_Type));
+            s = PyValue_Borrow((*home_subject));
+            c = PyValue_Borrow((*home_cls));
+            n = PyValue_Borrow((*home_names));
             IR_PUBLISH_IP();
-            ret2 = _PyRop_MatchClass(((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)), &span1);
-            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
+            ret1 = _PyRop_MatchClass(((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)), s, c, n);
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_PatternClass_Match_Failed;
             }
-            z = ret2;
-            span3 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            _PyRop_RetireSources(&span3);
+            z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
+            _PyRop_RetireSources(&span2);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -30498,6 +31085,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_PatternClass_Match_Failed)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             PyValue match_keys_at_origin1_value;
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_C(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_C(ir_word)))), &PyTuple_Type));
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_subject, B, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_keys, C, 0));
             IR_PUBLISH_IP();
@@ -35089,6 +35677,37 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             PROCESS_ERROR_AT(RAISE, 40, this_instr);
         }
 
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_BuildText_Interpolation_Failed);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_BuildText_Interpolation_Failed) {
+    // BuildText.Interpolation: the cold region from rop_BuildText_Interpolation_Failed
+    int opcode = ROP_HANDLER_BuildText_Interpolation;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_B(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_value = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 0));
+    PyValueBorrow v;
+    PyValue *const home_text = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1));
+    PyValueBorrow s;
+    PyValue ret1;
+    _PyRopSpan span2;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    _PyRopSpan span3;
+    PyValue z;
+    goto rop_BuildText_Interpolation_Failed;
+    rop_BuildText_Interpolation_Failed:
+    span3 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 1, 0};
+    _PyRop_RetireFailedCall(&span3);
+    PROCESS_ERROR_AT(RAISE, 42, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_BuildText_Interpolation_Failed)
+#endif
+
         TARGET(BuildText_Interpolation) {
             // BuildText.Interpolation (shared)
             int opcode = ROP_HANDLER_BuildText_Interpolation;
@@ -35098,18 +35717,28 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + (IR_B(ir_word) + 2) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_BuildText_Interpolation);
-            _PyRopSpan span1;
-            PyValue ret2;
+            PyValue *const home_value = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 0));
+            PyValueBorrow v;
+            PyValue *const home_text = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1));
+            PyValueBorrow s;
+            PyValue ret1;
+            _PyRopSpan span2;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            _PyRopSpan span3;
             PyValue z;
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 1, 0};
+            assert(IR_B(ir_word) == 2);
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1)))), &PyUnicode_Type));
+            v = PyValue_Borrow((*home_value));
+            s = PyValue_Borrow((*home_text));
             IR_PUBLISH_IP();
-            ret2 = _PyRop_BuildInterpolation(&span1, (uint32_t)IR_C(ir_word));
-            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
+            ret1 = _PyRop_BuildInterpolation(v, s, (uint32_t)IR_C(ir_word));
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_BuildText_Interpolation_Failed;
             }
-            z = ret2;
+            z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 1, 0};
+            _PyRop_RetireSources(&span2);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -35120,7 +35749,55 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_BuildText_Interpolation_Failed:
-            PROCESS_ERROR_AT(RAISE, 42, this_instr);
+            IR_OUTLINE_GOTO(Cold_BuildText_Interpolation_Failed);
+        }
+
+        TARGET(BuildText_InterpolationFormat) {
+            // BuildText.InterpolationFormat (shared)
+            int opcode = ROP_HANDLER_BuildText_InterpolationFormat;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1 + (IR_B(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+            INSTRUCTION_STATS(ROP_HANDLER_BuildText_InterpolationFormat);
+            PyValue *const home_value = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 0));
+            PyValueBorrow v;
+            PyValue *const home_text = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1));
+            PyValueBorrow s;
+            PyValue *const home_format = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 2));
+            PyValueBorrow f;
+            PyValue ret1;
+            _PyRopSpan span2;
+            PyValue old_dst;
+            PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            _PyRopSpan span3;
+            PyValue z;
+            assert(IR_B(ir_word) == 3);
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1)))), &PyUnicode_Type));
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 2)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 2)))), &PyUnicode_Type));
+            v = PyValue_Borrow((*home_value));
+            s = PyValue_Borrow((*home_text));
+            f = PyValue_Borrow((*home_format));
+            IR_PUBLISH_IP();
+            ret1 = _PyRop_BuildInterpolationFormat(v, s, f, (uint32_t)IR_C(ir_word));
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
+                goto rop_BuildText_InterpolationFormat_Failed;
+            }
+            z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 1, 0};
+            _PyRop_RetireSources(&span2);
+            old_dst = IR_HOME_LOAD(home_dst, A, 0);
+            IR_HOME_WRITE(home_dst, A, 0, z);
+            _PyValue_CheckHome(*home_dst);
+            ROP_TAIL_CLOSE(old_dst, rop_BuildText_InterpolationFormat_Tail0_0);
+            ROP_EXIT_DRAIN();
+            DISPATCH();
+            rop_BuildText_InterpolationFormat_Tail0_0:
+            ROP_TAIL_PARK_FIRST(old_dst);
+            ROP_TAIL_DISPATCH();
+            rop_BuildText_InterpolationFormat_Failed:
+            IR_OUTLINE_GOTO(Cold_BuildText_Interpolation_Failed);
         }
 
         TARGET(BuildText_Template) {
@@ -35132,18 +35809,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + (IR_B(ir_word) + 2) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_BuildText_Template);
-            _PyRopSpan span1;
-            PyValue ret2;
+            PyValue *const home_strings = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 0));
+            PyValueBorrow s;
+            PyValue *const home_interpolations = &IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1));
+            PyValueBorrow i;
+            PyValue ret1;
+            _PyRopSpan span2;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            _PyRopSpan span3;
             PyValue z;
-            span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 1, 0};
+            assert(IR_B(ir_word) == 2);
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 0)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 0)))), &PyTuple_Type));
+            assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(_PyIR_SpanElementAt(this_instr, 1, 0, 1)))), &PyTuple_Type));
+            s = PyValue_Borrow((*home_strings));
+            i = PyValue_Borrow((*home_interpolations));
             IR_PUBLISH_IP();
-            ret2 = _PyRop_BuildTemplate(&span1);
-            if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
+            ret1 = _PyRop_BuildTemplate(s, i);
+            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_BuildText_Template_Failed;
             }
-            z = ret2;
+            z = ret1;
+            span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 1, 0};
+            _PyRop_RetireSources(&span2);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -35154,7 +35842,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_BuildText_Template_Failed:
-            PROCESS_ERROR_AT(RAISE, 42, this_instr);
+            IR_OUTLINE_GOTO(Cold_BuildText_Interpolation_Failed);
         }
 
 #ifndef IR_JIT_STENCILS

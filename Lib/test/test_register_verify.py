@@ -2473,8 +2473,8 @@ class PilotTests(unittest.TestCase):
         iter_gen_method = at("iteration.rop", "cf.Raise py.IterOpen.Failed, %saved", 3, last=True)
         # Every arm of attrs.rop that raises through retire_failed_call: the
         # generic store and delete, the stores that fall back to the generic
-        # store, the special lookup; the super arms spend their parts in the
-        # row and so have no such raise
+        # store, the special lookup.  The super arms refine their parts, so
+        # the checker refuses them first (below)
         attr_spent = {"AttrWrite.Failed": ("obj", "value"),
                       "AttrWrite.DeleteFailed": ("obj",),
                       "SpecialLookup.Failed": ("obj",)}
@@ -2492,7 +2492,22 @@ class PilotTests(unittest.TestCase):
                     f"{point} lists {name} in spent, but {name} is intact"
                     for name in attr_spent[point])
         mapped = at("namespaces.rop", "cf.Raise py.NamespaceReadFrom.Failed, %saved", 3)
-        pattern_class = at("patterns.rop", "cf.Raise py.PatternClass.Failed, %saved", 3)
+        # The arms that refine a list (`parts: [...]`) and retire it through
+        # retire_failed_call: without spends(s) the row may no longer receive
+        # the list, which the checker refuses before the verifier runs
+        refined = []
+        for filename in ("attrs.rop", "patterns.rop", "text.rop"):
+            arm = None
+            for number, source in enumerate(
+                    (ROP_DIR / filename).read_text().splitlines(), 1):
+                if source.startswith("arm "):
+                    arm = source
+                elif "@retire_failed_call(parts, %e)" in source and "(parts: [" in arm:
+                    name = arm.split()[1].split("(")[0].removeprefix("py.")
+                    refined.append(
+                        f"{filename}:{number}:3: {name}: retire_failed_call "
+                        "receives parts, which the arm refines: pass the element values "
+                        "it reads, not the list")
         convert = at("text.rop", "cf.Raise py.Convert.Failed, %saved", 3)
         format_ = at("text.rop", "cf.Raise py.Format.Failed, %saved", 3)
         format_spec = at("text.rop", "cf.Raise py.FormatSpec.Failed, %saved", 3)
@@ -2556,7 +2571,8 @@ class PilotTests(unittest.TestCase):
             ("call.rop", "  spends(s)\n", "",
              # Without its spends(s), the macro leaves the sources the point
              # declares spent
-             [f"{raise_ext}: Add.Extended: points: raise at Add.OpFailed: Add.OpFailed "
+             [*refined,
+              f"{raise_ext}: Add.Extended: points: raise at Add.OpFailed: Add.OpFailed "
               "lists x in spent, but x is intact",
               f"{raise_ext}: Add.Extended: points: raise at Add.OpFailed: Add.OpFailed "
               "lists y in spent, but y is intact",
@@ -2595,9 +2611,6 @@ class PilotTests(unittest.TestCase):
               "AppendText.OpFailed lists x in spent, but x is intact",
               f"{append_raise}: AppendText.Generic: points: raise at AppendText.OpFailed: "
               "AppendText.OpFailed lists y in spent, but y is intact",
-              f"{pattern_class}: PatternClass.Match: points: raise at "
-              "PatternClass.Failed: PatternClass.Failed lists parts in spent, but "
-              "parts is intact",
               *tests_raises,
               f"{convert}: Convert.Text: points: raise at Convert.Failed: "
               "Convert.Failed lists value in spent, but value is intact",

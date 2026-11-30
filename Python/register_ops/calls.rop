@@ -645,7 +645,7 @@ leaf @list_receiver(%f: Frame, a: Args)
     review: "Item 4. ceval.c: _GUARD_NOS_LIST.",
     contract: "Reads the receiver's home and type; no memory, no failure.");
 
-leaf @call_type_1(%f: Frame, a: Args)
+leaf @call_type_1(%x: B)
   -> O
   effects()
   c _PyRop_CallType1 as value
@@ -653,7 +653,7 @@ leaf @call_type_1(%f: Frame, a: Args)
     review: "Item 4. ceval.c: _CALL_TYPE_1.",
     contract: "The result is a new owner of the argument's type. No Python, no failure.");
 
-leaf @call_str_1(%f: Frame, a: Args)
+leaf @call_str_1(%x: B)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallStr1 as value_or_null
@@ -661,7 +661,7 @@ leaf @call_str_1(%f: Frame, a: Args)
     review: "Item 4. ceval.c: _CALL_STR_1.",
     contract: "The argument is borrowed; the result is a new owner. Callbacks: __str__, __repr__.");
 
-leaf @call_tuple_1(%f: Frame, a: Args)
+leaf @call_tuple_1(%x: B)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallTuple1 as value_or_null
@@ -669,7 +669,7 @@ leaf @call_tuple_1(%f: Frame, a: Args)
     review: "Item 4. ceval.c: _CALL_TUPLE_1.",
     contract: "The argument is borrowed; the result is a new owner. Callbacks: __iter__, __next__.");
 
-leaf @call_len(%f: Frame, a: Args)
+leaf @call_len(%x: B)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallLen as value_or_null
@@ -678,7 +678,7 @@ leaf @call_len(%f: Frame, a: Args)
     contract: "The argument is borrowed; the result is a new owner, inline when it fits."
               "Callbacks: __len__.");
 
-leaf @call_isinstance(%f: Frame, a: Args)
+leaf @call_isinstance(%x: B, %c: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_CallIsinstance as value_or_null
@@ -1764,7 +1764,7 @@ arm py.Call.BoundGeneral split
 // The native specializations: each guards the callable (and the call's shape), calls
 // the callee on the operands in their homes, and publishes the result
 
-arm py.Call.Type1 split over(locals: LT; rest)
+arm py.Call.Type1(args: [obj: Src]) split over(locals: LT; rest)
   effects(writes(Frame.slots), reads, releases on (dst), allocates)
   feedback()
   exits(next, miss)
@@ -1775,12 +1775,13 @@ arm py.Call.Type1 split over(locals: LT; rest)
   %fn_v = frame.Use fn : B
   %callee_is_type = call.Leaf @callee_is_type(%fn_v) : Bool
   cf.Check %callee_is_type
-  %z = call.Leaf @call_type_1(%frame, args) : O
+  %x = frame.Use obj : B
+  %z = call.Leaf @call_type_1(%x) : O
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
 }
 
-arm py.Call.Str1 split
+arm py.Call.Str1(args: [obj: Src]) split
   effects(writes, reads, runs_python, raises, allocates, polls, releases on (dst))
   feedback()
   exits(next, raise, miss, redirect)
@@ -1791,7 +1792,8 @@ arm py.Call.Str1 split
   %fn_v = frame.Use fn : B
   %callee_is_str = call.Leaf @callee_is_str(%fn_v) : Bool
   cf.Check %callee_is_str
-  call.Leaf @call_str_1(%frame, args) -> ok ^Result, cold err ^Failed
+  %x = frame.Use obj : B
+  call.Leaf @call_str_1(%x) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
@@ -1812,7 +1814,7 @@ arm py.Call.Str1 split
   cf.Exit redirect(%ps)
 }
 
-arm py.Call.Tuple1 split
+arm py.Call.Tuple1(args: [obj: Src]) split
   effects(writes, reads, runs_python, raises, allocates, polls, releases on (dst))
   feedback()
   exits(next, raise, miss, redirect)
@@ -1823,7 +1825,8 @@ arm py.Call.Tuple1 split
   %fn_v = frame.Use fn : B
   %callee_is_tuple = call.Leaf @callee_is_tuple(%fn_v) : Bool
   cf.Check %callee_is_tuple
-  call.Leaf @call_tuple_1(%frame, args) -> ok ^Result, cold err ^Failed
+  %x = frame.Use obj : B
+  call.Leaf @call_tuple_1(%x) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
@@ -1972,7 +1975,7 @@ arm py.Call.BuiltinFastKeywords split
   cf.Exit redirect(%ps)
 }
 
-arm py.Call.Len split
+arm py.Call.Len(args: [obj: Src]) split
   effects(writes, reads, runs_python, raises, allocates, releases on (dst))
   feedback()
   exits(next, raise, miss)
@@ -1983,7 +1986,8 @@ arm py.Call.Len split
   %fn_v = frame.Use fn : B
   %callee_is_len = call.Leaf @callee_is_len(%thread, %fn_v) : Bool
   cf.Check %callee_is_len
-  call.Leaf @call_len(%frame, args) -> ok ^Result, cold err ^Failed
+  %x = frame.Use obj : B
+  call.Leaf @call_len(%x) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
@@ -1992,7 +1996,7 @@ arm py.Call.Len split
   cf.Raise py.Call.Failed, %saved
 }
 
-arm py.Call.Isinstance split over(locals: TT; rest)
+arm py.Call.Isinstance(args: [inst: Src, cls: Src]) split over(locals: TT; rest)
   effects(writes, reads, runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise, miss)
@@ -2003,7 +2007,9 @@ arm py.Call.Isinstance split over(locals: TT; rest)
   %fn_v = frame.Use fn : B
   %callee_is_isinstance = call.Leaf @callee_is_isinstance(%thread, %fn_v) : Bool
   cf.Check %callee_is_isinstance
-  call.Leaf @call_isinstance(%frame, args) -> ok ^Result, cold err ^Failed
+  %x = frame.Use inst : B
+  %c = frame.Use cls : B
+  call.Leaf @call_isinstance(%x, %c) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next

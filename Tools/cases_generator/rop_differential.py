@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 
 import rop_eval
 import rop_expand
-from rop_catalog import FieldKind, Handle, SchemaCtor, Slot, Wrap
+from rop_catalog import FieldKind, Handle, SchemaCtor, Slot, TestKind, Wrap
 from rop_check import Program, fixed_locals, group_parts, is_args, is_out, locals_operands
 from rop_eval import (CLeaves, Context, Interpreter, NotModelled, Precondition, Outcome, WordState, bits_f64,
                       f64_bits, s64, u64)
@@ -113,6 +113,10 @@ OBJECTS: dict[str, Callable[[], object]] = {
     "strcls": lambda: str,
     "tuplecls": lambda: tuple,
     "pyfunc": lambda: PYFUNC,
+    "empty_tuple": lambda: (),
+    "code": lambda: compile("a", "<pool>", "eval"),
+    "exception": lambda: ValueError("pool"),
+    "stop": lambda: StopIteration(1),
 }
 PYFUNC = eval("lambda a=0: a")
 # Words a home may hold: ("int", n), ("float", d), ("none",), ("true",), ("false",),
@@ -488,6 +492,15 @@ class Harness:
                 spans[pl.operand] = (first, len(els))
                 span_slots[pl.operand] = [h.slot for h in els]
                 first += len(els)
+        # The elements of a refined list are homes of their own: an Args's
+        # after its self slot, a span's in order
+        for r in arm.signature:
+            if r.elements is None:
+                continue
+            els = dict(case.vecs)[r.operand]
+            skip = 0 if not is_args(ptypes[r.operand]) or imms.get(f"{r.operand}.noself") else 1
+            for e, h in zip(r.elements, els[skip:]):
+                homes[e.name], local[e.name] = h.slot, h.local
         ws = WordState(slots, homes, local, imms, entry, values, env, spans,
                        (len(enc.elements), enc.words), span_slots, self.nfixed, args)
         interp = Interpreter(program, self.cx, self.leaves, dealloc, self.handlers)
@@ -678,7 +691,27 @@ def home_kind(t) -> str | None:
 # What a loop's receiver holds: an iterable or an iterator; its cursor: a tagged index or nothing
 RECEIVERS = [("obj", k) for k in ("list", "tuple", "str", "dict", "range", "iter", "empty_list")]
 CURSORS = [("null",), ("index", 0), ("index", 1), ("index", 5)]
+INDEXED_RECEIVER_SPECS = [("obj", "list"), ("obj", "tuple"), ("obj", "empty_list")]
 CELLS = [("obj", "cell"), ("obj", "empty_cell")]
+
+
+# What an operand of a declared type (an arm's signature) holds
+EXACT = {"list": [("obj", "list"), ("obj", "empty_list")], "tuple": [("obj", "tuple"), ("obj", "empty_tuple")],
+         "dict": [("obj", "dict")], "str": [("obj", "str")], "code": [("obj", "code")]}
+EXCEPTIONS = [("obj", "exception"), ("obj", "stop")]
+
+
+def typed_pool(test) -> list[tuple]:
+    "The pool of a declared type"
+    if test.kind is TestKind.index:
+        return CURSORS[1:]
+    if test.kind is TestKind.exception:
+        return EXCEPTIONS
+    if test.builtin is None:
+        return POOL
+    if test.builtin.name not in EXACT:
+        raise Uncovered(f"no pool of exact {test.builtin.name}")
+    return EXACT[test.builtin.name]
 
 
 def pool_for(kind: str, local: bool) -> list[tuple]:
@@ -729,6 +762,9 @@ def inputs(h: Harness, arm_name: str, count: int = 24) -> list[Case]:
     plan = operand_plan(program, arm_name)
     fixed = fixed_locals(program, program.arms[arm_name])
     fixed_enum = fixed_imms(program, arm_name)
+    # The arm's signature: a refined list has exactly its elements, and a
+    # typed operand or element draws from its type's pool
+    refined = {r.operand: r for r in program.arms[arm_name].signature}
     rng = random.Random(arm_name)
     cases = []
     for _ in range(count):
@@ -746,7 +782,9 @@ def inputs(h: Harness, arm_name: str, count: int = 24) -> list[Case]:
                 # it has none, the kwargs mapping
                 ex = arm_name.startswith("CallEx.")
                 noself = ex or rng.random() < 0.4
-                n = rng.choice((1, 2)) if ex else (0 if noself else 1) + rng.choice((0, 1, 2, 3))
+                elements = refined[name].elements if name in refined else None
+                n = (rng.choice((1, 2)) if ex else (0 if noself else 1)
+                     + (len(elements) if elements is not None else rng.choice((0, 1, 2, 3))))
                 els = []
                 for i in range(n):
                     local = nlocal < STATE_LOCALS and rng.random() < 0.5
@@ -757,28 +795,42 @@ def inputs(h: Harness, arm_name: str, count: int = 24) -> list[Case]:
                     pool = (([("obj", "tuple"), ("obj", "list"), ("obj", "str")] if i == 0
                              else [("obj", "dict"), ("obj", "object")]) if ex
                             else POOL + [("null",)] if i == 0 and not noself else POOL)
+                    if elements is not None and i >= (0 if noself else 1):
+                        test = elements[i - (0 if noself else 1)].test
+                        pool = typed_pool(test) if test is not None else POOL
                     els.append(Home(slot, local, rng.choice(pool)))
                 vecs.append((name, tuple(els)))
                 imms.append((f"{name}.noself", noself))
             elif kind is FieldKind.vector:
                 hk = home_kind(t.arg)
                 els = []
-                for _ in range(count_of_spans):
+                elements = refined[name].elements if name in refined else None
+                for k in range(len(elements) if elements is not None else count_of_spans):
                     local = nlocal < STATE_LOCALS and (hk == "local" or rng.random() < 0.5)
                     if local:
                         slot, nlocal = nlocal, nlocal + 1
                     else:
                         slot, ntemp = nfixed + ntemp, ntemp + 1
-                    els.append(Home(slot, local, rng.choice(pool_for(hk, local))))
+                    test = elements[k].test if elements is not None else None
+                    els.append(Home(slot, local, rng.choice(
+                        typed_pool(test) if test is not None else pool_for(hk, local))))
                 vecs.append((name, tuple(els)))
             elif kind is FieldKind.home and group_parts(t):
                 # A home group: adjacent temporaries from the field's slot on, the cursor a
                 # tagged index or nothing; the word defines an Out group, so it starts empty
                 parts = group_parts(t)
+                chosen = {}
                 for i, part in enumerate(parts):
                     pool = ([("null",)] if is_out(t) else CURSORS if part == "cursor"
                             else RECEIVERS if part == "receiver" else POOL)
-                    homes.append((f"{name}.{part}", Home(nfixed + ntemp + i, False, rng.choice(pool))))
+                    # The opens' guarantee (INDEXED_RECEIVERS): an exact list
+                    # or tuple receiver has a tagged-index cursor, and an
+                    # iterator a vacant one
+                    if part == "cursor" and not is_out(t):
+                        pool = (CURSORS[1:] if chosen.get("receiver") in INDEXED_RECEIVER_SPECS
+                                else CURSORS[:1])
+                    chosen[part] = rng.choice(pool)
+                    homes.append((f"{name}.{part}", Home(nfixed + ntemp + i, False, chosen[part])))
                 ntemp += len(parts)
             elif kind is FieldKind.home:
                 hk = home_kind(t)
@@ -790,8 +842,10 @@ def inputs(h: Harness, arm_name: str, count: int = 24) -> list[Case]:
                     slot, nlocal = nlocal, nlocal + 1
                 else:
                     slot, ntemp = nfixed + ntemp, ntemp + 1
+                test = refined[name].test if name in refined else None
                 homes.append((name, Home(slot, local, rng.choice(
-                    CALLEES + POOL[:6] if callee else pool_for(hk, local)))))
+                    typed_pool(test) if test is not None
+                    else CALLEES + POOL[:6] if callee else pool_for(hk, local)))))
             elif kind is FieldKind.target:
                 # The target counts from the word after the head: the second
                 # sentinel, after a head with its payload words
@@ -799,7 +853,9 @@ def inputs(h: Harness, arm_name: str, count: int = 24) -> list[Case]:
             elif kind is FieldKind.name:
                 imms.append((name, rng.randrange(nnames)))
             elif kind is FieldKind.imm:
-                imms.append((name, fixed_enum.get(name) or rng.choice(imm_pool(program, t))))
+                test = refined[name].test if name in refined else None
+                pool = list(test.members) if test is not None else imm_pool(program, t)
+                imms.append((name, fixed_enum.get(name) or rng.choice(pool)))
         cases.append(Case(arm_name, tuple(homes), tuple(imms),
                           entry_bytes(h, arm_name.split(".")[0], rng), tuple(vecs)))
     return cases

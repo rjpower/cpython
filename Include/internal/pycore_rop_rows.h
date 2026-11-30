@@ -121,8 +121,12 @@ PyAPI_FUNC(PyValue) _PyRop_BuildSet(const _PyRopSpan *items);
 PyAPI_FUNC(PyValue) _PyRop_BuildMap(const _PyRopSpan *items);
 /* BuildText, in ceval.c */
 PyAPI_FUNC(PyValue) _PyRop_JoinText(const _PyRopSpan *parts);
-PyAPI_FUNC(PyValue) _PyRop_BuildInterpolation(const _PyRopSpan *parts, int flags);
-PyAPI_FUNC(PyValue) _PyRop_BuildTemplate(const _PyRopSpan *parts);
+PyAPI_FUNC(PyValue) _PyRop_BuildInterpolation(PyValueBorrow value, PyValueBorrow text,
+                                              int flags);
+PyAPI_FUNC(PyValue) _PyRop_BuildInterpolationFormat(PyValueBorrow value, PyValueBorrow text,
+                                                    PyValueBorrow format, int flags);
+PyAPI_FUNC(PyValue) _PyRop_BuildTemplate(PyValueBorrow strings,
+                                         PyValueBorrow interpolations);
 PyAPI_FUNC(int) _PyRop_ListAppend(PyValue *list, PyValue item);
 PyAPI_FUNC(int) _PyRop_SetAdd(PyValue *set, PyValue item);
 PyAPI_FUNC(int) _PyRop_DictPut(PyValue *dict, PyValue key, PyValue value);
@@ -361,17 +365,9 @@ _PyRop_RetireFailedSrcs(const _PyRopSrcs *s)
     PyErr_SetRaisedException(exc);
 }
 
-/* The temporary sources of a span, taken out of their homes and closed */
-static inline void
-_PyRop_RetireSources(const _PyRopSpan *span)
-{
-    _PyRopSrcs s = _PyRop_SrcsOfSpan(span);
-    for (int i = 0; i < s.n; i++) {
-        if (!s.local[i]) {
-            PyValue_XCLOSE(_PyFrame_TakeHome(s.frame, s.home[i]));
-        }
-    }
-}
+/* The temporary sources of a span, taken out of their homes and closed;
+ * out of line, as the rows that took the parts closed them */
+PyAPI_FUNC(void) _PyRop_RetireSources(const _PyRopSpan *span);
 
 static inline void
 _PyRop_RetireFailedSpan(const _PyRopSpan *span)

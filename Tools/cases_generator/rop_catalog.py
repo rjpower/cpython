@@ -101,6 +101,16 @@ HOME_GROUP_PARTS = {
     Handle.SendWindow: (HomePart("receiver"), HomePart("cursor", index=True),
                         HomePart("value")),
 }
+
+# The open's guarantee of a home group whose cursor holds a tagged index or
+# nothing: a receiver that is exactly one of these types has a present,
+# tagged-index cursor (open_iter's `indexed` case, the only one that writes
+# a cursor; Python/register_ops/iteration.rop).  The verifier grants
+# val.Present and val.IsTaggedIndex of the cursor where obj.IsExact of the
+# receiver holds.
+INDEXED_RECEIVERS = {
+    Handle.IterPair: ("list", "tuple"),
+}
 HOME_GROUPS = {h: tuple(p.name for p in ps) for h, ps in HOME_GROUP_PARTS.items()}
 
 
@@ -342,7 +352,8 @@ class Select(enum.Enum):
     union = "union"                        # UpdateContainer: a set takes an iterable
     overlay = "overlay"                    # UpdateContainer: a dict takes a mapping
     join = "join"                          # BuildText: the pieces of an f-string
-    interpolation = "interpolation"        # BuildText: one `{value!c:spec}` of a template
+    interpolation = "interpolation"        # BuildText: one `{value!c}` of a template
+    interpolation_format = "interpolation_format"  # BuildText: one `{value!c:spec}` of a template
     template = "template"                  # BuildText: the strings and interpolations of a template
     present = "present"                    # the family's optional operands hold values
     absent = "absent"                      # its optional operands are vacant
@@ -366,7 +377,7 @@ SELECT_DIMENSIONS: dict[str, tuple[Select, ...]] = {
     "display": (Select.tuple, Select.list, Select.set, Select.map),
     "element": (Select.append, Select.add),
     "update": (Select.extend, Select.union, Select.overlay),
-    "text": (Select.join, Select.interpolation, Select.template),
+    "text": (Select.join, Select.interpolation, Select.interpolation_format, Select.template),
     "operand": (Select.present, Select.absent),
 }
 
@@ -444,6 +455,19 @@ class BuiltinType(enum.Enum):
 
 
 INLINE_TYPES = frozenset({BuiltinType.int, BuiltinType.float})
+
+
+class TestKind(enum.Enum):
+    """The declared types of an arm's operands (`arm F.A(op: T)`): what the
+    translator guarantees of an operand, each a fact the model has, which the
+    arm's entry asserts in assert builds and the verifier grants there.
+    `Src<T>`: obj.IsExact(op, T) for a builtin type T that is not inline;
+    `Index`: val.IsTaggedIndex(op); `Exception`: obj.IsException(op);
+    `Enum<E>{M, ...}`: the operand is one of the members."""
+    exact = "exact"
+    index = "Index"
+    exception = "Exception"
+    members = "members"
 
 
 

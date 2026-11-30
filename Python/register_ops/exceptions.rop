@@ -92,7 +92,7 @@ leaf @retire_failed_operand(%f: Frame, x: Src, %e: Err)
               "Drains nothing: its closes queue finalizers for a later drain point."
               "Writes: the temporary's home, emptied by _PyFrame_TakeHome; the pending exception is set aside and put back.");
 
-arm py.Reraise.Plain split select(absent)
+arm py.Reraise.Plain(exc: Exception) split select(absent)
   effects(writes, releases, runs_python, raises)
   feedback()
   exits(unwind)
@@ -104,7 +104,7 @@ arm py.Reraise.Plain split select(absent)
   cf.Exit unwind(py.Reraise.Raised, %saved)
 }
 
-arm py.Reraise.Origin split select(present)
+arm py.Reraise.Origin(exc: Exception) split select(present)
   effects(writes, releases, runs_python, raises)
   feedback()
   exits(unwind)
@@ -137,7 +137,7 @@ leaf @swap_handled(%t: Thread, x: Src)
     contract: "Reads and writes the exception state; no failure, no callback."
               "Writes: the thread's exc_info value, or the running generator's gi_exc_state (_PyRop_SwapHandled); no declared field.");
 
-arm py.ExceptEnter.Install shared
+arm py.ExceptEnter.Install(exc: Exception) shared
   effects(reads, writes(Frame.slots, Gen.*, Thread.*), releases on (prev, held))
   feedback()
   exits(next)

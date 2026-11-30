@@ -40,7 +40,8 @@ from rop_cgen import (ColdRegion, Lowering, Unsupported, inline_rows, lower_arm,
 from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind, RowKind,
                          Handle, Select, Slot, Wrap)
 from rop_check import Program, enum_c_name, select_dimension, source_files
-from rop_model import Arm, Encoding, HandleType, Param, WrapType
+from rop_model import Arm, Call, CallTerm, Encoding, HandleType, Let, Param, WrapType
+import rop_expand
 from rop_print import type_text
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -966,6 +967,42 @@ def operand_mask(names: tuple[str, ...], operands: list[str]) -> str:
     return " | ".join(f"(1 << {b})" for b in bits) or "0"
 
 
+def list_count_c(prog: Program, family: str, operand: str) -> str:
+    """The C expression of a list operand's length in `word`: the operands
+    of an Args after its self slot, or a span's count field"""
+    fam = prog.families[family]
+    if rop_check.is_args(next(q.type for q in fam.params if q.name == operand)):
+        return "(_PyIR_CallSlotOperands(word) - _PyIR_CallHasSelf(word))"
+    slots = next(q for q in prog.encodings[family].placements if q.operand == operand).slots
+    if len(slots) != 1 or slots[0].word != 0:
+        raise RuntimeError(f"{family}.{operand}: a span's count outside the head")
+    return f"IR_{slots[0].name}(word)"
+
+
+def write_admission(out: TextIO, prog: Program) -> None:
+    """_PyRop_ArmAdmits: whether a word's lists have the lengths that an
+    arm's signature declares (`args: [obj: Src]`).  The install row refuses
+    a candidate the word does not admit, and the classifiers ask it where
+    they choose between a fixed-length arm and a general one."""
+    out.write("\n/* Whether word's lists have the lengths that handler's arm declares\n"
+              " * (its signature); an arm that refines no list admits every word */\n"
+              "static inline bool\n_PyRop_ArmAdmits(int handler, _PyIRWord word)\n{\n"
+              "    switch (handler) {\n")
+    cases: dict[str, list[str]] = {}
+    for name, arm in prog.arms.items():
+        lengths = rop_check.refined_lists(arm)
+        if not lengths:
+            continue
+        test = " && ".join(f"{list_count_c(prog, arm.family, n)} == {k}"
+                           for n, k in lengths.items())
+        cases.setdefault(test, []).append(name)
+    for test, names in cases.items():
+        for name in names:
+            out.write(f"        case {handler(name)}:\n")
+        out.write(f"            return {test};\n")
+    out.write("        default:\n            return true;\n    }\n}\n")
+
+
 def write_metadata(out: TextIO, p: Products, sources: list[str]) -> None:
     prog = p.program
     write_header(__file__, sources, out)
@@ -1007,6 +1044,7 @@ def write_metadata(out: TextIO, p: Products, sources: list[str]) -> None:
             members = "_".join(m.value for m in arm.select)
             out.write(f"#define ROP_SELECT_{arm.family}_{members} ROP_ARM({c_name(name)})\n")
     write_member_tables(out, prog)
+    write_admission(out, prog)
     out.write("\n/* Error checkpoint numbers of the points (PROCESS_ERROR_AT) */\n")
     for name, k in p.points.items():
         out.write(f"#define ROP_POINT_{c_name(name)} {k}\n")
@@ -1192,15 +1230,33 @@ def stencil_fields(program: Program, arm: Arm) -> list[str]:
                    for s in p.slots if s.word == 0})
 
 
+# The row whose call in an arm's stencil counts backedges for the trace
+# manager (ROP_JIT_WARM, Python/jit_stencils.c): its stencil has the counter
+# hole
+COUNTER_ROW = "jit_warm"
+
+
+def counts_backedges(program: Program, arm: Arm) -> bool:
+    """Whether the arm's expanded graph calls the counter row"""
+    for b in rop_expand.flatten(program, arm).blocks.values():
+        if isinstance(b.term, CallTerm) and b.term.callee == COUNTER_ROW:
+            return True
+        if any(isinstance(st, Let) and isinstance(st.value, Call)
+               and st.value.callee == COUNTER_ROW for st in b.stmts):
+            return True
+    return False
+
+
 def write_stencil_decls(out: TextIO, p: Products, sources: list[str]) -> None:
     write_header(__file__, sources, out)
     out.write("// Each arm of Python/generated_rop_cases.c.h: its family's generic\n"
-              "// arm (- for none), the head fields of its operands and its\n"
-              "// declared exits\n\n")
+              "// arm (- for none), the head fields of its operands (and COUNTER\n"
+              "// for an arm that counts backedges) and its declared exits\n\n")
     for name in p.lowered:
         arm = p.program.arms[name]
         generic = p.generic[arm.family]
-        fields = " ".join(stencil_fields(p.program, arm))
+        fields = " ".join(stencil_fields(p.program, arm)
+                          + (["COUNTER"] if counts_backedges(p.program, arm) else []))
         exits = " ".join(sorted(rop_check.arm_exits(arm)))
         out.write(f'IR_JIT_DECL({c_name(name)}, {c_name(generic) if generic else "-"}, '
                   f'"{fields}", "{exits}")\n')

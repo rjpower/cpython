@@ -265,7 +265,7 @@ macro obj.ListStep(%it: B, %c: B)
   cases(item(%v: O, %next: O), end(%v: O), cold raced())
   effects(reads(List.size, List.items))
   feedback()
-  requires(obj.IsExact(it, list))
+  requires(obj.IsExact(it, list), val.IsTaggedIndex(c))
 {
 ^entry:
   %l = obj.As %it, List : Obj<List>
@@ -290,7 +290,7 @@ macro obj.TupleStep(%it: B, %c: B)
   cases(item(%v: O, %next: O), end(%v: O))
   effects(reads(Tuple.size, Tuple.items))
   feedback()
-  requires(obj.IsExact(it, tuple))
+  requires(obj.IsExact(it, tuple), val.IsTaggedIndex(c))
 {
 ^entry:
   %t = obj.As %it, Tuple : Obj<Tuple>

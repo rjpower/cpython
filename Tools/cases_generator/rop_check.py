@@ -29,8 +29,9 @@ from rop_catalog import (HEAD_FLAG_ENUMS, CONVENTIONS, ENVIRONMENT, Convention, 
                          SELECT_DIMENSIONS, SLOT_ORDER,
                          WIDEST_IMMEDIATE, DebtKind,
                          Effect, ExcRole, ExitKind, FieldKind, FrameRole, Handle, PcRole,
-                         Region, RowKind, Scalar, Schema, SchemaCtor, Select, Slot, Wrap)
-from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
+                         Region, RowKind, Scalar, Schema, SchemaCtor, Select, Slot, TestKind,
+                         Wrap)
+from rop_model import (Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
                        EnumType, Exit, Operand, Extern, FactUse, Family, Goto, Graph,
@@ -45,7 +46,7 @@ import rop_layouts
 from rop_facts import OPTIONAL, SELECT_FACTS
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE,
                          STORE_FIELD, TYPE_OBJECT, INLINE_VALUES, FIELD_OPS, Layouts)
-from rop_print import exit_label, expr_text, op_label, type_text
+from rop_print import element_params, exit_label, expr_text, op_label, test_text, type_text
 import rop_alloc
 from rop_alloc import ALLOC_PENDING, allocation_only
 import rop_syntax
@@ -596,6 +597,9 @@ def check(files: Iterable[SourceFile]) -> Program:
         check_macro(c, m)
     for a in c.arms.values():
         check_arm(c, a)
+    self_slot = macro_self_slot_params(c)
+    for a in c.arms.values():
+        check_list_passing(c, a, self_slot)
     check_chain_roles(c)
     for a in c.completions.values():
         check_completion_arm(c, a)
@@ -1656,6 +1660,208 @@ def check_chain_roles(c: Checker) -> None:
             c.report(a.span, a.name, f"chain({role}) is {arms[0].name}'s already")
 
 
+# Signatures (`arm F.A(args: [obj: Src], container: Src<list>)`)
+
+# The rows that read only a call's self slot, to which an arm that refines
+# its Args may pass them whole (Python/register_ops/lib/call.rop)
+SELF_SLOT_ROWS = frozenset(("frame.HasSelf", "frame.SelfOperand"))
+
+
+@dataclass(frozen=True)
+class ElementRef:
+    """Element `index` of the refined list `operand`"""
+    operand: str
+    index: int
+    test: OperandTest | None
+
+
+def arm_elements(a: Arm) -> dict[str, ElementRef]:
+    """The elements of an arm's refined lists, by name"""
+    return {e.name: ElementRef(r.operand, i, e.test)
+            for r in a.signature if r.elements for i, e in enumerate(r.elements)}
+
+
+def refined_lists(a: Arm) -> dict[str, int]:
+    """Each list an arm refines, with its declared length"""
+    return {r.operand: len(r.elements) for r in a.signature if r.elements is not None}
+
+
+def operand_tests(a: Arm) -> list[tuple[str, OperandTest]]:
+    """Each declared type of an arm, on a family operand or an element, with
+    the home it types"""
+    out = [(r.operand, r.test) for r in a.signature if r.test is not None]
+    out += [(e.name, e.test) for r in a.signature if r.elements
+            for e in r.elements if e.test is not None]
+    return out
+
+
+def test_facts(subject: str, t: OperandTest) -> list[tuple[str, BuiltinType | None, str]]:
+    """The facts a declared type grants at the arm's entry (TestKind)"""
+    if t.kind is TestKind.exact:
+        return [(rop_facts.IS_EXACT, t.builtin, subject)]
+    if t.kind is TestKind.index:
+        return [(rop_facts.IS_TAGGED_INDEX, None, subject)]
+    if t.kind is TestKind.exception:
+        return [(rop_facts.IS_EXCEPTION, None, subject)]
+    return []
+
+
+def list_capacity(enc: Encoding, operand: str) -> int:
+    """The most elements a list operand's count field can hold"""
+    p = next(p for p in enc.placements if p.operand == operand)
+    return (1 << sum(s.width for s in p.slots)) - 1
+
+
+def check_signature(c: Checker, a: Arm, fam: Family) -> None:
+    operands = {p.name: p.type for p in fam.params}
+    seen: set[str] = set()
+    names: set[str] = set()
+    for r in a.signature:
+        t = operands.get(r.operand)
+        if t is None:
+            c.report(r.span, a.name, f"{r.operand} is not an operand of {fam.name}")
+            continue
+        if r.operand in seen:
+            c.report(r.span, a.name, f"the signature refines {r.operand} twice")
+        seen.add(r.operand)
+        if r.elements is not None:
+            if not (is_args(t) or is_span_of_sources(t)):
+                c.report(r.span, a.name, f"{r.operand}: {type_text(t)} is not a list: only "
+                         "an Args or Span<Src> operand has elements")
+                continue
+            enc = c.encodings.get(fam.name)
+            capacity = list_capacity(enc, r.operand) if enc else None
+            if capacity is not None and len(r.elements) > capacity:
+                c.report(r.span, a.name, f"{r.operand} names {len(r.elements)} elements, "
+                         f"but its count field holds at most {capacity}")
+            for e in r.elements:
+                if e.name in operands or e.name in names or e.name in ENVIRONMENT:
+                    c.report(e.span, a.name, f"element {e.name} is already a name of the "
+                             "arm: an element needs a name of its own")
+                names.add(e.name)
+                if e.test is not None:
+                    check_test(c, a, e.name, SRC, e.test, e.span)
+            continue
+        assert r.test is not None
+        check_test(c, a, r.operand, t, r.test, r.span)
+
+
+def is_span_of_sources(t: Type) -> bool:
+    return (isinstance(t, WrapType) and t.wrap is Wrap.Span
+            and isinstance(t.arg, HandleType) and t.arg.handle is Handle.Src)
+
+
+def check_test(c: Checker, a: Arm, name: str, t: Type, test: OperandTest,
+               span: SrcSpan) -> None:
+    """A declared type fits its operand: a value type on a source home, a
+    member set on an enum operand"""
+    inner = t.arg if isinstance(t, WrapType) and t.wrap is Wrap.Maybe else t
+    if test.kind is TestKind.members:
+        if inner != EnumType(test.enum or ""):
+            c.report(span, a.name, f"{name}: {test_text(test)} refines an "
+                     f"Enum<{test.enum}> operand, not {type_text(t)}")
+            return
+        known = c.enums.get(test.enum or "")
+        unknown = [m for m in test.members if known is None or m not in known.members]
+        if unknown:
+            c.report(span, a.name, f"{name}: {', '.join(unknown)} is not a member of "
+                     f"{test.enum}")
+        return
+    # A Maybe<Src> may be vacant, so a value type, asserted at the entry,
+    # names only a source that always holds a value
+    if t != SRC:
+        c.report(span, a.name, f"{name}: {test_text(test)} types a source home, not "
+                 f"{type_text(t)}")
+        return
+    if test.kind is TestKind.exact and test.builtin is not None and test.builtin.inline:
+        c.report(span, a.name, f"{name}: Src<{test.builtin.name}> may be an inline word; a "
+                 "declared type names an object type")
+
+
+def macro_self_slot_params(c: Checker) -> dict[str, frozenset[str]]:
+    """Each macro's Args parameters that it passes only to the self-slot rows
+    (SELF_SLOT_ROWS), directly or through such macros"""
+    out: dict[str, frozenset[str]] = {}
+    changed = True
+    while changed:
+        changed = False
+        for m in c.macros.values():
+            if m.graph is None:
+                continue
+            ok = frozenset(p.name for p in m.params if is_args(p.type)
+                           and not list_uses(c, m.graph, p.name, out))
+            if out.get(m.name) != ok:
+                out[m.name] = ok
+                changed = True
+    return out
+
+
+def list_uses(c: Checker, graph: Graph, name: str,
+              self_slot: Mapping[str, frozenset[str]]) -> list[tuple[SrcSpan, str]]:
+    """The calls that receive the list `name` whole and may read its
+    elements: every call but a self-slot row's, a self-slot macro's, the
+    count, a range move and a row that spends it"""
+    found = []
+    for b in graph.blocks:
+        calls = [s.value for s in flat_stmts(b.stmts)
+                 if isinstance(s, Let) and isinstance(s.value, Call)]
+        if isinstance(b.term, CallTerm):
+            calls.append(b.term)
+        for call in calls:
+            callee, args = call.callee, call.args
+            for i, arg in enumerate(args):
+                if not (isinstance(arg, Name) and arg.name == name):
+                    continue
+                if callee in SELF_SLOT_ROWS or callee in ("val.Count", TAKE_RANGE):
+                    continue
+                row = c.externs.get(callee) or c.macros.get(callee)
+                if row is None or i >= len(row.params):
+                    found.append((call.span, callee))
+                    continue
+                param = row.params[i].name
+                if param in row.contract.spends or param in self_slot.get(callee, ()):
+                    continue
+                found.append((call.span, callee))
+    return found
+
+
+def check_list_passing(c: Checker, a: Arm, self_slot: Mapping[str, frozenset[str]]) -> None:
+    """An arm that refines a list passes it whole only to the rows that spend
+    it and to the self-slot rows; the rows that use its elements take their
+    values"""
+    for operand in refined_lists(a):
+        for span, callee in list_uses(c, a.graph, operand, self_slot):
+            c.report(span, a.name, f"{callee} receives {operand}, which the arm refines: "
+                     f"pass the element values it reads, not the list")
+
+
+def check_element_use(c: Checker, a: Arm) -> None:
+    """An element is borrowed in its home (frame.Use); the list's retirement
+    covers its owner, so it is not taken or retired by itself"""
+    elements = arm_elements(a)
+    if not elements:
+        return
+    for b in a.graph.blocks:
+        for st in flat_stmts(b.stmts):
+            if (isinstance(st, Let) and isinstance(st.value, Call)
+                    and st.value.callee == TAKE and st.value.args
+                    and isinstance(st.value.args[0], Name)
+                    and st.value.args[0].name in elements):
+                c.report(st.value.span, a.name, f"own.Take {st.value.args[0].name}: an "
+                         f"element's owner is retired with its list "
+                         f"({elements[st.value.args[0].name].operand})")
+            if isinstance(st, Publish):
+                for d in st.debts:
+                    if d.subject in elements:
+                        c.report(d.span, a.name, f"retire {d.kind.value} {d.subject}: an "
+                                 f"element is retired with its list "
+                                 f"({elements[d.subject].operand})")
+                for bd in st.bindings:
+                    if bd.target in elements:
+                        c.report(bd.span, a.name, f"{bd.target} is an element, a source: "
+                                 "the arm does not write it")
+
+
 def check_arm(c: Checker, a: Arm) -> None:
     parts = a.name.split(".")
     fam = c.families.get(parts[0])
@@ -1690,7 +1896,9 @@ def check_arm(c: Checker, a: Arm) -> None:
                  f"{fam.name} has no Maybe<Src> operand")
     if a.observes:
         check_observer(c, a, fam)
-    check_graph(c, a.name, a.graph, fam.params, fam, None)
+    check_signature(c, a, fam)
+    check_element_use(c, a)
+    check_graph(c, a.name, a.graph, fam.params + element_params(a), fam, None)
 
 
 def observer_of(arms: Iterable[Arm], family: str) -> Arm | None:

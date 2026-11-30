@@ -49,7 +49,7 @@ The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
 the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`f987ad7672c`, pushed; merge checks green).
+branch `pyjit/tj92` (`8a9d13943bf`, pushed; merge checks green).
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -110,13 +110,26 @@ branch `pyjit/tj92` (`f987ad7672c`, pushed; merge checks green).
     unlinking of a whole tree. A linked transition goes through memory
     (about 326 instructions), which costs more than an exit to the copy on
     a branch that alternates, so side traces move kernels by under 0.1%
-    until a compiled transfer replaces it (SL).
-- Tracing `on` against `off`, instructions for the whole process, one run:
-  go +3.5%, fannkuch +2.1%, comprehensions +1.6%, raytrace +0.4%,
-  regex_compile +0.3%, unpack_sequence −3.6%. A plain int loop's trace
-  calls six leaves per iteration (int compare and add, the admission
-  check, the range iterator's type), so making hot leaves visible to the
-  trace is the next speed step.
+    until a compiled transfer replaces it (SL);
+  - the review's local defects: a use after realloc, a borrowed result
+    taken as uncounted, compare/guard fusion blind to snapshots, quadratic
+    fact lookup, a proof check that dropped work, an unbounded spill frame
+    (now one page, with spill slots reused) (CX);
+  - calls in traces: a row that runs Python flushes the frame's dirty
+    homes first (they become committed), drains finalizers after, and
+    checks that the callee did not disturb the frame; a call the log
+    entered or ran is a residual call from the trace; continuation exits
+    finish a word in the template evaluator; one visitor walks every
+    reference a snapshot holds. Call leaves take the callable as a value,
+    and the call helpers take it as a borrow. 70 kernel loops compile
+    (16 before). No inlining yet (CL, CV).
+- Tracing `on` against `off`, instructions per loop over the 29 kernels:
+  1.13 geomean (spectral_norm 1.58, regex_compile 1.49, float 1.27,
+  generators 1.99, unpack_sequence 0.83). A residual call is a nested C
+  activation of the evaluator, dearer than the interpreter's own frame
+  push; generators pay in recording even without calls; a plain int
+  loop's trace calls six leaves per iteration. So tracing stays `off` by
+  default, and unit TO makes losing traces not run.
 - The join's full suites pass with `PYTHON_JIT=always PYTHON_TRACE=always`
   on release (176,221 tests) and assert.
 - Calls refuse most of the remaining loops (frame events in 94 loops;
@@ -127,9 +140,15 @@ branch `pyjit/tj92` (`f987ad7672c`, pushed; merge checks green).
   one authority for facts that the verifier proves, folding behind the
   optimizer's emission interface, bounds on alias queries, and six local
   defects.
-- Running: calls: rows that run Python, inlining and residual calls
-  (CL); the review's six local defects, and spill-slot reuse so the one-page
-  frame bound keeps unpack_sequence's loop (CX).
+- Running, the safe point's cleanup: the pass framework (PF: one
+  reference walker, cached analyses, a rewriter, rules at emission, a
+  registry with honest masks, dumps, per-pass verification and scaling
+  tests, one file per pass, a guide to adding a pass; loom artifact
+  `tj92-pass-framework`); one authority for facts (FX: required, result
+  and guarded facts generated from the `.rop`, one positional analysis,
+  a verifier that proves them; loom artifact `tj92-fact-authority`); and
+  tracing `on` at parity (TO: attribution per kernel, then declared rules
+  so losing traces do not run).
 - Next, the safe point: the pass framework (one reference walker, a
   rewriter, cached analyses, a registry of passes with switches, dumps
   and scaling tests, one file per pass, and a guide to adding a pass) and

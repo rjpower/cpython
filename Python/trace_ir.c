@@ -79,10 +79,12 @@ _PyTraceRef
 _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *args)
 {
     if (ir->error || ir->nins >= _PyTRACE_MAX_INS ||
-        _PyTraceZone_Reserve(ir->zone, (void **)&ir->ins, &ir->ins_cap, ir->nins, 1, sizeof(_PyTraceIns)) < 0 ||
-        _PyTraceZone_Reserve(ir->zone, (void **)&ir->locs, &ir->locs_cap, ir->nins, 1, sizeof(uint32_t)) < 0 ||
-        _PyTraceZone_Reserve(ir->zone, (void **)&ir->operands, &ir->operands_cap, ir->noperands, proto->nargs,
-             sizeof(_PyTraceRef)) < 0)
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->ins, &ir->ins_cap, ir->nins, 1,
+                             sizeof(_PyTraceIns)) < 0 ||
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->locs, &ir->locs_cap, ir->nins, 1,
+                             sizeof(uint32_t)) < 0 ||
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->operands, &ir->operands_cap,
+                             ir->noperands, proto->nargs, sizeof(_PyTraceRef)) < 0)
     {
         ir->error = 1;
         return _PyTRACE_NO_REF;
@@ -121,11 +123,12 @@ _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind, uint32_t word,
                     const _PyTraceRef *releases, uint32_t nreleases)
 {
     if (ir->error || ir->nsnaps >= _PyTRACE_NO_SNAP ||
-        _PyTraceZone_Reserve(ir->zone, (void **)&ir->snaps, &ir->snaps_cap, ir->nsnaps, 1, sizeof(_PyTraceSnap)) < 0 ||
-        _PyTraceZone_Reserve(ir->zone, (void **)&ir->homes, &ir->homes_cap, ir->nhomes, nhomes,
-             sizeof(_PyTraceHome)) < 0 ||
-        _PyTraceZone_Reserve(ir->zone, (void **)&ir->releases, &ir->releases_cap, ir->nreleases, nreleases,
-             sizeof(_PyTraceRef)) < 0)
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->snaps, &ir->snaps_cap, ir->nsnaps, 1,
+                             sizeof(_PyTraceSnap)) < 0 ||
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->homes, &ir->homes_cap, ir->nhomes,
+                             nhomes, sizeof(_PyTraceHome)) < 0 ||
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->releases, &ir->releases_cap,
+                             ir->nreleases, nreleases, sizeof(_PyTraceRef)) < 0)
     {
         ir->error = 1;
         return _PyTRACE_NO_SNAP;
@@ -146,8 +149,10 @@ _PyTraceIR_Continue(_PyTraceIR *ir, uint16_t snap, const _PyTraceCont *cont,
                     const _PyTraceContValue *values, uint32_t nvalues)
 {
     if (ir->error || snap >= ir->nsnaps ||
-        _PyTraceZone_Reserve(ir->zone, (void **)&ir->conts, &ir->conts_cap, ir->nconts, 1, sizeof(_PyTraceCont)) < 0 ||
-        _PyTraceZone_Reserve(ir->zone, (void **)&ir->cont_values, &ir->cont_values_cap, ir->ncont_values, nvalues,
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->conts, &ir->conts_cap, ir->nconts, 1,
+                             sizeof(_PyTraceCont)) < 0 ||
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->cont_values, &ir->cont_values_cap,
+                             ir->ncont_values, nvalues,
              sizeof(_PyTraceContValue)) < 0)
     {
         ir->error = 1;

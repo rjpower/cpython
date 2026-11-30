@@ -32,14 +32,15 @@ grow(_PyTraceFacts *f, uint32_t n)
     while (cap < n) {
         cap *= 2;
     }
-    _PyTraceRef *root = _PyTraceZone_Grow(f->ir->zone, f->root, (size_t)f->cap * sizeof(_PyTraceRef),
-                                        (size_t)cap * sizeof(_PyTraceRef));
+    _PyTraceZone *zone = f->ir->zone;
+    _PyTraceRef *root = _PyTraceZone_Grow(zone, f->root, (size_t)f->cap * sizeof(_PyTraceRef),
+                                          (size_t)cap * sizeof(_PyTraceRef));
     if (root == NULL) {
         return -1;
     }
     f->root = root;
-    _PyTraceFactRoot *of = _PyTraceZone_Grow(f->ir->zone, f->of, (size_t)f->cap * sizeof(_PyTraceFactRoot),
-                                            (size_t)cap * sizeof(_PyTraceFactRoot));
+    _PyTraceFactRoot *of = _PyTraceZone_Grow(zone, f->of, (size_t)f->cap * sizeof(_PyTraceFactRoot),
+                                              (size_t)cap * sizeof(_PyTraceFactRoot));
     if (of == NULL) {
         return -1;
     }

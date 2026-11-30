@@ -342,13 +342,16 @@ field_append(_PyTraceWrites *w, uint16_t f, uint32_t k, _PyTraceRef obj)
 {
     _PyTraceFieldWrites *fw = &w->field[f];
     uint32_t i = fw->all.n;
-    if (_PyTraceZone_Reserve(w->ir->zone, (void **)&fw->obj, &fw->obj_cap, i, 1, sizeof(_PyTraceRef)) < 0 ||
-        list_append(w->ir->zone, &fw->all, k) < 0) {
+    _PyTraceZone *zone = w->ir->zone;
+    if (_PyTraceZone_Reserve(zone, (void **)&fw->obj, &fw->obj_cap, i, 1,
+                             sizeof(_PyTraceRef)) < 0 ||
+        list_append(zone, &fw->all, k) < 0) {
         return -1;
     }
     fw->obj[i] = obj;
     if (fw->nruns == 0 || fw->obj[fw->runs[fw->nruns - 1]] != obj) {
-        if (_PyTraceZone_Reserve(w->ir->zone, (void **)&fw->runs, &fw->runs_cap, fw->nruns, 1, sizeof(uint32_t)) < 0) {
+        if (_PyTraceZone_Reserve(zone, (void **)&fw->runs, &fw->runs_cap, fw->nruns, 1,
+                                 sizeof(uint32_t)) < 0) {
             return -1;
         }
         fw->runs[fw->nruns++] = i;

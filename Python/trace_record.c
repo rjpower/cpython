@@ -70,6 +70,8 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_MONITORING] = "monitoring",
     [_PyTrace_ABORT_PENDING] = "pending",
     [_PyTrace_ABORT_CASES] = "cases",
+    [_PyTrace_ABORT_DECLINED] = "declined",
+    [_PyTrace_ABORT_NO_COMPILER] = "no-compiler",
 };
 
 static const char *const event_names[] = {
@@ -137,7 +139,7 @@ frame_func_version(_PyInterpreterFrame *frame)
 
 int
 _PyTrace_StartRecording(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                        _PyInstr *header)
+                        _PyInstr *header, uint32_t backedge)
 {
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
     if (impl->trace_recording || frame->owner == FRAME_OWNED_BY_INTERPRETER) {
@@ -159,6 +161,7 @@ _PyTrace_StartRecording(PyThreadState *tstate, _PyInterpreterFrame *frame,
     rec->log.status = _PyTrace_RECORDING;
     rec->log.nentries = 0;
     rec->log.header = (uint32_t)(header - frame->ir_words);
+    rec->log.backedge = backedge;
     (void)code_index(&rec->log, code, frame_func_version(frame));
     rec->header = header;
     rec->stack[0] = frame;
@@ -447,37 +450,6 @@ _PyTrace_RecordExit(PyThreadState *tstate)
                         ? _PyTrace_ABORT_GENERATOR : _PyTrace_ABORT_RETURN);
 }
 
-/* The test trigger */
-
-void
-_PyTrace_RequestRecording(PyThreadState *tstate)
-{
-    ((_PyThreadStateImpl *)tstate)->trace_request = 1;
-    _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
-}
-
-int
-_PyTrace_ServeRequest(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      _PyInstr *site, _PyInstr **header)
-{
-    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
-    int handler = IR_HANDLER(*site);
-    if (handler == ROP_HANDLER_Jump_Poll || handler == ROP_HANDLER_Jump_Warm) {
-        _PyInstr *target = site + 1 + _PyIR_FormatDistance(_PyIR_FormatOf(handler), *site);
-        if (target <= site) {
-            impl->trace_request = 0;
-            if (_PyTrace_StartRecording(tstate, frame, target) == 0) {
-                *header = target;
-                return 1;
-            }
-        }
-    }
-    /* Not served here: the bit stays set for the next poll, which also
-     * makes any loop switch that the bit stood for */
-    _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
-    return 0;
-}
-
 const _PyTraceLog *
 _PyTrace_LastLog(PyThreadState *tstate)
 {
@@ -496,8 +468,15 @@ _PyTrace_ClearThread(PyThreadState *tstate)
     if (rec == NULL) {
         return;
     }
-    impl->trace_recording = 0;
-    impl->trace_request = 0;
+    if (impl->trace_recording) {
+        /* The thread ends mid-recording: the activation is over, which
+         * leaves no entry in the RECORDING state */
+        impl->trace_recording = 0;
+        impl->trace_activation = NULL;
+        rec->logging = 0;
+        rec->log.status = _PyTrace_ABORT_RETURN;
+        _PyTrace_Recorded(tstate, &rec->log);
+    }
     impl->trace_activation = NULL;
     impl->trace_recorder = NULL;
     release_codes(&rec->log);
@@ -534,8 +513,9 @@ write_code(FILE *out, int i, const _PyTraceCode *c)
 int
 _PyTrace_WriteLog(FILE *out, const _PyTraceLog *log)
 {
-    if (fprintf(out, "pytrace-log 1\nstatus %s header w%u entries %d codes %d\n",
+    if (fprintf(out, "pytrace-log 1\nstatus %s header w%u backedge w%u entries %d codes %d\n",
                 _PyTrace_StatusName(log->status), (unsigned)log->header,
+                (unsigned)log->backedge,
                 log->nentries, log->ncodes) < 0) {
         return -1;
     }
@@ -665,11 +645,63 @@ write_outputs(PyThreadState *tstate, const _PyTraceLog *log)
     Py_DECREF(bytes);
 }
 
+/* The callee that dominates a log that grew too long: the code, other than
+ * the root's, with more than half of the entries, or NULL.  The manager
+ * marks it residual, so the next recording skips it. */
+static _PyCodeExec *
+dominating_callee(const _PyTraceLog *log)
+{
+    int counts[_PyTrace_MAX_CODES] = {0};
+    for (int i = 0; i < log->nentries; i++) {
+        /* A residual entry names _PyTrace_NO_CODE when the table was full */
+        if (log->entries[i].code < log->ncodes) {
+            counts[log->entries[i].code]++;
+        }
+    }
+    for (int k = 1; k < log->ncodes; k++) {
+        if (2 * counts[k] > log->nentries) {
+            return _PyCode_GetExec(log->codes[k].code);
+        }
+    }
+    return NULL;
+}
+
+/* Tell the manager how the recording of the loop at the log's header ended.
+ * The entry is found by the root code's exec, which the log's code table
+ * keeps alive, and the backedge word that started the recording; one that
+ * is not RECORDING (it was superseded or freed meanwhile) has nothing to
+ * hear. */
+static void
+report_end(PyInterpreterState *interp, const _PyTraceLog *log)
+{
+    if (interp->ceval.trace == NULL) {
+        return;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec(log->codes[0].code);
+    if (exec == NULL) {
+        return;
+    }
+    _PyTraceEntry *entry = _PyTrace_Lookup(interp, exec, log->backedge);
+    if (entry == NULL || entry->state != _PyTRACE_RECORDING) {
+        return;
+    }
+    if (log->status == _PyTrace_CLOSED) {
+        /* Nothing compiles a closed log yet: the compiler replaces this
+         * call with its compile and _PyTrace_Install() */
+        _PyTrace_Abort(interp, entry, _PyTrace_ABORT_NO_COMPILER, NULL);
+        return;
+    }
+    _PyCodeExec *residual = log->status == _PyTrace_ABORT_LENGTH
+                            ? dominating_callee(log) : NULL;
+    _PyTrace_Abort(interp, entry, (_PyTraceStatus)log->status, residual);
+}
+
 void
 _PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log)
 {
     PyObject *exc = _PyErr_GetRaisedException(tstate);
     write_outputs(tstate, log);
+    report_end(tstate->interp, log);
     _PyErr_SetRaisedException(tstate, exc);
 }
 

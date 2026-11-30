@@ -18,7 +18,6 @@
 #include "Python.h"
 #include "pycore_ceval.h"           // _PyEvalActivation
 #include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
-#include "pycore_initconfig.h"      // _Py_get_xoption(), _Py_GetEnv()
 #include "pycore_interpframe.h"     // _PyFrame_JitEntries()
 #include "pycore_jit.h"
 #include "pycore_pystate.h"         // _PyThreadState_GET()
@@ -26,39 +25,6 @@
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_value.h"
 
-#include <wchar.h>                  // wcscmp()
-
-/* -X trace, else PYTHON_TRACE, as the trace manager reads them
- * (Python/trace_manager.c) */
-_PyTraceStress
-_PyTrace_StressMode(void)
-{
-    static int mode = -1;
-    if (mode >= 0) {
-        return (_PyTraceStress)mode;
-    }
-    mode = _PyTRACE_STRESS_OFF;
-    const PyConfig *config = &_PyInterpreterState_GET()->config;
-    const wchar_t *option = _Py_get_xoption(&config->xoptions, L"trace");
-    if (option != NULL) {
-        const wchar_t *sep = wcschr(option, L'=');
-        if (sep != NULL && wcscmp(sep + 1, L"exits") == 0) {
-            mode = _PyTRACE_STRESS_EXITS;
-        }
-        else if (sep != NULL && wcscmp(sep + 1, L"deopt") == 0) {
-            mode = _PyTRACE_STRESS_DEOPT;
-        }
-        return (_PyTraceStress)mode;
-    }
-    const char *value = _Py_GetEnv(config->use_environment, "PYTHON_TRACE");
-    if (value != NULL && strcmp(value, "exits") == 0) {
-        mode = _PyTRACE_STRESS_EXITS;
-    }
-    else if (value != NULL && strcmp(value, "deopt") == 0) {
-        mode = _PyTRACE_STRESS_DEOPT;
-    }
-    return (_PyTraceStress)mode;
-}
 
 #ifdef _PY_JIT_SUPPORTED
 

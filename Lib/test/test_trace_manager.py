@@ -2,9 +2,11 @@
 baseline's Jump.Warm copy, the trace table and its policy, linking and
 unlinking, and reclamation.
 
-Recording and the backend are other units'; these tests stand in for them
-with _testinternalcapi's recorder (accepts or declines) and null trace (a
-function that counts its entries and goes on at the backedge's target).
+Recording is the recorder's (Python/trace_record.c): a loop that the counter
+starts is recorded for real, and its closed log fails with the cause "no
+compiler".  The traces that these tests link are compiled by the backend
+(trace_compile): one that exits to the loop header at once, so that the
+loop goes on as it would without it, and its exits count the entries.
 
 Each case runs a script in a subprocess and checks what it prints."""
 
@@ -25,6 +27,8 @@ INT_MAX = 2**31 - 1
 # The states of an entry (_PyTraceState) and the causes of an unlink
 COUNTING, RECORDING, COMPILED, BLACKLISTED = range(4)
 ROOT_DEAD, INLINED_OBSERVED, SUPERSEDED, EXITS = range(4)
+# The causes of an abort (_PyTraceStatus) that these tests use
+RETURN, OBSERVED, DECLINED = 2, 5, 10
 
 PRELUDE = """
     import _testinternalcapi as t
@@ -49,11 +53,11 @@ PRELUDE = """
         # run loop(n) and check the result
         assert loop(n) == n * (n - 1) // 2
 
-    def prepare(threshold, recorder, fn=loop, call=hot):
+    def prepare(threshold, fn=loop, call=hot):
         # Warm fn up until its unit is steady (the first compiles follow
         # the specialisation of its words), then stop recompiles, which
         # would re-arm the counter, and arm the backedge's counter
-        t.trace_configure(10**6, recorder)
+        t.trace_configure(10**6)
         steady = last = 0
         for i in range(2000):
             call((100, 49, 1, 10, 1000)[i % 5])
@@ -68,6 +72,17 @@ PRELUDE = """
         t.set_jit_warmup(2**32 - 1)
         (e,) = t.trace_entries(fn.__code__)
         t.trace_arm(fn.__code__, e[0], threshold)
+
+    def install(fn=loop, inlined=()):
+        # Link a compiled trace at fn's backedge, as the end of a recording
+        # does: it exits to the loop's header (the first test) at once
+        (e,) = t.trace_entries(fn.__code__)
+        t.trace_start(fn.__code__, e[0])
+        words = [w[0] for w in t.get_ir(fn.__code__, True)]
+        head = next(k for k, w in enumerate(words) if w.startswith("TestBranch."))
+        trace = t.trace_compile([dict(op="trace.Exit", args=(), snap=0)],
+                                [dict(kind="before", word=head)], fn.__code__, head)
+        t.trace_install(trace, fn.__code__, e[0], inlined)
 """
 
 
@@ -87,7 +102,7 @@ class TestCounter(unittest.TestCase):
         # n backedges take the counter from 50 to 50 - n, and the call at
         # zero starts recording
         got = run("""
-            prepare(50, "accept")
+            prepare(50)
             before = entry()
             hot(49)
             near = entry()
@@ -97,13 +112,15 @@ class TestCounter(unittest.TestCase):
         before, near, after = got
         self.assertEqual(before[1:], (COUNTING, 0, 50, 0, False, 50))
         self.assertEqual(near[1:], (COUNTING, 0, 50, 0, False, 1))
-        self.assertEqual(after[1], RECORDING)
-        self.assertEqual(after[6], INT_MAX)
+        # The recorded iteration is the loop's last: the activation returns
+        # and the recording fails, which doubles the threshold
+        self.assertEqual(after[1:3], (COUNTING, 1))
+        self.assertTrue(100 <= after[3] <= 125, after)
 
     def test_not_counted_in_the_interpreter(self):
         # a loop that has no unit has no entry, however long it runs
         got = run("""
-            t.trace_configure(5, "accept")
+            t.trace_configure(5)
             hot(5000)
             print(t.trace_entries(loop.__code__))
         """, extra_env={"PYTHON_JIT_WARMUP": "100000000"})
@@ -111,7 +128,7 @@ class TestCounter(unittest.TestCase):
 
     def test_tracing_off_counts_nothing(self):
         got = run("""
-            t.trace_configure(5, "accept")
+            t.trace_configure(5)
             for _ in range(40):
                 hot(100)
             print((t.trace_entries(loop.__code__), t.trace_info()[0],
@@ -124,18 +141,18 @@ class TestCounter(unittest.TestCase):
 class TestPolicy(unittest.TestCase):
 
     def test_aborts_double_the_threshold_and_the_fourth_blacklists(self):
+        # Each call has enough backedges to arm the recording, record one
+        # iteration and see it close
         got = run("""
-            prepare(10, "accept")
+            prepare(10)
             seen = []
             for _ in range(4):
-                hot(entry()[3])
-                assert entry()[1] == 1, entry()
-                t.trace_abort(loop.__code__, entry()[0])
+                hot(entry()[3] + 3)
                 seen.append(entry())
             hot(3000)
-            print((seen, entry()))
+            print((seen, entry(), t.trace_aborts()))
         """)
-        seen, final = got
+        seen, final, aborts = got
         thresholds = [10] + [e[3] for e in seen[:3]]
         for before, e in zip(thresholds, seen[:3]):
             self.assertEqual(e[1], COUNTING)
@@ -145,29 +162,24 @@ class TestPolicy(unittest.TestCase):
         self.assertEqual(seen[3][1], BLACKLISTED)
         self.assertEqual(final[1:6], (BLACKLISTED, 4, seen[3][3], 0, False))
         self.assertGreater(final[6], INT_MAX // 2)
+        self.assertEqual(aborts, {"no-compiler": 4})
 
-    def test_declined_recording_is_an_abort(self):
-        got = run("""
-            prepare(10, "decline")
-            hot(20000)
-            print(entry())
+    def test_aborts_are_counted_by_cause(self):
+        got = run(f"""
+            prepare(10)
+            (e,) = t.trace_entries(loop.__code__)
+            for cause in ({RETURN}, {OBSERVED}, {DECLINED}):
+                t.trace_start(loop.__code__, e[0])
+                t.trace_abort(loop.__code__, e[0], None, cause)
+            print(t.trace_aborts())
         """)
-        self.assertEqual(got[1:3], (BLACKLISTED, 4))
-
-    def test_no_recorder_declines(self):
-        got = run("""
-            prepare(10, "none")
-            hot(20000)
-            print(entry())
-        """)
-        self.assertEqual(got[1:3], (BLACKLISTED, 4))
+        self.assertEqual(got, {"return": 1, "declined": 1, "observed": 1})
 
     def test_residual_bit(self):
         got = run("""
             def callee():
                 pass
-            prepare(10, "accept")
-            hot(10)
+            prepare(10)
             before = t.trace_residual(callee.__code__)
             t.trace_abort(loop.__code__, entry()[0], callee.__code__)
             print((before, t.trace_residual(callee.__code__),
@@ -177,20 +189,51 @@ class TestPolicy(unittest.TestCase):
 
 
 @unittest.skipUnless(AVAILABLE, "the JIT is not available")
-class TestNullTrace(unittest.TestCase):
+class TestEndToEnd(unittest.TestCase):
+    """A counted loop is recorded by the recorder and its end reported to the
+    manager, with no compiler yet: the closed log is an abort"""
+
+    def test_recorded_loop_returns_to_counting_and_the_fourth_end_blacklists(self):
+        # (Loops of the start-up code were recorded too: count the aborts of
+        # the cause that this loop's closed logs give)
+        got = run("""
+            def closed():
+                return t.trace_aborts().get("no-compiler", 0)
+            start = closed()
+            hot(3)
+            first = entry()
+            after_first = closed() - start
+            for _ in range(40):
+                hot(100)
+            print((first, after_first, entry(), closed() - start))
+        """, jit="always", trace="always")
+        first, after_first, final, total = got
+        # Backedge 1 arms the recording, backedge 2 closes it: one abort,
+        # the threshold 1 doubled, and the loop counting again
+        self.assertEqual(first[1:3], (COUNTING, 1))
+        self.assertEqual(first[3], 2)
+        self.assertEqual(after_first, 1)
+        # The fourth end blacklists the loop; the results were the
+        # interpreter's all along (hot() checks them)
+        self.assertEqual(final[1:6], (BLACKLISTED, 4, final[3], 0, False))
+        self.assertGreater(final[6], INT_MAX // 2)
+        # (the program's own loop, in <module>, is recorded as well)
+        self.assertGreaterEqual(total, 4)
+
+
+@unittest.skipUnless(AVAILABLE, "the JIT is not available")
+class TestInstalledTrace(unittest.TestCase):
 
     SETUP = """
-        prepare(10, "accept")
-        hot(10)
-        assert entry()[1] == 1
-        t.trace_install_null(loop.__code__, entry()[0])
+        prepare(10)
+        install()
     """
 
     def test_entered_at_the_backedge(self):
         got = run(self.SETUP, """
-            before = t.trace_null_entries()
+            before = t.trace_entered()
             hot(1000)
-            print((entry(), t.trace_null_entries() - before))
+            print((entry(), t.trace_entered() - before))
         """)
         e, entered = got
         self.assertEqual(e[1:6], (COMPILED, 0, 10, 1, True))
@@ -201,9 +244,9 @@ class TestNullTrace(unittest.TestCase):
             hot(100)
             t.trace_unlink(loop.__code__, entry()[0], 3)
             after = entry()
-            gone = t.trace_null_entries()
+            gone = t.trace_entered()
             hot(100)
-            print((after, t.trace_null_entries() - gone))
+            print((after, t.trace_entered() - gone))
         """)
         e, entered = got
         self.assertEqual(e[1:6], (COUNTING, 0, 10, 0, False))
@@ -213,9 +256,9 @@ class TestNullTrace(unittest.TestCase):
         # a new unit's copy is patched to the existing trace
         got = run(self.SETUP, """
             assert t.jit_compile(loop.__code__)
-            before = t.trace_null_entries()
+            before = t.trace_entered()
             hot(100)
-            print((entry(), t.trace_null_entries() - before, t.trace_info()[2]))
+            print((entry(), t.trace_entered() - before, t.trace_info()[2]))
         """)
         e, entered, dead = got
         self.assertEqual(e[1:6], (COMPILED, 0, 10, 1, True))
@@ -225,7 +268,7 @@ class TestNullTrace(unittest.TestCase):
 @unittest.skipUnless(AVAILABLE, "the JIT is not available")
 class TestUnlinking(unittest.TestCase):
 
-    SETUP = TestNullTrace.SETUP
+    SETUP = TestInstalledTrace.SETUP
 
     def test_every_cause_unlinks(self):
         for cause in (ROOT_DEAD, INLINED_OBSERVED, SUPERSEDED, EXITS):
@@ -251,13 +294,11 @@ class TestUnlinking(unittest.TestCase):
             ref = weakref.ref(f.__code__)
             def call(n):
                 f(n)
-            prepare(10, "accept", fn=f, call=call)
-            (e,) = t.trace_entries(f.__code__)
-            call(10)
-            t.trace_install_null(f.__code__, e[0])
+            prepare(10, fn=f, call=call)
+            install(f)
             call(50)
-            entered = t.trace_null_entries()
-            del f, e
+            entered = t.trace_entered()
+            del f
             gc.collect()
             dead = t.trace_info()[2]
             t.trace_reclaim()
@@ -275,9 +316,8 @@ class TestUnlinking(unittest.TestCase):
                 pass
             def other():
                 pass
-            prepare(10, "accept")
-            hot(10)
-            t.trace_install_null(loop.__code__, entry()[0], (inlined.__code__,))
+            prepare(10)
+            install(loop, (inlined.__code__,))
             sys.monitoring.use_tool_id(3, "tm")
             ev = sys.monitoring.events
             sys.monitoring.set_local_events(3, other.__code__, ev.LINE)
@@ -323,11 +363,9 @@ class TestUnlinking(unittest.TestCase):
                 return s
             def call(n):
                 slow(n, False)
-            prepare(10, "accept", fn=slow, call=call)
+            prepare(10, fn=slow, call=call)
             (e,) = t.trace_entries(slow.__code__)
-            call(11)
-            assert t.trace_entries(slow.__code__)[0][1] == 1
-            t.trace_install_null(slow.__code__, e[0])
+            install(slow)
             gate.acquire()
             worker = threading.Thread(target=slow, args=(100, True))
             worker.start()
@@ -392,7 +430,7 @@ class TestMode(unittest.TestCase):
             hot(1000)
             print(entry())
         """, trace="always")
-        # the recorder is not set: the first backedge declines, and the
+        # every closed log is an abort (nothing compiles it yet), and the
         # penalties double the threshold from 1
         self.assertEqual(got[1:3], (BLACKLISTED, 4))
 

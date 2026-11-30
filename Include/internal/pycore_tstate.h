@@ -153,9 +153,6 @@ typedef struct _PyThreadStateImpl {
        observing evaluator's dispatch tests it with the word's observed
        bits, and the normal evaluator never reads it */
     uint8_t trace_recording;
-    /* A recording request that the next backward jump's poll serves
-       (_PyTrace_RequestRecording(), the test trigger) */
-    uint8_t trace_request;
     /* The activation that records, whose frames run in the observing
        evaluator (_PyEval_SwitchesLoop()), or NULL */
     struct _PyEvalActivation *trace_activation;

@@ -438,6 +438,7 @@ append(_PyTraceEmitter *em, const _PyTraceIns *proto, const _PyTraceRef *args)
     if (r == _PyTRACE_NO_REF) {
         return r;
     }
+    _PyTrace_Work.edits++;
     if (_PyTraceRoots_Add(&em->roots, r) < 0 || _PyTraceFacts_Add(&em->facts, r) < 0 ||
         (_PyTraceIR_Writes(ir, r) && _PyTraceWrites_Add(&em->writes, r) < 0) ||
         _PyTraceMem_Note(em, r) < 0) {

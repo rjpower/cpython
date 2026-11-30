@@ -194,6 +194,7 @@ _PyTraceRoots_Build(_PyTraceRoots *r, const _PyTraceIR *ir)
 {
     _PyTraceRoots_Begin(r, ir);
     for (uint32_t k = 0; k < ir->nins; k++) {
+        _PyTrace_Work.steps++;
         if (_PyTraceRoots_Add(r, k) < 0) {
             _PyTraceRoots_Fini(r);
             return -1;
@@ -230,6 +231,7 @@ _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyTraceIR *ir)
     /* Count each value's uses into start[v + 1], sum, then fill, which
      * moves each start to the next value's: shift back */
     for (uint32_t k = 0; k < n; k++) {
+        _PyTrace_Work.steps++;
         _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
         while (_PyTraceUses_Next(&it, &u)) {
             if (u.value < n) {
@@ -246,6 +248,7 @@ _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyTraceIR *ir)
         return -1;
     }
     for (uint32_t k = 0; k < n; k++) {
+        _PyTrace_Work.steps++;
         _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
         while (_PyTraceUses_Next(&it, &u)) {
             if (u.value < n) {
@@ -454,6 +457,7 @@ _PyTraceWrites_Build(_PyTraceWrites *w, const _PyTraceIR *ir, const _PyTraceRoot
 {
     _PyTraceWrites_Begin(w, ir, roots, skip_home_keepers);
     for (uint32_t k = 0; k < ir->nins; k++) {
+        _PyTrace_Work.steps++;
         if (_PyTraceWrites_Add(w, k) < 0) {
             _PyTraceWrites_Fini(w);
             return -1;

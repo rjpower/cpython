@@ -725,6 +725,7 @@ intervals(compiler *c)
         c->end[k] = k;
     }
     for (uint32_t k = 0; k < n; k++) {
+        _PyTrace_Work.steps++;
         const _PyTraceIns *ins = &ir->ins[k];
         if (ins->op == _PyTRACE_OP_trace_Loop) {
             c->loop = k;
@@ -781,19 +782,25 @@ allocate(compiler *c)
     /* calls[k]: the calls at positions below k */
     uint32_t *calls = PyMem_RawCalloc(n + 2, sizeof(uint32_t));
     _PyTraceRef *active = PyMem_RawMalloc((n + 1) * sizeof(_PyTraceRef));
-    /* The spilled intervals still live, and the slots of those that ended:
-     * a slot holds one interval at a time (an exit reads a value from its
-     * slot while its interval, extended by the snapshots, lasts) */
-    _PyTraceRef *spilled = PyMem_RawMalloc((n + 1) * sizeof(_PyTraceRef));
+    /* The spilled intervals by the position they end at, each a list
+     * through spill_next, and the slots of those that ended: a slot holds
+     * one interval at a time (an exit reads a value from its slot while its
+     * interval, extended by the snapshots, lasts).  Each spilled interval
+     * is expired once, at its end. */
+    _PyTraceRef *spill_head = PyMem_RawMalloc((n + 2) * sizeof(_PyTraceRef));
+    _PyTraceRef *spill_next = PyMem_RawMalloc((n + 1) * sizeof(_PyTraceRef));
     uint16_t *free_slots = PyMem_RawMalloc((n + 1) * sizeof(uint16_t));
-    uint32_t nspilled = 0, nfree = 0;
-    if (calls == NULL || active == NULL || spilled == NULL || free_slots == NULL) {
+    uint32_t nfree = 0;
+    if (calls == NULL || active == NULL || spill_head == NULL || spill_next == NULL ||
+        free_slots == NULL) {
         PyMem_RawFree(calls);
         PyMem_RawFree(active);
-        PyMem_RawFree(spilled);
+        PyMem_RawFree(spill_head);
+        PyMem_RawFree(spill_next);
         PyMem_RawFree(free_slots);
         FAIL(c, "out of memory");
     }
+    memset(spill_head, 0xFF, (n + 2) * sizeof(_PyTraceRef));
     for (uint32_t k = 0; k < n; k++) {
         calls[k + 1] = calls[k] + (uint32_t)is_call(ir, &ir->ins[k]);
     }
@@ -803,10 +810,18 @@ allocate(compiler *c)
     for (int r = 0; r < 16; r++) {
         gpr_owner[r] = xmm_owner[r] = -1;
     }
+#define SPILL(v) do {                                    \
+        uint32_t end_ = c->end[v] < n ? c->end[v] : n;   \
+        spill_next[v] = spill_head[end_];                \
+        spill_head[end_] = (_PyTraceRef)(v);             \
+    } while (0)
     for (uint32_t k = 0; k < n; k++) {
-        /* Expire the intervals that ended before k */
+        _PyTrace_Work.steps++;
+        /* Expire the intervals that ended before k: those in registers (a
+         * bounded set), and the spilled ones that ended at k - 1 */
         for (uint32_t a = 0; a < nactive;) {
             _PyTraceRef v = active[a];
+            _PyTrace_Work.queries++;
             if (c->end[v] < k) {
                 _PyTraceLoc l = c->loc[v];
                 if (l.where == _PyTRACE_LOC_GPR) {
@@ -820,13 +835,11 @@ allocate(compiler *c)
             }
             a++;
         }
-        for (uint32_t a = 0; a < nspilled;) {
-            if (c->end[spilled[a]] < k) {
-                free_slots[nfree++] = c->loc[spilled[a]].spill;
-                spilled[a] = spilled[--nspilled];
-                continue;
+        if (k > 0) {
+            for (_PyTraceRef v = spill_head[k - 1]; v != _PyTRACE_NO_REF; v = spill_next[v]) {
+                _PyTrace_Work.queries++;
+                free_slots[nfree++] = c->loc[v].spill;
             }
-            a++;
         }
         const _PyTraceIns *ins = &ir->ins[k];
         if (!has_result(ins)) {
@@ -860,6 +873,7 @@ allocate(compiler *c)
             int victim = -1;
             for (uint32_t a = 0; a < nactive; a++) {
                 _PyTraceRef v = active[a];
+                _PyTrace_Work.queries++;
                 _PyTraceLoc l = c->loc[v];
                 int suits = xmm ? l.where == _PyTRACE_LOC_XMM
                                 : l.where == _PyTRACE_LOC_GPR &&
@@ -875,14 +889,14 @@ allocate(compiler *c)
                 /* A victim has held a register since its definition: its
                  * slot is new, no free slot is known free that far back */
                 c->loc[v] = (_PyTraceLoc){_PyTRACE_LOC_SPILL, 0, (uint16_t)c->nspills++};
-                spilled[nspilled++] = v;
+                SPILL(v);
                 active[victim] = active[--nactive];
             }
         }
         if (reg < 0) {
             uint16_t slot = nfree ? free_slots[--nfree] : (uint16_t)c->nspills++;
             c->loc[k] = (_PyTraceLoc){_PyTRACE_LOC_SPILL, 0, slot};
-            spilled[nspilled++] = (_PyTraceRef)k;
+            SPILL(k);
         }
         else if (xmm) {
             c->loc[k] = (_PyTraceLoc){_PyTRACE_LOC_XMM, (uint8_t)reg, 0};
@@ -898,14 +912,17 @@ allocate(compiler *c)
         if (c->nspills > UINT16_MAX) {
             PyMem_RawFree(calls);
             PyMem_RawFree(active);
-            PyMem_RawFree(spilled);
+            PyMem_RawFree(spill_head);
+            PyMem_RawFree(spill_next);
             PyMem_RawFree(free_slots);
             FAIL(c, "too many spill slots");
         }
     }
+#undef SPILL
     PyMem_RawFree(calls);
     PyMem_RawFree(active);
-    PyMem_RawFree(spilled);
+    PyMem_RawFree(spill_head);
+    PyMem_RawFree(spill_next);
     PyMem_RawFree(free_slots);
 }
 

@@ -177,6 +177,7 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
     }
     uint32_t loop = UINT32_MAX;
     for (uint32_t k = 0; k < ir->nins; k++) {
+        _PyTrace_Work.steps++;
         const _PyTraceIns *ins = &ir->ins[k];
         if (ins->op >= _PyTRACE_OP_COUNT) {
             return fail(msg, size, "%%%u: no op %u", k, ins->op);
@@ -860,6 +861,7 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
     pass_check pc = {.ir = ir, .n = ir->nins, .loop = UINT32_MAX, .msg = msg, .size = size};
     uint32_t n = ir->nins;
     for (uint32_t k = 0; k < n; k++) {
+        _PyTrace_Work.steps++;
         if (ir->ins[k].op == _PyTRACE_OP_trace_Loop) {
             pc.loop = k;
         }

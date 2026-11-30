@@ -185,9 +185,12 @@ def probe(call):
 
 
 def lines_of(dump):
-    """The collapsed dump's entries: (header, instructions) per line"""
+    """The collapsed dump's entries: (header, instructions) per line (the
+    dump's own header lines are not indented)"""
     out = []
-    for line in dump.splitlines()[3:]:
+    for line in dump.splitlines():
+        if not line.startswith(" "):
+            continue
         head, _, body = line.strip().partition(": ")
         out.append((head, body.split("; ") if body else []))
     return out

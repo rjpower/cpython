@@ -43,9 +43,11 @@
 #include "pycore_code.h"
 #include "pycore_dict.h"          // PyDictValues
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
+#include "pycore_initconfig.h"    // _Py_get_xoption()
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_ir.h"            // _PyIR_FbEntry()
 #include "pycore_object.h"
+#include "pycore_pystate.h"        // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*, _PyRop_Arms
 #include "pycore_trace.h"
 #include "pycore_trace_ir.h"
@@ -54,6 +56,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <wchar.h>
 
 #if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
 
@@ -2631,8 +2634,12 @@ check_log(compiler *c)
 static int
 optimize(_PyTraceIR **ir, char *why, size_t size)
 {
+    /* -X trace_dump=passes: the trace after emission and each pass */
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    const wchar_t *opt = _Py_get_xoption(&interp->config.xoptions, L"trace_dump");
+    FILE *dump = opt != NULL && wcscmp(opt, L"trace_dump=passes") == 0 ? stderr : NULL;
     _PyTraceOptStats stats = (*ir)->opt;
-    if (_PyTracePasses_Run(ir, _PyTraceOpt_Passes(), &stats, NULL, why, size) < 0) {
+    if (_PyTracePasses_Run(ir, _PyTraceOpt_Passes(), &stats, dump, why, size) < 0) {
         return -1;
     }
     (*ir)->opt = stats;
@@ -2760,8 +2767,10 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     }
     c.analysis = 0;
     reset_frame_state(&c);
+    uint64_t work = _PyTraceWork_Total();
     status = c.side ? emit_side(&c) : emit_loop(&c);
     if (status == 0) {
+        c.em->stats.emit_work = (uint32_t)(_PyTraceWork_Total() - work);
         ir->opt = c.em->stats;
         /* The guards guard() found passed are the engine's too */
         ir->opt.guards_elided = ir->nelided;
@@ -3349,86 +3358,6 @@ _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uin
 
 /* ---- Dumps ------------------------------------------------------------ */
 
-static int
-write_ins(FILE *out, const _PyTraceIR *ir, uint32_t k)
-{
-    const _PyTraceIns *ins = &ir->ins[k];
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-    if (fprintf(out, "%%%u = %s", (unsigned)k, info->name) < 0) {
-        return -1;
-    }
-    if (ins->op == _PyTRACE_OP_obj_LoadField || ins->op == _PyTRACE_OP_obj_StoreField ||
-        ins->op == _PyTRACE_OP_obj_InitField) {
-        if (fprintf(out, " %s", _PyTrace_Fields[ins->field].name) < 0) {
-            return -1;
-        }
-    }
-    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
-    for (int i = 0; i < ins->nargs; i++) {
-        if (fprintf(out, i ? ", %%%u" : " %%%u", (unsigned)args[i]) < 0) {
-            return -1;
-        }
-    }
-    if ((ins->op == _PyTRACE_OP_trace_Const || info->ncases > 1 ||
-         (ins->imm != 0 && ins->op != _PyTRACE_OP_trace_Guard)) &&
-        fprintf(out, " #%lld", (long long)ins->imm) < 0) {
-        return -1;
-    }
-    /* A loop-carried value's kind and ownership, which the backedge's
-     * guards and the optimizer's elisions rest on */
-    if (ins->op == _PyTRACE_OP_trace_Phi && ins->rep == _PyTRACE_REP_WORD) {
-        static const char *const kinds[] = {"any", "int", "float", "index", "object", "immortal"};
-        static const char *const owns[] = {"", "owned", "borrowed", "uncounted"};
-        if (fprintf(out, " : %s %s", kinds[ins->kind % 6], owns[ins->own % 4]) < 0) {
-            return -1;
-        }
-    }
-    if (ins->snap != _PyTRACE_NO_SNAP) {
-        const _PyTraceSnap *s = &ir->snaps[ins->snap];
-        static const char *const kinds[] = {"before", "at", "raise", "cont"};
-        if (fprintf(out, " [%s w%u", kinds[s->kind % 4], (unsigned)s->word) < 0) {
-            return -1;
-        }
-        /* A committed home (stored by a trace.Flush) is s<slot>~ */
-        for (uint32_t h = 0; h < s->nhomes; h++) {
-            const _PyTraceHome *home = &ir->homes[s->homes + h];
-            if (fprintf(out, " s%u%s%%%u", (unsigned)home->slot,
-                        home->flags & _PyTRACE_HOME_COMMITTED ? "~" : "=",
-                        (unsigned)home->value) < 0) {
-                return -1;
-            }
-        }
-        for (uint32_t r = 0; r < s->nreleases; r++) {
-            if (fprintf(out, " close %%%u", (unsigned)ir->releases[s->releases + r]) < 0) {
-                return -1;
-            }
-        }
-        if (s->kind == _PyTRACE_SNAP_CONT) {
-            /* The template op it runs from, and its values: v<index>=%ref */
-            const _PyTraceCont *ct = &ir->conts[s->cont];
-            static const char *const starts[] = {"at", "case", "returned"};
-            if (fprintf(out, " from %s b%u.%u", starts[ct->start % 3], (unsigned)ct->block,
-                        (unsigned)ct->op) < 0 ||
-                (ct->start == _PyTRACE_CONT_CASE &&
-                 fprintf(out, " #%u", (unsigned)ct->ncase) < 0) ||
-                (ct->payload != _PyTRACE_NO_REF &&
-                 fprintf(out, " payload %%%u", (unsigned)ct->payload) < 0)) {
-                return -1;
-            }
-            for (uint32_t i = 0; i < ct->nvalues; i++) {
-                const _PyTraceContValue *v = &ir->cont_values[ct->values + i];
-                if (fprintf(out, " v%u=%%%u", (unsigned)v->index, (unsigned)v->value) < 0) {
-                    return -1;
-                }
-            }
-        }
-        if (fputc(']', out) == EOF) {
-            return -1;
-        }
-    }
-    return 0;
-}
-
 /* The macro chain of template location loc of handler's template */
 static const char *
 loc_chain(const _PyTraceTpl *t, int loc)
@@ -3450,6 +3379,19 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
                 (unsigned)o->loads_cse, (unsigned)o->loads_forwarded,
                 (unsigned)o->guards_elided, (unsigned)o->dups, (unsigned)o->closes,
                 (unsigned)o->pairs, (unsigned)o->dead, (unsigned)o->snaps_shared) < 0) {
+        return -1;
+    }
+    /* The work of emission and of each whole-trace pass that ran */
+    if (fprintf(out, "work: emit %u", (unsigned)o->emit_work) < 0) {
+        return -1;
+    }
+    for (int i = 0; i < _PyTrace_NPasses && i < _PyTRACE_MAX_PASSES; i++) {
+        if (o->work[i] && fprintf(out, " %s %u", _PyTrace_Passes[i].name,
+                                  (unsigned)o->work[i]) < 0) {
+            return -1;
+        }
+    }
+    if (fputc('\n', out) == EOF) {
         return -1;
     }
     /* Collapsed: one line per log entry with the instructions it gave;
@@ -3495,7 +3437,7 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
         else if (fputc(';', out) == EOF) {
             return -1;
         }
-        if (fputc(' ', out) == EOF || write_ins(out, ir, k) < 0) {
+        if (fputc(' ', out) == EOF || _PyTraceIR_WriteIns(out, ir, k) < 0) {
             return -1;
         }
     }

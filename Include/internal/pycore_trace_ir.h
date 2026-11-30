@@ -288,6 +288,8 @@ typedef struct {
     uint8_t want;
 } _PyTraceElided;
 
+#define _PyTRACE_MAX_PASSES 16
+
 /* What the passes removed (the registry's counters, Python/trace_pass.c) */
 typedef struct _PyTraceOptStats {
     uint32_t folds;             // ops that fold to a constant
@@ -299,6 +301,10 @@ typedef struct _PyTraceOptStats {
     uint32_t pairs;             // 5: own.Dup/own.Close pairs cancelled
     uint32_t dead, dead_loads;  // 6: instructions removed, loads among them
     uint32_t snaps_shared;      // guards that took the previous snapshot
+    /* The work (_PyTraceWork) of emission and of each whole-trace pass, by
+     * its index in the registry (_PyTrace_Passes) */
+    uint32_t emit_work;
+    uint32_t work[_PyTRACE_MAX_PASSES];
 } _PyTraceOptStats;
 
 typedef struct _PyTraceIR {
@@ -380,6 +386,13 @@ typedef struct {
 } _PyTraceWork;
 
 PyAPI_DATA(_PyTraceWork) _PyTrace_Work;
+
+static inline uint64_t
+_PyTraceWork_Total(void)
+{
+    return _PyTrace_Work.steps + _PyTrace_Work.visits + _PyTrace_Work.queries +
+           _PyTrace_Work.edits;
+}
 
 /* A use of a value: what holds it, and for what */
 typedef enum {
@@ -604,6 +617,11 @@ typedef struct {
 } _PyTraceCounts;
 
 PyAPI_FUNC(void) _PyTraceIR_Count(const _PyTraceIR *ir, _PyTraceCounts *counts);
+
+/* Instruction k as -X trace_dump writes it ("%k = op args [snapshot]"),
+ * and every instruction, one per line */
+PyAPI_FUNC(int) _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, uint32_t k);
+PyAPI_FUNC(int) _PyTraceIR_Write(FILE *out, const _PyTraceIR *ir);
 
 /* The op named name ("val.IntScaled", "leaf.box_i64"), or -1 */
 PyAPI_FUNC(int) _PyTrace_OpNamed(const char *name);

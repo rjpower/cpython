@@ -239,7 +239,7 @@ static int
 cse_grow(_PyTraceEmitter *em)
 {
     uint32_t cap = em->cse_cap ? em->cse_cap * 2 : 1024;
-    _PyTraceRef *table = PyMem_RawMalloc(cap * sizeof(_PyTraceRef));
+    _PyTraceRef *table = _PyTraceZone_Alloc(em->ir->zone, cap * sizeof(_PyTraceRef));
     if (table == NULL) {
         return -1;
     }
@@ -256,7 +256,6 @@ cse_grow(_PyTraceEmitter *em)
         }
         table[h] = r;
     }
-    PyMem_RawFree(em->cse);
     em->cse = table;
     em->cse_cap = cap;
     return 0;
@@ -362,7 +361,7 @@ const int _PyTrace_NRules = (int)Py_ARRAY_LENGTH(_PyTrace_Rules);
 _PyTraceEmitter *
 _PyTraceEmit_New(_PyTraceIR *ir, unsigned passes)
 {
-    _PyTraceEmitter *em = PyMem_RawCalloc(1, sizeof(_PyTraceEmitter));
+    _PyTraceEmitter *em = _PyTraceZone_Alloc(ir->zone, sizeof(_PyTraceEmitter));
     if (em == NULL) {
         return NULL;
     }
@@ -373,20 +372,6 @@ _PyTraceEmit_New(_PyTraceIR *ir, unsigned passes)
     (void)_PyTraceFacts_Init(&em->facts, ir);
     _PyTraceWrites_Begin(&em->writes, ir, &em->roots, 0);
     return em;
-}
-
-void
-_PyTraceEmit_Free(_PyTraceEmitter *em)
-{
-    if (em == NULL) {
-        return;
-    }
-    PyMem_RawFree(em->cse);
-    _PyTraceMem_Fini(em);
-    _PyTraceWrites_Fini(&em->writes);
-    _PyTraceFacts_Fini(&em->facts);
-    _PyTraceRoots_Fini(&em->roots);
-    PyMem_RawFree(em);
 }
 
 static int

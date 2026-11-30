@@ -72,7 +72,6 @@ typedef struct _PyTraceFacts {
  * memory. */
 PyAPI_FUNC(int) _PyTraceFacts_Init(_PyTraceFacts *f, const _PyTraceIR *ir);
 PyAPI_FUNC(int) _PyTraceFacts_Build(_PyTraceFacts *f, const _PyTraceIR *ir);
-PyAPI_FUNC(void) _PyTraceFacts_Fini(_PyTraceFacts *f);
 /* Apply instruction k, the next one; -1 on no memory */
 PyAPI_FUNC(int) _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k);
 

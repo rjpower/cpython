@@ -124,6 +124,7 @@ typedef struct {
 #define MAX_LEVELS (_PyTrace_MAX_DEPTH + 1)
 
 typedef struct {
+    _PyTraceZone *zone;     // the compilation's memory, the levels' homes too
     const _PyTraceLog *log;
     PyCodeObject *code;
     const _PyIRWord *words;
@@ -1626,13 +1627,6 @@ callee_field(int field)
            field == _PyTRACE_FIELD_Callee_self_present;
 }
 
-static void
-free_level(level *l)
-{
-    PyMem_RawFree(l->home);
-    l->home = NULL;
-}
-
 /* The rules for the ops of an inlined call's push and return: 1 with *r
  * set when one applies, 0 when none does, -1 on a refusal */
 static int
@@ -1705,7 +1699,6 @@ frame_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n, int64
             if (failed(c)) {
                 return -1;
             }
-            free_level(&c->lv[c->depth]);
             c->depth--;
             load_level(c);
             /* The caller is the frame now: an exit from here on resumes it
@@ -1854,10 +1847,10 @@ enter_callee(compiler *c, _PyTraceRef f, int dst)
     if (failed(c)) {
         return -1;
     }
-    /* The callee's level: the pushed slots are committed homes */
+    /* The callee's level: its arguments are dirty homes */
     int nslots = _PyFrame_NumSlotsForCodeObject(code);
-    char *mem = PyMem_RawCalloc(1, (size_t)nslots * (sizeof(_PyTraceRef) + sizeof(uint16_t) + 1)
-                                   + 16);
+    char *mem = _PyTraceZone_Alloc(c->zone, (size_t)nslots * (sizeof(_PyTraceRef) +
+                                                              sizeof(uint16_t) + 1) + 16);
     if (mem == NULL) {
         return refuse(c, "no memory");
     }
@@ -3216,22 +3209,20 @@ walk(compiler *c)
 
 /* Back to the root's level: a refused walk may stop inside a callee */
 static void
-free_levels(compiler *c)
+root_level(compiler *c)
 {
     if (c->depth == 0) {
         return;
     }
     save_level(c);
-    for (; c->depth > 0; c->depth--) {
-        free_level(&c->lv[c->depth]);
-    }
+    c->depth = 0;
     load_level(c);
 }
 
 static void
 reset_frame_state(compiler *c)
 {
-    free_levels(c);
+    root_level(c);
     c->lv[0].code_index = 0;
     c->recursion_left = _PyTRACE_NO_REF;
     c->push_frame = _PyTRACE_NO_REF;
@@ -3368,21 +3359,12 @@ optimize(_PyTraceIR **ir, char *why, size_t size)
     return 0;
 }
 
-static void
-free_compiler(compiler *c)
-{
-    free_levels(c);
-    _PyTraceEmit_Free(c->em);
-    c->em = NULL;
-    PyMem_RawFree(c->home);
-}
-
 _PyTraceIR *
-_PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, size_t size)
+_PyTrace_CompileLog(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size)
 {
-    (void)tstate;
     compiler c;
     memset(&c, 0, sizeof(c));
+    c.zone = zone;
     c.log = log;
     c.why = why;
     c.whysize = size;
@@ -3403,7 +3385,7 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     tpl_init_consts(c.consts);
     /* One block for the slot arrays */
     size_t n = (size_t)c.nslots;
-    char *mem = PyMem_RawCalloc(1, n * (3 * sizeof(_PyTraceRef) + sizeof(uint16_t) + 5) + 16);
+    char *mem = _PyTraceZone_Alloc(zone, n * (3 * sizeof(_PyTraceRef) + sizeof(uint16_t) + 5) + 16);
     if (mem == NULL) {
         (void)refuse(&c, "no memory");
         return NULL;
@@ -3420,21 +3402,13 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     c.start = log->side ? log->entries[0].word : log->header;
 
     /* The first walk, into a scratch trace */
-    _PyTraceIR *ir = _PyTraceIR_New(0);
-    if (ir == NULL) {
+    _PyTraceIR *ir = _PyTraceIR_New(zone, 0);
+    c.em = ir == NULL ? NULL : _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
+    if (c.em == NULL) {
         (void)refuse(&c, "no memory");
-        free_compiler(&c);
         return NULL;
     }
     c.ir = ir;
-    c.em = _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
-    if (c.em == NULL) {
-        _PyTraceIR_Free(ir);
-        c.ir = &scratch_check;
-        (void)refuse(&c, "no memory");
-        free_compiler(&c);
-        return NULL;
-    }
     c.analysis = 1;
     (void)_PyTraceIR_Code(ir, c.code);
     reset_frame_state(&c);
@@ -3463,32 +3437,20 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
             c.tag[slot] = kind_tag(kind_of(&c, h));
         }
     }
-    _PyTraceEmit_Free(c.em);
-    c.em = NULL;
-    _PyTraceIR_Free(ir);
     if (status < 0) {
         c.ir = &scratch_check;
-        free_compiler(&c);
         return NULL;
     }
 
     /* The second walk, into the trace */
-    ir = _PyTraceIR_New(0);
-    if (ir == NULL) {
+    ir = _PyTraceIR_New(zone, 0);
+    c.em = ir == NULL ? NULL : _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
+    if (c.em == NULL) {
         c.ir = &scratch_check;
         (void)refuse(&c, "no memory");
-        free_compiler(&c);
         return NULL;
     }
     c.ir = ir;
-    c.em = _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
-    if (c.em == NULL) {
-        _PyTraceIR_Free(ir);
-        c.ir = &scratch_check;
-        (void)refuse(&c, "no memory");
-        free_compiler(&c);
-        return NULL;
-    }
     c.analysis = 0;
     (void)_PyTraceIR_Code(ir, c.code);
     reset_frame_state(&c);
@@ -3500,12 +3462,11 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
         /* The guards guard() found passed are the engine's too */
         ir->opt.guards_elided = ir->nelided;
     }
-    free_compiler(&c);
     status = status < 0 ? -1 : optimize(&ir, why, size);
     if (status < 0) {
-        _PyTraceIR_Free(ir);
         return NULL;
     }
+    ir->opt.zone_bytes = (uint32_t)zone->used;
     return ir;
 }
 
@@ -3528,10 +3489,11 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
     /* What the optimizer removed (_PyTraceOptStats) */
     const _PyTraceOptStats *o = &ir->opt;
     if (fprintf(out, "opt: folds %u cse %u loads %u forwarded %u guards %u dups %u closes %u "
-                "pairs %u dead %u shared %u\n", (unsigned)o->folds, (unsigned)o->pure_cse,
+                "pairs %u dead %u shared %u zone %u\n", (unsigned)o->folds, (unsigned)o->pure_cse,
                 (unsigned)o->loads_cse, (unsigned)o->loads_forwarded,
                 (unsigned)o->guards_elided, (unsigned)o->dups, (unsigned)o->closes,
-                (unsigned)o->pairs, (unsigned)o->dead, (unsigned)o->snaps_shared) < 0) {
+                (unsigned)o->pairs, (unsigned)o->dead, (unsigned)o->snaps_shared,
+                (unsigned)o->zone_bytes) < 0) {
         return -1;
     }
     /* The work of emission and of each whole-trace pass that ran */
@@ -3600,9 +3562,6 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
     }
     rc = fputc('\n', out) == EOF ? -1 : 0;
 done:
-    if (known != NULL) {
-        _PyTraceFacts_Fini(&facts);
-    }
     return rc;
 }
 

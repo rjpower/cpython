@@ -57,7 +57,6 @@ typedef struct {
 PyAPI_FUNC(void) _PyTraceRoots_Begin(_PyTraceRoots *r, const _PyTraceIR *ir);
 PyAPI_FUNC(int) _PyTraceRoots_Add(_PyTraceRoots *r, uint32_t k);
 PyAPI_FUNC(int) _PyTraceRoots_Build(_PyTraceRoots *r, const _PyTraceIR *ir);
-PyAPI_FUNC(void) _PyTraceRoots_Fini(_PyTraceRoots *r);
 
 static inline _PyTraceRef
 _PyTraceRoots_Word(const _PyTraceRoots *r, _PyTraceRef v)
@@ -101,7 +100,6 @@ typedef struct {
 } _PyTraceDefUse;
 
 PyAPI_FUNC(int) _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyTraceIR *ir);
-PyAPI_FUNC(void) _PyTraceDefUse_Fini(_PyTraceDefUse *du);
 
 /* WRITES: a trace's writes by field, for "the first write after from that
  * may reach access a".  Begin() starts an empty index and Add(k) appends
@@ -157,7 +155,6 @@ PyAPI_FUNC(void) _PyTraceWrites_Begin(_PyTraceWrites *w, const _PyTraceIR *ir,
 PyAPI_FUNC(int) _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k);
 PyAPI_FUNC(int) _PyTraceWrites_Build(_PyTraceWrites *w, const _PyTraceIR *ir,
                                      const _PyTraceRoots *roots, int skip_home_keepers);
-PyAPI_FUNC(void) _PyTraceWrites_Fini(_PyTraceWrites *w);
 PyAPI_FUNC(uint32_t) _PyTraceWrites_Between(const _PyTraceWrites *w, const _PyTraceAccess *a,
                                             uint32_t from, uint32_t to, uint32_t loop,
                                             const uint8_t *removed);
@@ -253,7 +250,6 @@ _PyTraceRw_Erased(const _PyTracePass *p, uint32_t k)
 /* Start a pass over *ir: 0, or -1 on memory failure */
 PyAPI_FUNC(int) _PyTracePass_Begin(_PyTracePass *p, const _PyTraceIR *ir, unsigned mask,
                                    _PyTraceOptStats *stats);
-PyAPI_FUNC(void) _PyTracePass_End(_PyTracePass *p);
 /* The trace with the pass's edits applied: a new trace, or NULL on memory
  * failure.  Removed instructions go, values are replaced, releases of
  * replaced values and unused snapshots go, elided-guard records follow. */
@@ -398,7 +394,6 @@ PyAPI_DATA(const _PyTraceRule) _PyTrace_Rules[];
 PyAPI_DATA(const int) _PyTrace_NRules;
 
 PyAPI_FUNC(_PyTraceEmitter *) _PyTraceEmit_New(_PyTraceIR *ir, unsigned passes);
-PyAPI_FUNC(void) _PyTraceEmit_Free(_PyTraceEmitter *em);
 /* Append proto with args, or what a rule made of it: a value,
  * _PyTRACE_DROPPED, or NO_REF with ir->error set on failure */
 PyAPI_FUNC(_PyTraceRef) _PyTraceEmit(_PyTraceEmitter *em, const _PyTraceIns *proto,
@@ -439,7 +434,6 @@ extern _PyTraceRef _PyTraceRule_Forward(_PyTraceEmitter *em, _PyTraceIns *proto,
 extern _PyTraceRef _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyTraceIns *proto,
                                         _PyTraceRef *args);
 extern int _PyTraceMem_Note(_PyTraceEmitter *em, _PyTraceRef k);
-extern void _PyTraceMem_Fini(_PyTraceEmitter *em);
 
 #ifdef __cplusplus
 }

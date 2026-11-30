@@ -452,6 +452,11 @@ extern void _PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log);
 /* The thread's last log, or NULL */
 PyAPI_FUNC(const _PyTraceLog *) _PyTrace_LastLog(PyThreadState *tstate);
 
+/* The memory of the thread's compilations, which its recorder keeps between
+ * them, or NULL (pycore_trace_zone.h) */
+struct _PyTraceZone;
+PyAPI_FUNC(const struct _PyTraceZone *) _PyTrace_Zone(PyThreadState *tstate);
+
 /* The name of a status, for dumps and tests */
 PyAPI_FUNC(const char *) _PyTrace_StatusName(int status);
 
@@ -470,6 +475,7 @@ extern void _PyTrace_ClearThread(PyThreadState *tstate);
 
 #ifdef _PY_JIT_SUPPORTED
 struct _PyTraceIR;
+struct _PyTraceZone;
 
 /* Why handler's arm is not traceable ("" if it is); *calls is whether it
  * calls a row that runs Python or enters a frame, which the recorder logs as
@@ -482,8 +488,10 @@ PyAPI_FUNC(const char *) _PyTrace_TemplateReason(int handler, int *calls);
 extern int _PyTrace_InlinesCall(int handler);
 
 /* Compile a closed log of a loop with no frame events into a verified
- * trace, or return NULL with the cause in why (no exception is set) */
-PyAPI_FUNC(struct _PyTraceIR *) _PyTrace_CompileLog(PyThreadState *tstate,
+ * trace, or return NULL with the cause in why (no exception is set).  The
+ * trace and everything the compilation makes live in zone, until the
+ * caller resets it. */
+PyAPI_FUNC(struct _PyTraceIR *) _PyTrace_CompileLog(struct _PyTraceZone *zone,
                                                     const _PyTraceLog *log,
                                                     char *why, size_t size);
 
@@ -607,12 +615,23 @@ typedef struct {
     uint8_t end;            // a trace.Link exit
 } _PyTraceExitInfo;
 
+/* The stress state that the code reads: exits' countdown and PRNG, deopt's
+ * byte per exit (taken[nexits]) */
+typedef struct {
+    uint32_t countdown;
+    uint32_t seed;
+    uint8_t *taken;
+} _PyTraceStress;
+
+/* A compiled trace is one block (PyMem_Raw): this header and its name, the
+ * root's words, the exits and their homes, releases and continuations, and
+ * the stress state.  _PyCompiledTrace_Free() frees it with its code. */
 typedef struct _PyCompiledTrace {
     _PyTrace base;          // entry, free, the words of its codes
     _PyJitCode code;        // the block: code, then the unwind frame
     _PyJitUnwindEntry unwind;
     PyCodeObject *root;     // borrowed
-    PyCodeObject **inlined; // strong: the codes it inlines
+    PyCodeObject **inlined; // strong: the codes it inlines (in the block)
     uint32_t ninlined;
     uint32_t anchor;        // the word it starts at: a loop's header, a side
                             // trace's first word
@@ -628,13 +647,7 @@ typedef struct _PyCompiledTrace {
     uint32_t seen_iters;
     uint32_t window_exits;
     uint8_t stress;         // the _PyTraceMode it was compiled under
-    /* The stress state that the code reads: exits' countdown and PRNG,
-     * deopt's byte per exit (taken[nexits]) */
-    struct {
-        uint32_t countdown;
-        uint32_t seed;
-        uint8_t *taken;
-    } *stress_state;
+    _PyTraceStress *stress_state;
     char name[];            // "py::trace:<qualname>:<filename>:<word>"
 } _PyCompiledTrace;
 

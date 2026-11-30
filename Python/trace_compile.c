@@ -1996,8 +1996,41 @@ admits(compiler *c, const _PyTraceTpl *t)
     return 1;
 }
 
+/* Whether the logged facts satisfy t's admission facts */
+static int
+facts_admit(compiler *c, const _PyTraceTpl *t)
+{
+    for (int i = 0; i < t->nadmits; i++) {
+        const _PyTraceTplAdmit *a = &tpl_admits[t->admits + i];
+        for (int m = 0; m < c->entry->nfacts; m++) {
+            const _PyTraceFact *f = &c->entry->facts[m];
+            if (f->operand == a->position && !fact_holds(f, a->fact, (uintptr_t)a->type)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* The template of the generic arm of handler's family (the arm with
+ * candidates), or NULL */
+static const _PyTraceTpl *
+generic_template(int handler)
+{
+    int family = _PyRop_Arms[handler - ROP_FIRST_HANDLER].family;
+    for (int i = 0; i < ROP_NUM_ARMS; i++) {
+        if (_PyRop_Arms[i].family == family && tpl_templates[i].ncands > 0) {
+            return &tpl_templates[i];
+        }
+    }
+    return NULL;
+}
+
 /* The template to expand for the logged word: its arm's, or for a generic
- * arm the first candidate, in the adaptation's order, that admits it */
+ * arm the first candidate, in the adaptation's order, that admits it.  A
+ * word whose arm's admission facts the log contradicts missed: the
+ * family's generic arm ran it (as _PyEval_JitMiss does), which the log
+ * compiles as that arm's admitted candidate. */
 static const _PyTraceTpl *
 template_for_entry(compiler *c)
 {
@@ -2005,6 +2038,12 @@ template_for_entry(compiler *c)
     if (t == NULL) {
         (void)refuse(c, "handler %u has no arm", (unsigned)c->entry->arm);
         return NULL;
+    }
+    if (t->traceable && t->ncands == 0 && !facts_admit(c, t)) {
+        const _PyTraceTpl *g = generic_template(c->entry->arm);
+        if (g != NULL) {
+            t = g;
+        }
     }
     if (t->traceable || t->ncands == 0) {
         if (!t->traceable) {

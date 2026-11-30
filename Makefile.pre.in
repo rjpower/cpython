@@ -544,9 +544,11 @@ PYTHON_OBJS=	\
 		Python/trace_exit.o \
 		Python/trace_analysis.o \
 		Python/trace_dce.o \
+		Python/trace_eval.o \
 		Python/trace_facts.o \
+		Python/trace_fold.o \
 		Python/trace_ir.o \
-		Python/trace_opt.o \
+		Python/trace_mem.o \
 		Python/trace_pass.o \
 		Python/trace_rc.o \
 		Python/trace_rewrite.o \
@@ -3351,7 +3353,8 @@ Python/generated_jit_stencils.h: Python/jit_stencils.o $(srcdir)/Tools/jit/stenc
 Python/jit_support.o: Python/generated_jit_stencils.h
 Python/trace_ir.o: $(srcdir)/Python/generated_trace_ops.c.h
 
-Python/trace_compile.o: $(srcdir)/Python/generated_trace_templates.h
+Python/trace_compile.o Python/trace_eval.o: $(srcdir)/Python/generated_trace_templates.h \
+	$(srcdir)/Python/trace_template.h
 
 # Run reindent on the library
 .PHONY: reindent

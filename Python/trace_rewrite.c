@@ -47,6 +47,7 @@ _PyTracePass_Begin(_PyTracePass *p, const _PyTraceIR *ir, unsigned mask,
         return -1;
     }
     for (uint32_t k = 0; k < n; k++) {
+        _PyTrace_Work.steps++;
         p->subst[k] = (_PyTraceRef)k;
         p->snap_of[k] = ir->ins[k].snap;
         p->members[k] = p->members_tail[k] = (_PyTraceRef)k;
@@ -383,6 +384,7 @@ _PyTraceRw_Commit(_PyTracePass *p)
     }
     _PyTraceIR *out = c.out;
     for (uint32_t k = 0; k < n; k++) {
+        _PyTrace_Work.steps++;
         if (c.to[k] != _PyTRACE_NO_REF && ir->ins[k].op == _PyTRACE_OP_trace_Phi) {
             _PyTraceRef back = _PyTraceRw_Resolve(p, _PyTraceIR_Args(ir, &ir->ins[k])[1]);
             out->operands[out->ins[c.to[k]].args + 1] = c.to[back];

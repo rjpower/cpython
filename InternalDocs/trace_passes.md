@@ -1,0 +1,309 @@
+# The trace compiler's passes
+
+This guide describes the trace IR that the tracing JIT optimizes, the
+framework its passes are written in, and how to add a pass.  The design is
+`pyjit/design/jit.md` §4.3 and §6; the IR is declared in
+`Include/internal/pycore_trace_ir.h` and the framework in
+`Include/internal/pycore_trace_pass.h`.
+
+```mermaid
+flowchart LR
+    log[path log] --> compile[log compiler<br>trace_compile.c]
+    compile -->|_PyTraceEmit| emitter[emitter and rules<br>trace_fold.c, trace_mem.c]
+    emitter --> trace[trace]
+    trace --> passes[whole-trace passes<br>trace_rc.c, trace_dce.c, trace_share.c]
+    passes --> compact[compact]
+    compact --> verify[verifier and pass 7<br>trace_verify.c]
+    verify --> backend[allocation and code<br>trace_x64.c]
+```
+
+## The IR's units
+
+**Instructions and values.**  A trace is a sequence of instructions in SSA
+order: instruction *k* (`_PyTraceIns`) defines the value `%k`, a 16-bit
+`_PyTraceRef`.  An instruction names its op, its operands (a range of
+`ir->operands`), an immediate `imm`, a field for field ops, and a snapshot
+if it can exit.  A trace has at most one loop, so every earlier
+instruction dominates every later one: a pass needs no dominator tree, and
+"defined before" means "numbered lower".
+
+**Reps, kinds and ownership.**  Each value has a machine form (its rep: a
+PyValue word, a pointer, an integer, a double, ...), what is known of a
+word's class (its kind, jit.md 4.6) and an ownership state (jit.md 4.7).
+An *owned* word holds one count, which exactly one instruction or exit
+gives up: an `own.Close`, an instruction that *takes* the operand, or a
+snapshot's release.  A *borrowed* word holds none; its *keeper* is the
+value that keeps it alive.  An *uncounted* word is an inline number, NULL
+or an immortal.  `own.Dup` makes an owned word of any word.
+
+**Effects and the op table.**  Ops come from the op table
+(`Include/internal/pycore_trace_ops.h`, generated from the `.rop` model).
+Each op's row (`_PyTrace_Ops[op]`) states its effects (reads, writes,
+allocates, raises, releases, runs Python, polls), its operands' reps, its
+cases, and the facts it requires of its operands and ensures of its
+results.  A pass decides what it may move or remove from these, never from
+the op's name.
+
+**Guards and fused cases.**  `trace.Guard` on a Bool leaves through its
+snapshot when the Bool is false.  An op with cases (an overflow check, a
+row called out of line) follows one case, `imm`; every other case leaves
+through the instruction's snapshot: the guard is fused into the op
+(jit.md 6.4).
+
+**Snapshots.**  A snapshot (`_PyTraceSnap`) is the interpreter state an
+exit restores (jit.md 6.5): the word to resume at; the homes the trace has
+written since its entry, each with its value, either *dirty* (the exit
+stores it) or *committed* (a `trace.Flush` already stored it); and the
+*releases*, owners the trace holds that the interpreter state does not,
+which the exit closes after it writes the homes.  Instructions may share a
+snapshot.
+
+**Continuations.**  A continuation snapshot (CONT) resumes inside a word:
+its exit runs the rest of the word's template in the evaluation mode
+(`Python/trace_eval.c`), given the payload of the case taken and the
+captured template values.
+
+**The loop.**  `trace.Loop` marks the loop header.  The `trace.Phi`
+instructions after it name each carried value's entry value (operand 0)
+and its backedge value (operand 1, defined after the phi).  A question
+about the writes between two positions counts the whole body when the
+range crosses the header, since the body runs again before the next use.
+
+## The framework
+
+### The walker
+
+`_PyTraceUses` is the one enumeration of every value an instruction holds:
+its operands, its keeper, then its snapshot's homes, releases, payload and
+captures.  Each use has a role (`_PyTRACE_USE_ARG`, `KEEPER`, `HOME`,
+`COMMITTED`, `RELEASE`, `PAYLOAD`, `CAPTURE`), an index, whether the
+instruction takes the owner, and `at`, where the trace stores the
+reference.
+
+```c
+_PyTraceUses it;
+_PyTraceUse u;
+_PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
+while (_PyTraceUses_Next(&it, &u)) {
+    ...
+}
+```
+
+`_PyTRACE_USES_OPERANDS` or `_PyTRACE_USES_SNAPSHOT` restricts the walk,
+and `_PyTraceUses_Snap()` walks one snapshot.  Naming, refcount pairing,
+dead code, compaction, allocation, use counts, the verifier and pass 7 all
+use it, so a new kind of reference is added to the walker once and every
+consumer sees it.
+
+A pass steps over instructions only with `_PyTracePass_ForIns(p, k)` and
+`_PyTracePass_ForInsBackward(p, k)`.
+
+### Analyses
+
+A pass asks analyses rather than scanning the trace.  Each is built on
+first request (`_PyTracePass_Roots()`, `_PyTracePass_Facts()`,
+`_PyTracePass_DefUse()`, `_PyTracePass_Writes()`), answers each query in
+O(1) or O(log n), and is valid until the driver commits the pass's edits.
+The registry states which analyses a pass `requires` and which its edits
+`preserve`.
+
+| Analysis | Question | Build | Query |
+|---|---|---|---|
+| ROOTS | the value at the start of a chain of views: the word an `own.Dup` copies, the object a `val.AsObject` views, the pointer a borrowed word views | one walk | O(1) |
+| FACTS | what is known of a value at a position: its tag class, exact type, truth, whether it is uncounted (`Python/trace_facts.c`) | one walk | O(1) |
+| USES | each value's uses in trace order, with role and take | two walks (count, fill) | O(1) per use |
+| WRITES | the first write between two positions that may reach an access | one walk | O(log n), at most `_PyTRACE_WRITES_BUDGET` runs |
+
+Every FACTS query names a position: a fact that instruction *j*
+establishes holds at `at` when *j* < `at`.  Facts are of values, never of
+memory, so a fact never dies.
+
+WRITES keeps each field's writes in order, cut into runs of one object,
+and each object's stores by constant index, by variable index and in all.
+A query finds the stores of the access's own object by binary search and
+decides each other object's run once.  After `_PyTRACE_WRITES_BUDGET` runs
+it stops and answers "may write", the conservative answer for every
+caller: no forwarding, no pair cancelled, a refusal in the verifier.
+
+The emitter keeps ROOTS, FACTS and WRITES as it appends (`Begin` or
+`Init`, then `Add(k)` for each instruction).
+
+### The rewriter
+
+A whole-trace pass reads a trace that does not change while it runs, and
+records its edits in side tables:
+
+- `_PyTraceRw_Replace(p, old, new)`: every use of `old` is a use of `new`;
+- `_PyTraceRw_Erase(p, k)`: instruction *k* goes;
+- `_PyTraceRw_ShareSnap(p, k, s)`: *k* exits through snapshot *s*;
+- `_PyTraceRw_InsertBefore(p, k, proto, args)`: a new instruction before
+  *k*, whose value later inserts and `Replace` may use.
+
+`_PyTraceRw_Resolve(p, v)` says what `v` became.  USES stays consistent
+with `Replace` and `Erase`: `_PyTracePass_UsesOf(p, &it, v)` walks the
+uses of `v` and of every value replaced by it.  After the pass the driver
+commits the edits in one compaction (`_PyTraceRw_Commit()`), which drops
+the releases of replaced values and the unused snapshots and renumbers the
+trace.  Since nothing moves while the pass runs, positions and `at`
+pointers stay valid, and no edit costs a shift.
+
+### Rules at emission
+
+Most reductions need only an instruction's operands and what is known
+before it.  They are rules, which the emitter runs on each instruction as
+the log compiler emits it (`_PyTraceEmit()`), in LuaJIT's FOLD form.  A
+rule `fn(em, proto, args)` returns:
+
+- a value: the instruction is that earlier value (a constant, the
+  instruction that computes the same, the value a store left);
+- `_PyTRACE_DROPPED`: an instruction with no result that need not run (a
+  guard the trace has proven);
+- `_PyTRACE_RULE_NEXT`: try the next rule;
+- `_PyTRACE_RULE_RETRY`, after rewriting `*proto` and `args` in place: run
+  the rules again on the new instruction, at most `_PyTRACE_RULE_DEPTH`
+  times.
+
+If no rule answers, the emitter appends the instruction.  The rule table
+(`_PyTrace_Rules[]` in `Python/trace_fold.c`) gives each rule's op (or a
+class: `_PyTRACE_RULE_ANY`, `_PyTRACE_RULE_ANY_PURE`,
+`_PyTRACE_RULE_ANY_TEST`), its pass's mask bit, whether it is
+*operands-only*, and its function.  An operands-only rule does not depend
+on memory, so the log compiler may ask it (`_PyTraceEmit_Try()`) before it
+prepares an impure instruction's flush or snapshot.  A rule with bit 0 is
+mandatory lowering.
+
+| Rule | Op | Pass | Does |
+|---|---|---|---|
+| evaluate | pure | mandatory | computes a pure op that has no lowering |
+| fold_const | pure | fold | constant operands give a constant |
+| fold_test | test rows | fold | a test that the operands' facts decide |
+| cse | any | cse | a pure instruction already in the trace |
+| guard | `trace.Guard` | guards | a guard repeated or proven by facts |
+| init_field | `obj.LoadField` | forward | a load of a field the trace initialized |
+| forward | `obj.LoadField` | forward | a load after a store that no write can reach |
+| load_cse | `obj.LoadField` | load_cse | a load after a load that no write can reach |
+
+### Whole-trace passes and the registry
+
+A reduction that needs later instructions (a close that cancels an
+earlier dup; an instruction that nothing later uses) is a whole-trace
+pass.  The registry `_PyTrace_Passes[]` in `Python/trace_pass.c` lists
+the passes of both forms in pipeline order:
+
+| Pass | Bit | Form | Cost | Requires | Counters |
+|---|---|---|---|---|---|
+| fold | 32 | rules | linear | FACTS | `folds` |
+| cse | 64 | rules | linear | | `pure_cse` |
+| guards | 128 | rules | linear | FACTS | `guards_elided` |
+| load_cse | 1 | rules | n log n | ROOTS, WRITES | `loads_cse` |
+| forward | 2 | rules | n log n | ROOTS, WRITES | `loads_forwarded` |
+| refcount | 4 | trace | n log n | ROOTS, FACTS, USES, WRITES | `dups`, `closes`, `pairs` |
+| dce | 8 | trace | linear | | `dead`, `dead_loads` |
+| share | 16 | trace | linear | | `snaps_shared` |
+| compact | mandatory | trace | linear | | |
+| verify | mandatory | trace | n log n | ROOTS, FACTS, WRITES | |
+
+A pass with a bit is optional and runs when its bit is in the mask.
+`_PyTraceOpt_SetPasses()` (the test hook
+`_testinternalcapi.trace_set_passes`) sets the mask; mask 0 switches off
+every optional reduction and leaves the mandatory lowering, the
+compaction and the verifier.  For each whole-trace pass the driver
+(`_PyTracePasses_Run()`):
+
+1. begins a `_PyTracePass` over the trace;
+2. runs the pass;
+3. commits its edits, if it made any;
+4. records its work in `_PyTraceOptStats.work[i]`;
+5. with `-X trace_dump=passes`, writes the trace to stderr;
+6. in a build with assertions, runs the verifier and pass 7 on the
+   result, and refuses the trace, naming the pass, if they fail.
+
+The emitter's work is in `_PyTraceOptStats.emit_work`.
+`_testinternalcapi.trace_compile_last()["opt"]` gives the counters, and
+the work by pass name under `"work"`.
+
+## Cost
+
+**The rule.**  Every pass is linear or n log n in the trace's length and
+its recovery payload (the snapshots' references), by construction.  A
+pass reaches instructions only through `_PyTracePass_ForIns()` and the
+walker, and asks analyses whose queries cost O(1) or O(log n).  It does not
+loop over the trace inside a loop over the trace, and it does not scan
+`ir->ins` or a snapshot's arrays directly.  A question that would need a
+scan becomes a new analysis, or a new query on an existing one.
+
+**How work is counted.**  `_PyTrace_Work` counts the framework's
+primitives: *steps*, the instructions passes step over with
+`_PyTracePass_ForIns`; *visits*, the uses the walker gives; *queries*,
+analysis queries and the index entries they look at; and *edits*, the
+rewriter's edits and the emitter's appends.  A pass's work is the
+difference across its run.  Counting primitives rather than time makes the
+test exact and free of noise.  It also means that a pass which reads the
+trace some other way escapes the count, which is why the rule above is a
+rule.
+
+**The scaling test.**  `Lib/test/test_trace_passes.py` builds traces of
+five shapes at sizes n, 4n and 16n:
+
+- a chain of `own.Dup`, each closing the one before;
+- stores into an object's constant indices, each followed by loads of
+  another index;
+- owners held across many guards and their snapshots;
+- a shared DAG under a repeated guard;
+- many values live at once (the allocator's spills).
+
+It runs every registered pass, and the backend's register allocator, on
+each, and fails if a 4x step grows the work more than 6x: n log n gives
+about 5x at these sizes, quadratic 16x.  It also compiles a long unpack
+loop from Python at three sizes and checks the work of emission and of
+each pass.  A pass gets this test by being in the registry.
+
+## Debugging
+
+- `-X trace_dump=passes` writes, for every compiled trace, a line
+  `pytrace-pass NAME instructions N snapshots M work W` and the trace,
+  after emission and after each pass.
+- `-X trace_dump` and `-X trace_dump=full` write the final trace, one line
+  per log entry or one per instruction.
+- `_testinternalcapi.trace_optimize(ins, snaps, mask, kernel)` replays a
+  hand-built trace through the emitter and the passes;
+  `trace_pass_work(ins, snaps, name, kernel)` gives one pass's work;
+  `trace_verify(ins, snaps, kernel)` runs the verifier.
+- In a build with assertions, a pass that breaks an invariant fails at
+  that pass with the verifier's message ("after dce: ...").
+
+## Adding a pass
+
+Start from `Python/trace_pass_template.c.txt`, a whole-trace pass with
+the parts every pass has.  A reduction that needs only an instruction's
+operands and what is known before it is a rule instead: a function in
+`Python/trace_fold.c` (or `Python/trace_mem.c` for memory) and a row in
+`_PyTrace_Rules[]`.
+
+### The checklist
+
+1. **Form.**  Write a rule if the earlier trace decides the reduction;
+   write a whole-trace pass only if it needs later instructions.
+2. **Effects.**  Decide what may move or go from the op table's effects
+   and facts, never from op names, so that a new row is handled.
+3. **Ownership.**  After the edit every owned value still has exactly one
+   consumer on every path, exits included: a removed close needs its dup
+   removed too, and a replaced owner's releases go at the commit.
+4. **Snapshots.**  An edit that removes or moves an instruction that can
+   exit keeps every exit's homes and releases right.  Walk them with
+   `_PyTraceUses`.
+5. **Cost.**  Reach instructions only through `_PyTracePass_ForIns` and
+   the walker; ask analyses; add a query rather than a scan.
+6. **Registry.**  Add a row: the name, a new mask bit (and its constant in
+   `Lib/test/test_trace_opt.py`), the form, the cost class, `requires`,
+   `preserves`, the run function and the names of its counters in
+   `_PyTraceOptStats`.  Declare the run function in
+   `pycore_trace_pass.h` and add the file to `Makefile.pre.in`.
+7. **Tests.**  `test_trace_passes` now runs the pass on the five shapes.
+   Add a case to `test_trace_opt` that the pass changes, check the
+   differential tests (each loop's results with the pass on and off), and
+   add a shape to `test_trace_passes` if the pass has a costly input that
+   the five do not cover.
+8. **Check.**  Run the `test_trace_*` modules on a build with assertions,
+   with `PYTHON_JIT=always` and `PYTHON_TRACE` set to `always`, `exits`
+   and `deopt`, and read one kernel's `-X trace_dump=passes`.

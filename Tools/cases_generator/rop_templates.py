@@ -1377,7 +1377,7 @@ typedef struct {
     uint8_t prior;
 } _PyTraceTplOperand;
 
-/* A value of a template (tpl_values): its _PyTraceRep, whether it is an
+/* A value of a template (_PyTrace_TplValues): its _PyTraceRep, whether it is an
  * owner, and the _PyTraceKind its row ensures */
 #define _PyTRACE_TPLV_REP(v) ((v) & 15)
 #define _PyTRACE_TPLV_OWNED(v) (((v) >> 4) & 1)
@@ -1487,7 +1487,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     # headers that the compiler does not include
     used = {a[1] for a in args if a[0] is Arg.CONST}
     used |= {t.member_value for t in tpls if t.traceable and t.member != 0xFF}
-    out.write("static void\ntpl_init_consts(int64_t *c)\n{\n")
+    out.write("static inline void\ntpl_init_consts(int64_t *c)\n{\n")
     for expr, k in pool.consts.items():
         if k in used:
             out.write(f"    c[{k}] = (int64_t)({expr});\n")
@@ -1495,28 +1495,43 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     for t in tpls:
         # The reasons join the strings before they are written
         pool.string(t.reason)
-    out.write("static const char *const tpl_strings[] = {\n")
+    # The tables are declared here and defined in the one file that defines
+    # _PyTRACE_TPL_TABLES (Python/trace_compile.c); the evaluation mode
+    # (Python/trace_eval.c) reads them too
+    tables = [("char *const", "_PyTrace_TplStrings"),
+              ("_PyTraceTplOp", "_PyTrace_TplOps"), ("_PyTraceTplArg", "_PyTrace_TplArgs"),
+              ("_PyTraceTplEdge", "_PyTrace_TplEdges"),
+              ("_PyTraceTplBlock", "_PyTrace_TplBlocks"), ("uint16_t", "_PyTrace_TplParams"),
+              ("uint16_t", "_PyTrace_TplValues"),
+              ("_PyTraceTplOperand", "_PyTrace_TplOperands"),
+              ("_PyTraceTplLoc", "_PyTrace_TplLocs"), ("uint16_t", "_PyTrace_TplCandidates"),
+              ("_PyTraceTplAdmit", "_PyTrace_TplAdmits")]
+    for ctype, name in tables:
+        out.write(f"extern const {ctype} {name}[];\n")
+    out.write("extern const _PyTraceTpl _PyTrace_Templates[ROP_NUM_ARMS];\n\n"
+              "#ifdef _PyTRACE_TPL_TABLES\n\n")
+    out.write("const char *const _PyTrace_TplStrings[] = {\n")
     for s in pool.strings:
         out.write(f'    "{s}",\n')
     out.write("};\n\n")
 
     def table_of(ctype: str, name: str, rows: list[str]) -> None:
-        out.write(f"static const {ctype} {name}[] = {{\n")
+        out.write(f"const {ctype} {name}[] = {{\n")
         for r in rows or ["{0}"]:
             out.write(f"    {r},\n")
         out.write("};\n\n")
 
-    table_of("_PyTraceTplOp", "tpl_ops", ops)
-    table_of("_PyTraceTplArg", "tpl_args", [arg_text(a) for a in args])
-    table_of("_PyTraceTplEdge", "tpl_edges", edges)
-    table_of("_PyTraceTplBlock", "tpl_blocks", blocks)
-    table_of("uint16_t", "tpl_params", [str(p) for p in params])
-    table_of("uint16_t", "tpl_values", values)
-    table_of("_PyTraceTplOperand", "tpl_operands", operands)
-    table_of("_PyTraceTplLoc", "tpl_locs", locs)
-    table_of("uint16_t", "tpl_candidates", cands)
-    table_of("_PyTraceTplAdmit", "tpl_admits", admits)
-    out.write("static const _PyTraceTpl tpl_templates[ROP_NUM_ARMS] = {\n")
+    table_of("_PyTraceTplOp", "_PyTrace_TplOps", ops)
+    table_of("_PyTraceTplArg", "_PyTrace_TplArgs", [arg_text(a) for a in args])
+    table_of("_PyTraceTplEdge", "_PyTrace_TplEdges", edges)
+    table_of("_PyTraceTplBlock", "_PyTrace_TplBlocks", blocks)
+    table_of("uint16_t", "_PyTrace_TplParams", [str(p) for p in params])
+    table_of("uint16_t", "_PyTrace_TplValues", values)
+    table_of("_PyTraceTplOperand", "_PyTrace_TplOperands", operands)
+    table_of("_PyTraceTplLoc", "_PyTrace_TplLocs", locs)
+    table_of("uint16_t", "_PyTrace_TplCandidates", cands)
+    table_of("_PyTraceTplAdmit", "_PyTrace_TplAdmits", admits)
+    out.write("const _PyTraceTpl _PyTrace_Templates[ROP_NUM_ARMS] = {\n")
     for t, h in heads:
         walked = walked_template(t)
         out.write(f"    [{t.handler} - ROP_FIRST_HANDLER] = {{\"{t.arm}\", {int(t.traceable)}, "
@@ -1528,7 +1543,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
                   f"{h['ops']}, {h['args']}, {h['edges']}, {h['blocks']}, {h['params']}, "
                   f"{h['values']}, {h['operands']}, {h['locs']}, {h['cands']}, "
                   f"{h['admits']}}},\n")
-    out.write("};\n\n")
+    out.write("};\n\n#endif  // _PyTRACE_TPL_TABLES\n\n")
     out.write("/* The kind guard of each tag class: the row and its arity */\n")
     for tag, (op, n) in info["kind_guards"].items():
         out.write(f"#define _PyTRACE_TPL_GUARD_{tag} {op}\n"

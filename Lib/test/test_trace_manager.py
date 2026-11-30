@@ -205,6 +205,135 @@ class TestPolicy(unittest.TestCase):
 
 
 @unittest.skipUnless(AVAILABLE, "the JIT is not available")
+class TestDefaultModeRules(unittest.TestCase):
+    """The rules of the default mode (PYTHON_TRACE=on) that stop a trace that
+    would lose from running.  The test modes trace everything."""
+
+    SHAPES = """
+        def callee(x):
+            return x + 1
+
+        def calls_python(n):
+            s = 0
+            for i in range(n):
+                s = callee(s)
+            return s
+
+        def calls_builtin(n):
+            s = 0
+            for i in range(n):
+                s += abs(i)
+            return s
+
+        def gen():
+            yield 1
+            yield 2
+
+        def enters_generator(n):
+            s = 0
+            for i in range(n):
+                for x in gen():
+                    s += x
+            return s
+
+        def alternates(n):
+            # leaves its trace every third iteration
+            s = 0
+            for i in range(n):
+                if i % 3 == 0:
+                    s += 5
+                s += i
+            return s
+
+        def drive(fn, rounds=100):
+            t.trace_configure(10, 0)
+            before = t.trace_aborts()
+            for _ in range(rounds):
+                fn(300)
+            after = t.trace_aborts()
+            entries = [(e[1], e[2], e[5]) for e in t.trace_entries(fn.__code__)]
+            return entries, {k: v - before.get(k, 0) for k, v in after.items()
+                             if v != before.get(k, 0)}
+    """
+
+    def test_a_call_into_python_ends_the_recording(self):
+        got = run(self.SHAPES, """
+            print((drive(calls_python), drive(calls_builtin)))
+        """, jit="always", trace="on")
+        (entries, aborts), (builtin_entries, builtin_aborts) = got
+        # Each attempt aborts at the callee's entry; the fourth blacklists
+        self.assertEqual(entries, [(BLACKLISTED, 4, False)])
+        self.assertEqual(aborts.get("call"), 4)
+        # A call to a C function stays in the trace
+        self.assertEqual(builtin_entries, [(COMPILED, 0, True)])
+        self.assertNotIn("call", builtin_aborts)
+
+    def test_the_test_modes_trace_calls(self):
+        for trace in ("always", "exits", "deopt"):
+            with self.subTest(trace=trace):
+                got = run(self.SHAPES, """
+                    print(drive(calls_python))
+                """, jit="always", trace=trace)
+                entries, aborts = got
+                self.assertEqual(entries, [(COMPILED, 0, True)])
+                self.assertNotIn("call", aborts)
+
+    def test_a_generator_blacklists_the_loop_at_the_first_abort(self):
+        got = run(self.SHAPES, """
+            print(drive(enters_generator))
+        """, jit="always", trace="on")
+        entries, aborts = got
+        self.assertEqual({(state, has_trace) for state, _, has_trace in entries},
+                         {(BLACKLISTED, False)})
+        # One attempt per backedge of the loop: not four
+        self.assertEqual(aborts.get("generator"), len(entries))
+
+    def test_a_generator_abort_leaves_the_loop_in_its_unit(self):
+        # The recording that meets the generator ends there.  The loop's
+        # frame must not stay in the observing evaluator, which hands
+        # nothing to a unit: afterwards each pass through gen_return goes on
+        # in the unit, a hand-off from the evaluator
+        for trace in ("on", "always"):
+            with self.subTest(trace=trace):
+                got = run(self.SHAPES, """
+                    t.trace_configure(10, 0)
+                    enters_generator(5000)
+                    before = t.jit_stats()["handoffs"]
+                    enters_generator(5000)
+                    print(t.jit_stats()["handoffs"] - before)
+                """, jit="always", trace=trace)
+                self.assertGreaterEqual(got, 4000)
+
+    def test_the_test_modes_retry_a_generator(self):
+        got = run(self.SHAPES, """
+            print(drive(enters_generator))
+        """, jit="always", trace="always")
+        entries, aborts = got
+        self.assertGreaterEqual(aborts.get("generator"), 4)
+
+    def test_a_tree_that_exits_more_than_it_iterates_is_unlinked(self):
+        got = run(self.SHAPES, """
+            print((drive(alternates), drive(loop)))
+        """, jit="always", trace="on")
+        (entries, aborts), (steady_entries, steady_aborts) = got
+        # A third of the iterations leave the trace: its window of 1024
+        # exits spans about 3000 passes, under 4 per exit
+        self.assertEqual(entries, [(BLACKLISTED, 4, False)])
+        self.assertEqual(aborts.get("thrash"), 1)
+        # A loop that runs hundreds of iterations per exit keeps its trace
+        self.assertEqual(steady_entries, [(COMPILED, 0, True)])
+        self.assertNotIn("thrash", steady_aborts)
+
+    def test_the_test_modes_keep_a_tree_that_exits(self):
+        got = run(self.SHAPES, """
+            print(drive(alternates))
+        """, jit="always", trace="always")
+        entries, aborts = got
+        self.assertEqual(entries, [(COMPILED, 0, True)])
+        self.assertNotIn("thrash", aborts)
+
+
+@unittest.skipUnless(AVAILABLE, "the JIT is not available")
 class TestEndToEnd(unittest.TestCase):
     """A counted loop is recorded by the recorder and its end reported to the
     manager: a closed log that compiles is installed, and one that the log

@@ -59,7 +59,7 @@ typedef struct {
     const void *type;                       // EXACT: the type object
 } _PyTraceFactRoot;
 
-typedef struct {
+typedef struct _PyTraceFacts {
     const _PyTraceIR *ir;
     uint32_t n, cap;            // the instructions added, the capacity
     _PyTraceRef *root;          // each value's root

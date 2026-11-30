@@ -1,15 +1,20 @@
 /* Hooks for Lib/test/test_trace_opt.py: the optimizer's passes
-   (Python/trace_opt.c) on hand-built traces, and the passes that
+   (Python/trace_pass.c and its rules) on hand-built traces, and the passes that
    compilation runs.
 
    trace_optimize() replays a trace built as the backend's hooks build them
    (trace_backend.c) through the forward rules, instruction by instruction,
-   as the log compiler emits, then runs the backward passes.  It returns
-   the result in the same form, with what each pass removed. */
+   as the log compiler emits, then the whole-trace passes.  It returns
+   the result in the same form, with what each pass removed.
+
+   trace_passes() lists the registry, and trace_pass_work() the work
+   (_PyTraceWork) of one of its passes, or of the allocator, on a trace:
+   Lib/test/test_trace_passes.py's scaling test. */
 
 #include "parts.h"
 
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_trace.h"           // _PyTrace_Compile()
 #include "pycore_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -21,11 +26,8 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
     _PyTraceIR *out = _PyTraceIR_New(ir->kernel);
     _PyTraceRef *to = PyMem_RawMalloc((ir->nins + 1) * sizeof(_PyTraceRef));
     uint16_t *snap_to = PyMem_RawMalloc((ir->nsnaps + 1) * sizeof(uint16_t));
-    /* The builder's facts, of each instruction it emits */
-    _PyTraceFacts facts;
-    _PyTraceFacts_Init(&facts, out != NULL ? out : ir);
-    _PyTraceOpt *opt = out == NULL ? NULL : _PyTraceOpt_New(out, passes, &facts);
-    if (to == NULL || snap_to == NULL || opt == NULL) {
+    _PyTraceEmitter *em = out == NULL ? NULL : _PyTraceEmit_New(out, passes);
+    if (to == NULL || snap_to == NULL || em == NULL) {
         goto fail;
     }
     memset(snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
@@ -62,14 +64,9 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
             }
             proto.snap = snap_to[s];
         }
-        to[k] = _PyTraceOpt_Emit(opt, &proto, nargs);
+        to[k] = _PyTraceEmit(em, &proto, nargs);
         if (to[k] == _PyTRACE_NO_REF) {
             goto fail;
-        }
-        while (facts.n < out->nins) {
-            if (_PyTraceFacts_Add(&facts, facts.n) < 0) {
-                goto fail;
-            }
         }
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
@@ -78,15 +75,13 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
             out->operands[out->ins[to[k]].args + 1] = to[back];
         }
     }
-    *stats = *_PyTraceOpt_Stats(opt);
-    _PyTraceOpt_Free(opt);
-    _PyTraceFacts_Fini(&facts);
+    *stats = em->stats;
+    _PyTraceEmit_Free(em);
     PyMem_RawFree(to);
     PyMem_RawFree(snap_to);
     return out;
 fail:
-    _PyTraceOpt_Free(opt);
-    _PyTraceFacts_Fini(&facts);
+    _PyTraceEmit_Free(em);
     _PyTraceIR_Free(out);
     PyMem_RawFree(to);
     PyMem_RawFree(snap_to);
@@ -167,9 +162,27 @@ counts_dict(const _PyTraceIR *ir)
 }
 
 static PyObject *
-stats_dict(const _PyTraceOptStats *s)
+work_dict(const _PyTraceOptStats *s)
 {
-    return Py_BuildValue("{s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I}",
+    PyObject *d = Py_BuildValue("{s:I}", "emit", s->emit_work);
+    for (int i = 0; d != NULL && i < _PyTrace_NPasses && i < _PyTRACE_MAX_PASSES; i++) {
+        PyObject *w = PyLong_FromUnsignedLong(s->work[i]);
+        if (w == NULL || PyDict_SetItemString(d, _PyTrace_Passes[i].name, w) < 0) {
+            Py_XDECREF(w);
+            Py_CLEAR(d);
+            break;
+        }
+        Py_DECREF(w);
+    }
+    return d;
+}
+
+PyObject *
+_PyTestCapi_TraceOptStats(const _PyTraceOptStats *s)
+{
+    return Py_BuildValue("{s:N,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I}",
+                         "work", work_dict(s),
+                         "folds", s->folds, "pure_cse", s->pure_cse,
                          "loads_cse", s->loads_cse, "loads_forwarded", s->loads_forwarded,
                          "guards_elided", s->guards_elided, "dups", s->dups,
                          "closes", s->closes, "pairs", s->pairs, "dead", s->dead,
@@ -280,7 +293,7 @@ trace_optimize(PyObject *module, PyObject *args)
     return Py_BuildValue(
         "{s:N,s:N,s:N,s:N,s:N,s:N,s:N,s:N}",
         "instructions", ins, "snapshots", snaps, "elided", elided,
-        "stats", stats_dict(&stats), "before", before, "after", after,
+        "stats", _PyTestCapi_TraceOptStats(&stats), "before", before, "after", after,
         "verify_before", verify_before, "verify_after", verify_after);
 }
 
@@ -298,8 +311,106 @@ trace_set_passes(PyObject *module, PyObject *arg)
     return PyLong_FromUnsignedLong(old);
 }
 
+/* trace_passes() -> [(name, bit, form, cost, counters)]: the registry, in
+   its order; form "rules" or "trace", cost "linear" or "nlogn" */
+static PyObject *
+trace_passes(PyObject *module, PyObject *Py_UNUSED(arg))
+{
+    PyObject *list = PyList_New(0);
+    for (int i = 0; list != NULL && i < _PyTrace_NPasses; i++) {
+        const _PyTracePassInfo *p = &_PyTrace_Passes[i];
+        PyObject *row = Py_BuildValue(
+            "(sIsss)", p->name, p->bit, p->form == _PyTRACE_FORM_RULES ? "rules" : "trace",
+            p->cost == _PyTRACE_COST_LINEAR ? "linear" : "nlogn", p->counters);
+        if (row == NULL || PyList_Append(list, row) < 0) {
+            Py_XDECREF(row);
+            Py_CLEAR(list);
+            break;
+        }
+        Py_DECREF(row);
+    }
+    return list;
+}
+
+static const _PyTracePassInfo *
+pass_named(const char *name)
+{
+    for (int i = 0; i < _PyTrace_NPasses; i++) {
+        if (strcmp(_PyTrace_Passes[i].name, name) == 0) {
+            return &_PyTrace_Passes[i];
+        }
+    }
+    return NULL;
+}
+
+/* trace_pass_work(instructions, snapshots, name, kernel=True) -> work: the
+   trace through the emitter, and the work of name on it: a rules pass's
+   work is the emission's with that pass alone, a whole-trace pass's (and
+   "verify"'s, with pass 7) its run on the emitted trace, "allocate" the
+   backend's compilation of it */
+static PyObject *
+trace_pass_work(PyObject *module, PyObject *args)
+{
+    PyObject *instructions, *snapshots;
+    const char *name;
+    int kernel = 1;
+    if (!PyArg_ParseTuple(args, "OOs|p", &instructions, &snapshots, &name, &kernel)) {
+        return NULL;
+    }
+    const _PyTracePassInfo *info = pass_named(name);
+    if (info == NULL && strcmp(name, "allocate") != 0) {
+        PyErr_Format(PyExc_ValueError, "no pass %s", name);
+        return NULL;
+    }
+    _PyTraceIR *in = _PyTestCapi_TraceBuild(instructions, snapshots, kernel);
+    if (in == NULL) {
+        return NULL;
+    }
+    _PyTraceOptStats stats = {0};
+    int rules = info != NULL && info->form == _PyTRACE_FORM_RULES;
+    uint64_t before = _PyTraceWork_Total();
+    _PyTraceIR *ir = replay(in, rules ? info->bit : _PyTRACE_PASS_ALL, &stats);
+    uint64_t work = _PyTraceWork_Total() - before;
+    _PyTraceIR_Free(in);
+    if (ir == NULL) {
+        return PyErr_NoMemory();
+    }
+    int rc = 0;
+    if (!rules) {
+        char why[256];
+        before = _PyTraceWork_Total();
+        if (info == NULL) {
+            _PyCompiledTrace *t = _PyTrace_Compile(ir, NULL, 0);
+            if (t == NULL) {
+                rc = -1;
+            }
+            else {
+                _PyCompiledTrace_Free(t);
+            }
+        }
+        else if (strcmp(name, "verify") == 0) {
+            (void)_PyTraceIR_Verify(ir, why, sizeof(why));
+            (void)_PyTraceIR_VerifyPasses(ir, why, sizeof(why));
+        }
+        else {
+            rc = _PyTracePasses_RunOne(&ir, name, &stats);
+            if (rc < 0) {
+                PyErr_NoMemory();
+            }
+        }
+        work = _PyTraceWork_Total() - before;
+    }
+    _PyTraceIR_Free(ir);
+    if (rc < 0) {
+        return NULL;
+    }
+    return PyLong_FromUnsignedLongLong(work);
+}
+
 static PyMethodDef test_methods[] = {
     {"trace_optimize", trace_optimize, METH_VARARGS},
+    {"trace_passes", trace_passes, METH_NOARGS},
+    {"trace_pass_work", trace_pass_work, METH_VARARGS},
     {"trace_set_passes", trace_set_passes, METH_O},
     {NULL},
 };

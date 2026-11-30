@@ -52,7 +52,9 @@ def type_named(symbol):
             "PyTuple_Type": tuple, "PyFunction_Type": types.FunctionType,
             "PyCell_Type": types.CellType,
             "PyRangeIter_Type": type(iter(range(0)))}[symbol]
-LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE = 1, 2, 4, 8, 16
+
+
+LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE, FOLD, CSE, GUARDS = 1, 2, 4, 8, 16, 32, 64, 128
 
 
 def optimize(ins, snaps=(), passes=ALL, kernel=True):
@@ -252,7 +254,10 @@ class ForwardRuleTests(unittest.TestCase):
     def test_guard_after_a_store_to_its_field_stays(self):
         ins = args2() + [I("trace.Const", imm=1234, rep="i64")]   # 2
         place(ins, version_guard(0, 2))                            # 3..6
-        ins.append(I("obj.StoreField", 3, 2, field="Type.version", imm=-1))
+        # A different version: storing 1234 would forward it to the second
+        # load and prove the guard by its constants
+        ins.append(I("trace.Const", imm=4321, rep="i64"))          # 7
+        ins.append(I("obj.StoreField", 3, 7, field="Type.version", imm=-1))
         place(ins, version_guard(0, 2))
         ins += [I("trace.Return")]
         out = optimize(ins, [dict(word=0)])
@@ -767,9 +772,11 @@ print(repr(rows))
 """
 
 # The cumulative pass masks of the per-pass counts
-PASS_STEPS = [("none", 0), ("load CSE", LOAD_CSE), ("forwarding", LOAD_CSE | FORWARD),
-              ("refcount", LOAD_CSE | FORWARD | REFCOUNT),
-              ("DCE", LOAD_CSE | FORWARD | REFCOUNT | DCE), ("sharing", ALL)]
+_EMIT = FOLD | CSE | GUARDS
+PASS_STEPS = [("none", 0), ("fold", FOLD), ("CSE", FOLD | CSE), ("guards", _EMIT),
+              ("load CSE", _EMIT | LOAD_CSE), ("forwarding", _EMIT | LOAD_CSE | FORWARD),
+              ("refcount", _EMIT | LOAD_CSE | FORWARD | REFCOUNT),
+              ("DCE", _EMIT | LOAD_CSE | FORWARD | REFCOUNT | DCE), ("sharing", ALL)]
 
 
 def child(source, mode, sides=False):
@@ -785,8 +792,8 @@ def child(source, mode, sides=False):
 
 @unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
 class DifferentialTests(unittest.TestCase):
-    """The loops give the same results, leave the same counts and take the
-    same exits with the passes as without them"""
+    """The loops give the same results and leave the same counts with the
+    passes as without them"""
 
     def run_loops(self, mode):
         rows = {}
@@ -795,17 +802,22 @@ class DifferentialTests(unittest.TestCase):
                                sides=True)
         for off, on in zip(rows[0], rows[ALL]):
             with self.subTest(mode=mode, loop=f"{off[0]}({off[1]})"):
-                self.assertEqual(on, off)
+                # Per loop: the results and the objects' counts.  The exits
+                # follow the guards the passes keep (and, under forced
+                # exits, every guard exits), so they are not compared.
+                self.assertEqual(on[:4], off[:4])
                 # Each loop's objects keep their counts
                 self.assertEqual(on[3], [0] * len(on[3]))
-        return rows[ALL]
+        return rows
 
     def test_same_behaviour_with_and_without_the_passes(self):
         rows = self.run_loops("always")
-        # The traces ran: each call leaves its trace at least once
-        for name, argsrc, _, _, exits in rows:
-            with self.subTest(loop=f"{name}({argsrc})"):
-                self.assertGreater(exits, 0)
+        # Every loop compiles and runs under both masks: each call leaves
+        # its trace at least once
+        for mask in (0, ALL):
+            for name, argsrc, _, _, exits in rows[mask]:
+                with self.subTest(mask=mask, loop=f"{name}({argsrc})"):
+                    self.assertGreater(exits, 0)
 
     def test_same_behaviour_under_forced_exits(self):
         self.run_loops("exits")

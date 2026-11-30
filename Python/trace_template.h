@@ -1,0 +1,57 @@
+/* The arms' templates, shared by the log compiler (Python/trace_compile.c)
+   and its evaluation mode (Python/trace_eval.c).
+
+   Python/generated_trace_templates.h declares the tables; the file that
+   defines _PyTRACE_TPL_TABLES before including this one defines them. */
+
+#ifndef Py_TRACE_TEMPLATE_H
+#define Py_TRACE_TEMPLATE_H
+
+#include "generated_trace_templates.h"
+
+static inline const _PyTraceTpl *
+template_of(int handler)
+{
+    if (handler < ROP_FIRST_HANDLER || handler >= ROP_FIRST_HANDLER + ROP_NUM_ARMS) {
+        return NULL;
+    }
+    return &_PyTrace_Templates[handler - ROP_FIRST_HANDLER];
+}
+
+#define TPL_OP(t, i) (&_PyTrace_TplOps[(t)->ops + (i)])
+#define TPL_ARG(t, op, i) (&_PyTrace_TplArgs[(t)->args + (op)->args + (i)])
+#define TPL_EDGE(t, i) (&_PyTrace_TplEdges[(t)->edges + (i)])
+#define TPL_EDGE_ARG(t, e, i) (&_PyTrace_TplArgs[(t)->args + (e)->args + (i)])
+#define TPL_BLOCK(t, i) (&_PyTrace_TplBlocks[(t)->blocks + (i)])
+#define TPL_PARAM(t, b, i) (_PyTrace_TplParams[(t)->params + (b)->params + (i)])
+#define TPL_VALUE(t, v) (_PyTrace_TplValues[(t)->values + (v)])
+#define TPL_OPERAND(t, i) (&_PyTrace_TplOperands[(t)->operands + (i)])
+
+/* Bits [offset, offset + bits) of an instruction's words */
+static inline uint64_t
+field_bits(const _PyIRWord *w, int offset, int bits)
+{
+    uint64_t x = w[offset / 64] >> (offset % 64);
+    return bits >= 64 ? x : x & ((UINT64_C(1) << bits) - 1);
+}
+
+static inline int
+is_field_op(int op)
+{
+    return op == _PyTRACE_OP_obj_LoadField || op == _PyTRACE_OP_obj_StoreField ||
+           op == _PyTRACE_OP_obj_InitField;
+}
+
+/* The most pending items and recipes of one word */
+#define MAX_PENDING 32
+#define MAX_RECIPES 8
+#define MAX_RECIPE_FIELDS 8
+
+/* A recipe (fb.MakeRecipe) of a word: its fields' values */
+typedef struct {
+    uint16_t field[MAX_RECIPE_FIELDS];
+    _PyTraceRef value[MAX_RECIPE_FIELDS];
+    int n;
+} recipe_t;
+
+#endif /* !Py_TRACE_TEMPLATE_H */

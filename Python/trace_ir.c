@@ -17,6 +17,7 @@
 #include "pycore_range.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_rop_rows.h"
+#include "pycore_trace_facts.h"     // _PyTraceFacts_Kind() for dumps
 #include "pycore_trace_ir.h"
 #include "pycore_tuple.h"
 #include "pycore_value.h"
@@ -214,6 +215,122 @@ _PyTraceIR_Elide(_PyTraceIR *ir, _PyTraceRef cond, int want)
     }
     ir->elided[ir->nelided++] = (_PyTraceElided){ir->nins, cond, (uint8_t)(want != 0)};
     return 0;
+}
+
+void
+_PyTraceIR_Count(const _PyTraceIR *ir, _PyTraceCounts *counts)
+{
+    memset(counts, 0, sizeof(*counts));
+    counts->instructions = ir->nins;
+    counts->snapshots = ir->nsnaps;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        uint16_t op = ir->ins[k].op;
+        counts->guards += op == _PyTRACE_OP_trace_Guard || _PyTrace_Ops[op].ncases > 1;
+        counts->loads += op == _PyTRACE_OP_obj_LoadField;
+        counts->refcounts += op == _PyTRACE_OP_own_Dup || op == _PyTRACE_OP_own_Close;
+    }
+}
+
+/* ---- Dumps ------------------------------------------------------------ */
+
+int
+_PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts, uint32_t k)
+{
+    const _PyTraceIns *ins = &ir->ins[k];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    if (fprintf(out, "%%%u = %s", (unsigned)k, info->name) < 0) {
+        return -1;
+    }
+    if (ins->op == _PyTRACE_OP_obj_LoadField || ins->op == _PyTRACE_OP_obj_StoreField ||
+        ins->op == _PyTRACE_OP_obj_InitField) {
+        if (fprintf(out, " %s", _PyTrace_Fields[ins->field].name) < 0) {
+            return -1;
+        }
+    }
+    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+    for (int i = 0; i < ins->nargs; i++) {
+        if (fprintf(out, i ? ", %%%u" : " %%%u", (unsigned)args[i]) < 0) {
+            return -1;
+        }
+    }
+    if ((ins->op == _PyTRACE_OP_trace_Const || info->ncases > 1 ||
+         (ins->imm != 0 && ins->op != _PyTRACE_OP_trace_Guard)) &&
+        fprintf(out, " #%lld", (long long)ins->imm) < 0) {
+        return -1;
+    }
+    /* A loop-carried value's kind at the loop's head and its ownership,
+     * which the backedge's guards and the optimizer's elisions rest on */
+    if (ins->op == _PyTRACE_OP_trace_Phi && ins->rep == _PyTRACE_REP_WORD) {
+        static const char *const kinds[] = {"any", "int", "float", "index", "object", "immortal"};
+        static const char *const owns[] = {"", "owned", "borrowed", "uncounted"};
+        int kind = facts == NULL ? _PyTRACE_KIND_ANY : _PyTraceFacts_Kind(facts, k, k + 1);
+        if (fprintf(out, " : %s %s", kinds[kind % 6], owns[ins->own % 4]) < 0) {
+            return -1;
+        }
+    }
+    if (ins->snap != _PyTRACE_NO_SNAP) {
+        const _PyTraceSnap *s = &ir->snaps[ins->snap];
+        static const char *const kinds[] = {"before", "at", "raise", "cont"};
+        if (fprintf(out, " [%s w%u", kinds[s->kind % 4], (unsigned)s->word) < 0) {
+            return -1;
+        }
+        /* A committed home (stored by a trace.Flush) is s<slot>~ */
+        for (uint32_t h = 0; h < s->nhomes; h++) {
+            const _PyTraceHome *home = &ir->homes[s->homes + h];
+            if (fprintf(out, " s%u%s%%%u", (unsigned)home->slot,
+                        home->flags & _PyTRACE_HOME_COMMITTED ? "~" : "=",
+                        (unsigned)home->value) < 0) {
+                return -1;
+            }
+        }
+        for (uint32_t r = 0; r < s->nreleases; r++) {
+            if (fprintf(out, " close %%%u", (unsigned)ir->releases[s->releases + r]) < 0) {
+                return -1;
+            }
+        }
+        if (s->kind == _PyTRACE_SNAP_CONT) {
+            /* The template op it runs from, and its values: v<index>=%ref */
+            const _PyTraceCont *ct = &ir->conts[s->cont];
+            static const char *const starts[] = {"at", "case", "returned"};
+            if (fprintf(out, " from %s b%u.%u", starts[ct->start % 3], (unsigned)ct->block,
+                        (unsigned)ct->op) < 0 ||
+                (ct->start == _PyTRACE_CONT_CASE &&
+                 fprintf(out, " #%u", (unsigned)ct->ncase) < 0) ||
+                (ct->payload != _PyTRACE_NO_REF &&
+                 fprintf(out, " payload %%%u", (unsigned)ct->payload) < 0)) {
+                return -1;
+            }
+            for (uint32_t i = 0; i < ct->nvalues; i++) {
+                const _PyTraceContValue *v = &ir->cont_values[ct->values + i];
+                if (fprintf(out, " v%u=%%%u", (unsigned)v->index, (unsigned)v->value) < 0) {
+                    return -1;
+                }
+            }
+        }
+        if (fputc(']', out) == EOF) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int
+_PyTraceIR_Write(FILE *out, const _PyTraceIR *ir)
+{
+    /* Without memory for the facts, no kinds */
+    _PyTraceFacts facts;
+    const _PyTraceFacts *known = _PyTraceFacts_Build(&facts, ir) < 0 ? NULL : &facts;
+    int rc = 0;
+    for (uint32_t k = 0; k < ir->nins && rc == 0; k++) {
+        if (fputs("  ", out) == EOF || _PyTraceIR_WriteIns(out, ir, known, k) < 0 ||
+            fputc('\n', out) == EOF) {
+            rc = -1;
+        }
+    }
+    if (known != NULL) {
+        _PyTraceFacts_Fini(&facts);
+    }
+    return rc;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

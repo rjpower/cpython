@@ -188,9 +188,12 @@ def probe(call):
 
 
 def lines_of(dump):
-    """The collapsed dump's entries: (header, instructions) per line"""
+    """The collapsed dump's entries: (header, instructions) per line (the
+    dump's own header lines are not indented)"""
     out = []
-    for line in dump.splitlines()[3:]:
+    for line in dump.splitlines():
+        if not line.startswith(" "):
+            continue
         head, _, body = line.strip().partition(": ")
         out.append((head, body.split("; ") if body else []))
     return out
@@ -345,6 +348,51 @@ class SimpleLoopTests(unittest.TestCase):
         self.assertTrue(same)
         self.assertGreater(entered, 0)
         self.assertEqual(after, before)
+
+
+    GLOBAL_LOOPS = """
+        LIMIT = 9
+        KEEP = object()
+
+        def global_int(n):
+            s = 0
+            for i in range(n):
+                s += LIMIT
+            return s
+
+        def global_object(n):
+            v = None
+            for i in range(n):
+                v = KEEP
+            return v is KEEP
+    """
+
+    def test_module_global_reads_compile_and_balance(self):
+        # GlobalRead.Module reads the global's borrowed word and duplicates
+        # it into the local: an inline int needs no count, an object takes
+        # one that the next iteration's close of the local returns.  (The
+        # loops are defined here, not in PRELUDE, whose contents the
+        # differential tests' forced-exit schedules depend on.)
+        got = child(textwrap.dedent(self.GLOBAL_LOOPS) + textwrap.dedent("""
+            global_object(20)
+            before = sys.getrefcount(KEEP)
+            start = exits(global_object) + exits(global_int)
+            same = global_object(1000) and global_object(1000)
+            total = global_int(1000)
+            print(repr((before, sys.getrefcount(KEEP), total,
+                        exits(global_object) + exits(global_int) - start, same)))
+        """))
+        before, after, total, entered, same = got
+        self.assertTrue(same)
+        self.assertEqual(total, 9000)
+        self.assertGreater(entered, 0)
+        self.assertEqual(after, before)
+        for fn in ("global_int", "global_object"):
+            with self.subTest(fn=fn):
+                why = child(textwrap.dedent(self.GLOBAL_LOOPS) + textwrap.dedent(f"""
+                    print(repr(probe({fn}, 100)["why"]))
+                """))
+                self.assertEqual(why, "")
 
 
 @JIT

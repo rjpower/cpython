@@ -26,7 +26,17 @@ pass_verify(_PyTracePass *p)
     return _PyTraceIR_Verify(p->ir, p->why, p->whysize);
 }
 
+/* In pipeline order: the emitter's rules (Python/trace_fold.c,
+ * Python/trace_mem.c), whose bits select rules in _PyTrace_Rules, then the
+ * whole-trace passes.  The emitter's mandatory lowering (the log
+ * compiler's, and the "evaluate" rule) has no row. */
 const _PyTracePassInfo _PyTrace_Passes[] = {
+    {"fold", _PyTRACE_PASS_FOLD, _PyTRACE_FORM_RULES, _PyTRACE_COST_LINEAR,
+     _PyTRACE_AN_FACTS, 0, NULL, "folds"},
+    {"cse", _PyTRACE_PASS_CSE, _PyTRACE_FORM_RULES, _PyTRACE_COST_LINEAR, 0, 0, NULL,
+     "pure_cse"},
+    {"guards", _PyTRACE_PASS_GUARDS, _PyTRACE_FORM_RULES, _PyTRACE_COST_LINEAR,
+     _PyTRACE_AN_FACTS, 0, NULL, "guards_elided"},
     {"load_cse", _PyTRACE_PASS_LOAD_CSE, _PyTRACE_FORM_RULES, _PyTRACE_COST_NLOGN,
      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0, NULL, "loads_cse"},
     {"forward", _PyTRACE_PASS_FORWARD, _PyTRACE_FORM_RULES, _PyTRACE_COST_NLOGN,
@@ -62,10 +72,27 @@ _PyTraceOpt_SetPasses(unsigned passes)
     trace_passes = passes & _PyTRACE_PASS_ALL;
 }
 
-/* Run one whole-trace pass on *ir and commit it: 0, or -1 with why set */
+static int run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
+                         _PyTraceOptStats *stats, char *why, size_t size);
+
+/* Run one whole-trace pass on *ir and commit it, recording its work in
+ * stats: 0, or -1 with why set */
 static int
 run_pass(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
          _PyTraceOptStats *stats, char *why, size_t size)
+{
+    uint64_t before = _PyTraceWork_Total();
+    int rc = run_pass_work(info, ir, mask, stats, why, size);
+    int i = (int)(info - _PyTrace_Passes);
+    if (i < _PyTRACE_MAX_PASSES) {
+        stats->work[i] += (uint32_t)(_PyTraceWork_Total() - before);
+    }
+    return rc;
+}
+
+static int
+run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
+              _PyTraceOptStats *stats, char *why, size_t size)
 {
     _PyTracePass p;
     if (_PyTracePass_Begin(&p, *ir, mask, stats) < 0) {
@@ -113,12 +140,16 @@ verify_after(const char *name, const _PyTraceIR *ir, char *why, size_t size)
 }
 #endif
 
+/* -X trace_dump=passes: the trace after emission and after each pass */
 static void
-dump_after(FILE *dump, const char *name, const _PyTraceIR *ir)
+dump_after(FILE *dump, const char *name, const _PyTraceIR *ir, uint32_t work)
 {
-    if (dump != NULL) {
-        fprintf(dump, "pytrace-pass %s instructions %u snapshots %u\n", name,
-                (unsigned)ir->nins, (unsigned)ir->nsnaps);
+    if (dump == NULL) {
+        return;
+    }
+    if (fprintf(dump, "pytrace-pass %s instructions %u snapshots %u work %u\n", name,
+                (unsigned)ir->nins, (unsigned)ir->nsnaps, (unsigned)work) >= 0) {
+        (void)_PyTraceIR_Write(dump, ir);
     }
 }
 
@@ -127,7 +158,7 @@ _PyTracePasses_Run(_PyTraceIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE
                    char *why, size_t size)
 {
     why[0] = '\0';
-    dump_after(dump, "emission", *ir);
+    dump_after(dump, "emission", *ir, stats->emit_work);
 #ifndef NDEBUG
     if (verify_after("emission", *ir, why, size) < 0) {
         return -1;
@@ -144,7 +175,7 @@ _PyTracePasses_Run(_PyTraceIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE
         if (info->run == pass_verify) {
             continue;
         }
-        dump_after(dump, info->name, *ir);
+        dump_after(dump, info->name, *ir, stats->work[i]);
 #ifndef NDEBUG
         if (verify_after(info->name, *ir, why, size) < 0) {
             return -1;

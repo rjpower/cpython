@@ -67,6 +67,16 @@ typedef enum {
 /* Side traces of one root, and the depth of a side trace below its root */
 #define _PyTRACE_MAX_SIDES      100
 #define _PyTRACE_MAX_SIDE_DEPTH 8
+/* Exits of a tree between two looks at its iterations, and the passes of
+ * the root's header that each exit must have earned over the window: a tree
+ * below that ratio costs more in exits than its trace saves, and is
+ * unlinked and its loop blacklisted (default mode).  Measured over the 29
+ * kernels, instructions per loop with tracing on over off: ratios of 1, 2, 4
+ * and 8 passes leave regex_compile at 1.006, 1.003, 1.003, 1.003 and fannkuch
+ * at 1.000, where no rule gives 1.37 and 1.12; the winning loops
+ * (unpack_sequence) run 160 passes or more per exit. */
+#define _PyTRACE_THRASH_WINDOW  1024
+#define _PyTRACE_THRASH_ITERS   4
 
 typedef enum {
     _PyTRACE_COUNTING,
@@ -94,6 +104,8 @@ typedef enum {
     _PyTrace_ABORT_REFUSED,     /* the log compiler refused the closed log */
     _PyTrace_ABORT_BACKEND,     /* the backend did not compile its trace */
     _PyTrace_ABORT_FRAME,       /* the trace's frame is over a page (OverflowError) */
+    _PyTrace_ABORT_CALL,        /* default mode: a call into Python code (§6.10) */
+    _PyTrace_ABORT_THRASH,      /* default mode: the loop's tree exits more than it iterates */
     _PyTrace_STATUS_COUNT,
 } _PyTraceStatus;
 
@@ -473,11 +485,11 @@ PyAPI_FUNC(struct _PyTraceIR *) _PyTrace_CompileLog(PyThreadState *tstate,
 PyAPI_FUNC(int) _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log,
                                     const struct _PyTraceIR *ir, int full);
 
-/* The evaluation mode: run the template of the word at index word of
- * frame's words on the frame's homes.  0: the word went on to *next; 1: it
- * missed or failed a check, and the family's generic arm runs it; -1: the
- * template could not run it (a row without an out-of-line copy, an exit it
- * does not model), with the cause in why. */
+/* The evaluation mode (Python/trace_eval.c): run the template of the word
+ * at index word of frame's words on the frame's homes.  0: the word went on
+ * to *next; 1: it missed or failed a check, and the family's generic arm
+ * runs it; -1: the template could not run it (a row without an out-of-line
+ * copy, an exit it does not model), with the cause in why. */
 PyAPI_FUNC(int) _PyTrace_EvalTemplate(PyThreadState *tstate,
                                       struct _PyInterpreterFrame *frame, uint32_t word,
                                       uint32_t *next, char *why, size_t size);
@@ -589,6 +601,13 @@ typedef struct _PyCompiledTrace {
     uint32_t nexits;
     _PyTraceExitInfo *exits;
     uint8_t kernel;         // the frameless test form
+    /* A root's loop header counts its passes in iterations (a slot, so that
+     * the trace reaches it by rel32); the manager reads them against the
+     * tree's exits (_PyTrace_Exit()).  seen_iters is the count at the last
+     * look and window_exits the exits of the tree since. */
+    _PyTraceSlot *iterations;
+    uint32_t seen_iters;
+    uint32_t window_exits;
     uint8_t stress;         // the _PyTraceMode it was compiled under
     /* The stress state that the code reads: exits' countdown and PRNG,
      * deopt's byte per exit (taken[nexits]) */
@@ -608,6 +627,11 @@ PyAPI_FUNC(_PyCompiledTrace *) _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObje
                                                 uint32_t anchor);
 /* Unregister and free a trace that no thread runs (base.free) */
 PyAPI_FUNC(void) _PyCompiledTrace_Free(_PyCompiledTrace *trace);
+
+/* An exit of a trace of the tree rooted at root: count it, and at the end
+ * of a window unlink the tree and blacklist its loop if the exits outran
+ * the iterations (_PyTRACE_THRASH_ITERS).  1 when it did. */
+extern int _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *root);
 
 /* The registers of a trace at an exit, which its handler saves, and what
  * _PyTrace_Exit() hands back to the handler */

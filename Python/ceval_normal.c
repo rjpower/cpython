@@ -468,7 +468,7 @@ _PyRop_CallEventEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (PyTuple_GET_SIZE(callargs)) {
         first = _PyIR_AdoptTemp(PyTuple_GET_VALUE(callargs, 0));
     }
-    if (_PyEval_call_monitor(tstate, frame, site, fo, first) < 0) {
+    if (_PyEval_call_monitor(tstate, frame, site, PyValue_Borrow(fo), first) < 0) {
         PyValue_XCLOSE(tup);
         return PyValue_NULL;
     }

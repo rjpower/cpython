@@ -181,7 +181,7 @@ extern PyObject* _PyEval_GetBuiltins(PyThreadState *tstate);
  * arguments.  Success releases the call's class operand and returns an
  * unpublished child.  On failure it has closed what it took. */
 extern _PyInterpreterFrame *_PyEval_CreateInitFrame(
-    PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue, _PyInstr *);
+    PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, _PyInstr *);
 
 // Trampoline API
 
@@ -526,6 +526,12 @@ _PyEval_SpecialMethodCanSuggest(PyTypeObject *type, int oparg);
 /* Send the frames on every thread's stack to the switch word, after a
  * monitoring change with the world stopped (Python/ceval.c) */
 extern int _PyEval_RedirectFrames(PyInterpreterState *interp);
+/* The same for one thread's stack, from that thread, and for the frames
+ * that have a unit too: the observing evaluator hands nothing to a unit, so
+ * a frame that its child returns to there goes on in it unless it passes the
+ * switch word (the recorder, when a recording ends in a generator frame,
+ * which stays in the evaluator that resumed it) */
+extern int _PyEval_RedirectThread(PyThreadState *ts);
 
 /* Give frame of tstate's stack back its real resume point if it is at the
  * switch word, for a reader of the resume point outside the evaluator; the

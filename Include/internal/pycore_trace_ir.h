@@ -11,6 +11,7 @@ extern "C" {
 #include <assert.h>
 #include <stdint.h>
 #include "pycore_trace_ops.h"       // _PyTraceOpId, _PyTraceFieldId
+#include "pycore_trace_zone.h"      // _PyTraceZone
 
 /* The trace IR (Python/trace_ir.c; pyjit/design/jit.md 4.3, 6.4, 6.5).
 
@@ -369,6 +370,7 @@ typedef struct _PyTraceOptStats {
     uint32_t pairs;             // 5: own.Dup/own.Close pairs cancelled
     uint32_t dead, dead_loads;  // 6: instructions removed, loads among them
     uint32_t snaps_shared;      // guards that took the previous snapshot
+    uint32_t zone_bytes;        // what the compilation took from its zone
     /* The work (_PyTraceWork) of emission and of each whole-trace pass, by
      * its index in the registry (_PyTrace_Passes) */
     uint32_t emit_work;
@@ -376,6 +378,8 @@ typedef struct _PyTraceOptStats {
 } _PyTraceOptStats;
 
 typedef struct _PyTraceIR {
+    /* The compilation's memory (pycore_trace_zone.h) */
+    _PyTraceZone *zone;
     _PyTraceIns *ins;
     uint32_t nins, ins_cap;
     _PyTraceRef *operands;
@@ -413,8 +417,9 @@ typedef struct _PyTraceIR {
     int error;
 } _PyTraceIR;
 
-PyAPI_FUNC(_PyTraceIR *) _PyTraceIR_New(int kernel);
-PyAPI_FUNC(void) _PyTraceIR_Free(_PyTraceIR *ir);
+/* A trace in zone, which holds its arrays (and the trace itself) until the
+ * zone is reset; NULL when out of memory */
+PyAPI_FUNC(_PyTraceIR *) _PyTraceIR_New(_PyTraceZone *zone, int kernel);
 
 /* Append instruction proto with its nargs operands args (proto->args is
  * ignored).  A rep of NONE takes the op table's result rep, or for an op of

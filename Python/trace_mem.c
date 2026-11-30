@@ -106,7 +106,7 @@ mem_grow(_PyTraceEmitter *em)
     uint32_t old_cap = em->mem_cap;
     _PyTraceMemEntry *old = em->mem;
     uint32_t cap = old_cap ? old_cap * 2 : 256;
-    em->mem = PyMem_RawCalloc(cap, sizeof(_PyTraceMemEntry));
+    em->mem = _PyTraceZone_Alloc(em->ir->zone, cap * sizeof(_PyTraceMemEntry));
     if (em->mem == NULL) {
         em->mem = old;
         return -1;
@@ -117,7 +117,6 @@ mem_grow(_PyTraceEmitter *em)
             *mem_slot(em, &old[i].access) = old[i];
         }
     }
-    PyMem_RawFree(old);
     return 0;
 }
 
@@ -227,14 +226,6 @@ _PyTraceMem_Note(_PyTraceEmitter *em, _PyTraceRef k)
         }
     }
     return 0;
-}
-
-void
-_PyTraceMem_Fini(_PyTraceEmitter *em)
-{
-    PyMem_RawFree(em->mem);
-    em->mem = NULL;
-    em->mem_cap = em->mem_used = 0;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

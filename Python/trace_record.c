@@ -29,7 +29,8 @@
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_rop_metadata.h"  // _PyRop_ArmLog
 #include "pycore_trace.h"
-#include "pycore_trace_ir.h"       // _PyTraceIR_Free()
+#include "pycore_trace_ir.h"       // _PyTraceIR
+#include "pycore_trace_zone.h"     // _PyTraceZone
 #include "pycore_tstate.h"        // _PyThreadStateImpl
 #include "pycore_value.h"         // PyValue
 
@@ -56,6 +57,10 @@ typedef struct _PyTraceRecorder {
     int logging;
     /* The instrumentation version (the eval breaker's high bits) at start */
     uintptr_t version;
+    /* The memory of the compilation of a closed log, kept between
+     * compilations: its first chunk stays, so that a steady state does not
+     * call malloc */
+    _PyTraceZone zone;
     _PyTraceLog log;
 } _PyTraceRecorder;
 
@@ -500,6 +505,13 @@ _PyTrace_LastLog(PyThreadState *tstate)
     return &rec->log;
 }
 
+const _PyTraceZone *
+_PyTrace_Zone(PyThreadState *tstate)
+{
+    _PyTraceRecorder *rec = ((_PyThreadStateImpl *)tstate)->trace_recorder;
+    return rec == NULL ? NULL : &rec->zone;
+}
+
 void
 _PyTrace_ClearThread(PyThreadState *tstate)
 {
@@ -520,6 +532,7 @@ _PyTrace_ClearThread(PyThreadState *tstate)
     impl->trace_activation = NULL;
     impl->trace_recorder = NULL;
     release_codes(&rec->log);
+    _PyTraceZone_Fini(&rec->zone);
     PyMem_RawFree(rec);
 }
 
@@ -798,12 +811,13 @@ _PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log)
     PyObject *exc = _PyErr_GetRaisedException(tstate);
     char why[256] = "";
     _PyTraceIR *ir = NULL;
+    _PyTraceZone *zone = &((_PyThreadStateImpl *)tstate)->trace_recorder->zone;
     if (log->status == _PyTrace_CLOSED) {
-        ir = _PyTrace_CompileLog(tstate, log, why, sizeof(why));
+        ir = _PyTrace_CompileLog(zone, log, why, sizeof(why));
     }
     write_outputs(tstate, log, ir, why);
     report_end(tstate->interp, log, ir);
-    _PyTraceIR_Free(ir);
+    _PyTraceZone_Reset(zone);
     _PyErr_SetRaisedException(tstate, exc);
 }
 

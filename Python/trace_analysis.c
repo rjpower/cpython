@@ -13,23 +13,6 @@
 
 #include <string.h>
 
-/* Make room for one more item of size bytes in *items; -1 on failure */
-static int
-grow1(void **items, uint32_t *cap, uint32_t len, size_t size)
-{
-    if (len < *cap) {
-        return 0;
-    }
-    uint32_t want = *cap ? *cap * 2 : 16;
-    void *more = PyMem_RawRealloc(*items, (size_t)want * size);
-    if (more == NULL) {
-        return -1;
-    }
-    *items = more;
-    *cap = want;
-    return 0;
-}
-
 /* ---- Accesses and aliasing --------------------------------------------- */
 
 static int
@@ -179,17 +162,20 @@ _PyTraceRoots_Add(_PyTraceRoots *r, uint32_t k)
         while (cap <= k) {
             cap *= 2;
         }
-        _PyTraceRef *word = PyMem_RawRealloc(r->word, cap * sizeof(_PyTraceRef));
+        _PyTraceZone *zone = r->ir->zone;
+        size_t old = (size_t)r->cap * sizeof(_PyTraceRef);
+        size_t new = (size_t)cap * sizeof(_PyTraceRef);
+        _PyTraceRef *word = _PyTraceZone_Grow(zone, r->word, old, new);
         if (word == NULL) {
             return -1;
         }
         r->word = word;
-        _PyTraceRef *object = PyMem_RawRealloc(r->object, cap * sizeof(_PyTraceRef));
+        _PyTraceRef *object = _PyTraceZone_Grow(zone, r->object, old, new);
         if (object == NULL) {
             return -1;
         }
         r->object = object;
-        _PyTraceRef *source = PyMem_RawRealloc(r->source, cap * sizeof(_PyTraceRef));
+        _PyTraceRef *source = _PyTraceZone_Grow(zone, r->source, old, new);
         if (source == NULL) {
             return -1;
         }
@@ -231,21 +217,10 @@ _PyTraceRoots_Build(_PyTraceRoots *r, const _PyTraceIR *ir)
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyTrace_Work.steps++;
         if (_PyTraceRoots_Add(r, k) < 0) {
-            _PyTraceRoots_Fini(r);
             return -1;
         }
     }
     return 0;
-}
-
-void
-_PyTraceRoots_Fini(_PyTraceRoots *r)
-{
-    PyMem_RawFree(r->word);
-    PyMem_RawFree(r->object);
-    PyMem_RawFree(r->source);
-    r->word = r->object = r->source = NULL;
-    r->n = r->cap = 0;
 }
 
 /* ---- USES -------------------------------------------------------------- */
@@ -257,7 +232,7 @@ _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyTraceIR *ir)
     du->ir = ir;
     du->n = n;
     du->uses = NULL;
-    du->start = PyMem_RawCalloc(n + 2, sizeof(uint32_t));
+    du->start = _PyTraceZone_Alloc(ir->zone, (n + 2) * sizeof(uint32_t));
     if (du->start == NULL) {
         return -1;
     }
@@ -277,9 +252,8 @@ _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyTraceIR *ir)
     for (uint32_t v = 0; v < n; v++) {
         du->start[v + 1] += du->start[v];
     }
-    du->uses = PyMem_RawMalloc((du->start[n] + 1) * sizeof(_PyTraceUseOf));
+    du->uses = _PyTraceZone_Alloc(ir->zone, (du->start[n] + 1) * sizeof(_PyTraceUseOf));
     if (du->uses == NULL) {
-        _PyTraceDefUse_Fini(du);
         return -1;
     }
     for (uint32_t k = 0; k < n; k++) {
@@ -296,15 +270,6 @@ _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyTraceIR *ir)
     }
     du->start[0] = 0;
     return 0;
-}
-
-void
-_PyTraceDefUse_Fini(_PyTraceDefUse *du)
-{
-    PyMem_RawFree(du->start);
-    PyMem_RawFree(du->uses);
-    du->start = NULL;
-    du->uses = NULL;
 }
 
 /* ---- WRITES ------------------------------------------------------------ */
@@ -360,9 +325,9 @@ key_find(const _PyTraceWrites *w, uint16_t field, uint8_t kind, _PyTraceRef obj,
 }
 
 static int
-list_append(_PyTraceWriteList *l, uint32_t k)
+list_append(_PyTraceZone *zone, _PyTraceWriteList *l, uint32_t k)
 {
-    if (grow1((void **)&l->pos, &l->cap, l->n, sizeof(uint32_t)) < 0) {
+    if (_PyTraceZone_Reserve(zone, (void **)&l->pos, &l->cap, l->n, 1, sizeof(uint32_t)) < 0) {
         return -1;
     }
     l->pos[l->n++] = k;
@@ -375,7 +340,7 @@ key_append(_PyTraceWrites *w, uint16_t field, uint8_t kind, _PyTraceRef obj, int
 {
     if (2 * (w->nkeys + 1) > w->keys_cap) {
         uint32_t cap = w->keys_cap ? 2 * w->keys_cap : 64;
-        _PyTraceWriteKey *keys = PyMem_RawCalloc(cap, sizeof(_PyTraceWriteKey));
+        _PyTraceWriteKey *keys = _PyTraceZone_Alloc(w->ir->zone, cap * sizeof(_PyTraceWriteKey));
         if (keys == NULL) {
             return -1;
         }
@@ -385,7 +350,6 @@ key_append(_PyTraceWrites *w, uint16_t field, uint8_t kind, _PyTraceRef obj, int
                 *key_slot(keys, cap, e->field, e->kind, e->obj, e->at) = *e;
             }
         }
-        PyMem_RawFree(w->keys);
         w->keys = keys;
         w->keys_cap = cap;
     }
@@ -394,7 +358,7 @@ key_append(_PyTraceWrites *w, uint16_t field, uint8_t kind, _PyTraceRef obj, int
         *e = (_PyTraceWriteKey){field, kind, obj, at, {NULL, 0, 0}};
         w->nkeys++;
     }
-    return list_append(&e->list, k);
+    return list_append(w->ir->zone, &e->list, k);
 }
 
 void
@@ -407,36 +371,22 @@ _PyTraceWrites_Begin(_PyTraceWrites *w, const _PyTraceIR *ir, const _PyTraceRoot
     w->skip_home_keepers = skip_home_keepers;
 }
 
-void
-_PyTraceWrites_Fini(_PyTraceWrites *w)
-{
-    for (int f = 0; f < _PyTRACE_FIELD_COUNT; f++) {
-        PyMem_RawFree(w->field[f].all.pos);
-        PyMem_RawFree(w->field[f].obj);
-        PyMem_RawFree(w->field[f].runs);
-    }
-    for (uint32_t i = 0; i < w->keys_cap; i++) {
-        PyMem_RawFree(w->keys[i].list.pos);
-    }
-    PyMem_RawFree(w->keys);
-    memset(w->field, 0, sizeof(w->field));
-    w->keys = NULL;
-    w->nkeys = w->keys_cap = 0;
-}
-
 /* Field f is written at k, by the object obj (NO_REF: wholesale) */
 static int
 field_append(_PyTraceWrites *w, uint16_t f, uint32_t k, _PyTraceRef obj)
 {
     _PyTraceFieldWrites *fw = &w->field[f];
     uint32_t i = fw->all.n;
-    if (grow1((void **)&fw->obj, &fw->obj_cap, i, sizeof(_PyTraceRef)) < 0 ||
-        list_append(&fw->all, k) < 0) {
+    _PyTraceZone *zone = w->ir->zone;
+    if (_PyTraceZone_Reserve(zone, (void **)&fw->obj, &fw->obj_cap, i, 1,
+                             sizeof(_PyTraceRef)) < 0 ||
+        list_append(zone, &fw->all, k) < 0) {
         return -1;
     }
     fw->obj[i] = obj;
     if (fw->nruns == 0 || fw->obj[fw->runs[fw->nruns - 1]] != obj) {
-        if (grow1((void **)&fw->runs, &fw->runs_cap, fw->nruns, sizeof(uint32_t)) < 0) {
+        if (_PyTraceZone_Reserve(zone, (void **)&fw->runs, &fw->runs_cap, fw->nruns, 1,
+                                 sizeof(uint32_t)) < 0) {
             return -1;
         }
         fw->runs[fw->nruns++] = i;
@@ -494,7 +444,6 @@ _PyTraceWrites_Build(_PyTraceWrites *w, const _PyTraceIR *ir, const _PyTraceRoot
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyTrace_Work.steps++;
         if (_PyTraceWrites_Add(w, k) < 0) {
-            _PyTraceWrites_Fini(w);
             return -1;
         }
     }

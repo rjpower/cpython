@@ -42,7 +42,7 @@ int
 _PyTracePass_Dce(_PyTracePass *p)
 {
     const _PyTraceIR *ir = p->ir;
-    uint8_t *live = PyMem_RawCalloc(p->n + 1, 1);
+    uint8_t *live = _PyTraceZone_Alloc(ir->zone, p->n + 1);
     if (live == NULL) {
         return -1;
     }
@@ -83,7 +83,6 @@ _PyTracePass_Dce(_PyTracePass *p)
             }
         }
     }
-    PyMem_RawFree(live);
     return 0;
 }
 

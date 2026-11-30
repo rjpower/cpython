@@ -36,9 +36,10 @@ int _PyTestInternalCapi_Init_TraceCompile(PyObject *module);
    optimizer's hooks share: a _PyTraceIR from lists of dicts */
 struct _PyTraceIR;
 struct _PyTraceOptStats;
+struct _PyTraceZone;
 PyObject *_PyTestCapi_TraceOptStats(const struct _PyTraceOptStats *s);
-struct _PyTraceIR *_PyTestCapi_TraceBuild(PyObject *instructions, PyObject *snapshots,
-                                          int kernel);
+struct _PyTraceIR *_PyTestCapi_TraceBuild(struct _PyTraceZone *zone, PyObject *instructions,
+                                          PyObject *snapshots, int kernel);
 extern const char *const _PyTestCapi_TraceReps[];
 extern const char *const _PyTestCapi_TraceOwns[];
 extern const char *const _PyTestCapi_TraceSnaps[];

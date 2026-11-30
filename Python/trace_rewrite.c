@@ -35,15 +35,15 @@ _PyTracePass_Begin(_PyTracePass *p, const _PyTraceIR *ir, unsigned mask,
     p->loop = UINT32_MAX;
     p->mask = mask;
     p->stats = stats;
-    p->subst = PyMem_RawMalloc((n + 1) * sizeof(_PyTraceRef));
-    p->erased = PyMem_RawCalloc(n + 1, 1);
-    p->snap_of = PyMem_RawMalloc((n + 1) * sizeof(uint16_t));
-    p->members = PyMem_RawMalloc((n + 1) * sizeof(_PyTraceRef));
-    p->members_next = PyMem_RawMalloc((n + 1) * sizeof(_PyTraceRef));
-    p->members_tail = PyMem_RawMalloc((n + 1) * sizeof(_PyTraceRef));
+    _PyTraceZone *zone = ir->zone;
+    p->subst = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(_PyTraceRef));
+    p->erased = _PyTraceZone_Alloc(zone, n + 1);
+    p->snap_of = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint16_t));
+    p->members = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(_PyTraceRef));
+    p->members_next = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(_PyTraceRef));
+    p->members_tail = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(_PyTraceRef));
     if (p->subst == NULL || p->erased == NULL || p->snap_of == NULL || p->members == NULL ||
         p->members_next == NULL || p->members_tail == NULL) {
-        _PyTracePass_End(p);
         return -1;
     }
     for (uint32_t k = 0; k < n; k++) {
@@ -57,36 +57,6 @@ _PyTracePass_Begin(_PyTracePass *p, const _PyTraceIR *ir, unsigned mask,
         }
     }
     return 0;
-}
-
-void
-_PyTracePass_End(_PyTracePass *p)
-{
-    if (p->built & _PyTRACE_AN_FACTS) {
-        _PyTraceFacts_Fini(&p->facts);
-    }
-    if (p->built & _PyTRACE_AN_WRITES) {
-        _PyTraceWrites_Fini(&p->writes);
-    }
-    if (p->built & _PyTRACE_AN_USES) {
-        _PyTraceDefUse_Fini(&p->uses);
-    }
-    if (p->built & _PyTRACE_AN_ROOTS) {
-        _PyTraceRoots_Fini(&p->roots);
-    }
-    p->built = 0;
-    PyMem_RawFree(p->subst);
-    PyMem_RawFree(p->erased);
-    PyMem_RawFree(p->snap_of);
-    PyMem_RawFree(p->members);
-    PyMem_RawFree(p->members_next);
-    PyMem_RawFree(p->members_tail);
-    PyMem_RawFree(p->inserts);
-    p->subst = NULL;
-    p->erased = NULL;
-    p->snap_of = NULL;
-    p->members = p->members_next = p->members_tail = NULL;
-    p->inserts = NULL;
 }
 
 /* ---- Analyses on request ----------------------------------------------- */
@@ -219,7 +189,9 @@ _PyTraceRw_InsertBefore(_PyTracePass *p, uint32_t k, const _PyTraceIns *proto,
     }
     if (p->ninserts == p->inserts_cap) {
         uint32_t cap = p->inserts_cap ? p->inserts_cap * 2 : 16;
-        void *more = PyMem_RawRealloc(p->inserts, cap * sizeof(inserted));
+        void *more = _PyTraceZone_Grow(p->ir->zone, p->inserts,
+                                       (size_t)p->inserts_cap * sizeof(inserted),
+                                       (size_t)cap * sizeof(inserted));
         if (more == NULL) {
             return _PyTRACE_NO_REF;
         }
@@ -235,22 +207,6 @@ _PyTraceRw_InsertBefore(_PyTracePass *p, uint32_t k, const _PyTraceIns *proto,
 }
 
 /* ---- The commit -------------------------------------------------------- */
-
-static int
-grow1(void **items, uint32_t *cap, uint32_t len, size_t size)
-{
-    if (len < *cap) {
-        return 0;
-    }
-    uint32_t want = *cap ? *cap * 2 : 64;
-    void *more = PyMem_RawRealloc(*items, want * size);
-    if (more == NULL) {
-        return -1;
-    }
-    *items = more;
-    *cap = want;
-    return 0;
-}
 
 /* A release of a value that a pass replaced is a count the trace no longer
  * takes: the substitute is a borrow or uncounted */
@@ -338,27 +294,28 @@ _PyTraceRw_Commit(_PyTracePass *p)
     uint32_t n = p->n, total = p->n + p->ninserts;
     const inserted *ins = p->inserts;
     committer c = {.p = p};
-    c.out = _PyTraceIR_New(ir->kernel);
-    c.to = PyMem_RawMalloc((total + 1) * sizeof(_PyTraceRef));
-    c.snap_to = PyMem_RawMalloc((ir->nsnaps + 1) * sizeof(uint16_t));
+    _PyTraceZone *zone = ir->zone;
+    c.out = _PyTraceIR_New(zone, ir->kernel);
+    c.to = _PyTraceZone_Alloc(zone, (total + 1) * sizeof(_PyTraceRef));
+    c.snap_to = _PyTraceZone_Alloc(zone, (ir->nsnaps + 1) * sizeof(uint16_t));
     uint32_t most = 1;
     for (uint32_t i = 0; i < ir->nsnaps; i++) {
         most = ir->snaps[i].nreleases > most ? ir->snaps[i].nreleases : most;
     }
-    c.releases = PyMem_RawMalloc(most * sizeof(_PyTraceRef));
+    c.releases = _PyTraceZone_Alloc(zone, most * sizeof(_PyTraceRef));
     /* The inserts by position, in the order they were made: order[] lists
      * them, insert_at[k] is where those before k start */
-    uint32_t *insert_at = PyMem_RawCalloc(n + 2, sizeof(uint32_t));
-    uint32_t *order = PyMem_RawMalloc((p->ninserts + 1) * sizeof(uint32_t));
-    _PyTraceRef *next = PyMem_RawMalloc((n + 1) * sizeof(_PyTraceRef));
+    uint32_t *insert_at = _PyTraceZone_Alloc(zone, (n + 2) * sizeof(uint32_t));
+    uint32_t *order = _PyTraceZone_Alloc(zone, (p->ninserts + 1) * sizeof(uint32_t));
+    _PyTraceRef *next = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(_PyTraceRef));
     if (c.out == NULL || c.to == NULL || c.snap_to == NULL || c.releases == NULL ||
         insert_at == NULL || order == NULL || next == NULL) {
-        goto fail;
+        return NULL;
     }
     memset(c.snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
     for (uint32_t i = 0; i < ir->ncodes; i++) {
         if (_PyTraceIR_Code(c.out, ir->codes[i]) < 0) {
-            goto fail;
+            return NULL;
         }
     }
     for (uint32_t v = 0; v < total; v++) {
@@ -383,7 +340,7 @@ _PyTraceRw_Commit(_PyTracePass *p)
             uint32_t loc = ir->locs != NULL && k < n ? ir->locs[k] : 0;
             c.to[n + order[j]] = commit_ins(&c, in->proto, in->args, in->proto.snap, loc);
             if (c.to[n + order[j]] == _PyTRACE_NO_REF) {
-                goto fail;
+                return NULL;
             }
         }
         if (k == n || p->erased[k]) {
@@ -393,7 +350,7 @@ _PyTraceRw_Commit(_PyTracePass *p)
         c.to[k] = commit_ins(&c, *src, _PyTraceIR_Operands(ir, src), p->snap_of[k],
                              ir->locs != NULL ? ir->locs[k] : 0);
         if (c.to[k] == _PyTRACE_NO_REF) {
-            goto fail;
+            return NULL;
         }
     }
     _PyTraceIR *out = c.out;
@@ -415,33 +372,18 @@ _PyTraceRw_Commit(_PyTracePass *p)
         if (cond >= total || c.to[cond] == _PyTRACE_NO_REF) {
             continue;
         }
-        if (out->error || grow1((void **)&out->elided, &out->elided_cap, out->nelided,
-                                sizeof(_PyTraceElided)) < 0) {
-            goto fail;
+        if (out->error || _PyTraceZone_Reserve(zone, (void **)&out->elided, &out->elided_cap,
+                                         out->nelided, 1, sizeof(_PyTraceElided)) < 0) {
+            return NULL;
         }
         out->elided[out->nelided++] = (_PyTraceElided){
             next[e->at < n ? e->at : n], c.to[cond], e->want};
     }
     if (out->error) {
-        goto fail;
+        return NULL;
     }
     out->opt = ir->opt;
-    PyMem_RawFree(c.to);
-    PyMem_RawFree(c.snap_to);
-    PyMem_RawFree(c.releases);
-    PyMem_RawFree(insert_at);
-    PyMem_RawFree(order);
-    PyMem_RawFree(next);
     return out;
-fail:
-    _PyTraceIR_Free(c.out);
-    PyMem_RawFree(c.to);
-    PyMem_RawFree(c.snap_to);
-    PyMem_RawFree(c.releases);
-    PyMem_RawFree(insert_at);
-    PyMem_RawFree(order);
-    PyMem_RawFree(next);
-    return NULL;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

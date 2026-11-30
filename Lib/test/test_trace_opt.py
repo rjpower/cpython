@@ -676,6 +676,26 @@ class VerifierTests(unittest.TestCase):
         unproved = args2() + [I("arith.Eq", 0, 1), dict(elide=2), I("trace.Return")]
         self.assertIn("nothing proves", self.refuse(unproved, []))
 
+    def test_removed_guard_on_an_operand_whose_load_is_overwritten(self):
+        """The elided guard is the check of the next instruction's template on
+        its operands: a load behind an operand is that operand's, which the
+        template does not read again (nqueens: a loop's index, read from a
+        range iterator that the loop then advances)"""
+        ins = args2() + [
+            I("obj.LoadField", 0, field="RangeIter.start", imm=-1),             # 2
+            I("obj.LoadField", 1, field="List.size", imm=-1),                   # 3
+            I("arith.Lt", 2, 3),                                                # 4
+            I("trace.Guard", 4, snap=0),                                        # 5
+            I("trace.Const", imm=1, rep="i64"),                                 # 6
+            I("obj.StoreField", 0, 6, field="RangeIter.start", imm=-1),         # 7
+            dict(elide=4),
+        ]
+        uses_index = ins + [I("arith.Add", 2, 6), I("trace.Return")]        # 8
+        self.assertIsNone(capi.trace_verify(uses_index, [dict(word=0)], True))
+        other = ins + [I("arith.Add", 6, 6), I("trace.Return")]
+        self.assertIn("reads %2 of RangeIter.start, which %7 writes before it",
+                      self.refuse(other, [dict(word=0)]))
+
     def test_borrow_used_after_a_write_to_its_field(self):
         ins = [
             I("trace.Arg", imm=0, rep="ptr"),                                   # 0

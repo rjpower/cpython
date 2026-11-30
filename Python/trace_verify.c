@@ -365,6 +365,9 @@ typedef struct {
      * it; summarized: 1 while its operands are summarized, 2 when done */
     uint32_t *dirty_pre, *dirty_post;
     uint8_t *summarized;
+    /* elided_reads' walks: seen[v] == stamp once v is reached */
+    uint32_t *seen;
+    uint32_t stamp;
     _PyTraceRef *work;
     uint32_t work_cap;
     char *msg;
@@ -641,14 +644,33 @@ summarize(pass_check *pc, _PyTraceRef cond)
     return 0;
 }
 
-/* The load that the elided guard at k reads and a write overwrites before
- * it, named in the refusal (the error path walks the condition again) */
+/* The loads that the elided guard before instruction k re-reads, none of
+ * which a write may reach before k.  The summaries are of every load behind
+ * cond; this walk, which runs only where they find a write, stops at k's
+ * operands: the guard is the check of k's template on them, which the
+ * emitter found computed before, and a value k takes is its input, whose
+ * loads the template does not repeat (a loop's index read from a range
+ * iterator that the loop then advances) */
 static int
-explain_elided(pass_check *pc, _PyTraceRef cond, uint32_t k)
+elided_reads(pass_check *pc, _PyTraceRef cond, uint32_t k)
 {
     const _PyTraceIR *ir = pc->ir;
     uint32_t n = 0;
-    memset(pc->summarized, 3, ir->nins);
+    if (++pc->stamp == 0) {
+        memset(pc->seen, 0, (ir->nins + 1) * sizeof(uint32_t));
+        pc->stamp = 1;
+    }
+    if (k < ir->nins) {
+        const _PyTraceIns *at = &ir->ins[k];
+        const _PyTraceRef *operands = _PyTraceIR_Args(ir, at);
+        for (int i = 0; i < at->nargs; i++) {
+            pc->seen[operands[i]] = pc->stamp;
+        }
+    }
+    if (pc->seen[cond] == pc->stamp) {
+        return 0;
+    }
+    pc->seen[cond] = pc->stamp;
     if (push_work(pc, &n, cond) < 0) {
         return -1;
     }
@@ -669,16 +691,16 @@ explain_elided(pass_check *pc, _PyTraceRef cond, uint32_t k)
         }
         const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
         for (int i = 0; i < ins->nargs; i++) {
-            if (pc->summarized[args[i]] == 3) {
-                pc->summarized[args[i]] = 4;
+            _PyTrace_Work.steps++;
+            if (pc->seen[args[i]] != pc->stamp) {
+                pc->seen[args[i]] = pc->stamp;
                 if (push_work(pc, &n, args[i]) < 0) {
                     return -1;
                 }
             }
         }
     }
-    return fail(pc->msg, pc->size, "%%%u: the elided guard on %%%u reads a load that is "
-                "overwritten before it", k, cond);
+    return 0;
 }
 
 /* The guard on cond that the optimizer removed before instruction k: an
@@ -714,7 +736,7 @@ check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
     int wraps = pc->loop != UINT32_MAX && k >= pc->loop;
     int holds = wraps ? pc->dirty_pre[cond] == UINT32_MAX && pc->dirty_post[cond] >= k
                       : pc->dirty_pre[cond] >= k && pc->dirty_post[cond] >= k;
-    return holds ? 0 : explain_elided(pc, cond, k);
+    return holds ? 0 : elided_reads(pc, cond, k);
 }
 
 static int
@@ -874,12 +896,14 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
     pc.counted = PyMem_RawCalloc(n + 1, 1);
     pc.guarded = PyMem_RawCalloc(n + 1, 1);
     pc.summarized = PyMem_RawCalloc(n + 1, 1);
+    pc.seen = PyMem_RawCalloc(n + 1, sizeof(uint32_t));
     pc.count = PyMem_RawCalloc(n + 1, sizeof(uint16_t));
     pc.dirty_pre = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
     pc.dirty_post = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
     pc.slot_owner = PyMem_RawMalloc((pc.nslots + 1) * sizeof(_PyTraceRef));
     int rc = -1;
     if (pc.live == NULL || pc.counted == NULL || pc.guarded == NULL || pc.summarized == NULL ||
+        pc.seen == NULL ||
         pc.count == NULL || pc.dirty_pre == NULL || pc.dirty_post == NULL ||
         pc.slot_owner == NULL ||
         _PyTraceRoots_Build(&pc.roots, ir) < 0 ||
@@ -923,6 +947,7 @@ done:
     PyMem_RawFree(pc.counted);
     PyMem_RawFree(pc.guarded);
     PyMem_RawFree(pc.summarized);
+    PyMem_RawFree(pc.seen);
     PyMem_RawFree(pc.count);
     PyMem_RawFree(pc.dirty_pre);
     PyMem_RawFree(pc.dirty_post);

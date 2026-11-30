@@ -160,13 +160,12 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
             fs.nslots = ir->homes[h].slot + 1u;
         }
     }
-    fs.slot_epoch = PyMem_RawCalloc(fs.nslots + 1, sizeof(uint32_t));
-    fs.slot_home = PyMem_RawMalloc((fs.nslots + 1) * sizeof(_PyTraceHome));
-    int rc = fs.slot_epoch == NULL || fs.slot_home == NULL
-             ? fail(msg, size, "out of memory") : verify(ir, &fs, msg, size);
-    PyMem_RawFree(fs.slot_epoch);
-    PyMem_RawFree(fs.slot_home);
-    return rc;
+    fs.slot_epoch = _PyTraceZone_Alloc(ir->zone, (fs.nslots + 1) * sizeof(uint32_t));
+    fs.slot_home = _PyTraceZone_Alloc(ir->zone, (fs.nslots + 1) * sizeof(_PyTraceHome));
+    if (fs.slot_epoch == NULL || fs.slot_home == NULL) {
+        return fail(msg, size, "out of memory");
+    }
+    return verify(ir, &fs, msg, size);
 }
 
 static int
@@ -380,7 +379,9 @@ push_work(pass_check *pc, uint32_t *n, _PyTraceRef v)
 {
     if (*n == pc->work_cap) {
         uint32_t cap = pc->work_cap ? pc->work_cap * 2 : 64;
-        _PyTraceRef *more = PyMem_RawRealloc(pc->work, cap * sizeof(_PyTraceRef));
+        _PyTraceRef *more = _PyTraceZone_Grow(pc->ir->zone, pc->work,
+                                              (size_t)pc->work_cap * sizeof(_PyTraceRef),
+                                              (size_t)cap * sizeof(_PyTraceRef));
         if (more == NULL) {
             return fail(pc->msg, pc->size, "out of memory");
         }
@@ -843,7 +844,7 @@ bucket_uncounted(pass_check *pc)
 {
     const _PyTraceIR *ir = pc->ir;
     uint32_t n = pc->n;
-    pc->uncount_at = PyMem_RawCalloc(n + 2, sizeof(uint32_t));
+    pc->uncount_at = _PyTraceZone_Alloc(ir->zone, (n + 2) * sizeof(uint32_t));
     if (pc->uncount_at == NULL) {
         return -1;
     }
@@ -858,7 +859,7 @@ bucket_uncounted(pass_check *pc)
     for (uint32_t p = 0; p <= n; p++) {
         pc->uncount_at[p + 1] += pc->uncount_at[p];
     }
-    pc->uncount = PyMem_RawMalloc((pc->uncount_at[n + 1] + 1) * sizeof(uint32_t));
+    pc->uncount = _PyTraceZone_Alloc(ir->zone, (pc->uncount_at[n + 1] + 1) * sizeof(uint32_t));
     if (pc->uncount == NULL) {
         return -1;
     }
@@ -894,16 +895,16 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
     }
     _PyTraceRoots_Begin(&pc.roots, ir);
     _PyTraceWrites_Begin(&pc.writes, ir, &pc.roots, 1);
-    pc.live = PyMem_RawCalloc(n + 1, 1);
-    pc.counted = PyMem_RawCalloc(n + 1, 1);
-    pc.guarded = PyMem_RawCalloc(n + 1, 1);
-    pc.summarized = PyMem_RawCalloc(n + 1, 1);
-    pc.seen = PyMem_RawCalloc(n + 1, sizeof(uint32_t));
-    pc.count = PyMem_RawCalloc(n + 1, sizeof(uint16_t));
-    pc.dirty_pre = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
-    pc.dirty_post = PyMem_RawMalloc((n + 1) * sizeof(uint32_t));
-    pc.slot_owner = PyMem_RawMalloc((pc.nslots + 1) * sizeof(_PyTraceRef));
-    int rc = -1;
+    _PyTraceZone *zone = ir->zone;
+    pc.live = _PyTraceZone_Alloc(zone, n + 1);
+    pc.counted = _PyTraceZone_Alloc(zone, n + 1);
+    pc.guarded = _PyTraceZone_Alloc(zone, n + 1);
+    pc.summarized = _PyTraceZone_Alloc(zone, n + 1);
+    pc.seen = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint32_t));
+    pc.count = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint16_t));
+    pc.dirty_pre = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint32_t));
+    pc.dirty_post = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint32_t));
+    pc.slot_owner = _PyTraceZone_Alloc(zone, (pc.nslots + 1) * sizeof(_PyTraceRef));
     if (pc.live == NULL || pc.counted == NULL || pc.guarded == NULL || pc.summarized == NULL ||
         pc.seen == NULL ||
         pc.count == NULL || pc.dirty_pre == NULL || pc.dirty_post == NULL ||
@@ -912,12 +913,11 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
         _PyTraceFacts_Build(&pc.facts, ir) < 0 ||
         _PyTraceWrites_Build(&pc.writes, ir, &pc.roots, 1) < 0 ||
         bucket_uncounted(&pc) < 0) {
-        fail(msg, size, "out of memory");
-        goto done;
+        return fail(msg, size, "out of memory");
     }
     /* The facts the trace relies on are proven from the trace alone */
     if (_PyTraceFacts_Verify(&pc.facts, msg, size) < 0) {
-        goto done;
+        return -1;
     }
     memset(pc.slot_owner, 0xFF, (pc.nslots + 1) * sizeof(_PyTraceRef));
     uint32_t e = 0;
@@ -925,39 +925,22 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
         _PyTrace_Work.steps++;
         for (; e < ir->nelided && ir->elided[e].at <= k; e++) {
             if (check_elided(&pc, &ir->elided[e], k) < 0) {
-                goto done;
+                return -1;
             }
         }
         if (check_pass_ins(&pc, k) < 0) {
-            goto done;
+            return -1;
         }
     }
     for (; e < ir->nelided; e++) {
         if (check_elided(&pc, &ir->elided[e], n) < 0) {
-            goto done;
+            return -1;
         }
     }
     if (pc.loop != UINT32_MAX && check_backedge(&pc) < 0) {
-        goto done;
+        return -1;
     }
-    rc = 0;
-done:
-    _PyTraceFacts_Fini(&pc.facts);
-    _PyTraceWrites_Fini(&pc.writes);
-    _PyTraceRoots_Fini(&pc.roots);
-    PyMem_RawFree(pc.live);
-    PyMem_RawFree(pc.counted);
-    PyMem_RawFree(pc.guarded);
-    PyMem_RawFree(pc.summarized);
-    PyMem_RawFree(pc.seen);
-    PyMem_RawFree(pc.count);
-    PyMem_RawFree(pc.dirty_pre);
-    PyMem_RawFree(pc.dirty_post);
-    PyMem_RawFree(pc.slot_owner);
-    PyMem_RawFree(pc.uncount_at);
-    PyMem_RawFree(pc.uncount);
-    PyMem_RawFree(pc.work);
-    return rc;
+    return 0;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

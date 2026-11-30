@@ -2657,18 +2657,9 @@ optimize(_PyTraceIR **ir, char *why, size_t size)
     return 0;
 }
 
-static void
-free_compiler(compiler *c)
-{
-    _PyTraceEmit_Free(c->em);
-    c->em = NULL;
-    PyMem_RawFree(c->home);
-}
-
 _PyTraceIR *
-_PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, size_t size)
+_PyTrace_CompileLog(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size)
 {
-    (void)tstate;
     compiler c;
     memset(&c, 0, sizeof(c));
     c.log = log;
@@ -2691,7 +2682,7 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     tpl_init_consts(c.consts);
     /* One block for the slot arrays */
     size_t n = (size_t)c.nslots;
-    char *mem = PyMem_RawCalloc(1, n * (3 * sizeof(_PyTraceRef) + sizeof(uint16_t) + 5) + 16);
+    char *mem = _PyTraceZone_Alloc(zone, n * (3 * sizeof(_PyTraceRef) + sizeof(uint16_t) + 5) + 16);
     if (mem == NULL) {
         (void)refuse(&c, "no memory");
         return NULL;
@@ -2708,21 +2699,13 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     c.start = log->side ? log->entries[0].word : log->header;
 
     /* The first walk, into a scratch trace */
-    _PyTraceIR *ir = _PyTraceIR_New(0);
-    if (ir == NULL) {
+    _PyTraceIR *ir = _PyTraceIR_New(zone, 0);
+    c.em = ir == NULL ? NULL : _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
+    if (c.em == NULL) {
         (void)refuse(&c, "no memory");
-        free_compiler(&c);
         return NULL;
     }
     c.ir = ir;
-    c.em = _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
-    if (c.em == NULL) {
-        _PyTraceIR_Free(ir);
-        c.ir = &scratch_check;
-        (void)refuse(&c, "no memory");
-        free_compiler(&c);
-        return NULL;
-    }
     c.analysis = 1;
     reset_frame_state(&c);
     c.thread = emit(&c, _PyTRACE_OP_trace_Thread, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
@@ -2750,32 +2733,20 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
             c.tag[slot] = kind_tag(kind_of(&c, h));
         }
     }
-    _PyTraceEmit_Free(c.em);
-    c.em = NULL;
-    _PyTraceIR_Free(ir);
     if (status < 0) {
         c.ir = &scratch_check;
-        free_compiler(&c);
         return NULL;
     }
 
     /* The second walk, into the trace */
-    ir = _PyTraceIR_New(0);
-    if (ir == NULL) {
+    ir = _PyTraceIR_New(zone, 0);
+    c.em = ir == NULL ? NULL : _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
+    if (c.em == NULL) {
         c.ir = &scratch_check;
         (void)refuse(&c, "no memory");
-        free_compiler(&c);
         return NULL;
     }
     c.ir = ir;
-    c.em = _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
-    if (c.em == NULL) {
-        _PyTraceIR_Free(ir);
-        c.ir = &scratch_check;
-        (void)refuse(&c, "no memory");
-        free_compiler(&c);
-        return NULL;
-    }
     c.analysis = 0;
     reset_frame_state(&c);
     uint64_t work = _PyTraceWork_Total();
@@ -2786,12 +2757,11 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
         /* The guards guard() found passed are the engine's too */
         ir->opt.guards_elided = ir->nelided;
     }
-    free_compiler(&c);
     status = status < 0 ? -1 : optimize(&ir, why, size);
     if (status < 0) {
-        _PyTraceIR_Free(ir);
         return NULL;
     }
+    ir->opt.zone_bytes = (uint32_t)zone->used;
     return ir;
 }
 
@@ -2814,10 +2784,11 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
     /* What the optimizer removed (_PyTraceOptStats) */
     const _PyTraceOptStats *o = &ir->opt;
     if (fprintf(out, "opt: folds %u cse %u loads %u forwarded %u guards %u dups %u closes %u "
-                "pairs %u dead %u shared %u\n", (unsigned)o->folds, (unsigned)o->pure_cse,
+                "pairs %u dead %u shared %u zone %u\n", (unsigned)o->folds, (unsigned)o->pure_cse,
                 (unsigned)o->loads_cse, (unsigned)o->loads_forwarded,
                 (unsigned)o->guards_elided, (unsigned)o->dups, (unsigned)o->closes,
-                (unsigned)o->pairs, (unsigned)o->dead, (unsigned)o->snaps_shared) < 0) {
+                (unsigned)o->pairs, (unsigned)o->dead, (unsigned)o->snaps_shared,
+                (unsigned)o->zone_bytes) < 0) {
         return -1;
     }
     /* The work of emission and of each whole-trace pass that ran */
@@ -2886,9 +2857,6 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
     }
     rc = fputc('\n', out) == EOF ? -1 : 0;
 done:
-    if (known != NULL) {
-        _PyTraceFacts_Fini(&facts);
-    }
     return rc;
 }
 

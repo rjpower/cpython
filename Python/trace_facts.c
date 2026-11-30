@@ -32,12 +32,14 @@ grow(_PyTraceFacts *f, uint32_t n)
     while (cap < n) {
         cap *= 2;
     }
-    _PyTraceRef *root = PyMem_RawRealloc(f->root, cap * sizeof(_PyTraceRef));
+    _PyTraceRef *root = _PyTraceZone_Grow(f->ir->zone, f->root, (size_t)f->cap * sizeof(_PyTraceRef),
+                                        (size_t)cap * sizeof(_PyTraceRef));
     if (root == NULL) {
         return -1;
     }
     f->root = root;
-    _PyTraceFactRoot *of = PyMem_RawRealloc(f->of, cap * sizeof(_PyTraceFactRoot));
+    _PyTraceFactRoot *of = _PyTraceZone_Grow(f->ir->zone, f->of, (size_t)f->cap * sizeof(_PyTraceFactRoot),
+                                            (size_t)cap * sizeof(_PyTraceFactRoot));
     if (of == NULL) {
         return -1;
     }
@@ -53,27 +55,15 @@ _PyTraceFacts_Init(_PyTraceFacts *f, const _PyTraceIR *ir)
     return grow(f, ir->nins + 1);
 }
 
-void
-_PyTraceFacts_Fini(_PyTraceFacts *f)
-{
-    PyMem_RawFree(f->root);
-    PyMem_RawFree(f->of);
-    f->root = NULL;
-    f->of = NULL;
-    f->n = f->cap = 0;
-}
-
 int
 _PyTraceFacts_Build(_PyTraceFacts *f, const _PyTraceIR *ir)
 {
     if (_PyTraceFacts_Init(f, ir) < 0) {
-        _PyTraceFacts_Fini(f);
         return -1;
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyTrace_Work.steps++;
         if (_PyTraceFacts_Add(f, k) < 0) {
-            _PyTraceFacts_Fini(f);
             return -1;
         }
     }

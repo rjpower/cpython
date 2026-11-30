@@ -9,6 +9,7 @@
 #include "pycore_rop_metadata.h"  // _PyRop_Arms
 #include "pycore_trace.h"
 #include "pycore_trace_ir.h"
+#include "pycore_trace_zone.h"
 
 #if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
 
@@ -401,7 +402,7 @@ write_dump(FILE *out, void *arg)
    (_PyTraceIR_Count) and "opt" (_PyTraceOptStats)}: compile the thread's
    last log, or the saved log */
 static PyObject *
-trace_compile_last(PyObject *module, PyObject *args)
+trace_compile_last_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
 {
     int full = 0;
     PyObject *saved = Py_None;
@@ -414,7 +415,7 @@ trace_compile_last(PyObject *module, PyObject *args)
         Py_RETURN_NONE;
     }
     char why[256];
-    _PyTraceIR *ir = _PyTrace_CompileLog(tstate, log, why, sizeof(why));
+    _PyTraceIR *ir = _PyTrace_CompileLog(zone, log, why, sizeof(why));
     if (ir == NULL) {
         return Py_BuildValue("{s:O,s:s,s:i}", "trace", Py_None, "why", why,
                              "instructions", 0);
@@ -429,7 +430,6 @@ trace_compile_last(PyObject *module, PyObject *args)
         "{s:I,s:I,s:I,s:I,s:I}", "instructions", n.instructions, "guards", n.guards,
         "loads", n.loads, "refcounts", n.refcounts, "snapshots", n.snapshots);
     PyObject *opt = _PyTestCapi_TraceOptStats(o);
-    _PyTraceIR_Free(ir);
     if (text == NULL || counts == NULL || opt == NULL) {
         Py_XDECREF(text);
         Py_XDECREF(counts);
@@ -440,12 +440,22 @@ trace_compile_last(PyObject *module, PyObject *args)
                          nins, "counts", counts, "opt", opt);
 }
 
+static PyObject *
+trace_compile_last(PyObject *module, PyObject *args)
+{
+    _PyTraceZone zone;
+    _PyTraceZone_Init(&zone);
+    PyObject *result = trace_compile_last_in(&zone, module, args);
+    _PyTraceZone_Fini(&zone);
+    return result;
+}
+
 /* trace_compile_run(func, args, log=None) -> (result, entered): compile the
    thread's last log or the saved log, which a loop of func's code recorded, through the backend; make
    the next run of the loop's backward jump enter the trace once and call
    func(*args) */
 static PyObject *
-trace_compile_run(PyObject *module, PyObject *args)
+trace_compile_run_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
 {
     PyObject *func, *call_args, *saved = Py_None;
     if (!PyArg_ParseTuple(args, "O!O!|O", &PyFunction_Type, &func, &PyTuple_Type, &call_args,
@@ -466,14 +476,13 @@ trace_compile_run(PyObject *module, PyObject *args)
         return NULL;
     }
     char why[256];
-    _PyTraceIR *ir = _PyTrace_CompileLog(tstate, log, why, sizeof(why));
+    _PyTraceIR *ir = _PyTrace_CompileLog(zone, log, why, sizeof(why));
     if (ir == NULL) {
         PyErr_Format(PyExc_RuntimeError, "refused: %s", why);
         return NULL;
     }
     uint32_t jump = log->entries[log->nentries - 1].word;
     _PyCompiledTrace *trace = _PyTrace_Compile(ir, code, log->header);
-    _PyTraceIR_Free(ir);
     if (trace == NULL) {
         return NULL;
     }
@@ -494,6 +503,16 @@ trace_compile_run(PyObject *module, PyObject *args)
     }
     /* No frame runs the trace once func has returned */
     _PyCompiledTrace_Free(trace);
+    return result;
+}
+
+static PyObject *
+trace_compile_run(PyObject *module, PyObject *args)
+{
+    _PyTraceZone zone;
+    _PyTraceZone_Init(&zone);
+    PyObject *result = trace_compile_run_in(&zone, module, args);
+    _PyTraceZone_Fini(&zone);
     return result;
 }
 

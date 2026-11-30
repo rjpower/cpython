@@ -106,7 +106,6 @@ run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
         if (why[0] == '\0') {
             PyOS_snprintf(why, size, "%s: out of memory", info->name);
         }
-        _PyTracePass_End(&p);
         return -1;
     }
     /* A pass that edited, and the compaction, commit */
@@ -114,15 +113,10 @@ run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
         _PyTraceIR *out = _PyTraceRw_Commit(&p);
         if (out == NULL) {
             PyOS_snprintf(why, size, "%s: out of memory", info->name);
-            _PyTracePass_End(&p);
             return -1;
         }
-        _PyTracePass_End(&p);
-        _PyTraceIR_Free(*ir);
         *ir = out;
-        return 0;
     }
-    _PyTracePass_End(&p);
     return 0;
 }
 

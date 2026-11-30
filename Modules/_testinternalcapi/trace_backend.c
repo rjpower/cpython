@@ -23,6 +23,7 @@
 #include "pycore_jit.h"
 #include "pycore_jit_memory.h"
 #include "pycore_trace.h"
+#include "pycore_trace_zone.h"
 #include "pycore_value.h"           // PyValue_AsObject()
 
 #ifdef _PY_JIT_SUPPORTED
@@ -266,9 +267,10 @@ add_instruction(_PyTraceIR *ir, PyObject *d)
 }
 
 _PyTraceIR *
-_PyTestCapi_TraceBuild(PyObject *instructions, PyObject *snapshots, int kernel)
+_PyTestCapi_TraceBuild(_PyTraceZone *zone, PyObject *instructions, PyObject *snapshots,
+                       int kernel)
 {
-    _PyTraceIR *ir = _PyTraceIR_New(kernel);
+    _PyTraceIR *ir = _PyTraceIR_New(zone, kernel);
     if (ir == NULL) {
         PyErr_NoMemory();
         return NULL;
@@ -296,21 +298,20 @@ _PyTestCapi_TraceBuild(PyObject *instructions, PyObject *snapshots, int kernel)
     }
     return ir;
 fail:
-    _PyTraceIR_Free(ir);
     return NULL;
 }
 
 /* trace_verify(instructions, snapshots, kernel) -> None, or the verifier's
    message; the checks behind the passes run in every build */
 static PyObject *
-trace_verify(PyObject *module, PyObject *args)
+trace_verify_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
 {
     PyObject *instructions, *snapshots;
     int kernel;
     if (!PyArg_ParseTuple(args, "OOp", &instructions, &snapshots, &kernel)) {
         return NULL;
     }
-    _PyTraceIR *ir = _PyTestCapi_TraceBuild(instructions, snapshots, kernel);
+    _PyTraceIR *ir = _PyTestCapi_TraceBuild(zone, instructions, snapshots, kernel);
     if (ir == NULL) {
         return NULL;
     }
@@ -319,11 +320,22 @@ trace_verify(PyObject *module, PyObject *args)
     if (rc == 0) {
         rc = _PyTraceIR_VerifyPasses(ir, msg, sizeof(msg));
     }
-    _PyTraceIR_Free(ir);
     if (rc == 0) {
         Py_RETURN_NONE;
     }
     return PyUnicode_FromString(msg);
+}
+
+
+
+static PyObject *
+trace_verify(PyObject *module, PyObject *args)
+{
+    _PyTraceZone zone;
+    _PyTraceZone_Init(&zone);
+    PyObject *result = trace_verify_in(&zone, module, args);
+    _PyTraceZone_Fini(&zone);
+    return result;
 }
 
 #define CAPSULE "_PyCompiledTrace"
@@ -337,7 +349,7 @@ free_capsule(PyObject *capsule)
 /* trace_compile(instructions, snapshots, code=None, anchor=0) -> trace: a
    kernel when code is None, else a trace of code's frames */
 static PyObject *
-trace_compile(PyObject *module, PyObject *args)
+trace_compile_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
 {
     PyObject *instructions, *snapshots, *code = Py_None;
     unsigned int anchor = 0;
@@ -351,13 +363,12 @@ trace_compile(PyObject *module, PyObject *args)
     if (code != Py_None && _PyCode_GetExec((PyCodeObject *)code) == NULL) {
         return NULL;
     }
-    _PyTraceIR *ir = _PyTestCapi_TraceBuild(instructions, snapshots, code == Py_None);
+    _PyTraceIR *ir = _PyTestCapi_TraceBuild(zone, instructions, snapshots, code == Py_None);
     if (ir == NULL) {
         return NULL;
     }
     _PyCompiledTrace *trace = _PyTrace_Compile(
         ir, code == Py_None ? NULL : (PyCodeObject *)code, anchor);
-    _PyTraceIR_Free(ir);
     if (trace == NULL) {
         return NULL;
     }
@@ -366,6 +377,16 @@ trace_compile(PyObject *module, PyObject *args)
         _PyCompiledTrace_Free(trace);
     }
     return capsule;
+}
+
+static PyObject *
+trace_compile(PyObject *module, PyObject *args)
+{
+    _PyTraceZone zone;
+    _PyTraceZone_Init(&zone);
+    PyObject *result = trace_compile_in(&zone, module, args);
+    _PyTraceZone_Fini(&zone);
+    return result;
 }
 
 static _PyCompiledTrace *
@@ -478,6 +499,7 @@ trace_run(PyObject *module, PyObject *args)
    entries into them, which outlive the traces in freed_exits */
 #define MAX_INSTALLED 8
 static _PyCompiledTrace *installed[MAX_INSTALLED];
+static const _PyIRWord **installed_words[MAX_INSTALLED];
 static Py_ssize_t freed_traces;
 static uint64_t freed_exits;
 
@@ -498,6 +520,8 @@ free_installed(_PyTrace *base)
     for (int i = 0; i < MAX_INSTALLED; i++) {
         if (installed[i] == trace) {
             installed[i] = NULL;
+            PyMem_RawFree(installed_words[i]);
+            installed_words[i] = NULL;
         }
     }
     freed_traces++;
@@ -555,12 +579,13 @@ trace_install(PyObject *module, PyObject *args)
         }
         return NULL;
     }
-    const _PyIRWord **words = PyMem_RawRealloc((void *)trace->base.words,
-                                               (1 + n) * sizeof(*words));
+    /* The trace's block holds the root's words only: the inlined codes' go
+       in an array of the hook's own, which the free function releases */
+    const _PyIRWord **words = PyMem_RawMalloc((1 + n) * sizeof(*words));
     if (words == NULL) {
         return PyErr_NoMemory();
     }
-    trace->base.words = words;
+    words[0] = trace->base.words[0];
     for (Py_ssize_t i = 0; i < n; i++) {
         PyObject *c = PySequence_GetItem(inlined, i);
         _PyCodeExec *e = c != NULL && PyCode_Check(c) ? _PyCode_GetExec((PyCodeObject *)c) : NULL;
@@ -569,10 +594,14 @@ trace_install(PyObject *module, PyObject *args)
             if (!PyErr_Occurred()) {
                 PyErr_SetString(PyExc_TypeError, "inlined: expected code objects");
             }
+            PyMem_RawFree(words);
             return NULL;
         }
-        words[trace->base.nwords++] = e->words;
+        words[1 + i] = e->words;
     }
+    trace->base.words = words;
+    trace->base.nwords = 1 + n;
+    installed_words[slot] = words;
     trace->base.free = free_installed;
     installed[slot] = trace;
     /* The capsule no longer owns the trace */

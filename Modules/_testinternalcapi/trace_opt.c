@@ -16,6 +16,7 @@
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_trace.h"           // _PyTrace_Compile()
 #include "pycore_trace_pass.h"
+#include "pycore_trace_zone.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -23,9 +24,9 @@
 static _PyTraceIR *
 replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
 {
-    _PyTraceIR *out = _PyTraceIR_New(ir->kernel);
-    _PyTraceRef *to = PyMem_RawMalloc((ir->nins + 1) * sizeof(_PyTraceRef));
-    uint16_t *snap_to = PyMem_RawMalloc((ir->nsnaps + 1) * sizeof(uint16_t));
+    _PyTraceIR *out = _PyTraceIR_New(ir->zone, ir->kernel);
+    _PyTraceRef *to = _PyTraceZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(_PyTraceRef));
+    uint16_t *snap_to = _PyTraceZone_Alloc(ir->zone, (ir->nsnaps + 1) * sizeof(uint16_t));
     _PyTraceEmitter *em = out == NULL ? NULL : _PyTraceEmit_New(out, passes);
     if (to == NULL || snap_to == NULL || em == NULL) {
         goto fail;
@@ -76,15 +77,8 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
         }
     }
     *stats = em->stats;
-    _PyTraceEmit_Free(em);
-    PyMem_RawFree(to);
-    PyMem_RawFree(snap_to);
     return out;
 fail:
-    _PyTraceEmit_Free(em);
-    _PyTraceIR_Free(out);
-    PyMem_RawFree(to);
-    PyMem_RawFree(snap_to);
     return NULL;
 }
 
@@ -180,13 +174,14 @@ work_dict(const _PyTraceOptStats *s)
 PyObject *
 _PyTestCapi_TraceOptStats(const _PyTraceOptStats *s)
 {
-    return Py_BuildValue("{s:N,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I}",
+    return Py_BuildValue("{s:N,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I}",
                          "work", work_dict(s),
                          "folds", s->folds, "pure_cse", s->pure_cse,
                          "loads_cse", s->loads_cse, "loads_forwarded", s->loads_forwarded,
                          "guards_elided", s->guards_elided, "dups", s->dups,
                          "closes", s->closes, "pairs", s->pairs, "dead", s->dead,
-                         "dead_loads", s->dead_loads, "snaps_shared", s->snaps_shared);
+                         "dead_loads", s->dead_loads, "snaps_shared", s->snaps_shared,
+                         "zone_bytes", s->zone_bytes);
 }
 
 /* None, or the message of the verifier and its checks behind the passes */
@@ -249,7 +244,7 @@ fail:
     "stats": what each pass removed; "before", "after": the counts;
     "verify_before", "verify_after": None or the verifier's message} */
 static PyObject *
-trace_optimize(PyObject *module, PyObject *args)
+trace_optimize_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
 {
     PyObject *instructions, *snapshots;
     unsigned int passes = _PyTRACE_PASS_ALL;
@@ -257,7 +252,7 @@ trace_optimize(PyObject *module, PyObject *args)
     if (!PyArg_ParseTuple(args, "OO|Ip", &instructions, &snapshots, &passes, &kernel)) {
         return NULL;
     }
-    _PyTraceIR *in = _PyTestCapi_TraceBuild(instructions, snapshots, kernel);
+    _PyTraceIR *in = _PyTestCapi_TraceBuild(zone, instructions, snapshots, kernel);
     if (in == NULL) {
         return NULL;
     }
@@ -265,7 +260,6 @@ trace_optimize(PyObject *module, PyObject *args)
     PyObject *verify_before = verify_text(in);
     _PyTraceOptStats stats = {0};
     _PyTraceIR *out = replay(in, passes, &stats);
-    _PyTraceIR_Free(in);
     if (out == NULL) {
         Py_XDECREF(before);
         Py_XDECREF(verify_before);
@@ -278,7 +272,6 @@ trace_optimize(PyObject *module, PyObject *args)
     int described = describe(out, &ins, &snaps, &elided);
     PyObject *after = counts_dict(out);
     PyObject *verify_after = refused ? PyUnicode_FromString(why) : verify_text(out);
-    _PyTraceIR_Free(out);
     if (described < 0 || before == NULL || after == NULL || verify_before == NULL ||
         verify_after == NULL) {
         Py_XDECREF(ins);
@@ -295,6 +288,18 @@ trace_optimize(PyObject *module, PyObject *args)
         "instructions", ins, "snapshots", snaps, "elided", elided,
         "stats", _PyTestCapi_TraceOptStats(&stats), "before", before, "after", after,
         "verify_before", verify_before, "verify_after", verify_after);
+}
+
+
+
+static PyObject *
+trace_optimize(PyObject *module, PyObject *args)
+{
+    _PyTraceZone zone;
+    _PyTraceZone_Init(&zone);
+    PyObject *result = trace_optimize_in(&zone, module, args);
+    _PyTraceZone_Fini(&zone);
+    return result;
 }
 
 /* trace_set_passes(mask) -> the previous mask: the passes that compilation
@@ -349,7 +354,7 @@ pass_named(const char *name)
    "verify"'s, with pass 7) its run on the emitted trace, "allocate" the
    backend's compilation of it */
 static PyObject *
-trace_pass_work(PyObject *module, PyObject *args)
+trace_pass_work_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
 {
     PyObject *instructions, *snapshots;
     const char *name;
@@ -362,7 +367,7 @@ trace_pass_work(PyObject *module, PyObject *args)
         PyErr_Format(PyExc_ValueError, "no pass %s", name);
         return NULL;
     }
-    _PyTraceIR *in = _PyTestCapi_TraceBuild(instructions, snapshots, kernel);
+    _PyTraceIR *in = _PyTestCapi_TraceBuild(zone, instructions, snapshots, kernel);
     if (in == NULL) {
         return NULL;
     }
@@ -371,7 +376,6 @@ trace_pass_work(PyObject *module, PyObject *args)
     uint64_t before = _PyTraceWork_Total();
     _PyTraceIR *ir = replay(in, rules ? info->bit : _PyTRACE_PASS_ALL, &stats);
     uint64_t work = _PyTraceWork_Total() - before;
-    _PyTraceIR_Free(in);
     if (ir == NULL) {
         return PyErr_NoMemory();
     }
@@ -400,11 +404,22 @@ trace_pass_work(PyObject *module, PyObject *args)
         }
         work = _PyTraceWork_Total() - before;
     }
-    _PyTraceIR_Free(ir);
     if (rc < 0) {
         return NULL;
     }
     return PyLong_FromUnsignedLongLong(work);
+}
+
+
+
+static PyObject *
+trace_pass_work(PyObject *module, PyObject *args)
+{
+    _PyTraceZone zone;
+    _PyTraceZone_Init(&zone);
+    PyObject *result = trace_pass_work_in(&zone, module, args);
+    _PyTraceZone_Fini(&zone);
+    return result;
 }
 
 static PyMethodDef test_methods[] = {

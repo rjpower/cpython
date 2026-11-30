@@ -65,60 +65,23 @@ _PyTrace_FieldNamed(const char *name)
 }
 
 _PyTraceIR *
-_PyTraceIR_New(int kernel)
+_PyTraceIR_New(_PyTraceZone *zone, int kernel)
 {
-    _PyTraceIR *ir = PyMem_RawCalloc(1, sizeof(_PyTraceIR));
+    _PyTraceIR *ir = _PyTraceZone_Alloc(zone, sizeof(_PyTraceIR));
     if (ir != NULL) {
+        ir->zone = zone;
         ir->kernel = kernel;
     }
     return ir;
-}
-
-void
-_PyTraceIR_Free(_PyTraceIR *ir)
-{
-    if (ir == NULL) {
-        return;
-    }
-    PyMem_RawFree(ir->ins);
-    PyMem_RawFree(ir->operands);
-    PyMem_RawFree(ir->snaps);
-    PyMem_RawFree(ir->homes);
-    PyMem_RawFree(ir->releases);
-    PyMem_RawFree(ir->conts);
-    PyMem_RawFree(ir->cont_values);
-    PyMem_RawFree(ir->elided);
-    PyMem_RawFree(ir->locs);
-    PyMem_RawFree(ir);
-}
-
-/* Make room for n more items of size bytes in *items; -1 on failure */
-static int
-grow(void **items, uint32_t *cap, uint32_t len, uint32_t n, size_t size)
-{
-    if (len + n <= *cap) {
-        return 0;
-    }
-    uint32_t want = *cap ? *cap : 16;
-    while (want < len + n) {
-        want *= 2;
-    }
-    void *more = PyMem_RawRealloc(*items, (size_t)want * size);
-    if (more == NULL) {
-        return -1;
-    }
-    *items = more;
-    *cap = want;
-    return 0;
 }
 
 _PyTraceRef
 _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *args)
 {
     if (ir->error || ir->nins >= _PyTRACE_MAX_INS ||
-        grow((void **)&ir->ins, &ir->ins_cap, ir->nins, 1, sizeof(_PyTraceIns)) < 0 ||
-        grow((void **)&ir->locs, &ir->locs_cap, ir->nins, 1, sizeof(uint32_t)) < 0 ||
-        grow((void **)&ir->operands, &ir->operands_cap, ir->noperands, proto->nargs,
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->ins, &ir->ins_cap, ir->nins, 1, sizeof(_PyTraceIns)) < 0 ||
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->locs, &ir->locs_cap, ir->nins, 1, sizeof(uint32_t)) < 0 ||
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->operands, &ir->operands_cap, ir->noperands, proto->nargs,
              sizeof(_PyTraceRef)) < 0)
     {
         ir->error = 1;
@@ -158,10 +121,10 @@ _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind, uint32_t word,
                     const _PyTraceRef *releases, uint32_t nreleases)
 {
     if (ir->error || ir->nsnaps >= _PyTRACE_NO_SNAP ||
-        grow((void **)&ir->snaps, &ir->snaps_cap, ir->nsnaps, 1, sizeof(_PyTraceSnap)) < 0 ||
-        grow((void **)&ir->homes, &ir->homes_cap, ir->nhomes, nhomes,
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->snaps, &ir->snaps_cap, ir->nsnaps, 1, sizeof(_PyTraceSnap)) < 0 ||
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->homes, &ir->homes_cap, ir->nhomes, nhomes,
              sizeof(_PyTraceHome)) < 0 ||
-        grow((void **)&ir->releases, &ir->releases_cap, ir->nreleases, nreleases,
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->releases, &ir->releases_cap, ir->nreleases, nreleases,
              sizeof(_PyTraceRef)) < 0)
     {
         ir->error = 1;
@@ -183,8 +146,8 @@ _PyTraceIR_Continue(_PyTraceIR *ir, uint16_t snap, const _PyTraceCont *cont,
                     const _PyTraceContValue *values, uint32_t nvalues)
 {
     if (ir->error || snap >= ir->nsnaps ||
-        grow((void **)&ir->conts, &ir->conts_cap, ir->nconts, 1, sizeof(_PyTraceCont)) < 0 ||
-        grow((void **)&ir->cont_values, &ir->cont_values_cap, ir->ncont_values, nvalues,
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->conts, &ir->conts_cap, ir->nconts, 1, sizeof(_PyTraceCont)) < 0 ||
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->cont_values, &ir->cont_values_cap, ir->ncont_values, nvalues,
              sizeof(_PyTraceContValue)) < 0)
     {
         ir->error = 1;
@@ -207,7 +170,7 @@ int
 _PyTraceIR_Elide(_PyTraceIR *ir, _PyTraceRef cond, int want)
 {
     if (ir->error ||
-        grow((void **)&ir->elided, &ir->elided_cap, ir->nelided, 1,
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->elided, &ir->elided_cap, ir->nelided, 1,
              sizeof(_PyTraceElided)) < 0)
     {
         ir->error = 1;
@@ -326,9 +289,6 @@ _PyTraceIR_Write(FILE *out, const _PyTraceIR *ir)
             fputc('\n', out) == EOF) {
             rc = -1;
         }
-    }
-    if (known != NULL) {
-        _PyTraceFacts_Fini(&facts);
     }
     return rc;
 }

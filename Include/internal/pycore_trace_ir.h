@@ -8,6 +8,7 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include <assert.h>
 #include <stdint.h>
 #include "pycore_trace_ops.h"       // _PyTraceOpId, _PyTraceFieldId
 
@@ -671,6 +672,9 @@ PyAPI_FUNC(int) _PyTraceIR_Write(FILE *out, const _PyTraceIR *ir);
 PyAPI_FUNC(int) _PyTrace_OpNamed(const char *name);
 /* The field named name ("Frame.slots"), or -1 */
 PyAPI_FUNC(int) _PyTrace_FieldNamed(const char *name);
+
+/* The views and builders of the ops (generated from the op table) */
+#include "pycore_trace_views.h"
 
 #ifdef __cplusplus
 }

@@ -2,9 +2,10 @@
 
 Recording starts at the trace manager's backedge counter.  Each case runs a
 program in a child process under PYTHON_JIT=always PYTHON_TRACE=always,
-where every threshold is 1: a loop is recorded at its first backedge, and
-again after each end, the threshold growing, until the fourth end
-blacklists it.  The child writes every log with -X trace_log=DIR, and the
+where every threshold is 1: a loop is recorded at its first backedge.  A
+closed log that compiles (Python/trace_compile.c) installs its trace, which
+ends the loop's recordings; any other end records the loop again, the
+threshold growing, until the fourth end blacklists it.  The child writes every log with -X trace_log=DIR, and the
 test reads the logs of the function that it names.  Which iteration a
 recording sees is not fixed, so each function behaves the same way in every
 iteration but the first.
@@ -40,6 +41,20 @@ def target(n):
     total = 0
     for i in range(n):
         total += i
+    return total
+
+result = target(40)
+"""
+
+# SIMPLE_LOOP with a word whose arm has no traceable template (building a
+# list): the log compiler refuses each closed log, so the loop is recorded
+# four times
+REFUSED_LOOP = """
+def target(n):
+    total = 0
+    for i in range(n):
+        total += i
+        pair = [total, i]
     return total
 
 result = target(40)
@@ -351,7 +366,7 @@ class TraceRecordTests(unittest.TestCase):
         self.assertEqual(entries[-1]["next"], log["header"])
 
     def test_loop_closes_at_header(self):
-        logs, result = self.record(SIMPLE_LOOP)
+        logs, result = self.record(REFUSED_LOOP)
         self.assertEqual(result, sum(range(40)))
         # Four recordings; the fourth end blacklists the loop
         self.assertEqual(statuses(logs), ["closed"] * 4)
@@ -364,10 +379,18 @@ class TraceRecordTests(unittest.TestCase):
             self.assertTrue(arms[-1].startswith("Jump."))
             self.assertEqual(log["entries"][-1]["word"], log["backedge"])
 
+    def test_compiled_loop_is_recorded_once(self):
+        # The closed log compiles and its trace is installed: the loop is
+        # not recorded again
+        logs, result = self.record(SIMPLE_LOOP)
+        self.assertEqual(result, sum(range(40)))
+        self.assertEqual(statuses(logs), ["closed"])
+        self.check_chain(logs[0])
+
     def test_arms_and_facts_of_a_specialised_loop(self):
         # The last recording sees the specialised arms that the loop holds
         # when it ends, and the add's operands as inline ints
-        logs, result, _ = run_child(SIMPLE_LOOP, "result = arms(target)")
+        logs, result, _ = run_child(REFUSED_LOOP, "result = arms(target)")
         last = logs_of(logs, "target")[-1]
         for e in last["entries"]:
             self.assertEqual(e["arm"], result[e["word"]])
@@ -517,7 +540,7 @@ class TraceRecordTests(unittest.TestCase):
                              for l in logs])
 
     def test_trace_dump(self):
-        logs, _, err = run_child(SIMPLE_LOOP, flags=("-X", "trace_dump"))
+        logs, _, err = run_child(REFUSED_LOOP, flags=("-X", "trace_dump"))
         dumped = logs_of(parse_dump(err), "target")
         self.assertEqual(statuses(dumped), ["closed"] * 4)
         self.assertEqual(dumped, logs_of(logs, "target"))

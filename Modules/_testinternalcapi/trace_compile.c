@@ -5,6 +5,7 @@
 
 #include "pycore_code.h"          // _PyCode_GetExec()
 #include "pycore_jit.h"           // _PyJit_Compile()
+#include "pycore_pystate.h"       // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"  // _PyRop_Arms
 #include "pycore_trace.h"
 #include "pycore_trace_ir.h"
@@ -169,7 +170,40 @@ trace_compile_run(PyObject *module, PyObject *args)
     return result;
 }
 
+/* trace_installed_exits(code, word) -> the exits taken from each exit of
+   the trace installed at the backedge word of code, or None: a trace that
+   the end of a recording compiled and installed (Python/trace_record.c) */
+static PyObject *
+trace_installed_exits(PyObject *module, PyObject *args)
+{
+    PyObject *code;
+    unsigned int word;
+    if (!PyArg_ParseTuple(args, "O!I", &PyCode_Type, &code, &word)) {
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    _PyTraceEntry *entry = _PyTrace_Lookup(_PyInterpreterState_GET(), exec, word);
+    if (entry == NULL || entry->trace == NULL) {
+        Py_RETURN_NONE;
+    }
+    const _PyCompiledTrace *trace = (const _PyCompiledTrace *)entry->trace;
+    PyObject *counts = PyList_New(trace->nexits);
+    for (uint32_t e = 0; counts != NULL && e < trace->nexits; e++) {
+        PyObject *n = PyLong_FromUnsignedLongLong(trace->exits[e].count);
+        if (n == NULL) {
+            Py_CLEAR(counts);
+            break;
+        }
+        PyList_SET_ITEM(counts, e, n);
+    }
+    return counts;
+}
+
 static PyMethodDef trace_compile_methods[] = {
+    {"trace_installed_exits", trace_installed_exits, METH_VARARGS},
     {"trace_template_info", trace_template_info, METH_O},
     {"trace_compile_last", trace_compile_last, METH_VARARGS},
     {"trace_compile_run", trace_compile_run, METH_VARARGS},

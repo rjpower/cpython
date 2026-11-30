@@ -73,7 +73,8 @@ typedef enum {
 
 /* How a recording ended, which is also why a recording failed: the log's
  * status, the cause of _PyTrace_Abort() and the dumps' word (§6.2's table).
- * A closed log has no compiler yet, so it fails with ABORT_NO_COMPILER. */
+ * A closed log fails when the log compiler refuses it (Python/trace_compile.c,
+ * its cause in -X trace_dump) or the backend does not compile its trace. */
 typedef enum {
     _PyTrace_RECORDING = 0,     /* not ended */
     _PyTrace_CLOSED,            /* the root frame reached the header at depth 0 */
@@ -86,7 +87,8 @@ typedef enum {
     _PyTrace_ABORT_PENDING,     /* a GIL drop request, a signal or a loop switch */
     _PyTrace_ABORT_CASES,       /* more than _PyTrace_CASES case writes in a word */
     _PyTrace_ABORT_DECLINED,    /* the recorder did not start */
-    _PyTrace_ABORT_NO_COMPILER, /* the log closed and nothing compiles it */
+    _PyTrace_ABORT_REFUSED,     /* the log compiler refused the closed log */
+    _PyTrace_ABORT_BACKEND,     /* the backend did not compile its trace */
     _PyTrace_STATUS_COUNT,
 } _PyTraceStatus;
 
@@ -356,8 +358,9 @@ PyAPI_FUNC(void) _PyTrace_RecordExit(PyThreadState *tstate);
 
 /* The end of a recording: the log is closed or aborted.  Writes the
  * -X trace_log file and the -X trace_dump lines, then reports the end to
- * the manager: an abort with the log's cause, and for a closed log (which
- * nothing compiles yet) _PyTrace_ABORT_NO_COMPILER. */
+ * the manager: an abort with the log's cause; a closed log is compiled
+ * (_PyTrace_CompileLog(), _PyTrace_Compile()) and installed, or aborted
+ * with _PyTrace_ABORT_REFUSED or _PyTrace_ABORT_BACKEND. */
 extern void _PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log);
 
 /* The thread's last log, or NULL */

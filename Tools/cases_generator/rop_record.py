@@ -102,11 +102,20 @@ def candidate_arms(program: Program, generic: Arm, names=None) -> list[str]:
         for name in program.arms:
             if names is not None and name not in names:
                 continue
-            # A candidate of another family (a shared adaptation) is not one
-            if program.arms[name].family == generic.family and (
+            # A candidate of another family stands in for the word only when
+            # that family declares the same operands, so that the word's
+            # encoding is its own (AppendText.Generic installs Binary's arms)
+            if same_operands(program, program.arms[name].family, generic.family) and (
                     name == c or name.startswith(c + "_")):
                 out.append(name)
     return out
+
+
+def same_operands(program: Program, a: str, b: str) -> bool:
+    """Whether families a and b declare the same operands, which fix the
+    same word encoding"""
+    pa, pb = program.families[a].params, program.families[b].params
+    return a == b or [(p.name, str(p.type)) for p in pa] == [(p.name, str(p.type)) for p in pb]
 
 
 def logged_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:

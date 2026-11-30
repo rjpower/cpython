@@ -579,46 +579,6 @@ PyAPI_FUNC(int) _PyTraceIR_MayWrite(const _PyTraceIR *ir, uint32_t k,
 /* Whether instruction k writes any field */
 PyAPI_FUNC(int) _PyTraceIR_Writes(const _PyTraceIR *ir, uint32_t k);
 
-/* A trace's writes by field: for each field, the instructions that may
- * write it, in order (a store, its own field; another op, each field its
- * table entry writes).  Begin() starts an empty index and Add(k) appends
- * instruction k, which follows every instruction added before; Init()
- * adds every write of the trace.  Between() is the first write w with
- * from < w < to that may reach access a, or UINT32_MAX; with a loop and
- * from < loop <= to, every write after from counts, since the body runs
- * again before the next use.  removed, if not NULL, marks instructions that
- * do not count.  A query costs a binary search and the writes of a's field
- * that do not alias it. */
-typedef struct {
-    const _PyTraceIR *ir;
-    uint32_t *pos[_PyTRACE_FIELD_COUNT];
-    uint32_t n[_PyTRACE_FIELD_COUNT], cap[_PyTRACE_FIELD_COUNT];
-} _PyTraceWrites;
-
-PyAPI_FUNC(void) _PyTraceWrites_Begin(_PyTraceWrites *w, const _PyTraceIR *ir);
-PyAPI_FUNC(int) _PyTraceWrites_Init(_PyTraceWrites *w, const _PyTraceIR *ir);
-PyAPI_FUNC(void) _PyTraceWrites_Fini(_PyTraceWrites *w);
-PyAPI_FUNC(int) _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k);
-PyAPI_FUNC(uint32_t) _PyTraceWrites_Between(const _PyTraceWrites *w, const _PyTraceAccess *a,
-                                            uint32_t from, uint32_t to, uint32_t loop,
-                                            const uint8_t *removed);
-
-/* What a forward walk knows of each word's kind (jit.md 4.6): the declared
- * kind and ownership of each value, and the facts that a trace.Guard on a
- * `test` row establishes from there on.  An own.Dup is its operand's word.
- * Step(k) applies instruction k; Uncounted(v) says whether v is an inline
- * number, an immortal or NULL as far as the walk has come. */
-typedef struct {
-    const _PyTraceIR *ir;
-    _PyTraceRef *word;
-    uint8_t *kind;
-} _PyTraceKinds;
-
-PyAPI_FUNC(int) _PyTraceKinds_Init(_PyTraceKinds *w, const _PyTraceIR *ir);
-PyAPI_FUNC(void) _PyTraceKinds_Fini(_PyTraceKinds *w);
-PyAPI_FUNC(void) _PyTraceKinds_Step(_PyTraceKinds *w, uint32_t k);
-PyAPI_FUNC(int) _PyTraceKinds_Uncounted(const _PyTraceKinds *w, _PyTraceRef v);
-
 /* Check the trace's structure against the op table: operand counts and
  * reps, phis right after the loop, snapshots and their values defined
  * before use, borrowed homes with live keepers, no close of a borrow, no
@@ -635,39 +595,6 @@ PyAPI_FUNC(int) _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size);
  * and after the passes, and the test hooks always.  Returns 0, or -1 with
  * a message in msg. */
 PyAPI_FUNC(int) _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size);
-
-/* ---- The optimizer (Python/trace_opt.c, jit.md 6.8) -------------------- */
-
-/* The passes after emission's folding and slot forwarding (passes 1 and 2) */
-enum {
-    _PyTRACE_PASS_LOAD_CSE = 1 << 0,    // 3: load CSE, and with it guard elimination
-    _PyTRACE_PASS_FORWARD = 1 << 1,     // 4: store-to-load forwarding
-    _PyTRACE_PASS_REFCOUNT = 1 << 2,    // 5: refcount elision
-    _PyTRACE_PASS_DCE = 1 << 3,         // 6: dead code elimination
-    _PyTRACE_PASS_SHARE = 1 << 4,       // snapshot sharing
-    _PyTRACE_PASS_ALL = (1 << 5) - 1,
-};
-
-/* The passes compilation runs: _PyTRACE_PASS_ALL, or what a test set */
-PyAPI_FUNC(unsigned) _PyTraceOpt_Passes(void);
-PyAPI_FUNC(void) _PyTraceOpt_SetPasses(unsigned passes);
-
-/* The forward rules, which the builder runs as it emits (passes 3, 4 and
- * guard elimination): _PyTraceOpt_Emit() appends proto to ir, or returns
- * the earlier value that computes the same, the value a store left in the
- * field, or for a trace.Guard that an earlier guard proves, that guard
- * (recorded as elided).  NO_REF with ir->error set on failure. */
-typedef struct _PyTraceOpt _PyTraceOpt;
-PyAPI_FUNC(_PyTraceOpt *) _PyTraceOpt_New(_PyTraceIR *ir, unsigned passes);
-PyAPI_FUNC(void) _PyTraceOpt_Free(_PyTraceOpt *opt);
-PyAPI_FUNC(_PyTraceRef) _PyTraceOpt_Emit(_PyTraceOpt *opt, const _PyTraceIns *proto,
-                                         const _PyTraceRef *args);
-PyAPI_FUNC(const _PyTraceOptStats *) _PyTraceOpt_Stats(const _PyTraceOpt *opt);
-
-/* The backward passes on a finished trace (refcount elision, DCE, snapshot
- * sharing, as passes selects): *ir is replaced by the compacted trace and
- * stats counts what went.  -1 on memory failure (*ir is left as it was). */
-PyAPI_FUNC(int) _PyTraceOpt_Run(_PyTraceIR **ir, unsigned passes, _PyTraceOptStats *stats);
 
 /* The sizes the passes change, for dumps and tests */
 typedef struct {

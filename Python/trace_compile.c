@@ -49,6 +49,7 @@
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*, _PyRop_Arms
 #include "pycore_trace.h"
 #include "pycore_trace_ir.h"
+#include "pycore_trace_pass.h"     // _PyTraceFacts, the emitter, the passes
 #include "pycore_value.h"
 
 #include <stdarg.h>
@@ -106,14 +107,6 @@ static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && ROP_NUM_ARMS <= 1 << 9,
  * the word's recipes, which have no trace instruction */
 #define REF_RECIPE 0xFF00
 
-/* What the trace knows of a value from its definition on */
-typedef struct {
-    uintptr_t type;         // the exact type, or 0
-    uint8_t kind;           // _PyTraceKind
-    uint8_t truth;          // a Bool: 0 unknown, 1 false, 2 true
-    uint32_t root1;         // an own.Dup's canonical root, plus one; 0 if it has none
-} known_t;
-
 typedef struct {
     uint16_t field[MAX_RECIPE_FIELDS];
     _PyTraceRef value[MAX_RECIPE_FIELDS];
@@ -131,8 +124,7 @@ typedef struct {
                             // guards resume
     _PyTraceIR *ir;
     int64_t consts[_PyTRACE_TPL_NCONSTS];
-    known_t *known;
-    uint32_t known_cap;
+    _PyTraceFacts facts;    // what the walk's trace knows, at its end
     _PyTraceOpt *opt;       // the forward rules (trace_opt.c) of the walk's trace
     _PyTraceRef frame, thread;
     /* The root frame's slots: the value the trace has for each, whether it
@@ -224,65 +216,45 @@ failed(compiler *c)
 
 /* ---- Emission, folding and CSE ---------------------------------------- */
 
-static int
-grow_known(compiler *c)
-{
-    if (c->ir->nins < c->known_cap) {
-        return 0;
-    }
-    uint32_t cap = c->known_cap ? c->known_cap * 2 : 256;
-    known_t *more = PyMem_RawRealloc(c->known, cap * sizeof(known_t));
-    if (more == NULL) {
-        return -1;
-    }
-    memset(more + c->known_cap, 0, (cap - c->known_cap) * sizeof(known_t));
-    c->known = more;
-    c->known_cap = cap;
-    return 0;
-}
-
-/* The word an own.Dup chain ends in, recorded when each own.Dup is emitted */
-static _PyTraceRef
-known_root(compiler *c, _PyTraceRef r)
-{
-    uint32_t root1 = c->known[r].root1;
-    return root1 ? (_PyTraceRef)(root1 - 1) : r;
-}
-
 static _PyTraceRef
 emit(compiler *c, int op, uint8_t rep, uint8_t kind, uint8_t own, _PyTraceRef keeper,
      uint16_t snap, uint16_t field, int64_t imm, const _PyTraceRef *args, int nargs)
 {
-    if (failed(c) || grow_known(c) < 0) {
+    if (failed(c)) {
         c->ir->error = 1;
         return _PyTRACE_NO_REF;
     }
     _PyTraceIns proto = {
         .op = (uint16_t)op, .rep = rep, .kind = kind, .own = own, .nargs = (uint8_t)nargs,
         .snap = snap, .keeper = keeper, .field = field, .imm = imm};
-    uint32_t before = c->ir->nins;
     _PyTraceRef r = _PyTraceOpt_Emit(c->opt, &proto, args);
     if (r == _PyTRACE_NO_REF) {
         c->ir->error = 1;
         return r;
     }
-    /* The engine may return an earlier value: what the trace knows of it
-     * stays */
-    if (r >= before) {
-        c->known[r] = (known_t){0, kind, 0, 0};
-        if (op == _PyTRACE_OP_own_Dup) {
-            c->known[r].root1 = known_root(c, args[0]) + 1;
+    /* The emitter may return an earlier value, which adds nothing */
+    while (c->facts.n < c->ir->nins) {
+        if (_PyTraceFacts_Add(&c->facts, c->facts.n) < 0) {
+            c->ir->error = 1;
+            return _PyTRACE_NO_REF;
         }
     }
     return r;
 }
 
-/* What the trace knows of the word r is: an own.Dup's result is its
- * operand's word, so a kind or type a guard proves of one is of both */
-static known_t *
-known_of(compiler *c, _PyTraceRef r)
+/* The kind of r at the trace's end (an own.Dup's result is its operand's
+ * word, so a kind a guard proves of one is of both) */
+static uint8_t
+kind_of(compiler *c, _PyTraceRef r)
 {
-    return &c->known[known_root(c, r)];
+    return (uint8_t)_PyTraceFacts_Kind(&c->facts, r, c->ir->nins);
+}
+
+/* The truth of Bool r at the trace's end: 1, 0, or -1 */
+static int
+truth_of(compiler *c, _PyTraceRef r)
+{
+    return _PyTraceFacts_Truth(&c->facts, r, c->ir->nins);
 }
 
 static int
@@ -326,12 +298,7 @@ konst(compiler *c, uint8_t rep, int64_t v)
 static int
 uncounted(compiler *c, _PyTraceRef r)
 {
-    const _PyTraceIns *ins = &c->ir->ins[r];
-    if (ins->rep != _PyTRACE_REP_WORD || ins->own == _PyTRACE_OWN_UNCOUNTED) {
-        return 1;
-    }
-    uint8_t k = known_of(c, r)->kind;
-    return k == _PyTRACE_KIND_INT || k == _PyTRACE_KIND_FLOAT || k == _PyTRACE_KIND_INDEX;
+    return _PyTraceFacts_Uncounted(&c->facts, r, c->ir->nins);
 }
 
 /* The builtin arithmetic on constants, as the backend computes it */
@@ -427,41 +394,6 @@ fold_const(compiler *c, int op, const _PyTraceRef *args, int nargs, int64_t *ind
     return 1;
 }
 
-/* Whether fact holds of value r as the trace knows it: 1, 0, or -1 */
-static int
-known_fact(compiler *c, int fact, _PyTraceRef r, uintptr_t type)
-{
-    uint8_t k = known_of(c, r)->kind;
-    int number = k == _PyTRACE_KIND_INT || k == _PyTRACE_KIND_FLOAT;
-    int object = k == _PyTRACE_KIND_OBJECT;
-    if (k == _PyTRACE_KIND_ANY || k == _PyTRACE_KIND_IMMORTAL) {
-        if (fact == _PyTRACE_FACT_EXACT && known_of(c, r)->type != 0) {
-            return known_of(c, r)->type == type;
-        }
-        return -1;
-    }
-    switch (fact) {
-        case _PyTRACE_FACT_INLINE_INT: return k == _PyTRACE_KIND_INT;
-        case _PyTRACE_FACT_INLINE_FLOAT: return k == _PyTRACE_KIND_FLOAT;
-        case _PyTRACE_FACT_INLINE_NUMBER: return number;
-        case _PyTRACE_FACT_OBJECT: return object;
-        case _PyTRACE_FACT_TAGGED_INDEX: return k == _PyTRACE_KIND_INDEX;
-        case _PyTRACE_FACT_PRESENT: return 1;
-        case _PyTRACE_FACT_EXACT:
-            if (k == _PyTRACE_KIND_INT) {
-                return type == (uintptr_t)&PyLong_Type;
-            }
-            if (k == _PyTRACE_KIND_FLOAT) {
-                return type == (uintptr_t)&PyFloat_Type;
-            }
-            if (known_of(c, r)->type != 0) {
-                return known_of(c, r)->type == type;
-            }
-            return -1;
-    }
-    return -1;
-}
-
 /* The op table's declared test facts of op (_PyTraceOpInfo.tests), or NULL */
 static const _PyTraceOpInfo *
 test_of(int op)
@@ -481,38 +413,14 @@ fold_test(compiler *c, int op, const _PyTraceRef *args)
     int all = 1;
     for (int i = 0; i < test->ntests; i++) {
         uintptr_t type = (uintptr_t)test->tests[i].type;
-        int v = known_fact(c, test->tests[i].fact, args[test->tests[i].arg], type);
+        int v = _PyTraceFacts_Decide(&c->facts, test->tests[i].fact, (const void *)type,
+                                     args[test->tests[i].arg], c->ir->nins);
         if (v == 0) {
             return 0;
         }
         all &= v == 1;
     }
     return all ? 1 : -1;
-}
-
-/* After a guard that test op of Bool cond holds: what it says of its
- * operands holds from here on */
-static void
-learn(compiler *c, _PyTraceRef cond)
-{
-    const _PyTraceIns *ins = &c->ir->ins[cond];
-    const _PyTraceOpInfo *test = test_of(ins->op);
-    if (test == NULL) {
-        return;
-    }
-    const _PyTraceRef *args = _PyTraceIR_Args(c->ir, ins);
-    for (int i = 0; i < test->ntests; i++) {
-        known_t *k = known_of(c, args[test->tests[i].arg]);
-        switch (test->tests[i].fact) {
-            case _PyTRACE_FACT_INLINE_INT: k->kind = _PyTRACE_KIND_INT; break;
-            case _PyTRACE_FACT_INLINE_FLOAT: k->kind = _PyTRACE_KIND_FLOAT; break;
-            case _PyTRACE_FACT_OBJECT: k->kind = _PyTRACE_KIND_OBJECT; break;
-            case _PyTRACE_FACT_TAGGED_INDEX: k->kind = _PyTRACE_KIND_INDEX; break;
-            case _PyTRACE_FACT_EXACT:
-                k->type = (uintptr_t)test->tests[i].type;
-                break;
-        }
-    }
 }
 
 /* ---- Snapshots and guards --------------------------------------------- */
@@ -604,13 +512,14 @@ guard_with(compiler *c, _PyTraceRef cond, int want, int cont)
         }
         return 0;
     }
-    if (c->known[cond].truth == (want ? 2 : 1)) {
+    int truth = truth_of(c, cond);
+    if (truth == want) {
         if (_PyTraceIR_Elide(c->ir, cond, want) < 0) {
             return refuse(c, "no memory");
         }
         return 0;
     }
-    if (c->known[cond].truth != 0) {
+    if (truth >= 0) {
         return refuse(c, "the logged path fails a test the trace has passed");
     }
     if (c->effect && !cont) {
@@ -627,12 +536,9 @@ guard_with(compiler *c, _PyTraceRef cond, int want, int cont)
     if (failed(c)) {
         return -1;
     }
+    /* The guard establishes cond's truth, and its tests' facts */
     emit(c, _PyTRACE_OP_trace_Guard, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
          &test, 1);
-    c->known[cond].truth = want ? 2 : 1;
-    if (want) {
-        learn(c, cond);
-    }
     return failed(c) ? -1 : 0;
 }
 
@@ -702,8 +608,6 @@ kind_guard(compiler *c, _PyTraceRef r, int kind, uint32_t word)
     }
     emit(c, _PyTRACE_OP_trace_Guard, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
          &cond, 1);
-    known_of(c, r)->kind = (uint8_t)kind;
-    c->known[cond].truth = 2;
     return failed(c) ? -1 : 0;
 }
 
@@ -999,7 +903,7 @@ take_slot(compiler *c, int slot)
     if (slot < _PyCode_IRFixed(c->code)) {
         if (!uncounted(c, r)) {
             _PyTraceRef h = r;
-            r = emit(c, _PyTRACE_OP_own_Dup, _PyTRACE_REP_WORD, known_of(c, h)->kind,
+            r = emit(c, _PyTRACE_OP_own_Dup, _PyTRACE_REP_WORD, kind_of(c, h),
                      _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, 0, 0, &h, 1);
         }
     }
@@ -1604,11 +1508,8 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
             r = args[0];
         }
         else {
-            r = emit(c, op->op, _PyTRACE_REP_WORD, known_of(c, args[0])->kind, _PyTRACE_OWN_OWNED,
+            r = emit(c, op->op, _PyTRACE_REP_WORD, kind_of(c, args[0]), _PyTRACE_OWN_OWNED,
                      _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, 0, 0, args, 1);
-            c->known[r] = c->known[args[0]];
-            c->known[r].truth = 0;
-            c->known[r].root1 = known_root(c, args[0]) + 1;
             pending_add(c, r);
         }
     }
@@ -1975,8 +1876,8 @@ expand_branch(compiler *c, const _PyTraceTplOp *op, int *block)
     if (is_const(c, cond)) {
         chosen = const_value(c, cond) ? 0 : 1;
     }
-    else if (c->known[cond].truth) {
-        chosen = c->known[cond].truth == 2 ? 0 : 1;
+    else if (truth_of(c, cond) >= 0) {
+        chosen = truth_of(c, cond) ? 0 : 1;
     }
     else {
         chosen = settle(c, op->aux, 2);
@@ -2134,7 +2035,7 @@ check_destinations(compiler *c)
                 if (c->wrote[m] != slot) {
                     continue;
                 }
-                uint8_t have = known_of(c, c->home[slot])->kind;
+                uint8_t have = kind_of(c, c->home[slot]);
                 if (have != _PyTRACE_KIND_ANY && have != kind) {
                     return refuse(c, "the next entry's tag class of slot %d is not the "
                                   "kind the trace writes there (the log took an overflow "
@@ -2236,7 +2137,7 @@ expand_from(compiler *c, int block)
                         if (!uncounted(c, r)) {
                             _PyTraceRef h = r;
                             r = emit(c, _PyTRACE_OP_own_Dup, _PyTRACE_REP_WORD,
-                                     known_of(c, h)->kind, _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF,
+                                     kind_of(c, h), _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF,
                                      _PyTRACE_NO_SNAP, 0, 0, &h, 1);
                             pending_add(c, r);
                         }
@@ -2441,7 +2342,7 @@ expand_backedge(compiler *c, int last)
         /* kind_guard emits, which may move c->ir->ins: read the phi first */
         uint8_t phi_kind = c->ir->ins[phi].kind;
         uint8_t phi_own = c->ir->ins[phi].own;
-        if (phi_kind != _PyTRACE_KIND_ANY && known_of(c, back)->kind != phi_kind) {
+        if (phi_kind != _PyTRACE_KIND_ANY && kind_of(c, back) != phi_kind) {
             if (kind_guard(c, back, phi_kind, c->entry->word) < 0) {
                 return -1;
             }
@@ -2805,7 +2706,6 @@ emit_loop(compiler *c)
         if (failed(c)) {
             return -1;
         }
-        known_of(c, phi)->kind = known_of(c, entry)->kind;
         c->phi[slot] = phi;
         set_home(c, slot, phi);
     }
@@ -2870,30 +2770,24 @@ check_log(compiler *c)
     return 0;
 }
 
-/* Passes 5, 6 and snapshot sharing on the emitted trace, then pass 7.  An
- * assert build verifies the emitted trace first, so that a refusal names
- * the emitter or the passes. */
+/* The whole-trace passes on the emitted trace, then the verifier
+ * (Python/trace_pass.c).  An assert build verifies after emission and
+ * after each pass, so that a refusal names the emitter or the pass. */
 static int
 optimize(_PyTraceIR **ir, char *why, size_t size)
 {
-#ifndef NDEBUG
-    if (_PyTraceIR_Verify(*ir, why, size) < 0) {
-        return -1;
-    }
-#endif
     _PyTraceOptStats stats = (*ir)->opt;
-    if (_PyTraceOpt_Run(ir, _PyTraceOpt_Passes(), &stats) < 0) {
-        PyOS_snprintf(why, size, "the optimizer failed (memory)");
+    if (_PyTracePasses_Run(ir, _PyTraceOpt_Passes(), &stats, NULL, why, size) < 0) {
         return -1;
     }
     (*ir)->opt = stats;
-    return _PyTraceIR_Verify(*ir, why, size);
+    return 0;
 }
 
 static void
 free_compiler(compiler *c)
 {
-    PyMem_RawFree(c->known);
+    _PyTraceFacts_Fini(&c->facts);
     _PyTraceOpt_Free(c->opt);
     c->opt = NULL;
     PyMem_RawFree(c->home);
@@ -2958,6 +2852,7 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
         return NULL;
     }
     c.analysis = 1;
+    (void)_PyTraceFacts_Init(&c.facts, ir);
     reset_frame_state(&c);
     c.thread = emit(&c, _PyTRACE_OP_trace_Thread, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
                     _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
@@ -2981,7 +2876,7 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
            its entry is guarded with the kind of the value the iteration
            leaves there, so that the phi has one kind round the loop */
         if (c.tag[slot] == 0) {
-            c.tag[slot] = kind_tag(known_of(&c, h)->kind);
+            c.tag[slot] = kind_tag(kind_of(&c, h));
         }
     }
     _PyTraceOpt_Free(c.opt);
@@ -3012,7 +2907,8 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     }
     c.analysis = 0;
     reset_frame_state(&c);
-    memset(c.known, 0, c.known_cap * sizeof(known_t));
+    _PyTraceFacts_Fini(&c.facts);
+    (void)_PyTraceFacts_Init(&c.facts, ir);
     status = c.side ? emit_side(&c) : emit_loop(&c);
     if (status == 0) {
         ir->opt = *_PyTraceOpt_Stats(c.opt);

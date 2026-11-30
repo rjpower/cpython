@@ -49,7 +49,7 @@ The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
 the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`ee27983132c`, pushed; merge checks green).
+branch `pyjit/tj92` (`4d4452f1f88`, pushed; merge checks green).
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -96,18 +96,32 @@ branch `pyjit/tj92` (`ee27983132c`, pushed; merge checks green).
     fields read at compile time, and the list store's lock edge (TX).
     16 of the kernels' loops compile (13 before): fannkuch,
     unpack_sequence and regex_compile are new. unpack_sequence's trace
-    runs 0.61 of the baseline copy's instructions, but its compile is
-    quadratic in trace length (3.6 G instructions for 400 words), in one
-    optimizer pass, which OS is fixing.
+    runs 0.61 of the baseline copy's instructions;
+  - the optimizer's passes are linear in trace length: the refcount pass
+    that took 3.6 G instructions to compile unpack_sequence's 400-word
+    trace now uses a write index and per-value naming lists (OS);
+  - leaves take values, never homes: a leaf reads a value the arm passes,
+    returns a value the arm publishes, or takes a value span; the generator
+    refuses a leaf parameter that names a home (FA).
 - The join's full suites pass with `PYTHON_JIT=always PYTHON_TRACE=always`
   on release (176,221 tests) and assert.
 - Calls refuse most of the remaining loops (frame events in 94 loops;
   rows that run Python in about 30 more).
+- An independent review of the trace compiler (loom artifact
+  `tj92-tc-review`) found the structure sound and named what to fix before
+  more optimization: one walker over every reference a snapshot holds,
+  one authority for facts that the verifier proves, folding behind the
+  optimizer's emission interface, bounds on alias queries, and six local
+  defects.
 - Running: calls: rows that run Python, inlining and residual calls
-  (CL); leaves take values, never homes, and the generator refuses the old
-  form (FA); a linear form of the optimizer's quadratic pass (OS).
-- Next: `CallKw`'s keyword names as their own operand (cut from OP); side
-  traces.
+  (CL); side traces, linking and trees for nested loops (SL); the
+  review's six local defects (CX).
+- Next, the safe point: the pass framework (one reference walker, a
+  rewriter, cached analyses, a registry of passes with switches, dumps
+  and scaling tests, one file per pass, and a guide to adding a pass) and
+  one fact authority; then full suites with tracing on, timing against
+  the golden, and promotion if the interpreter is at parity and the
+  default mode with tracing on is at parity or better.
 
 `PYTHON_TRACE` stays `off` by default until timing of the default `on`
 mode shows tracing pays.  Plan, rules and briefs: `E59/tj92`.

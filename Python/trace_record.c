@@ -360,10 +360,13 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
             recursive = 1;
         }
     }
-    /* The manager marked the callee residual: it dominated an over-long
-     * log, so its words are not recorded again */
+    int on = tstate->interp->ceval.trace->mode == _PyTRACE_ON;
+    /* The manager marked the callee: it dominated an over-long log, so in
+     * the default mode a call of it ends the recording.  The test modes
+     * record it again; run residually, its loops would run in the
+     * observing evaluator and never enter their own traces */
     _PyCodeExec *exec = _PyCode_GetExec(callee);
-    int marked = exec != NULL && (exec->trace_flags & _PyTRACE_F_RESIDUAL);
+    int marked = on && exec != NULL && (exec->trace_flags & _PyTRACE_F_RESIDUAL);
     /* A call that the log compiler inlines: one level entered from a word
      * whose arm it inlines, within the depth, not recursive, not marked.
      * In the default mode any other call into Python code ends the
@@ -372,7 +375,6 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
      * (instructions per loop, tracing on over off: spectral_norm 1.58,
      * float 1.27, logging_silent 1.50, deepcopy_memo 1.32).  The test modes
      * record every call and run the others residually. */
-    int on = tstate->interp->ceval.trace->mode == _PyTRACE_ON;
     int inlinable = levels == 1 && rec->log.nentries > 0 &&
                     _PyTrace_InlinesCall(rec->log.entries[rec->log.nentries - 1].arm) &&
                     !recursive && !marked && d + 1 <= _PyTrace_MAX_DEPTH;
@@ -385,7 +387,7 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
     if (on && k < 0) {
         return _PyTrace_ABORT_CALL;
     }
-    if (k < 0 || recursive || marked || d + levels > _PyTrace_MAX_DEPTH) {
+    if (k < 0 || recursive || d + levels > _PyTrace_MAX_DEPTH) {
         rec->residual = 1;
         rec->residual_code = k < 0 ? _PyTrace_NO_CODE : (uint8_t)k;
         *code = -1;

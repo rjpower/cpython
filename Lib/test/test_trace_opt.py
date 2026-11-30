@@ -161,7 +161,7 @@ class TableTests(unittest.TestCase):
     def test_kill_model_from_declarations(self):
         # A field op writes its own field; runs_python writes every field
         self.assertEqual(capi.trace_op("obj.StoreField")[5], [])
-        self.assertIsNone(capi.trace_op("trace.CallResidual")[5])
+        self.assertIsNone(capi.trace_op("leaf.call_native")[5])
         self.assertEqual(capi.trace_op("trace.Flush")[5], ["Frame.slots"])
         # own.Close writes nothing (heap facts survive a release)
         self.assertEqual(capi.trace_op("own.Close")[5], [])
@@ -389,7 +389,7 @@ class ForwardRuleTests(unittest.TestCase):
 
     def test_runs_python_kills_every_field(self):
         for call, guards in ((I("trace.Flush"), 1),                 # Frame.slots only
-                             (I("trace.CallResidual", 0, 1, own="owned"), 2)):
+                             (I("leaf.call_native", 0, 1, 2, 0, snap=0), 2)):
             with self.subTest(op=call["op"]):
                 ins = args2() + [I("trace.Const", imm=1234, rep="i64")]
                 place(ins, version_guard(0, 2))

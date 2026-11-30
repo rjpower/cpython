@@ -183,7 +183,9 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
             return fail(msg, size, "%%%u: no op %u", k, ins->op);
         }
         const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+        /* The structure check reads every op alike, by operand position:
+         * a view of an op whose operand count is wrong would assert */
+        const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
         if (info->test_only && !ir->kernel) {
             return fail(msg, size, "%%%u: %s is test-only, an op of the kernel form", k, info->name);
         }
@@ -200,7 +202,7 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
             return fail(msg, size, "%%%u: no field %u", k, ins->field);
         }
         /* An element of an array field takes its index after the object,
-         * unless the index is the constant imm */
+         * unless the index is the constant `at` */
         int indexed = field_op && ins->nargs == info->nargs + 1;
         if (indexed && _PyTrace_Fields[ins->field].shape == _PyTRACE_SHAPE_SCALAR) {
             return fail(msg, size, "%%%u: %s is not an array", k,
@@ -226,9 +228,10 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
                             k, i, info->name, have, want);
             }
         }
-        if (info->ncases > 1 && (ins->imm < 0 || ins->imm >= info->ncases)) {
+        if (info->ncases > 1 && (_PyTraceIR_Case(ins) < 0 ||
+                                 _PyTraceIR_Case(ins) >= info->ncases)) {
             return fail(msg, size, "%%%u: %s has no case %lld", k, info->name,
-                        (long long)ins->imm);
+                        (long long)_PyTraceIR_Case(ins));
         }
         int guards = ins->op == _PyTRACE_OP_trace_Guard ||
                      ins->op == _PyTRACE_OP_trace_PollGuard ||
@@ -239,7 +242,7 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
             return fail(msg, size, "%%%u: %s needs a snapshot", k, info->name);
         }
         if (ins->op == _PyTRACE_OP_own_Close) {
-            const _PyTraceIns *v = &ir->ins[args[0]];
+            const _PyTraceIns *v = &ir->ins[_PyTraceV_own_Close_in(ir, ins).value];
             if (v->own == _PyTRACE_OWN_BORROWED) {
                 return fail(msg, size, "%%%u: own.Close of a borrow", k);
             }
@@ -262,7 +265,7 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
                                         ir->ins[k - 1].op == _PyTRACE_OP_trace_Phi)) {
                 return fail(msg, size, "%%%u: a phi not right after trace.Loop", k);
             }
-            if (args[0] >= loop) {
+            if (_PyTraceV_trace_Phi_in(ir, ins).entry >= loop) {
                 return fail(msg, size, "%%%u: a phi's entry value is defined in the loop", k);
             }
         }
@@ -433,12 +436,15 @@ owner(const _PyTraceIR *ir, _PyTraceRef v)
 static int64_t
 home_slot(const _PyTraceIR *ir, _PyTraceRef v)
 {
-    const _PyTraceIns *ins = &ir->ins[v];
-    if (ins->op != _PyTRACE_OP_obj_LoadField || ins->field != _PyTRACE_FIELD_Frame_slots ||
-        ins->nargs != 1 || ir->ins[_PyTraceIR_Args(ir, ins)[0]].op != _PyTRACE_OP_trace_Frame) {
+    if (ir->ins[v].op != _PyTRACE_OP_obj_LoadField) {
         return -1;
     }
-    return ins->imm;
+    _PyTraceV_obj_LoadField load = _PyTraceV_obj_LoadField_of(ir, v);
+    if (load.field != _PyTRACE_FIELD_Frame_slots || load.index != _PyTRACE_NO_REF ||
+        ir->ins[load.obj].op != _PyTRACE_OP_trace_Frame) {
+        return -1;
+    }
+    return load.at;
 }
 
 /* Whether owner v is the count of a home that snapshot s leaves alone */
@@ -607,7 +613,7 @@ summarize(pass_check *pc, _PyTraceRef cond)
         _PyTraceRef x = pc->work[n - 1];
         const _PyTraceIns *ins = &ir->ins[x];
         int phi = ins->op == _PyTRACE_OP_trace_Phi;
-        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+        const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
         _PyTrace_Work.steps++;
         if (pc->summarized[x] == 0) {
             pc->summarized[x] = 1;
@@ -663,7 +669,7 @@ elided_reads(pass_check *pc, _PyTraceRef cond, uint32_t k)
     }
     if (k < ir->nins) {
         const _PyTraceIns *at = &ir->ins[k];
-        const _PyTraceRef *operands = _PyTraceIR_Args(ir, at);
+        const _PyTraceRef *operands = _PyTraceIR_Operands(ir, at);
         for (int i = 0; i < at->nargs; i++) {
             pc->seen[operands[i]] = pc->stamp;
         }
@@ -690,7 +696,7 @@ elided_reads(pass_check *pc, _PyTraceRef cond, uint32_t k)
         if (ins->op == _PyTRACE_OP_trace_Phi) {
             continue;
         }
-        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
+        const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
         for (int i = 0; i < ins->nargs; i++) {
             _PyTrace_Work.steps++;
             if (pc->seen[args[i]] != pc->stamp) {
@@ -718,7 +724,7 @@ check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
     }
     const _PyTraceIns *c = &ir->ins[cond];
     if (c->op == _PyTRACE_OP_trace_Const) {
-        if ((c->imm != 0) != e->want) {
+        if ((_PyTraceV_trace_Const_in(ir, c).value != 0) != e->want) {
             return fail(pc->msg, pc->size, "%%%u: an elided guard fails: %%%u is constant",
                         k, cond);
         }
@@ -793,14 +799,17 @@ check_pass_ins(pass_check *pc, uint32_t k)
         hold(pc, k);
     }
     if (ins->op == _PyTRACE_OP_trace_Guard) {
-        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
-        const _PyTraceIns *c = &ir->ins[args[0]];
-        pc->guarded[args[0]] |= 1;
+        _PyTraceRef cond = _PyTraceV_trace_Guard_in(ir, ins).cond;
+        const _PyTraceIns *c = &ir->ins[cond];
+        pc->guarded[cond] |= 1;
         /* A guard that b is false tests arith.Eq(b, 0) */
-        const _PyTraceRef *cargs = _PyTraceIR_Args(ir, c);
-        if (c->op == _PyTRACE_OP_arith_Eq && ir->ins[cargs[1]].op == _PyTRACE_OP_trace_Const &&
-            ir->ins[cargs[1]].imm == 0 && ir->ins[cargs[0]].rep == _PyTRACE_REP_BOOL) {
-            pc->guarded[cargs[0]] |= 2;
+        if (c->op == _PyTRACE_OP_arith_Eq) {
+            _PyTraceV_arith_Eq eq = _PyTraceV_arith_Eq_in(ir, c);
+            if (ir->ins[eq.b].op == _PyTRACE_OP_trace_Const &&
+                _PyTraceV_trace_Const_of(ir, eq.b).value == 0 &&
+                ir->ins[eq.a].rep == _PyTRACE_REP_BOOL) {
+                pc->guarded[eq.a] |= 2;
+            }
         }
     }
     return 0;
@@ -815,7 +824,7 @@ check_backedge(pass_check *pc)
     const _PyTraceIR *ir = pc->ir;
     uint32_t end = ir->nins;
     for (uint32_t p = pc->loop + 1; p < end && ir->ins[p].op == _PyTRACE_OP_trace_Phi; p++) {
-        _PyTraceRef back = _PyTraceIR_Args(ir, &ir->ins[p])[1];
+        _PyTraceRef back = _PyTraceV_trace_Phi_of(ir, p).back;
         if (check_borrow(pc, back, end) < 0) {
             return -1;
         }

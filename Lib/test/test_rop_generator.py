@@ -1794,8 +1794,9 @@ class TraceOpNamesTests(unittest.TestCase):
     def test_row_view(self):
         v = self.view("arith.AddChecked")
         self.assertIn("_PyTraceRef a; _PyTraceRef b; int64_t ncase;", v)
-        self.assertIn("_PyTraceView_Open(ir, ins, _PyTRACE_OP_arith_AddChecked, 2, 2)", v)
+        self.assertIn("_PyTraceView_Check(ins, _PyTRACE_OP_arith_AddChecked, 2, 2)", v)
         self.assertIn("_PyTraceV_arith_AddChecked_of(const _PyTraceIR *ir, uint32_t k)", v)
+        self.assertIn("_PyTraceV_arith_AddChecked_from(const _PyTraceIns *ins", v)
 
     def test_primitive_view(self):
         v = self.view("own.Close")

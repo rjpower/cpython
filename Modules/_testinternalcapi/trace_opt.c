@@ -33,7 +33,7 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
     memset(snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyTraceIns proto = ir->ins[k];
-        const _PyTraceRef *args = _PyTraceIR_Args(ir, &proto);
+        const _PyTraceRef *args = _PyTraceIR_Operands(ir, &proto);
         _PyTraceRef nargs[_PyTRACE_MAX_ARGS + 2];
         for (int i = 0; i < proto.nargs; i++) {
             int back = proto.op == _PyTRACE_OP_trace_Phi && i == 1;
@@ -71,8 +71,7 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
         if (ir->ins[k].op == _PyTRACE_OP_trace_Phi) {
-            _PyTraceRef back = _PyTraceIR_Args(ir, &ir->ins[k])[1];
-            out->operands[out->ins[to[k]].args + 1] = to[back];
+            _PyTraceIR_SetPhiBack(out, to[k], to[_PyTraceV_trace_Phi_of(ir, k).back]);
         }
     }
     *stats = em->stats;
@@ -110,7 +109,7 @@ describe_ins(const _PyTraceIR *ir, uint32_t k)
     int field_op = ins->op == _PyTRACE_OP_obj_LoadField ||
                    ins->op == _PyTRACE_OP_obj_StoreField ||
                    ins->op == _PyTRACE_OP_obj_InitField;
-    PyObject *args = refs_tuple(_PyTraceIR_Args(ir, ins), ins->nargs);
+    PyObject *args = refs_tuple(_PyTraceIR_Operands(ir, ins), ins->nargs);
     if (args == NULL) {
         return NULL;
     }

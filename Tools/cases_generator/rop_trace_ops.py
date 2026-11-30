@@ -777,28 +777,31 @@ def view_members(e: Entry) -> list[tuple[str, str]]:
 
 def view_lines(e: Entry) -> list[str]:
     """The view of op e: a struct of its named operands and immediate, and
-    the functions that read instruction `ins` or k of a trace as it"""
+    the functions that read an instruction as it: `from` (an instruction and
+    its operands, as an emitter's rule has them), `in` (instruction ins of a
+    trace) and `of` (instruction k of a trace)"""
     members = view_members(e)
     v, op = view_id(e.name), op_id(e.name)
     if not members:
         return []
-    out = [f"typedef struct {{ {' '.join(f'{t} {n};' for t, n in members)} }} {v};",
-           "static inline " + v, f"{v}_in(const _PyTraceIR *ir, const _PyTraceIns *ins)", "{"]
-    if e.name in FIELD_OPS:
-        stores = e.name != rop_layouts.LOAD_FIELD
-        base = len(e.names)
-        out += [f"    const _PyTraceRef *x = _PyTraceView_Open(ir, ins, {op}, {base}, {base + 1});",
-                f"    _PyTraceRef index = ins->nargs == {base + 1} ? x[1] : _PyTRACE_NO_REF;"]
-        value = f"x[ins->nargs - 1]" if stores else None
-        init = ["x[0]", "index"] + ([value] if stores else []) + ["ins->field", "ins->imm"]
-        out.append(f"    return ({v}){{{', '.join(init)}}};")
+    n = len(e.names)
+    is_field = e.name in FIELD_OPS
+    lo, hi = (n, n + 1) if is_field else (n, n)
+    out = [f"typedef struct {{ {' '.join(f'{t} {m};' for t, m in members)} }} {v};",
+           f"static inline {v}", f"{v}_from(const _PyTraceIns *ins, const _PyTraceRef *x)", "{",
+           f"    _PyTraceView_Check(ins, {op}, {lo}, {hi});"]
+    if is_field:
+        out.append(f"    _PyTraceRef index = ins->nargs == {n + 1} ? x[1] : _PyTRACE_NO_REF;")
+        init = ["x[0]", "index"]
+        if e.name != rop_layouts.LOAD_FIELD:
+            init.append("x[ins->nargs - 1]")
+        init += ["ins->field", "ins->imm"]
     else:
-        n = len(e.names)
-        out.append(f"    {'const _PyTraceRef *x = ' if n else ''}"
-                   f"_PyTraceView_Open(ir, ins, {op}, {n}, {n});")
         init = [f"x[{i}]" for i in range(n)] + (["ins->imm"] if e.imm else [])
-        out.append(f"    return ({v}){{{', '.join(init)}}};")
-    out += ["}", "static inline " + v, f"{v}_of(const _PyTraceIR *ir, uint32_t k)", "{",
+    out += [f"    return ({v}){{{', '.join(init)}}};", "}",
+            f"static inline {v}", f"{v}_in(const _PyTraceIR *ir, const _PyTraceIns *ins)", "{",
+            f"    return {v}_from(ins, &ir->operands[ins->args]);", "}",
+            f"static inline {v}", f"{v}_of(const _PyTraceIR *ir, uint32_t k)", "{",
             f"    return {v}_in(ir, &ir->ins[k]);", "}"]
     return out
 
@@ -845,7 +848,7 @@ def write_views(out: TextIO, program: Program, sources: list[str]) -> None:
               "/* The views and builders of the trace ops, which pycore_trace_ir.h\n"
               " * includes after the IR's types (rop_trace_ops.write_views).\n"
               " *\n"
-              " * _PyTraceV_<op>_of(ir, k) and _PyTraceV_<op>_in(ir, ins) read an\n"
+              " * _PyTraceV_<op>_of(ir, k), _in(ir, ins) and _from(ins, operands) read an\n"
               " * instruction as that op: its operands and its immediate by name, and\n"
               " * in an assert build a check that the instruction is that op.  An op\n"
               " * with neither has no view.  A field op's `index` is _PyTRACE_NO_REF\n"
@@ -856,13 +859,12 @@ def write_views(out: TextIO, program: Program, sources: list[str]) -> None:
               " * and its operands; the caller sets rep, own, snap and keeper. */\n\n"
               "typedef struct {\n    _PyTraceIns ins;\n"
               "    _PyTraceRef args[_PyTRACE_MAX_ARGS + 1];\n} _PyTraceNode;\n\n"
-              "static inline const _PyTraceRef *\n"
-              "_PyTraceView_Open(const _PyTraceIR *ir, const _PyTraceIns *ins, _PyTraceOpId op,\n"
-              "                  int min_nargs, int max_nargs)\n{\n"
+              "static inline void\n"
+              "_PyTraceView_Check(const _PyTraceIns *ins, _PyTraceOpId op, int min_nargs,\n"
+              "                   int max_nargs)\n{\n"
               "    assert(ins->op == op);\n"
               "    assert(ins->nargs >= min_nargs && ins->nargs <= max_nargs);\n"
-              "    (void)op; (void)min_nargs; (void)max_nargs;\n"
-              "    return &ir->operands[ins->args];\n}\n\n")
+              "    (void)ins; (void)op; (void)min_nargs; (void)max_nargs;\n}\n\n")
     for e in entries:
         lines = [*view_lines(e), *builder_lines(e)]
         out.write("\n".join(lines) + "\n\n")

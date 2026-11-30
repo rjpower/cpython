@@ -1663,6 +1663,9 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
                     return refuse(c, "a guard after the word's effects needs an out-of-line "
                                   "path");
                 }
+                /* The row takes its spent operands on every case, so the
+                 * exits of the others do not close them */
+                consume(c, op, args, n);
                 snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
                 imm = 0;
             }
@@ -2046,6 +2049,10 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
             if (c->effect) {
                 return refuse(c, "a guard after the word's effects needs an out-of-line path");
             }
+            /* The row takes its spent operands on every case (a leaf's
+             * `spends`), so the exit of a case it does not follow does not
+             * close them again */
+            consume(c, op, args, n);
             snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
         }
         if (failed(c)) {

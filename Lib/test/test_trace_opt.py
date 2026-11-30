@@ -7,13 +7,19 @@ _testinternalcapi.trace_optimize replays such a trace through the forward
 rules, as the log compiler emits, then runs the backward passes; it returns
 the optimized trace in the same form.  An optimized kernel or frame trace is
 compiled and run again where its behaviour matters.
+
+The differential tests run every loop of test_trace_compile in a child
+process, as that module does, with the passes and without them
+(trace_set_passes, a test hook), and compare what the loops give.
 """
 
+import ast
 import sys
+import textwrap
 import unittest
 
-from test import test_tools
-from test.support import import_helper
+from test import support, test_tools
+from test.support import import_helper, script_helper
 
 capi = import_helper.import_module("_testinternalcapi")
 if not hasattr(capi, "trace_optimize") or capi.jit_memory_info() is None:
@@ -582,6 +588,124 @@ class VerifierTests(unittest.TestCase):
             I("trace.Return"),
         ]
         self.assertIsNone(capi.trace_verify(ok, [dict(word=0)], True))
+
+
+# The loops of test_trace_compile that the differential tests run, each
+# with the arguments whose counts they compare
+DIFF_LOOPS = [
+    ("int_counter", "1000"),
+    ("float_accumulator", "1000"),
+    ("list_walk", "list(range(1000))"),
+    ("branching", "1000, 0"),
+    ("branching", "1000, 500"),
+    ("attribute_read", "1000, Point(3)"),
+    ("attribute_hold", "1000, Point(object())"),
+    ("last_item", "[object() for _ in range(1000)]"),
+    ("adding", "1000"),
+]
+
+DIFF_PROGRAM = """
+t.trace_set_passes({mask})
+rows = []
+for name, argsrc in {loops!r}:
+    fn = globals()[name]
+    args = eval("(" + argsrc + ",)")
+    objs = [a for a in args if not isinstance(a, int)]
+    objs += [getattr(a, "x") for a in args if isinstance(a, Point)]
+    before = [sys.getrefcount(o) for o in objs]
+    start = exits(fn)
+    results = [fn(*args) for _ in range(3)]
+    shown = [r if isinstance(r, (int, float, tuple)) else type(r).__name__
+             for r in results]
+    del results
+    after = [sys.getrefcount(o) for o in objs]
+    rows.append((name, argsrc, shown, [a - b for a, b in zip(after, before)],
+                 exits(fn) - start))
+print(repr(rows))
+"""
+
+COUNTS_PROGRAM = """
+rows = []
+for name, argsrc in {loops!r}:
+    for mask in {masks!r}:
+        t.trace_set_passes(mask)
+        # A fresh copy of the function records its loop anew
+        fn = type(globals()[name])(globals()[name].__code__.replace(), globals())
+        fn(*eval("(" + argsrc + ",)"))
+        out = t.trace_compile_last()
+        rows.append((name, mask, out["counts"], out["opt"], out["why"]))
+print(repr(rows))
+"""
+
+# The cumulative pass masks of the per-pass counts
+PASS_STEPS = [("none", 0), ("load CSE", LOAD_CSE), ("forwarding", LOAD_CSE | FORWARD),
+              ("refcount", LOAD_CSE | FORWARD | REFCOUNT),
+              ("DCE", LOAD_CSE | FORWARD | REFCOUNT | DCE), ("sharing", ALL)]
+
+
+def child(source, mode):
+    from test import test_trace_compile
+    script = textwrap.dedent(test_trace_compile.PRELUDE) + "\n" + textwrap.dedent(source)
+    res = script_helper.assert_python_ok(
+        "-c", script, PYTHON_JIT="always", PYTHON_TRACE=mode, __isolated=False)
+    return ast.literal_eval(res.out.decode().splitlines()[-1])
+
+
+@unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
+class DifferentialTests(unittest.TestCase):
+    """The loops give the same results, leave the same counts and take the
+    same exits with the passes as without them"""
+
+    def run_loops(self, mode):
+        rows = {}
+        for mask in (0, ALL):
+            rows[mask] = child(DIFF_PROGRAM.format(mask=mask, loops=DIFF_LOOPS), mode)
+        for off, on in zip(rows[0], rows[ALL]):
+            with self.subTest(mode=mode, loop=f"{off[0]}({off[1]})"):
+                self.assertEqual(on, off)
+                # Each loop's objects keep their counts
+                self.assertEqual(on[3], [0] * len(on[3]))
+        return rows[ALL]
+
+    def test_same_behaviour_with_and_without_the_passes(self):
+        rows = self.run_loops("always")
+        # The traces ran: each call leaves its trace at least once
+        for name, argsrc, _, _, exits in rows:
+            with self.subTest(loop=f"{name}({argsrc})"):
+                self.assertGreater(exits, 0)
+
+    def test_same_behaviour_under_forced_exits(self):
+        self.run_loops("exits")
+
+
+@unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
+class PassCountTests(unittest.TestCase):
+    """What each pass removes from the loops' traces"""
+
+    def test_counts_per_pass(self):
+        loops = [loop for loop in DIFF_LOOPS[:6] if loop != ("branching", "1000, 500")]
+        rows = child(COUNTS_PROGRAM.format(loops=loops, masks=[m for _, m in PASS_STEPS]),
+                     "always")
+        by_loop = {}
+        for name, mask, counts, opt, why in rows:
+            self.assertEqual(why, "", name)
+            by_loop.setdefault(name, []).append((mask, counts, opt))
+        for name, steps in by_loop.items():
+            with self.subTest(loop=name):
+                # No pass adds an instruction, a guard, a load or a count
+                for (_, a, _), (_, b, _) in zip(steps, steps[1:]):
+                    for key in ("instructions", "guards", "loads", "refcounts"):
+                        self.assertLessEqual(b[key], a[key], key)
+                # Sharing leaves fewer snapshots than guards
+                self.assertLess(steps[-1][1]["snapshots"], steps[0][1]["snapshots"])
+        if support.verbose:
+            print()
+            for name, steps in by_loop.items():
+                print(name)
+                for (label, _), (_, n, opt) in zip(PASS_STEPS, steps):
+                    print(f"  {label:10} ins {n['instructions']:3} guards {n['guards']:2} "
+                          f"loads {n['loads']:2} refcounts {n['refcounts']:2} "
+                          f"snapshots {n['snapshots']:2}  {opt}")
 
 
 if __name__ == "__main__":

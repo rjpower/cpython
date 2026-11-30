@@ -47,14 +47,27 @@ trace IR's representation, then brings calls into traces by inlining
 ([JIT design](design/jit.md) §6.6, §8.1 item 1).  Integration branch
 `pyjit/tj93` at the golden.  The representation review is loom artifact
 `trace-ir-walkthrough`.
-- Running: one compile zone for a compilation's memory, in place of about
-  170 separate allocations and their frees (ZN); named operands and
-  immediates for every trace op, generated from the `.rop` signatures, and
-  the unused `trace.CallResidual` removed (NM); inlining, starting with
-  snapshots that describe a stack of frames and real frames pushed by the
-  trace, then exact, bound-method and plan calls with their returns, and
-  the default mode recording through calls it can inline (IN, design
-  first).
+- Landed (`456c444c6fa`, pushed; merge checks green):
+  - one compile zone: a compilation's memory comes from one arena that the
+    recorder keeps per thread and resets after the trace is installed; the
+    analyses' `Fini` functions and their frees went, and raw allocation
+    calls in the trace files fell from 187 to 26.  The compiled trace and
+    its exit data are one block (ZN);
+  - named operands and immediates: every trace op names its operands from
+    its `.rop` signature, and passes and the backend read generated views
+    (`v.a`, `v.ncase`) and emit through generated builders; indexed
+    operand reads fell from 101 to 14, the rest in code that treats every
+    op alike; `trace.CallResidual` is gone.  Every kernel's trace is
+    unchanged (NM).
+- Running: inlining.  Snapshots describe a stack of frames, each slot with
+  an explicit restore action (landed on the unit's branch).  The compile
+  side pushes real callee frames, inlines exact and bound-method calls
+  with their returns, and lets the default mode record through them (IN);
+  the recovery side rebuilds every frame at an exit and checks ownership
+  per frame (RC).
+- Debug builds show reference leaks in two trace test modules under
+  `PYTHON_TRACE=on` and one template-coverage failure; the golden has the
+  same.  A follow-up after inlining.
 - The round closes at a safe point: the join's suites and timing against
   `3e5affd9dde`, then the user's call on promotion and on `PYTHON_TRACE`'s
   default.

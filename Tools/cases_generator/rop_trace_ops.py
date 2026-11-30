@@ -3,11 +3,18 @@
 A trace holds body ops and `trace` ops (pyjit/design/jit.md 4.3).  This
 module states which: the built-in body ops of the language, every
 `extern primitive` and `leaf` row of the `.rop` sources, and the `trace`
-dialect, a closed catalog here.  It writes two products:
+dialect, a closed catalog here.  It writes three products:
 
 - `write_header`: `Include/internal/pycore_trace_ops.h`, the op ids
   (`_PyTRACE_OP_<dialect>_<Name>`, a leaf `_PyTRACE_OP_leaf_<row>`) and the
   field ids (`_PyTRACE_FIELD_<Layout>_<field>`).
+- `write_views`: `Include/internal/pycore_trace_views.h`, which
+  pycore_trace_ir.h includes after the IR's types: for each op a view (a
+  struct of its named operands and its named immediate, read from an
+  instruction, with an assert-build check of the op) and a builder (the
+  instruction and operands of a named emission).  Every op names its
+  operands: a row's by its signature, the others in `BUILTIN_OPS` and
+  `TRACE_OPS`; `check_names` refuses a missing or repeated name.
 - `write_table`: `Python/generated_trace_ops.c.h`, which Python/trace_ir.c
   includes: a descriptor per op (operand and result representations, the
   cases' payload representations, effects, lowering, and what the optimizer
@@ -74,13 +81,18 @@ EFFECT_BITS = {e: 1 << i for i, e in enumerate(Effect)}
 
 @dataclass(frozen=True)
 class TraceOp:
-    """One op of the `trace` dialect or a built-in body op.  test_only: an
-    op of the frameless kernel form that only tests compile."""
+    """One op of the `trace` dialect or a built-in body op.  names: its
+    operands' names, one per operand (a field op's index operand, which
+    follows the object, has no entry: it is named `index`).  imm: the
+    name of its immediate.  test_only: an op of the frameless kernel form
+    that only tests compile."""
     name: str
     args: tuple[Rep, ...]
+    names: tuple[str, ...]
     result: Rep
     effects: frozenset[Effect] = frozenset()
     test_only: bool = False
+    imm: str | None = None
 
 
 A = Rep.ANY
@@ -91,39 +103,46 @@ A = Rep.ANY
 BUILTIN_OPS = (
     # A field op's operands are the object, the value it stores, and an
     # index after the object for an element of an array field that has no
-    # constant index
-    TraceOp(rop_layouts.LOAD_FIELD, (Rep.PTR,), A, frozenset({Effect.reads})),
-    TraceOp(rop_layouts.STORE_FIELD, (Rep.PTR, A), A, frozenset({Effect.writes})),
-    TraceOp(rop_layouts.INIT_FIELD, (Rep.PTR, A), Rep.NONE, frozenset({Effect.writes})),
-    TraceOp("obj.AddressAt", (Rep.PTR, A), Rep.PTR),
-    TraceOp("own.Dup", (Rep.WORD,), Rep.WORD),
-    TraceOp("own.Close", (Rep.WORD,), Rep.NONE, frozenset({Effect.releases})),
+    # constant index; its immediate is the constant index, or -1 for the
+    # member itself (an inline field's address, an array's pointer)
+    TraceOp(rop_layouts.LOAD_FIELD, (Rep.PTR,), ("obj",), A, frozenset({Effect.reads}), imm="at"),
+    TraceOp(rop_layouts.STORE_FIELD, (Rep.PTR, A), ("obj", "value"), A,
+            frozenset({Effect.writes}), imm="at"),
+    TraceOp(rop_layouts.INIT_FIELD, (Rep.PTR, A), ("obj", "value"), Rep.NONE,
+            frozenset({Effect.writes}), imm="at"),
+    TraceOp("obj.AddressAt", (Rep.PTR, A), ("obj", "offset"), Rep.PTR),
+    TraceOp("own.Dup", (Rep.WORD,), ("value",), Rep.WORD),
+    TraceOp("own.Close", (Rep.WORD,), ("value",), Rep.NONE, frozenset({Effect.releases})),
     # A frame of n slots on the thread's arena (rop_check.FRAME_ALLOCATE),
     # whose room a dominating frame.Space proved: no failure
-    TraceOp(FRAME_ALLOCATE, (Rep.PTR, Rep.I64), Rep.PTR, frozenset({Effect.writes})),
-    *(TraceOp(name, (A, A), A) for name in rop_layouts.ARITH),
-    *(TraceOp(name, (A, A), Rep.BOOL) for name in sorted(rop_layouts.COMPARES)),
+    TraceOp(FRAME_ALLOCATE, (Rep.PTR, Rep.I64), ("thread", "nslots"), Rep.PTR,
+            frozenset({Effect.writes})),
+    *(TraceOp(name, (A, A), ("a", "b"), A) for name in rop_layouts.ARITH),
+    *(TraceOp(name, (A, A), ("a", "b"), Rep.BOOL) for name in sorted(rop_layouts.COMPARES)),
 )
+
+# The ops of the field kind: their instruction names a field (`field`) and
+# may take an index operand
+FIELD_OPS = frozenset((rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD))
 
 # The trace dialect (jit.md 4.3): constants and the entry's values, loop
 # structure, guards and exits.  Arg, Result and Return make the frameless
 # kernel form that tests compile (a frame trace refuses them).
 TRACE_OPS = (
-    TraceOp("trace.Const", (), A),
-    TraceOp("trace.Thread", (), Rep.PTR),
-    TraceOp("trace.Frame", (), Rep.PTR),
-    TraceOp("trace.Guard", (Rep.BOOL,), Rep.NONE),
-    TraceOp("trace.Loop", (), Rep.NONE),
-    TraceOp("trace.Phi", (A, A), A),
-    TraceOp("trace.PollGuard", (), Rep.NONE, frozenset({Effect.polls})),
-    TraceOp("trace.Exit", (), Rep.NONE),
-    TraceOp("trace.Flush", (), Rep.NONE, frozenset({Effect.writes})),
-    TraceOp("trace.CallResidual", (A, A), Rep.WORD, frozenset({Effect.runs_python})),
-    TraceOp("trace.CStackOk", (), Rep.BOOL),
-    TraceOp("trace.Link", (), Rep.NONE),
-    TraceOp("trace.Arg", (), A, test_only=True),
-    TraceOp("trace.Result", (A,), Rep.NONE, test_only=True),
-    TraceOp("trace.Return", (), Rep.NONE, test_only=True),
+    TraceOp("trace.Const", (), (), A, imm="value"),
+    TraceOp("trace.Thread", (), (), Rep.PTR),
+    TraceOp("trace.Frame", (), (), Rep.PTR),
+    TraceOp("trace.Guard", (Rep.BOOL,), ("cond",), Rep.NONE),
+    TraceOp("trace.Loop", (), (), Rep.NONE),
+    TraceOp("trace.Phi", (A, A), ("entry", "back"), A),
+    TraceOp("trace.PollGuard", (), (), Rep.NONE, frozenset({Effect.polls})),
+    TraceOp("trace.Exit", (), (), Rep.NONE),
+    TraceOp("trace.Flush", (), (), Rep.NONE, frozenset({Effect.writes})),
+    TraceOp("trace.CStackOk", (), (), Rep.BOOL),
+    TraceOp("trace.Link", (), (), Rep.NONE),
+    TraceOp("trace.Arg", (), (), A, test_only=True, imm="index"),
+    TraceOp("trace.Result", (A,), ("value",), Rep.NONE, test_only=True, imm="index"),
+    TraceOp("trace.Return", (), (), Rep.NONE, test_only=True),
 )
 
 # What the trace ops' contracts say beyond their effects: trace.Flush
@@ -395,6 +414,8 @@ class Entry:
     """One op of the table"""
     name: str
     args: tuple[Rep, ...]
+    names: tuple[str, ...]      # one per operand (a field op's index operand has none)
+    imm: str | None             # the name of its immediate, if it has one
     cases: tuple[Rep, ...]      # one: the result; more: the payload of each case
     effects: frozenset[Effect]
     lowering: Lowering
@@ -617,8 +638,8 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
             copies.append(BUILTIN_COPIES[op.name])
         writes = ALL_FIELDS if Effect.runs_python in op.effects else frozenset(
             index[f] for f in TRACE_WRITES.get(op.name, ()))
-        entries.append(Entry(op.name, op.args, (op.result,), op.effects, lowering,
-                             op.test_only, copy=copy, writes=writes,
+        entries.append(Entry(op.name, op.args, op.names, op.imm, (op.result,), op.effects,
+                             lowering, op.test_only, copy=copy, writes=writes,
                              spends=TRACE_SPENDS.get(op.name, 0),
                              pure=op.name in PURE_BUILTINS,
                              new_frame=op.name == FRAME_ALLOCATE))
@@ -632,7 +653,8 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
             copy = row_copy(x, program)
         except (Unsupported, KeyError) as e:
             refused.append(f"{name}: {e}")
-            entries.append(Entry(name, (), (Rep.NONE,), effects, Lowering.NONE, **contract))
+            entries.append(Entry(name, (), (), None, (Rep.NONE,), effects, Lowering.NONE,
+                                 **contract))
             continue
         requires, unchecked_r = row_requires(x)
         ensures, unchecked_e = row_ensures(x)
@@ -647,10 +669,40 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         # A row lowered to machine code keeps its copy: the log compiler
         # folds constant operands and evaluates templates through it
         lowering = Lowering.MACHINE if name in MACHINE else Lowering.CALL
-        entries.append(Entry(name, copy.args, copy.cases, effects, lowering,
-                             copy=len(copies), owned=copy.owned, **contract))
+        names = tuple(p.name for p in wired_params(x))
+        entries.append(Entry(name, copy.args, names, "ncase" if len(copy.cases) > 1 else None,
+                             copy.cases, effects, lowering, copy=len(copies), owned=copy.owned,
+                             **contract))
         copies.append(copy)
+    check_names(entries)
     return entries, copies, refused
+
+
+class OpNamesError(Exception):
+    """An op of the table whose operand names are missing or repeated"""
+
+
+C_KEYWORDS = frozenset((
+    "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else",
+    "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",
+    "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef",
+    "union", "unsigned", "void", "volatile", "while", "bool"))
+
+
+def check_names(entries: list[Entry]) -> None:
+    """Every operand of every op has a name; a name is a C identifier; no
+    name is used twice in an op, its immediate and a field op's index and
+    field included"""
+    for e in entries:
+        if len(e.names) != len(e.args):
+            raise OpNamesError(f"{e.name}: {len(e.args)} operands, {len(e.names)} names")
+        extra = ["index", "field"] if e.name in FIELD_OPS else []
+        every = [*e.names, *extra, *([e.imm] if e.imm else [])]
+        for name in every:
+            if not name.isidentifier() or name in C_KEYWORDS:
+                raise OpNamesError(f"{e.name}: {name!r} is no name a view can hold")
+            if every.count(name) > 1:
+                raise OpNamesError(f"{e.name}: the name {name!r} is used twice")
 
 
 def allocator_set(program: Program, lay: Layout | None) -> str | None:
@@ -753,6 +805,122 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               f"#define _PyTRACE_FIELD_WORDS {field_words(program)}\n"
               f"#define _PyTRACE_EXACT_TYPES {len(exact_types(program))}\n\n"
               "#endif  /* !Py_INTERNAL_TRACE_OPS_H */\n")
+
+
+def view_id(name: str) -> str:
+    return "_PyTraceV_" + name.replace(".", "_")
+
+
+def builder_id(name: str) -> str:
+    return "_PyTraceB_" + name.replace(".", "_")
+
+
+def view_members(e: Entry) -> list[tuple[str, str]]:
+    """The members of op e's view (C type, name): its operands, a field
+    op's index and field, and its immediate"""
+    out = [("_PyTraceRef", n) for n in e.names]
+    if e.name in FIELD_OPS:
+        out.insert(1, ("_PyTraceRef", "index"))
+        out.append(("uint16_t", "field"))
+    if e.imm:
+        out.append(("int64_t", e.imm))
+    return out
+
+
+def view_lines(e: Entry) -> list[str]:
+    """The view of op e: a struct of its named operands and immediate, and
+    the functions that read an instruction as it: `from` (an instruction and
+    its operands, as an emitter's rule has them), `in` (instruction ins of a
+    trace) and `of` (instruction k of a trace)"""
+    members = view_members(e)
+    v, op = view_id(e.name), op_id(e.name)
+    if not members:
+        return []
+    n = len(e.names)
+    is_field = e.name in FIELD_OPS
+    lo, hi = (n, n + 1) if is_field else (n, n)
+    out = [f"typedef struct {{ {' '.join(f'{t} {m};' for t, m in members)} }} {v};",
+           f"static inline {v}", f"{v}_from(const _PyTraceIns *ins, const _PyTraceRef *x)", "{",
+           f"    _PyTraceView_Check(ins, {op}, {lo}, {hi});"]
+    if is_field:
+        out.append(f"    _PyTraceRef index = ins->nargs == {n + 1} ? x[1] : _PyTRACE_NO_REF;")
+        init = ["x[0]", "index"]
+        if e.name != rop_layouts.LOAD_FIELD:
+            init.append("x[ins->nargs - 1]")
+        init += ["ins->field", "ins->imm"]
+    else:
+        init = [f"x[{i}]" for i in range(n)] + (["ins->imm"] if e.imm else [])
+    out += [f"    return ({v}){{{', '.join(init)}}};", "}",
+            f"static inline {v}", f"{v}_in(const _PyTraceIR *ir, const _PyTraceIns *ins)", "{",
+            f"    return {v}_from(ins, &ir->operands[ins->args]);", "}",
+            f"static inline {v}", f"{v}_of(const _PyTraceIR *ir, uint32_t k)", "{",
+            f"    return {v}_in(ir, &ir->ins[k]);", "}"]
+    return out
+
+
+def builder_lines(e: Entry) -> list[str]:
+    """The builder of op e: its named operands, a field op's field, and its
+    immediate in; an instruction, with its snapshot and keeper unset, out.
+    The caller sets rep, own, snap and keeper in the result's `ins`."""
+    b, op = builder_id(e.name), op_id(e.name)
+    params = [f"_PyTraceRef {n}" for n in e.names]
+    if e.name in FIELD_OPS:
+        params.insert(1, "_PyTraceRef index")
+        params.append("uint16_t field")
+    if e.imm:
+        params.append(f"int64_t {e.imm}")
+    out = ["static inline _PyTraceNode", f"{b}({', '.join(params) or 'void'})", "{"]
+    meta = f".op = {op}, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF"
+    if e.imm:
+        meta += f", .imm = {e.imm}"
+    if e.name in FIELD_OPS:
+        stores = e.name != rop_layouts.LOAD_FIELD
+        meta += ", .field = field"
+        out += [f"    _PyTraceNode n = {{.ins = {{{meta}}}}};",
+                "    int i = 0;",
+                "    n.args[i++] = obj;",
+                "    if (index != _PyTRACE_NO_REF) {",
+                "        n.args[i++] = index;",
+                "    }"]
+        if stores:
+            out.append("    n.args[i++] = value;")
+        out += ["    n.ins.nargs = (uint8_t)i;", "    return n;", "}"]
+        return out
+    n = len(e.names)
+    out.append(f"    return (_PyTraceNode){{.ins = {{{meta}, .nargs = {n}}}"
+               + (f", .args = {{{', '.join(e.names)}}}" if n else "") + "};")
+    out.append("}")
+    return out
+
+
+def write_views(out: TextIO, program: Program, sources: list[str]) -> None:
+    write_generated_header(__file__, sources, out)
+    entries, _, _ = table(program)
+    out.write("#ifndef Py_INTERNAL_TRACE_VIEWS_H\n#define Py_INTERNAL_TRACE_VIEWS_H\n\n"
+              "/* The views and builders of the trace ops, which pycore_trace_ir.h\n"
+              " * includes after the IR's types (rop_trace_ops.write_views).\n"
+              " *\n"
+              " * _PyTraceV_<op>_of(ir, k), _in(ir, ins) and _from(ins, operands) read an\n"
+              " * instruction as that op: its operands and its immediate by name, and\n"
+              " * in an assert build a check that the instruction is that op.  An op\n"
+              " * with neither has no view.  A field op's `index` is _PyTRACE_NO_REF\n"
+              " * when it has no index operand; its immediate `at` is the constant\n"
+              " * index, or -1 for the member itself.\n"
+              " *\n"
+              " * _PyTraceB_<op>(operands, [field,] [immediate]) makes the instruction\n"
+              " * and its operands; the caller sets rep, own, snap and keeper. */\n\n"
+              "typedef struct {\n    _PyTraceIns ins;\n"
+              "    _PyTraceRef args[_PyTRACE_MAX_ARGS + 1];\n} _PyTraceNode;\n\n"
+              "static inline void\n"
+              "_PyTraceView_Check(const _PyTraceIns *ins, _PyTraceOpId op, int min_nargs,\n"
+              "                   int max_nargs)\n{\n"
+              "    assert(ins->op == op);\n"
+              "    assert(ins->nargs >= min_nargs && ins->nargs <= max_nargs);\n"
+              "    (void)ins; (void)op; (void)min_nargs; (void)max_nargs;\n}\n\n")
+    for e in entries:
+        lines = [*view_lines(e), *builder_lines(e)]
+        out.write("\n".join(lines) + "\n\n")
+    out.write("#endif  /* !Py_INTERNAL_TRACE_VIEWS_H */\n")
 
 
 def exact_types(program: Program) -> list[BuiltinType]:

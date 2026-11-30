@@ -390,7 +390,7 @@ _PyTraceRw_Commit(_PyTracePass *p)
             continue;
         }
         const _PyTraceIns *src = &ir->ins[k];
-        c.to[k] = commit_ins(&c, *src, _PyTraceIR_Args(ir, src), p->snap_of[k],
+        c.to[k] = commit_ins(&c, *src, _PyTraceIR_Operands(ir, src), p->snap_of[k],
                              ir->locs != NULL ? ir->locs[k] : 0);
         if (c.to[k] == _PyTRACE_NO_REF) {
             goto fail;
@@ -400,8 +400,8 @@ _PyTraceRw_Commit(_PyTracePass *p)
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
         if (c.to[k] != _PyTRACE_NO_REF && ir->ins[k].op == _PyTRACE_OP_trace_Phi) {
-            _PyTraceRef back = _PyTraceRw_Resolve(p, _PyTraceIR_Args(ir, &ir->ins[k])[1]);
-            out->operands[out->ins[c.to[k]].args + 1] = c.to[back];
+            _PyTraceRef back = _PyTraceRw_Resolve(p, _PyTraceV_trace_Phi_of(ir, k).back);
+            _PyTraceIR_SetPhiBack(out, c.to[k], c.to[back]);
         }
     }
     /* next[k]: where instruction k, or the first kept one after it, went */

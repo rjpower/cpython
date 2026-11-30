@@ -514,6 +514,10 @@ PyAPI_FUNC(int) _PyTrace_EvalContinuation(PyThreadState *tstate,
                                           const uint16_t *indices, const uint64_t *values,
                                           uint32_t nvalues, uint32_t *next, uint32_t *entry,
                                           char *why, size_t size);
+/* Whether the word at index word of code's executing copy is a call word,
+ * where a caller of an inlined frame waits: its arm declares an enter exit
+ * (the template's enters) */
+PyAPI_FUNC(int) _PyTrace_IsCallWord(PyCodeObject *code, uint32_t word);
 #endif
 
 /* The backend (§6.8-6.10, Python/trace_ir.c, Python/trace_x64.c,

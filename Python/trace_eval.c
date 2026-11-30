@@ -593,4 +593,16 @@ _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uin
     return eval_run(e, to, 0, next, entry);
 }
 
+int
+_PyTrace_IsCallWord(PyCodeObject *code, uint32_t word)
+{
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL || word >= exec->nwords) {
+        PyErr_Clear();
+        return 0;
+    }
+    const _PyTraceTpl *tpl = template_of(IR_HANDLER(exec->words[word]));
+    return tpl != NULL && tpl->enters;
+}
+
 #endif

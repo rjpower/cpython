@@ -219,6 +219,21 @@ class TestDefaultModeRules(unittest.TestCase):
                 s = callee(s)
             return s
 
+        def calls_recursive(n):
+            s = 0
+            for i in range(n):
+                s += fact(i % 4)
+            return s
+
+        def fact(k):
+            return 1 if k < 2 else k * fact(k - 1)
+
+        def calls_with_keyword(n):
+            s = 0
+            for i in range(n):
+                s = callee(x=s)
+            return s
+
         def calls_builtin(n):
             s = 0
             for i in range(n):
@@ -256,17 +271,40 @@ class TestDefaultModeRules(unittest.TestCase):
                              if v != before.get(k, 0)}
     """
 
-    def test_a_call_into_python_ends_the_recording(self):
+    def test_an_inlinable_call_is_recorded_through(self):
+        # An exact call of a function whose callee the compiler inlines:
+        # the recording goes on in the callee, and the loop compiles
         got = run(self.SHAPES, """
             print((drive(calls_python), drive(calls_builtin)))
         """, jit="always", trace="on")
         (entries, aborts), (builtin_entries, builtin_aborts) = got
-        # Each attempt aborts at the callee's entry; the fourth blacklists
-        self.assertEqual(entries, [(BLACKLISTED, 4, False)])
-        self.assertEqual(aborts.get("call"), 4)
+        self.assertEqual(entries, [(COMPILED, 0, True)])
+        self.assertNotIn("call", aborts)
         # A call to a C function stays in the trace
         self.assertEqual(builtin_entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", builtin_aborts)
+
+    def test_another_call_into_python_ends_the_recording(self):
+        # A recursive callee, and a site the compiler does not inline (a
+        # keyword call): each attempt aborts at the callee's entry and the
+        # fourth blacklists
+        for shape in ("calls_recursive", "calls_with_keyword"):
+            with self.subTest(shape=shape):
+                entries, aborts = run(self.SHAPES, f"""
+                    print(drive({shape}))
+                """, jit="always", trace="on")
+                self.assertEqual(entries, [(BLACKLISTED, 4, False)])
+                self.assertEqual(aborts.get("call"), 4)
+
+    def test_a_residual_code_ends_the_recording(self):
+        # The manager's residual mark on the callee: the default mode does
+        # not record through it
+        entries, aborts = run(self.SHAPES, """
+            t.trace_residual(callee.__code__, True)
+            print(drive(calls_python))
+        """, jit="always", trace="on")
+        self.assertEqual(entries, [(BLACKLISTED, 4, False)])
+        self.assertEqual(aborts.get("call"), 4)
 
     def test_the_test_modes_trace_calls(self):
         for trace in ("always", "exits", "deopt"):

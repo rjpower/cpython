@@ -6190,16 +6190,22 @@ trace_reclaim(PyObject *self, PyObject *Py_UNUSED(ignored))
     Py_RETURN_NONE;
 }
 
+/* trace_residual(code[, mark]): whether the manager marked the code
+   residual; with mark true, mark it first, as an over-long log does */
 static PyObject *
-trace_residual(PyObject *self, PyObject *code)
+trace_residual(PyObject *self, PyObject *args)
 {
-    if (!PyCode_Check(code)) {
-        PyErr_SetString(PyExc_TypeError, "expected a code object");
+    PyObject *code;
+    int mark = 0;
+    if (!PyArg_ParseTuple(args, "O!|p", &PyCode_Type, &code, &mark)) {
         return NULL;
     }
     _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)code);
     if (exec == NULL) {
         return NULL;
+    }
+    if (mark) {
+        exec->trace_flags |= _PyTRACE_F_RESIDUAL;
     }
     return PyBool_FromLong(exec->trace_flags & _PyTRACE_F_RESIDUAL);
 }
@@ -6216,7 +6222,7 @@ trace_residual(PyObject *self, PyObject *code)
     {"trace_arm", trace_arm, METH_VARARGS}, \
     {"trace_unlink", trace_unlink, METH_VARARGS}, \
     {"trace_reclaim", trace_reclaim, METH_NOARGS}, \
-    {"trace_residual", trace_residual, METH_O},
+    {"trace_residual", trace_residual, METH_VARARGS},
 #else
 #define TRACE_TEST_METHODS
 #endif

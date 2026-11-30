@@ -349,25 +349,38 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
     if (_PyCode_IsObserved(callee)) {
         return _PyTrace_ABORT_OBSERVED;
     }
-    /* Until traces inline calls, a call into Python code costs a nested
-     * activation of the evaluator, dearer than the interpreter's own frame
-     * push (instructions per loop, tracing on over off: spectral_norm 1.58,
-     * float 1.27, logging_silent 1.50, deepcopy_memo 1.32): in the default
-     * mode a loop that calls Python is not traced.  The test modes trace
-     * every call. */
-    if (tstate->interp->ceval.trace->mode == _PyTRACE_ON) {
-        return _PyTrace_ABORT_CALL;
-    }
-    /* A callee whose code the table has no room for is residual too, and
-     * its entry names no code */
-    int k = code_index(&rec->log, callee, frame_func_version(frame));
     int recursive = 0;
     for (int j = 0; j <= d; j++) {
         if (rec->log.codes[rec->stack_code[j]].code == callee) {
             recursive = 1;
         }
     }
-    if (k < 0 || recursive || d + levels > _PyTrace_MAX_DEPTH) {
+    /* The manager marked the callee residual: it dominated an over-long
+     * log, so its words are not recorded again */
+    _PyCodeExec *exec = _PyCode_GetExec(callee);
+    int marked = exec != NULL && (exec->trace_flags & _PyTRACE_F_RESIDUAL);
+    /* A call that the log compiler inlines: one level entered from a word
+     * whose arm it inlines, within the depth, not recursive, not marked.
+     * In the default mode any other call into Python code ends the
+     * recording: it would run as a residual call, a nested activation of
+     * the evaluator, dearer than the interpreter's own frame push
+     * (instructions per loop, tracing on over off: spectral_norm 1.58,
+     * float 1.27, logging_silent 1.50, deepcopy_memo 1.32).  The test modes
+     * record every call and run the others residually. */
+    int on = tstate->interp->ceval.trace->mode == _PyTRACE_ON;
+    int inlinable = levels == 1 && rec->log.nentries > 0 &&
+                    _PyTrace_InlinesCall(rec->log.entries[rec->log.nentries - 1].arm) &&
+                    !recursive && !marked && d + 1 <= _PyTrace_MAX_DEPTH;
+    if (on && !inlinable) {
+        return _PyTrace_ABORT_CALL;
+    }
+    /* A callee whose code the table has no room for is residual too, and
+     * its entry names no code */
+    int k = code_index(&rec->log, callee, frame_func_version(frame));
+    if (on && k < 0) {
+        return _PyTrace_ABORT_CALL;
+    }
+    if (k < 0 || recursive || marked || d + levels > _PyTrace_MAX_DEPTH) {
         rec->residual = 1;
         rec->residual_code = k < 0 ? _PyTrace_NO_CODE : (uint8_t)k;
         *code = -1;

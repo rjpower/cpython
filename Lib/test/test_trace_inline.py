@@ -37,15 +37,16 @@ ALWAYS = t.trace_info()[0] == 2
 
 def first(fn, *args):
     # The first call compiles fn's loop: under always, whether that trace
-    # pushes a frame.  No side trace records meanwhile, so that the loop's
-    # log is the thread's last
+    # pushes a frame (frame.Allocate, or a plan's binder).  No side trace
+    # records meanwhile, so that the loop's log is the thread's last
     if not ALWAYS:
         return fn(*args)
     t.trace_configure(-1, 1 << 30)
     r = fn(*args)
     t.trace_configure(-1, 1)
     last = t.trace_compile_last()
-    INLINED.append("frame.Allocate" in (last["trace"] or ""))
+    INLINED.append(any(push in (last["trace"] or "")
+                       for push in ("frame.Allocate", "leaf.push_plan")))
     return r
 """
 
@@ -123,6 +124,69 @@ class InlineTests(unittest.TestCase):
             for e in t.trace_entries(loop.__code__):
                 t.trace_unlink(loop.__code__, e[0], 2)
             print(first(loop, f, 500), loop(f, 500))
+        """)
+
+    def test_call_with_defaults(self):
+        # Call.PyGeneral: the site's plan binds the call in push_plan, whose
+        # frame the trace enters; the callee reads its slots from the frame
+        self.check("""
+            class Box:
+                def __init__(self, v):
+                    self.v = v
+            def f(x, y=Box(2), *, z=3):
+                return x + y.v + z
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = f(s) & 0xffff
+                return s
+            before = sys.getrefcount(f.__defaults__[0])
+            print(first(loop, 500), loop(500))
+            print(sys.getrefcount(f.__defaults__[0]) - before)
+        """)
+
+    def test_keyword_call(self):
+        # CallKw.Plan, with temporaries the binder moves into the frame
+        self.check("""
+            def f(x, y, *, z=3):
+                return x - y + z
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = f(y=i % 7, x=abs(s)) & 0xffff
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_star_parameter(self):
+        # Call.PyGeneral binding a *rest tuple
+        self.check("""
+            def f(x, *rest):
+                return x + len(rest)
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = f(s, i, None) & 0xffff
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_plan_call_raises(self):
+        # The callee of a plan call raises: the exit restores both frames
+        self.check("""
+            def f(x, d=1):
+                if x == 333:
+                    raise ValueError(x)
+                return x + d
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    try:
+                        s += f(i)
+                    except ValueError as e:
+                        s -= e.args[0]
+                return s
+            print(first(loop, 500), loop(500))
         """)
 
     def test_two_deep(self):
@@ -260,8 +324,8 @@ class InlineTests(unittest.TestCase):
 
     def test_getframe_in_the_callee(self):
         # The links are eager: the callee's frame and the caller's are real
-        # to a residual call from the callee (a keyword call is not
-        # inlined)
+        # to sys._getframe() in a callee two deep (a keyword call, which
+        # the site's plan binds)
         self.check("""
             def probe(depth):
                 fr = sys._getframe(depth)
@@ -375,6 +439,8 @@ class InlineTests(unittest.TestCase):
         got = run("""
             SEEN = []
             def probe(x):
+                for _ in range(1):
+                    pass
                 if x == 300:
                     for e in t.trace_entries(loop.__code__):
                         t.trace_unlink(loop.__code__, e[0], 2)
@@ -382,7 +448,7 @@ class InlineTests(unittest.TestCase):
                     SEEN.append(t.trace_info()[2])
                 return 1
             def f(x):
-                return x + probe(x=x)
+                return x + probe(x)
             def loop(n):
                 s = 0
                 for i in range(n):

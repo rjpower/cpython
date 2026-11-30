@@ -234,6 +234,12 @@ class TestDefaultModeRules(unittest.TestCase):
                 s = callee(x=s)
             return s
 
+        def calls_with_star(n):
+            s = 0
+            for i in range(n):
+                s = callee(*(s,))
+            return s
+
         def calls_builtin(n):
             s = 0
             for i in range(n):
@@ -287,23 +293,26 @@ class TestDefaultModeRules(unittest.TestCase):
     """
 
     def test_an_inlinable_call_is_recorded_through(self):
-        # An exact call of a function whose callee the compiler inlines:
-        # the recording goes on in the callee, and the loop compiles
+        # An exact call, and a keyword call that the site's plan binds, of
+        # a function whose callee the compiler inlines: the recording goes
+        # on in the callee, and the loop compiles
         got = run(self.SHAPES, """
-            print((drive(calls_python), drive(calls_builtin)))
+            print((drive(calls_python), drive(calls_builtin), drive(calls_with_keyword)))
         """, jit="always", trace="on")
-        (entries, aborts), (builtin_entries, builtin_aborts) = got
+        (entries, aborts), (builtin_entries, builtin_aborts), (kw_entries, kw_aborts) = got
         self.assertEqual(entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", aborts)
+        self.assertEqual(kw_entries, [(COMPILED, 0, True)])
+        self.assertNotIn("call", kw_aborts)
         # A call to a C function stays in the trace
         self.assertEqual(builtin_entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", builtin_aborts)
 
     def test_another_call_into_python_ends_the_recording(self):
         # A recursive callee, and a site the compiler does not inline (a
-        # keyword call): each attempt aborts at the callee's entry and the
-        # fourth blacklists
-        for shape in ("calls_recursive", "calls_with_keyword"):
+        # call with *args): each attempt aborts at the callee's entry and
+        # the fourth blacklists
+        for shape in ("calls_recursive", "calls_with_star"):
             with self.subTest(shape=shape):
                 entries, aborts = run(self.SHAPES, f"""
                     print(drive({shape}))

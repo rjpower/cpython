@@ -399,14 +399,18 @@ field_append(_PyTraceWrites *w, uint16_t f, uint32_t k, _PyTraceRef obj)
 }
 
 /* Whether a write of Frame.slots at k leaves the homes a trace reads by
- * borrow (pass 7, keeps_homes()) */
+ * borrow (pass 7, keeps_homes()).  A row that reads the frame for its
+ * call's operands (frame_args: a binder such as push_plan) moves the
+ * temporaries the flush before it stored and counts the locals: the homes
+ * read by borrow stay */
 static int
 keeps_homes(const _PyTraceIns *ins)
 {
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
     return ins->op == _PyTRACE_OP_trace_Flush ||
            (info->lowering == _PyTRACE_LOWER_CALL &&
-            (info->effects & (_PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_polls)));
+            ((info->effects & (_PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_polls)) ||
+             info->frame_args));
 }
 
 int

@@ -999,8 +999,10 @@ class Builder:
                     # The callee's frame, which the word enters
                     tpl.calls = True
                 x = self.program.externs.get(name)
-                if x is not None and x.contract.effect_set & {Effect.runs_python,
-                                                              Effect.switches_frame}:
+                if x is not None and (x.contract.effect_set & {Effect.runs_python,
+                                                               Effect.switches_frame}
+                                      or rop_trace_ops.row_new_frame(x)):
+                    # A binder's frame (push_plan) is entered too
                     tpl.calls = True
         for label in labels:
             b = self.fg.blocks[label]
@@ -1099,7 +1101,7 @@ class ContractInput:
     logged: frozenset[int]            # the positions of the logged operands
     tests: Mapping[str, tuple]        # op id -> its test facts
     pure: frozenset[str]              # op ids that fold on constants
-    python: frozenset[str] = frozenset()  # op ids of rows that run Python or poll
+    python: frozenset[str] = frozenset()  # op ids of rows that run Python, poll or bind a frame
 
 
 def static_values(tpl: Template, inp: ContractInput) -> set[int]:
@@ -1227,7 +1229,8 @@ def check_contract(tpl: Template, inp: ContractInput) -> str | None:
 
 
 def after_python(tpl: Template, inp: ContractInput) -> set[int]:
-    """The blocks a row that runs Python or polls may precede: their
+    """The blocks a row that runs Python, polls or binds a frame (a
+    push_plan, whose failure follows its closes) may precede: their
     post-action edges leave the trace through a continuation, which runs the
     rest of the template in the exit (jit.md 6.5, Python/trace_compile.c)"""
     todo = []
@@ -1312,7 +1315,8 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
     tests = test_facts(entries)
     pure = pure_ops(program, table)
     python = frozenset(rop_trace_ops.op_id(n) for n, e in table.items()
-                       if e.effects & {Effect.runs_python, Effect.polls})
+                       if e.effects & {Effect.runs_python, Effect.polls} or
+                       e.new_frame and n != rop_check.FRAME_ALLOCATE)
     out: list[Template] = []
     for name in products.lowered:
         arm = program.arms[name]

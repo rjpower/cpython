@@ -1122,6 +1122,41 @@ retire_owners(pass_check *pc, uint32_t k)
     }
 }
 
+/* A binder at k (push_plan: a row whose first case is the frame it bound a
+ * call's operands into, which it read through the caller's frame) moves the
+ * call's temporaries, the callable's home and the operands that are not
+ * locals, into the frame it pushed: the owners the trace holds in those
+ * slots are spent.  The caller and its call word are the innermost frame of
+ * the binder's snapshot. */
+static void
+binder_owners(pass_check *pc, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    const _PyTraceIns *ins = &ir->ins[k];
+    if (ins->snap == _PyTRACE_NO_SNAP) {
+        return;
+    }
+    const _PyTraceSnap *s = &ir->snaps[ins->snap];
+    if (s->nframes == 0 || ir->frames[s->frames + s->nframes - 1].code >= ir->ncodes) {
+        return;
+    }
+    const _PyTraceSnapFrame *f = &ir->frames[s->frames + s->nframes - 1];
+    const _PyIRWord *head = &((PyCodeObject *)ir->codes[f->code])->_co_exec->words[f->word];
+    int n = _PyIR_CallSlotOperands(head[0]);
+    for (int i = -1; i < n; i++) {
+        if (i < 0 ? (head[0] & IR_F_LOCAL_B) != 0 : _PyIR_CallOperandIsLocal(head, i)) {
+            continue;
+        }
+        int64_t key = frame_key(&pc->fk, ir, f->frame,
+                                i < 0 ? (int64_t)IR_B(head[0]) : _PyIR_CallOperand(head, i));
+        _PyTraceRef v = key < 0 ? _PyTRACE_NO_REF : pc->slot_value[key];
+        if (v != _PyTRACE_NO_REF && owner(ir, v) && pc->live[v]) {
+            pc->live[v] = 0;
+            uncount(pc, v);
+        }
+    }
+}
+
 static int
 check_pass_ins(pass_check *pc, uint32_t k)
 {
@@ -1176,8 +1211,13 @@ check_pass_ins(pass_check *pc, uint32_t k)
     if (_PyTrace_Ops[ins->op].dead_frame) {
         retire_owners(pc, k);
     }
+    /* A binder's snapshot is its failure's, where it has closed the
+     * temporaries it took (a continuation, which keeps the committed homes) */
     if (ins->snap != _PyTRACE_NO_SNAP && check_snapshot(pc, k) < 0) {
         return -1;
+    }
+    if (_PyTrace_Ops[ins->op].new_frame && _PyTrace_Ops[ins->op].frame_args) {
+        binder_owners(pc, k);
     }
     if (owner(ir, k)) {
         hold(pc, k);

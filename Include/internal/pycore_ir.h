@@ -988,6 +988,14 @@ _PyIR_CallSlotOperands(_PyIRWord word)
     return (int)IR_C(word) - IR_IS_KW_WORD(word);
 }
 
+/* Whether operand k of the call whose head is at head names a local (its
+ * operand word's slot-class flag); a temporary is the call's to move */
+static inline int
+_PyIR_CallOperandIsLocal(const _PyIRWord *head, int k)
+{
+    return (head[1 + k / IR_OPERANDS_PER_WORD] & (IR_F_LOCAL_A << (k % IR_OPERANDS_PER_WORD))) != 0;
+}
+
 /* The slot-class flags of word in an executing copy of code with
  * nlocalsplus locals. */
 static inline _PyIRWord

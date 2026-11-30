@@ -492,7 +492,7 @@ enum {
 
 /* The most operands, cases and test facts of any op, and the words of
  * a field bitset */
-#define _PyTRACE_MAX_ARGS 6
+#define _PyTRACE_MAX_ARGS 8
 #define _PyTRACE_MAX_CASES 8
 #define _PyTRACE_MAX_TESTS 2
 #define _PyTRACE_MAX_REQUIRES 2

@@ -475,6 +475,17 @@ def written_fields(effects, index: dict[str, int]) -> frozenset[int] | None:
     return frozenset(out)
 
 
+def row_new_frame(x: Extern) -> bool:
+    """Whether the row's result is a frame it pushed (NewFrame), or its
+    first case's one payload is the frame it bound a call's operands (Args)
+    into (push_plan's entered(c)); a generator's frame is not new"""
+    if isinstance(x.result, Cases):
+        params = x.result.cases[0].params
+        return (len(params) == 1 and params[0].type == HandleType(Handle.NewFrame)
+                and any(is_args(p.type) for p in wired_params(x)))
+    return x.result.type == HandleType(Handle.NewFrame)
+
+
 def row_dead_frame(x: Extern) -> int:
     """The wired operand, counting from 1, of declared type DeadFrame that
     `borrows` does not list (the frame the row retires), or 0; a row
@@ -531,14 +542,23 @@ def type_symbol(f: FactUse) -> str | None:
     return f.type_arg.value if f.type_arg is not None else None
 
 
+HOME_TYPES = (HandleType(Handle.Src), HandleType(Handle.Local))
+
+
 def row_requires(x: Extern) -> tuple[tuple, tuple[str, ...]]:
     """Row x's `requires(...)` as (fact, the operand's index among the
     copy's operands, the exact type's C symbol or None), and the texts of
     those the trace's facts cannot state"""
-    wired = [p.name for p in wired_params(x)]
+    params = list(wired_params(x))
+    wired = [p.name for p in params]
+    # A row that reads the frame takes a callable's home by its address
+    # (rop_templates' Arg.HOME): a fact of the value is not one of an operand
+    frame_args = any(is_args(p.type) for p in params)
+    by_address = {p.name for p in params if frame_args and p.type in HOME_TYPES}
     out, unchecked = [], []
     for f in x.contract.requires:
-        if f.fact in FACTS and len(f.subjects) == 1 and f.subjects[0] in wired:
+        if (f.fact in FACTS and len(f.subjects) == 1 and f.subjects[0] in wired
+                and f.subjects[0] not in by_address):
             out.append((FACTS[f.fact], wired.index(f.subjects[0]), type_symbol(f)))
         else:
             unchecked.append(f"requires {fact_text(f)}")
@@ -679,8 +699,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
                         pure=not effects and not x.contract.feedback
                         and (x.kind is not RowKind.leaf or x.pure),
                         frame_args=any(is_args(p.type) for p in wired_params(x)),
-                        new_frame=not isinstance(x.result, Cases)
-                        and x.result.type == HandleType(Handle.NewFrame),
+                        new_frame=row_new_frame(x),
                         dead_frame=row_dead_frame(x))
         # A row lowered to machine code keeps its copy: the log compiler
         # folds constant operands and evaluates templates through it

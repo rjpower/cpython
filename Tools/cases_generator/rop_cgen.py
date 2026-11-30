@@ -225,6 +225,14 @@ def span_params(x: Extern) -> list[Param]:
     return [p for p in x.params if value_span(p.type) is not None]
 
 
+def result_case_c_type(x: Extern, layouts: Layouts) -> str | None:
+    """The C type of the one case payload that a row's C result is, or None"""
+    conv = CONVENTIONS[x.c.convention]
+    types = {c_type(x.result.cases[i].params[o.payload.index(CSource.result)].type, layouts)
+             for i, o in enumerate(conv.outcomes) if CSource.result in o.payload}
+    return types.pop() if len(types) == 1 and None not in types else None
+
+
 def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
                   wrapper: bool = False) -> tuple[str, list[str]]:
     """The C return type and parameter types of a row's entry point, from
@@ -279,6 +287,10 @@ def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
             # The evaluator's table and a trace call the row for its effect: a
             # result that is only a token of the failure (Err) has no C value
             ret = "void"
+        elif isinstance(x.result, Cases) and (r := result_case_c_type(x, layouts)):
+            # A pointer or NULL that selects the case (pointer_or_raised): the
+            # pointer is the payload of the case that carries it
+            ret = r
         else:
             raise Unsupported(f"{x.name}: no C result type for an inline row")
     else:

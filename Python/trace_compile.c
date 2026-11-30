@@ -79,7 +79,8 @@ _PyTrace_TemplateReason(int handler, int *calls)
 int
 _PyTrace_InlinesCall(int handler)
 {
-    return handler == ROP_HANDLER_Call_Exact || handler == ROP_HANDLER_Call_BoundExact;
+    return handler == ROP_HANDLER_Call_Exact || handler == ROP_HANDLER_Call_BoundExact ||
+           handler == ROP_HANDLER_Call_PyGeneral || handler == ROP_HANDLER_CallKw_Plan;
 }
 
 /* An instruction's location (_PyTraceIR.locs): its log entry, the template
@@ -120,6 +121,8 @@ typedef struct {
     uint16_t dst;
     int python;
     int call_entry;         // the log entry of the call word
+    /* The frame was bound by a row (push_plan): its slots are in memory */
+    int bound;
 } level;
 
 /* The calls a compilation runs residually though it could inline them:
@@ -195,9 +198,11 @@ typedef struct {
     level lv[MAX_LEVELS];
     int depth;
     /* The frame that the word's push allocated (frame.Allocate) and the
-     * slots it filled, which are the callee's committed homes at the enter;
-     * the budget the call word's recursion guard read */
+     * slots it filled, which are the callee's dirty homes at the enter, or
+     * that a row bound in memory (push_bound); the budget the call word's
+     * recursion guard read */
     _PyTraceRef push_frame;
+    int push_bound;
     uint16_t push_slot[MAX_PENDING];
     _PyTraceRef push_value[MAX_PENDING];
     int npush;
@@ -688,9 +693,10 @@ read_slot(compiler *c, int slot, int tag)
     if (c->home[slot] == _PyTRACE_NO_REF && c->depth > 0) {
         /* A callee's slot that the trace has not written or pushed: a
          * constant that frame_exec_init copied from the code's image (an
-         * inline scalar or an immortal object), a free variable it copied,
-         * read from the frame and borrowed from it, or NULL: the arena's
-         * slots are NULL when frame.Allocate places a frame */
+         * inline scalar or an immortal object), a free variable it copied
+         * or an argument a binder placed, read from the frame and borrowed
+         * from it, or NULL: the arena's slots are NULL when frame.Allocate
+         * places a frame */
         const _PyCodeExec *exec = c->code->_co_exec;
         if (slot >= exec->const_first && slot < exec->const_first + exec->nconst) {
             PyValueBorrow v = exec->const_image[slot - exec->const_first];
@@ -698,8 +704,9 @@ read_slot(compiler *c, int slot, int tag)
                                       _PyTRACE_REP_WORD, _PyTRACE_OWN_UNCOUNTED,
                                       _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         }
-        else if (slot < c->code->co_nlocalsplus &&
-                 (_PyLocals_GetKind(c->code->co_localspluskinds, slot) & CO_FAST_FREE)) {
+        else if (c->lv[c->depth].bound ||
+                 (slot < c->code->co_nlocalsplus &&
+                  (_PyLocals_GetKind(c->code->co_localspluskinds, slot) & CO_FAST_FREE))) {
             c->home[slot] = load_home(c, slot, tag, 0, c->entry->word);
         }
         else {
@@ -816,11 +823,24 @@ arg_ref(compiler *c, const _PyTraceTplArg *a, uint8_t rep)
         case _PyTRACE_TPLARG_NEXT:
             return konst(c, _PyTRACE_REP_PTR,
                          (int64_t)(uintptr_t)&c->words[c->entry->word + word_length(c)]);
-        case _PyTRACE_TPLARG_HOME:
-            /* A retiring leaf's home: only a failed call's path, which a
-               trace leaves by a continuation, closes homes by address */
-            (void)refuse(c, "a retiring leaf's home");
-            return _PyTRACE_NO_REF;
+        case _PyTRACE_TPLARG_HOME: {
+            /* The callable's home of a binder that spends it (push_plan's
+             * Src), which reads the frame: the flush before the row
+             * stores the home there.  Only a failed call's path, which a
+             * trace leaves by a continuation, closes other homes by
+             * address */
+            if (!c->inlining) {
+                (void)refuse(c, "a retiring leaf's home");
+                return _PyTRACE_NO_REF;
+            }
+            _PyTraceRef base = emit_node(
+                c, _PyTraceB_obj_LoadField(c->frame, _PyTRACE_NO_REF, _PyTRACE_FIELD_Frame_slots, -1),
+                _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            return emit_node(
+                c, _PyTraceB_obj_AddressAt(base, konst(c, _PyTRACE_REP_I64,
+                                                       (int64_t)(c->opd[a->index] * sizeof(PyValue)))),
+                _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        }
         case _PyTRACE_TPLARG_NULL:
             return konst(c, _PyTRACE_REP_WORD, 0);
     }
@@ -919,6 +939,24 @@ take_slot(compiler *c, int slot)
     pending_add(c, r);
     c->effect = 1;
     return failed(c) ? _PyTRACE_NO_REF : r;
+}
+
+/* A binder (push_plan) moved the call's temporaries into the frame it
+ * pushed, the callable's home and the operands that are not locals, and
+ * counted the locals: the temporaries' homes are empty, as it leaves them */
+static void
+binder_took_operands(compiler *c)
+{
+    const _PyIRWord *head = &c->words[c->entry->word];
+    if (!(head[0] & IR_F_LOCAL_B)) {
+        set_home(c, (int)IR_B(head[0]), konst(c, _PyTRACE_REP_WORD, 0));
+    }
+    int n = _PyIR_CallSlotOperands(head[0]);
+    for (int i = 0; i < n; i++) {
+        if (!_PyIR_CallOperandIsLocal(head, i)) {
+            set_home(c, _PyIR_CallOperand(head, i), konst(c, _PyTRACE_REP_WORD, 0));
+        }
+    }
 }
 
 /* own.TakeRange %o, L.f[%d], s[%first], %n: the owners of n elements of
@@ -1655,6 +1693,7 @@ frame_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n, int64
             *r = emit(c, op->op, _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
                       _PyTRACE_NO_SNAP, 0, 0, args, n);
             c->push_frame = *r;
+            c->push_bound = 0;
             c->npush = 0;
             c->effect = 1;
             return failed(c) ? -1 : 1;
@@ -1877,6 +1916,7 @@ enter_callee(compiler *c, _PyTraceRef f, int dst)
     level *nl = &c->lv[c->depth];
     memset(nl, 0, sizeof(*nl));
     nl->frame = f;
+    nl->bound = c->push_bound;
     nl->code = code;
     nl->words = exec->words;
     nl->nslots = nslots;
@@ -2447,6 +2487,14 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
         consume(c, op, args, n);
         if (effectful(op->op)) {
             c->effect = 1;
+        }
+        if (info->new_frame && chosen == 0 && c->inlining) {
+            /* A binder's frame (push_plan): the arguments it bound are in
+             * the frame's slots, which the callee's reads load */
+            c->push_frame = payload;
+            c->push_bound = 1;
+            c->npush = 0;
+            binder_took_operands(c);
         }
         if (pvalue == _PyTRACE_TPL_NO_VALUE) {
             payload = _PyTRACE_NO_REF;

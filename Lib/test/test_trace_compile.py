@@ -119,6 +119,33 @@ def attribute_hold(n, p):
         v = p.x
     return v
 
+def unpacking(n, pair):
+    a = b = None
+    for i in range(n):
+        a, b = pair
+    return a, b
+
+def tuple_building(n, x):
+    for i in range(n):
+        p = (x, i)
+    return p
+
+class Holder:
+    k = None
+    def __init__(self):
+        self.x = 1
+
+def class_read(n, h):
+    v = None
+    for i in range(n):
+        v = h.k
+    return v
+
+def list_store(items, n, v):
+    for i in range(n):
+        items[i] = v
+    return items
+
 def probe(fn, *args):
     result = fn(*args)
     out = t.trace_compile_last()
@@ -406,6 +433,103 @@ class GenericArmTests(unittest.TestCase):
         out = probe("int_counter(20)")
         self.assertIsNotNone(out["trace"], out["why"])
         self.assertIn("py.AppendText.Generic as Binary.Int", out["trace"])
+
+
+# A loop whose words' templates expand per element or read feedback
+# fields; each test checks that it compiles, that the installed trace gives
+# the interpreter's result and leaves the counts as they were, and that its
+# exits restore the frame
+COVERAGE = """
+    def balance(fn, args, n, watched, want):
+        # (whether three long runs give want, the exits their traces took,
+        # the change in watched's count once the results are gone)
+        r = fn(*args)
+        del r
+        before = sys.getrefcount(watched)
+        start = exits(fn)
+        results = [fn(n, *args[1:]) for _ in range(3)]
+        entered = exits(fn) - start
+        right = all(r == want for r in results)
+        del results
+        return right, entered, sys.getrefcount(watched) - before
+"""
+
+
+@JIT
+class CoverageTests(unittest.TestCase):
+    def run_loop(self, setup, call):
+        return child(textwrap.dedent(COVERAGE) + textwrap.dedent(setup) +
+                     f"\nprint(repr({call}))")
+
+    def test_unpack_of_a_tuple(self):
+        # Unpack.Tuple's span has the word's count: its publish writes
+        # each element's home and closes the old values after the point
+        got = self.run_loop("""
+            o = object()
+            out = probe(unpacking, 20, (o, "s"))
+            r = balance(unpacking, (20, (o, "s")), 1000, o, (o, "s"))
+        """, "(out['trace'] is not None, out['why'], r)")
+        compiled, why, (right, entered, delta) = got
+        self.assertTrue(compiled, why)
+        self.assertTrue(right)
+        self.assertGreater(entered, 0)
+        self.assertEqual(delta, 0)
+
+    def test_build_of_a_tuple(self):
+        # Build.Tuple's size folds to its span's count (the allocator sets
+        # it), so each element is an init of the new tuple
+        got = self.run_loop("""
+            o = object()
+            out = probe(tuple_building, 20, o)
+            r = balance(tuple_building, (20, o), 1000, o, (o, 999))
+        """, "(out['trace'] is not None, out['why'], r)")
+        compiled, why, (right, entered, delta) = got
+        self.assertTrue(compiled, why)
+        self.assertTrue(right)
+        self.assertGreater(entered, 0)
+        self.assertEqual(delta, 0)
+
+    def test_class_attribute_by_its_guarded_feedback(self):
+        # GetAttr.NonDescriptorValues reads the class attribute from its
+        # entry's guarded field, which the compiler reads as a constant
+        got = self.run_loop("""
+            Holder.k = o = object()
+            out = probe(class_read, 20, Holder())
+            r = balance(class_read, (20, Holder()), 1000, o, o)
+        """, "(out['trace'] is not None, out['why'], "
+             "'GetAttr.NonDescriptorValues' in out['trace'], r)")
+        compiled, why, arm, (right, entered, delta) = got
+        self.assertTrue(compiled, why)
+        self.assertTrue(arm)
+        self.assertTrue(right)
+        self.assertGreater(entered, 0)
+        self.assertEqual(delta, 0)
+
+    def test_list_store_under_the_lock(self):
+        # SetItem.ListIndex's lock folds in the GIL build, and its bounds
+        # test under the lock is the arm's, which the trace has passed.  An
+        # index past the end exits at the bounds guard and the interpreter
+        # raises.
+        got = self.run_loop("""
+            o = object()
+            out = probe(list_store, [None] * 20, 20, 1)
+            before = sys.getrefcount(o)
+            start = exits(list_store)
+            items = list_store([None] * 1000, 1000, o)
+            stored = items.count(o)
+            del items
+            try:
+                list_store([None] * 10, 11, o)
+            except IndexError:
+                raised = True
+            r = (stored, raised, exits(list_store) - start, sys.getrefcount(o) - before)
+        """, "(out['trace'] is not None, out['why'], r)")
+        compiled, why, (stored, raised, entered, delta) = got
+        self.assertTrue(compiled, why)
+        self.assertEqual(stored, 1000)
+        self.assertTrue(raised)
+        self.assertGreaterEqual(entered, 2)
+        self.assertEqual(delta, 0)
 
 
 class EvalModeTests(unittest.TestCase):

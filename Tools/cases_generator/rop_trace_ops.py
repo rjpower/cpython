@@ -527,6 +527,13 @@ def element_of(kind):
     return kind
 
 
+def owns_elements(kind) -> bool:
+    """Whether the field's elements are owners: a store takes the stored
+    value's owner and gives back the one it replaces"""
+    element = element_of(kind)
+    return isinstance(element, WordKind) and element.owned
+
+
 def kind_rep(kind) -> Rep:
     """The rep a load of an element of this kind yields"""
     if kind is None:
@@ -638,7 +645,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         signed = int(isinstance(element, ScalarType) and element.scalar in SIGNED)
         out.write(f'    [{field_id(lay.name, f.name)}] = {{"{lay.name}.{f.name}", '
                   f'offsetof({lay.ctype}, {f.member}), {size}, _PyTRACE_SHAPE_{shape.name}, '
-                  f'_PyTRACE_REP_{rep.name}, {signed}, {int(isinstance(element, WordKind) and element.owned)}}},\n')
+                  f'_PyTRACE_REP_{rep.name}, {signed}, {int(owns_elements(f.kind))}}},\n')
     out.write("};\n")
     if refused:
         out.write("\n/* Rows with no lowering:\n" + "\n".join(f" * {s}" for s in refused)

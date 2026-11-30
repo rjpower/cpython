@@ -491,8 +491,13 @@ class Builder:
             assert isinstance(ref, FieldRef)
             index = self.arg(ref.index) if ref.index is not None else (Arg.NOINDEX, 0)
             ops = [self.arg(args[0]), index] + [self.arg(a) for a in args[2:]]
+            # A store to an owned field takes the stored value's owner
+            f = self.program.layouts.field(ref.layout, ref.field)
+            consume = (1 << 2 if callee != rop_layouts.LOAD_FIELD
+                       and rop_trace_ops.owns_elements(f.kind) else 0)
             return [Op(Code.OP, rop_trace_ops.op_id(callee), dst, ops,
-                       rop_trace_ops.field_id(ref.layout, ref.field), rep=rep)]
+                       rop_trace_ops.field_id(ref.layout, ref.field), rep=rep,
+                       consume=consume)]
         if callee in rop_layouts.ARITH or callee in rop_layouts.COMPARES:
             return [Op(Code.OP, rop_trace_ops.op_id(callee), dst,
                        [self.arg(a) for a in args], rep=rep)]
@@ -1040,6 +1045,14 @@ def definitions(tpl: Template) -> dict[int, Op]:
     return {op.dst: op for b in tpl.blocks for op in b.ops if op.dst != NO_VALUE}
 
 
+def folds(term: Op, static: set[int], inp: ContractInput) -> bool:
+    """Whether folding settles the branch or case terminator term"""
+    if term.code is Code.BRANCH:
+        return term.args[0][0] is not Arg.VALUE or term.args[0][1] in static
+    return term.code is Code.CASES and term.op in inp.pure and all(
+        a[0] is not Arg.VALUE or a[1] in static for a in term.args)
+
+
 def check_contract(tpl: Template, inp: ContractInput) -> str | None:
     """Why a case edge of the template's hot paths is not settled, or None"""
     static = static_values(tpl, inp)
@@ -1056,12 +1069,7 @@ def check_contract(tpl: Template, inp: ContractInput) -> str | None:
                 and not e.implicit and e.exits != int(Exits.MISS)]
         if len(live) < 2:
             continue
-        if term.code is Code.BRANCH and term.args[0][0] is not Arg.VALUE:
-            continue
-        if term.code is Code.BRANCH and term.args[0][1] in static:
-            continue
-        if term.code is Code.CASES and term.op in inp.pure and all(
-                a[0] is not Arg.VALUE or a[1] in static for a in term.args):
+        if folds(term, static, inp):
             continue
         if all(e.trail != NO_TRAIL for e in live):
             continue
@@ -1081,6 +1089,7 @@ def check_contract(tpl: Template, inp: ContractInput) -> str | None:
 
 
 def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str]) -> str | None:
+    static = static_values(tpl, inp)
     for b in hot_blocks(tpl):
         for op in tpl.blocks[b].ops:
             if op.code is Code.UNSUPPORTED:
@@ -1088,6 +1097,10 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
             if op.code is Code.EXIT and op.aux == 2:
                 return strings[op.flags]
         term = tpl.blocks[b].ops[-1]
+        # A cold post-action edge needs a path out of line, unless folding
+        # settles its terminator (the GIL build's obj.Lock is the constant 1)
+        if folds(term, static, inp):
+            continue
         for e in term_edges_of(tpl, term):
             if e.freq == FREQ[Freq.cold] and e.resume and not e.implicit and e.block != NO_BLOCK:
                 return (f"a cold post-action edge at ^{tpl.blocks[b].label} needs an "

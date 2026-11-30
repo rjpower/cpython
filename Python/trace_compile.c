@@ -1171,7 +1171,11 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
     else {
         int64_t index, value;
         int t;
-        if (rep == _PyTRACE_REP_ANY) {
+        if (is_field_op(op->op)) {
+            /* A field op's result has its field's rep (_PyTraceIR_Emit) */
+            rep = op->rep;
+        }
+        else if (rep == _PyTRACE_REP_ANY) {
             rep = n ? c->ir->ins[args[0]].rep : _PyTRACE_REP_I64;
         }
         if (fold_const(c, op->op, args, n, &index, &value)) {
@@ -2515,7 +2519,9 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
 {
     evaluator ev;
     evaluator *e = &ev;
+    /* The values and the recipes' fields are written before they are read */
     memset(e, 0, offsetof(evaluator, val));
+    e->nrecipes = 0;
     e->nitems_old = 0;
     e->tstate = tstate;
     e->frame = frame;

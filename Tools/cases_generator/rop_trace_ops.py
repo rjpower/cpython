@@ -129,8 +129,8 @@ PURE_BUILTINS = frozenset((*rop_layouts.ARITH, *rop_layouts.COMPARES, "obj.Addre
 # The ops lowered to machine code (jit.md 6.10)
 MACHINE = frozenset((
     "trace.Const", "trace.Thread", "trace.Frame", "trace.Guard", "trace.Loop", "trace.Phi",
-    "trace.PollGuard", "trace.Exit", "trace.Arg", "trace.Result", "trace.Return",
-    rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD, "obj.AddressAt",
+    "trace.PollGuard", "trace.Exit", "trace.Link", "trace.Arg", "trace.Result",
+    "trace.Return", rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD, "obj.AddressAt",
     "own.Dup", "own.Close", *rop_layouts.ARITH, *rop_layouts.COMPARES,
     "arith.AddChecked", "arith.AddDoubles", "arith.SameBool",
     "val.BothInlineInt", "val.BothInlineFloat", "val.IsObject", "val.IsTaggedIndex",

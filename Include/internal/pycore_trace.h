@@ -61,8 +61,12 @@ typedef enum {
  * tune per benchmark */
 #define _PyTRACE_T_LOOP         500
 #define _PyTRACE_T_SIDE         20
-/* The fourth abort of a loop blacklists it */
+/* The fourth abort of a loop blacklists it, as the fourth failed side
+ * recording blacklists an exit */
 #define _PyTRACE_MAX_ABORTS     4
+/* Side traces of one root, and the depth of a side trace below its root */
+#define _PyTRACE_MAX_SIDES      100
+#define _PyTRACE_MAX_SIDE_DEPTH 8
 
 typedef enum {
     _PyTRACE_COUNTING,
@@ -122,13 +126,24 @@ typedef struct {
  * manager never calls otherwise.  The words of the root code and of every
  * inlined code say which frames can run the trace.  free releases the
  * trace's memory and its references; the manager calls it once no thread
- * can be inside. */
+ * can be inside.
+ *
+ * A linked trace is a node of a tree (jit.md 6.11): a root trace, linked
+ * at a backedge copy, and the side traces that grew from hot exits, each
+ * entered through its parent's exit and ending with a link to the root.
+ * The manager links and unlinks a tree as a whole. */
 typedef struct _PyTrace {
     const void *entry;
     void (*free)(struct _PyTrace *trace);
     const _PyIRWord *const *words;
     Py_ssize_t nwords;
     struct _PyTrace *older;         // the dead list
+    struct _PyTrace *tree;          // the root of its tree while linked, else NULL
+    struct _PyTraceEntry *owner;    // a root while linked: the manager's entry
+    struct _PyTrace *sides;         // a root: its side traces, through next_side
+    struct _PyTrace *next_side;
+    uint16_t nsides;                // a root: the side traces of the tree
+    uint8_t depth;                  // 0 for a root; a side trace's parent's + 1
 } _PyTrace;
 
 typedef struct _PyTraceEntry {
@@ -142,6 +157,8 @@ typedef struct _PyTraceEntry {
     _PyTrace *trace;
     _PyTraceSite site;              // the current unit's copy, or NULL
     int32_t plain_rel;              // the jump's rel32 while no trace is linked
+    uint32_t tree;                  // the number of the last trace installed, which
+                                    // a side recording checks its tree by
 } _PyTraceEntry;
 
 /* What the evaluator does after the manager's decision */
@@ -167,6 +184,11 @@ typedef struct _PyTraceManager {
     _PyTraceSlot *free_slots;
     /* Recordings that failed, by cause (the manager's _PyTrace_Abort()) */
     uint64_t aborts[_PyTrace_STATUS_COUNT];
+    /* Exits of linked traces: to the copy (or the evaluator), and through a
+     * link into a side trace or a tree's root; side traces installed */
+    uint64_t exits_to_copy;
+    uint64_t exits_linked;
+    uint64_t sides_installed;
 } _PyTraceManager;
 
 /* The mode that -X trace, else PYTHON_TRACE, names, whatever the baseline's
@@ -226,6 +248,31 @@ extern void _PyTrace_CodeObserved(PyInterpreterState *interp, _PyCodeExec *exec)
 PyAPI_FUNC(_PyTraceEntry *) _PyTrace_Lookup(PyInterpreterState *interp,
                                       _PyCodeExec *exec, uint32_t word);
 
+/* Side traces (jit.md 6.11).  Exit number exit of trace, a node of a linked
+ * tree, ran out of its count in _PyTrace_Exit(), which has written its
+ * homes: start a side recording at the exit's word.  1 when the recording
+ * started (the frame resumes in the observing evaluator); else 0, with the
+ * exit's count re-armed, or left at 0 when the tree's limits or the exit's
+ * kind forbid a side trace. */
+struct _PyCompiledTrace;
+struct _PyTraceLog;
+PyAPI_FUNC(int) _PyTrace_SideHot(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
+                                 struct _PyCompiledTrace *trace, uint32_t exit);
+/* The parent of a side log's recording if its tree is still the one the
+ * recording started in and the exit has no link yet, else NULL */
+PyAPI_FUNC(struct _PyCompiledTrace *) _PyTrace_SideParent(PyInterpreterState *interp,
+                                                        const struct _PyTraceLog *log);
+/* The side recording from exit of parent failed with cause: the exit is
+ * charged as a loop is (_PyTrace_Abort()), and blacklisted at the fourth */
+PyAPI_FUNC(void) _PyTrace_SideAbort(PyInterpreterState *interp,
+                                    struct _PyCompiledTrace *parent, uint32_t exit,
+                                    _PyTraceStatus cause);
+/* Link side, compiled from the side log of exit of parent, into parent's
+ * tree: its end exits go to the root, then the parent's exit goes to it */
+PyAPI_FUNC(void) _PyTrace_SideInstall(PyInterpreterState *interp,
+                                      struct _PyCompiledTrace *parent, uint32_t exit,
+                                      struct _PyCompiledTrace *side);
+
 #endif  // _PY_JIT_SUPPORTED
 
 /* Recording (§6.2, Python/trace_record.c).  A trace is recorded by the
@@ -256,6 +303,8 @@ PyAPI_FUNC(_PyTraceEntry *) _PyTrace_Lookup(PyInterpreterState *interp,
 #define _PyTrace_MAX_CODES 16
 /* The code of a residual entry whose callee the full table does not hold */
 #define _PyTrace_NO_CODE 255
+/* The homes whose kinds a side log's entry facts give */
+#define _PyTrace_MAX_KINDS 256
 
 /* The tag class of a logged value (pyvalue.md): the word's kind, which a
  * trace guards at a first read of the home */
@@ -313,14 +362,27 @@ typedef struct {
 } _PyTraceCode;
 
 /* The thread's path log: valid from the end of one recording to the start
- * of the next */
-typedef struct {
+ * of the next.  A side trace's log (jit.md 6.11) starts at its parent's exit
+ * word and closes at the root's header; it names the parent trace and exit,
+ * the root entry's tree number when it started (the parent is alive while
+ * the entry's number is the same), and the entry facts: the kind
+ * (_PyTraceKind) that the parent proves of each listed home at the exit. */
+typedef struct _PyTraceLog {
     int status;                 /* _PyTraceStatus */
     uint32_t header;            /* the loop header's word in the root code (code 0) */
     uint32_t backedge;          /* the backedge word that started the recording,
                                    the manager's key of the loop */
     int nentries;
     int ncodes;
+    uint8_t side;               /* a side trace's log */
+    uint32_t side_exit;
+    uint32_t side_tree;
+    struct _PyCompiledTrace *side_parent;
+    int nkinds;
+    struct {
+        uint16_t slot;
+        uint8_t kind;
+    } kinds[_PyTrace_MAX_KINDS];
     _PyTraceCode codes[_PyTrace_MAX_CODES];
     _PyTraceLogEntry entries[_PyTrace_MAX_ENTRIES];
 } _PyTraceLog;
@@ -333,6 +395,14 @@ typedef struct {
 PyAPI_FUNC(int) _PyTrace_StartRecording(PyThreadState *tstate,
                                         _PyInterpreterFrame *frame,
                                         _PyInstr *header, uint32_t backedge);
+
+/* Arm a side recording in frame, which resumes at a trace exit's word and
+ * closes at the root's header; backedge is the root entry's word.  Returns
+ * the log, whose side part the caller (the manager's _PyTrace_SideHot())
+ * fills, or NULL when refused as _PyTrace_StartRecording() refuses. */
+PyAPI_FUNC(_PyTraceLog *) _PyTrace_StartSide(PyThreadState *tstate,
+                                             _PyInterpreterFrame *frame,
+                                             _PyInstr *header, uint32_t backedge);
 
 /* The recorder's hook, before the word at next_instr of frame runs in the
  * observing evaluator with the recording bit set.  0 goes on recording or
@@ -446,6 +516,8 @@ typedef struct {
     uint16_t slot;          // the home's index in the frame's slots
     uint8_t rep;            // how the value becomes a word (_PyTraceRep)
     uint8_t own;            // _PyTraceOwn: a borrow is duplicated
+    uint8_t kind;           // the kind of the word written (_PyTraceKind): a
+                            // side trace's entry fact
     _PyTraceLoc loc;
 } _PyTraceExitHome;
 
@@ -458,6 +530,17 @@ typedef struct {
     _PyTraceExitHome *homes;
     _PyTraceLoc *releases;
     uint64_t count;         // the exits taken
+    /* Linking (jit.md 6.11): the trace the exit goes on in after it has
+     * written the homes, or NULL.  A side trace's entry, set when one grows
+     * from the exit; for an end exit (trace.Link), the tree root's entry. */
+    const void *link;
+    /* The exits until a side recording starts from this exit (0: never; the
+     * manager arms it when it installs the trace), what it is armed with,
+     * and the side recordings that failed */
+    int32_t side_count;
+    int32_t side_threshold;
+    uint8_t side_aborts;
+    uint8_t end;            // a trace.Link exit
 } _PyTraceExitInfo;
 
 typedef struct _PyCompiledTrace {
@@ -467,6 +550,8 @@ typedef struct _PyCompiledTrace {
     PyCodeObject *root;     // borrowed
     PyCodeObject **inlined; // strong: the codes it inlines
     uint32_t ninlined;
+    uint32_t anchor;        // the word it starts at: a loop's header, a side
+                            // trace's first word
     uint32_t frame_size;    // bytes below the entry's stack pointer
     uint32_t nexits;
     _PyTraceExitInfo *exits;

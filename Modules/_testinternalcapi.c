@@ -5951,17 +5951,93 @@ trace_info(PyObject *self, PyObject *Py_UNUSED(ignored))
                          _PyTestInternalCapi_TraceFreed());
 }
 
-/* trace_configure(t_loop): t_loop is the threshold of entries made from
- * now on */
+/* trace_configure(t_loop[, t_side]): t_loop is the threshold of entries
+ * made from now on, t_side the side threshold of exits of traces installed
+ * from now on (0: no side traces) */
 static PyObject *
 trace_configure(PyObject *self, PyObject *args)
 {
-    int t_loop;
-    if (!PyArg_ParseTuple(args, "i", &t_loop)) {
+    int t_loop, t_side = -1;
+    if (!PyArg_ParseTuple(args, "i|i", &t_loop, &t_side)) {
         return NULL;
     }
-    _PyInterpreterState_GET()->ceval.trace->t_loop = t_loop;
+    _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
+    mgr->t_loop = t_loop;
+    if (t_side >= 0) {
+        mgr->t_side = t_side;
+    }
     Py_RETURN_NONE;
+}
+
+static PyObject *
+side_trace_info(_PyTrace *t)
+{
+    _PyCompiledTrace *ct = (_PyCompiledTrace *)t;
+    PyObject *exits = PyList_New(ct->nexits);
+    for (uint32_t e = 0; exits != NULL && e < ct->nexits; e++) {
+        const _PyTraceExitInfo *x = &ct->exits[e];
+        PyObject *item = Py_BuildValue(
+            "{sIsisKsOsisisO}", "word", x->word, "kind", (int)x->kind,
+            "count", (unsigned long long)x->count, "linked", x->link ? Py_True : Py_False,
+            "side_count", (int)x->side_count, "aborts", (int)x->side_aborts,
+            "end", x->end ? Py_True : Py_False);
+        if (item == NULL) {
+            Py_CLEAR(exits);
+            break;
+        }
+        PyList_SET_ITEM(exits, e, item);
+    }
+    if (exits == NULL) {
+        return NULL;
+    }
+    return Py_BuildValue("{sisIsN}", "depth", (int)t->depth, "anchor", ct->anchor,
+                         "exits", exits);
+}
+
+/* trace_side_info(code, word) -> the tree of the trace linked at the
+ * backedge word of code, root first: per trace its depth, the word it
+ * starts at and its exits; or None */
+static PyObject *
+trace_side_info(PyObject *self, PyObject *args)
+{
+    PyObject *code;
+    unsigned int word;
+    if (!PyArg_ParseTuple(args, "O!I", &PyCode_Type, &code, &word)) {
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    _PyTraceEntry *entry = _PyTrace_Lookup(_PyInterpreterState_GET(), exec, word);
+    if (entry == NULL || entry->trace == NULL) {
+        Py_RETURN_NONE;
+    }
+    PyObject *list = PyList_New(0);
+    for (_PyTrace *t = entry->trace; list != NULL && t != NULL;
+         t = t == entry->trace ? t->sides : t->next_side)
+    {
+        PyObject *item = side_trace_info(t);
+        if (item == NULL || PyList_Append(list, item) < 0) {
+            Py_XDECREF(item);
+            Py_CLEAR(list);
+            break;
+        }
+        Py_DECREF(item);
+    }
+    return list;
+}
+
+/* trace_side_stats() -> the manager's counts of exits of linked traces (to
+ * the copy, through a link) and of side traces installed */
+static PyObject *
+trace_side_stats(PyObject *self, PyObject *Py_UNUSED(ignored))
+{
+    _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
+    return Py_BuildValue("{sKsKsK}",
+                         "exits_to_copy", (unsigned long long)mgr->exits_to_copy,
+                         "exits_linked", (unsigned long long)mgr->exits_linked,
+                         "sides_installed", (unsigned long long)mgr->sides_installed);
 }
 
 /* trace_aborts() -> {cause: count} of the recordings that failed, by the
@@ -6126,6 +6202,8 @@ trace_residual(PyObject *self, PyObject *code)
     {"trace_info", trace_info, METH_NOARGS}, \
     {"trace_configure", trace_configure, METH_VARARGS}, \
     {"trace_entries", trace_entries, METH_O}, \
+    {"trace_side_info", trace_side_info, METH_VARARGS}, \
+    {"trace_side_stats", trace_side_stats, METH_NOARGS}, \
     {"trace_abort", trace_abort, METH_VARARGS}, \
     {"trace_aborts", trace_aborts, METH_NOARGS}, \
     {"trace_start", trace_start, METH_VARARGS}, \

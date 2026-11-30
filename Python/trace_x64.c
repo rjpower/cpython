@@ -126,7 +126,7 @@ typedef struct {
     uint32_t loop;
     int loop_label;
     /* Exits: one per guard, fused guard, close and trace.Exit */
-    struct exit_site { int label; uint16_t snap; } *exits;
+    struct exit_site { int label; uint16_t snap; uint8_t end; } *exits;
     int nexits, exits_cap;
     /* The frame */
     int npushes;
@@ -869,7 +869,7 @@ new_exit(compiler *c, uint16_t snap)
                    sizeof(struct exit_site)) < 0) {
         return 0;
     }
-    c->exits[c->nexits] = (struct exit_site){new_label(c), snap};
+    c->exits[c->nexits] = (struct exit_site){new_label(c), snap, 0};
     return c->nexits++;
 }
 
@@ -1621,9 +1621,13 @@ lower(compiler *c, _PyTraceRef k)
             jcc(c, CC_NE, c->exits[e].label);
             return;
         }
-        case _PyTRACE_OP_trace_Exit: {
+        case _PyTRACE_OP_trace_Exit:
+        case _PyTRACE_OP_trace_Link: {
+            /* A link leaves as an exit does; the manager sets the exit's
+             * link to its tree's root (jit.md 6.11) */
             int e = new_exit(c, ins->snap);
             if (!c->failed) {
+                c->exits[e].end = ins->op == _PyTRACE_OP_trace_Link;
                 jmp(c, c->exits[e].label);
             }
             return;
@@ -1857,6 +1861,25 @@ write_frame(compiler *c, uint8_t *buffer, size_t code_size)
 
 /* ---- The compiled trace ----------------------------------------------- */
 
+/* The kind of the word an exit writes for v (home_word() in trace_exit.c):
+ * what a side trace from the exit knows of the home at its start.  A double
+ * may be a boxed NaN, and an immortal kind includes NULL. */
+static uint8_t
+written_kind(const _PyTraceIns *v)
+{
+    switch (v->rep) {
+        case _PyTRACE_REP_SCALED:
+            return _PyTRACE_KIND_INT;
+        case _PyTRACE_REP_SIZE:
+            return _PyTRACE_KIND_INDEX;
+        case _PyTRACE_REP_BOOL:
+            return _PyTRACE_KIND_OBJECT;
+        case _PyTRACE_REP_WORD:
+            return v->kind == _PyTRACE_KIND_IMMORTAL ? _PyTRACE_KIND_ANY : v->kind;
+    }
+    return _PyTRACE_KIND_ANY;
+}
+
 static _PyTraceExitInfo *
 exit_infos(compiler *c)
 {
@@ -1874,6 +1897,7 @@ exit_infos(compiler *c)
         x->raise_entry = s->raise_entry;
         x->nhomes = s->nhomes;
         x->nreleases = s->nreleases;
+        x->end = c->exits[e].end;
         x->homes = PyMem_RawCalloc(s->nhomes + 1, sizeof(_PyTraceExitHome));
         x->releases = PyMem_RawCalloc(s->nreleases + 1, sizeof(_PyTraceLoc));
         if (x->homes == NULL || x->releases == NULL) {
@@ -1884,7 +1908,8 @@ exit_infos(compiler *c)
         for (uint32_t h = 0; h < s->nhomes; h++) {
             const _PyTraceHome *home = &ir->homes[s->homes + h];
             const _PyTraceIns *v = &ir->ins[home->value];
-            x->homes[h] = (_PyTraceExitHome){home->slot, v->rep, v->own, c->loc[home->value]};
+            x->homes[h] = (_PyTraceExitHome){home->slot, v->rep, v->own, written_kind(v),
+                                             c->loc[home->value]};
         }
         for (uint32_t r = 0; r < s->nreleases; r++) {
             x->releases[r] = c->loc[ir->releases[s->releases + r]];
@@ -2032,6 +2057,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     memcpy(t->name, name, name_size);
     t->base.free = free_base;
     t->root = root;
+    t->anchor = anchor;
     t->kernel = (uint8_t)ir->kernel;
     t->stress = ir->kernel ? _PyTRACE_OFF : (uint8_t)_PyTrace_RequestedMode();
     if (root != NULL) {

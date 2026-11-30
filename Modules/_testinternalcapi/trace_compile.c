@@ -69,6 +69,9 @@ saved_from(const _PyTraceLog *log, int nentries)
     }
     memcpy(self->log, log, sizeof(_PyTraceLog));
     self->log->nentries = nentries;
+    /* A side log's parent may be freed while the copy lives: the copy
+     * compiles as the side log it is, and names no parent */
+    self->log->side_parent = NULL;
     for (int i = 0; i < log->ncodes; i++) {
         Py_INCREF(log->codes[i].code);
     }

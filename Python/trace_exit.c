@@ -85,6 +85,16 @@ home_word(const _PyTraceExitHome *home, uint64_t bits)
     Py_UNREACHABLE();
 }
 
+/* The exit's link step (jit.md 6.11): the trace that the exit goes on in
+ * once the homes are in memory, whose start reloads them, or NULL.  A
+ * compiled transfer at a patched stub would replace this step and the
+ * handler's path to it; the tree logic sets only info->link. */
+static inline const void *
+link_step(const _PyTraceExitInfo *info)
+{
+    return info->link;
+}
+
 const void *
 _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
               _PyCompiledTrace *trace, uint32_t exit, _PyTraceExitState *state)
@@ -118,13 +128,27 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     state->out_frame = frame;
     state->out_next = next;
     state->out_word = *next;
+    _PyTraceManager *mgr = tstate->interp->ceval.trace;
     if (info->kind == _PyTRACE_SNAP_RAISE) {
         assert(PyErr_Occurred());
         _PyEvalActivation *activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
         activation->exit_next = next;
         activation->exit_entry = info->raise_entry;
+        mgr->exits_to_copy++;
         return (const void *)_PyEval_JitProcessError;
     }
+    const void *link = link_step(info);
+    if (link != NULL) {
+        mgr->exits_linked++;
+        return link;
+    }
+    /* A hot exit records its side trace from the word, in the observing
+     * evaluator */
+    if (info->side_count > 0 && --info->side_count == 0 &&
+        _PyTrace_SideHot(tstate, frame, trace, exit)) {
+        return (const void *)_PyEval_EnterObserving;
+    }
+    mgr->exits_to_copy++;
     const void *const *entries = _PyFrame_JitEntries(frame);
     if (entries != NULL) {
         return entries[info->word];

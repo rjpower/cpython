@@ -1,7 +1,9 @@
 /* The trace manager (Include/internal/pycore_trace.h): the table of
  * backedges, the thresholds and penalties, and the linking, unlinking and
- * reclamation of traces.  Recording and compilation are other units'; the
- * manager sees a trace as the header _PyTrace. */
+ * reclamation of traces and of the trees of side traces that grow from
+ * their exits (jit.md 6.11).  Recording and compilation are other units';
+ * the manager sees a loop's trace as the header _PyTrace, and a tree's
+ * traces as compiled traces, whose exits it arms and links. */
 
 #include "Python.h"
 #include "pycore_interp.h"          // PyInterpreterState
@@ -365,11 +367,31 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
     arm(entry, armed_count(entry));
 }
 
+/* Arm the exits of trace, a new node of a tree, for side recordings: none
+ * from a raise exit, an end exit or a trace at the depth limit */
+static void
+arm_exits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
+{
+    int32_t t_side = mgr->mode == _PyTRACE_OFF ? 0 : mgr->t_side;
+    for (uint32_t e = 0; e < trace->nexits; e++) {
+        _PyTraceExitInfo *info = &trace->exits[e];
+        info->side_threshold = t_side;
+        info->side_count = info->kind == _PyTRACE_SNAP_RAISE || info->end ||
+                           trace->base.depth >= _PyTRACE_MAX_SIDE_DEPTH ? 0 : t_side;
+    }
+}
+
 int
 _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *trace)
 {
-    (void)interp;
     assert(entry->state == _PyTRACE_RECORDING && entry->trace == NULL);
+    trace->tree = trace;
+    trace->owner = entry;
+    trace->sides = NULL;
+    trace->nsides = 0;
+    trace->depth = 0;
+    entry->tree++;
+    arm_exits(manager_of(interp), (_PyCompiledTrace *)trace);
     entry->trace = trace;
     entry->state = _PyTRACE_COMPILED;
     if (entry->site.jump != NULL) {
@@ -377,6 +399,33 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
     }
     arm(entry, armed_count(entry));
     return 0;
+}
+
+/* The tree's traces leave it: no exit follows a link or starts a recording,
+ * and the side traces wait for reclamation (the root is the caller's) */
+static void
+unlink_tree(_PyTraceManager *mgr, _PyTrace *root)
+{
+    _PyTrace *t = root;
+    while (t != NULL) {
+        _PyCompiledTrace *ct = (_PyCompiledTrace *)t;
+        for (uint32_t e = 0; e < ct->nexits; e++) {
+            ct->exits[e].link = NULL;
+            ct->exits[e].side_count = 0;
+        }
+        t->tree = NULL;
+        t = t == root ? root->sides : t->next_side;
+    }
+    t = root->sides;
+    while (t != NULL) {
+        _PyTrace *next = t->next_side;
+        t->older = mgr->dead;
+        mgr->dead = t;
+        t = next;
+    }
+    root->sides = NULL;
+    root->nsides = 0;
+    root->owner = NULL;
 }
 
 void
@@ -388,12 +437,119 @@ _PyTrace_Unlink(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTraceUnlink
         return;
     }
     unlink_jump(entry);
+    unlink_tree(mgr, entry->trace);
     _PyTrace *trace = entry->trace;
     entry->trace = NULL;
     entry->state = _PyTRACE_COUNTING;
     trace->older = mgr->dead;
     mgr->dead = trace;
     arm(entry, armed_count(entry));
+}
+
+/* Side traces */
+
+int
+_PyTrace_SideHot(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                 _PyCompiledTrace *trace, uint32_t exit)
+{
+    _PyTraceManager *mgr = manager_of(tstate->interp);
+    _PyTraceExitInfo *info = &trace->exits[exit];
+    _PyTrace *root = trace->base.tree;
+    if (root == NULL || mgr->mode == _PyTRACE_OFF || root->nsides >= _PyTRACE_MAX_SIDES ||
+        _PyFrame_Exec(frame) != root->owner->exec) {
+        /* An unlinked tree, a full one, or an exit in a frame other than
+         * the root's: no side trace from this exit */
+        return 0;
+    }
+    _PyTraceEntry *entry = root->owner;
+    _PyInstr *header = frame->ir_words + ((_PyCompiledTrace *)root)->anchor;
+    _PyTraceLog *log = _PyTrace_StartSide(tstate, frame, header, entry->word);
+    if (log == NULL) {
+        /* The thread records already (an activation nested in the
+         * recording one), or the code is observed */
+        info->side_count = info->side_threshold;
+        return 0;
+    }
+    log->side = 1;
+    log->side_exit = exit;
+    log->side_tree = entry->tree;
+    log->side_parent = trace;
+    log->nkinds = 0;
+    for (uint32_t h = 0; h < info->nhomes && log->nkinds < _PyTrace_MAX_KINDS; h++) {
+        if (info->homes[h].kind != _PyTRACE_KIND_ANY) {
+            log->kinds[log->nkinds].slot = info->homes[h].slot;
+            log->kinds[log->nkinds].kind = info->homes[h].kind;
+            log->nkinds++;
+        }
+    }
+    return 1;
+}
+
+_PyCompiledTrace *
+_PyTrace_SideParent(PyInterpreterState *interp, const _PyTraceLog *log)
+{
+    assert(log->side);
+    if (interp->ceval.trace == NULL) {
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec(log->codes[0].code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    _PyTraceEntry *entry = _PyTrace_Lookup(interp, exec, log->backedge);
+    /* The same installation of the root: its tree is the one the recording
+     * started in, and every trace of it is alive */
+    if (entry == NULL || entry->trace == NULL || entry->tree != log->side_tree) {
+        return NULL;
+    }
+    _PyCompiledTrace *parent = log->side_parent;
+    assert(parent->base.tree == entry->trace);
+    if (parent->exits[log->side_exit].link != NULL) {
+        return NULL;
+    }
+    return parent;
+}
+
+void
+_PyTrace_SideAbort(PyInterpreterState *interp, _PyCompiledTrace *parent, uint32_t exit,
+                   _PyTraceStatus cause)
+{
+    _PyTraceManager *mgr = manager_of(interp);
+    assert(cause > _PyTrace_CLOSED && cause < _PyTrace_STATUS_COUNT);
+    mgr->aborts[cause]++;
+    _PyTraceExitInfo *info = &parent->exits[exit];
+    info->side_aborts++;
+    if (info->side_aborts >= _PyTRACE_MAX_ABORTS) {
+        /* Blacklisted: the exit goes to the copy from now on */
+        info->side_count = 0;
+        return;
+    }
+    info->side_threshold = penalised(mgr, info->side_threshold);
+    info->side_count = info->side_threshold;
+}
+
+void
+_PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint32_t exit,
+                     _PyCompiledTrace *side)
+{
+    _PyTraceManager *mgr = manager_of(interp);
+    _PyTrace *root = parent->base.tree;
+    assert(root != NULL && parent->exits[exit].link == NULL);
+    side->base.tree = root;
+    side->base.owner = NULL;
+    side->base.depth = (uint8_t)(parent->base.depth + 1);
+    side->base.next_side = root->sides;
+    root->sides = &side->base;
+    root->nsides++;
+    arm_exits(mgr, side);
+    for (uint32_t e = 0; e < side->nexits; e++) {
+        if (side->exits[e].end) {
+            side->exits[e].link = root->entry;
+        }
+    }
+    /* Last: the parent's exit enters the side trace from now on */
+    parent->exits[exit].link = side->base.entry;
+    mgr->sides_installed++;
 }
 
 /* The evaluator's decision (_PyEval_JitTraceHot(), Python/ceval_evaluator.h) */
@@ -585,6 +741,12 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
         while (e != NULL) {
             _PyTraceEntry *next = e->next;
             if (e->trace != NULL) {
+                _PyTrace *side = e->trace->sides;
+                while (side != NULL) {
+                    _PyTrace *next = side->next_side;
+                    side->free(side);
+                    side = next;
+                }
                 e->trace->free(e->trace);
             }
             PyMem_RawFree(e);

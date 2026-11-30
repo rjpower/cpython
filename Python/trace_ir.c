@@ -307,7 +307,8 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
         }
         int guards = ins->op == _PyTRACE_OP_trace_Guard ||
                      ins->op == _PyTRACE_OP_trace_PollGuard ||
-                     ins->op == _PyTRACE_OP_trace_Exit || info->ncases > 1;
+                     ins->op == _PyTRACE_OP_trace_Exit ||
+                     ins->op == _PyTRACE_OP_trace_Link || info->ncases > 1;
         if (guards && ins->snap == _PyTRACE_NO_SNAP) {
             return fail(msg, size, "%%%u: %s needs a snapshot", k, info->name);
         }
@@ -364,7 +365,8 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
     }
     if (loop == UINT32_MAX && ir->nins > 0) {
         uint16_t last = ir->ins[ir->nins - 1].op;
-        if (last != _PyTRACE_OP_trace_Exit && last != _PyTRACE_OP_trace_Return) {
+        if (last != _PyTRACE_OP_trace_Exit && last != _PyTRACE_OP_trace_Link &&
+            last != _PyTRACE_OP_trace_Return) {
             return fail(msg, size, "a trace without a loop ends with an exit");
         }
     }

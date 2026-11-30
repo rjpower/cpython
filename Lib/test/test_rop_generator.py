@@ -836,6 +836,20 @@ class TraceTemplateTests(unittest.TestCase):
                     self.assertTrue(any(op.code is rop_templates.Code.UNSUPPORTED
                                         for b in t.blocks for op in b.ops))
 
+    def test_a_refined_element_is_decoded_like_an_operand(self):
+        # PatternClass.Match reads its three parts as homes of the word; what
+        # keeps it untraceable is its row, which runs Python
+        t = self.tpls["PatternClass.Match"]
+        self.assertEqual(t.reason, "leaf.match_class runs Python (trace.Flush is not lowered)")
+        position = [p.operand for p in self.products.program.encodings["PatternClass"].placements
+                    ].index("parts")
+        elements = [o for o in t.operands if o.position == position]
+        self.assertEqual([(o.kind, o.bits, o.part) for o in elements], [("HOME", 12, 0)] * 3)
+        self.assertEqual(len({o.offset for o in elements}), 3)
+        for arm in ("BuildText.Template", "BuildText.Interpolation", "Call.Isinstance"):
+            with self.subTest(arm=arm):
+                self.assertNotIn("element", self.tpls[arm].reason)
+
     def test_backedge_is_not_expanded(self):
         # Its poll is trace.PollGuard and its counter is the copy's
         self.assertTrue(self.tpls["Jump.Warm"].backedge)

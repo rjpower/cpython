@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from rop_catalog import AccessMode, FieldKind, Handle, RowKind, Wrap
-from rop_check import CANDIDATE, Program
+from rop_check import CANDIDATE, Program, group_parts
 from rop_expand import flatten
 from rop_facts import SHAPE_IS
 from rop_model import (Arm, Block, CallTerm, Cases, Edge, Exit, Freq, HandleType, Let,
@@ -225,7 +225,15 @@ def admission_facts(program: Program, arm: Arm) -> tuple[tuple[str, object, int]
     for f in pf.facts - entry:
         if len(f.subjects) != 1:
             continue
-        op = operand_of(pf.canonical(f.subjects[0]))
+        subject = pf.canonical(f.subjects[0])
+        op = operand_of(subject)
+        # The log has facts of a group's first home only: a fact of a later
+        # part (the cursor the receiver's type implies, INDEXED_RECEIVERS)
+        # is not one the log can show
+        group, _, part = subject.partition(".")
+        if part and op == group and op in params and \
+                part != (group_parts(params[op].type) or (part,))[0]:
+            continue
         if op in homes and read_operand(params[op].type):
             out.add((f.fact, f.type_arg, homes[op]))
     return tuple(sorted(out, key=lambda x: (x[2], x[0], str(x[1]))))

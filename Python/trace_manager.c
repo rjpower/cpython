@@ -344,6 +344,16 @@ penalised(_PyTraceManager *mgr, int32_t threshold)
     return t > INT32_MAX / 2 ? INT32_MAX / 2 : (int32_t)t;
 }
 
+/* The default mode's causes that blacklist at the first abort: every
+ * attempt would end the same way (a generator; a dear trace, see
+ * trace_record.c) */
+static int
+at_first(const _PyTraceManager *mgr, _PyTraceStatus cause)
+{
+    return mgr->mode == _PyTRACE_ON &&
+           (cause == _PyTrace_ABORT_GENERATOR || cause == _PyTrace_ABORT_DEAR);
+}
+
 void
 _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
                _PyTraceStatus cause, _PyCodeExec *residual)
@@ -361,8 +371,7 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
      * so every attempt is dear (nqueens: 22 aborts, 1.03 times the
      * instructions of tracing off) and the next meets it too: the loop
      * is blacklisted at the first. */
-    entry->aborts += cause == _PyTrace_ABORT_GENERATOR && mgr->mode == _PyTRACE_ON
-                     ? _PyTRACE_MAX_ABORTS : 1;
+    entry->aborts += at_first(mgr, cause) ? _PyTRACE_MAX_ABORTS : 1;
     if (entry->aborts >= _PyTRACE_MAX_ABORTS) {
         /* The jump is already the plain one: no trace was linked */
         entry->state = _PyTRACE_BLACKLISTED;
@@ -553,9 +562,9 @@ _PyTrace_SideAbort(PyInterpreterState *interp, _PyCompiledTrace *parent, uint32_
     assert(cause > _PyTrace_CLOSED && cause < _PyTrace_STATUS_COUNT);
     mgr->aborts[cause]++;
     _PyTraceExitInfo *info = &parent->exits[exit];
-    /* A generator ends the exit's recordings at the first, as a loop's */
-    info->side_aborts = cause == _PyTrace_ABORT_GENERATOR && mgr->mode == _PyTRACE_ON
-                        ? _PyTRACE_MAX_ABORTS : info->side_aborts + 1;
+    /* A generator or a dear trace ends the exit's recordings at the first,
+     * as a loop's */
+    info->side_aborts = at_first(mgr, cause) ? _PyTRACE_MAX_ABORTS : info->side_aborts + 1;
     if (info->side_aborts >= _PyTRACE_MAX_ABORTS) {
         /* Blacklisted: the exit goes to the copy from now on */
         info->side_count = 0;

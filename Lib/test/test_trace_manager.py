@@ -237,7 +237,7 @@ class TestDefaultModeRules(unittest.TestCase):
         def calls_builtin(n):
             s = 0
             for i in range(n):
-                s += abs(i)
+                s = abs(i)
             return s
 
         def gen():
@@ -251,13 +251,28 @@ class TestDefaultModeRules(unittest.TestCase):
                     s += x
             return s
 
+        THIRDS = [True, False, False] * 100
+
         def alternates(n):
             # leaves its trace every third iteration
             s = 0
+            k = 0
             for i in range(n):
-                if i % 3 == 0:
-                    s += 5
-                s += i
+                if THIRDS[i]:
+                    k = i
+                s = k
+            return s
+
+        def steady(n):
+            k = 0
+            for i in range(n):
+                k = i
+            return k
+
+        def float_arithmetic(n):
+            s = 0.0
+            for i in range(n):
+                s += i * 0.5
             return s
 
         def drive(fn, rounds=100):
@@ -351,7 +366,7 @@ class TestDefaultModeRules(unittest.TestCase):
 
     def test_a_tree_that_exits_more_than_it_iterates_is_unlinked(self):
         got = run(self.SHAPES, """
-            print((drive(alternates), drive(loop)))
+            print((drive(alternates), drive(steady)))
         """, jit="always", trace="on")
         (entries, aborts), (steady_entries, steady_aborts) = got
         # A third of the iterations leave the trace: its window of 1024
@@ -361,6 +376,22 @@ class TestDefaultModeRules(unittest.TestCase):
         # A loop that runs hundreds of iterations per exit keeps its trace
         self.assertEqual(steady_entries, [(COMPILED, 0, True)])
         self.assertNotIn("thrash", steady_aborts)
+
+    def test_a_trace_that_calls_arithmetic_out_of_line_is_dropped(self):
+        # The backend calls leaf.float_value out of line, where the
+        # interpreter inlines it: the loop is blacklisted at the first
+        entries, aborts = run(self.SHAPES, """
+            print(drive(float_arithmetic))
+        """, jit="always", trace="on")
+        self.assertEqual(entries, [(BLACKLISTED, 4, False)])
+        self.assertEqual(aborts.get("dear"), 1)
+
+    def test_the_test_modes_keep_a_trace_that_calls_arithmetic(self):
+        entries, aborts = run(self.SHAPES, """
+            print(drive(float_arithmetic))
+        """, jit="always", trace="always")
+        self.assertEqual(entries, [(COMPILED, 0, True)])
+        self.assertNotIn("dear", aborts)
 
     def test_the_test_modes_keep_a_tree_that_exits(self):
         got = run(self.SHAPES, """

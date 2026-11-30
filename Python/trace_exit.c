@@ -161,6 +161,30 @@ _PyTrace_RefClose(uint64_t word)
     return _PyFinalizerQueue_Pending(_PyThreadState_GET());
 }
 
+uint64_t
+_PyTrace_HomeWord(const PyValue *home)
+{
+    return home->bits;
+}
+
+uint64_t
+_PyTrace_TakeHomeWord(_PyInterpreterFrame *frame, PyValue *home)
+{
+    return _PyFrame_TakeHome(frame, home).bits;
+}
+
+void
+_PyTrace_WriteHomeWord(_PyInterpreterFrame *frame, PyValue *home, uint64_t word)
+{
+    _PyFrame_WriteHome(frame, home, (PyValue){word});
+}
+
+uint64_t
+_PyTrace_ObjectOfWord(uint64_t word)
+{
+    return (uint64_t)(uintptr_t)PyValue_AsKnownObjectBorrow(PyValue_Borrow((PyValue){word}));
+}
+
 /* ---- Test entry --------------------------------------------------------- */
 
 #define ENDBR64_SIZE 4

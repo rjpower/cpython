@@ -29,6 +29,7 @@
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_rop_metadata.h"  // _PyRop_ArmLog
 #include "pycore_trace.h"
+#include "pycore_trace_ir.h"       // _PyTraceIR_Free()
 #include "pycore_tstate.h"        // _PyThreadStateImpl
 #include "pycore_value.h"         // PyValue
 
@@ -70,7 +71,8 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_PENDING] = "pending",
     [_PyTrace_ABORT_CASES] = "cases",
     [_PyTrace_ABORT_DECLINED] = "declined",
-    [_PyTrace_ABORT_NO_COMPILER] = "no-compiler",
+    [_PyTrace_ABORT_REFUSED] = "refused",
+    [_PyTrace_ABORT_BACKEND] = "backend",
 };
 
 static const char *const event_names[] = {
@@ -581,14 +583,32 @@ trace_log_dir(PyInterpreterState *interp)
     return PyUnicode_FromWideChar(sep + 1, -1);
 }
 
+/* -X trace_dump's trace: what a closed log compiled to (ir), or why it did
+ * not */
+static void
+write_trace(const _PyTraceLog *log, const _PyTraceIR *ir, const char *why, int full)
+{
+    if (log->status != _PyTrace_CLOSED) {
+        return;
+    }
+    if (ir == NULL) {
+        fprintf(stderr, "pytrace-trace refused: %s\n", why);
+        return;
+    }
+    (void)_PyTrace_WriteTrace(stderr, log, ir, full);
+}
+
 /* The outputs of -X trace_dump and -X trace_log, which keep any pending
  * exception (a raise ends recording in process_error) */
 static void
-write_outputs(PyThreadState *tstate, const _PyTraceLog *log)
+write_outputs(PyThreadState *tstate, const _PyTraceLog *log, const _PyTraceIR *ir,
+              const char *why)
 {
     PyInterpreterState *interp = tstate->interp;
-    if (_Py_get_xoption(&interp->config.xoptions, L"trace_dump") != NULL) {
+    const wchar_t *dump = _Py_get_xoption(&interp->config.xoptions, L"trace_dump");
+    if (dump != NULL) {
         (void)_PyTrace_WriteLog(stderr, log);
+        write_trace(log, ir, why, wcscmp(dump, L"trace_dump=full") == 0);
         fflush(stderr);
     }
     PyObject *dir = trace_log_dir(interp);
@@ -647,9 +667,10 @@ dominating_callee(const _PyTraceLog *log)
  * The entry is found by the root code's exec, which the log's code table
  * keeps alive, and the backedge word that started the recording; one that
  * is not RECORDING (it was superseded or freed meanwhile) has nothing to
- * hear. */
+ * hear.  A closed log's trace (ir, compiled from it, or NULL when the log
+ * compiler refused it) is compiled by the backend and installed. */
 static void
-report_end(PyInterpreterState *interp, const _PyTraceLog *log)
+report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTraceIR *ir)
 {
     if (interp->ceval.trace == NULL) {
         return;
@@ -663,9 +684,19 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log)
         return;
     }
     if (log->status == _PyTrace_CLOSED) {
-        /* Nothing compiles a closed log yet: the compiler replaces this
-         * call with its compile and _PyTrace_Install() */
-        _PyTrace_Abort(interp, entry, _PyTrace_ABORT_NO_COMPILER, NULL);
+        if (ir == NULL) {
+            _PyTrace_Abort(interp, entry, _PyTrace_ABORT_REFUSED, NULL);
+            return;
+        }
+        _PyCompiledTrace *trace = _PyTrace_Compile(ir, log->codes[0].code, log->header);
+        if (trace == NULL) {
+            /* An op the backend does not lower, or no code memory: the
+             * caller restores the exception it had */
+            PyErr_Clear();
+            _PyTrace_Abort(interp, entry, _PyTrace_ABORT_BACKEND, NULL);
+            return;
+        }
+        _PyTrace_Install(interp, entry, &trace->base);
         return;
     }
     _PyCodeExec *residual = log->status == _PyTrace_ABORT_LENGTH
@@ -677,8 +708,14 @@ void
 _PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log)
 {
     PyObject *exc = _PyErr_GetRaisedException(tstate);
-    write_outputs(tstate, log);
-    report_end(tstate->interp, log);
+    char why[256] = "";
+    _PyTraceIR *ir = NULL;
+    if (log->status == _PyTrace_CLOSED) {
+        ir = _PyTrace_CompileLog(tstate, log, why, sizeof(why));
+    }
+    write_outputs(tstate, log, ir, why);
+    report_end(tstate->interp, log, ir);
+    _PyTraceIR_Free(ir);
     _PyErr_SetRaisedException(tstate, exc);
 }
 

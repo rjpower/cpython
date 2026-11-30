@@ -21,6 +21,7 @@
 #include "pycore_range.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_rop_rows.h"
+#include "pycore_trace.h"          // _PyTrace_EvalTemplate()
 #include "pycore_tuple.h"
 #include "pycore_value.h"
 #include "../../Python/ceval_shared.h"
@@ -385,12 +386,14 @@ error:
     return -1;
 }
 
-/* rop_run(func, words, slots, fb) -> (0, word) when the frame returns, with
- * the reference of an object word passed on, or (1, exception) when it
- * raises.  words are the code, slots a list of (index, word) for the frame's
- * homes and fb a list of (field, bytes) written at the feedback entries. */
+/* What runs first in the frame of run_words(): 0 to go on in the evaluator
+ * at frame->instr_ptr, or -1 to return *result (a reference) once the frame
+ * has run to its end */
+typedef int (*first_step)(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          _PyCodeExec *copy, void *arg, PyObject **result);
+
 static PyObject *
-rop_run(PyObject *Py_UNUSED(module), PyObject *args)
+run_words(PyObject *args, first_step first, void *arg)
 {
     PyObject *func, *words, *slots, *fb;
     if (!PyArg_ParseTuple(args, "O!O!O!O!", &PyFunction_Type, &func, &PyList_Type, &words,
@@ -402,7 +405,17 @@ rop_run(PyObject *Py_UNUSED(module), PyObject *args)
     if (rop_copy_make(func, words, slots, fb, &c) < 0) {
         return NULL;
     }
+    PyObject *instead = NULL;
+    if (first != NULL && first(tstate, c.frame, c.copy, arg, &instead) < 0) {
+        c.frame->instr_ptr = c.copy->words + c.copy->nwords - 1;
+    }
     PyValue r = _PyEval_EvalFrameValue(tstate, c.frame, 0);
+    if (instead != NULL) {
+        PyValue_XCLOSE(r);
+        PyErr_Clear();
+        rop_copy_release(&c);
+        return instead;
+    }
     PyObject *exc = NULL;
     if (r.bits == 0) {
         exc = PyErr_GetRaisedException();
@@ -421,6 +434,50 @@ rop_run(PyObject *Py_UNUSED(module), PyObject *args)
     rop_copy_release(&c);
     return result;
 }
+
+/* rop_run(func, words, slots, fb) -> (0, word) when the frame returns, with
+ * the reference of an object word passed on, or (1, exception) when it
+ * raises.  words are the code, slots a list of (index, word) for the frame's
+ * homes and fb a list of (field, bytes) written at the feedback entries. */
+static PyObject *
+rop_run(PyObject *Py_UNUSED(module), PyObject *args)
+{
+    return run_words(args, NULL, NULL);
+}
+
+#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+/* The template's evaluation mode runs word 0 (Python/trace_compile.c); the
+ * evaluator goes on where it left, or runs the generic arm on the word */
+static int
+template_step(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyCodeExec *copy,
+              void *Py_UNUSED(arg), PyObject **result)
+{
+    uint32_t next = 0;
+    char why[256];
+    int r = _PyTrace_EvalTemplate(tstate, frame, 0, &next, why, sizeof(why));
+    if (r < 0) {
+        /* An exit the mode does not model, such as a raise: the run is
+           uncovered, and the frame returns through the sentinel without the
+           exception a row set */
+        PyErr_Clear();
+        *result = Py_BuildValue("(is)", 2, why);
+        return -1;
+    }
+    /* A guard that fails exits before the word, which has no effect yet: the
+       interpreter runs the word itself */
+    frame->instr_ptr = copy->words + (r == 1 ? 0 : next);
+    return 0;
+}
+
+/* trace_template_run(func, words, slots, fb) -> rop_run()'s result, with
+ * word 0 run by its arm's template, or (2, why) when the template cannot run
+ * it */
+static PyObject *
+trace_template_run(PyObject *Py_UNUSED(module), PyObject *args)
+{
+    return run_words(args, template_step, NULL);
+}
+#endif
 
 /* rop_open(func, words, slots, fb, field) -> (token, frame, base, head, entry, thread):
  * the copy and frame of rop_run(), left for the evaluator instead of run: the
@@ -481,6 +538,9 @@ static PyMethodDef test_methods[] = {
     {"rop_run", rop_run, METH_VARARGS},
     {"rop_open", rop_open, METH_VARARGS},
     {"rop_close", rop_close, METH_O},
+#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+    {"trace_template_run", trace_template_run, METH_VARARGS},
+#endif
     {"rop_build", rop_build, METH_NOARGS},
     {"rop_leaf_names", rop_leaf_names, METH_NOARGS},
     {"rop_leaf", rop_leaf, METH_VARARGS},

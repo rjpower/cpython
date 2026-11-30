@@ -103,9 +103,19 @@ typedef struct {
     uint8_t cases[_PyTRACE_MAX_CASES];  // _PyTraceRep of each case's payload
     uint8_t owned;          // bit i: case i's payload is an owner
     uint16_t effects;
-    /* _PyTRACE_LOWER_CALL: the row's copy, a SysV function of the row's C
-     * parameters returning _PyTraceRet */
+    /* The row's copy, a SysV function of the row's C parameters returning
+     * _PyTraceRet: what _PyTRACE_LOWER_CALL calls, and what the log
+     * compiler folds and evaluates through */
     const void *call;
+    /* The facts of the row's declared test(...), which its true result
+     * proves and a log entry's facts decide: each of an operand, EXACT
+     * with its type (the log compiler's fold, the optimizer) */
+    uint8_t ntests;
+    struct {
+        uint8_t fact;       // _PyTRACE_FACT_*
+        uint8_t arg;        // the operand it is of
+        const void *type;   // EXACT: the type object
+    } tests[_PyTRACE_MAX_TESTS];
 } _PyTraceOpInfo;
 
 /* The result of a row's out-of-line copy: the case it took, by position,
@@ -192,6 +202,11 @@ typedef struct _PyTraceIR {
     uint32_t nhomes, homes_cap;
     _PyTraceRef *releases;
     uint32_t nreleases, releases_cap;
+    /* Each instruction's location, ir->loc when it was emitted: what the
+     * builder makes of it is its own (the log compiler's entry and macro
+     * instance, for its dumps); 0 by default */
+    uint32_t *locs;
+    uint32_t locs_cap, loc;
     /* The frameless form that tests compile: int fn(const uint64_t *in,
      * uint64_t *out), with trace.Arg, trace.Result and trace.Return */
     int kernel;

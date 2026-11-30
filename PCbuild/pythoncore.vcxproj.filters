@@ -1655,6 +1655,9 @@
     <ClCompile Include="..\Python\sysmodule.c">
       <Filter>Python</Filter>
     </ClCompile>
+    <ClCompile Include="..\Python\trace_compile.c">
+      <Filter>Python</Filter>
+    </ClCompile>
     <ClCompile Include="..\Python\trace_record.c">
       <Filter>Python</Filter>
     </ClCompile>

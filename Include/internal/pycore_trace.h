@@ -73,7 +73,8 @@ typedef enum {
 
 /* How a recording ended, which is also why a recording failed: the log's
  * status, the cause of _PyTrace_Abort() and the dumps' word (§6.2's table).
- * A closed log has no compiler yet, so it fails with ABORT_NO_COMPILER. */
+ * A closed log fails when the log compiler refuses it (Python/trace_compile.c,
+ * its cause in -X trace_dump) or the backend does not compile its trace. */
 typedef enum {
     _PyTrace_RECORDING = 0,     /* not ended */
     _PyTrace_CLOSED,            /* the root frame reached the header at depth 0 */
@@ -86,7 +87,8 @@ typedef enum {
     _PyTrace_ABORT_PENDING,     /* a GIL drop request, a signal or a loop switch */
     _PyTrace_ABORT_CASES,       /* more than _PyTrace_CASES case writes in a word */
     _PyTrace_ABORT_DECLINED,    /* the recorder did not start */
-    _PyTrace_ABORT_NO_COMPILER, /* the log closed and nothing compiles it */
+    _PyTrace_ABORT_REFUSED,     /* the log compiler refused the closed log */
+    _PyTrace_ABORT_BACKEND,     /* the backend did not compile its trace */
     _PyTrace_STATUS_COUNT,
 } _PyTraceStatus;
 
@@ -356,8 +358,9 @@ PyAPI_FUNC(void) _PyTrace_RecordExit(PyThreadState *tstate);
 
 /* The end of a recording: the log is closed or aborted.  Writes the
  * -X trace_log file and the -X trace_dump lines, then reports the end to
- * the manager: an abort with the log's cause, and for a closed log (which
- * nothing compiles yet) _PyTrace_ABORT_NO_COMPILER. */
+ * the manager: an abort with the log's cause; a closed log is compiled
+ * (_PyTrace_CompileLog(), _PyTrace_Compile()) and installed, or aborted
+ * with _PyTrace_ABORT_REFUSED or _PyTrace_ABORT_BACKEND. */
 extern void _PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log);
 
 /* The thread's last log, or NULL */
@@ -371,6 +374,43 @@ PyAPI_FUNC(int) _PyTrace_WriteLog(FILE *out, const _PyTraceLog *log);
 
 /* Free the thread's recorder (PyThreadState_Clear) */
 extern void _PyTrace_ClearThread(PyThreadState *tstate);
+
+/* Compilation from the log (§6.3, Python/trace_compile.c).  Each logged
+ * word's template, generated from its arm's .rop body
+ * (Python/generated_trace_templates.h), is expanded with abstract values;
+ * every edge the log did not take becomes a guard.  A loop's homes are
+ * loaded and their kinds guarded before trace.Loop, and each home the loop
+ * writes is carried by a phi whose entry value takes the home's count. */
+
+#ifdef _PY_JIT_SUPPORTED
+struct _PyTraceIR;
+
+/* Why handler's arm is not traceable ("" if it is); *calls is whether it
+ * calls a row that runs Python or enters a frame, which the recorder logs as
+ * frame events.  A log holding a word of an untraceable arm is refused. */
+PyAPI_FUNC(const char *) _PyTrace_TemplateReason(int handler, int *calls);
+
+/* Compile a closed log of a loop with no frame events into a verified
+ * trace, or return NULL with the cause in why (no exception is set) */
+PyAPI_FUNC(struct _PyTraceIR *) _PyTrace_CompileLog(PyThreadState *tstate,
+                                                    const _PyTraceLog *log,
+                                                    char *why, size_t size);
+
+/* Write the trace compiled from log: collapsed, one line per log entry
+ * with the instructions it gave, or full, one line per instruction with
+ * its macro chain (-X trace_dump, -X trace_dump=full) */
+PyAPI_FUNC(int) _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log,
+                                    const struct _PyTraceIR *ir, int full);
+
+/* The evaluation mode: run the template of the word at index word of
+ * frame's words on the frame's homes.  0: the word went on to *next; 1: it
+ * missed or failed a check, and the family's generic arm runs it; -1: the
+ * template could not run it (a row without an out-of-line copy, an exit it
+ * does not model), with the cause in why. */
+PyAPI_FUNC(int) _PyTrace_EvalTemplate(PyThreadState *tstate,
+                                      struct _PyInterpreterFrame *frame, uint32_t word,
+                                      uint32_t *next, char *why, size_t size);
+#endif
 
 /* The backend (§6.8-6.10, Python/trace_ir.c, Python/trace_x64.c,
  * Python/trace_exit.c) */
@@ -485,6 +525,14 @@ PyAPI_FUNC(void) _PyTrace_DropPayload(int64_t index, uint64_t payload, uint32_t 
  * where their machine form would not keep the total */
 PyAPI_FUNC(void) _PyTrace_RefDup(uint64_t word);
 PyAPI_FUNC(int) _PyTrace_RefClose(uint64_t word);
+/* The words of the log compiler's evaluation mode (_PyTrace_EvalTemplate),
+ * which holds values as the out-of-line copies take them: a home's word,
+ * read or taken, a word written to a home, and a known object's address */
+PyAPI_FUNC(uint64_t) _PyTrace_HomeWord(const PyValue *home);
+PyAPI_FUNC(uint64_t) _PyTrace_TakeHomeWord(struct _PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(void) _PyTrace_WriteHomeWord(struct _PyInterpreterFrame *frame, PyValue *home,
+                                        uint64_t word);
+PyAPI_FUNC(uint64_t) _PyTrace_ObjectOfWord(uint64_t word);
 
 /* ---- Test entry ------------------------------------------------------- */
 

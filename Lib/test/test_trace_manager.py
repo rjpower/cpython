@@ -3,8 +3,9 @@ baseline's Jump.Warm copy, the trace table and its policy, linking and
 unlinking, and reclamation.
 
 Recording is the recorder's (Python/trace_record.c): a loop that the counter
-starts is recorded for real, and its closed log fails with the cause "no
-compiler".  The traces that these tests link are compiled by the backend
+starts is recorded for real, and its closed log is compiled
+(Python/trace_compile.c) and installed, or refused with the cause
+"refused".  The traces that these tests link are compiled by the backend
 (trace_compile): one that exits to the loop header at once, so that the
 loop goes on as it would without it, and its exits count the entries.
 
@@ -43,15 +44,29 @@ PRELUDE = """
             i += 1
         return s
 
-    def entry():
-        # the one backedge of loop(): (word, state, aborts, threshold,
-        # linked, has_trace, count)
-        (e,) = t.trace_entries(loop.__code__)
+    # The same loop with a word whose arm has no traceable template: the
+    # log compiler refuses its closed logs, each an abort
+    def refused(n):
+        s = 0
+        i = 0
+        while i < n:
+            s += i
+            pair = [s, i]
+            i += 1
+        return s
+
+    def entry(fn=loop):
+        # the one backedge of fn: (word, state, aborts, threshold, linked,
+        # has_trace, count)
+        (e,) = t.trace_entries(fn.__code__)
         return e
 
     def hot(n):
         # run loop(n) and check the result
         assert loop(n) == n * (n - 1) // 2
+
+    def cold(n):
+        assert refused(n) == n * (n - 1) // 2
 
     def prepare(threshold, fn=loop, call=hot):
         # Warm fn up until its unit is steady (the first compiles follow
@@ -144,13 +159,13 @@ class TestPolicy(unittest.TestCase):
         # Each call has enough backedges to arm the recording, record one
         # iteration and see it close
         got = run("""
-            prepare(10)
+            prepare(10, refused, cold)
             seen = []
             for _ in range(4):
-                hot(entry()[3] + 3)
-                seen.append(entry())
-            hot(3000)
-            print((seen, entry(), t.trace_aborts()))
+                cold(entry(refused)[3] + 3)
+                seen.append(entry(refused))
+            cold(3000)
+            print((seen, entry(refused), t.trace_aborts()))
         """)
         seen, final, aborts = got
         thresholds = [10] + [e[3] for e in seen[:3]]
@@ -162,7 +177,7 @@ class TestPolicy(unittest.TestCase):
         self.assertEqual(seen[3][1], BLACKLISTED)
         self.assertEqual(final[1:6], (BLACKLISTED, 4, seen[3][3], 0, False))
         self.assertGreater(final[6], INT_MAX // 2)
-        self.assertEqual(aborts, {"no-compiler": 4})
+        self.assertEqual(aborts, {"refused": 4})
 
     def test_aborts_are_counted_by_cause(self):
         got = run(f"""
@@ -191,21 +206,45 @@ class TestPolicy(unittest.TestCase):
 @unittest.skipUnless(AVAILABLE, "the JIT is not available")
 class TestEndToEnd(unittest.TestCase):
     """A counted loop is recorded by the recorder and its end reported to the
-    manager, with no compiler yet: the closed log is an abort"""
+    manager: a closed log that compiles is installed, and one that the log
+    compiler refuses is an abort"""
 
-    def test_recorded_loop_returns_to_counting_and_the_fourth_end_blacklists(self):
+    def test_recorded_loop_compiles_and_runs_its_trace(self):
+        got = run("""
+            def exits():
+                return sum(t.trace_installed_exits(loop.__code__, entry()[0]))
+            hot(3)
+            first = entry()
+            before = exits()
+            for _ in range(40):
+                hot(1000)
+            print((first, entry(), exits() - before))
+        """, jit="always", trace="always")
+        first, final, entered = got
+        # Backedge 1 arms the recording, backedge 2 closes it and its trace
+        # is linked; the results are the interpreter's (hot() checks them)
+        self.assertEqual(first[1:3], (COMPILED, 0))
+        self.assertEqual(first[4:6], (1, True))
+        self.assertEqual(final[1:6], first[1:6])
+        # A run that reaches the copy's jump enters the trace and leaves it
+        # once, when the loop ends.  (A few short runs of 100 iterations
+        # never reach it, and run in the evaluator: the loop is long here)
+        self.assertGreaterEqual(entered, 30)
+        self.assertLessEqual(entered, 40)
+
+    def test_refused_loop_returns_to_counting_and_the_fourth_end_blacklists(self):
         # (Loops of the start-up code were recorded too: count the aborts of
         # the cause that this loop's closed logs give)
         got = run("""
-            def closed():
-                return t.trace_aborts().get("no-compiler", 0)
-            start = closed()
-            hot(3)
-            first = entry()
-            after_first = closed() - start
+            def refusals():
+                return t.trace_aborts().get("refused", 0)
+            start = refusals()
+            cold(3)
+            first = entry(refused)
+            after_first = refusals() - start
             for _ in range(40):
-                hot(100)
-            print((first, after_first, entry(), closed() - start))
+                cold(100)
+            print((first, after_first, entry(refused), refusals() - start))
         """, jit="always", trace="always")
         first, after_first, final, total = got
         # Backedge 1 arms the recording, backedge 2 closes it: one abort,
@@ -214,10 +253,9 @@ class TestEndToEnd(unittest.TestCase):
         self.assertEqual(first[3], 2)
         self.assertEqual(after_first, 1)
         # The fourth end blacklists the loop; the results were the
-        # interpreter's all along (hot() checks them)
+        # interpreter's all along (cold() checks them)
         self.assertEqual(final[1:6], (BLACKLISTED, 4, final[3], 0, False))
         self.assertGreater(final[6], INT_MAX // 2)
-        # (the program's own loop, in <module>, is recorded as well)
         self.assertGreaterEqual(total, 4)
 
 
@@ -426,12 +464,12 @@ class TestMode(unittest.TestCase):
     def test_always_arms_every_threshold_at_one(self):
         got = run("""
             for _ in range(8):
-                hot(100)
-            hot(1000)
-            print(entry())
+                cold(100)
+            cold(1000)
+            print(entry(refused))
         """, trace="always")
-        # every closed log is an abort (nothing compiles it yet), and the
-        # penalties double the threshold from 1
+        # every closed log of this loop is refused, and the penalties double
+        # the threshold from 1
         self.assertEqual(got[1:3], (BLACKLISTED, 4))
 
 

@@ -311,7 +311,9 @@ macro obj.TupleStep(%it: B, %c: B)
 
 // The step of a range iterator: the next int (a heap int beyond int51), or
 // the end.  start and len change before the int is made, as
-// _ITER_NEXT_RANGE did.
+// _ITER_NEXT_RANGE did.  The value's range is tested before the writes, so
+// the cold box edge is restartable: a trace guards it before the word, and
+// the interpreter boxes.
 macro obj.RangeStep(%it: B)
   cases(item(%v: O), end(%v: O))
   effects(reads(RangeIter.*), writes(RangeIter.start, RangeIter.len), allocates)
@@ -325,17 +327,22 @@ macro obj.RangeStep(%it: B)
   cf.Branch %more -> ^Step, ^End
 ^Step:
   %value = obj.LoadField %r, RangeIter.start : I64
+  %int_outside_inline = val.IntOutsideInline %value : Bool
+  cf.Branch %int_outside_inline -> cold ^Box, ^Inline
+^Inline:
   %step = obj.LoadField %r, RangeIter.step : I64
   %start = arith.Add %value, %step : I64
   obj.StoreField %r, RangeIter.start, %start : Unit
   %left = arith.Sub %len, 1 : I64
   obj.StoreField %r, RangeIter.len, %left : Unit
-  %int_outside_inline = val.IntOutsideInline %value : Bool
-  cf.Branch %int_outside_inline -> cold ^Box, ^Inline
-^Inline:
   %small = val.FromInlineInt %value : O
   cf.Exit item(%small)
 ^Box:
+  %box_step = obj.LoadField %r, RangeIter.step : I64
+  %box_start = arith.Add %value, %box_step : I64
+  obj.StoreField %r, RangeIter.start, %box_start : Unit
+  %box_left = arith.Sub %len, 1 : I64
+  obj.StoreField %r, RangeIter.len, %box_left : Unit
   %box_i64 = call.Leaf @box_i64(%value) : O
   cf.Exit item(%box_i64)
 ^End:

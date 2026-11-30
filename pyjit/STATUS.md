@@ -49,7 +49,7 @@ The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
 the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`9f323c437ca`, pushed; merge checks green).
+branch `pyjit/tj92` (`29057fab919`, pushed; merge checks green).
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -61,15 +61,32 @@ branch `pyjit/tj92` (`9f323c437ca`, pushed; merge checks green).
   - the backend: an SSA trace IR with its verifier, a generated op table
     (47 ops in machine code, 205 called out of line), linear scan,
     x86-64 emission, exits that write the frame's homes, unwind and perf
-    map (BK).
-- Running: the join of recording, manager and backend into one path (JN);
-  templates and compilation from the log (TP); the optimizer's passes,
-  started on the backend's IR before TP lands (OS); reference-evaluator
-  coverage (RX).
-- Next: log replay, then side traces and calls once the optimizer lands.
+    map (BK);
+  - the join of recording, manager and backend into one path: a hot
+    backedge starts a recording, and a closed log is compiled and
+    installed (JN);
+  - templates from the register families and compilation from the log:
+    142 of 364 arms are traceable, and closed logs compile, install and
+    run (TP);
+  - effects name the fields they write; a bare `writes` is refused
+    outside rows that run Python (EF);
+  - reference-evaluator coverage: 275 arms covered, 77 uncovered and 12
+    mismatching on release, the mismatches from arms that read operands
+    their declarations do not state (RX).
+- The join's full suites pass with `PYTHON_JIT=always PYTHON_TRACE=always`
+  on release (176,221 tests) and assert.
+- Coverage is narrow: 13 of the 427 closed logs on the 29 kernels compile.
+  The rest are refused by frame events (calls), span operations with
+  word-constant lengths, vector arguments, `ForIter.Slot`, a lock edge in
+  `SetItem.ListIndex` and unlowered rows.
+- Running: the optimizer's passes (OS); named, typed operands in arm
+  signatures, so that an undeclared operand read cannot be written (OP).
+- Next: trace-compiler coverage of the refusals above (TX) after OS;
+  calls (CL) after OS and OP; leaves that declare their frame access (FA)
+  after OP; log replay; side traces.
 
-`PYTHON_TRACE` stays `off` by default until a join's full suites pass
-with it on.  Plan, rules and briefs: `E59/tj92`.
+`PYTHON_TRACE` stays `off` by default until timing of the default `on`
+mode shows tracing pays.  Plan, rules and briefs: `E59/tj92`.
 
 **Closed: ir91, the JIT design's preparation work, 2026-11-28 to
 2026-11-29.** The user

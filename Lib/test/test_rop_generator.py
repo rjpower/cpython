@@ -836,6 +836,20 @@ class TraceTemplateTests(unittest.TestCase):
                     self.assertTrue(any(op.code is rop_templates.Code.UNSUPPORTED
                                         for b in t.blocks for op in b.ops))
 
+    def test_a_refined_element_is_decoded_like_an_operand(self):
+        # PatternClass.Match reads its three parts as homes of the word; what
+        # keeps it untraceable is its row, which runs Python
+        t = self.tpls["PatternClass.Match"]
+        self.assertEqual(t.reason, "leaf.match_class runs Python (trace.Flush is not lowered)")
+        position = [p.operand for p in self.products.program.encodings["PatternClass"].placements
+                    ].index("parts")
+        elements = [o for o in t.operands if o.position == position]
+        self.assertEqual([(o.kind, o.bits, o.part) for o in elements], [("HOME", 12, 0)] * 3)
+        self.assertEqual(len({o.offset for o in elements}), 3)
+        for arm in ("BuildText.Template", "BuildText.Interpolation", "Call.Isinstance"):
+            with self.subTest(arm=arm):
+                self.assertNotIn("element", self.tpls[arm].reason)
+
     def test_backedge_is_not_expanded(self):
         # Its poll is trace.PollGuard and its counter is the copy's
         self.assertTrue(self.tpls["Jump.Warm"].backedge)
@@ -1578,6 +1592,139 @@ class FeedbackLayoutTests(unittest.TestCase):
                     self.assertIn(f"entry.{field}", declared, f"{x.c.symbol} reads {member}")
             checked += 1
         self.assertGreater(checked, 5)
+
+
+def mutated_program(filename: str, old: str, new: str) -> "rop_model.Program":
+    """The checked definitions with the first `old` of filename replaced"""
+    files = []
+    for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
+        text = path.read_text()
+        if path.name == filename:
+            assert old in text, old
+            text = text.replace(old, new, 1)
+        files.append(rop_syntax.parse(text, path.name))
+    return rop_check.check(files)
+
+
+class ArmSignatureTests(unittest.TestCase):
+    """An arm's signature (`arm F.A(args: [obj: Src])`): the elements of a
+    list it reads, admitted only at that length, and the declared types of
+    its operands"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.products = products()
+
+    def diagnostics(self, filename, old, new):
+        program = mutated_program(filename, old, new)
+        return [d.message for d in program.diagnostics]
+
+    def test_the_signature_names_the_elements_and_the_types(self):
+        arms = self.products.program.arms
+        (args,) = arms["Call.Isinstance"].signature
+        self.assertEqual(args.operand, "args")
+        self.assertEqual([e.name for e in args.elements], ["inst", "cls"])
+        (parts,) = arms["BuildText.Template"].signature
+        self.assertEqual([(e.name, e.test.builtin.name) for e in parts.elements],
+                         [("strings", "tuple"), ("interpolations", "tuple")])
+        (container,) = arms["AddElement.Append"].signature
+        self.assertEqual((container.operand, container.elements), ("container", None))
+        self.assertEqual(container.test.kind, rop_catalog.TestKind.exact)
+        (exc,) = arms["ExceptEnter.Install"].signature
+        self.assertEqual(exc.test.kind, rop_catalog.TestKind.exception)
+        (ids,) = arms["IntrinsicPair.Attr"].signature
+        self.assertEqual(ids.test.members, ("INTRINSIC_GETATTR", "INTRINSIC_SETATTR"))
+        # The printer writes the signature back
+        line = next(l for l in rop_print.print_file(rop_syntax.parse(
+            (ROOT / "Python" / "register_ops" / "calls.rop").read_text(), "calls.rop"
+        )).splitlines() if l.startswith("arm py.Call.Isinstance("))
+        self.assertTrue(line.startswith("arm py.Call.Isinstance(args: [inst: Src, cls: Src])"),
+                        line)
+
+    def test_an_over_long_refinement_is_refused(self):
+        # PatternClass's span count is a 12-bit field
+        many = ", ".join(f"e{i}: Src" for i in range(4096))
+        found = self.diagnostics(
+            "patterns.rop", "(parts: [subject: Src, cls: Src, names: Src<tuple>])",
+            f"(parts: [subject: Src, cls: Src, names: Src<tuple>, {many}])")
+        self.assertIn("parts names 4099 elements, but its count field holds at most 4095",
+                      found)
+
+    def test_a_refined_list_goes_to_a_row_only_with_its_count(self):
+        # A row that neither spends the list nor reads only its self slot
+        # gets the element values
+        found = self.diagnostics(
+            "calls.rop", "  %x = frame.Use obj : B\n  call.Leaf @call_len(%x)",
+            "  %pt = call.Leaf @python_target(%thread, %frame, fn, args) : Bool\n"
+            "  %x = frame.Use obj : B\n  call.Leaf @call_len(%x)")
+        self.assertEqual(found, ["python_target receives args, which the arm refines: pass "
+                                 "the element values it reads, not the list"])
+        # The retirements spend it, and the self-slot rows read the slot only
+        self.assertEqual(self.diagnostics("calls.rop", "", ""), [])
+
+    def test_an_element_is_borrowed(self):
+        found = self.diagnostics(
+            "calls.rop", "  %x = frame.Use obj : B\n  call.Leaf @call_len(%x)",
+            "  %x = own.Take obj : O\n  call.Leaf @call_len(%x)")
+        self.assertTrue(any("obj" in m and "element" in m for m in found), found)
+
+    def test_a_type_must_fit_its_operand(self):
+        found = self.diagnostics("displays.rop", "(container: Src<list>)",
+                                 "(container: Enum<IntrinsicId>{INTRINSIC_GETATTR})")
+        self.assertTrue(any("refines an Enum<IntrinsicId> operand" in m for m in found), found)
+        found = self.diagnostics("functions.rop", "{INTRINSIC_GETATTR, INTRINSIC_SETATTR}",
+                                 "{INTRINSIC_GETATTR, NOT_AN_ID}")
+        self.assertTrue(any("NOT_AN_ID is not a member of IntrinsicId" in m for m in found),
+                        found)
+        # A Maybe<Src> may be vacant, so its entry assert would read nothing
+        found = self.diagnostics("exceptions.rop", "arm py.Reraise.Origin(exc: Exception)",
+                                 "arm py.Reraise.Origin(lasti: Src<int>, exc: Exception)")
+        self.assertTrue(any("types a source home, not Maybe<Src>" in m for m in found), found)
+
+    def test_types_are_asserted_at_the_entry_and_change_nothing_else(self):
+        # Without the signature the arm's C is the same less its asserts,
+        # which a build without assertions compiles out
+        program = rop_verify.verified(mutated_program(
+            "displays.rop", "arm py.AddElement.Append(container: Src<list>)",
+            "arm py.AddElement.Append"))
+        self.assertEqual(program.diagnostics, ())
+        plain = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        for arm in ("AddElement.Append", "AddElement.Append_TT"):
+            with self.subTest(arm=arm):
+                typed = self.products.lowered[arm].body
+                untyped = plain.lowered[arm].body
+                asserts = [l for l in typed if l.startswith("assert(") and "Py_IS_TYPE" in l]
+                self.assertEqual(asserts, [
+                    "assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_A(ir_word)))) && "
+                    "Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_A("
+                    "ir_word)))), &PyList_Type));"])
+                self.assertEqual([l for l in typed if l not in asserts], untyped)
+
+    def test_an_element_is_read_from_its_place_in_the_list(self):
+        low = self.products.lowered["Call.Isinstance"]
+        self.assertIn("assert((_PyIR_CallSlotOperands(ir_word) - _PyIR_CallHasSelf(ir_word))"
+                      " == 2);", low.body)
+        self.assertIn("PyValue *const home_cls = &IR_SLOT(_PyIR_CallOperand(this_instr, "
+                      "_PyIR_CallHasSelf(ir_word) + 1));", low.decls)
+        body = "\n".join(self.products.lowered["PatternClass.Match"].body)
+        self.assertIn("assert(IR_B(ir_word) == 3);", body)
+
+    def test_the_generated_admission_refuses_a_site_of_the_wrong_length(self):
+        out = io.StringIO()
+        rop_generator.write_admission(out, self.products.program)
+        text = out.getvalue()
+        cases = dict(re.findall(r"((?:\s*case ROP_HANDLER_\w+:\n)+)\s*return ([^;]+);", text))
+        by_arm = {name: test for block, test in cases.items()
+                  for name in re.findall(r"ROP_HANDLER_(\w+)", block)}
+        self.assertEqual(by_arm["Call_Len"],
+                         "(_PyIR_CallSlotOperands(word) - _PyIR_CallHasSelf(word)) == 1")
+        self.assertEqual(by_arm["Call_Isinstance_TT"],
+                         "(_PyIR_CallSlotOperands(word) - _PyIR_CallHasSelf(word)) == 2")
+        self.assertEqual(by_arm["BuildText_InterpolationFormat"], "IR_B(word) == 3")
+        self.assertEqual(by_arm["SuperMethod_Builtin"].count("== 3"), 1)
+        # An arm without a refined list admits every word
+        self.assertNotIn("Call_Exact", by_arm)
+        self.assertIn("default:\n            return true;", text)
 
 
 class SyntaxFormTests(unittest.TestCase):

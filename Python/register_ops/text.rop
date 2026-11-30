@@ -37,28 +37,35 @@ leaf @join_text(parts: Span<Src>)
               "Drains nothing: its closes queue finalizers for a later drain point."
               "Writes: the items' homes (_PyRop_JoinText); the new string is unpublished.");
 
-leaf @build_interpolation(parts: Span<Src>, %flags: U8)
+leaf @build_interpolation(%value: B, %text: B, %flags: U8)
   cases(ok(%z: O), err(%e: Err))
-  effects(writes, allocates, raises, releases, runs_python)
-  spends(parts)
+  effects(allocates, raises, runs_python)
   c _PyRop_BuildInterpolation as value_or_null
   evidence(
-    review: "ceval_leaves.c _PyRop_BuildInterpolation: the owners of the parts, then"
-            "_PyInterpolation_BuildValue(value, str, flags >> 2, format or the empty string), as"
-            "BUILD_INTERPOLATION did.",
-    contract: "Every part is spent on every outcome. The value may be an inline number: the"
-              "interpolation holds its box. NULL with an exception set on failure.");
+    review: "ceval_leaves.c _PyRop_BuildInterpolation: _PyInterpolation_BuildValue(value, text,"
+            "flags >> 2, the empty string), as BUILD_INTERPOLATION without a format did.",
+    contract: "Both are borrowed. The value may be an inline number: the interpolation holds its"
+              "box. NULL with an exception set on failure.");
 
-leaf @build_template(parts: Span<Src>)
+leaf @build_interpolation_format(%value: B, %text: B, %format: B, %flags: U8)
   cases(ok(%z: O), err(%e: Err))
-  effects(writes, allocates, raises, releases, runs_python)
-  spends(parts)
+  effects(allocates, raises, runs_python)
+  c _PyRop_BuildInterpolationFormat as value_or_null
+  evidence(
+    review: "ceval_leaves.c _PyRop_BuildInterpolationFormat: _PyInterpolation_BuildValue(value, text,"
+            "flags >> 2, format), as BUILD_INTERPOLATION with a format did.",
+    contract: "All three are borrowed. The value may be an inline number: the interpolation holds"
+              "its box. NULL with an exception set on failure.");
+
+leaf @build_template(%strings: B, %interpolations: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, raises, runs_python)
   c _PyRop_BuildTemplate as value_or_null
   evidence(
-    review: "ceval_leaves.c _PyRop_BuildTemplate: the owners of the two tuples, then _PyTemplate_Build,"
-            "as BUILD_TEMPLATE did.",
-    contract: "Both parts are spent on every outcome; both are tuples the compiler built"
-              "(asserted). NULL with an exception set on failure.");
+    review: "ceval_leaves.c _PyRop_BuildTemplate: _PyTemplate_Build of the two tuples, as"
+            "BUILD_TEMPLATE did.",
+    contract: "Both are borrowed; both are tuples the compiler built. NULL with an exception set on"
+              "failure.");
 
 arm py.BuildText.Join shared select(join)
   effects(writes(Frame.slots), allocates, releases on (dst))
@@ -74,30 +81,57 @@ arm py.BuildText.Join shared select(join)
   cf.Exit next
 }
 
-arm py.BuildText.Interpolation shared select(interpolation)
+arm py.BuildText.Interpolation(parts: [value: Src, text: Src<str>]) shared select(interpolation)
   effects(writes, allocates, raises, releases on (dst), runs_python)
   feedback()
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @build_interpolation(parts, %flags) -> ok ^Finish, cold err ^Failed
+  %v = frame.Use value : B
+  %s = frame.Use text : B
+  call.Leaf @build_interpolation(%v, %s, %flags) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
-  cf.Raise py.BuildText.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.BuildText.Failed, %saved
 ^Finish(%z: O):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {dst = %z} retire [old dst] at py.BuildText.Done
   cf.Exit next
 }
 
-arm py.BuildText.Template shared select(template)
+arm py.BuildText.InterpolationFormat(parts: [value: Src, text: Src<str>, format: Src<str>]) shared select(interpolation_format)
   effects(writes, allocates, raises, releases on (dst), runs_python)
   feedback()
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @build_template(parts) -> ok ^Finish, cold err ^Failed
+  %v = frame.Use value : B
+  %s = frame.Use text : B
+  %f = frame.Use format : B
+  call.Leaf @build_interpolation_format(%v, %s, %f, %flags) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
-  cf.Raise py.BuildText.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.BuildText.Failed, %saved
 ^Finish(%z: O):
+  call.Leaf @retire_sources(parts) : Unit
+  frame.Publish {dst = %z} retire [old dst] at py.BuildText.Done
+  cf.Exit next
+}
+
+arm py.BuildText.Template(parts: [strings: Src<tuple>, interpolations: Src<tuple>]) shared select(template)
+  effects(writes, allocates, raises, releases on (dst), runs_python)
+  feedback()
+  exits(next, raise)
+{
+^entry:
+  %s = frame.Use strings : B
+  %i = frame.Use interpolations : B
+  call.Leaf @build_template(%s, %i) -> ok ^Finish, cold err ^Failed
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.BuildText.Failed, %saved
+^Finish(%z: O):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {dst = %z} retire [old dst] at py.BuildText.Done
   cf.Exit next
 }

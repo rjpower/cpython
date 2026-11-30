@@ -16,7 +16,7 @@ from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect,
                          FieldKind, Keeps, LayoutRole, LINEAR_HANDLES, LINEAR_SCHEMA_CTORS,
                          Mutability,
                          FrameRole, Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
-                         SchemaCtor, Slot, Wrap)
+                         SchemaCtor, Slot, TestKind, Wrap)
 
 
 @dataclass(frozen=True, slots=True)
@@ -758,6 +758,36 @@ class Over:
 
 
 @dataclass(frozen=True, slots=True)
+class OperandTest:
+    """A declared type of an arm operand (TestKind): `Src<T>` names the
+    builtin type, `Enum<E>{M, ...}` the enum and its members"""
+    kind: TestKind
+    builtin: BuiltinType | None = None
+    enum: str | None = None
+    members: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Element:
+    """One element of a refined list (`args: [obj: Src]`): a source home,
+    used like a family operand, with its declared type if any"""
+    name: str
+    test: OperandTest | None = None
+    span: SrcSpan = _span()
+
+
+@dataclass(frozen=True, slots=True)
+class Refinement:
+    """One operand of an arm's signature (`arm F.A(op: ...)`): the family
+    operand it refines, either to exactly the listed elements (an Args or
+    span operand) or to a declared type"""
+    operand: str
+    test: OperandTest | None = None
+    elements: tuple[Element, ...] | None = None
+    span: SrcSpan = _span()
+
+
+@dataclass(frozen=True, slots=True)
 class Arm:
     name: str
     region: Region
@@ -803,6 +833,10 @@ class Arm:
     # locals operand (rop_check.locals_operands): T, a temporary; L, a local.
     locals_over: Over | None = None
     locals: str | None = None
+    # The arm's signature: the family operands it refines (`arm
+    # F.A(args: [obj: Src], container: Src<list>)`); the others keep the
+    # family's types
+    signature: tuple[Refinement, ...] = ()
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)

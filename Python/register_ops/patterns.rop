@@ -97,8 +97,8 @@ point py.PatternClass.Failed(current, site, pending) keep() spent(parts) defs();
 
 point py.PatternClass.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
-// The subject, the class and the attribute names, read in their homes
-leaf @match_class(%count: U16, parts: Span<Src>)
+// The subject, the class and the tuple of attribute names
+leaf @match_class(%count: U16, %subject: B, %cls: B, %names: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchClass as value_or_null
@@ -122,13 +122,16 @@ leaf @retire_sources(s: Span<Src>)
               "Drains nothing: its closes queue finalizers for a later drain point."
               "Writes: the sources' homes, emptied by _PyFrame_TakeHome (_PyRop_RetireSources).");
 
-arm py.PatternClass.Match shared
+arm py.PatternClass.Match(parts: [subject: Src, cls: Src, names: Src<tuple>]) shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @match_class(%count, parts) -> ok ^Finish, cold err ^Failed
+  %s = frame.Use subject : B
+  %c = frame.Use cls : B
+  %n = frame.Use names : B
+  call.Leaf @match_class(%count, %s, %c, %n) -> ok ^Finish, cold err ^Failed
 ^Finish(%z: O):
   call.Leaf @retire_sources(parts) : Unit
   frame.Publish {dst = %z} retire [old dst] at py.PatternClass.Done
@@ -171,7 +174,7 @@ macro frame.MatchKeysAtOrigin(%a0: B, %a1: B)
   cf.Exit err(%e)
 }
 
-arm py.PatternKeys.Match shared
+arm py.PatternKeys.Match(keys: Src<tuple>) shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)

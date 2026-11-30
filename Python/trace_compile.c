@@ -778,6 +778,11 @@ decode_operands(compiler *c)
                 c->opd[i] = (uint64_t)((int64_t)c->entry->word + 1 + d);
                 break;
             }
+            case _PyTRACE_TPLOPD_CALL_HOME:
+                /* An element of a refined call list: borrowed only */
+                c->opd[i] = (uint64_t)_PyIR_CallOperand(w, _PyIR_CallHasSelf(w[0]) + o->offset);
+                c->opd_local[i] = 0;
+                break;
             default:
                 c->opd[i] = v;
         }
@@ -2230,6 +2235,10 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
             int64_t d = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(v << (64 - o->bits)),
                                                   64 - o->bits);
             e->opd[i] = (uint64_t)((int64_t)word + 1 + d);
+        }
+        else if (o->kind == _PyTRACE_TPLOPD_CALL_HOME) {
+            e->opd[i] = (uint64_t)_PyIR_CallOperand(w, _PyIR_CallHasSelf(w[0]) + o->offset);
+            e->opd_local[i] = 0;
         }
         else {
             e->opd[i] = v;

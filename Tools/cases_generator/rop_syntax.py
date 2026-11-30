@@ -20,8 +20,8 @@ from lexer import Token
 from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
-                         SchemaCtor, Wrap)
-from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
+                         SchemaCtor, TestKind, Wrap)
+from rop_model import (Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
@@ -433,6 +433,9 @@ class Parser:
         start = self.take()
         name = self.instr("an arm name")
         self.where = name.text
+        signature: tuple[Refinement, ...] = ()
+        if self.accept("("):
+            signature = self.nonempty(")", self.refinement)
         completion: str | None = None
         if self.accept("completion"):
             self.expect("(")
@@ -464,7 +467,47 @@ class Parser:
         graph = self.graph()
         return Arm(name.text, region, contract, graph, start.span, select, entry, observes,
                    completion, trailing, gates, over, chain=chain,
-                   locals_over=locals_over)
+                   locals_over=locals_over, signature=signature)
+
+    def refinement(self) -> Refinement:
+        """`op: [e: T, ...]`, a list's exact elements, or `op: T`, a declared
+        type (TestKind)"""
+        name = self.ident("a family operand")
+        self.expect(":")
+        if self.accept("["):
+            elements = self.nonempty("]", self.element)
+            return Refinement(name.text, elements=elements, span=name.span)
+        return Refinement(name.text, test=self.operand_test(), span=name.span)
+
+    def element(self) -> Element:
+        name = self.ident("an element name")
+        self.expect(":")
+        if self.peek("Src") and not self.peek("<", 1):
+            self.take()
+            return Element(name.text, None, name.span)
+        return Element(name.text, self.operand_test(), name.span)
+
+    def operand_test(self) -> OperandTest:
+        """`Src<T>`, `Index`, `Exception` or `Enum<E>{M, ...}`"""
+        tok = self.ident("a declared operand type")
+        if tok.text == "Src":
+            self.expect("<")
+            builtin = self.builtin_type()
+            self.expect(">")
+            return OperandTest(TestKind.exact, builtin=builtin)
+        if tok.text == TestKind.index.value:
+            return OperandTest(TestKind.index)
+        if tok.text == TestKind.exception.value:
+            return OperandTest(TestKind.exception)
+        if tok.text == "Enum":
+            self.expect("<")
+            enum = self.ident("an enum name").text
+            self.expect(">")
+            self.expect("{")
+            members = self.nonempty("}", lambda: self.ident("an enum member").text)
+            return OperandTest(TestKind.members, enum=enum, members=members)
+        raise self.error(f"'{tok.text}' is not a declared operand type (Src<T>, Index, "
+                         "Exception, Enum<E>{...})", tok)
 
     def over(self) -> Over:
         """`over(operand: M1, M2[; rest])`, or `over(locals: [M.]TL, ...;

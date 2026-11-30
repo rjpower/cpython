@@ -289,6 +289,25 @@ fact obj.EntryIn(%k: Obj<DictKeys>, %i: U32) {
   cf.Exit %in
 }
 
+// v is an exception instance: an object whose type has the
+// BaseException-subclass flag (PyExceptionInstance_Check)
+fact obj.IsException(%v: B)
+  implies(val.IsObject(v)) {
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %flags = obj.LoadField %type, Type.flags : U64
+  %base_exception_flag = obj.BaseExceptionFlag : U64
+  %subclass = arith.And %flags, %base_exception_flag : U64
+  %is_exception = arith.Ne %subclass, 0 : Bool
+  cf.Exit %is_exception
+^No:
+  cf.Exit false
+}
+
 // o is a type: its type has the type-subclass flag (PyType_Check)
 fact obj.IsType(%o: Obj) {
 ^entry:

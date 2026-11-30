@@ -4,6 +4,8 @@
 const obj.HeapTypeFlag: U64 c Py_TPFLAGS_HEAPTYPE = 512;
 // Py_TPFLAGS_TYPE_SUBCLASS: Type.flags of type and of every metaclass
 const obj.TypeSubclassFlag: U64 c Py_TPFLAGS_TYPE_SUBCLASS = 2147483648;
+// Py_TPFLAGS_BASE_EXC_SUBCLASS: Type.flags of BaseException and its subclasses
+const obj.BaseExceptionFlag: U64 c Py_TPFLAGS_BASE_EXC_SUBCLASS = 1073741824;
 
 // The kinds of a keys object (DictKeys.kind)
 const obj.DictKeysGeneral: U8 c DICT_KEYS_GENERAL = 0;

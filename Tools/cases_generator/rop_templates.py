@@ -105,7 +105,9 @@ FREQ = {Freq.normal: 0, Freq.likely: 1, Freq.cold: 2}
 NO_BLOCK = 0xFFFF
 NO_TRAIL = 0xFF
 NO_VALUE = 0xFFFF
-OPERAND_KINDS = ("HOME", "IMM", "FLAG", "TARGET", "FB")
+# CALL_HOME: an element of a refined Args (`args: [obj: Src]`), whose place
+# among the call's operands follows the self slot when the word has one
+OPERAND_KINDS = ("HOME", "IMM", "FLAG", "TARGET", "FB", "CALL_HOME")
 
 # The byte offset of InlineValues.values in its C struct: a slot view's word
 # at byte offset k of an object is element 0 of the values of a struct that
@@ -151,7 +153,7 @@ class TplBlock:
 @dataclass
 class Operand:
     """A family operand that the template reads, decoded from the word"""
-    kind: str                    # HOME, IMM, FLAG, TARGET, FB
+    kind: str                    # HOME, IMM, FLAG, TARGET, FB, CALL_HOME
     position: int                # its position in the family's placements
     offset: int                  # bit offset of its field in the word image
     bits: int
@@ -307,6 +309,8 @@ class Builder:
     def operand(self, name: str) -> int:
         """The index of a family operand (or a group projection) in the
         template's operand table"""
+        if name in self.low.elements:
+            return self.element_operand(name)
         group, part = self.low.parts.get(name, (name, 0))
         p = self.low.placements[group]
         position = list(self.low.placements).index(group)
@@ -345,6 +349,34 @@ class Builder:
         self.tpl.operands.append(Operand(kind, position, offset, bits, part, local, flag))
         return self.operand_index[key]
 
+    def element_operand(self, name: str) -> int:
+        """The index of an element of a refined list, decoded like a family
+        operand: its home from the word.  A span's element sits at a fixed
+        field when no span comes before it (_PyIR_SpanElementAt); an Args's
+        is CALL_HOME, the operand after the self slot if the word has one.
+        An element is borrowed only (rop_check), so its slot class, which
+        only a take or a write reads, is left as a temporary's."""
+        if (name, 0) in self.operand_index:
+            return self.operand_index[(name, 0)]
+        e = self.low.elements[name]
+        names = list(self.low.placements)
+        position = names.index(e.operand)
+        if self.low.is_span_operand(e.operand):
+            if any(self.low.is_span_operand(n) for n in names[:position]):
+                raise Untraceable(f"the operand {name} is an element after another span")
+            nhead, j = len(self.low.enc.elements), e.index
+            if j < nhead:
+                offset = 16 + 12 * (4 - nhead + j)
+            else:
+                j -= nhead
+                offset = 64 * (1 + self.low.enc.words + j // 4) + 16 + 12 * (j % 4)
+            op = Operand("HOME", position, offset, 12, 0, 2, 0)
+        else:
+            op = Operand("CALL_HOME", position, e.index, 12, 0, 2, 0)
+        self.operand_index[(name, 0)] = len(self.tpl.operands)
+        self.tpl.operands.append(op)
+        return self.operand_index[(name, 0)]
+
     def const(self, expr: str) -> tuple[Arg, int]:
         return (Arg.CONST, self.pool.const(expr))
 
@@ -360,6 +392,8 @@ class Builder:
         n = e.name
         if n in self.values:
             return (Arg.VALUE, self.values[n])
+        if n in self.low.elements:
+            raise Untraceable(f"a row reads the home {n} by address")
         if n in self.fg.types and n not in self.low.placements and n not in self.low.parts \
                 and n not in ("thread", "frame", "site"):
             # A value defined later in block order: number it now

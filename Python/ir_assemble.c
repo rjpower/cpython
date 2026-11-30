@@ -1301,6 +1301,9 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, int reachable, _PyIRWord *word)
     int flags = call_role_flags(op);
     *word = IR_WORD(op->handler | flags,
                     fields[0], fields[1], fields[2], fields[3]);
+    // A statically selected arm that refines a list has the length it
+    // declares (an adaptive family's entry admits every word)
+    assert(_PyRop_ArmAdmits(op->handler, *word));
     return SUCCESS;
 }
 

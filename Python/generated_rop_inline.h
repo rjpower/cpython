@@ -404,6 +404,8 @@ static_assert((Py_TPFLAGS_HEAPTYPE) == 512,
               "const obj.HeapTypeFlag: Py_TPFLAGS_HEAPTYPE is not 512");
 static_assert((Py_TPFLAGS_TYPE_SUBCLASS) == 2147483648,
               "const obj.TypeSubclassFlag: Py_TPFLAGS_TYPE_SUBCLASS is not 2147483648");
+static_assert((Py_TPFLAGS_BASE_EXC_SUBCLASS) == 1073741824,
+              "const obj.BaseExceptionFlag: Py_TPFLAGS_BASE_EXC_SUBCLASS is not 1073741824");
 static_assert((DICT_KEYS_GENERAL) == 0,
               "const obj.DictKeysGeneral: DICT_KEYS_GENERAL is not 0");
 static_assert((DICT_KEYS_UNICODE) == 1,

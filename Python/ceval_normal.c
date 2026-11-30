@@ -65,16 +65,11 @@ _PyRop_TypeHasFlag(int kind, PyValueBorrow v)
     return (PyValue_TYPE(v)->tp_flags & flag) != 0;
 }
 
-/* The operands are read in their homes: the subject, the class and the
- * tuple of attribute names */
+/* The subject, the class and the tuple of attribute names */
 PyValue
-_PyRop_MatchClass(int count, const _PyRopSpan *parts)
+_PyRop_MatchClass(int count, PyValueBorrow subject, PyValueBorrow type,
+                  PyValueBorrow names)
 {
-    _PyRopSrcs s = _PyRop_SrcsOfSpan(parts);
-    assert(s.n == 3);
-    PyValueBorrow subject = PyValue_Borrow(*s.home[0]);
-    PyValueBorrow type = PyValue_Borrow(*s.home[1]);
-    PyValueBorrow names = PyValue_Borrow(*s.home[2]);
     assert(PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(names)));
     PyThreadState *tstate = _PyThreadState_GET();
     PyObject *attrs_o = _PyEval_MatchClass(tstate, subject, type, count,

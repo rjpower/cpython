@@ -817,6 +817,12 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
     if (is_shared_entry(h)) {
         return -1;
     }
+    if (!_PyRop_ArmAdmits(handler, FT_ATOMIC_LOAD_UINT64_RELAXED(*instr))) {
+        /* The word's lists do not have the lengths the candidate's signature
+         * declares: the site backs off, as for a refused classification */
+        set_counter(h, adaptive_counter_backoff(load_counter(h)));
+        return -1;
+    }
     /* A nomination that does not change the word still consumes the
      * attempt, so the site does not sample again at once */
     set_counter(h, adaptive_counter_cooldown());
@@ -2891,10 +2897,10 @@ call_classify_bound_general(_PyFbCall *fb, PyFunctionObject *func)
 }
 
 /* The old specialize_c_call: a builtin function by its call flags.  nargs
- * counts the arguments that the callee receives, oparg those the word gives
- * without its self slot. */
+ * counts the arguments that the callee receives; whether the word's operands
+ * fit a fixed-length arm is that arm's declared admission (_PyRop_ArmAdmits). */
 static int
-call_classify_c_function(PyObject *callable, int nargs, int oparg)
+call_classify_c_function(PyObject *callable, int nargs, _PyIRWord word)
 {
     PyInterpreterState *interp = _PyInterpreterState_GET();
     if (PyCFunction_GET_FUNCTION(callable) == NULL) {
@@ -2905,11 +2911,13 @@ call_classify_c_function(PyObject *callable, int nargs, int oparg)
             if (nargs != 1) {
                 return CALL_CASE_OTHER;
             }
-            return callable == interp->callable_cache.len && oparg == 1
+            return callable == interp->callable_cache.len &&
+                   _PyRop_ArmAdmits(ROP_HANDLER_Call_Len, word)
                 ? CALL_CASE_LEN : CALL_CASE_BUILTIN_O;
         case METH_FASTCALL:
             return nargs == 2 && callable == interp->callable_cache.isinstance &&
-                   oparg == 2 ? CALL_CASE_ISINSTANCE : CALL_CASE_BUILTIN_FAST;
+                   _PyRop_ArmAdmits(ROP_HANDLER_Call_Isinstance, word)
+                ? CALL_CASE_ISINSTANCE : CALL_CASE_BUILTIN_FAST;
         case METH_FASTCALL | METH_KEYWORDS:
         case METH_VALUE | METH_KEYWORDS:
             return CALL_CASE_BUILTIN_FAST_KEYWORDS;
@@ -2918,11 +2926,12 @@ call_classify_c_function(PyObject *callable, int nargs, int oparg)
         case METH_VALUE | METH_O:
             // len() and isinstance() are METH_VALUE since core Clinic emits
             // values; every other value builtin calls the value vectorcall
-            if (nargs == 1 && oparg == 1 && callable == interp->callable_cache.len) {
+            if (nargs == 1 && callable == interp->callable_cache.len &&
+                _PyRop_ArmAdmits(ROP_HANDLER_Call_Len, word)) {
                 return CALL_CASE_LEN;
             }
-            if (nargs == 2 && oparg == 2 &&
-                callable == interp->callable_cache.isinstance) {
+            if (nargs == 2 && callable == interp->callable_cache.isinstance &&
+                _PyRop_ArmAdmits(ROP_HANDLER_Call_Isinstance, word)) {
                 return CALL_CASE_ISINSTANCE;
             }
             return CALL_CASE_BUILTIN_FAST;
@@ -2963,21 +2972,20 @@ call_classify_descriptor(PyMethodDescrObject *descr, PyValue self, int nargs,
     }
 }
 
-/* The old specialize_class_call's builtin types: the three types with a
- * handler of one argument, else any type with a vectorcall */
+/* The old specialize_class_call's builtin types: the three types with an
+ * arm of one argument, where the word admits it, else any type with a
+ * vectorcall.  The caller has refused a present self. */
 static int
-call_classify_builtin_class(PyTypeObject *tp, int nargs, int oparg)
+call_classify_builtin_class(PyTypeObject *tp, _PyIRWord word)
 {
-    if (nargs == 1 && oparg == 1) {
-        if (tp == &PyUnicode_Type) {
-            return CALL_CASE_STR_1;
-        }
-        if (tp == &PyType_Type) {
-            return CALL_CASE_TYPE_1;
-        }
-        if (tp == &PyTuple_Type) {
-            return CALL_CASE_TUPLE_1;
-        }
+    if (tp == &PyUnicode_Type && _PyRop_ArmAdmits(ROP_HANDLER_Call_Str1, word)) {
+        return CALL_CASE_STR_1;
+    }
+    if (tp == &PyType_Type && _PyRop_ArmAdmits(ROP_HANDLER_Call_Type1, word)) {
+        return CALL_CASE_TYPE_1;
+    }
+    if (tp == &PyTuple_Type && _PyRop_ArmAdmits(ROP_HANDLER_Call_Tuple1, word)) {
+        return CALL_CASE_TUPLE_1;
     }
     return tp->tp_vectorcall != NULL ? CALL_CASE_BUILTIN_CLASS : CALL_CASE_OTHER;
 }
@@ -3074,7 +3082,7 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
     }
     int oparg = (int)IR_C(word) - _PyIR_CallHasSelf(word);
     if (PyCFunction_CheckExact(callable)) {
-        return call_classify_c_function(callable, nargs, oparg);
+        return call_classify_c_function(callable, nargs, word);
     }
     if (Py_IS_TYPE(callable, &PyMethodDescr_Type)) {
         return call_classify_descriptor(
@@ -3102,7 +3110,7 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
     if (PyType_Check(callable)) {
         PyTypeObject *tp = (PyTypeObject *)callable;
         if (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) {
-            return call_classify_builtin_class(tp, nargs, oparg);
+            return call_classify_builtin_class(tp, word);
         }
         return call_classify_class(fb, tp) ? CALL_CASE_INIT : CALL_CASE_OTHER;
     }

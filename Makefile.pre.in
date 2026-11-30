@@ -1554,6 +1554,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_template.h \
 		$(srcdir)/Include/internal/pycore_time.h \
 		$(srcdir)/Include/internal/pycore_token.h \
+		$(srcdir)/Include/internal/pycore_trace_facts.h \
 		$(srcdir)/Include/internal/pycore_trace_ir.h \
 		$(srcdir)/Include/internal/pycore_trace_pass.h \
 		$(srcdir)/Include/internal/pycore_trace_ops.h \

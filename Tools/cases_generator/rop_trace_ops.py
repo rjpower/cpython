@@ -12,8 +12,10 @@ dialect, a closed catalog here.  It writes two products:
   includes: a descriptor per op (operand and result representations, the
   cases' payload representations, effects, lowering, and what the optimizer
   reads of the contract: the fields it writes, the operands it spends,
-  whether its result is a new object, the facts a `test` row establishes),
-  a descriptor per
+  whether its result is a new object), its facts (what it requires of its
+  operands, what each case ensures of its payload or its operands, and what
+  a `test` row's true result establishes), the facts' implications, a
+  descriptor per
   field (offset, width, signedness, shape), and the out-of-line copy of
   each row, MACHINE rows included (the backend calls the others; the log
   compiler folds and evaluates through all of them): a SysV function of the row's C
@@ -32,17 +34,18 @@ from dataclasses import dataclass
 from typing import TextIO
 
 from generators_common import write_header as write_generated_header
-from rop_catalog import (CONVENTIONS, CReturn, CSource, Effect, Handle, RowKind, Scalar,
-                         SchemaCtor, Wrap)
+from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, Effect, Handle, RowKind,
+                         Scalar, SchemaCtor, Wrap)
 from rop_cgen import TOKENS, Unsupported, c_type, row_signature, value_span
 from rop_check import Program, allocator_name, is_args
 from rop_eval_table import INTEGERS, result_c_type, test_c
-from rop_model import (ArrayKind, Cases, Extern, GuardedKind, HandleType, InlineKind, Layout,
-                       LayoutField, LayoutType, PtrKind, ScalarType, SchemaType, Type,
-                       WordKind, WrapType)
+from rop_model import (RESULT_CASE, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
+                       InlineKind, Layout, LayoutField, LayoutType, PtrKind, ScalarType,
+                       SchemaType, Type, WordKind, WrapType)
 import rop_layouts
-from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBER, IS_OBJECT,
-                       IS_TAGGED_INDEX, PRESENT)
+from rop_facts import (INT_OUTSIDE_INLINE, IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT,
+                       IS_INLINE_NUMBER, IS_OBJECT, IS_TAGGED_INDEX, NOT_NAN, PRESENT,
+                       UNCOUNTED, FactT, implied)
 
 
 class Rep(enum.Enum):
@@ -372,6 +375,10 @@ class Entry:
     spends: int = 0             # bit i: it takes the owner of operand i
     fresh: bool = False         # case 0's payload is a new object (obj.Allocate)
     tests: tuple = ()           # its declared test facts (test_facts)
+    requires: tuple = ()        # its required facts (row_requires)
+    ensures: tuple = ()         # its result and case facts (row_ensures)
+    # Its declared facts that the trace's facts cannot state (fact texts)
+    unchecked: tuple[str, ...] = ()
     # No effects, no feedback, and not a leaf unless a `pure leaf`: equal
     # operands give an equal result (jit.md 3.7), so it folds and CSEs
     pure: bool = False
@@ -419,8 +426,10 @@ def row_spends(x: Extern) -> int:
 
 
 class Fact(enum.IntEnum):
-    """The facts of a row's declared `test(...)` that a log entry's operand
-    facts decide (_PyTRACE_FACT_*)"""
+    """The facts of a value that a trace states (_PyTRACE_FACT_*): facts of
+    the value itself, never of memory, so none is killed once it holds.
+    IMMORTAL is no declared fact: a word that owns no count and is no
+    number, what an exact type in rop_facts.UNCOUNTED implies, and NULL."""
     INLINE_INT = 1
     INLINE_FLOAT = 2
     INLINE_NUMBER = 3
@@ -428,11 +437,116 @@ class Fact(enum.IntEnum):
     TAGGED_INDEX = 5
     PRESENT = 6
     EXACT = 7
+    INT_OUTSIDE = 8
+    NOT_NAN = 9
+    IMMORTAL = 10
 
 
 FACTS = {IS_INLINE_INT: Fact.INLINE_INT, IS_INLINE_FLOAT: Fact.INLINE_FLOAT,
          IS_INLINE_NUMBER: Fact.INLINE_NUMBER, IS_OBJECT: Fact.OBJECT,
-         IS_TAGGED_INDEX: Fact.TAGGED_INDEX, PRESENT: Fact.PRESENT, IS_EXACT: Fact.EXACT}
+         IS_TAGGED_INDEX: Fact.TAGGED_INDEX, PRESENT: Fact.PRESENT, IS_EXACT: Fact.EXACT,
+         INT_OUTSIDE_INLINE: Fact.INT_OUTSIDE, NOT_NAN: Fact.NOT_NAN}
+NAMES = {f: n for n, f in FACTS.items()}
+
+# The subject of a case's fact that is the case's payload
+RESULT = 0xFF
+
+
+def fact_text(f: FactUse) -> str:
+    return f"{f.fact}({', '.join(f.subjects)}{', ' + f.type_arg.name if f.type_arg else ''})"
+
+
+def type_symbol(f: FactUse) -> str | None:
+    return f.type_arg.value if f.type_arg is not None else None
+
+
+def row_requires(x: Extern) -> tuple[tuple, tuple[str, ...]]:
+    """Row x's `requires(...)` as (fact, the operand's index among the
+    copy's operands, the exact type's C symbol or None), and the texts of
+    those the trace's facts cannot state"""
+    wired = [p.name for p in wired_params(x)]
+    out, unchecked = [], []
+    for f in x.contract.requires:
+        if f.fact in FACTS and len(f.subjects) == 1 and f.subjects[0] in wired:
+            out.append((FACTS[f.fact], wired.index(f.subjects[0]), type_symbol(f)))
+        else:
+            unchecked.append(f"requires {fact_text(f)}")
+    return tuple(out), tuple(unchecked)
+
+
+def case_names(x: Extern) -> list[str]:
+    """The row's cases by their position in the table (rop_trace_ops.copy_lines)"""
+    if isinstance(x.result, Cases):
+        return [c.name for c in x.result.cases]
+    return [RESULT_CASE]
+
+
+def row_ensures(x: Extern) -> tuple[tuple, tuple[str, ...]]:
+    """Row x's `ensures(...)` as (case, fact, subject, the exact type's C
+    symbol or None): the subject RESULT is the case's payload, which the
+    fact holds of whenever the row gives it; an operand's index is a fact
+    the case's guard establishes of the operand.  With the texts of those
+    the trace's facts cannot state."""
+    wired = [p.name for p in wired_params(x)]
+    names = case_names(x)
+    payload = {RESULT_CASE: RESULT_CASE}
+    if isinstance(x.result, Cases):
+        payload = {c.name: c.params[0].name for c in x.result.cases if len(c.params) == 1}
+    out, unchecked = [], []
+    for ef in x.contract.ensures:
+        f = ef.fact
+        subject = None
+        if len(f.subjects) == 1 and ef.edge in names:
+            if payload.get(ef.edge) == f.subjects[0]:
+                subject = RESULT
+            elif f.subjects[0] in wired:
+                subject = wired.index(f.subjects[0])
+        if f.fact not in FACTS or subject is None:
+            unchecked.append(f"ensures {ef.edge}.{fact_text(f)}")
+            continue
+        out.append((names.index(ef.edge), FACTS[f.fact], subject, type_symbol(f)))
+    return tuple(out), tuple(unchecked)
+
+
+def fact_implies(program: Program, fact: Fact) -> tuple[frozenset[Fact], BuiltinType | None]:
+    """The facts a fact of a value implies (lib/facts.rop), itself
+    included, and the exact type it implies; for EXACT, those of every
+    exact type (exact_implies adds the type's own).  A fact that implies
+    one in UNCOUNTED implies IMMORTAL unless it is an inline number's."""
+    if fact is Fact.IMMORTAL:
+        return frozenset({Fact.IMMORTAL}), None
+    if fact is Fact.EXACT:
+        return frozenset({Fact.EXACT, Fact.PRESENT}), None
+    out, exact = {fact}, None
+    for g in implied(program.layouts.facts, FactT(NAMES[fact], None, ("v",))):
+        if g.subjects != ("v",) or g.fact not in FACTS:
+            continue
+        if g.fact == IS_EXACT:
+            out.add(Fact.EXACT)
+            exact = g.type_arg
+        else:
+            out.add(FACTS[g.fact])
+    return frozenset(out), exact
+
+
+def exact_implies(program: Program, t: BuiltinType) -> frozenset[Fact]:
+    """What obj.IsExact(v, t) implies (lib/facts.rop: an object unless t is
+    inline), and IMMORTAL for a type in rop_facts.UNCOUNTED"""
+    out = {Fact.EXACT}
+    for g in implied(program.layouts.facts, FactT(IS_EXACT, t, ("v",))):
+        if g.subjects == ("v",) and g.fact in FACTS and g.fact != IS_EXACT:
+            out.add(FACTS[g.fact])
+    if (IS_EXACT, t) in UNCOUNTED:
+        out.add(Fact.IMMORTAL)
+    return frozenset(out)
+
+
+def uncounted_facts() -> frozenset[Fact]:
+    """The facts of a value that owns no count: rop_facts.UNCOUNTED's
+    untyped facts, IMMORTAL for its exact types, and a tagged index, a word
+    with no object"""
+    return frozenset({FACTS[f] for f, t in UNCOUNTED if t is None}
+                     | {Fact.IMMORTAL, Fact.TAGGED_INDEX})
 
 
 def test_facts(x: Extern) -> tuple[tuple[Fact, int, str | None], ...]:
@@ -478,7 +592,10 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
             refused.append(f"{name}: {e}")
             entries.append(Entry(name, (), (Rep.NONE,), effects, Lowering.NONE, **contract))
             continue
+        requires, unchecked_r = row_requires(x)
+        ensures, unchecked_e = row_ensures(x)
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
+                        requires=requires, ensures=ensures, unchecked=unchecked_r + unchecked_e,
                         sets=allocator_set(program, allocators.get(x.name)),
                         pure=not effects and not x.contract.feedback
                         and (x.kind is not RowKind.leaf or x.pure),
@@ -574,16 +691,31 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
     for lay, f in fields(program):
         out.write(f"    {field_id(lay.name, f.name)},\n")
     out.write("    _PyTRACE_FIELD_COUNT\n} _PyTraceFieldId;\n\n")
-    out.write("/* The facts of a row's declared test(...) (_PyTraceOpInfo.tests) */\n"
+    out.write("/* The facts of a value that a trace states (rop_trace_ops.Fact), and\n"
+              " * their bits in a fact set; the subject of a case's fact that is its\n"
+              " * payload; the facts of a value that owns no count */\n"
               "enum {\n" + "".join(f"    _PyTRACE_FACT_{f.name} = {int(f)},\n" for f in Fact)
-              + "};\n\n")
+              + f"    _PyTRACE_FACT_COUNT = {max(Fact) + 1},\n"
+              + f"    _PyTRACE_FACT_RESULT = {RESULT:#x},\n"
+              + "};\n"
+              + f"#define _PyTRACE_FACTS_UNCOUNTED ({facts_mask(uncounted_facts())})\n\n")
     out.write("/* The most operands, cases and test facts of any op, and the words of\n"
               " * a field bitset */\n"
               f"#define _PyTRACE_MAX_ARGS {max(len(e.args) for e in entries)}\n"
               f"#define _PyTRACE_MAX_CASES {max(len(e.cases) for e in entries)}\n"
               f"#define _PyTRACE_MAX_TESTS {max(1, *(len(e.tests) for e in entries))}\n"
-              f"#define _PyTRACE_FIELD_WORDS {field_words(program)}\n\n"
+              f"#define _PyTRACE_MAX_REQUIRES {max(1, *(len(e.requires) for e in entries))}\n"
+              f"#define _PyTRACE_MAX_ENSURES {max(1, *(len(e.ensures) for e in entries))}\n"
+              f"#define _PyTRACE_FIELD_WORDS {field_words(program)}\n"
+              f"#define _PyTRACE_EXACT_TYPES {len(exact_types(program))}\n\n"
               "#endif  /* !Py_INTERNAL_TRACE_OPS_H */\n")
+
+
+def exact_types(program: Program) -> list[BuiltinType]:
+    """The builtin types whose obj.IsExact implies more or less than an
+    object: the inline ones and those in rop_facts.UNCOUNTED"""
+    return [t for t in BuiltinType
+            if exact_implies(program, t) != {Fact.EXACT, Fact.PRESENT, Fact.OBJECT}]
 
 
 def field_words(program: Program) -> int:
@@ -600,6 +732,27 @@ def writes_text(writes: frozenset[int] | None, nwords: int) -> str:
 
 def reps_text(reps: tuple[Rep, ...]) -> str:
     return "{" + ", ".join(f"_PyTRACE_REP_{r.name}" for r in reps) + "}" if reps else "{0}"
+
+
+def facts_mask(facts) -> str:
+    return " | ".join(f"(1 << _PyTRACE_FACT_{f.name})" for f in sorted(facts)) or "0"
+
+
+def requires_text(requires) -> str:
+    if not requires:
+        return "{{0}}"
+    return "{" + ", ".join(
+        f"{{_PyTRACE_FACT_{f.name}, {i}, {f'(const void *)&{ty}' if ty else 'NULL'}}}"
+        for f, i, ty in requires) + "}"
+
+
+def ensures_text(ensures) -> str:
+    if not ensures:
+        return "{{0}}"
+    return "{" + ", ".join(
+        f"{{{case}, _PyTRACE_FACT_{f.name}, {subject:#x}, "
+        f"{f'(const void *)&{ty}' if ty else 'NULL'}}}"
+        for case, f, subject, ty in ensures) + "}"
 
 
 def tests_text(tests) -> str:
@@ -636,7 +789,22 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
                   f'{call}, {len(e.tests)}, {tests_text(e.tests)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
-                  f'{int(e.pure)}, {int(e.frame_args)}, {sets_text(e.sets)}}},\n')
+                  f'{int(e.pure)}, {int(e.frame_args)}, {sets_text(e.sets)}, '
+                  f'{len(e.requires)}, {requires_text(e.requires)}, '
+                  f'{len(e.ensures)}, {ensures_text(e.ensures)}}},\n')
+    out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
+              " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
+              "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")
+    for f in Fact:
+        facts, exact = fact_implies(program, f)
+        ty = f"(const void *)&{exact.value}" if exact is not None else "NULL"
+        name = NAMES.get(f, f.name.lower())
+        out.write(f'    [_PyTRACE_FACT_{f.name}] = {{"{name}", {facts_mask(facts)}, {ty}}},\n')
+    out.write("};\n\n/* What obj.IsExact(v, T) implies of the types where it is more than\n"
+              " * an object (rop_trace_ops.exact_implies); every other type: an object */\n"
+              "const _PyTraceExactInfo _PyTrace_ExactTypes[_PyTRACE_EXACT_TYPES] = {\n")
+    for t in exact_types(program):
+        out.write(f"    {{(const void *)&{t.value}, {facts_mask(exact_implies(program, t))}}},\n")
     out.write("};\n\nconst _PyTraceFieldInfo _PyTrace_Fields[_PyTRACE_FIELD_COUNT] = {\n")
     for lay, f in fields(program):
         shape = field_shape(f.kind)
@@ -659,3 +827,9 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     if refused:
         out.write("\n/* Rows with no lowering:\n" + "\n".join(f" * {s}" for s in refused)
                   + "\n */\n")
+    unchecked = [f"{e.name}: {u}" for e in entries if e.lowering is not Lowering.NONE
+                 for u in e.unchecked]
+    if unchecked:
+        out.write("\n/* Facts of lowered rows that the trace's facts do not state, so the\n"
+                  " * trace verifier does not check them:\n"
+                  + "\n".join(f" * {s}" for s in unchecked) + "\n */\n")

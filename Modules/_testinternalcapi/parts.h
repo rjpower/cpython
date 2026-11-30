@@ -40,7 +40,6 @@ PyObject *_PyTestCapi_TraceOptStats(const struct _PyTraceOptStats *s);
 struct _PyTraceIR *_PyTestCapi_TraceBuild(PyObject *instructions, PyObject *snapshots,
                                           int kernel);
 extern const char *const _PyTestCapi_TraceReps[];
-extern const char *const _PyTestCapi_TraceKinds[];
 extern const char *const _PyTestCapi_TraceOwns[];
 extern const char *const _PyTestCapi_TraceSnaps[];
 

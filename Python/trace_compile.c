@@ -193,7 +193,7 @@ failed(compiler *c)
 /* ---- Emission, folding and CSE ---------------------------------------- */
 
 static _PyTraceRef
-emit(compiler *c, int op, uint8_t rep, uint8_t kind, uint8_t own, _PyTraceRef keeper,
+emit(compiler *c, int op, uint8_t rep, uint8_t own, _PyTraceRef keeper,
      uint16_t snap, uint16_t field, int64_t imm, const _PyTraceRef *args, int nargs)
 {
     if (failed(c)) {
@@ -201,7 +201,7 @@ emit(compiler *c, int op, uint8_t rep, uint8_t kind, uint8_t own, _PyTraceRef ke
         return _PyTRACE_NO_REF;
     }
     _PyTraceIns proto = {
-        .op = (uint16_t)op, .rep = rep, .kind = kind, .own = own, .nargs = (uint8_t)nargs,
+        .op = (uint16_t)op, .rep = rep, .own = own, .nargs = (uint8_t)nargs,
         .snap = snap, .keeper = keeper, .field = field, .imm = imm};
     /* The emitter's rules may make it an earlier value, or drop a guard */
     _PyTraceRef r = _PyTraceEmit(c->em, &proto, args);
@@ -241,10 +241,10 @@ const_value(compiler *c, _PyTraceRef r)
 /* A pure instruction: the earlier one that computes the same, or a new one
  * (the engine's CSE) */
 static _PyTraceRef
-emit_pure(compiler *c, int op, uint8_t rep, uint8_t kind, uint8_t own, uint16_t field,
+emit_pure(compiler *c, int op, uint8_t rep, uint8_t own, uint16_t field,
           int64_t imm, const _PyTraceRef *args, int nargs)
 {
-    return emit(c, op, rep, kind, own, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, field, imm, args,
+    return emit(c, op, rep, own, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, field, imm, args,
                 nargs);
 }
 
@@ -376,7 +376,7 @@ guard_with(compiler *c, _PyTraceRef cond, int want, int cont)
     _PyTraceRef test = cond;
     if (!want) {
         _PyTraceRef args[2] = {cond, konst(c, _PyTRACE_REP_BOOL, 0)};
-        test = emit_pure(c, _PyTRACE_OP_arith_Eq, _PyTRACE_REP_NONE, 0, 0, 0, 0, args, 2);
+        test = emit_pure(c, _PyTRACE_OP_arith_Eq, _PyTRACE_REP_NONE, 0, 0, 0, args, 2);
     }
     uint16_t snap = cont ? cont_snapshot(c, _PyTRACE_CONT_AT, c->cur_block, c->cur_op, -1,
                                          _PyTRACE_NO_REF)
@@ -385,7 +385,7 @@ guard_with(compiler *c, _PyTraceRef cond, int want, int cont)
         return -1;
     }
     /* The guard establishes cond's truth, and its tests' facts */
-    emit(c, _PyTRACE_OP_trace_Guard, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
+    emit(c, _PyTRACE_OP_trace_Guard, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap, 0, 0,
          &test, 1);
     return failed(c) ? -1 : 0;
 }
@@ -406,6 +406,7 @@ tag_kind(int tag)
     switch (tag) {
         case _PyTrace_TAG_INT: return _PyTRACE_KIND_INT;
         case _PyTrace_TAG_FLOAT: return _PyTRACE_KIND_FLOAT;
+        case _PyTrace_TAG_INDEX: return _PyTRACE_KIND_INDEX;
         case _PyTrace_TAG_IMMORTAL:
         case _PyTrace_TAG_OBJECT: return _PyTRACE_KIND_OBJECT;
     }
@@ -419,8 +420,8 @@ kind_tag(int kind)
     switch (kind) {
         case _PyTRACE_KIND_INT: return _PyTrace_TAG_INT;
         case _PyTRACE_KIND_FLOAT: return _PyTrace_TAG_FLOAT;
+        case _PyTRACE_KIND_INDEX: return _PyTrace_TAG_INDEX;
     }
-    /* A tagged index has no test row to guard it with */
     return 0;
 }
 
@@ -438,6 +439,10 @@ kind_guard(compiler *c, _PyTraceRef r, int kind, uint32_t word)
             op = _PyTRACE_TPL_GUARD_FLOAT;
             nargs = _PyTRACE_TPL_GUARD_FLOAT_ARGS;
             break;
+        case _PyTRACE_KIND_INDEX:
+            op = _PyTRACE_TPL_GUARD_INDEX;
+            nargs = _PyTRACE_TPL_GUARD_INDEX_ARGS;
+            break;
         case _PyTRACE_KIND_OBJECT:
             op = _PyTRACE_TPL_GUARD_OBJECT;
             nargs = _PyTRACE_TPL_GUARD_OBJECT_ARGS;
@@ -449,12 +454,12 @@ kind_guard(compiler *c, _PyTraceRef r, int kind, uint32_t word)
         return 0;
     }
     _PyTraceRef args[2] = {r, r};
-    _PyTraceRef cond = emit_pure(c, op, _PyTRACE_REP_NONE, 0, 0, 0, 0, args, nargs);
+    _PyTraceRef cond = emit_pure(c, op, _PyTRACE_REP_NONE, 0, 0, 0, args, nargs);
     uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, word);
     if (failed(c)) {
         return -1;
     }
-    emit(c, _PyTRACE_OP_trace_Guard, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
+    emit(c, _PyTRACE_OP_trace_Guard, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap, 0, 0,
          &cond, 1);
     return failed(c) ? -1 : 0;
 }
@@ -464,7 +469,7 @@ kind_guard(compiler *c, _PyTraceRef r, int kind, uint32_t word)
 static _PyTraceRef
 load_home(compiler *c, int slot, int tag, int owned)
 {
-    _PyTraceRef r = emit(c, _PyTRACE_OP_obj_LoadField, _PyTRACE_REP_WORD, _PyTRACE_KIND_ANY,
+    _PyTraceRef r = emit(c, _PyTRACE_OP_obj_LoadField, _PyTRACE_REP_WORD,
                          owned ? _PyTRACE_OWN_OWNED : _PyTRACE_OWN_BORROWED,
                          owned ? _PyTRACE_NO_REF : c->frame, _PyTRACE_NO_SNAP,
                          _PyTRACE_FIELD_Frame_slots, slot, &c->frame, 1);
@@ -478,10 +483,9 @@ load_home(compiler *c, int slot, int tag, int owned)
     if (kind_guard(c, r, kind, c->start) < 0) {
         return _PyTRACE_NO_REF;
     }
-    /* No snapshot holds the value before its guard: the guard's kind holds
-     * wherever the value is used */
+    /* No snapshot holds the value before its guard: the guard's facts hold
+     * wherever the value is used, so an inline value owns no count */
     if (kind != _PyTRACE_KIND_ANY) {
-        c->ir->ins[r].kind = (uint8_t)kind;
         if (kind != _PyTRACE_KIND_OBJECT) {
             c->ir->ins[r].own = _PyTRACE_OWN_UNCOUNTED;
             c->ir->ins[r].keeper = _PyTRACE_NO_REF;
@@ -744,7 +748,7 @@ take_slot(compiler *c, int slot)
     if (slot < _PyCode_IRFixed(c->code)) {
         if (!uncounted(c, r)) {
             _PyTraceRef h = r;
-            r = emit(c, _PyTRACE_OP_own_Dup, _PyTRACE_REP_WORD, kind_of(c, h),
+            r = emit(c, _PyTRACE_OP_own_Dup, _PyTRACE_REP_WORD,
                      _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, 0, 0, &h, 1);
         }
     }
@@ -781,7 +785,7 @@ expand_take_range(compiler *c, const _PyTraceTplOp *op)
             return -1;
         }
         _PyTraceRef args[2] = {o, r};
-        emit(c, _PyTRACE_OP_obj_InitField, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+        emit(c, _PyTRACE_OP_obj_InitField, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
              _PyTRACE_NO_SNAP, op->aux, d + i, args, 2);
         if (_PyTrace_Fields[op->aux].owned) {
             pending_remove(c, r);
@@ -807,7 +811,7 @@ expand_publish_items(compiler *c, const _PyTraceTplOp *op)
     }
     const _PyTraceFieldInfo *f = &_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values];
     _PyTraceRef args[2] = {items, konst(c, _PyTRACE_REP_I64, -(int64_t)f->offset)};
-    _PyTraceRef base = emit_pure(c, _PyTRACE_OP_obj_AddressAt, _PyTRACE_REP_PTR, 0, 0, 0, 0,
+    _PyTraceRef base = emit_pure(c, _PyTRACE_OP_obj_AddressAt, _PyTRACE_REP_PTR, 0, 0, 0,
                                  args, 2);
     int n = (int)c->opd[op->aux];
     for (int i = 0; i < n; i++) {
@@ -825,10 +829,10 @@ expand_publish_items(compiler *c, const _PyTraceTplOp *op)
         c->items_old[c->nitems_old++] = old;
         pending_add(c, old);
         _PyTraceRef item = emit(c, _PyTRACE_OP_obj_LoadField, _PyTRACE_REP_WORD,
-                                _PyTRACE_KIND_ANY, _PyTRACE_OWN_BORROWED, base,
+                                _PyTRACE_OWN_BORROWED, base,
                                 _PyTRACE_NO_SNAP, _PyTRACE_FIELD_InlineValues_values, i,
                                 &base, 1);
-        _PyTraceRef dup = emit(c, _PyTRACE_OP_own_Dup, _PyTRACE_REP_WORD, _PyTRACE_KIND_ANY,
+        _PyTraceRef dup = emit(c, _PyTRACE_OP_own_Dup, _PyTRACE_REP_WORD,
                                _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, 0, 0,
                                &item, 1);
         if (failed(c)) {
@@ -930,7 +934,7 @@ close_owner(compiler *c, _PyTraceRef r)
         return refuse(c, "a close before the word's point needs an out-of-line path");
     }
     uint16_t snap = snapshot(c, _PyTRACE_SNAP_AT, c->next);
-    emit(c, _PyTRACE_OP_own_Close, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
+    emit(c, _PyTRACE_OP_own_Close, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap, 0, 0,
          &r, 1);
     c->effect = 1;
     return failed(c) ? -1 : 0;
@@ -980,7 +984,7 @@ flush(compiler *c)
     if (failed(c)) {
         return -1;
     }
-    emit(c, _PyTRACE_OP_trace_Flush, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
+    emit(c, _PyTRACE_OP_trace_Flush, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap, 0, 0,
          NULL, 0);
     c->flushes |= c->analysis;
     for (int i = 0; i < c->ndirty; i++) {
@@ -1284,23 +1288,60 @@ after_python(compiler *c, const _PyTraceTplOp *row, int start, int block, int op
     c->python = 1;
     if ((_PyTrace_Ops[row->op].effects & _PyTRACE_EFFECT_runs_python) &&
         row->op != _PyTRACE_OP_leaf_drain_finalizers) {
-        emit(c, _PyTRACE_OP_leaf_drain_finalizers, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+        emit(c, _PyTRACE_OP_leaf_drain_finalizers, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
              _PyTRACE_NO_SNAP, 0, 0, &c->thread, 1);
     }
-    _PyTraceRef d = emit(c, _PyTRACE_OP_obj_LoadField, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+    _PyTraceRef d = emit(c, _PyTRACE_OP_obj_LoadField, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
                          _PyTRACE_NO_SNAP, _PyTRACE_FIELD_Frame_disturbed, 0, &c->frame, 1);
     if (failed(c)) {
         return -1;
     }
     _PyTraceRef args[2] = {d, konst(c, c->ir->ins[d].rep, 0)};
-    _PyTraceRef test = emit_pure(c, _PyTRACE_OP_arith_Eq, _PyTRACE_REP_NONE, 0, 0, 0, 0, args, 2);
+    _PyTraceRef test = emit_pure(c, _PyTRACE_OP_arith_Eq, _PyTRACE_REP_NONE, 0, 0, 0, args, 2);
     uint16_t snap = cont_snapshot(c, start, block, op, ncase, payload);
     if (failed(c)) {
         return -1;
     }
-    emit(c, _PyTRACE_OP_trace_Guard, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
+    emit(c, _PyTRACE_OP_trace_Guard, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap, 0, 0,
          &test, 1);
     return failed(c) ? -1 : 0;
+}
+
+/* The facts row op requires of its operands (_PyTraceOpInfo.requires): a
+ * tag class that the trace has not proven is guarded before the word, as
+ * the arm's own checks would have established it (a home group's cursor,
+ * which the open's guarantee makes a tagged index, has no logged tag); a
+ * fact the trace knows to be false refuses */
+static int
+require(compiler *c, int op, const _PyTraceRef *args, int n)
+{
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
+    for (int i = 0; i < info->nrequires; i++) {
+        if (info->requires[i].arg >= n) {
+            continue;
+        }
+        _PyTraceRef v = args[info->requires[i].arg];
+        int fact = info->requires[i].fact;
+        int known = _PyTraceFacts_Decide(_PyTraceEmit_Facts(c->em), fact,
+                                         info->requires[i].type, v, c->ir->nins);
+        if (known == 1) {
+            continue;
+        }
+        if (known == 0) {
+            return refuse(c, "%s's operand fails a fact it requires", info->name);
+        }
+        int kind = fact == _PyTRACE_FACT_INLINE_INT ? _PyTRACE_KIND_INT
+                   : fact == _PyTRACE_FACT_INLINE_FLOAT ? _PyTRACE_KIND_FLOAT
+                   : fact == _PyTRACE_FACT_TAGGED_INDEX ? _PyTRACE_KIND_INDEX
+                   : fact == _PyTRACE_FACT_OBJECT ? _PyTRACE_KIND_OBJECT : _PyTRACE_KIND_ANY;
+        if (kind == _PyTRACE_KIND_ANY || c->effect) {
+            continue;
+        }
+        if (kind_guard(c, v, kind, c->entry->word) < 0) {
+            return -1;
+        }
+    }
+    return 0;
 }
 
 static int
@@ -1310,6 +1351,9 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
     int64_t imm;
     int n = op_args(c, op, args, &imm);
     if (n < 0) {
+        return -1;
+    }
+    if (!is_field_op(op->op) && require(c, op->op, args, n) < 0) {
         return -1;
     }
     _PyTraceRef r = _PyTRACE_NO_REF;
@@ -1323,7 +1367,7 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
             r = args[0];
         }
         else {
-            r = emit(c, op->op, _PyTRACE_REP_WORD, kind_of(c, args[0]), _PyTRACE_OWN_OWNED,
+            r = emit(c, op->op, _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED,
                      _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, 0, 0, args, 1);
             pending_add(c, r);
         }
@@ -1344,7 +1388,6 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
             .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF,
             .field = is_field_op(op->op) ? op->aux : 0, .imm = imm};
         if (_PyTrace_Ops[op->op].pure && !is_field_op(op->op)) {
-            uint16_t v = op->dst == _PyTRACE_TPL_NO_VALUE ? 0 : TPL_VALUE(c->tpl, op->dst);
             _PyTraceRef keeper;
             uint8_t own = own_of(c, op->dst, rep, &keeper);
             if (own == _PyTRACE_OWN_BORROWED && n && c->ir->ins[args[0]].rep == _PyTRACE_REP_PTR) {
@@ -1353,7 +1396,7 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
                  * it views, so an own.Dup of it takes a count */
                 keeper = args[0];
             }
-            r = emit(c, op->op, _PyTRACE_REP_NONE, (uint8_t)_PyTRACE_TPLV_KIND(v), own,
+            r = emit(c, op->op, _PyTRACE_REP_NONE, own,
                      keeper, _PyTRACE_NO_SNAP, 0, 0, args, n);
         }
         else if ((r = _PyTraceEmit_Try(c->em, &probe, args)) != _PyTRACE_NO_REF) {
@@ -1365,7 +1408,6 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
             if (reads_frame(op) && flush(c) < 0) {
                 return -1;
             }
-            uint16_t v = op->dst == _PyTRACE_TPL_NO_VALUE ? 0 : TPL_VALUE(c->tpl, op->dst);
             _PyTraceRef keeper;
             uint8_t own = own_of(c, op->dst, rep, &keeper);
             if (op->op == _PyTRACE_OP_obj_LoadField && rep == _PyTRACE_REP_WORD) {
@@ -1380,10 +1422,13 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
                     return refuse(c, "a guard after the word's effects needs an out-of-line "
                                   "path");
                 }
+                /* The row takes its spent operands on every case, so the
+                 * exits of the others do not close them */
+                consume(c, op, args, n);
                 snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
                 imm = 0;
             }
-            r = emit(c, op->op, _PyTRACE_REP_NONE, (uint8_t)_PyTRACE_TPLV_KIND(v), own, keeper,
+            r = emit(c, op->op, _PyTRACE_REP_NONE, own, keeper,
                      snap, is_field_op(op->op) ? op->aux : 0, imm, args, n);
             if (own == _PyTRACE_OWN_OWNED) {
                 pending_add(c, r);
@@ -1422,7 +1467,7 @@ expand_view(compiler *c, const _PyTraceTplOp *op)
     if (op->rep == _PyTRACE_REP_PTR && c->ir->ins[r].rep == _PyTRACE_REP_WORD) {
         /* A layout's view of an object's word is its pointer */
         int pos = root_of(c, r);
-        r = emit_pure(c, _PyTRACE_OP_val_AsObject, _PyTRACE_REP_NONE, 0, 0, 0, 0, &r, 1);
+        r = emit_pure(c, _PyTRACE_OP_val_AsObject, _PyTRACE_REP_NONE, 0, 0, 0, &r, 1);
         if (pos >= 0) {
             add_root(c, r, pos);
         }
@@ -1438,7 +1483,7 @@ static _PyTraceRef
 guarded_word(compiler *c, const char *at)
 {
     int64_t w = *(const int64_t *)at;
-    return emit_pure(c, _PyTRACE_OP_trace_Const, _PyTRACE_REP_WORD, _PyTRACE_KIND_ANY,
+    return emit_pure(c, _PyTRACE_OP_trace_Const, _PyTRACE_REP_WORD,
                      w == 0 ? _PyTRACE_OWN_UNCOUNTED : _PyTRACE_OWN_BORROWED, 0, w, NULL, 0);
 }
 
@@ -1721,7 +1766,7 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
     _PyTraceRef args[_PyTRACE_MAX_ARGS + 1];
     int64_t imm, index, value;
     int n = op_args(c, op, args, &imm);
-    if (n < 0) {
+    if (n < 0 || require(c, op->op, args, n) < 0) {
         return -1;
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
@@ -1765,6 +1810,10 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
             if (c->effect) {
                 return refuse(c, "a guard after the word's effects needs an out-of-line path");
             }
+            /* The row takes its spent operands on every case (a leaf's
+             * `spends`), so the exit of a case it does not follow does not
+             * close them again */
+            consume(c, op, args, n);
             snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
         }
         if (failed(c)) {
@@ -1782,9 +1831,7 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
         uint8_t rep = info->cases[chosen];
         _PyTraceRef keeper;
         uint8_t own = own_of(c, pvalue, rep, &keeper);
-        uint8_t kind = pvalue == _PyTRACE_TPL_NO_VALUE ? 0
-                       : (uint8_t)_PyTRACE_TPLV_KIND(TPL_VALUE(c->tpl, pvalue));
-        payload = emit(c, op->op, _PyTRACE_REP_NONE, kind, own, keeper, snap, 0, chosen,
+        payload = emit(c, op->op, _PyTRACE_REP_NONE, own, keeper, snap, 0, chosen,
                        args, n);
         if (own == _PyTRACE_OWN_OWNED) {
             pending_add(c, payload);
@@ -1955,7 +2002,7 @@ expand_from(compiler *c, int block)
                         if (!uncounted(c, r)) {
                             _PyTraceRef h = r;
                             r = emit(c, _PyTRACE_OP_own_Dup, _PyTRACE_REP_WORD,
-                                     kind_of(c, h), _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF,
+                                     _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF,
                                      _PyTRACE_NO_SNAP, 0, 0, &h, 1);
                             pending_add(c, r);
                         }
@@ -2139,7 +2186,7 @@ expand_backedge(compiler *c, int last)
             return 0;
         }
         uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
-        emit(c, _PyTRACE_OP_trace_PollGuard, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap,
+        emit(c, _PyTRACE_OP_trace_PollGuard, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap,
              0, 0, NULL, 0);
         return failed(c) ? -1 : 0;
     }
@@ -2159,8 +2206,10 @@ expand_backedge(compiler *c, int last)
             continue;
         }
         _PyTraceRef back = c->home[slot];
-        /* kind_guard emits, which may move c->ir->ins: read the phi first */
-        uint8_t phi_kind = c->ir->ins[phi].kind;
+        /* kind_guard emits, which may move c->ir->ins: read the phi first.
+         * The phi's kind is what holds at the loop's head, its entry
+         * value's tag class */
+        uint8_t phi_kind = (uint8_t)_PyTraceFacts_Kind(_PyTraceEmit_Facts(c->em), phi, phi + 1);
         uint8_t phi_own = c->ir->ins[phi].own;
         if (phi_kind != _PyTRACE_KIND_ANY && kind_of(c, back) != phi_kind) {
             if (kind_guard(c, back, phi_kind, c->entry->word) < 0) {
@@ -2174,7 +2223,7 @@ expand_backedge(compiler *c, int last)
         c->ir->operands[c->ir->ins[phi].args + 1] = back;
     }
     uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
-    emit(c, _PyTRACE_OP_trace_PollGuard, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
+    emit(c, _PyTRACE_OP_trace_PollGuard, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap, 0, 0,
          NULL, 0);
     return failed(c) ? -1 : 0;
 }
@@ -2428,7 +2477,7 @@ static int
 expand_residual(compiler *c, int block)
 {
     c->effect = c->python = 0;
-    _PyTraceRef ok = emit(c, _PyTRACE_OP_trace_CStackOk, _PyTRACE_REP_BOOL, 0, 0,
+    _PyTraceRef ok = emit(c, _PyTRACE_OP_trace_CStackOk, _PyTRACE_REP_BOOL, 0,
                           _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
     if (failed(c) || guard_with(c, ok, 1, 0) < 0) {
         return -1;
@@ -2488,9 +2537,9 @@ reset_frame_state(compiler *c)
 static int
 emit_loop(compiler *c)
 {
-    c->thread = emit(c, _PyTRACE_OP_trace_Thread, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+    c->thread = emit(c, _PyTRACE_OP_trace_Thread, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
                      _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
-    c->frame = emit(c, _PyTRACE_OP_trace_Frame, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+    c->frame = emit(c, _PyTRACE_OP_trace_Frame, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
                     _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
     for (int slot = 0; slot < c->nslots; slot++) {
         if (c->cleared[slot]) {
@@ -2510,7 +2559,7 @@ emit_loop(compiler *c)
             }
         }
     }
-    emit(c, _PyTRACE_OP_trace_Loop, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+    emit(c, _PyTRACE_OP_trace_Loop, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
          _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
     for (int slot = 0; slot < c->nslots; slot++) {
         if (!c->written[slot] || c->cleared[slot]) {
@@ -2521,7 +2570,7 @@ emit_loop(compiler *c)
         _PyTraceRef entry = c->home[slot];
         const _PyTraceIns *e = &c->ir->ins[entry];
         _PyTraceRef args[2] = {entry, entry};
-        _PyTraceRef phi = emit(c, _PyTRACE_OP_trace_Phi, e->rep, e->kind, e->own,
+        _PyTraceRef phi = emit(c, _PyTRACE_OP_trace_Phi, e->rep, e->own,
                                _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, 0, 0, args, 2);
         if (failed(c)) {
             return -1;
@@ -2538,9 +2587,9 @@ emit_loop(compiler *c)
 static int
 emit_side(compiler *c)
 {
-    c->thread = emit(c, _PyTRACE_OP_trace_Thread, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+    c->thread = emit(c, _PyTRACE_OP_trace_Thread, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
                      _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
-    c->frame = emit(c, _PyTRACE_OP_trace_Frame, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+    c->frame = emit(c, _PyTRACE_OP_trace_Frame, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
                     _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
     for (int slot = 0; slot < c->nslots; slot++) {
         if (c->cleared[slot]) {
@@ -2564,7 +2613,7 @@ emit_side(compiler *c)
         return -1;
     }
     uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->log->header);
-    emit(c, _PyTRACE_OP_trace_Link, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF, snap, 0, 0,
+    emit(c, _PyTRACE_OP_trace_Link, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap, 0, 0,
          NULL, 0);
     return failed(c) ? -1 : 0;
 }
@@ -2676,9 +2725,9 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     }
     c.analysis = 1;
     reset_frame_state(&c);
-    c.thread = emit(&c, _PyTRACE_OP_trace_Thread, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+    c.thread = emit(&c, _PyTRACE_OP_trace_Thread, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
                     _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
-    c.frame = emit(&c, _PyTRACE_OP_trace_Frame, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
+    c.frame = emit(&c, _PyTRACE_OP_trace_Frame, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
                    _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
     int status = walk(&c);
     for (int slot = 0; status == 0 && slot < c.nslots; slot++) {
@@ -2785,7 +2834,11 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
         return -1;
     }
     /* Collapsed: one line per log entry with the instructions it gave;
-     * full: one line per instruction with its macro chain */
+     * full: one line per instruction with its macro chain.  A dump without
+     * memory for the facts prints no kinds. */
+    _PyTraceFacts facts;
+    const _PyTraceFacts *known = _PyTraceFacts_Build(&facts, ir) < 0 ? NULL : &facts;
+    int rc = -1;
     int entry = -2;
     uint32_t loop = ir->nins;
     for (uint32_t j = 0; j < ir->nins; j++) {
@@ -2802,11 +2855,11 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
         }
         if (e != entry || full) {
             if (k && fputc('\n', out) == EOF) {
-                return -1;
+                goto done;
             }
             if (e < 0) {
                 if (fprintf(out, "  entry:") < 0) {
-                    return -1;
+                    goto done;
                 }
             }
             else {
@@ -2816,22 +2869,27 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
                 int as = strcmp(t->name, arm) != 0;
                 if (fprintf(out, "  e%d w%u py.%s%s%s:", e, (unsigned)le->word, arm,
                             as ? " as " : "", as ? t->name : "") < 0) {
-                    return -1;
+                    goto done;
                 }
                 if (full && l && fprintf(out, " (%s)", loc_chain(t, l)) < 0) {
-                    return -1;
+                    goto done;
                 }
             }
             entry = e;
         }
         else if (fputc(';', out) == EOF) {
-            return -1;
+            goto done;
         }
-        if (fputc(' ', out) == EOF || _PyTraceIR_WriteIns(out, ir, k) < 0) {
-            return -1;
+        if (fputc(' ', out) == EOF || _PyTraceIR_WriteIns(out, ir, known, k) < 0) {
+            goto done;
         }
     }
-    return fputc('\n', out) == EOF ? -1 : 0;
+    rc = fputc('\n', out) == EOF ? -1 : 0;
+done:
+    if (known != NULL) {
+        _PyTraceFacts_Fini(&facts);
+    }
+    return rc;
 }
 
 #endif

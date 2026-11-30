@@ -510,10 +510,10 @@ _PyTraceEmit_Const(_PyTraceEmitter *em, uint8_t rep, int64_t v)
         rep = _PyTRACE_REP_I64;
     }
     /* Only a word that owns no count is a constant: NULL, or the result of
-     * a pure row (an inline number or an immortal object) */
+     * a pure row (an inline number or an immortal object), which its bits
+     * prove (trace_facts.c) */
     _PyTraceIns proto = {
         .op = _PyTRACE_OP_trace_Const, .rep = rep,
-        .kind = rep == _PyTRACE_REP_WORD && v == 0 ? _PyTRACE_KIND_IMMORTAL : _PyTRACE_KIND_ANY,
         .own = rep == _PyTRACE_REP_WORD ? _PyTRACE_OWN_UNCOUNTED : _PyTRACE_OWN_NONE,
         .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = v};
     return _PyTraceEmit(em, &proto, NULL);

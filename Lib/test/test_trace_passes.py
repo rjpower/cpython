@@ -25,7 +25,7 @@ from test.support import import_helper, script_helper
 capi = import_helper.import_module("_testinternalcapi")
 if not hasattr(capi, "trace_pass_work") or capi.jit_memory_info() is None:
     raise unittest.SkipTest("the tracing JIT is not available")
-from test.test_trace_backend import I, S
+from test.test_trace_backend import HARNESS, I
 
 # Sizes in units of each shape; a unit is a few instructions
 SIZES = (64, 256, 1024)
@@ -36,7 +36,7 @@ GROWTH = 6.0
 
 def dup_chain(n):
     """Each own.Dup of the one before, the one before closed after it"""
-    ins = [I("trace.Arg", imm=0, rep="word", own="borrowed", kind="object")]
+    ins = [I("trace.Arg", imm=0, rep="word", own="borrowed")]
     snaps = [dict(word=0)]
     held = 0
     for _ in range(n):
@@ -55,7 +55,7 @@ def disjoint_writes(n):
     """Stores into one object's constant indices, each followed by two
     loads of another index"""
     ins = [I("trace.Arg", imm=0, rep="ptr"),
-           I("trace.Const", imm=S, rep="word", kind="int", own="uncounted")]
+           I("trace.Const", imm=HARNESS.int_word(1), rep="word", own="uncounted")]
     for i in range(n):
         ins.append(I("obj.StoreField", 0, 1, field="Tuple.items", imm=i, own="owned"))
         ins.append(I("own.Close", len(ins) - 1, snap=0))

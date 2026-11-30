@@ -45,13 +45,10 @@ name_index(PyObject *value, const char *const *names, const char *what)
 
 const char *const _PyTestCapi_TraceReps[] = {
     "none", "word", "ptr", "i64", "bool", "scaled", "size", "f64", NULL};
-const char *const _PyTestCapi_TraceKinds[] = {
-    "any", "int", "float", "index", "object", "immortal", NULL};
 const char *const _PyTestCapi_TraceOwns[] = {
     "none", "owned", "borrowed", "uncounted", NULL};
 const char *const _PyTestCapi_TraceSnaps[] = {"before", "at", "raise", NULL};
 #define REPS _PyTestCapi_TraceReps
-#define KINDS _PyTestCapi_TraceKinds
 #define OWNS _PyTestCapi_TraceOwns
 #define SNAPS _PyTestCapi_TraceSnaps
 
@@ -200,11 +197,10 @@ add_instruction(_PyTraceIR *ir, PyObject *d)
     _PyTraceIns ins = {.op = (uint16_t)op, .snap = _PyTRACE_NO_SNAP,
                        .keeper = _PyTRACE_NO_REF};
     long snap, keeper;
-    int rep, kind, own;
+    int rep, own;
     PyObject *imm;
     if (dict_long(d, "snap", -1, &snap) < 0 || dict_long(d, "keeper", -1, &keeper) < 0 ||
-        dict_name(d, "rep", REPS, 0, &rep) < 0 || dict_name(d, "kind", KINDS, 0, &kind) < 0 ||
-        dict_name(d, "own", OWNS, 0, &own) < 0) {
+        dict_name(d, "rep", REPS, 0, &rep) < 0 || dict_name(d, "own", OWNS, 0, &own) < 0) {
         return -1;
     }
     if (PyDict_GetItemStringRef(d, "imm", &imm) < 0) {
@@ -235,7 +231,6 @@ add_instruction(_PyTraceIR *ir, PyObject *d)
         ins.keeper = (_PyTraceRef)keeper;
     }
     ins.rep = (uint8_t)rep;
-    ins.kind = (uint8_t)kind;
     ins.own = (uint8_t)own;
     if (PyDict_GetItemStringRef(d, "field", &v) < 0) {
         return -1;
@@ -630,7 +625,8 @@ trace_code_info(PyObject *module, PyObject *capsule)
 
 /* trace_op(name) -> (lowering, test_only, args reps, case reps, effects,
    written field names or None for every field, spends, fresh, pure, test
-   facts as (fact, operand)), or None for no such op */
+   facts as (fact, operand), required facts as (fact, operand, type), ensured
+   facts as (case, fact, subject, type)), or None for no such op */
 static PyObject *
 trace_op(PyObject *module, PyObject *arg)
 {
@@ -688,9 +684,31 @@ trace_op(PyObject *module, PyObject *arg)
         PyTuple_SET_ITEM(tests, i, Py_BuildValue("(ii)", info->tests[i].fact,
                                                  info->tests[i].arg));
     }
-    return Py_BuildValue("(siNNiNiiiN)", LOWERINGS[info->lowering], (int)info->test_only,
+    PyObject *requires = PyTuple_New(info->nrequires);
+    PyObject *ensures = PyTuple_New(info->nensures);
+    if (requires == NULL || ensures == NULL) {
+        Py_DECREF(reps);
+        Py_DECREF(cases);
+        Py_DECREF(writes);
+        Py_DECREF(tests);
+        Py_XDECREF(requires);
+        Py_XDECREF(ensures);
+        return NULL;
+    }
+    for (int i = 0; i < info->nrequires; i++) {
+        PyObject *type = info->requires[i].type ? (PyObject *)info->requires[i].type : Py_None;
+        PyTuple_SET_ITEM(requires, i, Py_BuildValue("(iiO)", info->requires[i].fact,
+                                                    info->requires[i].arg, type));
+    }
+    for (int i = 0; i < info->nensures; i++) {
+        PyObject *type = info->ensures[i].type ? (PyObject *)info->ensures[i].type : Py_None;
+        PyTuple_SET_ITEM(ensures, i, Py_BuildValue("(iiiO)", info->ensures[i].ncase,
+                                                   info->ensures[i].fact,
+                                                   info->ensures[i].subject, type));
+    }
+    return Py_BuildValue("(siNNiNiiiNNN)", LOWERINGS[info->lowering], (int)info->test_only,
                          reps, cases, (int)info->effects, writes, (int)info->spends,
-                         (int)info->fresh, (int)info->pure, tests);
+                         (int)info->fresh, (int)info->pure, tests, requires, ensures);
 }
 
 /* trace_field(name) -> (offset, size, shape, rep, signed, owned), or None */

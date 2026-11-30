@@ -17,8 +17,10 @@ extern "C" {
    the value %k.  Its ops are the body ops and the trace ops of the op table,
    which Tools/cases_generator/rop_trace_ops.py writes from the .rop model
    (Include/internal/pycore_trace_ops.h, Python/generated_trace_ops.c.h).
-   Each value has a machine form (its rep), what is known of a word's class
-   (its kind, jit.md 4.6) and an ownership state (jit.md 4.7).
+   Each value has a machine form (its rep) and an ownership state (jit.md
+   4.7).  What is known of a value (its facts, and the kind of a word's
+   class, jit.md 4.6) is no annotation: _PyTraceFacts derives it from the
+   trace (pycore_trace_facts.h).
 
    An op with cases (arith.AddChecked, val.FloatWord, a row called out of
    line that has cases) follows one case, imm: its result is that case's
@@ -173,7 +175,42 @@ typedef struct {
     uint8_t pure;
     uint8_t frame_args;
     uint16_t sets;
+    /* Its facts, from the row's declarations (jit.md 3.2; the trace facts,
+     * _PyTraceFacts).  requires: what each operand must be before it runs,
+     * which the verifier proves.  ensures: what case `case` guarantees of
+     * subject, its payload (_PyTRACE_FACT_RESULT) whenever the row gives
+     * it, or an operand, which the case's fused guard establishes from the
+     * instruction on.  A fact of a type, EXACT, names it. */
+    uint8_t nrequires;
+    struct {
+        uint8_t fact;       // _PyTRACE_FACT_*
+        uint8_t arg;        // the operand it is of
+        const void *type;   // EXACT: the type object
+    } requires[_PyTRACE_MAX_REQUIRES];
+    uint8_t nensures;
+    struct {
+        uint8_t ncase;      // the case that ensures it
+        uint8_t fact;       // _PyTRACE_FACT_*
+        uint8_t subject;    // the operand, or _PyTRACE_FACT_RESULT: the payload
+        const void *type;   // EXACT: the type object
+    } ensures[_PyTRACE_MAX_ENSURES];
 } _PyTraceOpInfo;
+
+/* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts
+ * it implies as a set (bit f: _PyTRACE_FACT_f), itself included, and the
+ * exact type it implies (val.IsInlineInt: int), or NULL */
+typedef struct {
+    const char *name;
+    uint16_t implies;
+    const void *type;
+} _PyTraceFactInfo;
+
+/* An exact type whose obj.IsExact implies more or less than an object:
+ * an inline one (an inline int is exactly int) or an immortal one */
+typedef struct {
+    const void *type;
+    uint16_t implies;
+} _PyTraceExactInfo;
 
 /* The result of a row's out-of-line copy: the case it took, by position,
  * and the case's payload word (a double as its bits) */
@@ -201,6 +238,8 @@ typedef struct {
 
 PyAPI_DATA(const _PyTraceOpInfo) _PyTrace_Ops[_PyTRACE_OP_COUNT];
 PyAPI_DATA(const _PyTraceFieldInfo) _PyTrace_Fields[_PyTRACE_FIELD_COUNT];
+PyAPI_DATA(const _PyTraceFactInfo) _PyTrace_Facts[_PyTRACE_FACT_COUNT];
+PyAPI_DATA(const _PyTraceExactInfo) _PyTrace_ExactTypes[_PyTRACE_EXACT_TYPES];
 
 typedef uint16_t _PyTraceRef;
 #define _PyTRACE_NO_REF ((_PyTraceRef)0xFFFF)
@@ -210,7 +249,6 @@ typedef uint16_t _PyTraceRef;
 typedef struct {
     uint16_t op;            // _PyTraceOpId
     uint8_t rep;            // _PyTraceRep of the result
-    uint8_t kind;           // _PyTraceKind of a word result
     uint8_t own;            // _PyTraceOwn of a word result
     uint8_t nargs;
     uint16_t snap;          // the snapshot of a guard or fused guard, or _PyTRACE_NO_SNAP
@@ -264,7 +302,7 @@ typedef struct {
     uint16_t slot;          // the home's index in the frame's slots
     uint8_t depth;          // the inlined frame (0: the root's, the only one exits write)
     uint8_t flags;          // _PyTRACE_HOME_*
-    _PyTraceRef value;      // its value: rep, kind and own say how to store it
+    _PyTraceRef value;      // its value: rep and own say how to store it
 } _PyTraceHome;
 
 typedef struct {
@@ -565,7 +603,7 @@ _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
     }
 }
 
-/* ---- Fields and kinds, for the optimizer and the verifier -------------- */
+/* ---- Fields, for the optimizer and the verifier ------------------------- */
 
 /* The memory a field op reaches: field of object obj, element index (a
  * value) or imm (a constant; -1 the member itself) */
@@ -606,7 +644,10 @@ PyAPI_FUNC(int) _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size);
  * 7): every owner the trace holds at a snapshot is a home or a release,
  * once, and at the backedge it is carried by a phi; the facts behind each
  * elided guard hold where it was; no interior borrow is used after a write
- * that may reach its field.  Assert builds run them on every trace before
+ * that may reach its field; and the facts the trace relies on are proven
+ * from it alone (_PyTraceFacts_Verify: each row's required facts, each
+ * phi's at the backedge, each claim to own no count, each double a
+ * snapshot stores).  Assert builds run them on every trace before
  * and after the passes, and the test hooks always.  Returns 0, or -1 with
  * a message in msg. */
 PyAPI_FUNC(int) _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size);
@@ -618,9 +659,12 @@ typedef struct {
 
 PyAPI_FUNC(void) _PyTraceIR_Count(const _PyTraceIR *ir, _PyTraceCounts *counts);
 
-/* Instruction k as -X trace_dump writes it ("%k = op args [snapshot]"),
- * and every instruction, one per line */
-PyAPI_FUNC(int) _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, uint32_t k);
+/* Instruction k as -X trace_dump writes it ("%k = op args [snapshot]"; a
+ * phi's kind from facts, the trace's facts or NULL), and every instruction,
+ * one per line */
+struct _PyTraceFacts;
+PyAPI_FUNC(int) _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir,
+                                    const struct _PyTraceFacts *facts, uint32_t k);
 PyAPI_FUNC(int) _PyTraceIR_Write(FILE *out, const _PyTraceIR *ir);
 
 /* The op named name ("val.IntScaled", "leaf.box_i64"), or -1 */

@@ -17,6 +17,7 @@
 #include "pycore_range.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_rop_rows.h"
+#include "pycore_trace_facts.h"     // _PyTraceFacts_Kind() for dumps
 #include "pycore_trace_ir.h"
 #include "pycore_tuple.h"
 #include "pycore_value.h"
@@ -233,7 +234,7 @@ _PyTraceIR_Count(const _PyTraceIR *ir, _PyTraceCounts *counts)
 /* ---- Dumps ------------------------------------------------------------ */
 
 int
-_PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, uint32_t k)
+_PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts, uint32_t k)
 {
     const _PyTraceIns *ins = &ir->ins[k];
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
@@ -257,12 +258,13 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, uint32_t k)
         fprintf(out, " #%lld", (long long)ins->imm) < 0) {
         return -1;
     }
-    /* A loop-carried value's kind and ownership, which the backedge's
-     * guards and the optimizer's elisions rest on */
+    /* A loop-carried value's kind at the loop's head and its ownership,
+     * which the backedge's guards and the optimizer's elisions rest on */
     if (ins->op == _PyTRACE_OP_trace_Phi && ins->rep == _PyTRACE_REP_WORD) {
         static const char *const kinds[] = {"any", "int", "float", "index", "object", "immortal"};
         static const char *const owns[] = {"", "owned", "borrowed", "uncounted"};
-        if (fprintf(out, " : %s %s", kinds[ins->kind % 6], owns[ins->own % 4]) < 0) {
+        int kind = facts == NULL ? _PyTRACE_KIND_ANY : _PyTraceFacts_Kind(facts, k, k + 1);
+        if (fprintf(out, " : %s %s", kinds[kind % 6], owns[ins->own % 4]) < 0) {
             return -1;
         }
     }
@@ -315,13 +317,20 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, uint32_t k)
 int
 _PyTraceIR_Write(FILE *out, const _PyTraceIR *ir)
 {
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        if (fputs("  ", out) == EOF || _PyTraceIR_WriteIns(out, ir, k) < 0 ||
+    /* Without memory for the facts, no kinds */
+    _PyTraceFacts facts;
+    const _PyTraceFacts *known = _PyTraceFacts_Build(&facts, ir) < 0 ? NULL : &facts;
+    int rc = 0;
+    for (uint32_t k = 0; k < ir->nins && rc == 0; k++) {
+        if (fputs("  ", out) == EOF || _PyTraceIR_WriteIns(out, ir, known, k) < 0 ||
             fputc('\n', out) == EOF) {
-            return -1;
+            rc = -1;
         }
     }
-    return 0;
+    if (known != NULL) {
+        _PyTraceFacts_Fini(&facts);
+    }
+    return rc;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

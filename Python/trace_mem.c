@@ -31,18 +31,16 @@ same_access(const _PyTraceAccess *a, const _PyTraceAccess *b)
  * of it stays as the IR states, because the field does not own or the
  * value is uncounted */
 static int
-forwardable(const _PyTraceIR *ir, uint16_t field, _PyTraceRef v)
+forwardable(const _PyTraceEmitter *em, uint16_t field, _PyTraceRef v, uint32_t at)
 {
-    const _PyTraceIns *ins = &ir->ins[v];
+    const _PyTraceIns *ins = &em->ir->ins[v];
     if (ins->rep != _PyTrace_Fields[field].rep) {
         return 0;
     }
     if (!_PyTrace_Fields[field].owned || ins->rep != _PyTRACE_REP_WORD) {
         return 1;
     }
-    return ins->own == _PyTRACE_OWN_UNCOUNTED || ins->kind == _PyTRACE_KIND_INT ||
-           ins->kind == _PyTRACE_KIND_FLOAT || ins->kind == _PyTRACE_KIND_INDEX ||
-           ins->kind == _PyTRACE_KIND_IMMORTAL;
+    return _PyTraceFacts_Uncounted(&em->facts, v, at);
 }
 
 static uint32_t
@@ -219,7 +217,7 @@ _PyTraceMem_Note(_PyTraceEmitter *em, _PyTraceRef k)
         case _PyTRACE_OP_obj_StoreField:
         case _PyTRACE_OP_obj_InitField: {
             _PyTraceRef value = _PyTraceIR_Args(em->ir, ins)[ins->nargs - 1];
-            if (!forwardable(em->ir, ins->field, value)) {
+            if (!forwardable(em, ins->field, value, k)) {
                 return 0;
             }
             _PyTraceAccess a = _PyTraceIR_Access(em->ir, k);

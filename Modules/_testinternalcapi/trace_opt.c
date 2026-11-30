@@ -115,11 +115,11 @@ describe_ins(const _PyTraceIR *ir, uint32_t k)
         return NULL;
     }
     return Py_BuildValue(
-        "{s:s,s:N,s:L,s:i,s:z,s:s,s:s,s:s,s:i}",
+        "{s:s,s:N,s:L,s:i,s:z,s:s,s:s,s:i}",
         "op", _PyTrace_Ops[ins->op].name, "args", args, "imm", (long long)ins->imm,
         "snap", ins->snap == _PyTRACE_NO_SNAP ? -1 : (int)ins->snap,
         "field", field_op ? _PyTrace_Fields[ins->field].name : NULL,
-        "rep", _PyTestCapi_TraceReps[ins->rep], "kind", _PyTestCapi_TraceKinds[ins->kind],
+        "rep", _PyTestCapi_TraceReps[ins->rep],
         "own", _PyTestCapi_TraceOwns[ins->own],
         "keeper", ins->keeper == _PyTRACE_NO_REF ? -1 : (int)ins->keeper);
 }

@@ -41,6 +41,7 @@
 #include "pycore_pythonrun.h"       // _PyOS_STACK_MARGIN_BYTES
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_trace.h"
+#include "pycore_trace_facts.h"
 #include "pycore_value.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -127,8 +128,9 @@ typedef struct {
     uint32_t nspills;
     uint32_t loop;
     int loop_label;
-    /* Exits: one per guard, fused guard, close and trace.Exit */
-    struct exit_site { int label; uint16_t snap; uint8_t end; } *exits;
+    /* Exits: one per guard, fused guard, close and trace.Exit, with the
+     * instruction that takes it */
+    struct exit_site { int label; uint16_t snap; uint8_t end; uint32_t at; } *exits;
     int nexits, exits_cap;
     /* The frame */
     int npushes;
@@ -138,6 +140,9 @@ typedef struct {
     _PyTraceRef fused_value;
     int fused_cc;
     _PyCompiledTrace *trace;
+    /* What is known of each value, and the instruction being lowered */
+    _PyTraceFacts facts;
+    uint32_t at;
 } compiler;
 
 #define SPILL_OFF 32
@@ -935,7 +940,7 @@ new_exit(compiler *c, uint16_t snap)
                    sizeof(struct exit_site)) < 0) {
         return 0;
     }
-    c->exits[c->nexits] = (struct exit_site){new_label(c), snap, 0};
+    c->exits[c->nexits] = (struct exit_site){new_label(c), snap, 0, c->at};
     return c->nexits++;
 }
 
@@ -1188,12 +1193,12 @@ lower_store_field(compiler *c, _PyTraceRef k, const _PyTraceIns *ins, const _PyT
 #define REFCNT_OFFSET ((int32_t)offsetof(PyObject, ob_refcnt))
 #define REFCNT_WIDTH ((int)sizeof(((PyObject *)0)->ob_refcnt))
 
+/* Whether word v owns no count where it is lowered: what its facts prove
+ * there, not its ownership claim (which the verifier checks against them) */
 static int
-uncounted(const _PyTraceIns *v)
+uncounted(compiler *c, _PyTraceRef v)
 {
-    return v->own == _PyTRACE_OWN_UNCOUNTED || v->kind == _PyTRACE_KIND_INT ||
-           v->kind == _PyTRACE_KIND_FLOAT || v->kind == _PyTRACE_KIND_INDEX ||
-           v->kind == _PyTRACE_KIND_IMMORTAL;
+    return _PyTraceFacts_Uncounted(&c->facts, v, c->at);
 }
 
 /* inc or dec of the count of the object in r (digit 0 or 1) */
@@ -1246,7 +1251,7 @@ lower_dup(compiler *c, _PyTraceRef k, _PyTraceRef v)
 {
     int dst = def_reg(c, k);
     mov_rr(c, dst, use_gpr(c, v, R10));
-    if (!uncounted(&c->ir->ins[v])) {
+    if (!uncounted(c, v)) {
 #ifdef Py_REF_DEBUG
         /* v's interval may end here, in a register the call clobbers: the
          * call gives the word back */
@@ -1268,7 +1273,7 @@ lower_dup(compiler *c, _PyTraceRef k, _PyTraceRef v)
 static void
 lower_close(compiler *c, const _PyTraceIns *ins, _PyTraceRef v)
 {
-    if (uncounted(&c->ir->ins[v])) {
+    if (uncounted(c, v)) {
         return;
     }
     int e = new_exit(c, ins->snap);
@@ -2020,21 +2025,26 @@ exit_cont(compiler *c, const _PyTraceSnap *s, _PyTraceExitInfo *x)
     return 0;
 }
 
-/* The kind of the word an exit writes for v (home_word() in trace_exit.c):
- * what a side trace from the exit knows of the home at its start.  A double
- * may be a boxed NaN, and an immortal kind includes NULL. */
+/* The kind of the word an exit at instruction at writes for v (home_word()
+ * in trace_exit.c): what a side trace from the exit knows of the home at its
+ * start.  A double is not NaN (the verifier proves it), so its word is an
+ * inline float; an immortal kind includes NULL. */
 static uint8_t
-written_kind(const _PyTraceIns *v)
+written_kind(compiler *c, _PyTraceRef v, uint32_t at)
 {
-    switch (v->rep) {
+    switch (c->ir->ins[v].rep) {
         case _PyTRACE_REP_SCALED:
             return _PyTRACE_KIND_INT;
+        case _PyTRACE_REP_F64:
+            return _PyTRACE_KIND_FLOAT;
         case _PyTRACE_REP_SIZE:
             return _PyTRACE_KIND_INDEX;
         case _PyTRACE_REP_BOOL:
             return _PyTRACE_KIND_OBJECT;
-        case _PyTRACE_REP_WORD:
-            return v->kind == _PyTRACE_KIND_IMMORTAL ? _PyTRACE_KIND_ANY : v->kind;
+        case _PyTRACE_REP_WORD: {
+            uint8_t kind = (uint8_t)_PyTraceFacts_Kind(&c->facts, v, at);
+            return kind == _PyTRACE_KIND_IMMORTAL ? _PyTRACE_KIND_ANY : kind;
+        }
     }
     return _PyTRACE_KIND_ANY;
 }
@@ -2069,8 +2079,9 @@ exit_infos(compiler *c)
                 continue;
             }
             const _PyTraceIns *v = &ir->ins[home->value];
-            x->homes[x->nhomes++] = (_PyTraceExitHome){home->slot, v->rep, v->own,
-                                                       written_kind(v), c->loc[home->value]};
+            x->homes[x->nhomes++] = (_PyTraceExitHome){
+                home->slot, v->rep, v->own, written_kind(c, home->value, c->exits[e].at),
+                c->loc[home->value]};
         }
         for (uint32_t r = 0; r < s->nreleases; r++) {
             x->releases[r] = c->loc[ir->releases[s->releases + r]];
@@ -2151,6 +2162,7 @@ free_compiler(compiler *c)
     PyMem_RawFree(c->end);
     PyMem_RawFree(c->uses);
     PyMem_RawFree(c->exits);
+    _PyTraceFacts_Fini(&c->facts);
 }
 
 /* Place the code and its frame in code memory, and resolve the jumps */
@@ -2248,7 +2260,8 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     c.loc = PyMem_RawCalloc(n, sizeof(_PyTraceLoc));
     c.end = PyMem_RawCalloc(n, sizeof(uint32_t));
     c.uses = PyMem_RawCalloc(n, sizeof(uint16_t));
-    if (c.loc == NULL || c.end == NULL || c.uses == NULL) {
+    if (c.loc == NULL || c.end == NULL || c.uses == NULL ||
+        _PyTraceFacts_Build(&c.facts, ir) < 0) {
         compile_error(&c, "out of memory");
     }
     for (uint32_t h = 0; h < ir->nhomes && !c.failed; h++) {
@@ -2303,8 +2316,10 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     if (!c.failed) {
         prologue(&c);
         for (uint32_t k = 0; k < n && !c.failed; k++) {
+            c.at = k;
             lower(&c, (_PyTraceRef)k);
         }
+        c.at = n;
         if (!c.failed && c.loop != UINT32_MAX) {
             emit_moves_to_phis(&c, 1);
             jmp(&c, c.loop_label);

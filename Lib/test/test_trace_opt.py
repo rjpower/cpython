@@ -14,9 +14,13 @@ process, as that module does, with the passes and without them
 """
 
 import ast
+import os
 import sys
+import tempfile
 import textwrap
+import types
 import unittest
+from pathlib import Path
 
 from test import support, test_tools
 from test.support import import_helper, script_helper
@@ -33,6 +37,23 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_trace_ops
 
 ALL = capi.TRACE_PASS_ALL
+# The word of the inline int 1
+W = backend.HARNESS.int_word(1)
+F = rop_trace_ops.Fact
+RESULT = rop_trace_ops.RESULT
+
+
+def type_named(symbol):
+    """The type object of a C symbol that an op table entry names"""
+    if symbol is None:
+        return None
+    return {"PyLong_Type": int, "PyFloat_Type": float, "PyBool_Type": bool,
+            "_PyNone_Type": type(None), "PyUnicode_Type": str, "PyList_Type": list,
+            "PyTuple_Type": tuple, "PyFunction_Type": types.FunctionType,
+            "PyCell_Type": types.CellType,
+            "PyRangeIter_Type": type(iter(range(0)))}[symbol]
+
+
 LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE, FOLD, CSE, GUARDS = 1, 2, 4, 8, 16, 32, 64, 128
 
 
@@ -68,7 +89,7 @@ class TableTests(unittest.TestCase):
         for e in self.entries:
             with self.subTest(op=e.name):
                 info = capi.trace_op(e.name)
-                writes, spends, fresh, pure, tests = info[5:]
+                writes, spends, fresh, pure, tests = info[5:10]
                 if e.writes is rop_trace_ops.ALL_FIELDS:
                     self.assertIsNone(writes)
                 else:
@@ -77,6 +98,65 @@ class TableTests(unittest.TestCase):
                 self.assertEqual(fresh, int(e.fresh))
                 self.assertEqual(pure, int(e.pure))
                 self.assertEqual(tests, tuple((f, i) for f, i, _ in e.tests))
+                requires, ensures = info[10:]
+                self.assertEqual(requires, tuple((f, i, type_named(ty))
+                                                 for f, i, ty in e.requires))
+                self.assertEqual(ensures, tuple((c, f, s, type_named(ty))
+                                                for c, f, s, ty in e.ensures))
+
+    def fact_table(self, source):
+        """The op table entry of the row probe that source declares, beside
+        the library's rows and facts"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "row.rop")
+            with open(path, "w") as f:
+                f.write(source)
+            program = rop_check.load(
+                sorted(rop_check.ROP_DIR.rglob("*.rop")) + [Path(path)])
+        self.assertEqual(program.diagnostics, ())
+        entries, _, _ = rop_trace_ops.table(program)
+        return next(e for e in entries if e.name in ("val.Probe", "leaf.probe"))
+
+    @support.subTests("row,requires,ensures,unchecked", [
+        # A precondition on an operand
+        ("""extern primitive val.Probe(%v: B) -> Scaled51 effects()
+              requires(val.IsInlineInt(v)) c probe as scalar
+              evidence(review: "r", contract: "c");""",
+         ((F.INLINE_INT, 0, None),), (), ()),
+        # A result fact, guaranteed of the result whenever the row gives it
+        ("""extern primitive val.Probe(%t: Bool) -> O effects()
+              ensures(result.obj.IsExact(result, bool)) c probe as value
+              evidence(review: "r", contract: "c");""",
+         (), ((0, F.EXACT, RESULT, "PyBool_Type"),), ()),
+        # A case's payload fact, and an operand fact its guard establishes
+        ("""extern primitive val.Probe(%z: F64) cases(hit(%v: O), cold absent())
+              effects() ensures(hit.val.IsInlineFloat(v), hit.val.NotNaN(z))
+              c probe as bool_out_hit evidence(review: "r", contract: "c");""",
+         (), ((0, F.INLINE_FLOAT, RESULT, None), (0, F.NOT_NAN, 0, None)), ()),
+        # A fact the trace's facts do not state is listed, not dropped
+        ("""leaf @probe(%k: B, %v: B) -> B effects()
+              requires(obj.InBounds(k, v)) c probe as borrow
+              evidence(review: "r", contract: "c");""",
+         (), (), ("requires obj.InBounds(k, v)",)),
+    ])
+    def test_facts_from_declarations(self, row, requires, ensures, unchecked):
+        e = self.fact_table(row)
+        self.assertEqual(e.requires, requires)
+        self.assertEqual(e.ensures, ensures)
+        self.assertEqual(e.unchecked, unchecked)
+
+    def test_implications_from_facts_rop(self):
+        implies, exact = rop_trace_ops.fact_implies(self.program, F.INLINE_INT)
+        self.assertEqual(implies, {F.INLINE_INT, F.INLINE_NUMBER, F.PRESENT, F.EXACT})
+        self.assertEqual(exact.name, "int")
+        # An inline type's exact fact is no object; an immortal type's owns no count
+        Builtin = rop_trace_ops.BuiltinType
+        self.assertNotIn(F.OBJECT, rop_trace_ops.exact_implies(self.program, Builtin.int))
+        self.assertIn(F.IMMORTAL, rop_trace_ops.exact_implies(self.program, Builtin.bool))
+        self.assertEqual(rop_trace_ops.exact_implies(self.program, Builtin.str),
+                         {F.EXACT, F.PRESENT, F.OBJECT})
+        self.assertLessEqual({F.INLINE_INT, F.INLINE_FLOAT, F.TAGGED_INDEX, F.IMMORTAL},
+                             rop_trace_ops.uncounted_facts())
 
     def test_kill_model_from_declarations(self):
         # A field op writes its own field; runs_python writes every field
@@ -174,7 +254,10 @@ class ForwardRuleTests(unittest.TestCase):
     def test_guard_after_a_store_to_its_field_stays(self):
         ins = args2() + [I("trace.Const", imm=1234, rep="i64")]   # 2
         place(ins, version_guard(0, 2))                            # 3..6
-        ins.append(I("obj.StoreField", 3, 2, field="Type.version", imm=-1))
+        # A different version: storing 1234 would forward it to the second
+        # load and prove the guard by its constants
+        ins.append(I("trace.Const", imm=4321, rep="i64"))          # 7
+        ins.append(I("obj.StoreField", 3, 7, field="Type.version", imm=-1))
         place(ins, version_guard(0, 2))
         ins += [I("trace.Return")]
         out = optimize(ins, [dict(word=0)])
@@ -229,8 +312,8 @@ class ForwardRuleTests(unittest.TestCase):
     def allocations(self):
         return [
             I("trace.Const", imm=2, rep="size"),                            # 0
-            I("leaf.alloc_Tuple", 0, imm=0, snap=0, own="owned", kind="object"),  # 1
-            I("leaf.alloc_Tuple", 0, imm=0, snap=0, own="owned", kind="object"),  # 2
+            I("leaf.alloc_Tuple", 0, imm=0, snap=0, own="owned"),  # 1
+            I("leaf.alloc_Tuple", 0, imm=0, snap=0, own="owned"),  # 2
             I("val.AsObject", 1),                                           # 3
             I("val.AsObject", 2),                                           # 4
         ]
@@ -321,7 +404,7 @@ class ForwardRuleTests(unittest.TestCase):
 # duplicated, compared and closed
 LIST_KERNEL = [
     I("trace.Arg", imm=0, rep="ptr"),                     # 0 list
-    I("trace.Arg", imm=1, rep="word", kind="object",
+    I("trace.Arg", imm=1, rep="word",
       own="borrowed", keeper=0),                           # 1 marker
     I("obj.LoadField", 0, field="List.size"),             # 2 size
     I("trace.Const", imm=0, rep="size"),                  # 3
@@ -393,7 +476,7 @@ class RefcountTests(unittest.TestCase):
             I("val.BothInlineInt", 1, 1),                          # 2
             I("trace.Guard", 2, snap=0),                           # 3: 1, and so 0, is an int
             I("own.Close", 0, snap=1),                             # 4: goes
-            I("trace.Const", imm=S, rep="word", kind="int",
+            I("trace.Const", imm=W, rep="word",
               own="uncounted"),                                    # 5
             I("own.Dup", 5, own="owned"),                          # 6: goes
             I("trace.Result", 6, imm=0),
@@ -504,7 +587,7 @@ class VerifierTests(unittest.TestCase):
 
     def owner_trace(self, homes, releases, close=True):
         ins = [
-            I("trace.Arg", imm=0, rep="word", own="borrowed", kind="object"),   # 0
+            I("trace.Arg", imm=0, rep="word", own="borrowed"),   # 0
             I("own.Dup", 0, own="owned"),                                       # 1
             I("trace.Const", imm=1, rep="bool"),                                # 2
             I("trace.Guard", 2, snap=0),                                        # 3
@@ -532,9 +615,8 @@ class VerifierTests(unittest.TestCase):
         def ins(snap):
             return [
                 I("trace.Frame"),                                               # 0
-                I("obj.LoadField", 0, field="Frame.slots", imm=1, rep="word",
-                  kind="object", own="owned"),                                  # 1
-                I("trace.Const", imm=S, rep="word", kind="int", own="uncounted"),  # 2
+                I("obj.LoadField", 0, field="Frame.slots", imm=1, rep="word", own="owned"),  # 1
+                I("trace.Const", imm=W, rep="word", own="uncounted"),  # 2
                 I("trace.Const", imm=1, rep="bool"),                            # 3
                 I("trace.Guard", 3, snap=snap),                                 # 4
                 I("trace.Exit", snap=snap),                                     # 5
@@ -547,7 +629,7 @@ class VerifierTests(unittest.TestCase):
 
     def test_owner_leaking_round_the_loop(self):
         ins = [
-            I("trace.Arg", imm=0, rep="word", own="borrowed", kind="object"),   # 0
+            I("trace.Arg", imm=0, rep="word", own="borrowed"),   # 0
             I("trace.Const", imm=1, rep="bool"),                                # 1
             I("trace.Loop"),                                                    # 2
             I("own.Dup", 0, own="owned"),                                       # 3
@@ -558,7 +640,7 @@ class VerifierTests(unittest.TestCase):
 
     def test_preheader_owner_spent_in_the_loop(self):
         ins = [
-            I("trace.Arg", imm=0, rep="word", own="borrowed", kind="object"),   # 0
+            I("trace.Arg", imm=0, rep="word", own="borrowed"),   # 0
             I("own.Dup", 0, own="owned"),                                       # 1
             I("trace.Loop"),                                                    # 2
             I("own.Close", 1, snap=0),                                          # 3
@@ -566,13 +648,17 @@ class VerifierTests(unittest.TestCase):
         self.assertIn("defined before the loop, on every iteration",
                       self.refuse(ins, [dict(word=0)]))
 
-    def test_removed_guard_proved_by_kinds_or_an_earlier_guard(self):
-        def is_object(kind):
-            return [I("trace.Arg", imm=0, rep="word", own="borrowed", kind=kind),  # 0
+    def test_removed_guard_proved_by_facts_or_an_earlier_guard(self):
+        def is_object(value):
+            return [value,                                                         # 0
                     I("val.IsObject", 0),                                          # 1
                     dict(elide=1), I("trace.Return")]
-        self.assertIsNone(capi.trace_verify(is_object("object"), [], True))
-        self.assertIn("nothing proves", self.refuse(is_object("any"), []))
+        # A constant's facts are of its bits; an annotation proves nothing
+        none = I("trace.Const", imm=backend.HARNESS.object_word(None), rep="word",
+                 own="uncounted")
+        self.assertIsNone(capi.trace_verify(is_object(none), [], True))
+        arg = I("trace.Arg", imm=0, rep="word", own="borrowed")
+        self.assertIn("nothing proves", self.refuse(is_object(arg), []))
         # A guard that b is false is a guard on arith.Eq(b, 0)
         def guarded_false(want):
             return [I("trace.Arg", imm=0, rep="bool"),                          # 0
@@ -595,13 +681,33 @@ class VerifierTests(unittest.TestCase):
         unproved = args2() + [I("arith.Eq", 0, 1), dict(elide=2), I("trace.Return")]
         self.assertIn("nothing proves", self.refuse(unproved, []))
 
+    def test_removed_guard_on_an_operand_whose_load_is_overwritten(self):
+        """The elided guard is the check of the next instruction's template on
+        its operands: a load behind an operand is that operand's, which the
+        template does not read again (nqueens: a loop's index, read from a
+        range iterator that the loop then advances)"""
+        ins = args2() + [
+            I("obj.LoadField", 0, field="RangeIter.start", imm=-1),             # 2
+            I("obj.LoadField", 1, field="List.size", imm=-1),                   # 3
+            I("arith.Lt", 2, 3),                                                # 4
+            I("trace.Guard", 4, snap=0),                                        # 5
+            I("trace.Const", imm=1, rep="i64"),                                 # 6
+            I("obj.StoreField", 0, 6, field="RangeIter.start", imm=-1),         # 7
+            dict(elide=4),
+        ]
+        uses_index = ins + [I("arith.Add", 2, 6), I("trace.Return")]        # 8
+        self.assertIsNone(capi.trace_verify(uses_index, [dict(word=0)], True))
+        other = ins + [I("arith.Add", 6, 6), I("trace.Return")]
+        self.assertIn("reads %2 of RangeIter.start, which %7 writes before it",
+                      self.refuse(other, [dict(word=0)]))
+
     def test_borrow_used_after_a_write_to_its_field(self):
         ins = [
             I("trace.Arg", imm=0, rep="ptr"),                                   # 0
             I("trace.Const", imm=0, rep="size"),                                # 1
             I("obj.LoadField", 0, 1, field="List.items", own="borrowed",
               keeper=0),                                                        # 2
-            I("trace.Const", imm=S, rep="word", kind="int", own="uncounted"),   # 3
+            I("trace.Const", imm=W, rep="word", own="uncounted"),   # 3
             I("obj.StoreField", 0, 1, 3, field="List.items", own="owned"),      # 4
             I("own.Close", 4, snap=0),                                          # 5
             I("val.Same", 2, 3),                                                # 6

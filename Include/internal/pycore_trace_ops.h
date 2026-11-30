@@ -469,7 +469,9 @@ typedef enum {
     _PyTRACE_FIELD_COUNT
 } _PyTraceFieldId;
 
-/* The facts of a row's declared test(...) (_PyTraceOpInfo.tests) */
+/* The facts of a value that a trace states (rop_trace_ops.Fact), and
+ * their bits in a fact set; the subject of a case's fact that is its
+ * payload; the facts of a value that owns no count */
 enum {
     _PyTRACE_FACT_INLINE_INT = 1,
     _PyTRACE_FACT_INLINE_FLOAT = 2,
@@ -478,13 +480,22 @@ enum {
     _PyTRACE_FACT_TAGGED_INDEX = 5,
     _PyTRACE_FACT_PRESENT = 6,
     _PyTRACE_FACT_EXACT = 7,
+    _PyTRACE_FACT_INT_OUTSIDE = 8,
+    _PyTRACE_FACT_NOT_NAN = 9,
+    _PyTRACE_FACT_IMMORTAL = 10,
+    _PyTRACE_FACT_COUNT = 11,
+    _PyTRACE_FACT_RESULT = 0xff,
 };
+#define _PyTRACE_FACTS_UNCOUNTED ((1 << _PyTRACE_FACT_INLINE_INT) | (1 << _PyTRACE_FACT_INLINE_FLOAT) | (1 << _PyTRACE_FACT_INLINE_NUMBER) | (1 << _PyTRACE_FACT_TAGGED_INDEX) | (1 << _PyTRACE_FACT_IMMORTAL))
 
 /* The most operands, cases and test facts of any op, and the words of
  * a field bitset */
 #define _PyTRACE_MAX_ARGS 6
 #define _PyTRACE_MAX_CASES 8
 #define _PyTRACE_MAX_TESTS 2
+#define _PyTRACE_MAX_REQUIRES 2
+#define _PyTRACE_MAX_ENSURES 4
 #define _PyTRACE_FIELD_WORDS 2
+#define _PyTRACE_EXACT_TYPES 4
 
 #endif  /* !Py_INTERNAL_TRACE_OPS_H */

@@ -124,7 +124,22 @@ def logged_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
     if len(out) > LOG_OPERANDS:
         raise RecordError(f"{arm.name} logs {len(out)} operands; an entry holds "
                           f"{LOG_OPERANDS} (_PyTrace_FACTS)")
+    # Every other home the arm reads, while the entry has room: its tag is
+    # the kind the log compiler guards where the loop first reads the home
+    logged = {o.position for o in out}
+    rest = [o for o in read_operands(program, arm) if o.position not in logged]
+    out = tuple(sorted((*out, *rest[:LOG_OPERANDS - len(out)]), key=lambda o: o.position))
     return out
+
+
+def read_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
+    """The home operands that arm reads, in operand order"""
+    placements = program.encodings[arm.family].placements
+    params = {p.name: p for p in program.families[arm.family].params}
+    return tuple(LoggedOperand(pl.operand, i, pl.slots[0].offset + pl.shift, pl.bits, False)
+                 for i, pl in enumerate(placements)
+                 if pl.kind is FieldKind.home and pl.slots and pl.operand in params
+                 and read_operand(params[pl.operand].type))
 
 
 def tested_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:

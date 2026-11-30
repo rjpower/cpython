@@ -41,4 +41,7 @@ extern const char *const _PyTestCapi_TraceKinds[];
 extern const char *const _PyTestCapi_TraceOwns[];
 extern const char *const _PyTestCapi_TraceSnaps[];
 
+/* The traces that trace_install() gave the manager and it has freed */
+Py_ssize_t _PyTestInternalCapi_TraceFreed(void);
+
 #endif // Py_TESTINTERNALCAPI_PARTS_H

@@ -879,11 +879,11 @@ new_exit(compiler *c, uint16_t snap)
 static void
 stress_check(compiler *c, int e)
 {
-    if (c->stress == _PyTRACE_STRESS_OFF ||
+    if (!_PyTrace_IsStress(c->stress) ||
         c->ir->snaps[c->exits[e].snap].kind == _PyTRACE_SNAP_RAISE) {
         return;
     }
-    if (c->stress == _PyTRACE_STRESS_EXITS) {
+    if (c->stress == _PyTRACE_EXITS) {
         mov_imm(c, R11, (int64_t)(uintptr_t)&c->trace->stress_state->countdown);
         /* dec dword [r11] */
         rex(c, 0, 0, 0, R11, 0);
@@ -916,7 +916,7 @@ static void
 test_done(compiler *c, _PyTraceRef k, int cc)
 {
     const _PyTraceIR *ir = c->ir;
-    if (c->stress == _PyTRACE_STRESS_OFF && c->uses[k] == 1 && (uint32_t)k + 1 < ir->nins &&
+    if (!_PyTrace_IsStress(c->stress) && c->uses[k] == 1 && (uint32_t)k + 1 < ir->nins &&
         ir->ins[k + 1].op == _PyTRACE_OP_trace_Guard &&
         _PyTraceIR_Args(ir, &ir->ins[k + 1])[0] == k)
     {
@@ -2033,7 +2033,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     t->base.free = free_base;
     t->root = root;
     t->kernel = (uint8_t)ir->kernel;
-    t->stress = ir->kernel ? _PyTRACE_STRESS_OFF : (uint8_t)_PyTrace_StressMode();
+    t->stress = ir->kernel ? _PyTRACE_OFF : (uint8_t)_PyTrace_RequestedMode();
     if (root != NULL) {
         const _PyIRWord **words = PyMem_RawMalloc(sizeof(const _PyIRWord *));
         if (words == NULL) {
@@ -2068,7 +2068,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     if (!c.failed) {
         /* Exits are counted as they are emitted; the stress state's bytes
          * are one per guard, which bounds them */
-        if (t->stress != _PyTRACE_STRESS_OFF) {
+        if (_PyTrace_IsStress(t->stress)) {
             t->stress_state = PyMem_RawCalloc(1, sizeof(*t->stress_state));
             if (t->stress_state != NULL) {
                 t->stress_state->taken = PyMem_RawCalloc(n + 1, 1);

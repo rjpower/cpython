@@ -12,15 +12,6 @@ static const char *const event_names[] = {"none", "enter", "return", "residual"}
 static const char *const tag_names[] = {
     "absent", "null", "int", "float", "index", "immortal", "object"};
 
-/* trace_record_next_loop(): the next backward jump that polls on this thread
-   starts a recording at its target */
-static PyObject *
-trace_record_next_loop(PyObject *module, PyObject *Py_UNUSED(ignored))
-{
-    _PyTrace_RequestRecording(PyThreadState_Get());
-    Py_RETURN_NONE;
-}
-
 static PyObject *
 fact_tuple(int handler, const _PyTraceFact *f)
 {
@@ -106,9 +97,10 @@ trace_last_log(PyObject *module, PyObject *Py_UNUSED(ignored))
         }
         PyList_SET_ITEM(entries, i, e);
     }
-    return Py_BuildValue("{s:s,s:I,s:N,s:N}",
+    return Py_BuildValue("{s:s,s:I,s:I,s:N,s:N}",
                          "status", _PyTrace_StatusName(log->status),
                          "header", (unsigned)log->header,
+                         "backedge", (unsigned)log->backedge,
                          "codes", codes, "entries", entries);
 }
 
@@ -130,7 +122,6 @@ trace_arm_cases(PyObject *module, PyObject *name)
 }
 
 static PyMethodDef trace_record_methods[] = {
-    {"trace_record_next_loop", trace_record_next_loop, METH_NOARGS},
     {"trace_last_log", trace_last_log, METH_NOARGS},
     {"trace_arm_cases", trace_arm_cases, METH_O},
     {NULL},

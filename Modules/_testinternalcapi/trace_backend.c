@@ -478,6 +478,129 @@ trace_run(PyObject *module, PyObject *args)
     return Py_BuildValue("(Ni)", result, entered);
 }
 
+/* The traces that trace_install() gave the manager: their exits are the
+   entries into them, which outlive the traces in freed_exits */
+#define MAX_INSTALLED 8
+static _PyCompiledTrace *installed[MAX_INSTALLED];
+static Py_ssize_t freed_traces;
+static uint64_t freed_exits;
+
+static uint64_t
+exits_of(const _PyCompiledTrace *trace)
+{
+    uint64_t total = 0;
+    for (uint32_t e = 0; e < trace->nexits; e++) {
+        total += trace->exits[e].count;
+    }
+    return total;
+}
+
+static void
+free_installed(_PyTrace *base)
+{
+    _PyCompiledTrace *trace = (_PyCompiledTrace *)base;
+    for (int i = 0; i < MAX_INSTALLED; i++) {
+        if (installed[i] == trace) {
+            installed[i] = NULL;
+        }
+    }
+    freed_traces++;
+    freed_exits += exits_of(trace);
+    _PyCompiledTrace_Free(trace);
+}
+
+Py_ssize_t
+_PyTestInternalCapi_TraceFreed(void)
+{
+    return freed_traces;
+}
+
+/* trace_install(trace, code, word, inlined=()) -> None: link the compiled
+   frame trace at the table's entry of the backedge word of code, which the
+   recorder has begun (trace_start()).  The manager owns the trace from now
+   on; inlined lists the codes whose frames may run it, besides the root's. */
+static PyObject *
+trace_install(PyObject *module, PyObject *args)
+{
+    PyObject *capsule, *code, *word_obj, *inlined = NULL;
+    if (!PyArg_ParseTuple(args, "OOO|O", &capsule, &code, &word_obj, &inlined)) {
+        return NULL;
+    }
+    _PyCompiledTrace *trace = trace_of(capsule);
+    if (trace == NULL) {
+        return NULL;
+    }
+    unsigned long word = PyLong_AsUnsignedLong(word_obj);
+    if (!PyCode_Check(code) || (word == (unsigned long)-1 && PyErr_Occurred())) {
+        if (!PyErr_Occurred()) {
+            PyErr_SetString(PyExc_TypeError, "expected a code object");
+        }
+        return NULL;
+    }
+    PyInterpreterState *interp = PyInterpreterState_Get();
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)code);
+    _PyTraceEntry *entry = exec == NULL ? NULL : _PyTrace_Lookup(interp, exec, (uint32_t)word);
+    if (entry == NULL || entry->state != _PyTRACE_RECORDING) {
+        PyErr_SetString(PyExc_LookupError, "no recording entry for the word");
+        return NULL;
+    }
+    if (trace->kernel) {
+        PyErr_SetString(PyExc_ValueError, "not a frame trace");
+        return NULL;
+    }
+    int slot = 0;
+    while (slot < MAX_INSTALLED && installed[slot] != NULL) {
+        slot++;
+    }
+    Py_ssize_t n = inlined == NULL ? 0 : PySequence_Size(inlined);
+    if (n < 0 || slot == MAX_INSTALLED) {
+        if (!PyErr_Occurred()) {
+            PyErr_SetString(PyExc_RuntimeError, "too many installed traces");
+        }
+        return NULL;
+    }
+    const _PyIRWord **words = PyMem_RawRealloc((void *)trace->base.words,
+                                               (1 + n) * sizeof(*words));
+    if (words == NULL) {
+        return PyErr_NoMemory();
+    }
+    trace->base.words = words;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *c = PySequence_GetItem(inlined, i);
+        _PyCodeExec *e = c != NULL && PyCode_Check(c) ? _PyCode_GetExec((PyCodeObject *)c) : NULL;
+        Py_XDECREF(c);
+        if (e == NULL) {
+            if (!PyErr_Occurred()) {
+                PyErr_SetString(PyExc_TypeError, "inlined: expected code objects");
+            }
+            return NULL;
+        }
+        words[trace->base.nwords++] = e->words;
+    }
+    trace->base.free = free_installed;
+    installed[slot] = trace;
+    /* The capsule no longer owns the trace */
+    if (PyCapsule_SetDestructor(capsule, NULL) < 0) {
+        return NULL;
+    }
+    _PyTrace_Install(interp, entry, &trace->base);
+    Py_RETURN_NONE;
+}
+
+/* trace_entered() -> the exits taken from every trace that was installed:
+   the entries into them, as the traces exit at once */
+static PyObject *
+trace_entered(PyObject *module, PyObject *Py_UNUSED(ignored))
+{
+    uint64_t total = freed_exits;
+    for (int i = 0; i < MAX_INSTALLED; i++) {
+        if (installed[i] != NULL) {
+            total += exits_of(installed[i]);
+        }
+    }
+    return PyLong_FromUnsignedLongLong(total);
+}
+
 /* trace_code_info(trace) -> dict of the compiled trace */
 static PyObject *
 trace_code_info(PyObject *module, PyObject *capsule)
@@ -607,8 +730,9 @@ trace_take_word(PyObject *module, PyObject *arg)
 static PyObject *
 trace_stress_mode(PyObject *module, PyObject *Py_UNUSED(ignored))
 {
-    static const char *const MODES[] = {"off", "exits", "deopt"};
-    return PyUnicode_FromString(MODES[_PyTrace_StressMode()]);
+    static const char *const MODES[] = {"off", "on", "always", "exits", "deopt"};
+    _PyTraceMode mode = _PyTrace_RequestedMode();
+    return PyUnicode_FromString(_PyTrace_IsStress(mode) ? MODES[mode] : "off");
 }
 
 static PyMethodDef test_methods[] = {
@@ -617,6 +741,8 @@ static PyMethodDef test_methods[] = {
     {"trace_kernel_run", trace_kernel_run, METH_VARARGS},
     {"trace_run", trace_run, METH_VARARGS},
     {"trace_code_info", trace_code_info, METH_O},
+    {"trace_install", trace_install, METH_VARARGS},
+    {"trace_entered", trace_entered, METH_NOARGS},
     {"trace_op", trace_op, METH_O},
     {"trace_field", trace_field, METH_O},
     {"trace_take_word", trace_take_word, METH_O},

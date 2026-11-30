@@ -5905,30 +5905,9 @@ jit_compile(PyObject *self, PyObject *code_object)
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* The trace manager's test hooks (Python/trace_manager.c): a recorder that
- * accepts or declines, and a null trace, until the recorder and the backend
- * land. */
-static int trace_recorder_accepts;
-static Py_ssize_t null_trace_freed;
-
-static int
-test_start_recording(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                     _PyInstr *target, _PyTraceEntry *entry)
-{
-    return trace_recorder_accepts;
-}
-
-typedef struct {
-    _PyTrace base;
-    const _PyIRWord *words[8];
-} NullTrace;
-
-static void
-free_null_trace(_PyTrace *trace)
-{
-    null_trace_freed++;
-    PyMem_RawFree(trace);
-}
+/* The trace manager's test hooks (Python/trace_manager.c).  Traces are
+ * built by trace_compile() (trace_backend.c) and handed over by
+ * trace_install(). */
 
 static _PyTraceEntry *
 trace_entry_of(PyObject *code, PyObject *word)
@@ -5952,7 +5931,7 @@ trace_entry_of(PyObject *code, PyObject *word)
     return entry;
 }
 
-/* trace_info() -> (mode, t_loop, dead traces, freed null traces) */
+/* trace_info() -> (mode, t_loop, dead traces, freed traces) */
 static PyObject *
 trace_info(PyObject *self, PyObject *Py_UNUSED(ignored))
 {
@@ -5961,33 +5940,42 @@ trace_info(PyObject *self, PyObject *Py_UNUSED(ignored))
     for (_PyTrace *t = mgr->dead; t != NULL; t = t->older) {
         dead++;
     }
-    return Py_BuildValue("(iiin)", mgr->mode, (int)mgr->t_loop, (int)dead, null_trace_freed);
+    return Py_BuildValue("(iiin)", mgr->mode, (int)mgr->t_loop, (int)dead,
+                         _PyTestInternalCapi_TraceFreed());
 }
 
-/* trace_configure(t_loop, recorder): t_loop is the threshold of entries
- * made from now on; recorder is "none", "accept" or "decline" */
+/* trace_configure(t_loop): t_loop is the threshold of entries made from
+ * now on */
 static PyObject *
 trace_configure(PyObject *self, PyObject *args)
 {
     int t_loop;
-    const char *recorder;
-    if (!PyArg_ParseTuple(args, "is", &t_loop, &recorder)) {
+    if (!PyArg_ParseTuple(args, "i", &t_loop)) {
         return NULL;
     }
-    _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
-    mgr->t_loop = t_loop;
-    if (strcmp(recorder, "none") == 0) {
-        mgr->start = NULL;
-    }
-    else if (strcmp(recorder, "accept") == 0 || strcmp(recorder, "decline") == 0) {
-        mgr->start = test_start_recording;
-        trace_recorder_accepts = recorder[0] == 'a';
-    }
-    else {
-        PyErr_SetString(PyExc_ValueError, "recorder: none, accept or decline");
-        return NULL;
-    }
+    _PyInterpreterState_GET()->ceval.trace->t_loop = t_loop;
     Py_RETURN_NONE;
+}
+
+/* trace_aborts() -> {cause: count} of the recordings that failed, by the
+ * name that -X trace_dump gives the cause */
+static PyObject *
+trace_aborts(PyObject *self, PyObject *Py_UNUSED(ignored))
+{
+    _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
+    PyObject *dict = PyDict_New();
+    for (int cause = 0; dict != NULL && cause < _PyTrace_STATUS_COUNT; cause++) {
+        if (mgr->aborts[cause] == 0) {
+            continue;
+        }
+        PyObject *count = PyLong_FromUnsignedLongLong(mgr->aborts[cause]);
+        if (count == NULL ||
+            PyDict_SetItemString(dict, _PyTrace_StatusName(cause), count) < 0) {
+            Py_CLEAR(dict);
+        }
+        Py_XDECREF(count);
+    }
+    return dict;
 }
 
 /* trace_entries(code) -> [(word, state, aborts, threshold, linked, has_trace, count)] */
@@ -6031,7 +6019,12 @@ static PyObject *
 trace_abort(PyObject *self, PyObject *args)
 {
     PyObject *code, *word, *residual = Py_None;
-    if (!PyArg_ParseTuple(args, "OO|O", &code, &word, &residual)) {
+    int cause = _PyTrace_ABORT_RETURN;
+    if (!PyArg_ParseTuple(args, "OO|Oi", &code, &word, &residual, &cause)) {
+        return NULL;
+    }
+    if (cause <= _PyTrace_CLOSED || cause >= _PyTrace_STATUS_COUNT) {
+        PyErr_SetString(PyExc_ValueError, "not a cause of an abort");
         return NULL;
     }
     _PyTraceEntry *entry = trace_entry_of(code, word);
@@ -6045,50 +6038,7 @@ trace_abort(PyObject *self, PyObject *args)
             return NULL;
         }
     }
-    _PyTrace_Abort(_PyInterpreterState_GET(), entry, _PyTRACE_ABORT_RECORDING, res);
-    Py_RETURN_NONE;
-}
-
-/* trace_install_null(code, word, inlined=()): link a null trace, which
- * counts its entries and goes on at the target, for the root and the
- * inlined codes */
-static PyObject *
-trace_install_null(PyObject *self, PyObject *args)
-{
-    PyObject *code, *word, *inlined = NULL;
-    if (!PyArg_ParseTuple(args, "OO|O", &code, &word, &inlined)) {
-        return NULL;
-    }
-    _PyTraceEntry *entry = trace_entry_of(code, word);
-    if (entry == NULL) {
-        return NULL;
-    }
-    NullTrace *trace = PyMem_RawCalloc(1, sizeof(*trace));
-    if (trace == NULL) {
-        return PyErr_NoMemory();
-    }
-    trace->base.entry = _PyTrace_NullEntryFn();
-    trace->base.free = free_null_trace;
-    trace->base.words = trace->words;
-    trace->words[trace->base.nwords++] = entry->exec->words;
-    if (inlined != NULL) {
-        Py_ssize_t n = PySequence_Size(inlined);
-        for (Py_ssize_t i = 0; i < n && trace->base.nwords < 8; i++) {
-            PyObject *c = PySequence_GetItem(inlined, i);
-            _PyCodeExec *e = c != NULL && PyCode_Check(c)
-                ? _PyCode_GetExec((PyCodeObject *)c) : NULL;
-            Py_XDECREF(c);
-            if (e == NULL) {
-                PyMem_RawFree(trace);
-                if (!PyErr_Occurred()) {
-                    PyErr_SetString(PyExc_TypeError, "inlined: expected code objects");
-                }
-                return NULL;
-            }
-            trace->words[trace->base.nwords++] = e->words;
-        }
-    }
-    _PyTrace_Install(_PyInterpreterState_GET(), entry, &trace->base);
+    _PyTrace_Abort(_PyInterpreterState_GET(), entry, (_PyTraceStatus)cause, res);
     Py_RETURN_NONE;
 }
 
@@ -6145,12 +6095,6 @@ trace_arm(PyObject *self, PyObject *args)
 }
 
 static PyObject *
-trace_null_entries(PyObject *self, PyObject *Py_UNUSED(ignored))
-{
-    return PyLong_FromUnsignedLongLong(_PyTrace_NullEntries());
-}
-
-static PyObject *
 trace_reclaim(PyObject *self, PyObject *Py_UNUSED(ignored))
 {
     _PyJit_Reclaim(_PyInterpreterState_GET());
@@ -6176,11 +6120,10 @@ trace_residual(PyObject *self, PyObject *code)
     {"trace_configure", trace_configure, METH_VARARGS}, \
     {"trace_entries", trace_entries, METH_O}, \
     {"trace_abort", trace_abort, METH_VARARGS}, \
-    {"trace_install_null", trace_install_null, METH_VARARGS}, \
+    {"trace_aborts", trace_aborts, METH_NOARGS}, \
     {"trace_start", trace_start, METH_VARARGS}, \
     {"trace_arm", trace_arm, METH_VARARGS}, \
     {"trace_unlink", trace_unlink, METH_VARARGS}, \
-    {"trace_null_entries", trace_null_entries, METH_NOARGS}, \
     {"trace_reclaim", trace_reclaim, METH_NOARGS}, \
     {"trace_residual", trace_residual, METH_O},
 #else

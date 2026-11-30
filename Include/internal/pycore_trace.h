@@ -39,12 +39,22 @@ extern "C" {
    Tracing is compiled out where the baseline JIT is (the free-threaded
    build and other platforms): the manager then does nothing. */
 
-/* PYTHON_TRACE (-X trace), honoured only with the baseline JIT on */
-enum {
+/* PYTHON_TRACE (-X trace), honoured only with the baseline JIT on.  The
+ * stress modes (jit.md 6.1, 7) trace as always does and make every exit
+ * happen: under exits, every guard of a trace compiled in the mode also
+ * fails on a seeded pseudo-random schedule; under deopt, every guard fails
+ * the first time it is reached, so each snapshot point that runs exits
+ * once.  A forced exit is sound: a guard's snapshot holds whether or not
+ * its test fails. */
+typedef enum {
     _PyTRACE_OFF,
     _PyTRACE_ON,
     _PyTRACE_ALWAYS,        // every threshold is 1
-};
+    _PyTRACE_EXITS,
+    _PyTRACE_DEOPT,
+} _PyTraceMode;
+
+#define _PyTrace_IsStress(mode) ((mode) >= _PyTRACE_EXITS)
 
 /* Backedges in baseline code before a loop is recorded, and exits of a
  * trace before a side trace is recorded: parameters to measure, not to
@@ -61,11 +71,24 @@ typedef enum {
     _PyTRACE_BLACKLISTED,
 } _PyTraceState;
 
-/* Why a recording or a trace ended unsuccessfully or was withdrawn */
+/* How a recording ended, which is also why a recording failed: the log's
+ * status, the cause of _PyTrace_Abort() and the dumps' word (§6.2's table).
+ * A closed log has no compiler yet, so it fails with ABORT_NO_COMPILER. */
 typedef enum {
-    _PyTRACE_ABORT_DECLINED,    // the recorder did not start
-    _PyTRACE_ABORT_RECORDING,   // the recorder gave up (its own causes)
-} _PyTraceAbort;
+    _PyTrace_RECORDING = 0,     /* not ended */
+    _PyTrace_CLOSED,            /* the root frame reached the header at depth 0 */
+    _PyTrace_ABORT_RETURN,      /* the root frame returned */
+    _PyTrace_ABORT_RAISE,       /* an exception was raised in the activation */
+    _PyTrace_ABORT_GENERATOR,   /* a switch into or out of a generator frame */
+    _PyTrace_ABORT_OBSERVED,    /* a frame of observed code was entered */
+    _PyTrace_ABORT_LENGTH,      /* more than _PyTrace_MAX_ENTRIES entries */
+    _PyTrace_ABORT_MONITORING,  /* the instrumentation version moved */
+    _PyTrace_ABORT_PENDING,     /* a GIL drop request, a signal or a loop switch */
+    _PyTrace_ABORT_CASES,       /* more than _PyTrace_CASES case writes in a word */
+    _PyTrace_ABORT_DECLINED,    /* the recorder did not start */
+    _PyTrace_ABORT_NO_COMPILER, /* the log closed and nothing compiles it */
+    _PyTrace_STATUS_COUNT,
+} _PyTraceStatus;
 
 typedef enum {
     _PyTRACE_UNLINK_ROOT_DEAD,          // the root code is being freed
@@ -126,19 +149,11 @@ typedef enum {
     _PyTRACE_RECORD,                // go on at the target in the observing evaluator
 } _PyTraceAction;
 
-/* Start recording the loop at target: set the thread's recording bit and
- * return 1, or return 0 to decline.  Unit TR provides it; until then
- * tests set it. */
-typedef int (*_PyTraceStartFn)(PyThreadState *tstate,
-                               struct _PyInterpreterFrame *frame,
-                               _PyInstr *target, _PyTraceEntry *entry);
-
 typedef struct _PyTraceManager {
-    int mode;                       // _PyTRACE_*
+    int mode;                       // _PyTraceMode
     int32_t t_loop;
     int32_t t_side;
     uint32_t rng;
-    _PyTraceStartFn start;
     _PyTraceEntry **buckets;
     Py_ssize_t nbuckets;
     Py_ssize_t nentries;
@@ -148,7 +163,16 @@ typedef struct _PyTraceManager {
      * reach and write them by rel32 */
     struct _PyTraceSlab *slabs;
     _PyTraceSlot *free_slots;
+    /* Recordings that failed, by cause (the manager's _PyTrace_Abort()) */
+    uint64_t aborts[_PyTrace_STATUS_COUNT];
 } _PyTraceManager;
+
+/* The mode that -X trace, else PYTHON_TRACE, names, whatever the baseline's
+ * mode.  An unknown value is an error. */
+extern PyStatus _PyTrace_ReadMode(const PyConfig *config, _PyTraceMode *mode);
+/* The same, read once per process, for the backend's stress modes; an
+ * unknown value, which initialization has refused, is off */
+PyAPI_FUNC(_PyTraceMode) _PyTrace_RequestedMode(void);
 
 /* Read -X trace and PYTHON_TRACE into interp->ceval.trace (after the
  * baseline's mode is known).  An unknown value is an error; with the
@@ -174,11 +198,12 @@ extern _PyTraceAction _PyTrace_Hot(PyThreadState *tstate,
                                    _PyInstr *target, _PyTraceSlot *slot,
                                    _PyTrace **trace);
 
-/* The recorder's results: the recording of entry failed, or compiled to
- * trace.  A trace is linked at once.  residual, if not NULL, is the code
- * of a callee that dominates the aborted log. */
+/* The recorder's results: the recording of entry failed with cause (counted
+ * in the manager's aborts), or compiled to trace.  A trace is linked at
+ * once.  residual, if not NULL, is the code of a callee that dominates the
+ * aborted log. */
 PyAPI_FUNC(void) _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
-                           _PyTraceAbort cause, _PyCodeExec *residual);
+                           _PyTraceStatus cause, _PyCodeExec *residual);
 PyAPI_FUNC(int) _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry,
                             _PyTrace *trace);
 
@@ -199,11 +224,6 @@ extern void _PyTrace_CodeObserved(PyInterpreterState *interp, _PyCodeExec *exec)
 PyAPI_FUNC(_PyTraceEntry *) _PyTrace_Lookup(PyInterpreterState *interp,
                                       _PyCodeExec *exec, uint32_t word);
 
-/* The null trace: counts its entries, then goes on at the target as an
- * exit does.  For tests, until the backend lands. */
-PyAPI_FUNC(const void *) _PyTrace_NullEntryFn(void);
-PyAPI_FUNC(uint64_t) _PyTrace_NullEntries(void);
-
 #endif  // _PY_JIT_SUPPORTED
 
 /* Recording (§6.2, Python/trace_record.c).  A trace is recorded by the
@@ -215,9 +235,10 @@ PyAPI_FUNC(uint64_t) _PyTrace_NullEntries(void);
  * the conditions of §6.2: the loop closes at its header, or recording
  * aborts with a cause.  The normal evaluator never reads the bit.
  *
- * The free-threaded build compiles recording out. */
+ * Recording is built wherever the trace manager is, which is where the baseline
+ * JIT is: the free-threaded build and other platforms compile it out. */
 
-#ifndef Py_GIL_DISABLED
+#ifdef _PY_JIT_SUPPORTED
 #  define _Py_TRACE_RECORDING 1
 #else
 #  define _Py_TRACE_RECORDING 0
@@ -282,21 +303,6 @@ typedef struct {
     _PyTraceFact facts[_PyTrace_FACTS];
 } _PyTraceLogEntry;
 
-/* How recording ended (§6.2's table) */
-typedef enum {
-    _PyTrace_RECORDING = 0,     /* not ended */
-    _PyTrace_CLOSED,            /* the root frame reached the header at depth 0 */
-    _PyTrace_ABORT_RETURN,      /* the root frame returned */
-    _PyTrace_ABORT_RAISE,       /* an exception was raised in the activation */
-    _PyTrace_ABORT_GENERATOR,   /* a switch into or out of a generator frame */
-    _PyTrace_ABORT_OBSERVED,    /* a frame of observed code was entered */
-    _PyTrace_ABORT_LENGTH,      /* more than _PyTrace_MAX_ENTRIES entries */
-    _PyTrace_ABORT_MONITORING,  /* the instrumentation version moved */
-    _PyTrace_ABORT_PENDING,     /* a GIL drop request, a signal or a loop switch */
-    _PyTrace_ABORT_CASES,       /* more than _PyTrace_CASES case writes in a word */
-    _PyTrace_STATUS_COUNT,
-} _PyTraceStatus;
-
 /* A code of the log, held by a strong reference from its first entry
  * until the next recording starts or the thread state is cleared */
 typedef struct {
@@ -309,6 +315,8 @@ typedef struct {
 typedef struct {
     int status;                 /* _PyTraceStatus */
     uint32_t header;            /* the loop header's word in the root code (code 0) */
+    uint32_t backedge;          /* the backedge word that started the recording,
+                                   the manager's key of the loop */
     int nentries;
     int ncodes;
     _PyTraceCode codes[_PyTrace_MAX_CODES];
@@ -316,13 +324,13 @@ typedef struct {
 } _PyTraceLog;
 
 /* Arm a loop recording that closes at header in frame, for the current
- * activation.  0 when armed; -1 when refused (the thread records, the code
- * is observed, no memory), with no exception set.  The caller then runs the
- * frame at header in the observing evaluator: a tail call of
- * _PyEval_EnterObserving(), or _PyEval_SwitchAt() from a poll. */
+ * activation; backedge is the word of the manager's entry that asks.  0 when armed; -1 when refused (the thread records, the code
+ * is observed, no memory), with no exception set.  The caller (the manager's
+ * _PyTrace_Hot()) then runs the frame at header in the observing evaluator,
+ * by a tail call of _PyEval_EnterObserving(). */
 PyAPI_FUNC(int) _PyTrace_StartRecording(PyThreadState *tstate,
                                         _PyInterpreterFrame *frame,
-                                        _PyInstr *header);
+                                        _PyInstr *header, uint32_t backedge);
 
 /* The recorder's hook, before the word at next_instr of frame runs in the
  * observing evaluator with the recording bit set.  0 goes on recording or
@@ -347,22 +355,10 @@ PyAPI_FUNC(void) _PyTrace_RecordRaise(PyThreadState *tstate, int handled);
 PyAPI_FUNC(void) _PyTrace_RecordExit(PyThreadState *tstate);
 
 /* The end of a recording: the log is closed or aborted.  Writes the
- * -X trace_log file and the -X trace_dump lines. */
+ * -X trace_log file and the -X trace_dump lines, then reports the end to
+ * the manager: an abort with the log's cause, and for a closed log (which
+ * nothing compiles yet) _PyTrace_ABORT_NO_COMPILER. */
 extern void _PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log);
-
-/* The test trigger: the next backward Jump.Poll or Jump.Warm that polls on
- * this thread starts a recording at its target (_PyRop_HandlePoll()).
- * Posts the request through the loop-switch bit, which costs the normal
- * path nothing. */
-PyAPI_FUNC(void) _PyTrace_RequestRecording(PyThreadState *tstate);
-
-/* The poll's part of the trigger, when a request is pending: 1 when the
- * poll at site is a backward jump's and recording is armed at its target,
- * *header, where the poll sends the frame through the switch word; 0
- * otherwise, with the request and the loop-switch bit posted again */
-PyAPI_FUNC(int) _PyTrace_ServeRequest(PyThreadState *tstate,
-                                      _PyInterpreterFrame *frame,
-                                      _PyInstr *site, _PyInstr **header);
 
 /* The thread's last log, or NULL */
 PyAPI_FUNC(const _PyTraceLog *) _PyTrace_LastLog(PyThreadState *tstate);
@@ -378,24 +374,6 @@ extern void _PyTrace_ClearThread(PyThreadState *tstate);
 
 /* The backend (§6.8-6.10, Python/trace_ir.c, Python/trace_x64.c,
  * Python/trace_exit.c) */
-
-/* ---- The backend's stress modes ----------------------------------------
-
-   PYTHON_TRACE=exits and PYTHON_TRACE=deopt trace as always does and make
-   every exit happen (jit.md 6.1, 7).  Under exits, every guard of a trace
-   compiled in the mode also fails on a seeded pseudo-random schedule; under
-   deopt, every guard fails the first time it is reached, so each snapshot
-   point that runs exits once.  A forced exit is sound: a guard's snapshot
-   holds whether or not its test fails. */
-typedef enum {
-    _PyTRACE_STRESS_OFF,
-    _PyTRACE_STRESS_EXITS,
-    _PyTRACE_STRESS_DEOPT,
-} _PyTraceStress;
-
-/* The stress mode that PYTHON_TRACE names, whatever the JIT's mode: read
- * once per process */
-PyAPI_FUNC(_PyTraceStress) _PyTrace_StressMode(void);
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -453,7 +431,7 @@ typedef struct _PyCompiledTrace {
     uint32_t nexits;
     _PyTraceExitInfo *exits;
     uint8_t kernel;         // the frameless test form
-    uint8_t stress;         // _PyTraceStress it was compiled under
+    uint8_t stress;         // the _PyTraceMode it was compiled under
     /* The stress state that the code reads: exits' countdown and PRNG,
      * deopt's byte per exit (taken[nexits]) */
     struct {

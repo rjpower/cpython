@@ -155,7 +155,9 @@ class SideTraceTests(unittest.TestCase):
     def test_operand_type_changes_after_warmup(self):
         got = run("""
             ints = list(range(100))
-            floats = [x + 0.5 for x in ints]
+            # Not a module-level loop: its trace's last exit would record
+            # the module's code after it, through the calls measured below
+            floats = list(map((0.5).__add__, ints))
             for _ in range(3):
                 assert accumulate(ints) == 4950
             for _ in range(3):

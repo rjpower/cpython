@@ -521,7 +521,7 @@ verify_doubles(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
     for (uint32_t h = 0; h < s->nhomes; h++) {
         const _PyTraceHome *home = &ir->homes[s->homes + h];
         if (home->value < f->n && ir->ins[home->value].rep == _PyTRACE_REP_F64 &&
-            !(home->flags & _PyTRACE_HOME_COMMITTED) &&
+            home->restore != _PyTRACE_RESTORE_KEEP &&
             !_PyTraceFacts_Has(f, home->value, _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN), k)) {
             return fail(msg, size, "%%%u: snapshot %u stores %%%u, a double that may be NaN",
                         k, ir->ins[k].snap, home->value);
@@ -586,7 +586,7 @@ verify_claims(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
     const _PyTraceSnap *s = &ir->snaps[ins->snap];
     for (uint32_t h = 0; h < s->nhomes; h++) {
         const _PyTraceHome *home = &ir->homes[s->homes + h];
-        if (!(home->flags & _PyTRACE_HOME_COMMITTED) && !claim_holds(f, home->value, k)) {
+        if (home->restore != _PyTRACE_RESTORE_KEEP && !claim_holds(f, home->value, k)) {
             return claim_fails(msg, size, k, home->value, "in a snapshot's home");
         }
     }

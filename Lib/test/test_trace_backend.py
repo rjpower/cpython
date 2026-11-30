@@ -127,12 +127,12 @@ class VerifierTests(unittest.TestCase):
             with self.subTest(op=op):
                 self.assertIn("needs a frame", self.refuse([I(op), I("trace.Return")]))
 
-    def test_refuses_a_home_of_an_inlined_frame(self):
+    def test_refuses_a_home_of_a_frame_the_snapshot_lacks(self):
         def f():
             pass
         ins = [I("trace.Const", imm=S, rep="scaled"), I("trace.Exit", snap=0)]
         snaps = [dict(word=0, homes=[(0, 0, 1)])]
-        with self.assertRaisesRegex(ValueError, "inlined frame"):
+        with self.assertRaisesRegex(ValueError, "names no frame of its snapshot"):
             capi.trace_compile(ins, snaps, f.__code__, 0)
         snaps = [dict(word=0, homes=[(0, 0)])]
         capi.trace_compile(ins, snaps, f.__code__, 0)

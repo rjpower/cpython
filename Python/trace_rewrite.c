@@ -297,6 +297,7 @@ commit_ins(committer *c, _PyTraceIns proto, const _PyTraceRef *args, uint16_t sn
             }
         }
         uint16_t to_snap = _PyTraceIR_Snapshot(c->out, s->kind, s->word, s->raise_entry,
+                                               &ir->frames[s->frames], s->nframes,
                                                &ir->homes[s->homes], s->nhomes,
                                                c->releases, nreleases);
         if (to_snap == _PyTRACE_NO_SNAP) {
@@ -314,6 +315,14 @@ commit_ins(committer *c, _PyTraceIns proto, const _PyTraceRef *args, uint16_t sn
         _PyTraceUses_Snap(&it, c->out, to_snap);
         while (_PyTraceUses_Next(&it, &u)) {
             *u.at = c->to[_PyTraceRw_Resolve(p, u.value)];
+        }
+        /* A home whose value was replaced takes the action of its new value */
+        const _PyTraceSnap *t = &c->out->snaps[to_snap];
+        for (uint32_t h = 0; h < t->nhomes; h++) {
+            _PyTraceHome *home = &c->out->homes[t->homes + h];
+            if (home->restore != _PyTRACE_RESTORE_KEEP) {
+                home->restore = _PyTraceIR_RestoreOf(c->out, home->value);
+            }
         }
         c->snap_to[snap] = to_snap;
     }
@@ -347,6 +356,11 @@ _PyTraceRw_Commit(_PyTracePass *p)
         goto fail;
     }
     memset(c.snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
+    for (uint32_t i = 0; i < ir->ncodes; i++) {
+        if (_PyTraceIR_Code(c.out, ir->codes[i]) < 0) {
+            goto fail;
+        }
+    }
     for (uint32_t v = 0; v < total; v++) {
         c.to[v] = _PyTRACE_NO_REF;
     }

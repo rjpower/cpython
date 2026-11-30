@@ -31,6 +31,11 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
         goto fail;
     }
     memset(snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
+    for (uint32_t i = 0; i < ir->ncodes; i++) {
+        if (_PyTraceIR_Code(out, ir->codes[i]) < 0) {
+            goto fail;
+        }
+    }
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyTraceIns proto = ir->ins[k];
         const _PyTraceRef *args = _PyTraceIR_Args(ir, &proto);
@@ -46,20 +51,31 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
             uint16_t s = proto.snap;
             if (snap_to[s] == _PyTRACE_NO_SNAP) {
                 const _PyTraceSnap *snap = &ir->snaps[s];
+                _PyTraceSnapFrame frames[_PyTrace_MAX_DEPTH + 1];
                 _PyTraceHome homes[256];
                 _PyTraceRef releases[256];
-                if (snap->nhomes > 256 || snap->nreleases > 256) {
+                if (snap->nhomes > 256 || snap->nreleases > 256 ||
+                    snap->nframes > Py_ARRAY_LENGTH(frames)) {
                     goto fail;
+                }
+                for (uint32_t i = 0; i < snap->nframes; i++) {
+                    frames[i] = ir->frames[snap->frames + i];
+                    frames[i].frame = to[frames[i].frame];
                 }
                 for (uint32_t h = 0; h < snap->nhomes; h++) {
                     homes[h] = ir->homes[snap->homes + h];
                     homes[h].value = to[homes[h].value];
+                    if (homes[h].restore != _PyTRACE_RESTORE_KEEP &&
+                        homes[h].value < out->nins) {
+                        homes[h].restore = _PyTraceIR_RestoreOf(out, homes[h].value);
+                    }
                 }
                 for (uint32_t r = 0; r < snap->nreleases; r++) {
                     releases[r] = to[ir->releases[snap->releases + r]];
                 }
                 snap_to[s] = _PyTraceIR_Snapshot(out, snap->kind, snap->word,
-                                                 snap->raise_entry, homes, snap->nhomes,
+                                                 snap->raise_entry, frames, snap->nframes,
+                                                 homes, snap->nhomes,
                                                  releases, snap->nreleases);
             }
             proto.snap = snap_to[s];
@@ -134,7 +150,7 @@ describe_snap(const _PyTraceIR *ir, uint32_t i)
     }
     for (uint32_t h = 0; h < s->nhomes; h++) {
         const _PyTraceHome *home = &ir->homes[s->homes + h];
-        PyObject *t = Py_BuildValue("(iii)", home->slot, home->value, home->depth);
+        PyObject *t = Py_BuildValue("(iii)", home->slot, home->value, home->frame);
         if (t == NULL) {
             Py_DECREF(homes);
             return NULL;

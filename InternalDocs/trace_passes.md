@@ -51,9 +51,12 @@ through the instruction's snapshot: the guard is fused into the op
 (jit.md 6.4).
 
 **Snapshots.**  A snapshot (`_PyTraceSnap`) is the interpreter state an
-exit restores (jit.md 6.5): the word to resume at; the homes the trace has
-written since its entry, each with its value, either *dirty* (the exit
-stores it) or *committed* (a `trace.Flush` already stored it); and the
+exit restores (jit.md 6.5): the stack of frames from the root to the
+innermost, each with its pointer, code and resume word; the homes of those
+frames the trace has written since its entry, each with its value and its
+restore action, either *dirty* (the exit stores it: as it is, counted for a
+borrow, or made a word of a number) or *committed* (`KEEP`: a
+`trace.Flush` already stored it); and the
 *releases*, owners the trace holds that the interpreter state does not,
 which the exit closes after it writes the homes.  Instructions may share a
 snapshot.
@@ -74,9 +77,10 @@ range crosses the header, since the body runs again before the next use.
 ### The walker
 
 `_PyTraceUses` is the one enumeration of every value an instruction holds:
-its operands, its keeper, then its snapshot's homes, releases, payload and
-captures.  Each use has a role (`_PyTRACE_USE_ARG`, `KEEPER`, `HOME`,
-`COMMITTED`, `RELEASE`, `PAYLOAD`, `CAPTURE`), an index, whether the
+its operands, its keeper, then its snapshot's frame pointers, homes,
+releases, payload and captures.  Each use has a role (`_PyTRACE_USE_ARG`,
+`KEEPER`, `FRAME`, `HOME`, `COMMITTED`, `RELEASE`, `PAYLOAD`, `CAPTURE`),
+an index, whether the
 instruction takes the owner, and `at`, where the trace stores the
 reference.
 

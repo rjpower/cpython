@@ -8,8 +8,13 @@
                    "field": "List.items", "rep": "word", "kind": "int",
                    "own": "owned", "keeper": 2}
      snapshot:    {"kind": "before" | "at" | "raise", "word": 7,
-                   "raise_entry": 0, "homes": ((slot, value[, depth]), ...),
-                   "releases": (value, ...)}
+                   "raise_entry": 0, "homes": ((slot, value[, frame]), ...),
+                   "releases": (value, ...),
+                   "frames": ((pointer, code, word), ...)}
+
+   A snapshot without "frames" in a trace of frames has one, the root's,
+   whose pointer is the trace's trace.Frame (none if it has no trace.Frame).
+   Each home's restore action is its value's (_PyTraceIR_RestoreOf).
 
    Every key but "op" may be left out.  An entry {"elide": cond, "want": 1}
    in the instructions records a guard that cond is want, removed before
@@ -122,10 +127,41 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
         dict_long(d, "raise_entry", 0, &raise_entry) < 0) {
         return -1;
     }
+    _PyTraceSnapFrame frames[_PyTrace_MAX_DEPTH + 1];
     _PyTraceHome homes[256];
     _PyTraceRef releases[256];
-    Py_ssize_t nhomes = 0, nreleases = 0;
+    Py_ssize_t nframes = 0, nhomes = 0, nreleases = 0;
     PyObject *v;
+    if (PyDict_GetItemStringRef(d, "frames", &v) < 0) {
+        return -1;
+    }
+    if (v != NULL) {
+        nframes = PySequence_Size(v);
+        if (nframes < 0 || nframes > (Py_ssize_t)Py_ARRAY_LENGTH(frames)) {
+            Py_DECREF(v);
+            if (!PyErr_Occurred()) {
+                PyErr_SetString(PyExc_ValueError, "too many frames");
+            }
+            return -1;
+        }
+        for (Py_ssize_t i = 0; i < nframes; i++) {
+            int pointer, code;
+            unsigned int fword;
+            PyObject *f = PySequence_GetItem(v, i);
+            if (f == NULL || !PyArg_ParseTuple(f, "iiI", &pointer, &code, &fword)) {
+                Py_XDECREF(f);
+                Py_DECREF(v);
+                return -1;
+            }
+            Py_DECREF(f);
+            frames[i] = (_PyTraceSnapFrame){(_PyTraceRef)pointer, (uint16_t)code, fword};
+        }
+        Py_DECREF(v);
+    }
+    else if (!ir->kernel) {
+        /* The root's, whose pointer the build sets */
+        frames[nframes++] = (_PyTraceSnapFrame){_PyTRACE_NO_REF, 0, (uint32_t)word};
+    }
     if (PyDict_GetItemStringRef(d, "homes", &v) < 0) {
         return -1;
     }
@@ -139,15 +175,16 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
             return -1;
         }
         for (Py_ssize_t i = 0; i < nhomes; i++) {
-            int slot, value, depth = 0;
+            int slot, value, frame = 0;
             PyObject *pair = PySequence_GetItem(v, i);
-            if (pair == NULL || !PyArg_ParseTuple(pair, "ii|i", &slot, &value, &depth)) {
+            if (pair == NULL || !PyArg_ParseTuple(pair, "ii|i", &slot, &value, &frame)) {
                 Py_XDECREF(pair);
                 Py_DECREF(v);
                 return -1;
             }
             Py_DECREF(pair);
-            homes[i] = (_PyTraceHome){.slot = (uint16_t)slot, .depth = (uint8_t)depth,
+            homes[i] = (_PyTraceHome){.slot = (uint16_t)slot, .frame = (uint8_t)frame,
+                                      .restore = _PyTRACE_RESTORE_STORE,
                                       .value = (_PyTraceRef)value};
         }
         Py_DECREF(v);
@@ -163,7 +200,8 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
         }
     }
     _PyTraceIR_Snapshot(ir, (_PyTraceSnapKind)kind, (uint32_t)word, (uint32_t)raise_entry,
-                        homes, (uint32_t)nhomes, releases, (uint32_t)nreleases);
+                        frames, (uint32_t)nframes, homes, (uint32_t)nhomes,
+                        releases, (uint32_t)nreleases);
     return ir->error ? -1 : 0;
 }
 
@@ -291,6 +329,31 @@ _PyTestCapi_TraceBuild(PyObject *instructions, PyObject *snapshots, int kernel)
                     PyErr_SetString(PyExc_ValueError, "the trace does not build");
                 }
                 goto fail;
+            }
+        }
+    }
+    /* What the snapshots name, now that the instructions are built: the
+     * root's pointer, and each home's action */
+    _PyTraceRef root = _PyTRACE_NO_REF;
+    for (uint32_t k = 0; k < ir->nins && root == _PyTRACE_NO_REF; k++) {
+        if (ir->ins[k].op == _PyTRACE_OP_trace_Frame) {
+            root = (_PyTraceRef)k;
+        }
+    }
+    for (uint32_t i = 0; i < ir->nsnaps; i++) {
+        _PyTraceSnap *s = &ir->snaps[i];
+        if (s->nframes > 0 && ir->frames[s->frames].frame == _PyTRACE_NO_REF) {
+            if (root == _PyTRACE_NO_REF) {
+                s->nframes = 0;
+            }
+            else {
+                ir->frames[s->frames].frame = root;
+            }
+        }
+        for (uint32_t h = 0; h < s->nhomes; h++) {
+            _PyTraceHome *home = &ir->homes[s->homes + h];
+            if (home->value < ir->nins) {
+                home->restore = _PyTraceIR_RestoreOf(ir, home->value);
             }
         }
     }

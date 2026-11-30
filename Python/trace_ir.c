@@ -83,12 +83,14 @@ _PyTraceIR_Free(_PyTraceIR *ir)
     PyMem_RawFree(ir->ins);
     PyMem_RawFree(ir->operands);
     PyMem_RawFree(ir->snaps);
+    PyMem_RawFree(ir->frames);
     PyMem_RawFree(ir->homes);
     PyMem_RawFree(ir->releases);
     PyMem_RawFree(ir->conts);
     PyMem_RawFree(ir->cont_values);
     PyMem_RawFree(ir->elided);
     PyMem_RawFree(ir->locs);
+    PyMem_RawFree(ir->codes);
     PyMem_RawFree(ir);
 }
 
@@ -154,11 +156,14 @@ _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *arg
 
 uint16_t
 _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind, uint32_t word,
-                    uint32_t raise_entry, const _PyTraceHome *homes, uint32_t nhomes,
+                    uint32_t raise_entry, const _PyTraceSnapFrame *frames, uint32_t nframes,
+                    const _PyTraceHome *homes, uint32_t nhomes,
                     const _PyTraceRef *releases, uint32_t nreleases)
 {
     if (ir->error || ir->nsnaps >= _PyTRACE_NO_SNAP ||
         grow((void **)&ir->snaps, &ir->snaps_cap, ir->nsnaps, 1, sizeof(_PyTraceSnap)) < 0 ||
+        grow((void **)&ir->frames, &ir->frames_cap, ir->nframes, nframes,
+             sizeof(_PyTraceSnapFrame)) < 0 ||
         grow((void **)&ir->homes, &ir->homes_cap, ir->nhomes, nhomes,
              sizeof(_PyTraceHome)) < 0 ||
         grow((void **)&ir->releases, &ir->releases_cap, ir->nreleases, nreleases,
@@ -169,13 +174,50 @@ _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind, uint32_t word,
     }
     ir->snaps[ir->nsnaps] = (_PyTraceSnap){
         .kind = (uint8_t)kind, .word = word, .raise_entry = raise_entry,
+        .frames = ir->nframes, .nframes = nframes,
         .homes = ir->nhomes, .nhomes = nhomes,
         .releases = ir->nreleases, .nreleases = nreleases};
+    memcpy(&ir->frames[ir->nframes], frames, nframes * sizeof(_PyTraceSnapFrame));
+    ir->nframes += nframes;
     memcpy(&ir->homes[ir->nhomes], homes, nhomes * sizeof(_PyTraceHome));
     ir->nhomes += nhomes;
     memcpy(&ir->releases[ir->nreleases], releases, nreleases * sizeof(_PyTraceRef));
     ir->nreleases += nreleases;
     return (uint16_t)ir->nsnaps++;
+}
+
+int
+_PyTraceIR_Code(_PyTraceIR *ir, void *code)
+{
+    for (uint32_t i = 0; i < ir->ncodes; i++) {
+        if (ir->codes[i] == code) {
+            return (int)i;
+        }
+    }
+    if (ir->error || grow((void **)&ir->codes, &ir->codes_cap, ir->ncodes, 1,
+                          sizeof(void *)) < 0) {
+        ir->error = 1;
+        return -1;
+    }
+    ir->codes[ir->ncodes] = code;
+    return (int)ir->ncodes++;
+}
+
+uint8_t
+_PyTraceIR_RestoreOf(const _PyTraceIR *ir, _PyTraceRef v)
+{
+    const _PyTraceIns *ins = &ir->ins[v];
+    switch (ins->rep) {
+        case _PyTRACE_REP_SCALED:
+            return _PyTRACE_RESTORE_INT;
+        case _PyTRACE_REP_SIZE:
+            return _PyTRACE_RESTORE_INDEX;
+        case _PyTRACE_REP_BOOL:
+            return _PyTRACE_RESTORE_BOOL;
+        case _PyTRACE_REP_F64:
+            return _PyTRACE_RESTORE_DOUBLE;
+    }
+    return ins->own == _PyTRACE_OWN_BORROWED ? _PyTRACE_RESTORE_DUP : _PyTRACE_RESTORE_STORE;
 }
 
 int
@@ -274,11 +316,24 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
         if (fprintf(out, " [%s w%u", kinds[s->kind % 4], (unsigned)s->word) < 0) {
             return -1;
         }
-        /* A committed home (stored by a trace.Flush) is s<slot>~ */
+        /* The frames past the root: f<i>:%frame@w<word>; a home of frame
+         * i > 0 is f<i>.s<slot>, and a committed home (stored by a
+         * trace.Flush) is s<slot>~ */
+        for (uint32_t i = 1; i < s->nframes; i++) {
+            const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
+            if (fprintf(out, " f%u:%%%u@w%u", (unsigned)i, (unsigned)f->frame,
+                        (unsigned)f->word) < 0) {
+                return -1;
+            }
+        }
         for (uint32_t h = 0; h < s->nhomes; h++) {
             const _PyTraceHome *home = &ir->homes[s->homes + h];
-            if (fprintf(out, " s%u%s%%%u", (unsigned)home->slot,
-                        home->flags & _PyTRACE_HOME_COMMITTED ? "~" : "=",
+            if (home->frame != 0 && fprintf(out, " f%u.", (unsigned)home->frame) < 0) {
+                return -1;
+            }
+            if (fprintf(out, "%ss%u%s%%%u", home->frame != 0 ? "" : " ",
+                        (unsigned)home->slot,
+                        home->restore == _PyTRACE_RESTORE_KEEP ? "~" : "=",
                         (unsigned)home->value) < 0) {
                 return -1;
             }

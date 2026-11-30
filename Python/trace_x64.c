@@ -757,6 +757,14 @@ intervals(compiler *c)
                 case _PyTRACE_USE_COMMITTED:
                     /* A committed home is not read */
                     continue;
+                case _PyTRACE_USE_FRAME:
+                    /* The root's pointer is the trace's frame, which the
+                     * exit has */
+                    if (u.index == 0) {
+                        continue;
+                    }
+                    use_at(c, u.value, snap_at);
+                    break;
                 default:
                     use_at(c, u.value, snap_at);
                     break;
@@ -1391,7 +1399,7 @@ lower_flush(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
     load(c, R11, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, base), 8, 0);
     for (uint32_t h = 0; h < s->nhomes; h++) {
         const _PyTraceHome *home = &ir->homes[s->homes + h];
-        if (home->flags & _PyTRACE_HOME_COMMITTED) {
+        if (home->restore == _PyTRACE_RESTORE_KEEP) {
             continue;
         }
         const _PyTraceIns *v = &ir->ins[home->value];
@@ -2075,7 +2083,7 @@ exit_infos(compiler *c)
         }
         for (uint32_t h = 0; h < s->nhomes; h++) {
             const _PyTraceHome *home = &ir->homes[s->homes + h];
-            if (home->flags & _PyTRACE_HOME_COMMITTED) {
+            if (home->restore == _PyTRACE_RESTORE_KEEP) {
                 continue;
             }
             const _PyTraceIns *v = &ir->ins[home->value];
@@ -2265,7 +2273,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         compile_error(&c, "out of memory");
     }
     for (uint32_t h = 0; h < ir->nhomes && !c.failed; h++) {
-        if (ir->homes[h].depth != 0) {
+        if (ir->homes[h].frame != 0) {
             compile_error(&c, "a home of an inlined frame: exits write the root frame's only");
         }
     }

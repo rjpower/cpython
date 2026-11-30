@@ -31,9 +31,12 @@ extern "C" {
    instruction.
 
    A snapshot is the interpreter state an exit restores (jit.md 6.5): the
-   word to resume at, the homes the trace has written since its entry, with
-   their values, and the owners the trace holds that the interpreter state
-   does not, closed after the homes are written.
+   stack of frames from the root to the innermost (each frame's pointer, its
+   code and the word it resumes at: the innermost at the snapshot's word, a
+   caller at its call word), the homes of those frames the trace has written
+   since its entry, each with its value and the explicit action that makes
+   the slot's word of it (_PyTraceRestore), and the owners the trace holds
+   that the interpreter state does not, closed after the homes are written.
 
    The dirty homes: between the trace's write of a home and the exit that
    stores it, the frame's slot still holds the old owner, which the trace
@@ -45,8 +48,8 @@ extern "C" {
    over its slot and sets the frame's instr_ptr to the snapshot's word.  A
    home it stored is committed until the trace writes it again: the
    frame's slot holds the value, and the slot's count is the value's
-   owner, as a dirty home's is.  Later snapshots list it with
-   _PyTRACE_HOME_COMMITTED (role _PyTRACE_SREF_COMMITTED): pass 7 counts
+   owner, as a dirty home's is.  Later snapshots list it with the action
+   _PyTRACE_RESTORE_KEEP (role _PyTRACE_USE_COMMITTED): pass 7 counts
    it as the home's owner, the verifier checks that the last trace.Flush
    before the snapshot stored that value there, and no exit stores it, so
    an exit after a call keeps a write that a frame-locals proxy made during
@@ -294,21 +297,42 @@ typedef struct {
     uint32_t values, nvalues;   // in _PyTraceIR.cont_values
 } _PyTraceCont;
 
-enum {
-    _PyTRACE_HOME_COMMITTED = 1 << 0,   // stored by a trace.Flush since its last write
-};
+/* What an exit does to make a home's slot word of its value.  The slot's
+ * old content is never closed: the trace closed a dirty home's old owner. */
+typedef enum {
+    _PyTRACE_RESTORE_KEEP,      // committed (stored by a trace.Flush, or by the
+                                // push into a new frame, since its last
+                                // write): the slot holds the value and its count
+    _PyTRACE_RESTORE_STORE,     // an owned or uncounted word: stored as it is
+    _PyTRACE_RESTORE_DUP,       // a borrowed word: counted, then stored
+    _PyTRACE_RESTORE_INT,       // a scaled int: its inline int word
+    _PyTRACE_RESTORE_INDEX,     // a size: its tagged index
+    _PyTRACE_RESTORE_BOOL,      // a Bool: True or False
+    _PyTRACE_RESTORE_DOUBLE,    // a double, never NaN: its inline float word
+} _PyTraceRestore;
 
 typedef struct {
-    uint16_t slot;          // the home's index in the frame's slots
-    uint8_t depth;          // the inlined frame (0: the root's, the only one exits write)
-    uint8_t flags;          // _PyTRACE_HOME_*
-    _PyTraceRef value;      // its value: rep and own say how to store it
+    uint16_t slot;          // the home's index in its frame's slots
+    uint8_t frame;          // its frame: an index in the snapshot's frames (0: the root)
+    uint8_t restore;        // _PyTraceRestore, checked against the value by the verifier
+    _PyTraceRef value;
 } _PyTraceHome;
+
+/* A frame of a snapshot's stack */
+typedef struct {
+    _PyTraceRef frame;      // its pointer: trace.Frame for the root, else the
+                            // frame.Allocate result of the push
+    uint16_t code;          // its code: an index in _PyTraceIR.codes
+    uint32_t word;          // where it resumes: the innermost frame at the
+                            // snapshot's word, a caller at its call word
+} _PyTraceSnapFrame;
 
 typedef struct {
     uint8_t kind;           // _PyTraceSnapKind
-    uint32_t word;          // the word to resume at, or the raising word
+    uint32_t word;          // the innermost frame's word to resume at, or the raising word
     uint32_t raise_entry;   // _PYTRACE_SNAP_RAISE: the error entry (_PyIR_ERROR_ENTRY)
+    uint32_t frames;        // the root's entry in _PyTraceIR.frames
+    uint32_t nframes;       // 0 only in a kernel, which has no frame
     uint32_t homes;         // the first home in _PyTraceIR.homes
     uint32_t nhomes;
     uint32_t releases;      // the first release in _PyTraceIR.releases
@@ -352,6 +376,8 @@ typedef struct _PyTraceIR {
     uint32_t noperands, operands_cap;
     _PyTraceSnap *snaps;
     uint32_t nsnaps, snaps_cap;
+    _PyTraceSnapFrame *frames;
+    uint32_t nframes, frames_cap;
     _PyTraceHome *homes;
     uint32_t nhomes, homes_cap;
     _PyTraceRef *releases;
@@ -362,6 +388,11 @@ typedef struct _PyTraceIR {
     uint32_t ncont_values, cont_values_cap;
     _PyTraceElided *elided;
     uint32_t nelided, elided_cap;
+    /* The codes of the frames its snapshots name, the root's first
+     * (PyCodeObject *, borrowed: the log holds them while it compiles; a
+     * compiled trace holds the others, the codes it inlines) */
+    void **codes;
+    uint32_t ncodes, codes_cap;
     /* Each instruction's location, ir->loc when it was emitted: what the
      * builder makes of it is its own (the log compiler's entry and macro
      * instance, for its dumps); 0 by default */
@@ -386,12 +417,21 @@ PyAPI_FUNC(void) _PyTraceIR_Free(_PyTraceIR *ir);
 PyAPI_FUNC(_PyTraceRef) _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto,
                                         const _PyTraceRef *args);
 
-/* Append a snapshot; returns its index, or _PyTRACE_NO_SNAP with ir->error
- * set */
+/* Append a snapshot of the nframes frames (root first; 0 in a kernel);
+ * returns its index, or _PyTRACE_NO_SNAP with ir->error set */
 PyAPI_FUNC(uint16_t) _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind,
                                          uint32_t word, uint32_t raise_entry,
+                                         const _PyTraceSnapFrame *frames, uint32_t nframes,
                                          const _PyTraceHome *homes, uint32_t nhomes,
                                          const _PyTraceRef *releases, uint32_t nreleases);
+
+/* The index of code in ir->codes, appended if new; -1 with ir->error set
+ * on failure */
+PyAPI_FUNC(int) _PyTraceIR_Code(_PyTraceIR *ir, void *code);
+
+/* The action that makes a dirty home's slot word of value v, from its rep
+ * and ownership (_PyTRACE_RESTORE_STORE .. DOUBLE) */
+PyAPI_FUNC(uint8_t) _PyTraceIR_RestoreOf(const _PyTraceIR *ir, _PyTraceRef v);
 
 /* Make snapshot snap (just appended) a continuation: kind CONT with cont
  * and its nvalues values; -1 with ir->error set on failure */
@@ -436,6 +476,7 @@ _PyTraceWork_Total(void)
 typedef enum {
     _PyTRACE_USE_ARG,       // operand index (a phi's operand 1: its backedge value)
     _PyTRACE_USE_KEEPER,    // what keeps a borrow alive
+    _PyTRACE_USE_FRAME,     // snapshot frame index: the frame's pointer
     _PyTRACE_USE_HOME,      // snapshot home index, dirty: the exit stores it
     _PyTRACE_USE_COMMITTED, // snapshot home index, committed: the frame's slot holds it
     _PyTRACE_USE_RELEASE,   // snapshot release index: an owner the exit closes
@@ -462,8 +503,8 @@ enum {
 /* The one enumeration of every value an instruction holds, which every
  * consumer walks (naming, refcount pairing, dead code, compaction,
  * allocation, use counts, the verifier, pass 7): its operands, its keeper,
- * then its snapshot's homes, releases, and a continuation's payload and
- * captures, in that order.  An absent payload is skipped.
+ * then its snapshot's frame pointers, homes, releases, and a continuation's
+ * payload and captures, in that order.  An absent payload is skipped.
 
        _PyTraceUses it;
        _PyTraceUse u;
@@ -484,6 +525,7 @@ typedef struct {
 enum {
     _PyTRACE_USES_STAGE_ARGS,
     _PyTRACE_USES_STAGE_KEEPER,
+    _PyTRACE_USES_STAGE_FRAMES,
     _PyTRACE_USES_STAGE_HOMES,
     _PyTRACE_USES_STAGE_RELEASES,
     _PyTRACE_USES_STAGE_PAYLOAD,
@@ -501,7 +543,7 @@ _PyTraceUses_Ins(_PyTraceUses *it, const _PyTraceIR *ir, uint32_t k, unsigned ro
     it->snap = (roles & _PyTRACE_USES_SNAPSHOT) && ins->snap != _PyTRACE_NO_SNAP
                ? &ir->snaps[ins->snap] : NULL;
     it->stage = (roles & _PyTRACE_USES_OPERANDS) ? _PyTRACE_USES_STAGE_ARGS
-                                                 : _PyTRACE_USES_STAGE_HOMES;
+                                                 : _PyTRACE_USES_STAGE_FRAMES;
 }
 
 static inline void
@@ -511,7 +553,7 @@ _PyTraceUses_Snap(_PyTraceUses *it, const _PyTraceIR *ir, uint16_t snap)
     it->k = UINT32_MAX;
     it->i = 0;
     it->snap = &ir->snaps[snap];
-    it->stage = _PyTRACE_USES_STAGE_HOMES;
+    it->stage = _PyTRACE_USES_STAGE_FRAMES;
 }
 
 static inline int
@@ -547,22 +589,31 @@ _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
             }
             case _PyTRACE_USES_STAGE_KEEPER: {
                 _PyTraceIns *ins = &ir->ins[it->k];
-                it->stage = _PyTRACE_USES_STAGE_HOMES;
+                it->stage = _PyTRACE_USES_STAGE_FRAMES;
                 it->i = 0;
                 if (ins->keeper != _PyTRACE_NO_REF) {
                     return _PyTraceUses_Yield(u, &ins->keeper, _PyTRACE_USE_KEEPER, 0, 0);
                 }
                 continue;
             }
-            case _PyTRACE_USES_STAGE_HOMES:
+            case _PyTRACE_USES_STAGE_FRAMES:
                 if (s == NULL) {
                     it->stage = _PyTRACE_USES_STAGE_DONE;
                     return 0;
                 }
+                if (it->i < s->nframes) {
+                    uint32_t i = it->i++;
+                    return _PyTraceUses_Yield(u, &ir->frames[s->frames + i].frame,
+                                              _PyTRACE_USE_FRAME, i, 0);
+                }
+                it->stage = _PyTRACE_USES_STAGE_HOMES;
+                it->i = 0;
+                continue;
+            case _PyTRACE_USES_STAGE_HOMES:
                 if (it->i < s->nhomes) {
                     _PyTraceHome *h = &ir->homes[s->homes + it->i];
                     return _PyTraceUses_Yield(
-                        u, &h->value, (h->flags & _PyTRACE_HOME_COMMITTED)
+                        u, &h->value, h->restore == _PyTRACE_RESTORE_KEEP
                                       ? _PyTRACE_USE_COMMITTED : _PyTRACE_USE_HOME,
                         it->i++, 0);
                 }

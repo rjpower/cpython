@@ -332,10 +332,12 @@ snapshot_of(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
     }
     for (int i = 0; i < c->ndirty; i++) {
         int slot = c->dirty_list[i];
-        uint8_t flags = c->dirty[slot] == HOME_COMMITTED ? _PyTRACE_HOME_COMMITTED : 0;
-        homes[i] = (_PyTraceHome){(uint16_t)slot, 0, flags, c->home[slot]};
+        uint8_t restore = c->dirty[slot] == HOME_COMMITTED
+                          ? _PyTRACE_RESTORE_KEEP : _PyTraceIR_RestoreOf(c->ir, c->home[slot]);
+        homes[i] = (_PyTraceHome){(uint16_t)slot, 0, restore, c->home[slot]};
     }
-    return _PyTraceIR_Snapshot(c->ir, kind, word, 0, homes, (uint32_t)c->ndirty,
+    _PyTraceSnapFrame root = {c->frame, 0, word};
+    return _PyTraceIR_Snapshot(c->ir, kind, word, 0, &root, 1, homes, (uint32_t)c->ndirty,
                                c->pending, releases ? (uint32_t)c->npending : 0);
 }
 
@@ -2724,6 +2726,7 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
         return NULL;
     }
     c.analysis = 1;
+    (void)_PyTraceIR_Code(ir, c.code);
     reset_frame_state(&c);
     c.thread = emit(&c, _PyTRACE_OP_trace_Thread, _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
                     _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
@@ -2777,6 +2780,7 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
         return NULL;
     }
     c.analysis = 0;
+    (void)_PyTraceIR_Code(ir, c.code);
     reset_frame_state(&c);
     uint64_t work = _PyTraceWork_Total();
     status = c.side ? emit_side(&c) : emit_loop(&c);

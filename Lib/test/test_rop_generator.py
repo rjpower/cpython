@@ -174,6 +174,58 @@ class InlineRowTests(unittest.TestCase):
                             for d in program.diagnostics), program.diagnostics)
 
 
+LEAF_WRITES = SHARED + """
+leaf @poke(%v: B)
+  -> Unit
+  effects(WRITES)
+  c _poke as unit
+  evidence(
+    review: "r",
+    contract: "CONTRACT");
+"""
+
+
+def declaration_diagnostics(text: str) -> list[str]:
+    program = rop_verify.verified(rop_check.check(
+        [rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACTS]))
+    return [d.message for d in program.diagnostics if "writes" in d.message]
+
+
+class WritesDeclarationTests(unittest.TestCase):
+    def leaf(self, writes: str, contract: str = "c") -> list[str]:
+        return declaration_diagnostics(
+            LEAF_WRITES.replace("WRITES", writes).replace("CONTRACT", contract))
+
+    def test_a_visible_body_with_a_bare_writes_is_refused(self):
+        found = declaration_diagnostics(SHARED.replace("writes(*), releases)", "writes, releases)"))
+        self.assertEqual(found, ["a bare writes means every field: name the fields its "
+                                 "body and callees write"] * 2)
+
+    def test_a_visible_body_declares_the_fields_it_writes(self):
+        found = declaration_diagnostics(SHARED.replace("writes(*), releases)", "writes(List.size), releases)"))
+        self.assertEqual(len(found), 2, found)
+        self.assertTrue(all("may writes Frame.slots, which effects(writes(List.size), releases)"
+                            in m for m in found), found)
+        self.assertEqual(declaration_diagnostics(
+            SHARED.replace("writes(*), releases)", "writes(Frame.slots), releases)")), [])
+
+    def test_an_opaque_leaf_names_its_fields(self):
+        self.assertEqual(self.leaf("writes(List.size, Frame.slots)"), [])
+        found = self.leaf("writes")
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("a bare writes means every field: name the fields it writes, or "
+                      "declare writes(*)", found[0])
+
+    def test_an_opaque_leaf_may_write_any_field_with_a_reason(self):
+        found = self.leaf("writes(*)")
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("writes(*) needs its reason in the contract evidence", found[0])
+        self.assertEqual(self.leaf("writes(*)", "writes(*): a watcher may run Python."), [])
+
+    def test_a_row_that_runs_python_may_leave_writes_bare(self):
+        self.assertEqual(self.leaf("runs_python, writes"), [])
+
+
 class FailClosedTests(unittest.TestCase):
     def test_the_generator_writes_nothing_for_an_arm_the_checker_refuses(self):
         import contextlib

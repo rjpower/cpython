@@ -270,9 +270,8 @@ class ArmTests(unittest.TestCase):
 
     # Arms whose words the sweep builds from the declared operands and requirements only, and
     # which read more than they declare: a count of arguments or parts, an intrinsic's class,
-    # a count that the flags fix.  Both sides then run past the operands (undefined behaviour:
-    # the evaluator and the build end differently).  CallEx.NonPy differs on the frame: the
-    # evaluator's is pushed but not the thread's current one, which call preparation checks.
+    # a count that the flags fix, the pointers of a hint entry.  Both sides then run past what
+    # the word declares (undefined behaviour: the evaluator and the build end differently).
     UNDECLARED = {
         "Call.Len": "one argument", "Call.Type1": "one argument", "Call.Type1_LT": "one argument",
         "Call.Str1": "one argument", "Call.Tuple1": "one argument",
@@ -283,7 +282,7 @@ class ArmTests(unittest.TestCase):
         "SuperMethodExplicit.Builtin": "three parts",
         "BuildText.Interpolation": "two parts, and a third with the flag",
         "IntrinsicPair.Binary": "an id of the binary class",
-        "CallEx.NonPy": "the frame is not the thread's current one",
+        "AttrWrite.Hint": "a hint entry whose pointers are set",
     }
 
     def check_arms(self, arms, count):

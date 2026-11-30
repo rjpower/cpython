@@ -157,6 +157,8 @@ rop_take_exception(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(ignored))
 
 /* rop_leaf(row, args) -> (case index, payload): the C function of the row
  * called with the words in args, which has as many as the row passes */
+static _PyInterpreterFrame *rop_open_frame;
+
 static PyObject *
 rop_leaf(PyObject *Py_UNUSED(module), PyObject *args)
 {
@@ -185,7 +187,15 @@ rop_leaf(PyObject *Py_UNUSED(module), PyObject *args)
                 return NULL;
             }
         }
+        /* The rows run as the arm's would: the opened frame is the thread's current one (the
+         * Python frames of the evaluator between the calls are not) */
+        PyThreadState *tstate = _PyThreadState_GET();
+        _PyInterpreterFrame *saved = tstate->current_frame;
+        if (rop_open_frame != NULL) {
+            tstate->current_frame = rop_open_frame;
+        }
         int c = rop_leaves[i].fn(in, out);
+        tstate->current_frame = saved;
         if (PyErr_Occurred()) {
             /* The row raised: the evaluator's raise exit takes it from here */
             Py_XSETREF(pending, PyErr_GetRaisedException());
@@ -438,6 +448,10 @@ rop_open(PyObject *Py_UNUSED(module), PyObject *args)
         PyMem_Free(c);
         return NULL;
     }
+    /* rop_leaf makes the frame the thread's current one for each row, as call preparation
+     * checks; its caller is the evaluator's frame, which outlives it (rop_close unlinks) */
+    c->frame->previous = _PyThreadState_GET()->current_frame;
+    rop_open_frame = c->frame;
     return Py_BuildValue("(KKKKKK)", (unsigned long long)(uintptr_t)c,
                          (unsigned long long)(uintptr_t)c->frame,
                          (unsigned long long)(uintptr_t)c->frame->base,
@@ -453,6 +467,7 @@ rop_close(PyObject *Py_UNUSED(module), PyObject *token)
     if (c == NULL && PyErr_Occurred()) {
         return NULL;
     }
+    rop_open_frame = NULL;
     _PyEval_FrameClearAndPop(_PyThreadState_GET(), c->frame);
     rop_copy_release(c);
     PyMem_Free(c);

@@ -470,8 +470,20 @@ typedef enum {
     _PyTRACE_FIELD_COUNT
 } _PyTraceFieldId;
 
-/* The most operands and cases of any op */
+/* The facts of a row's declared test(...) (_PyTraceOpInfo.tests) */
+enum {
+    _PyTRACE_FACT_INLINE_INT = 1,
+    _PyTRACE_FACT_INLINE_FLOAT = 2,
+    _PyTRACE_FACT_INLINE_NUMBER = 3,
+    _PyTRACE_FACT_OBJECT = 4,
+    _PyTRACE_FACT_TAGGED_INDEX = 5,
+    _PyTRACE_FACT_PRESENT = 6,
+    _PyTRACE_FACT_EXACT = 7,
+};
+
+/* The most operands, cases and test facts of any op */
 #define _PyTRACE_MAX_ARGS 6
 #define _PyTRACE_MAX_CASES 8
+#define _PyTRACE_MAX_TESTS 2
 
 #endif  /* !Py_INTERNAL_TRACE_OPS_H */

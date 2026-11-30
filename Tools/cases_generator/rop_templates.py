@@ -94,21 +94,6 @@ class Exits(enum.IntFlag):
     OTHER = 8
 
 
-class Fact(enum.IntEnum):
-    """The facts whose truth a log entry's operand facts decide
-    (_PyTRACE_TPLFACT_*)"""
-    INLINE_INT = 1
-    INLINE_FLOAT = 2
-    INLINE_NUMBER = 3
-    OBJECT = 4
-    TAGGED_INDEX = 5
-    PRESENT = 6
-    EXACT = 7
-
-
-FACTS = {IS_INLINE_INT: Fact.INLINE_INT, IS_INLINE_FLOAT: Fact.INLINE_FLOAT,
-         IS_INLINE_NUMBER: Fact.INLINE_NUMBER, IS_OBJECT: Fact.OBJECT,
-         IS_TAGGED_INDEX: Fact.TAGGED_INDEX, PRESENT: Fact.PRESENT, IS_EXACT: Fact.EXACT}
 
 # The facts that a kind guard at a home's first read establishes, by the
 # logged tag class (_PyTrace_TAG_*): the guard is the row whose `test`
@@ -1017,28 +1002,9 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
 
 # Inputs from the declarations
 
-def test_facts(program: Program, table) -> dict[str, tuple]:
-    """For each row declared `test(...)`, its facts that a log decides:
-    (fact, the operand position among the copy's operands, the type's C
-    expression or None)"""
-    out: dict[str, tuple] = {}
-    for x in program.externs.values():
-        if not x.test or x.kind is RowKind.constant:
-            continue
-        name = rop_trace_ops.row_op_name(x)
-        if name not in table:
-            continue
-        wired = [p.name for p in rop_trace_ops.wired_params(x)]
-        facts = []
-        for f in x.test:
-            if f.fact not in FACTS or len(f.subjects) != 1 or f.subjects[0] not in wired:
-                facts = []
-                break
-            ty = f"(int64_t)(uintptr_t)&{f.type_arg.value}" if f.type_arg is not None else None
-            facts.append((FACTS[f.fact], wired.index(f.subjects[0]), ty))
-        if facts:
-            out[rop_trace_ops.op_id(name)] = tuple(facts)
-    return out
+def test_facts(entries) -> dict[str, tuple]:
+    """For each op with declared test facts, the facts (rop_trace_ops.test_facts)"""
+    return {rop_trace_ops.op_id(e.name): e.tests for e in entries if e.tests}
 
 
 def pure_ops(program: Program, table) -> frozenset[str]:
@@ -1082,7 +1048,7 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
     entries, _, _ = rop_trace_ops.table(program)
     table = {e.name: e for e in entries}
     pool = Pool()
-    tests = test_facts(program, table)
+    tests = test_facts(entries)
     pure = pure_ops(program, table)
     out: list[Template] = []
     for name in products.lowered:
@@ -1191,16 +1157,6 @@ typedef struct {
     uint16_t nblocks, nvalues, noperands, ncands;
     uint32_t ops, args, edges, blocks, params, values, operands, locs, cands;
 } _PyTraceTpl;
-
-typedef struct {
-    uint16_t op;
-    uint8_t nfacts;
-    struct {
-        uint8_t fact;       // _PyTRACE_TPLFACT_*
-        uint8_t arg;        // the operand it is of
-        int16_t type;       // EXACT: the constant of the type, else -1
-    } facts[_PyTRACE_TPL_MAX_FACTS];
-} _PyTraceTplTest;
 """
 
 
@@ -1214,12 +1170,6 @@ def write_enum(out: TextIO, prefix: str, members) -> None:
 def write_templates(out: TextIO, products, sources: list[str]) -> None:
     write_header(__file__, sources, out)
     tpls, pool, info = build_all(products)
-    tests = info["tests"]
-    # The type constants of the tests join the pool before it is written
-    test_rows = [
-        f"{{{op}, {len(facts)}, {{" + ", ".join(
-            f"{{{int(f)}, {i}, {pool.const(ty) if ty else -1}}}" for f, i, ty in facts) + "}}"
-        for op, facts in sorted(tests.items())]
     ops, args, edges, blocks, params, values, operands, locs, cands = ([] for _ in range(9))
     heads = []
     for t in tpls:
@@ -1261,22 +1211,19 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     write_enum(out, "_PyTRACE_TPL_", Code)
     write_enum(out, "_PyTRACE_TPLARG_", Arg)
     write_enum(out, "_PyTRACE_TPLEXIT_", Exits)
-    write_enum(out, "_PyTRACE_TPLFACT_", Fact)
     out.write("enum {\n" + "".join(f"    _PyTRACE_TPLOPD_{k} = {i},\n" for i, k in
                                    enumerate(OPERAND_KINDS)) + "};\n\n")
     out.write(f"#define _PyTRACE_TPL_NO_VALUE {NO_VALUE:#x}\n"
               f"#define _PyTRACE_TPL_NO_BLOCK {NO_BLOCK:#x}\n"
-              f"#define _PyTRACE_TPL_NO_TRAIL {NO_TRAIL:#x}\n"
-              f"#define _PyTRACE_TPL_MAX_FACTS {max(len(f) for f in tests.values())}\n")
+              f"#define _PyTRACE_TPL_NO_TRAIL {NO_TRAIL:#x}\n")
     walked = [t for t in tpls if t.traceable and not t.backedge]
     out.write(f"#define _PyTRACE_TPL_MAX_VALUES {max(len(t.reps) for t in walked)}\n"
               f"#define _PyTRACE_TPL_MAX_OPERANDS {max(len(t.operands) for t in walked)}\n\n")
     out.write(TYPES)
     out.write(f"\n#define _PyTRACE_TPL_NCONSTS {max(1, len(pool.consts))}\n")
-    # Only the constants that a walked template or a test names: the others
-    # need headers that the compiler does not include
+    # Only the constants that a walked template names: the others need
+    # headers that the compiler does not include
     used = {a[1] for a in args if a[0] is Arg.CONST}
-    used |= {pool.consts[ty] for facts in tests.values() for _, _, ty in facts if ty}
     used |= {t.member_value for t in tpls if t.traceable and t.member != 0xFF}
     out.write("static void\ntpl_init_consts(int64_t *c)\n{\n")
     for expr, k in pool.consts.items():
@@ -1317,9 +1264,6 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
                   f"{h['ops']}, {h['args']}, {h['edges']}, {h['blocks']}, {h['params']}, "
                   f"{h['values']}, {h['operands']}, {h['locs']}, {h['cands']}}},\n")
     out.write("};\n\n")
-    out.write("/* The facts of each row declared `test(...)` that a log decides */\n")
-    table_of("_PyTraceTplTest", "tpl_tests", test_rows)
-    out.write(f"#define _PyTRACE_TPL_NTESTS {len(tests)}\n\n")
     out.write("/* The ops that fold when every operand is a constant */\n")
     table_of("uint16_t", "tpl_pure", sorted(info["pure"]))
     out.write(f"#define _PyTRACE_TPL_NPURE {len(info['pure'])}\n\n")

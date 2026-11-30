@@ -49,16 +49,6 @@ enum {
 };
 
 enum {
-    _PyTRACE_TPLFACT_INLINE_INT = 1,
-    _PyTRACE_TPLFACT_INLINE_FLOAT = 2,
-    _PyTRACE_TPLFACT_INLINE_NUMBER = 3,
-    _PyTRACE_TPLFACT_OBJECT = 4,
-    _PyTRACE_TPLFACT_TAGGED_INDEX = 5,
-    _PyTRACE_TPLFACT_PRESENT = 6,
-    _PyTRACE_TPLFACT_EXACT = 7,
-};
-
-enum {
     _PyTRACE_TPLOPD_HOME = 0,
     _PyTRACE_TPLOPD_IMM = 1,
     _PyTRACE_TPLOPD_FLAG = 2,
@@ -69,7 +59,6 @@ enum {
 #define _PyTRACE_TPL_NO_VALUE 0xffff
 #define _PyTRACE_TPL_NO_BLOCK 0xffff
 #define _PyTRACE_TPL_NO_TRAIL 0xff
-#define _PyTRACE_TPL_MAX_FACTS 2
 #define _PyTRACE_TPL_MAX_VALUES 44
 #define _PyTRACE_TPL_MAX_OPERANDS 6
 
@@ -146,17 +135,7 @@ typedef struct {
     uint32_t ops, args, edges, blocks, params, values, operands, locs, cands;
 } _PyTraceTpl;
 
-typedef struct {
-    uint16_t op;
-    uint8_t nfacts;
-    struct {
-        uint8_t fact;       // _PyTRACE_TPLFACT_*
-        uint8_t arg;        // the operand it is of
-        int16_t type;       // EXACT: the constant of the type, else -1
-    } facts[_PyTRACE_TPL_MAX_FACTS];
-} _PyTraceTplTest;
-
-#define _PyTRACE_TPL_NCONSTS 81
+#define _PyTRACE_TPL_NCONSTS 77
 static void
 tpl_init_consts(int64_t *c)
 {
@@ -209,10 +188,6 @@ tpl_init_consts(int64_t *c)
     c[74] = (int64_t)((int64_t)(ROP_BRANCHTEST_TEST_GE));
     c[75] = (int64_t)((int64_t)(ROP_BRANCHMODE_BRANCH_IF_FALSE));
     c[76] = (int64_t)((int64_t)(ROP_BRANCHMODE_BRANCH_IF_TRUE));
-    c[77] = (int64_t)((int64_t)(uintptr_t)&PyLong_Type);
-    c[78] = (int64_t)((int64_t)(uintptr_t)&PyRangeIter_Type);
-    c[79] = (int64_t)((int64_t)(uintptr_t)&PyBool_Type);
-    c[80] = (int64_t)((int64_t)(uintptr_t)&_PyNone_Type);
 }
 
 static const char *const tpl_strings[] = {
@@ -538,7 +513,7 @@ static const char *const tpl_strings[] = {
     "the case edge at ^tuple_in_bounds2_entry is not settled by the log",
     "a cold post-action edge at ^list_exchange_locked4_lock needs an out-of-line path",
     "the case edge at ^exact_str4_rest is not settled by the log",
-    "the case edge at ^none_or_plain1_entry is not settled by the log",
+    "the case edge at ^has_entry_version2_rest is not settled by the log",
 };
 
 static const _PyTraceTplOp tpl_ops[] = {
@@ -9292,28 +9267,6 @@ static const _PyTraceTpl tpl_templates[ROP_NUM_ARMS] = {
     [ROP_HANDLER_Rotate_Cycle - ROP_FIRST_HANDLER] = {"Rotate.Cycle", 0, 0, 0, 255, 0, 276, 0, 0, 0, 0, 0, 2428, 2084, 618, 697, 311, 1347, 446, 209, 218},
     [ROP_HANDLER_Retire_Close - ROP_FIRST_HANDLER] = {"Retire.Close", 0, 0, 0, 255, 0, 21, 0, 0, 0, 0, 0, 2428, 2084, 618, 697, 311, 1347, 446, 209, 218},
 };
-
-/* The facts of each row declared `test(...)` that a log decides */
-static const _PyTraceTplTest tpl_tests[] = {
-    {_PyTRACE_OP_leaf_compact_ascii_str, 1, {{7, 0, 10}}},
-    {_PyTRACE_OP_leaf_exact_int, 1, {{7, 0, 77}}},
-    {_PyTRACE_OP_leaf_exact_list_iter, 1, {{7, 0, 3}}},
-    {_PyTRACE_OP_leaf_exact_range_iter, 1, {{7, 0, 78}}},
-    {_PyTRACE_OP_leaf_float_binary_applies, 2, {{3, 1, -1}, {3, 2, -1}}},
-    {_PyTRACE_OP_leaf_float_operands, 2, {{3, 0, -1}, {3, 1, -1}}},
-    {_PyTRACE_OP_leaf_int_binary_applies, 2, {{1, 1, -1}, {1, 2, -1}}},
-    {_PyTRACE_OP_leaf_present_src, 1, {{6, 0, -1}}},
-    {_PyTRACE_OP_val_BothInlineFloat, 2, {{2, 0, -1}, {2, 1, -1}}},
-    {_PyTRACE_OP_val_BothInlineInt, 2, {{1, 0, -1}, {1, 1, -1}}},
-    {_PyTRACE_OP_val_ExactBool, 1, {{7, 0, 79}}},
-    {_PyTRACE_OP_val_ExactNone, 1, {{7, 0, 80}}},
-    {_PyTRACE_OP_val_InlineIntKey, 1, {{1, 0, -1}}},
-    {_PyTRACE_OP_val_IsObject, 1, {{4, 0, -1}}},
-    {_PyTRACE_OP_val_OwnerPresent, 1, {{6, 0, -1}}},
-    {_PyTRACE_OP_val_Present, 1, {{6, 0, -1}}},
-};
-
-#define _PyTRACE_TPL_NTESTS 16
 
 /* The ops that fold when every operand is a constant */
 static const uint16_t tpl_pure[] = {

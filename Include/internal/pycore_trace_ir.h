@@ -103,9 +103,19 @@ typedef struct {
     uint8_t cases[_PyTRACE_MAX_CASES];  // _PyTraceRep of each case's payload
     uint8_t owned;          // bit i: case i's payload is an owner
     uint16_t effects;
-    /* _PyTRACE_LOWER_CALL: the row's copy, a SysV function of the row's C
-     * parameters returning _PyTraceRet */
+    /* The row's copy, a SysV function of the row's C parameters returning
+     * _PyTraceRet: what _PyTRACE_LOWER_CALL calls, and what the log
+     * compiler folds and evaluates through */
     const void *call;
+    /* The facts of the row's declared test(...), which its true result
+     * proves and a log entry's facts decide: each of an operand, EXACT
+     * with its type (the log compiler's fold, the optimizer) */
+    uint8_t ntests;
+    struct {
+        uint8_t fact;       // _PyTRACE_FACT_*
+        uint8_t arg;        // the operand it is of
+        const void *type;   // EXACT: the type object
+    } tests[_PyTRACE_MAX_TESTS];
 } _PyTraceOpInfo;
 
 /* The result of a row's out-of-line copy: the case it took, by position,

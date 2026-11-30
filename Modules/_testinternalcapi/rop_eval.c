@@ -395,6 +395,10 @@ template_step(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyCodeExec *co
     char why[256];
     int r = _PyTrace_EvalTemplate(tstate, frame, 0, &next, why, sizeof(why));
     if (r < 0) {
+        /* An exit the mode does not model, such as a raise: the run is
+           uncovered, and the frame returns through the sentinel without the
+           exception a row set */
+        PyErr_Clear();
         *result = Py_BuildValue("(is)", 2, why);
         return -1;
     }

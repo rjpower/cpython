@@ -118,7 +118,6 @@ typedef struct {
     _PyTraceIR *ir;
     int64_t consts[_PyTRACE_TPL_NCONSTS];
     uint8_t pure[_PyTRACE_OP_COUNT];
-    int16_t test_of[_PyTRACE_OP_COUNT];
     known_t *known;
     uint32_t known_cap;
     _PyTraceRef *cse;       // open addressing over pure instructions
@@ -131,8 +130,9 @@ typedef struct {
     uint16_t *dirty_list;
     int ndirty;
     /* What the first walk finds, by slot: read before written, written, the
-     * logged tag at the first read; and the second walk's phis */
-    uint8_t *read_first, *written, *tag;
+     * logged tag at the first read, NULL at the iteration's end (a temporary
+     * that the iteration writes and clears); and the second walk's phis */
+    uint8_t *read_first, *written, *tag, *cleared;
     _PyTraceRef *phi;
     /* The word being expanded */
     int k;
@@ -447,19 +447,19 @@ known_fact(compiler *c, int fact, _PyTraceRef r, uintptr_t type)
     int number = k == _PyTRACE_KIND_INT || k == _PyTRACE_KIND_FLOAT;
     int object = k == _PyTRACE_KIND_OBJECT;
     if (k == _PyTRACE_KIND_ANY || k == _PyTRACE_KIND_IMMORTAL) {
-        if (fact == _PyTRACE_TPLFACT_EXACT && c->known[r].type != 0) {
+        if (fact == _PyTRACE_FACT_EXACT && c->known[r].type != 0) {
             return c->known[r].type == type;
         }
         return -1;
     }
     switch (fact) {
-        case _PyTRACE_TPLFACT_INLINE_INT: return k == _PyTRACE_KIND_INT;
-        case _PyTRACE_TPLFACT_INLINE_FLOAT: return k == _PyTRACE_KIND_FLOAT;
-        case _PyTRACE_TPLFACT_INLINE_NUMBER: return number;
-        case _PyTRACE_TPLFACT_OBJECT: return object;
-        case _PyTRACE_TPLFACT_TAGGED_INDEX: return k == _PyTRACE_KIND_INDEX;
-        case _PyTRACE_TPLFACT_PRESENT: return 1;
-        case _PyTRACE_TPLFACT_EXACT:
+        case _PyTRACE_FACT_INLINE_INT: return k == _PyTRACE_KIND_INT;
+        case _PyTRACE_FACT_INLINE_FLOAT: return k == _PyTRACE_KIND_FLOAT;
+        case _PyTRACE_FACT_INLINE_NUMBER: return number;
+        case _PyTRACE_FACT_OBJECT: return object;
+        case _PyTRACE_FACT_TAGGED_INDEX: return k == _PyTRACE_KIND_INDEX;
+        case _PyTRACE_FACT_PRESENT: return 1;
+        case _PyTRACE_FACT_EXACT:
             if (k == _PyTRACE_KIND_INT) {
                 return type == (uintptr_t)&PyLong_Type;
             }
@@ -474,21 +474,26 @@ known_fact(compiler *c, int fact, _PyTraceRef r, uintptr_t type)
     return -1;
 }
 
+/* The op table's declared test facts of op (_PyTraceOpInfo.tests), or NULL */
+static const _PyTraceOpInfo *
+test_of(int op)
+{
+    return _PyTrace_Ops[op].ntests ? &_PyTrace_Ops[op] : NULL;
+}
+
 /* A test row (declared `test(...)`) on values whose facts the trace knows:
  * 1 or 0, or -1 */
 static int
 fold_test(compiler *c, int op, const _PyTraceRef *args)
 {
-    int t = c->test_of[op];
-    if (t < 0) {
+    const _PyTraceOpInfo *test = test_of(op);
+    if (test == NULL) {
         return -1;
     }
-    const _PyTraceTplTest *test = &tpl_tests[t];
     int all = 1;
-    for (int i = 0; i < test->nfacts; i++) {
-        uintptr_t type = test->facts[i].type >= 0
-                         ? (uintptr_t)c->consts[test->facts[i].type] : 0;
-        int v = known_fact(c, test->facts[i].fact, args[test->facts[i].arg], type);
+    for (int i = 0; i < test->ntests; i++) {
+        uintptr_t type = (uintptr_t)test->tests[i].type;
+        int v = known_fact(c, test->tests[i].fact, args[test->tests[i].arg], type);
         if (v == 0) {
             return 0;
         }
@@ -503,21 +508,20 @@ static void
 learn(compiler *c, _PyTraceRef cond)
 {
     const _PyTraceIns *ins = &c->ir->ins[cond];
-    int t = c->test_of[ins->op];
-    if (t < 0) {
+    const _PyTraceOpInfo *test = test_of(ins->op);
+    if (test == NULL) {
         return;
     }
-    const _PyTraceTplTest *test = &tpl_tests[t];
     const _PyTraceRef *args = _PyTraceIR_Args(c->ir, ins);
-    for (int i = 0; i < test->nfacts; i++) {
-        known_t *k = &c->known[args[test->facts[i].arg]];
-        switch (test->facts[i].fact) {
-            case _PyTRACE_TPLFACT_INLINE_INT: k->kind = _PyTRACE_KIND_INT; break;
-            case _PyTRACE_TPLFACT_INLINE_FLOAT: k->kind = _PyTRACE_KIND_FLOAT; break;
-            case _PyTRACE_TPLFACT_OBJECT: k->kind = _PyTRACE_KIND_OBJECT; break;
-            case _PyTRACE_TPLFACT_TAGGED_INDEX: k->kind = _PyTRACE_KIND_INDEX; break;
-            case _PyTRACE_TPLFACT_EXACT:
-                k->type = (uintptr_t)c->consts[test->facts[i].type];
+    for (int i = 0; i < test->ntests; i++) {
+        known_t *k = &c->known[args[test->tests[i].arg]];
+        switch (test->tests[i].fact) {
+            case _PyTRACE_FACT_INLINE_INT: k->kind = _PyTRACE_KIND_INT; break;
+            case _PyTRACE_FACT_INLINE_FLOAT: k->kind = _PyTRACE_KIND_FLOAT; break;
+            case _PyTRACE_FACT_OBJECT: k->kind = _PyTRACE_KIND_OBJECT; break;
+            case _PyTRACE_FACT_TAGGED_INDEX: k->kind = _PyTRACE_KIND_INDEX; break;
+            case _PyTRACE_FACT_EXACT:
+                k->type = (uintptr_t)test->tests[i].type;
                 break;
         }
     }
@@ -639,6 +643,18 @@ tag_kind(int tag)
         case _PyTrace_TAG_OBJECT: return _PyTRACE_KIND_OBJECT;
     }
     return _PyTRACE_KIND_ANY;
+}
+
+/* The tag class whose guard proves an uncounted kind, or 0 */
+static uint8_t
+kind_tag(int kind)
+{
+    switch (kind) {
+        case _PyTRACE_KIND_INT: return _PyTrace_TAG_INT;
+        case _PyTRACE_KIND_FLOAT: return _PyTrace_TAG_FLOAT;
+    }
+    /* A tagged index has no test row to guard it with */
+    return 0;
 }
 
 /* The kind guard of a value: the test row whose facts are that kind */
@@ -1222,20 +1238,18 @@ static int
 logged_test(compiler *c, _PyTraceRef cond)
 {
     const _PyTraceIns *ins = &c->ir->ins[cond];
-    int t = c->test_of[ins->op];
-    if (t < 0) {
+    const _PyTraceOpInfo *test = test_of(ins->op);
+    if (test == NULL) {
         return -1;
     }
-    const _PyTraceTplTest *test = &tpl_tests[t];
     const _PyTraceRef *args = _PyTraceIR_Args(c->ir, ins);
-    for (int i = 0; i < test->nfacts; i++) {
-        const _PyTraceFact *f = logged_fact_of(c, args[test->facts[i].arg]);
+    for (int i = 0; i < test->ntests; i++) {
+        const _PyTraceFact *f = logged_fact_of(c, args[test->tests[i].arg]);
         if (f == NULL) {
             return -1;
         }
-        uintptr_t type = test->facts[i].type >= 0
-                         ? (uintptr_t)c->consts[test->facts[i].type] : 0;
-        if (!fact_holds(f, test->facts[i].fact, type)) {
+        uintptr_t type = (uintptr_t)test->tests[i].type;
+        if (!fact_holds(f, test->tests[i].fact, type)) {
             return 0;
         }
     }
@@ -1659,6 +1673,10 @@ expand_backedge(compiler *c, int last)
     }
     for (int slot = 0; slot < c->nslots; slot++) {
         _PyTraceRef phi = c->phi[slot];
+        if (c->cleared[slot] && !(is_const(c, c->home[slot]) &&
+                                  const_value(c, c->home[slot]) == 0)) {
+            return refuse(c, "slot %d is not NULL at the iteration's end", slot);
+        }
         if (phi == _PyTRACE_NO_REF) {
             continue;
         }
@@ -1688,15 +1706,15 @@ fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
     int tag = f->tag;
     int object = tag == _PyTrace_TAG_IMMORTAL || tag == _PyTrace_TAG_OBJECT;
     switch (fact) {
-        case _PyTRACE_TPLFACT_INLINE_INT: return tag == _PyTrace_TAG_INT;
-        case _PyTRACE_TPLFACT_INLINE_FLOAT: return tag == _PyTrace_TAG_FLOAT;
-        case _PyTRACE_TPLFACT_INLINE_NUMBER:
+        case _PyTRACE_FACT_INLINE_INT: return tag == _PyTrace_TAG_INT;
+        case _PyTRACE_FACT_INLINE_FLOAT: return tag == _PyTrace_TAG_FLOAT;
+        case _PyTRACE_FACT_INLINE_NUMBER:
             return tag == _PyTrace_TAG_INT || tag == _PyTrace_TAG_FLOAT;
-        case _PyTRACE_TPLFACT_OBJECT: return object;
-        case _PyTRACE_TPLFACT_TAGGED_INDEX: return tag == _PyTrace_TAG_INDEX;
-        case _PyTRACE_TPLFACT_PRESENT:
+        case _PyTRACE_FACT_OBJECT: return object;
+        case _PyTRACE_FACT_TAGGED_INDEX: return tag == _PyTrace_TAG_INDEX;
+        case _PyTRACE_FACT_PRESENT:
             return tag != _PyTrace_TAG_NULL && tag != _PyTrace_TAG_ABSENT;
-        case _PyTRACE_TPLFACT_EXACT:
+        case _PyTRACE_FACT_EXACT:
             return object ? f->type == type
                    : tag == _PyTrace_TAG_INT ? type == (uintptr_t)&PyLong_Type
                    : tag == _PyTrace_TAG_FLOAT ? type == (uintptr_t)&PyFloat_Type
@@ -1783,21 +1801,20 @@ admits(compiler *c, const _PyTraceTpl *t)
                     }
                 }
             }
-            if (def == NULL || def->code != _PyTRACE_TPL_OP || c->test_of[def->op] < 0) {
+            if (def == NULL || def->code != _PyTRACE_TPL_OP || test_of(def->op) == NULL) {
                 continue;
             }
-            const _PyTraceTplTest *test = &tpl_tests[c->test_of[def->op]];
-            for (int k = 0; k < test->nfacts; k++) {
-                if (test->facts[k].arg >= def->nargs) {
+            const _PyTraceOpInfo *test = test_of(def->op);
+            for (int k = 0; k < test->ntests; k++) {
+                if (test->tests[k].arg >= def->nargs) {
                     continue;
                 }
-                const _PyTraceTplArg *s = TPL_ARG(t, def, test->facts[k].arg);
+                const _PyTraceTplArg *s = TPL_ARG(t, def, test->tests[k].arg);
                 int pos = s->kind == _PyTRACE_TPLARG_VALUE ? template_root(t, s->index) : -1;
                 for (int m = 0; pos >= 0 && m < c->entry->nfacts; m++) {
                     const _PyTraceFact *f = &c->entry->facts[m];
-                    uintptr_t type = test->facts[k].type >= 0
-                                     ? (uintptr_t)c->consts[test->facts[k].type] : 0;
-                    if (f->operand == pos && !fact_holds(f, test->facts[k].fact, type)) {
+                    uintptr_t type = (uintptr_t)test->tests[k].type;
+                    if (f->operand == pos && !fact_holds(f, test->tests[k].fact, type)) {
                         return 0;
                     }
                 }
@@ -1887,7 +1904,12 @@ emit_loop(compiler *c)
     c->frame = emit(c, _PyTRACE_OP_trace_Frame, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
                     _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
     for (int slot = 0; slot < c->nslots; slot++) {
-        if (c->read_first[slot] || c->written[slot]) {
+        if (c->cleared[slot]) {
+            /* Not loop-carried: NULL at the header as at the iteration's
+             * end, with no phi */
+            c->home[slot] = konst(c, _PyTRACE_REP_WORD, 0);
+        }
+        else if (c->read_first[slot] || c->written[slot]) {
             c->home[slot] = load_home(c, slot, c->tag[slot], c->written[slot]);
             if (failed(c)) {
                 return -1;
@@ -1897,7 +1919,7 @@ emit_loop(compiler *c)
     emit(c, _PyTRACE_OP_trace_Loop, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
          _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
     for (int slot = 0; slot < c->nslots; slot++) {
-        if (!c->written[slot]) {
+        if (!c->written[slot] || c->cleared[slot]) {
             continue;
         }
         /* The entry value takes the home's count; the slot is dirty from
@@ -1970,16 +1992,12 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     c.words = exec->words;
     c.nslots = _PyFrame_NumSlotsForCodeObject(c.code);
     tpl_init_consts(c.consts);
-    memset(c.test_of, 0xFF, sizeof(c.test_of));
     for (int i = 0; i < _PyTRACE_TPL_NPURE; i++) {
         c.pure[tpl_pure[i]] = 1;
     }
-    for (int i = 0; i < _PyTRACE_TPL_NTESTS; i++) {
-        c.test_of[tpl_tests[i].op] = (int16_t)i;
-    }
     /* One block for the slot arrays */
     size_t n = (size_t)c.nslots;
-    char *mem = PyMem_RawCalloc(1, n * (3 * sizeof(_PyTraceRef) + sizeof(uint16_t) + 4) + 16);
+    char *mem = PyMem_RawCalloc(1, n * (3 * sizeof(_PyTraceRef) + sizeof(uint16_t) + 5) + 16);
     if (mem == NULL) {
         (void)refuse(&c, "no memory");
         return NULL;
@@ -1991,6 +2009,7 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     c.read_first = c.dirty + n;
     c.written = c.read_first + n;
     c.tag = c.written + n;
+    c.cleared = c.tag + n;
 
     /* The first walk, into a scratch trace */
     _PyTraceIR *ir = _PyTraceIR_New(0);
@@ -2007,6 +2026,20 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
     c.frame = emit(&c, _PyTRACE_OP_trace_Frame, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
                    _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
     int status = walk(&c);
+    for (int slot = 0; status == 0 && slot < c.nslots; slot++) {
+        _PyTraceRef h = c.home[slot];
+        if (!c.written[slot] || h == _PyTRACE_NO_REF) {
+            continue;
+        }
+        c.cleared[slot] = is_const(&c, h) && ir->ins[h].rep == _PyTRACE_REP_WORD &&
+                          const_value(&c, h) == 0;
+        /* A home the iteration writes before it reads it has no logged tag:
+           its entry is guarded with the kind of the value the iteration
+           leaves there, so that the phi has one kind round the loop */
+        if (c.tag[slot] == 0) {
+            c.tag[slot] = kind_tag(c.known[h].kind);
+        }
+    }
     _PyTraceIR_Free(ir);
     if (status < 0) {
         c.ir = &scratch_check;

@@ -22,10 +22,9 @@ point py.BuildText.Failed(current, site, pending) keep() spent(parts) defs();
 
 point py.BuildText.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
-leaf @join_text(parts: Span<Src>)
+leaf @join_text(%parts: Span<O>)
   -> O
   effects(writes(Frame.slots), allocates, releases(nodrain))
-  spends(parts)
   ensures(result.obj.IsExact(result, str))
   c _PyRop_JoinText as value_or_null
   evidence(
@@ -74,7 +73,8 @@ arm py.BuildText.Join shared select(join)
   ensures(next.obj.IsExact(dst, str))
 {
 ^entry:
-  %join_text = call.Leaf @join_text(parts) : O
+  %owned = own.Take parts : Span<O>
+  %join_text = call.Leaf @join_text(%owned) : O
   cf.Goto ^Finish(%join_text)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.BuildText.Done

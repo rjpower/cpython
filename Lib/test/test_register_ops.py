@@ -311,7 +311,7 @@ leaf @tick<K>(%f: Fb<K>)
   feedback(read(counter))
   pending;
 
-leaf @op(%o: Enum<Op>, s: Span<Src>)
+leaf @rotate_homes(%o: Enum<Op>, s: Span<Src>)
   -> Unit
   effects(writes(*))
   pending;
@@ -339,7 +339,7 @@ arm py.F.A inline
   %r = frame.Use y : B
   %test2 = val.Test2 %l, %r : Bool
   cf.Check %test2
-  call.Leaf @op(PLUS, [x, y]) : Unit
+  call.Leaf @rotate_homes(PLUS, [x, y]) : Unit
   %scale = val.Scale %l : Scaled51
   call.Leaf @box(%scale) -> ok ^Done, err ^Failed
 ^Done(%z: O):
@@ -360,7 +360,7 @@ arm py.F.G shared
   cf.Exit again(%t)
 ^Loop:
   cf.Each %k = 0 to 2 {
-    call.Leaf @op(MINUS, [x]) : Unit
+    call.Leaf @rotate_homes(MINUS, [x]) : Unit
   }
   cf.Goto ^After
 ^After:
@@ -371,9 +371,9 @@ arm py.F.G shared
 CHECK_CASES = [
     ('enum', '%o: Enum<Op>',
      '%o: Enum<Opp>', [
-         (32, 11, 'Enum<Opp>: no enum Opp is declared'),
-         (60, 17, 'op: argument o is Enum<Opp>; PLUS is Enum<Op>'),
-         (81, 19, 'op: argument o is Enum<Opp>; MINUS is Enum<Op>'),
+         (32, 21, 'Enum<Opp>: no enum Opp is declared'),
+         (60, 27, 'rotate_homes: argument o is Enum<Opp>; PLUS is Enum<Op>'),
+         (81, 29, 'rotate_homes: argument o is Enum<Opp>; MINUS is Enum<Op>'),
      ]),
     ('macro publish', '^Run:\n  cf.Exit run',
      '^Run:\n  frame.Publish {} retire [] at py.F.Done\n  cf.Exit run', [
@@ -526,18 +526,18 @@ CHECK_CASES = [
          (58, 23, 'val.Test2: argument a is B; l is O'),
          (61, 23, 'val.Scale: argument v is B; l is O'),
      ]),
-    ('discard', 'call.Leaf @op(PLUS, [x, y]) : Unit',
-     'call.Leaf @op(PLUS, [x, y]) : Err', [
+    ('discard', 'call.Leaf @rotate_homes(PLUS, [x, y]) : Unit',
+     'call.Leaf @rotate_homes(PLUS, [x, y]) : Err', [
          (60, 3, '_ discards only Unit or a scalar, not Err'),
-         (60, 3, 'op(PLUS, [x, y]) is Unit, expected Err'),
+         (60, 3, 'rotate_homes(PLUS, [x, y]) is Unit, expected Err'),
      ]),
-    ('casesexpr', 'call.Leaf @op(PLUS, [x, y]) : Unit',
+    ('casesexpr', 'call.Leaf @rotate_homes(PLUS, [x, y]) : Unit',
      'call.Leaf @box(%l) : Unit', [
          (60, 3, 'box has cases (ok, err): use a call terminator'),
      ]),
-    ('nat', 'op(PLUS, [x, y])',
-     'op(1, [x, y])', [
-         (60, 17, 'number 1 needs a numeric context'),
+    ('nat', 'rotate_homes(PLUS, [x, y])',
+     'rotate_homes(1, [x, y])', [
+         (60, 27, 'number 1 needs a numeric context'),
      ]),
     ('publishdst', '{dst = %z}',
      '{x = %z}', [
@@ -599,7 +599,7 @@ CHECK_CASES = [
      ]),
     ('ambiguous', 'enum Op(PLUS, MINUS);',
      'enum Op(PLUS, MINUS);\nenum Sign(PLUS);', [
-         (61, 17, 'PLUS is a member of Op, Sign: qualify it'),
+         (61, 27, 'PLUS is a member of Op, Sign: qualify it'),
      ]),
     ('nofield', 'fb: Fb<Binary>)\n',
      'fb: Fb<Binary>, o: Obj)\n', [
@@ -983,14 +983,14 @@ arm py.F.A inline
          []),
         # Parameter modes: borrows names a linear parameter, spends a source
         # one, and spending takes the source out of its home (writes)
-        ("""leaf @h(%a: Pin, s: Span<Src>, %e: Err)
+        ("""leaf @retire_failed_call(%a: Pin, s: Span<Src>, %e: Err)
   -> Err
   effects(writes(*), releases)
   borrows(a)
   spends(s)
   pending;
 """, []),
-        ("""leaf @h(%v: B, s: Src)
+        ("""leaf @retire_sources(%v: B, s: Src)
   -> Unit
   effects(writes(*), releases)
   borrows(v)

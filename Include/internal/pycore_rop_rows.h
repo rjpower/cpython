@@ -116,11 +116,11 @@ PyAPI_FUNC(void) _PyRop_CloseSpan(const _PyRopSpan *s);
 PyAPI_FUNC(void) _PyRop_CopyHomes(const _PyRopSpan *d, const _PyRopSpan *s);
 
 /* Build, AddElement, AddEntry, UpdateContainer and MergeKeywords, in ceval.c */
-PyAPI_FUNC(PyValue) _PyRop_BuildList(const _PyRopSpan *items);
-PyAPI_FUNC(PyValue) _PyRop_BuildSet(const _PyRopSpan *items);
-PyAPI_FUNC(PyValue) _PyRop_BuildMap(const _PyRopSpan *items);
+PyAPI_FUNC(PyValue) _PyRop_BuildList(PyValue *vals, Py_ssize_t n);
+PyAPI_FUNC(PyValue) _PyRop_BuildSet(PyValue *vals, Py_ssize_t n);
+PyAPI_FUNC(PyValue) _PyRop_BuildMap(PyValue *vals, Py_ssize_t n);
 /* BuildText, in ceval.c */
-PyAPI_FUNC(PyValue) _PyRop_JoinText(const _PyRopSpan *parts);
+PyAPI_FUNC(PyValue) _PyRop_JoinText(PyValue *vals, Py_ssize_t n);
 PyAPI_FUNC(PyValue) _PyRop_BuildInterpolation(PyValueBorrow value, PyValueBorrow text,
                                               int flags);
 PyAPI_FUNC(PyValue) _PyRop_BuildInterpolationFormat(PyValueBorrow value, PyValueBorrow text,

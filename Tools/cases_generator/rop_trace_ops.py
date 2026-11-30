@@ -34,7 +34,7 @@ from typing import TextIO
 from generators_common import write_header as write_generated_header
 from rop_catalog import (CONVENTIONS, CReturn, CSource, Effect, Handle, RowKind, Scalar,
                          SchemaCtor)
-from rop_cgen import TOKENS, Unsupported, c_type, row_signature
+from rop_cgen import TOKENS, Unsupported, c_type, row_signature, value_span
 from rop_check import Program, allocator_name
 from rop_eval_table import INTEGERS, result_c_type, test_c
 from rop_model import (ArrayKind, Cases, Extern, GuardedKind, HandleType, InlineKind, Layout,
@@ -220,6 +220,8 @@ def row_copy(x: Extern, program: Program) -> RowCopy:
     conv = CONVENTIONS[x.c.convention]
     if conv.transfer:
         raise Unsupported("a transfer row")
+    if any(value_span(p.type) is not None for p in x.params):
+        raise Unsupported("a value span: the compiler does not gather one yet")
     ret, ctypes = row_signature(x, program.layouts)
     params = list(wired_params(x))
     args = tuple(type_rep(p.type, c) for p, c in zip(params, ctypes))

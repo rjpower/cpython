@@ -58,10 +58,9 @@ arm py.Build.Tuple shared select(tuple)
   cf.Exit next
 }
 
-leaf @build_list(items: Span<Src>)
+leaf @build_list(%items: Span<O>)
   -> O
   effects(writes(Frame.slots, GcLinks.*), allocates, releases(nodrain))
-  spends(items)
   ensures(result.obj.IsExact(result, list))
   c _PyRop_BuildList as value_or_null
   evidence(
@@ -79,17 +78,17 @@ arm py.Build.List shared select(list)
   ensures(next.obj.IsExact(dst, list))
 {
 ^entry:
-  %build_list = call.Leaf @build_list(items) : O
+  %owned = own.Take items : Span<O>
+  %build_list = call.Leaf @build_list(%owned) : O
   cf.Goto ^Finish(%build_list)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Build.Done
   cf.Exit next
 }
 
-leaf @build_set(items: Span<Src>)
+leaf @build_set(%items: Span<O>)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
-  spends(items)
   ensures(ok.obj.IsExact(z, set))
   c _PyRop_BuildSet as value_or_null
   evidence(
@@ -106,7 +105,8 @@ arm py.Build.Set shared select(set)
   ensures(next.obj.IsExact(dst, set))
 {
 ^entry:
-  call.Leaf @build_set(items) -> ok ^Finish, cold err ^Failed
+  %owned = own.Take items : Span<O>
+  call.Leaf @build_set(%owned) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Build.Failed, %e
 ^Finish(%z: O):
@@ -114,10 +114,9 @@ arm py.Build.Set shared select(set)
   cf.Exit next
 }
 
-leaf @build_map(items: Span<Src>)
+leaf @build_map(%items: Span<O>)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
-  spends(items)
   ensures(ok.obj.IsExact(z, dict))
   c _PyRop_BuildMap as value_or_null
   evidence(
@@ -134,7 +133,8 @@ arm py.Build.Map shared select(map)
   ensures(next.obj.IsExact(dst, dict))
 {
 ^entry:
-  call.Leaf @build_map(items) -> ok ^Finish, cold err ^Failed
+  %owned = own.Take items : Span<O>
+  call.Leaf @build_map(%owned) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Build.Failed, %e
 ^Finish(%z: O):

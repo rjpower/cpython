@@ -781,6 +781,7 @@ static inline Py_ALWAYS_INLINE PyValue
 /* The call protocol, then the leaf bodies */
 #include "ceval_call.h"
 #include "ceval_leaves.h"
+#include "generated_rop_spans.h"   // _PyRopSpan_<leaf>(), the gathers of value spans
 
 /* The compiler's number of each member of IntrinsicId, in declaration order */
 static const uint8_t rop_intrinsic_number[] = {

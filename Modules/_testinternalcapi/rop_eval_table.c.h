@@ -1566,7 +1566,7 @@ static int rop_leaf_105(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_106(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_BuildList((void *)(uintptr_t)in[0]);
+    PyValue r = _PyRop_BuildList((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]);
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -1580,7 +1580,7 @@ static int rop_leaf_106(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_107(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_BuildSet((void *)(uintptr_t)in[0]);
+    PyValue r = _PyRop_BuildSet((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]);
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -1594,7 +1594,7 @@ static int rop_leaf_107(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_108(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_BuildMap((void *)(uintptr_t)in[0]);
+    PyValue r = _PyRop_BuildMap((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]);
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -1744,7 +1744,7 @@ static int rop_leaf_118(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_119(const uint64_t *in, uint64_t *out)
 {
-    int r = _PyRop_RaiseArgs((PyThreadState *)(uintptr_t)in[0], (void *)(uintptr_t)in[1]);
+    int r = _PyRop_RaiseArgs((PyThreadState *)(uintptr_t)in[0], (void *)((uintptr_t)in[1] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[1]);
     if (r == 0) {
         return 0;
     }
@@ -1859,7 +1859,7 @@ static int rop_leaf_128(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_129(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_FunctionMake((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValue){.bits = in[1]}, (void *)(uintptr_t)in[2], (uint8_t)in[3]);
+    PyValue r = _PyRop_FunctionMake((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValue){.bits = in[1]}, (void *)((uintptr_t)in[2] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[2], (uint8_t)in[3]);
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -2193,7 +2193,7 @@ static int rop_leaf_155(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_156(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_SliceFromParts((void *)(uintptr_t)in[0]);
+    PyValue r = _PyRop_SliceFromParts((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]);
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -3906,7 +3906,7 @@ static int rop_leaf_298(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_299(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_JoinText((void *)(uintptr_t)in[0]);
+    PyValue r = _PyRop_JoinText((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]);
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;

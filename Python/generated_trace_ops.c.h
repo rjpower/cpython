@@ -3059,18 +3059,18 @@ const _PyTraceFieldInfo _PyTrace_Fields[_PyTRACE_FIELD_COUNT] = {
  * leaf.push_plan: push_plan: no C result type for an inline row
  * leaf.classify_call_ex: classify_call_ex: parameter at has no C type for an inline row's out-of-line copy
  * leaf.end_async_for_event: end_async_for_event: parameter at has no C type for an inline row's out-of-line copy
- * leaf.build_list: build_list: parameter items has no C type for an inline row's out-of-line copy
- * leaf.build_set: build_set: parameter items has no C type for an inline row's out-of-line copy
- * leaf.build_map: build_map: parameter items has no C type for an inline row's out-of-line copy
+ * leaf.build_list: a value span: the compiler does not gather one yet
+ * leaf.build_set: a value span: the compiler does not gather one yet
+ * leaf.build_map: a value span: the compiler does not gather one yet
  * leaf.unpack_iterable: a struct operand (_PyRopItems)
  * leaf.tuple_items: a struct operand (_PyRopItems)
  * leaf.list_items: a struct operand (_PyRopItems)
  * leaf.unpack_star: a struct operand (_PyRopItems)
- * leaf.raise_args: raise_args: parameter args has no C type for an inline row's out-of-line copy
+ * leaf.raise_args: a value span: the compiler does not gather one yet
  * leaf.reraise_pending: reraise_pending: parameter at has no C type for an inline row's out-of-line copy
  * leaf.retire_failed_operand: retire_failed_operand: no C result type for an inline row
  * leaf.group_match: two payload words
- * leaf.function_make: function_make: parameter fields has no C type for an inline row's out-of-line copy
+ * leaf.function_make: a value span: the compiler does not gather one yet
  * leaf.value_getattr: value_getattr: parameter n has no C type for an inline row's out-of-line copy
  * leaf.classify_getattr: classify_getattr: parameter at has no C type for an inline row's out-of-line copy
  * leaf.poly_shape_ready: poly_shape_ready: parameter at has no C type for an inline row's out-of-line copy
@@ -3086,7 +3086,7 @@ const _PyTraceFieldInfo _PyTrace_Fields[_PyTRACE_FIELD_COUNT] = {
  * leaf.value_getmethod: value_getmethod: parameter n has no C type for an inline row's out-of-line copy
  * leaf.classify_getmethod: classify_getmethod: parameter at has no C type for an inline row's out-of-line copy
  * leaf.poly_method_ready: poly_method_ready: parameter at has no C type for an inline row's out-of-line copy
- * leaf.slice_from_parts: slice_from_parts: parameter parts has no C type for an inline row's out-of-line copy
+ * leaf.slice_from_parts: a value span: the compiler does not gather one yet
  * leaf.generic_step: two payload words
  * leaf.enter_for_generator: enter_for_generator: no C result type for an inline row
  * leaf.stop_iteration_event: stop_iteration_event: parameter at has no C type for an inline row's out-of-line copy
@@ -3110,7 +3110,7 @@ const _PyTraceFieldInfo _PyTrace_Fields[_PyTRACE_FIELD_COUNT] = {
  * leaf.send_step: two payload words
  * leaf.send_stop_event: send_stop_event: parameter at has no C type for an inline row's out-of-line copy
  * leaf.send_exit_event: send_exit_event: parameter at has no C type for an inline row's out-of-line copy
- * leaf.join_text: join_text: parameter parts has no C type for an inline row's out-of-line copy
+ * leaf.join_text: a value span: the compiler does not gather one yet
  * leaf.jump_event: jump_event: parameter at has no C type for an inline row's out-of-line copy
  * leaf.goes_back: goes_back: parameter at has no C type for an inline row's out-of-line copy
  * leaf.rotate_homes: rotate_homes: parameter homes has no C type for an inline row's out-of-line copy

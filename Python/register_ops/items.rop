@@ -95,10 +95,9 @@ leaf @value_store_slice(%c: B, %a: B, %b: B, %v: B)
 
 // The slice of two or three parts; each temporary part is taken out of its
 // home and closed on every path, a local is left as it is.
-leaf @slice_from_parts(parts: Span<Src>)
+leaf @slice_from_parts(%parts: Span<O>)
   -> O
   effects(allocates, writes(Frame.slots), releases(nodrain))
-  spends(parts)
   c _PyRop_SliceFromParts as value_or_null
   evidence(
     review: "Reviewed IT. sliceobject.c _PySlice_FromValues, then the closes of the old"
@@ -378,7 +377,8 @@ arm py.BuildSlice.Generic shared
   exits(next)
 {
 ^entry:
-  %slice_from_parts = call.Leaf @slice_from_parts(parts) : O
+  %owned = own.Take parts : Span<O>
+  %slice_from_parts = call.Leaf @slice_from_parts(%owned) : O
   cf.Goto ^Result(%slice_from_parts)
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.BuildSlice.Done

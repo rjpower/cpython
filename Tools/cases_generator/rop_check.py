@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from rop_catalog import (HEAD_FLAG_ENUMS, CONVENTIONS, ENVIRONMENT, Convention, EVIDENCE_KEYS,
+from rop_catalog import (HEAD_FLAG_ENUMS, HOME_HANDLES, HOME_PERMUTATIONS, RETIRING_LEAVES, UNCONVERTED_LEAVES, CONVENTIONS, ENVIRONMENT, Convention, EVIDENCE_KEYS,
                          FEEDBACK_ROOTS, HOME_GROUP_PARTS, HOME_GROUPS, INDEX_BITS, HomePart,
                          TARGET_BITS, TRANSFER_EXITS, AccessMode,
                          READ_ONLY_EFFECTS, BuiltinType, LayoutRole,
@@ -1274,6 +1274,7 @@ def check_extern(c: Checker, x: Extern) -> None:
     check_contract(c, x.contract, x.name, x.params, result_cases(x.result), False,
                    opaque=True)
     check_no_dst(c, x.params, x.name)
+    check_leaf_homes(c, x)
     check_declared_cases(c, x.name, x.result)
     if x.pure:
         check_pure_leaf(c, x)
@@ -1344,6 +1345,62 @@ def check_extern(c: Checker, x: Extern) -> None:
 
 PURE_REFUSED = (Effect.runs_python, Effect.polls, Effect.switches_frame, Effect.releases,
                 Effect.writes)
+
+
+def home_parameter(t: Type) -> bool:
+    """Whether a parameter type names homes: a home handle, or a Maybe or
+    Span of one"""
+    if isinstance(t, WrapType) and t.wrap in (Wrap.Maybe, Wrap.Span):
+        return home_parameter(t.arg)
+    return isinstance(t, HandleType) and t.handle in HOME_HANDLES
+
+
+def check_leaf_homes(c: Checker, x: Extern) -> None:
+    """A leaf takes values, never homes (jit.md 3.7): the arm reads a home
+    with frame.Use, takes its owner with own.Take or own.Evict, and passes a
+    span as a value span (`Span<B>`, `Span<O>`).  The exceptions are
+    RETIRING_LEAVES, HOME_PERMUTATIONS and the leaves with an Args
+    parameter; UNCONVERTED_LEAVES lists those still to convert"""
+    if x.kind is not RowKind.leaf or x.name in (
+            RETIRING_LEAVES | HOME_PERMUTATIONS | UNCONVERTED_LEAVES):
+        return
+    if any(p.type == HandleType(Handle.Args) for p in x.params):
+        return
+    for p in x.params:
+        t = p.type
+        while isinstance(t, WrapType):
+            t = t.arg
+        # check_no_dst refuses a destination or a group already
+        if group_parts(t) or t == PART or t == HandleType(Handle.Dst):
+            continue
+        if home_parameter(p.type):
+            c.report(p.span, x.name, f"leaf {x.name}: parameter {p.name} is "
+                     f"{type_text(p.type)}, a home: take its value in the arm "
+                     "(frame.Use, own.Take, own.Evict; a span as Span<B> or "
+                     "Span<O>)")
+
+
+def check_value_spans(c: Checker, definition: str, graph: Graph) -> None:
+    """A value span (`own.Take s : Span<O>`, `frame.Use s : Span<B>`) is
+    gathered where the leaf that takes it is called, so the call is the
+    statement or the terminator right after it, and it is used there only"""
+    for b in graph.blocks:
+        stmts = list(b.stmts)
+        for i, s in enumerate(stmts):
+            if not (isinstance(s, Let) and s.value.callee in (TAKE, "frame.Use")
+                    and isinstance(s.type, WrapType) and s.type.wrap == Wrap.Span):
+                continue
+            nxt = stmts[i + 1] if i + 1 < len(stmts) else b.term
+            call = nxt.value if isinstance(nxt, Let) else nxt
+            uses = sum(isinstance(a, Name) and a.name == s.name
+                       for st in graph.blocks for x in (*st.stmts, st.term)
+                       for a in (getattr(getattr(x, "value", x), "args", ()) or ()))
+            leaf = c.externs.get(getattr(call, "callee", ""))
+            if (uses != 1 or leaf is None or leaf.kind is not RowKind.leaf
+                    or not any(isinstance(a, Name) and a.name == s.name
+                               for a in call.args)):
+                c.report(s.span, definition, f"{s.name} is a value span: it is "
+                         "passed to a leaf by the very next statement, once")
 
 
 def check_pure_leaf(c: Checker, x: Extern) -> None:
@@ -2086,6 +2143,7 @@ def check_graph(c: Checker, definition: str, graph: Graph, operands: tuple[Param
                      "entry(v:O), the child's final value")
     elif first.label != ENTRY or first.params:
         c.report(first.span, definition, "the first block is entry()")
+    check_value_spans(c, definition, graph)
     names = list(ENVIRONMENT)
     types: dict[str, Type] = {n: ENVIRONMENT_TYPES[n] for n in names}
     defs: dict[str, tuple[str, int]] = {n: ("", OPERAND) for n in names}
@@ -2845,6 +2903,14 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int,
             c.report(e.span, scope.definition, f"count({expr_text(e.args[0])}): "
                      f"{type_text(t)} is not a Span")
         return SIZE
+    if (e.callee in (TAKE, "frame.Use") and len(e.args) == 1
+            and isinstance(e.args[0], Name) and e.args[0].name in scope.types):
+        # A span operand's values: the owners it takes or the borrows it reads
+        # (the value span of a leaf, jit.md 3.7)
+        operand = scope.types[e.args[0].name]
+        if (isinstance(operand, WrapType) and operand.wrap == Wrap.Span
+                and operand.arg == SRC):
+            return WrapType(Wrap.Span, O if e.callee == TAKE else B)
     if e.callee == TAKE_RANGE:
         return type_of_take_range(c, scope, e, block, i)
     if e.callee == FRAME_ALLOCATE:

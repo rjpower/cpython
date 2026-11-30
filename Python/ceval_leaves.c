@@ -335,15 +335,21 @@ rop_close_items(PyValue *vals, int n)
     }
 }
 
-/* The span builders hold their items in a variable-length array: an arm
- * that inlined one would allocate on its C frame and could not tail-call
- * (Python/ceval_tail.h), so none is inlined. */
-Py_NO_INLINE PyValue
-_PyRop_BuildList(const _PyRopSpan *items)
+/* The borrowed values of the items of a span, in order */
+void
+_PyEval_rop_borrow_items(const _PyRopSpan *span, PyValueBorrow *vals)
 {
-    int n = items->count;
-    PyValue vals[n + 1];
-    _PyEval_rop_take_items(items, vals);
+    _PyInterpreterFrame *frame = span->frame;
+    for (int i = 0; i < span->count; i++) {
+        vals[i] = PyValue_Borrow(frame->base[_PyRopSpan_Slot(span, i)]);
+    }
+}
+
+/* The leaves that take a value span get the owners of the items and their
+ * count; the wrapper that gathers them is generated (generated_rop_spans.h) */
+PyValue
+_PyRop_BuildList(PyValue *vals, Py_ssize_t n)
+{
     PyObject *list = _PyList_FromValueStealOnSuccess(vals, n);
     if (list == NULL) {
         rop_close_items(vals, n);
@@ -353,11 +359,8 @@ _PyRop_BuildList(const _PyRopSpan *items)
 }
 
 Py_NO_INLINE PyValue
-_PyRop_BuildSet(const _PyRopSpan *items)
+_PyRop_BuildSet(PyValue *vals, Py_ssize_t n)
 {
-    int n = items->count;
-    PyValue vals[n + 1];
-    _PyEval_rop_take_items(items, vals);
     PyObject *set = PySet_New(NULL);
     int err = set == NULL;
     for (int i = 0; i < n; i++) {
@@ -377,12 +380,9 @@ _PyRop_BuildSet(const _PyRopSpan *items)
 }
 
 Py_NO_INLINE PyValue
-_PyRop_BuildMap(const _PyRopSpan *items)
+_PyRop_BuildMap(PyValue *vals, Py_ssize_t n)
 {
-    int n = items->count;
     assert(n % 2 == 0);
-    PyValue vals[n + 1];
-    _PyEval_rop_take_items(items, vals);
     PyObject *map = _PyDict_FromValueItems(vals, 2, vals + 1, 2, n / 2);
     rop_close_items(vals, n);
     if (map == NULL) {
@@ -535,12 +535,9 @@ done:
  * for a bare raise that found a handled exception, now pending, and -1 for
  * every other outcome, with an exception pending. */
 int
-_PyRop_RaiseArgs(PyThreadState *tstate, const _PyRopSpan *args)
+_PyRop_RaiseArgs(PyThreadState *tstate, PyValue *vals, Py_ssize_t n)
 {
-    int n = args->count;
     assert(n < 3);
-    PyValue vals[3];
-    _PyEval_rop_take_items(args, vals);
     PyObject *exc = NULL;
     PyObject *cause = NULL;
     bool bad_exc = false;
@@ -597,11 +594,8 @@ _PyRop_GroupMatch(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * of their bits.  The code and every attribute are spent on both outcomes. */
 Py_NO_INLINE PyValue
 _PyRop_FunctionMake(_PyInterpreterFrame *frame, PyValue code,
-                    const _PyRopSpan *fields, uint32_t present)
+                    PyValue *vals, Py_ssize_t n, uint32_t present)
 {
-    int n = fields->count;
-    PyValue vals[n + 1];
-    _PyEval_rop_take_items(fields, vals);
     PyObject *codeobj = PyValue_AsKnownObjectBorrow(code);
     PyFunctionObject *func_obj = (PyFunctionObject *)
         PyFunction_New(codeobj, frame->f_globals);
@@ -661,31 +655,19 @@ _PyRop_IntrinsicStopIteration(PyThreadState *tstate, PyValue x)
  * is closed on both paths, a local stays; the error is set aside while a
  * finalizer may run. */
 PyValue
-_PyRop_SliceFromParts(const _PyRopSpan *parts)
+_PyRop_SliceFromParts(PyValue *parts, Py_ssize_t n)
 {
-    _PyInterpreterFrame *frame = parts->frame;
-    int n = parts->count;
     assert(n == 2 || n == 3);
-    PyValue *home[3] = {NULL, NULL, NULL};
-    for (int i = 0; i < n; i++) {
-        int slot = _PyRopSpan_Slot(parts, i);
-        home[i] = &frame->base[slot];
-    }
     // The bounds are stored as the values they are: no box of an inline one
     PyValueBorrow step = PyValue_Borrow(PyValue_NULL);
     if (n == 3) {
-        step = PyValue_Borrow(*home[2]);
+        step = PyValue_Borrow(parts[2]);
     }
     PyObject *slice = _PySlice_FromValues(
-        PyValue_Borrow(*home[0]), PyValue_Borrow(*home[1]), step);
+        PyValue_Borrow(parts[0]), PyValue_Borrow(parts[1]), step);
     PyObject *exc = slice == NULL ? PyErr_GetRaisedException() : NULL;
-    PyValue taken[3];
     for (int i = 0; i < n; i++) {
-        taken[i] = IR_IS_LOCAL(home[i] - frame->base)
-            ? PyValue_NULL : _PyFrame_TakeHome(frame, home[i]);
-    }
-    for (int i = 0; i < n; i++) {
-        PyValue_XCLOSE(taken[i]);
+        PyValue_XCLOSE(parts[i]);
     }
     if (slice == NULL) {
         PyErr_SetRaisedException(exc);
@@ -1132,12 +1114,9 @@ _PyRop_SendExitEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * every piece on every outcome; the interpolation and template rows borrow
  * theirs and the arm retires them. */
 Py_NO_INLINE PyValue
-_PyRop_JoinText(const _PyRopSpan *parts)
+_PyRop_JoinText(PyValue *vals, Py_ssize_t n)
 {
-    int n = parts->count;
-    PyValue vals[n + 1];
     PyObject *objects[n + 1];
-    _PyEval_rop_take_items(parts, vals);
     // The pieces are str objects (constants and the results of Format),
     // never inline words
     for (int i = 0; i < n; i++) {
@@ -1332,3 +1311,7 @@ _PyRop_FloatValueAny(uint32_t op, double x, double y)
 {
     return _PyRop_FloatValueInline(op, x, y);
 }
+
+/* The gathers of the value spans (Tools/cases_generator/rop_generator.py) */
+#define ROP_SPAN_DEFINITIONS
+#include "generated_rop_spans.h"

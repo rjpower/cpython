@@ -20,10 +20,9 @@ point py.Raise.Reraised(current, site, pending) keep() spent(args) defs();
 // made and raised (a number is no exception or cause: TypeError).  The
 // operands are spent on every outcome.  Only a bare raise returns 0: the
 // exception is then pending and its RERAISE event is not yet fired.
-leaf @raise_args(%t: Thread, args: Span<Src>)
+leaf @raise_args(%t: Thread, %args: Span<O>)
   cases(reraised(), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
-  spends(args)
   c _PyRop_RaiseArgs as int_zero_ok
   evidence(
     review: "ceval.h do_raise and the former RAISE_VARARGS.",
@@ -48,7 +47,8 @@ arm py.Raise.Throw split
   exits(raise, unwind)
 {
 ^entry:
-  call.Leaf @raise_args(%thread, args) -> reraised ^Bare, err ^Failed
+  %owned = own.Take args : Span<O>
+  call.Leaf @raise_args(%thread, %owned) -> reraised ^Bare, err ^Failed
 ^Bare:
   call.Leaf @reraise_pending(%thread, %frame, %site) -> err ^Unwound
 ^Unwound(%x: Err):

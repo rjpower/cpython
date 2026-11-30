@@ -491,6 +491,26 @@ class VerifierTests(unittest.TestCase):
         snaps[1] = dict(word=0, releases=[1])       # the close's snapshot
         self.assertIn("no longer holds", self.refuse(ins, snaps))
 
+    def test_owned_home_stays_in_its_slot(self):
+        """A load that takes a home's count leaves it in the frame until a
+        snapshot writes the home: a snapshot that writes the home with
+        another value must release it"""
+        def ins(snap):
+            return [
+                I("trace.Frame"),                                               # 0
+                I("obj.LoadField", 0, field="Frame.slots", imm=1, rep="word",
+                  kind="object", own="owned"),                                  # 1
+                I("trace.Const", imm=S, rep="word", kind="int", own="uncounted"),  # 2
+                I("trace.Const", imm=1, rep="bool"),                            # 3
+                I("trace.Guard", 3, snap=snap),                                 # 4
+                I("trace.Exit", snap=snap),                                     # 5
+            ]
+        snaps = [dict(word=0), dict(word=0, homes=[(1, 2)]),
+                 dict(word=0, homes=[(1, 2)], releases=[1])]
+        self.assertIsNone(capi.trace_verify(ins(0), snaps, False))
+        self.assertIn("loses the owner %1", self.refuse(ins(1), snaps, False))
+        self.assertIsNone(capi.trace_verify(ins(2), snaps, False))
+
     def test_owner_leaking_round_the_loop(self):
         ins = [
             I("trace.Arg", imm=0, rep="word", own="borrowed", kind="object"),   # 0

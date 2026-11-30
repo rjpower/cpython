@@ -658,9 +658,29 @@ owner(const _PyTraceIR *ir, _PyTraceRef v)
     return ir->ins[v].rep == _PyTRACE_REP_WORD && ir->ins[v].own == _PyTRACE_OWN_OWNED;
 }
 
+/* Whether owner v is the count of a home that snapshot s leaves alone: an
+ * owned load of the root frame's slot, which stays in the frame until the
+ * trace writes the home (the dirty homes, pycore_trace_ir.h) */
+static int
+home_keeps(const _PyTraceIR *ir, const _PyTraceSnap *s, _PyTraceRef v)
+{
+    const _PyTraceIns *ins = &ir->ins[v];
+    if (ins->op != _PyTRACE_OP_obj_LoadField || ins->field != _PyTRACE_FIELD_Frame_slots ||
+        ins->nargs != 1 || ir->ins[_PyTraceIR_Args(ir, ins)[0]].op != _PyTRACE_OP_trace_Frame) {
+        return 0;
+    }
+    for (uint32_t h = 0; h < s->nhomes; h++) {
+        const _PyTraceHome *home = &ir->homes[s->homes + h];
+        if (home->depth == 0 && home->slot == ins->imm) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* The snapshot of instruction k, after its operands are spent and before
  * its result: every owner the trace holds is written once, as a home or a
- * release, and nothing else that owns is */
+ * release, or stays in its home; nothing else that owns is written */
 static int
 check_snapshot(pass_check *pc, uint32_t k)
 {
@@ -684,7 +704,8 @@ check_snapshot(pass_check *pc, uint32_t k)
         pc->count[v]++;
     }
     for (uint32_t v = 0; v < k && rc == 0; v++) {
-        if (pc->live[v] && pc->count[v] != 1 && !_PyTraceKinds_Uncounted(&pc->kinds, v)) {
+        if (pc->live[v] && pc->count[v] != 1 && !_PyTraceKinds_Uncounted(&pc->kinds, v) &&
+            !(pc->count[v] == 0 && home_keeps(ir, s, v))) {
             rc = fail(pc->msg, pc->size, pc->count[v] ? "%%%u: snapshot %u writes the owner "
                       "%%%u twice" : "%%%u: snapshot %u loses the owner %%%u",
                       k, ir->ins[k].snap, v);

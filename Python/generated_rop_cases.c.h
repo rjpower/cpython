@@ -15030,12 +15030,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_EventFailed)
 IR_OUTLINED_FN(Out_Return_Empty_entry);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValue r;
-    _PyInterpreterFrame * caller;
-    _PyInterpreterFrame * dying;
-} rop_in_Cold_Return_Empty_Observed;
-static_assert(sizeof(rop_in_Cold_Return_Empty_Observed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Return_Empty_Observed);
 #endif
@@ -15054,33 +15048,41 @@ IR_OUTLINED_FN(Out_Return_Empty_entry) {
     PyValue r;
     _PyInterpreterFrame * caller;
     _PyInterpreterFrame * dying;
+    _PyInterpreterFrame * arg1;
+    PyValue arg2;
     uint16_t deliver1_slot;
     PyValue deliver1_old;
     _PyInstr * deliver1_head;
+    PyValue or;
+    _PyInterpreterFrame * ocaller;
+    _PyInterpreterFrame * odying;
+    _PyInterpreterFrame * arg3;
+    PyValue arg4;
+    _PyInterpreterFrame * dc;
+    PyValue dv;
     _PyInstr * h;
+    if (Py_UNLIKELY(!_PyRop_FrameUnobserved(tstate, frame))) {
+        goto rop_Return_Empty_Observed;
+    }
     IR_MARK_DEPARTURE();
     r = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
     IR_PUBLISH_IP();
     caller = _PyRop_PreviousFrame(frame);
     dying = _PyRop_Depart(tstate, frame);
-    if (Py_UNLIKELY(!_PyRop_FrameUnobserved(tstate, dying))) {
-        goto rop_Return_Empty_Observed;
-    }
     _PyRop_RetireFrameEmpty(tstate, dying);
-    deliver1_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
-    deliver1_old = ((_PyInterpreterFrame *)(caller))->base[deliver1_slot];
-    ((_PyInterpreterFrame *)(caller))->base[deliver1_slot] = r;
-    _PyValue_CheckHome(((_PyInterpreterFrame *)(caller))->base[deliver1_slot]);
+    arg1 = caller;
+    arg2 = r;
+    dc = arg1;
+    dv = arg2;
+    deliver1_slot = ((_PyInterpreterFrame *)(dc))->return_slot;
+    deliver1_old = ((_PyInterpreterFrame *)(dc))->base[deliver1_slot];
+    ((_PyInterpreterFrame *)(dc))->base[deliver1_slot] = dv;
+    _PyValue_CheckHome(((_PyInterpreterFrame *)(dc))->base[deliver1_slot]);
     _PyValue_XCloseDraining(deliver1_old);
-    deliver1_head = ((_PyInterpreterFrame *)(caller))->return_pc;
+    deliver1_head = ((_PyInterpreterFrame *)(dc))->return_pc;
     h = deliver1_head;
-    ROP_RETURN(caller, h);
+    ROP_RETURN(dc, h);
     rop_Return_Empty_Observed:
-    { rop_in_Cold_Return_Empty_Observed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Return_Empty_Observed);
-      ir_in->r = r;
-      ir_in->caller = caller;
-      ir_in->dying = dying;
-    }
     IR_OUTLINE_GOTO(Cold_Return_Empty_Observed);
 }
 #undef IR_SHARED_REGION
@@ -15100,28 +15102,41 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     PyValue r;
     _PyInterpreterFrame * caller;
     _PyInterpreterFrame * dying;
+    _PyInterpreterFrame * arg1;
+    PyValue arg2;
     uint16_t deliver1_slot;
     PyValue deliver1_old;
     _PyInstr * deliver1_head;
+    PyValue or;
+    _PyInterpreterFrame * ocaller;
+    _PyInterpreterFrame * odying;
+    _PyInterpreterFrame * arg3;
+    PyValue arg4;
+    _PyInterpreterFrame * dc;
+    PyValue dv;
     _PyInstr * h;
-    { const rop_in_Cold_Return_Empty_Observed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Return_Empty_Observed);
-      r = ir_in->r;
-      caller = ir_in->caller;
-      dying = ir_in->dying;
-    }
     goto rop_Return_Empty_Observed;
     rop_Return_Empty_Deliver:
-    deliver1_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
-    deliver1_old = ((_PyInterpreterFrame *)(caller))->base[deliver1_slot];
-    ((_PyInterpreterFrame *)(caller))->base[deliver1_slot] = r;
-    _PyValue_CheckHome(((_PyInterpreterFrame *)(caller))->base[deliver1_slot]);
+    deliver1_slot = ((_PyInterpreterFrame *)(dc))->return_slot;
+    deliver1_old = ((_PyInterpreterFrame *)(dc))->base[deliver1_slot];
+    ((_PyInterpreterFrame *)(dc))->base[deliver1_slot] = dv;
+    _PyValue_CheckHome(((_PyInterpreterFrame *)(dc))->base[deliver1_slot]);
     _PyValue_XCloseDraining(deliver1_old);
-    deliver1_head = ((_PyInterpreterFrame *)(caller))->return_pc;
+    deliver1_head = ((_PyInterpreterFrame *)(dc))->return_pc;
     h = deliver1_head;
-    ROP_RETURN(caller, h);
+    ROP_RETURN(dc, h);
     rop_Return_Empty_Observed:
-    _PyRop_RetireFrame(tstate, dying);
+    IR_MARK_DEPARTURE();
+    or = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
+    IR_PUBLISH_IP();
+    ocaller = _PyRop_PreviousFrame(frame);
+    odying = _PyRop_Depart(tstate, frame);
+    _PyRop_RetireFrame(tstate, odying);
     _PyFinalizerQueue_DrainPending(tstate);
+    arg3 = ocaller;
+    arg4 = or;
+    dc = arg3;
+    dv = arg4;
     goto rop_Return_Empty_Deliver;
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
@@ -15140,9 +15155,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             PyValue r;
             _PyInterpreterFrame * caller;
             _PyInterpreterFrame * dying;
+            _PyInterpreterFrame * arg1;
+            PyValue arg2;
             uint16_t deliver1_slot;
             PyValue deliver1_old;
             _PyInstr * deliver1_head;
+            PyValue or;
+            _PyInterpreterFrame * ocaller;
+            _PyInterpreterFrame * odying;
+            _PyInterpreterFrame * arg3;
+            PyValue arg4;
+            _PyInterpreterFrame * dc;
+            PyValue dv;
             _PyInstr * h;
             IR_OUTLINE_HOT_GOTO(Out_Return_Empty_entry);
         }

@@ -566,17 +566,19 @@ class ColdRegionTests(unittest.TestCase):
 
     def test_an_observed_frame_returns_out_of_line(self):
         # frame_unobserved's observed case is cold: Return.Empty's declared
-        # region retires a frame with a frame object, or the profiled one,
-        # in a cold region of its own, which the declared one tail-calls
+        # region tests it first and retires a frame with a frame object, or
+        # the profiled one, in a cold region of its own, which the declared
+        # one tail-calls before any effect
         pop = "\n".join(self.region("Return.Empty", "entry").body)
         c = self.region("Return.Empty", "Observed")
         self.assertIn("_PyRop_RetireFrameEmpty(tstate, dying);", pop)
         self.assertNotIn("_PyRop_RetireFrame(", pop)
         self.assertIn(f"IR_OUTLINE_GOTO({c.name});", pop)
-        self.assertEqual(sorted(n for _, n in c.live), ["caller", "dying", "r"])
+        self.assertLess(pop.index("_PyRop_FrameUnobserved("), pop.index("_PyRop_Depart("))
+        self.assertEqual(c.live, [])
         body = "\n".join(c.body)
-        self.assertIn("_PyRop_RetireFrame(tstate, dying);", body)
-        self.assertIn("ROP_RETURN(caller, h);", body)
+        self.assertIn("_PyRop_RetireFrame(tstate, odying);", body)
+        self.assertIn("ROP_RETURN(dc, h);", body)
 
     def test_a_declared_region_is_a_hot_function(self):
         # `Python() outline:` in Call.Generic: the arm keeps the adaptation

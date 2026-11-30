@@ -901,11 +901,10 @@ leaf @retire_frame(%t: Thread, %d: DeadFrame)
 
 // Whether no frame object sees the returning frame and it is not the
 // thread's last profiled frame; the other case, which retire_frame
-// handles, is cold
-extern primitive frame.Unobserved(%t: Thread, %d: DeadFrame)
+// handles, is cold.  Tested before the frame departs.
+extern primitive frame.Unobserved(%t: Thread, %d: Frame)
   cases(plain(), cold observed())
   effects(reads)
-  borrows(d)
   c _PyRop_FrameUnobserved as bool_cases
   evidence(
     review: "J5. ceval_call.h: the test that _PyRop_RetireFrameEmpty made before it retired the"
@@ -1233,23 +1232,29 @@ arm py.Return.Empty split select(thread_frame, vacant_scratch)
 {
 // The frame's retirement and the switch back to the caller: one
 // function, which the interpreter's arm and every compiled copy tail-call
+// The observed test comes first, before any effect, so that a compiled
+// copy guards it before the word (a trace's return from an inlined frame)
 ^entry outline:
+  frame.Unobserved %thread, %frame -> plain ^Plain, cold observed ^Observed
+^Plain:
   call.Leaf @mark_departure() : Unit
   %r = own.Take value : O
   %caller = call.Leaf @previous_frame(%frame) : Frame
   %dying = call.Leaf @depart(%thread, %frame) : DeadFrame
-  frame.Unobserved %thread, %dying -> plain ^Plain, cold observed ^Observed
-^Plain:
   call.Leaf @retire_frame_empty(%thread, %dying) : Unit
-  cf.Goto ^Deliver
+  cf.Goto ^Deliver(%caller, %r)
 ^Observed:
-  call.Leaf @retire_frame(%thread, %dying) : Unit
+  call.Leaf @mark_departure() : Unit
+  %or = own.Take value : O
+  %ocaller = call.Leaf @previous_frame(%frame) : Frame
+  %odying = call.Leaf @depart(%thread, %frame) : DeadFrame
+  call.Leaf @retire_frame(%thread, %odying) : Unit
   call.Leaf @drain_finalizers(%thread) : Unit
-  cf.Goto ^Deliver
-^Deliver:
-  %h = frame.Deliver %caller, %r : Head
+  cf.Goto ^Deliver(%ocaller, %or)
+^Deliver(%dc: Frame, %dv: O):
+  %h = frame.Deliver %dc, %dv : Head
   frame.Publish {} retire [] at py.Return.Delivered
-  cf.Exit return(%caller, %h)
+  cf.Exit return(%dc, %h)
 }
 
 arm py.Return.Generator split select(generator_frame, live_scratch)

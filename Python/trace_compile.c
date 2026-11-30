@@ -101,6 +101,7 @@ typedef struct {
     uintptr_t type;         // the exact type, or 0
     uint8_t kind;           // _PyTraceKind
     uint8_t truth;          // a Bool: 0 unknown, 1 false, 2 true
+    uint32_t root1;         // an own.Dup's canonical root, plus one; 0 if it has none
 } known_t;
 
 typedef struct {
@@ -211,6 +212,14 @@ grow_known(compiler *c)
     return 0;
 }
 
+/* The word an own.Dup chain ends in, recorded when each own.Dup is emitted */
+static _PyTraceRef
+known_root(compiler *c, _PyTraceRef r)
+{
+    uint32_t root1 = c->known[r].root1;
+    return root1 ? (_PyTraceRef)(root1 - 1) : r;
+}
+
 static _PyTraceRef
 emit(compiler *c, int op, uint8_t rep, uint8_t kind, uint8_t own, _PyTraceRef keeper,
      uint16_t snap, uint16_t field, int64_t imm, const _PyTraceRef *args, int nargs)
@@ -231,7 +240,10 @@ emit(compiler *c, int op, uint8_t rep, uint8_t kind, uint8_t own, _PyTraceRef ke
     /* The engine may return an earlier value: what the trace knows of it
      * stays */
     if (r >= before) {
-        c->known[r] = (known_t){0, kind, 0};
+        c->known[r] = (known_t){0, kind, 0, 0};
+        if (op == _PyTRACE_OP_own_Dup) {
+            c->known[r].root1 = known_root(c, args[0]) + 1;
+        }
     }
     return r;
 }
@@ -241,10 +253,7 @@ emit(compiler *c, int op, uint8_t rep, uint8_t kind, uint8_t own, _PyTraceRef ke
 static known_t *
 known_of(compiler *c, _PyTraceRef r)
 {
-    while (c->ir->ins[r].op == _PyTRACE_OP_own_Dup) {
-        r = _PyTraceIR_Args(c->ir, &c->ir->ins[r])[0];
-    }
-    return &c->known[r];
+    return &c->known[known_root(c, r)];
 }
 
 static int
@@ -1170,6 +1179,7 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
                      _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, 0, 0, args, 1);
             c->known[r] = c->known[args[0]];
             c->known[r].truth = 0;
+            c->known[r].root1 = known_root(c, args[0]) + 1;
             pending_add(c, r);
         }
     }
@@ -1900,13 +1910,15 @@ expand_backedge(compiler *c, int last)
             continue;
         }
         _PyTraceRef back = c->home[slot];
-        const _PyTraceIns *p = &c->ir->ins[phi];
-        if (p->kind != _PyTRACE_KIND_ANY && known_of(c, back)->kind != p->kind) {
-            if (kind_guard(c, back, p->kind, c->entry->word) < 0) {
+        /* kind_guard emits, which may move c->ir->ins: read the phi first */
+        uint8_t phi_kind = c->ir->ins[phi].kind;
+        uint8_t phi_own = c->ir->ins[phi].own;
+        if (phi_kind != _PyTRACE_KIND_ANY && known_of(c, back)->kind != phi_kind) {
+            if (kind_guard(c, back, phi_kind, c->entry->word) < 0) {
                 return -1;
             }
         }
-        if (p->own == _PyTRACE_OWN_OWNED && !uncounted(c, back) &&
+        if (phi_own == _PyTRACE_OWN_OWNED && !uncounted(c, back) &&
             c->ir->ins[back].own != _PyTRACE_OWN_OWNED) {
             return refuse(c, "slot %d carries a borrow round the loop", slot);
         }

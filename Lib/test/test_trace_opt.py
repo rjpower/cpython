@@ -143,6 +143,34 @@ class ForwardRuleTests(unittest.TestCase):
         self.assertEqual(out["stats"]["loads_cse"], 2)
         self.assertEqual(len(out["elided"]), 1)
 
+    def elided_proof_trace(self, depth, shared):
+        """A guard on a compare of a chain of depth Adds, guarded twice: the
+        second guard is elided and its proof walks the chain.  In a shared
+        chain each Add reads the one before twice."""
+        ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Const", imm=1, rep="i64")]
+        x = 0
+        for _ in range(depth):
+            ins.append(I("arith.Add", x, x if shared else 1))
+            x = len(ins) - 1
+        ins.append(I("arith.Lt", x, 1))
+        cond = len(ins) - 1
+        ins += [I("trace.Guard", cond, snap=0), I("trace.Guard", cond, snap=0),
+                I("trace.Return")]
+        return ins
+
+    def test_elided_guard_proof_visits_a_shared_dag_once(self):
+        # 2**40 paths, 41 instructions: the proof is linear in the DAG
+        ins = self.elided_proof_trace(40, shared=True)
+        out = optimize(ins, [dict(word=0)])
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["guards_elided"], 1)
+
+    def test_elided_guard_proof_deeper_than_its_work_list(self):
+        ins = self.elided_proof_trace(300, shared=False)
+        out = optimize(ins, [dict(word=0)])
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["guards_elided"], 1)
+
     def test_guard_after_a_store_to_its_field_stays(self):
         ins = args2() + [I("trace.Const", imm=1234, rep="i64")]   # 2
         place(ins, version_guard(0, 2))                            # 3..6

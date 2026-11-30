@@ -49,7 +49,7 @@ The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
 the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`50b483cf046`, pushed; merge checks green).
+branch `pyjit/tj92` (`ed48f9c1853`, pushed; merge checks green).
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -149,8 +149,28 @@ branch `pyjit/tj92` (`50b483cf046`, pushed; merge checks green).
   `trace_opt.c` became one file per pass; `InternalDocs/trace_passes.md`
   is the guide, with a template and a checklist for adding a pass. Every
   kernel's trace is unchanged.
-- The join's full suites pass with `PYTHON_JIT=always PYTHON_TRACE=always`
-  on release (176,221 tests) and assert.
+- One authority for facts (FX; loom artifact `tj92-fact-authority`): the
+  op table's rows carry the facts they require of their operands, the
+  facts they guarantee of their results and the facts a guard establishes,
+  generated from the `.rop`; one positional analysis replaces the three
+  that overlapped; assert builds prove every required fact, phi class and
+  uncounted claim. A raw float reaches an exit only when it cannot be a
+  NaN, so exits never allocate. The assert-only refusal of
+  `AddElement.Append` logs was a snapshot closing spent operands twice.
+- A crash in debug builds only, in a traced `getattr(sys.flags, ...)`
+  loop: the backend's counted-reference dup reread a caller-saved register
+  after its call; the call now returns the word (RB).
+- Before calls in traces, the full suites passed with
+  `PYTHON_JIT=always PYTHON_TRACE=always` on release (176,221 tests) and
+  assert.
+- The join at `ed48f9c1853`: release and clang with `PYTHON_JIT=on
+  PYTHON_TRACE=on` pass (176,397 tests each). Assert with JIT and tracing
+  `always` fails one test, `test_external_inspection`'s popped-frame check:
+  in tracing's test modes a recursive call in a trace runs as a nested
+  activation of the evaluator, which the remote unwinder rightly marks
+  `<native>`; the default mode does not trace loops that call Python. The
+  test's child will run the default mode. Release with `always` and with
+  the JIT off are running.
 - Calls refuse most of the remaining loops (frame events in 94 loops;
   rows that run Python in about 30 more).
 - An independent review of the trace compiler (loom artifact
@@ -159,18 +179,11 @@ branch `pyjit/tj92` (`50b483cf046`, pushed; merge checks green).
   one authority for facts that the verifier proves, folding behind the
   optimizer's emission interface, bounds on alias queries, and six local
   defects.
-- Running, the safe point's cleanup: one authority for facts (FX:
-  required, result and guarded facts generated from the `.rop`, one
-  positional analysis, a verifier that proves them; loom artifact
-  `tj92-fact-authority`); a debug-build crash in a traced
-  `getattr(sys.flags, ...)` loop with refcount elision, found by PF and
-  older than it (RB).
-- Next, the safe point: the pass framework (one reference walker, a
-  rewriter, cached analyses, a registry of passes with switches, dumps
-  and scaling tests, one file per pass, and a guide to adding a pass) and
-  one fact authority; then full suites with tracing on, timing against
-  the golden, and promotion if the interpreter is at parity and the
-  default mode with tracing on is at parity or better.
+- Next, the safe point: timing on CPU 15 against the golden in one
+  session (the interpreter, the default mode, and the default mode with
+  tracing on), then promotion if the interpreter is at parity and the
+  default mode with tracing on is at parity or better, with no kernel more
+  than about 5% slower.
 
 `PYTHON_TRACE` stays `off` by default until timing of the default `on`
 mode shows tracing pays.  Plan, rules and briefs: `E59/tj92`.

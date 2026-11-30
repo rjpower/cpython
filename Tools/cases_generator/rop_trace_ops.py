@@ -3,11 +3,18 @@
 A trace holds body ops and `trace` ops (pyjit/design/jit.md 4.3).  This
 module states which: the built-in body ops of the language, every
 `extern primitive` and `leaf` row of the `.rop` sources, and the `trace`
-dialect, a closed catalog here.  It writes two products:
+dialect, a closed catalog here.  It writes three products:
 
 - `write_header`: `Include/internal/pycore_trace_ops.h`, the op ids
   (`_PyTRACE_OP_<dialect>_<Name>`, a leaf `_PyTRACE_OP_leaf_<row>`) and the
   field ids (`_PyTRACE_FIELD_<Layout>_<field>`).
+- `write_views`: `Include/internal/pycore_trace_views.h`, which
+  pycore_trace_ir.h includes after the IR's types: for each op a view (a
+  struct of its named operands and its named immediate, read from an
+  instruction, with an assert-build check of the op) and a builder (the
+  instruction and operands of a named emission).  Every op names its
+  operands: a row's by its signature, the others in `BUILTIN_OPS` and
+  `TRACE_OPS`; `check_names` refuses a missing or repeated name.
 - `write_table`: `Python/generated_trace_ops.c.h`, which Python/trace_ir.c
   includes: a descriptor per op (operand and result representations, the
   cases' payload representations, effects, lowering, and what the optimizer

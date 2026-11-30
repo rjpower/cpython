@@ -24,7 +24,7 @@ extern "C" {
    trace (pycore_trace_facts.h).
 
    An op with cases (arith.AddChecked, val.FloatWord, a row called out of
-   line that has cases) follows one case, imm: its result is that case's
+   line that has cases) follows one case, its `ncase`: its result is that case's
    payload, and every other case leaves through the instruction's snapshot,
    the guard fused into the op (jit.md 6.4).  trace.Loop marks the loop
    header, and the trace.Phi instructions after it name the value each

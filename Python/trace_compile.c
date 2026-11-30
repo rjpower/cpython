@@ -3155,6 +3155,25 @@ prepare_word(compiler *c)
             return -1;
         }
         c->recursion_left = left;
+        /* The push reads the site's callee entry when the trace compiles,
+         * and frame_exec_init reads it when the trace runs: the entry still
+         * describes the function the version guard admits, which a
+         * respecialisation of the site changes */
+        decode_operands(c);
+        const _PyFbCall *fb = (const _PyFbCall *)fb_entry(c);
+        if (fb == NULL) {
+            return refuse(c, "an inlined call without its feedback entry");
+        }
+        _PyTraceRef seen = emit_node(
+            c, _PyTraceB_obj_LoadField(konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)fb),
+                                       _PyTRACE_NO_REF, _PyTRACE_FIELD_CallEntry_func_version, 0),
+            _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        _PyTraceRef same = emit_node(
+            c, _PyTraceB_arith_Eq(seen, konst(c, _PyTRACE_REP_I64, fb->func_version)),
+            _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        if (failed(c) || guard_with(c, same, 1, 0) < 0) {
+            return -1;
+        }
     }
     if (c->depth > 0 && c->lv[c->depth - 1].python && c->knext < log->nentries &&
         log->entries[c->knext].event == _PyTrace_EVENT_RETURN) {

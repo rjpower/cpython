@@ -1,0 +1,389 @@
+"""Calls inlined in traces (jit.md §6.6): an exact or bound-method call
+whose callee the log entered compiles from the call arm's template, which
+pushes the callee's real frame and links it as the interpreter's enter
+does; the callee's words compile against that frame's homes, and its
+return compiles from Return.Empty's template.  Every snapshot describes the
+stack of frames, and an exit inside the callee restores both.
+
+Each case runs a program in a child process with tracing off and under each
+trace mode (always, exits, deopt, and the default mode on).  The program
+prints the same lines in every run; under PYTHON_TRACE=always its loop's
+trace inlined the call (it holds a frame.Allocate) and ran.
+"""
+
+import textwrap
+import unittest
+
+from test.support import import_helper, script_helper
+
+_testinternalcapi = import_helper.import_module("_testinternalcapi")
+if not hasattr(_testinternalcapi, "trace_compile_last"):
+    raise unittest.SkipTest("tracing is compiled out")
+
+PRELUDE = """
+import sys
+import _testinternalcapi as t
+
+def ran(fn):
+    # A trace is installed at a backedge of fn and has exited: it ran
+    entries = t.trace_entries(fn.__code__)
+    return any(e[5] for e in entries) and sum(
+        sum(t.trace_installed_exits(fn.__code__, e[0]) or [0]) for e in entries) > 0
+
+INLINED = []
+
+ALWAYS = t.trace_info()[0] == 2
+
+def first(fn, *args):
+    # The first call compiles fn's loop: under always, whether that trace
+    # pushes a frame.  No side trace records meanwhile, so that the loop's
+    # log is the thread's last
+    if not ALWAYS:
+        return fn(*args)
+    t.trace_configure(-1, 1 << 30)
+    r = fn(*args)
+    t.trace_configure(-1, 1)
+    last = t.trace_compile_last()
+    INLINED.append("frame.Allocate" in (last["trace"] or ""))
+    return r
+"""
+
+MODES = ("always", "exits", "deopt", "on")
+
+
+def run(source, trace):
+    script = textwrap.dedent(PRELUDE) + "\n" + textwrap.dedent(source)
+    res = script_helper.assert_python_ok(
+        "-c", script, PYTHON_JIT="always" if trace != "on" else "on",
+        PYTHON_TRACE=trace, __isolated=False)
+    return res.out.decode().splitlines()
+
+
+class InlineTests(unittest.TestCase):
+
+    def check(self, source, loop="loop", inlined=True, traced=True):
+        """source prints its results; under always the trace of loop()
+        inlines its call (or does not, if inlined is False) and runs (if
+        traced)"""
+        source = (textwrap.dedent(source)
+                  + f"\nprint('traced', ran({loop}), any(INLINED))\n")
+        want = run(source, "off")
+        self.assertEqual(want[-1], "traced False False")
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                got = run(source, mode)
+                self.assertEqual(got[:-1], want[:-1])
+                if mode == "always" and traced:
+                    self.assertEqual(got[-1], f"traced True {inlined}")
+        return want[:-1]
+
+    def test_exact_call(self):
+        self.check("""
+            def f(x):
+                return x + 1
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = f(s)
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_method_call(self):
+        self.check("""
+            class A:
+                def __init__(self):
+                    self.k = 3
+                def m(self, x):
+                    return x + self.k
+            def loop(a, n):
+                s = 0
+                for i in range(n):
+                    s = a.m(s)
+                return s
+            a = A()
+            print(first(loop, a, 500), loop(a, 500))
+        """)
+
+    def test_bound_method(self):
+        self.check("""
+            class A:
+                def m(self, x):
+                    return x * 2 % 1000003
+            def loop(f, n):
+                s = 1
+                for i in range(n):
+                    s = f(s)
+                return s
+            f = A().m
+            # The first trace records before the call site specializes:
+            # it is unlinked, and the next one records the specialized call
+            loop(f, 10)
+            for e in t.trace_entries(loop.__code__):
+                t.trace_unlink(loop.__code__, e[0], 2)
+            print(first(loop, f, 500), loop(f, 500))
+        """)
+
+    def test_two_deep(self):
+        self.check("""
+            def h(a):
+                return a * 2
+            def g(a, b):
+                return h(a) + b
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = g(i, s) & 0xffff
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_callee_locals_and_constants(self):
+        self.check("""
+            def f(x, y):
+                t = x * 3
+                u = t - y
+                return u + 7
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = f(i, s) & 0xfffff
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_callee_raises(self):
+        self.check("""
+            def f(x):
+                if x == 333:
+                    raise ValueError(x)
+                return x
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    try:
+                        s += f(i)
+                    except ValueError as e:
+                        s -= e.args[0]
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_guard_fails_in_the_callee(self):
+        # The callee's kind guard fails at i == 400: the exit rebuilds the
+        # callee's frame and the caller's, and the interpreter goes on in
+        # the callee
+        self.check("""
+            def f(x, d):
+                return x + d
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    d = 1 if i < 400 else 0.5
+                    s = f(s, d)
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_function_changes(self):
+        # The version guard: the global is rebound to another function
+        self.check("""
+            def f(x):
+                return x + 1
+            def f2(x):
+                return x + 2
+            def loop(n):
+                global f
+                s = 0
+                for i in range(n):
+                    if i == 300:
+                        f = f2
+                    s = f(s)
+                return s
+            print(first(loop, 500))
+            f = lambda x: x + 1
+            print(loop(500))
+        """)
+
+    def test_callee_becomes_observed(self):
+        # Monitoring the callee's code unlinks the trace that inlines it:
+        # its events are seen from then on
+        self.check("""
+            def f(x):
+                return x + 1
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = f(s)
+                return s
+            print(first(loop, 500))
+            seen = []
+            mon = sys.monitoring
+            mon.use_tool_id(3, "test")
+            mon.register_callback(3, mon.events.PY_START,
+                                  lambda code, off: seen.append(code.co_name))
+            mon.set_local_events(3, f.__code__, mon.events.PY_START)
+            print(loop(500), len(seen))
+            mon.set_local_events(3, f.__code__, 0)
+            mon.free_tool_id(3)
+            print(loop(500), len(seen))
+        """)
+
+    def test_recursion_is_not_inlined(self):
+        # The loop's call of fib is inlined; fib's calls of itself are
+        # residual: a code is not inlined into itself
+        self.check("""
+            def fib(k):
+                return k if k < 2 else fib(k - 1) + fib(k - 2)
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s += fib(i % 6)
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_generator_callee_is_not_inlined(self):
+        self.check("""
+            def gen(x):
+                yield x
+                yield x + 1
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    for v in gen(i):
+                        s += v
+                return s
+            print(first(loop, 500), loop(500))
+        """, inlined=False, traced=False)
+
+    def test_getframe_in_the_callee(self):
+        # The links are eager: the callee's frame and the caller's are real
+        # to a residual call from the callee (a keyword call is not
+        # inlined)
+        self.check("""
+            def probe(depth):
+                fr = sys._getframe(depth)
+                back = fr.f_back
+                return (fr.f_code.co_name == "f") + (back.f_code.co_name == "loop") + len(back.f_locals)
+            def f(x):
+                return x + probe(depth=1)
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = f(s)
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_callee_writes_the_callers_local(self):
+        # A write through f_locals disturbs the waiting caller: the guard
+        # after the call that ran Python sees it
+        self.check("""
+            def f(x):
+                if x % 97 == 0:
+                    sys._getframe(1).f_locals["k"] = 1000
+                return x + 1
+            def loop(n):
+                s = 0
+                k = 0
+                for i in range(n):
+                    s = f(s) + k
+                    k = 0
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_unbound_local_in_the_callee(self):
+        # The push leaves every slot but the arguments NULL: frame.Allocate
+        # places the frame on the arena, whose slots are NULL
+        self.check("""
+            def f(x):
+                if x != 300:
+                    y = x
+                return y
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    try:
+                        s += f(i)
+                    except UnboundLocalError:
+                        s -= 1
+                return s
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_sampling_another_thread(self):
+        # sys._current_frames() from another thread while the trace runs an
+        # inlined callee shows the callee and its caller
+        self.check("""
+            import threading
+            seen = set()
+            stop = False
+            def sample():
+                me = threading.main_thread().ident
+                while not stop:
+                    fr = sys._current_frames().get(me)
+                    if fr is not None and fr.f_code.co_name == "f":
+                        seen.add(fr.f_back.f_code.co_name)
+            def f(x):
+                return x + 1
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = f(s)
+                return s
+            print(first(loop, 500))
+            th = threading.Thread(target=sample)
+            th.start()
+            for _ in range(200):
+                loop(2000)
+            stop = True
+            th.join()
+            print(seen <= {"loop"})
+        """)
+
+    def test_recursion_limit(self):
+        # The enter takes a unit of the budget behind a guard before the
+        # call word: at the limit the interpreter raises
+        self.check("""
+            def f(x):
+                return x + 1
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = f(s)
+                return s
+            print(first(loop, 500))
+            def deep(k):
+                if k == 0:
+                    return loop(50)
+                return deep(k - 1)
+            sys.setrecursionlimit(200)
+            try:
+                deep(1000)
+            except RecursionError:
+                print("recursion error")
+            print(deep(50))
+        """)
+
+    def test_refcounts_balanced(self):
+        self.check("""
+            class Box:
+                pass
+            b = Box()
+            def f(x, o):
+                return x + 1
+            def loop(n, o):
+                s = 0
+                for i in range(n):
+                    s = f(s, o)
+                return s
+            before = sys.getrefcount(b)
+            print(first(loop, 500, b), loop(500, b))
+            print(sys.getrefcount(b) - before)
+        """)
+
+
+if __name__ == "__main__":
+    unittest.main()

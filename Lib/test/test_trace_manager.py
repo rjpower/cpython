@@ -288,6 +288,22 @@ class TestDefaultModeRules(unittest.TestCase):
         # One attempt per backedge of the loop: not four
         self.assertEqual(aborts.get("generator"), len(entries))
 
+    def test_a_generator_abort_leaves_the_loop_in_its_unit(self):
+        # The recording that meets the generator ends there.  The loop's
+        # frame must not stay in the observing evaluator, which hands
+        # nothing to a unit: afterwards each pass through gen_return goes on
+        # in the unit, a hand-off from the evaluator
+        for trace in ("on", "always"):
+            with self.subTest(trace=trace):
+                got = run(self.SHAPES, """
+                    t.trace_configure(10, 0)
+                    enters_generator(5000)
+                    before = t.jit_stats()["handoffs"]
+                    enters_generator(5000)
+                    print(t.jit_stats()["handoffs"] - before)
+                """, jit="always", trace=trace)
+                self.assertGreaterEqual(got, 4000)
+
     def test_the_test_modes_retry_a_generator(self):
         got = run(self.SHAPES, """
             print(drive(enters_generator))

@@ -79,12 +79,16 @@ object_root(const _PyTraceIR *ir, _PyTraceRef p)
     return p;
 }
 
-/* Whether value v is a new object: case 0 of an op whose result is one */
+/* Whether value v is a new object: case 0 of an op whose result is one, or
+ * a frame the trace pushed (new_frame), which no earlier value points into */
 static int
 is_fresh(const _PyTraceIR *ir, _PyTraceRef v)
 {
-        return v < ir->nins && _PyTrace_Ops[ir->ins[v].op].fresh &&
-           _PyTraceIR_Case(&ir->ins[v]) == 0;
+    if (v >= ir->nins) {
+        return 0;
+    }
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ir->ins[v].op];
+    return (info->fresh || info->new_frame) && _PyTraceIR_Case(&ir->ins[v]) == 0;
 }
 
 /* Whether objects of roots ra and rb, which differ, may be one: a new

@@ -476,6 +476,11 @@ struct _PyTraceIR;
  * frame events.  A log holding a word of an untraceable arm is refused. */
 PyAPI_FUNC(const char *) _PyTrace_TemplateReason(int handler, int *calls);
 
+/* Whether the log compiler inlines the callee that a word of handler's arm
+ * enters (jit.md 6.6): the recorder records through such a call in the
+ * default mode, and ends the recording at any other call into Python */
+extern int _PyTrace_InlinesCall(int handler);
+
 /* Compile a closed log of a loop with no frame events into a verified
  * trace, or return NULL with the cause in why (no exception is set) */
 PyAPI_FUNC(struct _PyTraceIR *) _PyTrace_CompileLog(PyThreadState *tstate,

@@ -65,7 +65,8 @@ class Code(enum.IntEnum):
     UNSUPPORTED = 13  # compilation fails if it reaches this op: aux is the reason
     COUNT = 14      # dst = the count of span operand aux (val.Count), a Size
     # own.TakeRange args[0], field aux [args[1] + i] <- the owner of element
-    # args[2] + i of span operand flags, for i < args[3] (all constants)
+    # args[2] + i of span operand flags, for i < args[3] (all constants);
+    # flags NO_OPERAND: of the call's operands (an Args)
     TAKE_RANGE = 15
     # frame.Publish {d[] = args[0]}: for each element i of span operand aux,
     # in order, its old value, then the home written with item i of the
@@ -144,6 +145,11 @@ VALUES_FIELD = ("InlineValues", "values")
 
 EXIT_RAISE = 3
 EXIT_REDIRECT = 4
+# frame.Enter %c: the word enters the new frame args[0] (an inlined call);
+# args[1] is the HOME of the resume point's definition (the return slot)
+EXIT_ENTER = 5
+# cf.Exit return(%caller, %h): the frame returns to args[0] at head args[1]
+EXIT_RETURN = 6
 
 
 class Untraceable(Exception):
@@ -542,9 +548,20 @@ class Builder:
             if not self.low.is_span_operand(name):
                 return [self.unsupported(f"val.Count of {name}, which is not a span operand")]
             return [Op(Code.COUNT, dst=dst, aux=self.operand(name), rep="SIZE")]
+        if callee == rop_check.FRAME_ALLOCATE:
+            # The new frame of an inlined call (rop_trace_ops.BUILTIN_COPIES)
+            return [Op(Code.OP, rop_trace_ops.op_id(callee), dst,
+                       [self.arg(a) for a in args], rep="PTR")]
         if callee == rop_check.TAKE_RANGE:
             base, ref, span, first, n = args
             assert isinstance(ref, FieldRef) and isinstance(span, Name)
+            if rop_check.is_args(self.low.type_of(span)):
+                # The call's operands (_PyRop_TakeRange): the compiler reads
+                # their homes from the word, as ARGS_SPEND does
+                return [Op(Code.TAKE_RANGE, args=[self.arg(base), self.arg(ref.index),
+                                                  self.arg(first), self.arg(n)],
+                           aux=rop_trace_ops.field_id(ref.layout, ref.field),
+                           flags=NO_OPERAND)]
             if not self.low.is_span_operand(span.name):
                 return [self.unsupported(f"own.TakeRange of {span.name}, which is not a span "
                                          "operand")]
@@ -880,6 +897,10 @@ class Builder:
             return Exits.OTHER, EXIT_RAISE
         if t.kind == "redirect":
             return Exits.OTHER, EXIT_REDIRECT
+        if t.kind == "enter" and len(t.args) == 1:
+            return Exits.OTHER, EXIT_ENTER
+        if t.kind == "return" and len(t.args) == 2:
+            return Exits.OTHER, EXIT_RETURN
         return Exits.OTHER, 2
 
     def lower_term(self, label: str) -> list[Op]:
@@ -919,6 +940,15 @@ class Builder:
                 return [Op(Code.MISS)]
             kind, aux = self.exit_kind(t)
             args = [self.arg(t.args[0])] if aux == 1 else []
+            if aux in (EXIT_ENTER, EXIT_RETURN):
+                args = [self.arg(a) for a in t.args]
+            if aux == EXIT_ENTER:
+                # The home the callee's result goes to: the resume point's
+                # definition (rop_cgen.resume_slot)
+                defs = self.program.points[t.resume].defs if t.resume else ()
+                if len(defs) != 1:
+                    return [self.unsupported("an enter whose resume point defines no home")]
+                args.append((Arg.HOME, self.operand(defs[0])))
             if aux == EXIT_RAISE:
                 # The error entry's checkpoint, as PROCESS_ERROR_AT names it;
                 # its ingress, RAISE, is 0 (_PyIR_ERROR_ENTRY)
@@ -928,7 +958,7 @@ class Builder:
                 args = [self.const(str(self.low.points[point.name])),
                         self.const("1" if left else "0")]
             op = Op(Code.EXIT, args=args, aux=aux)
-            if aux == 2:
+            if aux in (2, EXIT_ENTER, EXIT_RETURN):
                 op.flags = self.pool.string(f"the exit {t.kind}")
             return [op]
         return [self.unsupported(f"the terminator {type(t).__name__}")]
@@ -1081,7 +1111,10 @@ def static_values(tpl: Template, inp: ContractInput) -> set[int]:
         kind, k = a
         if kind is Arg.VALUE:
             return k in static
-        return kind in (Arg.CONST, Arg.IMM, Arg.TARGET, Arg.FB, Arg.NULL, Arg.NOINDEX)
+        # The word's address is a constant of the trace: a test of the word
+        # (frame.HasSelf) folds
+        return kind in (Arg.CONST, Arg.IMM, Arg.TARGET, Arg.FB, Arg.NULL, Arg.NOINDEX,
+                        Arg.SITE, Arg.NEXT)
 
     changed = True
     while changed:
@@ -1477,7 +1510,9 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     out.write("enum {\n" + "".join(f"    _PyTRACE_TPLOPD_{k} = {i},\n" for i, k in
                                    enumerate(OPERAND_KINDS)) + "};\n\n")
     out.write(f"#define _PyTRACE_TPL_EXIT_RAISE {EXIT_RAISE}\n"
-              f"#define _PyTRACE_TPL_EXIT_REDIRECT {EXIT_REDIRECT}\n")
+              f"#define _PyTRACE_TPL_EXIT_REDIRECT {EXIT_REDIRECT}\n"
+              f"#define _PyTRACE_TPL_EXIT_ENTER {EXIT_ENTER}\n"
+              f"#define _PyTRACE_TPL_EXIT_RETURN {EXIT_RETURN}\n")
     out.write(f"#define _PyTRACE_TPL_NO_VALUE {NO_VALUE:#x}\n"
               f"#define _PyTRACE_TPL_NO_BLOCK {NO_BLOCK:#x}\n"
               f"#define _PyTRACE_TPL_NO_TRAIL {NO_TRAIL:#x}\n"

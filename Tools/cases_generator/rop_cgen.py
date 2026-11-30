@@ -21,6 +21,8 @@ from rop_print import exit_label
 from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CReturn, RowKind,
                          CSource, CTest, DebtKind, Effect, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, Wrap)
+from rop_check import (ElementRef, arm_elements, operand_tests, refined_lists,
+                       is_span_of_sources)
 from rop_check import COLD_EXITS, FRAME_ALLOCATE, TAKE_RANGE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
 from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        flat_stmts, reachable, successors,
@@ -37,7 +39,7 @@ import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, INLINE_VALUES, LOAD_FIELD,
                          MAKE_RECIPE, STORE_FIELD, TYPE_OBJECT,
                          Layouts)
-from rop_catalog import BuiltinType, Mutability
+from rop_catalog import BuiltinType, Mutability, TestKind
 
 
 SCALAR_C = {
@@ -577,7 +579,10 @@ class ArmLowerer:
         # A slot-class member arm (`over(locals: ...)`): each locals
         # operand's class, a constant, True for a local
         self.fixed_local: dict[str, bool] = {}
+        # The elements of the arm's refined lists (`args: [obj: Src]`)
+        self.elements: dict[str, ElementRef] = {}
         if isinstance(arm, Arm):
+            self.elements = arm_elements(arm)
             self.family = program.families[arm.family]
             self.enc = program.encodings[arm.family]
             self.placements = {p.operand: p for p in self.enc.placements}
@@ -707,11 +712,63 @@ class ArmLowerer:
                 f" & {(1 << slot.width) - 1:#x})")
 
     def is_home(self, name: str) -> bool:
-        """An operand field or a projection of a home group"""
-        return name in self.placements or name in self.parts
+        """An operand field, a projection of a home group or an element of a
+        refined list"""
+        return name in self.placements or name in self.parts or name in self.elements
+
+    def list_count(self, operand: str) -> str:
+        """The C expression of a list operand's length: a span's count field,
+        or the operands of an Args after its self slot"""
+        if self.is_span_operand(operand):
+            return self.field(operand)
+        return "(_PyIR_CallSlotOperands(ir_word) - _PyIR_CallHasSelf(ir_word))"
+
+    def element_index(self, name: str) -> str:
+        """The frame index of an element's home: an Args's operand after the
+        self slot, or a span's element among the word's spans"""
+        e = self.elements[name]
+        if not self.is_span_operand(e.operand):
+            return f"_PyIR_CallOperand(this_instr, _PyIR_CallHasSelf(ir_word) + {e.index})"
+        before = []
+        for n in self.placements:
+            if n == e.operand:
+                break
+            if self.is_span_operand(n):
+                before.append(self.field(n))
+        first = " + ".join(before + [str(e.index)])
+        return (f"_PyIR_SpanElementAt(this_instr, {len(self.enc.elements)}, "
+                f"{self.enc.words}, {first})")
+
+    def entry_asserts(self) -> list[str]:
+        """The assert() of each list length and declared type of the arm's
+        signature: what the admission and the translator guarantee, checked
+        at the arm's entry in a build with assertions"""
+        assert isinstance(self.arm, Arm)
+        out = [f"assert({self.list_count(n)} == {k});"
+               for n, k in refined_lists(self.arm).items()]
+        for name, t in operand_tests(self.arm):
+            if t.kind is TestKind.members:
+                v = self.expr_text(Name(name))
+                out.append("assert(" + " || ".join(
+                    f"{v} == {enum_c_name(t.enum, m)}" for m in t.members) + ");")
+                continue
+            index = self.element_index(name) if name in self.elements else self.home_index(name)
+            v = f"PyValue_Borrow(IR_SLOT({index}))"
+            if t.kind is TestKind.index:
+                out.append(f"assert(PyValue_IsTaggedIndex({v}));")
+            elif t.kind is TestKind.exception:
+                out.append(f"assert(PyValue_IsObject({v}) && "
+                           f"PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow({v})));")
+            else:
+                assert t.builtin is not None
+                out.append(f"assert(PyValue_IsObject({v}) && "
+                           f"Py_IS_TYPE(PyValue_AsKnownObjectBorrow({v}), &{t.builtin.value}));")
+        return out
 
     def home_index(self, operand: str) -> str:
         """The frame index of an operand's home"""
+        if operand in self.elements:
+            return self.element_index(operand)
         if operand in self.parts:
             group, i = self.parts[operand]
             return f"({self.field(group)} + {i})" if i else self.field(group)
@@ -727,7 +784,10 @@ class ArmLowerer:
 
     def home_field(self, operand: str) -> tuple[str, int] | None:
         """The head's field that names an operand's home, and the home's
-        place after the slot it names; None for an operand word's field"""
+        place after the slot it names; None for an operand word's field and
+        an element"""
+        if operand in self.elements:
+            return None
         group, i = self.parts.get(operand, (operand, 0))
         slot = self.slot(group)
         return (slot.name, i) if slot.word == 0 else None
@@ -1368,6 +1428,9 @@ class ArmLowerer:
             bits = [f"IR_F_LOCAL_{self.slot(n).name}" for n, l in self.fixed_local.items() if l]
             self.emit(f"assert((ir_word & ({' | '.join(flags)})) == "
                       f"({' | '.join(bits) or '0'}));")
+        if isinstance(self.arm, Arm):
+            for line in self.entry_asserts():
+                self.emit(line)
         for i, label in enumerate(order):
             self.next_label = order[i + 1] if i + 1 < len(order) else None
             start = len(self.lines)

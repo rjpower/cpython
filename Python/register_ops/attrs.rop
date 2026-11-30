@@ -631,87 +631,82 @@ point py.SuperAttrExplicit.Done(current, next_head, clear) keep() spent(parts) d
 
 point py.SuperAttrExplicit.Failed(current, site, pending) keep() spent(parts) defs();
 
-leaf @super_lookup(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_lookup(%t: Thread, %f: Frame, %at: Site, %g: B, %c: B, %r: B, %n: Name)
   cases(ok(%z: O), err(%e: Err))
-  effects(runs_python, raises, allocates, writes, releases)
-  spends(parts)
+  effects(runs_python, raises, allocates)
   c _PyRop_SuperLookup as value_or_null
   evidence(
     review: "ceval_leaves.h rop_super_lookup: the super call, then _PyValue_GetAttr of its result, as"
             "_LOAD_SUPER_ATTR did.",
-    contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
+    contract: "The parts are borrowed; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor).");
 
-leaf @super_lookup_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_lookup_observed(%t: Thread, %f: Frame, %at: Site, %g: B, %c: B, %r: B, %n: Name)
   cases(ok(%z: O), err(%e: Err))
-  effects(runs_python, raises, allocates, writes, releases)
-  spends(parts)
+  effects(runs_python, raises, allocates)
   requires(instrumented(at))
   c _PyRop_SuperLookupObserved as value_or_null
   evidence(
     review: "ceval_leaves.h rop_super_lookup: the super call with the CALL, C_RETURN and C_RAISE events,"
             "then _PyValue_GetAttr of its result, as INSTRUMENTED_LOAD_SUPER_ATTR did.",
-    contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
+    contract: "The parts are borrowed; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor); a callback that"
               "raises in C_RETURN closes the super object.");
 
-leaf @super_lookup_explicit(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_lookup_explicit(%t: Thread, %f: Frame, %at: Site, %g: B, %c: B, %r: B, %n: Name)
   cases(ok(%z: O), err(%e: Err))
-  effects(runs_python, raises, allocates, writes, releases)
-  spends(parts)
+  effects(runs_python, raises, allocates)
   c _PyRop_SuperLookupExplicit as value_or_null
   evidence(
     review: "ceval_leaves.h rop_super_lookup: the super call, then _PyValue_GetAttr of its result, as"
             "_LOAD_SUPER_ATTR did.",
-    contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
+    contract: "The parts are borrowed; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor).");
 
-leaf @super_lookup_explicit_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_lookup_explicit_observed(%t: Thread, %f: Frame, %at: Site, %g: B, %c: B, %r: B, %n: Name)
   cases(ok(%z: O), err(%e: Err))
-  effects(runs_python, raises, allocates, writes, releases)
-  spends(parts)
+  effects(runs_python, raises, allocates)
   requires(instrumented(at))
   c _PyRop_SuperLookupExplicitObserved as value_or_null
   evidence(
     review: "ceval_leaves.h rop_super_lookup: the super call with the CALL, C_RETURN and C_RAISE events,"
             "then _PyValue_GetAttr of its result, as INSTRUMENTED_LOAD_SUPER_ATTR did.",
-    contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
+    contract: "The parts are borrowed; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor); a callback that"
               "raises in C_RETURN closes the super object.");
 
 // The site's `super` is the builtin and its class a type: the lookup then
 // needs no super object (the old LOAD_SUPER_ATTR_ATTR)
-leaf @super_builtin_ready(parts: Span<Src>)
+leaf @super_builtin_ready(%g: B, %c: B)
   -> Bool
   effects(reads)
   c _PyRop_SuperBuiltinReady as bool
   evidence(
     review: "The old _GUARD_LOAD_SUPER_ATTR_METHOD and the guards of LOAD_SUPER_ATTR_ATTR: super"
             "is PySuper_Type, the class is a type.",
-    contract: "Reads the first two parts; no memory write, no callee.");
+    contract: "Reads the super and the class; no memory write, no callee.");
 
-leaf @super_lookup_builtin(parts: Span<Src>, %n: Name)
+leaf @super_lookup_builtin(%g: B, %c: B, %r: B, %n: Name)
   cases(ok(%z: O), err(%e: Err))
-  effects(runs_python, raises, allocates, writes, releases)
-  spends(parts)
+  effects(runs_python, raises, allocates)
   c _PyRop_SuperLookupBuiltin as value_or_null
   evidence(
     review: "The old LOAD_SUPER_ATTR_ATTR: _PySuper_LookupValue on the class and the receiver, the"
-            "parts closed.",
-    contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
+            "parts borrowed.",
+    contract: "The parts are borrowed; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a descriptor of the found attribute).");
 
 // Whether the site's operands are the builtin super and a class, as the
 // old _Py_Specialize_LoadSuperAttr tested them
-leaf @classify_super(parts: Span<Src>, %at: Site, %f: Fb<Super>)
+leaf @classify_super(%g: B, %c: B, %at: Site, %f: Fb<Super>)
   cases(builtin(), none())
   effects(reads)
   c _PyRop_ClassifySuper as case_index
   evidence(
     review: "specialize.c: the shadowed-super and bad-class tests of _Py_Specialize_LoadSuperAttr.",
-    contract: "Reads the first two parts only; no entry write, no callee.");
+    contract: "Reads the super and the class only; no entry write, no callee.");
 
-macro fb.AdaptBeforeUseSuper(%f: Fb<Super>, p: Span<Src>)
+macro fb.AdaptBeforeUseSuper(%f: Fb<Super>, %sup: B, %cls: B)
   cases(run(), cold changed(%t: Ticket<Super>))
   effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
@@ -719,7 +714,7 @@ macro fb.AdaptBeforeUseSuper(%f: Fb<Super>, p: Span<Src>)
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
 ^Sample:
-  call.Leaf @classify_super(p, %site, %f) -> builtin ^Builtin, none ^Other
+  call.Leaf @classify_super(%sup, %cls, %site, %f) -> builtin ^Builtin, none ^Other
 ^Builtin:
   %c = fb.Candidate py.SuperAttr.Builtin : Candidate<Super>
   call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
@@ -732,7 +727,7 @@ macro fb.AdaptBeforeUseSuper(%f: Fb<Super>, p: Span<Src>)
   cf.Exit run
 }
 
-macro fb.AdaptBeforeUseSuperExplicit(%f: Fb<Super>, p: Span<Src>)
+macro fb.AdaptBeforeUseSuperExplicit(%f: Fb<Super>, %sup: B, %cls: B)
   cases(run(), cold changed(%t: Ticket<Super>))
   effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
@@ -740,7 +735,7 @@ macro fb.AdaptBeforeUseSuperExplicit(%f: Fb<Super>, p: Span<Src>)
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
 ^Sample:
-  call.Leaf @classify_super(p, %site, %f) -> builtin ^Builtin, none ^Other
+  call.Leaf @classify_super(%sup, %cls, %site, %f) -> builtin ^Builtin, none ^Other
 ^Builtin:
   %c = fb.Candidate py.SuperAttrExplicit.Builtin : Candidate<Super>
   call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
@@ -753,106 +748,136 @@ macro fb.AdaptBeforeUseSuperExplicit(%f: Fb<Super>, p: Span<Src>)
   cf.Exit run
 }
 
-arm py.SuperAttr.Generic shared
+arm py.SuperAttr.Generic(parts: [global_super: Src, cls: Src, self: Src]) shared
   effects(runs_python, raises, allocates, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseSuper %fb, parts -> run ^Run, cold changed ^Retry
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  fb.AdaptBeforeUseSuper %fb, %gv, %cv -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Super>):
   cf.Exit again(%t)
 ^Run:
-  call.Leaf @super_lookup(%thread, %frame, %site, parts, %name) -> ok ^Result, cold err ^Failed
+  call.Leaf @super_lookup(%thread, %frame, %site, %gv, %cv, %sv, %name) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {dst = %z} retire [old dst] at py.SuperAttr.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperAttr.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperAttr.Failed, %saved
 }
 
-arm py.SuperAttr.Builtin inline entry(builtin)
+arm py.SuperAttr.Builtin(parts: [global_super: Src, cls: Src, self: Src]) inline entry(builtin)
   effects(runs_python, raises, allocates, releases on (dst))
   feedback()
   exits(next, miss, raise)
 {
 ^entry:
-  %super_builtin_ready = call.Leaf @super_builtin_ready(parts) : Bool
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  %super_builtin_ready = call.Leaf @super_builtin_ready(%gv, %cv) : Bool
   cf.Check %super_builtin_ready
-  call.Leaf @super_lookup_builtin(parts, %name) -> ok ^Result, cold err ^Failed
+  call.Leaf @super_lookup_builtin(%gv, %cv, %sv, %name) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {dst = %z} retire [old dst] at py.SuperAttr.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperAttr.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperAttr.Failed, %saved
 }
 
-arm py.SuperAttr.Observed split observes
+arm py.SuperAttr.Observed(parts: [global_super: Src, cls: Src, self: Src]) split observes
   effects(runs_python, raises, allocates, releases on (dst))
   feedback()
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @super_lookup_observed(%thread, %frame, %site, parts, %name) ->
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  call.Leaf @super_lookup_observed(%thread, %frame, %site, %gv, %cv, %sv, %name) ->
       ok ^Result,
       cold err ^Failed
 ^Result(%z: O):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {dst = %z} retire [old dst] at py.SuperAttr.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperAttr.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperAttr.Failed, %saved
 }
 
-arm py.SuperAttrExplicit.Generic shared
+arm py.SuperAttrExplicit.Generic(parts: [global_super: Src, cls: Src, self: Src]) shared
   effects(runs_python, raises, allocates, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseSuperExplicit %fb, parts -> run ^Run, cold changed ^Retry
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  fb.AdaptBeforeUseSuperExplicit %fb, %gv, %cv -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Super>):
   cf.Exit again(%t)
 ^Run:
-  call.Leaf @super_lookup_explicit(%thread, %frame, %site, parts, %name) ->
+  call.Leaf @super_lookup_explicit(%thread, %frame, %site, %gv, %cv, %sv, %name) ->
       ok ^Result,
       cold err ^Failed
 ^Result(%z: O):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {dst = %z} retire [old dst] at py.SuperAttrExplicit.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperAttrExplicit.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperAttrExplicit.Failed, %saved
 }
 
-arm py.SuperAttrExplicit.Builtin inline entry(builtin)
+arm py.SuperAttrExplicit.Builtin(parts: [global_super: Src, cls: Src, self: Src]) inline entry(builtin)
   effects(runs_python, raises, allocates, releases on (dst))
   feedback()
   exits(next, miss, raise)
 {
 ^entry:
-  %super_builtin_ready = call.Leaf @super_builtin_ready(parts) : Bool
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  %super_builtin_ready = call.Leaf @super_builtin_ready(%gv, %cv) : Bool
   cf.Check %super_builtin_ready
-  call.Leaf @super_lookup_builtin(parts, %name) -> ok ^Result, cold err ^Failed
+  call.Leaf @super_lookup_builtin(%gv, %cv, %sv, %name) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {dst = %z} retire [old dst] at py.SuperAttrExplicit.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperAttrExplicit.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperAttrExplicit.Failed, %saved
 }
 
-arm py.SuperAttrExplicit.Observed split observes
+arm py.SuperAttrExplicit.Observed(parts: [global_super: Src, cls: Src, self: Src]) split observes
   effects(runs_python, raises, allocates, releases on (dst))
   feedback()
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @super_lookup_explicit_observed(%thread, %frame, %site, parts, %name) ->
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  call.Leaf @super_lookup_explicit_observed(%thread, %frame, %site, %gv, %cv, %sv, %name) ->
       ok ^Result,
       cold err ^Failed
 ^Result(%z: O):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {dst = %z} retire [old dst] at py.SuperAttrExplicit.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperAttrExplicit.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperAttrExplicit.Failed, %saved
 }
 
 // SuperMethod and SuperMethodExplicit: the method form of the two families
@@ -875,70 +900,65 @@ point py.SuperMethodExplicit.Failed(current, site, pending) keep() spent(parts) 
 
 // The generic and observed lookups bind the result, so they have no receiver
 // to publish
-leaf @super_method(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_method(%t: Thread, %f: Frame, %at: Site, %g: B, %c: B, %r: B, %n: Name)
   cases(ok(%z: O, %s: Maybe<O>), err(%e: Err))
-  effects(runs_python, raises, allocates, writes, releases)
-  spends(parts)
+  effects(runs_python, raises, allocates)
   c _PyRop_SuperMethod as value_out_or_null
   evidence(
     review: "ceval_leaves.h rop_super_lookup, as super_lookup; the second output is absent, as"
             "_NULL_SLOT_CONDITIONAL left it.",
-    contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
+    contract: "The parts are borrowed; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor).");
 
-leaf @super_method_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_method_observed(%t: Thread, %f: Frame, %at: Site, %g: B, %c: B, %r: B, %n: Name)
   cases(ok(%z: O, %s: Maybe<O>), err(%e: Err))
-  effects(runs_python, raises, allocates, writes, releases)
-  spends(parts)
+  effects(runs_python, raises, allocates)
   requires(instrumented(at))
   c _PyRop_SuperMethodObserved as value_out_or_null
   evidence(
     review: "ceval_leaves.h rop_super_lookup with the events, as super_lookup_observed; the second output"
             "is absent.",
-    contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
+    contract: "The parts are borrowed; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor); a callback that"
               "raises in C_RETURN closes the super object.");
 
-leaf @super_method_explicit(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_method_explicit(%t: Thread, %f: Frame, %at: Site, %g: B, %c: B, %r: B, %n: Name)
   cases(ok(%z: O, %s: Maybe<O>), err(%e: Err))
-  effects(runs_python, raises, allocates, writes, releases)
-  spends(parts)
+  effects(runs_python, raises, allocates)
   c _PyRop_SuperMethodExplicit as value_out_or_null
   evidence(
     review: "ceval_leaves.h rop_super_lookup, as super_lookup_explicit; the second output is absent.",
-    contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
+    contract: "The parts are borrowed; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor).");
 
-leaf @super_method_explicit_observed(%t: Thread, %f: Frame, %at: Site, parts: Span<Src>, %n: Name)
+leaf @super_method_explicit_observed(%t: Thread, %f: Frame, %at: Site, %g: B, %c: B, %r: B, %n: Name)
   cases(ok(%z: O, %s: Maybe<O>), err(%e: Err))
-  effects(runs_python, raises, allocates, writes, releases)
-  spends(parts)
+  effects(runs_python, raises, allocates)
   requires(instrumented(at))
   c _PyRop_SuperMethodExplicitObserved as value_out_or_null
   evidence(
     review: "ceval_leaves.h rop_super_lookup with the events, as super_lookup_explicit_observed; the"
             "second output is absent.",
-    contract: "The parts are spent on both outcomes; the result owned, or NULL with an exception"
+    contract: "The parts are borrowed; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python (a replaced super, a descriptor); a callback that"
               "raises in C_RETURN closes the super object.");
 
 // The old LOAD_SUPER_ATTR_METHOD: the lookup asks for an unbound method when
 // the receiver's type has the generic getattro, and then the receiver moves
 // from the parts to the second output
-leaf @super_lookup_builtin_method(parts: Span<Src>, %n: Name)
+leaf @super_lookup_builtin_method(%g: B, %c: B, %r: B, %n: Name)
   cases(ok(%f: O, %s: Maybe<O>), err(%e: Err))
-  effects(runs_python, raises, allocates, writes, releases)
-  spends(parts)
+  effects(runs_python, raises, allocates)
   c _PyRop_SuperLookupBuiltinMethod as value_out_or_null
   evidence(
     review: "The old _LOAD_SUPER_ATTR_METHOD: _PySuper_LookupValue with want_method set for a"
             "receiver whose type has PyObject_GenericGetAttr; an unbound result keeps the receiver"
-            "as the call's self, otherwise the receiver is closed.",
-    contract: "The super and the class are closed, the receiver is closed or moved to the second"
-              "output; the result owned, or NULL with an exception set. Callbacks: arbitrary"
+            "as the call's self (a new reference to the borrowed receiver).",
+    contract: "The super, the class and the receiver are borrowed; an unbound result returns the receiver"
+              "as a new reference in the second output; the result owned, or NULL with an exception set. Callbacks: arbitrary"
               "Python (a descriptor of the found attribute).");
 
-macro fb.AdaptBeforeUseSuperMethod(%f: Fb<Super>, p: Span<Src>)
+macro fb.AdaptBeforeUseSuperMethod(%f: Fb<Super>, %sup: B, %cls: B)
   cases(run(), cold changed(%t: Ticket<Super>))
   effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
@@ -946,7 +966,7 @@ macro fb.AdaptBeforeUseSuperMethod(%f: Fb<Super>, p: Span<Src>)
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
 ^Sample:
-  call.Leaf @classify_super(p, %site, %f) -> builtin ^Builtin, none ^Other
+  call.Leaf @classify_super(%sup, %cls, %site, %f) -> builtin ^Builtin, none ^Other
 ^Builtin:
   %c = fb.Candidate py.SuperMethod.Builtin : Candidate<Super>
   call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
@@ -959,60 +979,75 @@ macro fb.AdaptBeforeUseSuperMethod(%f: Fb<Super>, p: Span<Src>)
   cf.Exit run
 }
 
-arm py.SuperMethod.Generic shared
+arm py.SuperMethod.Generic(parts: [global_super: Src, cls: Src, self: Src]) shared
   effects(runs_python, raises, allocates, releases on (callable, self_dst))
   feedback(read(entry), write(entry), write(handler))
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseSuperMethod %fb, parts -> run ^Run, cold changed ^Retry
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  fb.AdaptBeforeUseSuperMethod %fb, %gv, %cv -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Super>):
   cf.Exit again(%t)
 ^Run:
-  call.Leaf @super_method(%thread, %frame, %site, parts, %name) -> ok ^Result, cold err ^Failed
+  call.Leaf @super_method(%thread, %frame, %site, %gv, %cv, %sv, %name) -> ok ^Result, cold err ^Failed
 ^Result(%f: O, %s: Maybe<O>):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {callable = %f, self_dst = %s} retire [old callable,
       old self_dst] at py.SuperMethod.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperMethod.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperMethod.Failed, %saved
 }
 
-arm py.SuperMethod.Builtin inline entry(builtin)
+arm py.SuperMethod.Builtin(parts: [global_super: Src, cls: Src, self: Src]) inline entry(builtin)
   effects(runs_python, raises, allocates, releases on (callable, self_dst))
   feedback()
   exits(next, miss, raise)
 {
 ^entry:
-  %super_builtin_ready = call.Leaf @super_builtin_ready(parts) : Bool
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  %super_builtin_ready = call.Leaf @super_builtin_ready(%gv, %cv) : Bool
   cf.Check %super_builtin_ready
-  call.Leaf @super_lookup_builtin_method(parts, %name) -> ok ^Result, cold err ^Failed
+  call.Leaf @super_lookup_builtin_method(%gv, %cv, %sv, %name) -> ok ^Result, cold err ^Failed
 ^Result(%f: O, %s: Maybe<O>):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {callable = %f, self_dst = %s} retire [old callable,
       old self_dst] at py.SuperMethod.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperMethod.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperMethod.Failed, %saved
 }
 
-arm py.SuperMethod.Observed split observes
+arm py.SuperMethod.Observed(parts: [global_super: Src, cls: Src, self: Src]) split observes
   effects(runs_python, raises, allocates, releases on (callable, self_dst))
   feedback()
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @super_method_observed(%thread, %frame, %site, parts, %name) ->
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  call.Leaf @super_method_observed(%thread, %frame, %site, %gv, %cv, %sv, %name) ->
       ok ^Result,
       cold err ^Failed
 ^Result(%f: O, %s: Maybe<O>):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {callable = %f, self_dst = %s} retire [old callable,
       old self_dst] at py.SuperMethod.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperMethod.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperMethod.Failed, %saved
 }
 
-macro fb.AdaptBeforeUseSuperMethodExplicit(%f: Fb<Super>, p: Span<Src>)
+macro fb.AdaptBeforeUseSuperMethodExplicit(%f: Fb<Super>, %sup: B, %cls: B)
   cases(run(), cold changed(%t: Ticket<Super>))
   effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
@@ -1020,7 +1055,7 @@ macro fb.AdaptBeforeUseSuperMethodExplicit(%f: Fb<Super>, p: Span<Src>)
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
 ^Sample:
-  call.Leaf @classify_super(p, %site, %f) -> builtin ^Builtin, none ^Other
+  call.Leaf @classify_super(%sup, %cls, %site, %f) -> builtin ^Builtin, none ^Other
 ^Builtin:
   %c = fb.Candidate py.SuperMethodExplicit.Builtin : Candidate<Super>
   call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
@@ -1033,59 +1068,74 @@ macro fb.AdaptBeforeUseSuperMethodExplicit(%f: Fb<Super>, p: Span<Src>)
   cf.Exit run
 }
 
-arm py.SuperMethodExplicit.Generic shared
+arm py.SuperMethodExplicit.Generic(parts: [global_super: Src, cls: Src, self: Src]) shared
   effects(runs_python, raises, allocates, releases on (callable, self_dst))
   feedback(read(entry), write(entry), write(handler))
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseSuperMethodExplicit %fb, parts -> run ^Run, cold changed ^Retry
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  fb.AdaptBeforeUseSuperMethodExplicit %fb, %gv, %cv -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Super>):
   cf.Exit again(%t)
 ^Run:
-  call.Leaf @super_method_explicit(%thread, %frame, %site, parts, %name) ->
+  call.Leaf @super_method_explicit(%thread, %frame, %site, %gv, %cv, %sv, %name) ->
       ok ^Result,
       cold err ^Failed
 ^Result(%f: O, %s: Maybe<O>):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {callable = %f, self_dst = %s} retire [old callable,
       old self_dst] at py.SuperMethodExplicit.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperMethodExplicit.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperMethodExplicit.Failed, %saved
 }
 
-arm py.SuperMethodExplicit.Builtin inline entry(builtin)
+arm py.SuperMethodExplicit.Builtin(parts: [global_super: Src, cls: Src, self: Src]) inline entry(builtin)
   effects(runs_python, raises, allocates, releases on (callable, self_dst))
   feedback()
   exits(next, miss, raise)
 {
 ^entry:
-  %super_builtin_ready = call.Leaf @super_builtin_ready(parts) : Bool
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  %super_builtin_ready = call.Leaf @super_builtin_ready(%gv, %cv) : Bool
   cf.Check %super_builtin_ready
-  call.Leaf @super_lookup_builtin_method(parts, %name) -> ok ^Result, cold err ^Failed
+  call.Leaf @super_lookup_builtin_method(%gv, %cv, %sv, %name) -> ok ^Result, cold err ^Failed
 ^Result(%f: O, %s: Maybe<O>):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {callable = %f, self_dst = %s} retire [old callable,
       old self_dst] at py.SuperMethodExplicit.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperMethodExplicit.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperMethodExplicit.Failed, %saved
 }
 
-arm py.SuperMethodExplicit.Observed split observes
+arm py.SuperMethodExplicit.Observed(parts: [global_super: Src, cls: Src, self: Src]) split observes
   effects(runs_python, raises, allocates, releases on (callable, self_dst))
   feedback()
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @super_method_explicit_observed(%thread, %frame, %site, parts, %name) ->
+  %gv = frame.Use global_super : B
+  %cv = frame.Use cls : B
+  %sv = frame.Use self : B
+  call.Leaf @super_method_explicit_observed(%thread, %frame, %site, %gv, %cv, %sv, %name) ->
       ok ^Result,
       cold err ^Failed
 ^Result(%f: O, %s: Maybe<O>):
+  call.Leaf @retire_sources(parts) : Unit
   frame.Publish {callable = %f, self_dst = %s} retire [old callable,
       old self_dst] at py.SuperMethodExplicit.Done
   cf.Exit next
 ^Failed(%e: Err):
-  cf.Raise py.SuperMethodExplicit.Failed, %e
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  cf.Raise py.SuperMethodExplicit.Failed, %saved
 }
 
 // SpecialLookup: the method of a special name on an object's type, for

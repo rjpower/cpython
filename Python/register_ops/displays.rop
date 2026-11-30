@@ -158,7 +158,7 @@ leaf @set_add(set: Src, %item: O)
     contract: "The item is taken on every outcome. The container is read and kept. A hash or"
               "equality of the item can run Python.");
 
-arm py.AddElement.Append shared select(append) over(locals: TT; rest)
+arm py.AddElement.Append(container: Src<list>) shared select(append) over(locals: TT; rest)
   effects(writes(Frame.slots, List.*), allocates, releases)
   feedback()
   exits(next)
@@ -203,7 +203,7 @@ leaf @dict_put(dict: Src, %key: O, %value: O)
     contract: "The key and value are taken on every outcome. The dict is read and kept. A hash or"
               "equality can run Python.");
 
-arm py.AddEntry.Put shared
+arm py.AddEntry.Put(container: Src<dict>) shared
   effects(writes, allocates, raises, releases, runs_python)
   feedback()
   exits(next, raise)

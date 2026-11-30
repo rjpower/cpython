@@ -210,11 +210,6 @@ EXIT_HOLES: dict[str, frozenset[Kind]] = {
     "exit": frozenset(),
 }
 
-# The arms whose stencil counts backedges for the trace manager
-# (ROP_JIT_WARM, Python/jit_stencils.c), which no declaration states: the
-# emitter binds the hole only for a Jump_Warm copy
-COUNTER_ARMS = frozenset({"Jump_Warm", "Resume_Warm"})
-
 # The holes that any arm may have, whatever it declares
 FREE_HOLES = frozenset({Kind.EXTERN, Kind.TPOFF, Kind.PART, Kind.SUPPORT})
 
@@ -378,7 +373,9 @@ def declarations(elf: Elf) -> dict[str, tuple[str | None, frozenset[str], frozen
 def allowed(name: str, decl: tuple[str | None, frozenset[str], frozenset[str]]) -> frozenset[Kind]:
     generic, fields, exits = decl
     kinds = set(FREE_HOLES)
-    if name in COUNTER_ARMS:
+    # An arm that counts backedges for the trace manager declares it
+    # (rop_generator.counts_backedges)
+    if "COUNTER" in fields:
         kinds.add(Kind.COUNTER)
     kinds |= {k for k, f in FIELDS.items() if f in fields}
     for e in exits:

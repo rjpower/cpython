@@ -104,12 +104,15 @@ class TableTests(unittest.TestCase):
                 self.assertTrue(st.parts[0].data.startswith(stencils.ENDBR64))
 
     def test_backedge_counter(self):
-        # Only the arms of ROP_JIT_WARM count backedges (Python/jit.c,
-        # take_slots()), and the copy of Jump_Warm has the one jump to its
-        # target that the trace manager rewrites to enter a trace
+        # Only the arms that call @jit_warm count backedges (Python/jit.c,
+        # take_slots()), each declaring the COUNTER hole, and the copy of
+        # Jump_Warm has the one jump to its target that the trace manager
+        # rewrites to enter a trace
         counting = {s.name for s in self.table.stencils
                     if any(h.kind is stencils.Kind.COUNTER for h in s.holes)}
-        self.assertEqual(counting, stencils.COUNTER_ARMS)
+        declared = {s.name for s in self.table.stencils if "COUNTER" in s.fields}
+        self.assertEqual(counting, declared)
+        self.assertEqual(declared, {"Jump_Warm", "Resume_Warm"})
         st = self.by_name["Jump_Warm"]
         (target,) = [h for h in st.holes if h.kind is stencils.Kind.TARGET]
         self.assertEqual(target.part, 0)

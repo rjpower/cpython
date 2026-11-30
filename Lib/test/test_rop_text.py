@@ -67,7 +67,9 @@ class Words(unittest.TestCase):
         self.assertEqual([i.conversion for i in t.interpolations], [None, "r"])
         self.assertEqual([i.format_spec for i in t.interpolations], ["", "5"])
         found = names(f)
-        self.assertEqual(found.count("BuildText.Interpolation"), 2)
+        # {x} has no format spec, {x!r:5} has one: two arms of fixed lengths
+        self.assertEqual(found.count("BuildText.Interpolation"), 1)
+        self.assertEqual(found.count("BuildText.InterpolationFormat"), 1)
         self.assertIn("BuildText.Template", found)
 
 

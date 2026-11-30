@@ -10,9 +10,9 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Iterable
 
-from rop_catalog import ENVIRONMENT, RowKind, Scalar
+from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, TestKind
 from rop_facts import fact_text
-from rop_model import (RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
+from rop_model import (OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Operand, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
                        Implication,
@@ -26,6 +26,30 @@ from rop_syntax import NO_RESULT_OPS, is_home
 
 WIDTH = 100
 PY = "py."
+
+
+def test_text(t: OperandTest | None) -> str:
+    """A declared operand type as written (TestKind); None is a plain source"""
+    if t is None:
+        return "Src"
+    if t.kind is TestKind.exact:
+        assert t.builtin is not None
+        return f"Src<{t.builtin.name}>"
+    if t.kind is TestKind.members:
+        return f"Enum<{t.enum}>{{{', '.join(t.members)}}}"
+    return t.kind.value
+
+
+def _refinement(r: Refinement) -> str:
+    if r.elements is not None:
+        return f"{r.operand}: [{', '.join(f'{e.name}: {test_text(e.test)}' for e in r.elements)}]"
+    return f"{r.operand}: {test_text(r.test)}"
+
+
+def element_params(a: Arm) -> tuple[Param, ...]:
+    """The elements of an arm's refined lists, as the source homes they are"""
+    return tuple(Param(e.name, HandleType(Handle.Src), e.span)
+                 for r in a.signature if r.elements for e in r.elements)
 
 
 def type_text(t: Type) -> str:
@@ -446,8 +470,11 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
                     + (f" chain({d.chain})" if d.chain else ""))
         completion = "" if d.completion is None else f" completion({PY}{d.completion})"
         fam = sigs.families.get(d.family)
-        params = fam.params if fam is not None else ()
-        return ([f"arm {PY}{d.name}{completion} {d.region.value}{select}{entry}{observes}"]
+        params = (fam.params if fam is not None else ()) + element_params(d)
+        signature = ("" if not d.signature else
+                     f"({', '.join(_refinement(r) for r in d.signature)})")
+        return ([f"arm {PY}{d.name}{signature}{completion} {d.region.value}{select}{entry}"
+                 f"{observes}"]
                 + _contract(d.contract, True, True)
                 + _graph_lines(d.name, sigs, params, d.graph, True))
     if isinstance(d, Macro):

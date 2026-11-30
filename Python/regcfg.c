@@ -2860,7 +2860,8 @@ rule_build_text(_PyRegTr *t, const _PyRegOp *src)
             break;
         case BUILD_INTERPOLATION:
             n = 2 + (src->oparg & 1);
-            cfg_op = ROP_SELECT_BuildText_interpolation;
+            cfg_op = (src->oparg & 1) ? ROP_SELECT_BuildText_interpolation_format
+                                      : ROP_SELECT_BuildText_interpolation;
             flags = src->oparg;
             break;
         default:

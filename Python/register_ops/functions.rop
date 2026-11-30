@@ -37,7 +37,7 @@ leaf @function_make(%f: Frame, %code: O, fields: Span<Src>, %present: U8)
               "Drains nothing: its closes queue finalizers for a later drain point."
               "writes(*): a function watcher may run Python (PyFunction_New, handle_func_event) and write any field; without watchers it writes the items' homes, the GC links and the interpreter's function version cache.");
 
-arm py.Function.Make split
+arm py.Function.Make(code: Src<code>) split
   effects(allocates, writes(*), releases on (dst))
   feedback()
   exits(next)
@@ -160,7 +160,7 @@ arm py.Intrinsic.ImportStar split select(import_star)
   cf.Raise py.Intrinsic.Failed, %e
 }
 
-arm py.Intrinsic.StopIteration split select(stopiteration)
+arm py.Intrinsic.StopIteration(x: Exception) split select(stopiteration)
   effects(allocates, runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise)
@@ -175,7 +175,7 @@ arm py.Intrinsic.StopIteration split select(stopiteration)
   cf.Raise py.Intrinsic.Failed, %e
 }
 
-arm py.IntrinsicPair.Binary split select(binary)
+arm py.IntrinsicPair.Binary(id: Enum<IntrinsicId>{INTRINSIC_PREP_RERAISE_STAR, INTRINSIC_TYPEVAR_WITH_BOUND, INTRINSIC_TYPEVAR_WITH_CONSTRAINTS, INTRINSIC_SET_FUNCTION_TYPE_PARAMS, INTRINSIC_SET_TYPEPARAM_DEFAULT, INTRINSIC_ADD_CONDITIONAL_ANNOTATION, INTRINSIC_MATCH_CLASS_ISINSTANCE}) split select(binary)
   effects(allocates, writes, runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise)
@@ -191,7 +191,7 @@ arm py.IntrinsicPair.Binary split select(binary)
   cf.Raise py.IntrinsicPair.Failed, %e
 }
 
-arm py.IntrinsicPair.Attr split select(attr)
+arm py.IntrinsicPair.Attr(id: Enum<IntrinsicId>{INTRINSIC_GETATTR, INTRINSIC_SETATTR}) split select(attr)
   effects(allocates, writes, runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise)

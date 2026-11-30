@@ -340,6 +340,7 @@ typedef enum {
     _PyTRACE_OP_leaf_value_contains,
     _PyTRACE_OP_leaf_join_text,
     _PyTRACE_OP_leaf_build_interpolation,
+    _PyTRACE_OP_leaf_build_interpolation_format,
     _PyTRACE_OP_leaf_build_template,
     _PyTRACE_OP_leaf_convert_value,
     _PyTRACE_OP_leaf_format_plain,

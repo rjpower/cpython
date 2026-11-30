@@ -39,7 +39,8 @@ from pathlib import Path
 import rop_facts
 from rop_facts import FactT, GraphFacts, Point as FactPoint, PointFacts, fact_text, implied
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole,
-                         FrameRole, Handle, Mutability, PcRole, Region, SchemaCtor, Wrap)
+                         FrameRole, Handle, INDEXED_RECEIVERS, Mutability, PcRole, Region,
+                         SchemaCtor, Wrap)
 from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, FRAME_ALLOCATE, ROP_DIR,
                        TAKE_RANGE,
                        UNWRAP, source_files, Program, feedback_schemas,
@@ -746,6 +747,11 @@ def entry_state(w: Walk, params: tuple[Param, ...]) -> State:
         completion_state(w, st, arm)
     for fact, subject in rop_check.select_facts(w.family, arm):
         add_fact(w, st, FactT(fact, None, (subject,)))
+    # What the arm's signature declares of its operands (TestKind), which the
+    # translator guarantees and the arm's entry asserts
+    for subject, t in rop_check.operand_tests(arm):
+        for fact, type_arg, home in rop_check.test_facts(subject, t):
+            add_fact(w, st, FactT(fact, type_arg, (home,)))
     if arm.observes:
         add_fact(w, st, FactT(rop_facts.INSTRUMENTED, None, ("site",)))
     return st
@@ -1489,6 +1495,25 @@ def copy_facts(w: Walk, st: State, src: str | None, dst: str, heap: bool = True)
 
 def add_fact(w: Walk, st: State, f: FactT) -> None:
     st.facts |= implied(w.program.layouts.facts, f)
+    cursor = indexed_cursor(w, f)
+    if cursor is not None:
+        for fact in (rop_facts.PRESENT, rop_facts.IS_TAGGED_INDEX):
+            st.facts |= implied(w.program.layouts.facts, FactT(fact, None, (cursor,)))
+
+
+def indexed_cursor(w: Walk, f: FactT) -> str | None:
+    """The cursor of a home group that the open's guarantee makes a present
+    tagged index once its receiver is exactly one of the group's indexed
+    types (rop_catalog.INDEXED_RECEIVERS)"""
+    if f.fact != rop_facts.IS_EXACT or f.type_arg is None or len(f.subjects) != 1:
+        return None
+    group, _, part = f.subjects[0].rpartition(".")
+    t = w.operands.get(group)
+    if part != "receiver" or not isinstance(t, HandleType):
+        return None
+    if f.type_arg.name not in INDEXED_RECEIVERS.get(t.handle, ()):
+        return None
+    return f"{group}.cursor"
 
 
 def set_action(w: Walk, st: State, span: SrcSpan, what: str, adaptation: bool) -> None:

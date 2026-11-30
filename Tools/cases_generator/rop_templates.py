@@ -307,6 +307,8 @@ class Builder:
     def operand(self, name: str) -> int:
         """The index of a family operand (or a group projection) in the
         template's operand table"""
+        if name in self.low.elements:
+            raise Untraceable(f"the operand {name} is an element of a list")
         group, part = self.low.parts.get(name, (name, 0))
         p = self.low.placements[group]
         position = list(self.low.placements).index(group)

@@ -3,8 +3,8 @@
 //   Python/register_ops/add.rop, Python/register_ops/attrs.rop, Python/register_ops/calls.rop, Python/register_ops/cells.rop, Python/register_ops/cleanup.rop, Python/register_ops/displays.rop, Python/register_ops/exceptions.rop, Python/register_ops/functions.rop, Python/register_ops/getattr.rop, Python/register_ops/items.rop, Python/register_ops/iteration.rop, Python/register_ops/lib/arith.rop, Python/register_ops/lib/call.rop, Python/register_ops/lib/dict.rop, Python/register_ops/lib/facts.rop, Python/register_ops/lib/fb.rop, Python/register_ops/lib/frame.rop, Python/register_ops/lib/layouts.rop, Python/register_ops/lib/obj.rop, Python/register_ops/lib/thread.rop, Python/register_ops/lib/val.rop, Python/register_ops/names.rop, Python/register_ops/namespaces.rop, Python/register_ops/numeric.rop, Python/register_ops/patterns.rop, Python/register_ops/resume.rop, Python/register_ops/suspend.rop, Python/register_ops/tests.rop, Python/register_ops/text.rop, Python/register_ops/truth.rop, Python/register_ops/values.rop
 // Do not edit!
 // Each arm of Python/generated_rop_cases.c.h: its family's generic
-// arm (- for none), the head fields of its operands and its
-// declared exits
+// arm (- for none), the head fields of its operands (and COUNTER
+// for an arm that counts backedges) and its declared exits
 
 IR_JIT_DECL(Add_Generic, Add_Generic, "A B C D", "again next raise")
 IR_JIT_DECL(AttrWrite_Generic, AttrWrite_Generic, "A B C D", "again next raise")
@@ -258,7 +258,7 @@ IR_JIT_DECL(Pattern_Flag, -, "A B C", "next")
 IR_JIT_DECL(PatternClass_Match, -, "A B C D", "next raise")
 IR_JIT_DECL(PatternKeys_Match, -, "A B C", "next raise")
 IR_JIT_DECL(Resume_Poll, -, "A", "next raise redirect")
-IR_JIT_DECL(Resume_Warm, -, "A", "jump raise redirect")
+IR_JIT_DECL(Resume_Warm, -, "A COUNTER", "jump raise redirect")
 IR_JIT_DECL(Resume_Observed, -, "A", "next raise redirect")
 IR_JIT_DECL(Awaitable_Await, -, "A B C", "next raise")
 IR_JIT_DECL(AsyncIterOpen_Open, -, "A B", "next raise")
@@ -318,6 +318,7 @@ IR_JIT_DECL(TestBranch_Sequence, TestBranch_Generic, "A B C D", "branch miss nex
 IR_JIT_DECL(TestBranch_Observed, TestBranch_Generic, "A B C D", "branch next raise redirect")
 IR_JIT_DECL(BuildText_Join, -, "A B C", "next raise")
 IR_JIT_DECL(BuildText_Interpolation, -, "A B C", "next raise")
+IR_JIT_DECL(BuildText_InterpolationFormat, -, "A B C", "next raise")
 IR_JIT_DECL(BuildText_Template, -, "A B C", "next raise")
 IR_JIT_DECL(Convert_Text, -, "A B C", "next raise")
 IR_JIT_DECL(Format_Simple, -, "A B", "next raise")
@@ -352,7 +353,7 @@ IR_JIT_DECL(BranchNone_Observed, -, "A B C", "branch next raise redirect")
 IR_JIT_DECL(Jump_Direct, -, "A B", "jump")
 IR_JIT_DECL(Jump_Trailing, -, "A B", "jump")
 IR_JIT_DECL(Jump_Poll, -, "A B", "jump raise redirect")
-IR_JIT_DECL(Jump_Warm, -, "A B", "jump raise redirect")
+IR_JIT_DECL(Jump_Warm, -, "A B COUNTER", "jump raise redirect")
 IR_JIT_DECL(Jump_Observed, -, "A B", "jump raise redirect")
 IR_JIT_DECL(Const_Pool_T, -, "A B C", "next")
 IR_JIT_DECL(Const_Pool, -, "A B C", "next")

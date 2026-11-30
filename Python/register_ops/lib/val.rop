@@ -127,6 +127,7 @@ extern primitive val.TruthObject(%t: Bool, %invert: Bool)
 extern primitive val.UntagIndex(%c: B)
   -> Size
   effects()
+  requires(val.IsTaggedIndex(c))
   c PyValue_UntagIndex as scalar
   evidence(
     review: "pycore_value.h: PyValue_UntagIndex, the index a tagged word holds (asserted).",

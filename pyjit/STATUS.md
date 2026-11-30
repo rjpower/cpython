@@ -49,7 +49,7 @@ The full suites show known failures only.
 
 **Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
 the [JIT design](design/jit.md)'s §8.3 on the new golden.  Integration
-branch `pyjit/tj92` (`8ee1831621c`, pushed; merge checks green).
+branch `pyjit/tj92` (`90b44d3f828`, pushed; merge checks green).
 - Landed:
   - the frame push writes the thread's stack pair as two scalar stores
     (SV; spectral_norm −12% cycles);
@@ -80,20 +80,29 @@ branch `pyjit/tj92` (`8ee1831621c`, pushed; merge checks green).
     object counts under thousands of forced exits. On the test loops it
     removes a few instructions (attribute_read 68 → 64) and halves the
     snapshots; most of the reduction comes from folding as the log is
-    compiled (OS).
+    compiled (OS);
+  - named, typed operands: an arm names the elements of a family's list
+    operand in its signature (`arm py.Call.Len(args: [obj: Src])`), so a
+    leaf cannot read an element the arm does not declare; types state what
+    the translator guarantees (`Src<list>`, `Index`, `Exception`, enum
+    subsets) and are asserted in assert builds. A generated
+    `_PyRop_ArmAdmits` replaces the specializer's hand-written count tests.
+    The reference evaluator's mismatches fall from 12 to 1 (OP);
+  - log replay: tests save a loop's log and recompile it in-process, with
+    perturbed facts, cases or length; no perturbation crashes the compiler
+    (LP).
 - The join's full suites pass with `PYTHON_JIT=always PYTHON_TRACE=always`
   on release (176,221 tests) and assert.
 - Coverage is narrow: 13 of the 427 closed logs on the 29 kernels compile.
   The rest are refused by frame events (calls), span operations with
   word-constant lengths, vector arguments, `ForIter.Slot`, a lock edge in
   `SetItem.ListIndex` and unlowered rows.
-- Running: named, typed operands in arm signatures, so that an undeclared
-  operand read cannot be written (OP); trace-compiler coverage of the
-  refusals above other than calls (TX); log replay for compiler tests
-  (LP).
-- Next: calls, with residual calls, `trace.Flush` and vector arguments
-  (CL), after OP; leaves that declare their frame access (FA) after OP;
-  side traces.
+- Running: trace-compiler coverage of the refusals above other than
+  calls (TX); calls: rows that run Python, inlining and residual calls
+  (CL); leaves take values, never homes, and the generator refuses the old
+  form (FA).
+- Next: `CallKw`'s keyword names as their own operand (cut from OP); side
+  traces.
 
 `PYTHON_TRACE` stays `off` by default until timing of the default `on`
 mode shows tracing pays.  Plan, rules and briefs: `E59/tj92`.

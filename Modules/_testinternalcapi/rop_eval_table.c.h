@@ -1688,7 +1688,7 @@ static int rop_leaf_115(const uint64_t *in, uint64_t *out)
 {
     _PyRopItems o;
     memset(&o, 0, sizeof o);
-    int r = _PyRop_UnpackIterable((PyValue *)(uintptr_t)in[0], (size_t)in[1], &o);
+    int r = _PyRop_UnpackIterable((PyValueBorrow){.bits = in[0]}, (size_t)in[1], &o);
     if (r == 0) {
         out[0] = rop_struct_word(&o, sizeof(o));
         return 0;
@@ -1702,7 +1702,7 @@ static int rop_leaf_115(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_116(const uint64_t *in, uint64_t *out)
 {
-    _PyRopItems r = _PyRop_UnpackTuple((PyValue *)(uintptr_t)in[0], (size_t)in[1]);
+    _PyRopItems r = _PyRop_UnpackTuple((PyValueBorrow){.bits = in[0]}, (size_t)in[1]);
     if (1) {
         out[0] = rop_struct_word(&r, sizeof(r));
         return 0;
@@ -1714,7 +1714,7 @@ static int rop_leaf_117(const uint64_t *in, uint64_t *out)
 {
     _PyRopItems o;
     memset(&o, 0, sizeof o);
-    int r = _PyRop_UnpackList((PyValue *)(uintptr_t)in[0], (size_t)in[1], &o);
+    int r = _PyRop_UnpackList((PyValueBorrow){.bits = in[0]}, (size_t)in[1], &o);
     if (r == 0) {
         out[0] = rop_struct_word(&o, sizeof(o));
         return 0;
@@ -1730,7 +1730,7 @@ static int rop_leaf_118(const uint64_t *in, uint64_t *out)
 {
     _PyRopItems o;
     memset(&o, 0, sizeof o);
-    int r = _PyRop_UnpackStar((PyValue *)(uintptr_t)in[0], (uint16_t)in[1], &o);
+    int r = _PyRop_UnpackStar((PyValueBorrow){.bits = in[0]}, (uint16_t)in[1], &o);
     if (r == 0) {
         out[0] = rop_struct_word(&o, sizeof(o));
         return 0;

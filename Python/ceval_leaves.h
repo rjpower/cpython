@@ -721,11 +721,11 @@ PyAPI_FUNC(int) _PyRop_DictOverlay(PyValueBorrow dict, PyValueBorrow update);
 PyAPI_FUNC(int) _PyRop_MergeKeywords(PyValueBorrow fn, PyValueBorrow dict, PyValueBorrow update);
 
 PyObject *
-_PyRop_StageIterable(PyValue *source_home, int before, int after,
+_PyRop_StageIterable(PyValueBorrow source, int before, int after,
                      Py_ssize_t count);
 
 PyObject *
-_PyRop_StageList(PyValue *source_home, Py_ssize_t n);
+_PyRop_StageList(PyValueBorrow source, Py_ssize_t n);
 
 /* ---- Python/register_ops/exceptions.rop ---- */
 

@@ -2460,8 +2460,7 @@ class LeafHomeTests(unittest.TestCase):
         declared = set()
         for path in sorted(ROP_DIR.rglob("*.rop")):
             declared.update(re.findall(r"^leaf @(\w+)", path.read_text(), re.M))
-        exempt = (rop_catalog.RETIRING_LEAVES | rop_catalog.HOME_PERMUTATIONS
-                  | rop_catalog.UNCONVERTED_LEAVES)
+        exempt = rop_catalog.RETIRING_LEAVES | rop_catalog.HOME_PERMUTATIONS
         self.assertEqual(sorted(exempt - declared), [])
 
     def test_value_span_is_passed_by_the_next_statement(self):

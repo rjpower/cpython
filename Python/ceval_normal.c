@@ -392,14 +392,14 @@ _PyRop_DictPut(PyValueBorrow dict, PyValue key, PyValue value)
 /* Unpack and UnpackStar (Python/register_ops/displays.rop): the values of
  * the iterable, in target order, staged in a new tuple of count items, so
  * that a failure part-way leaves every home as it was; NULL with the
- * exception set.  The source stays in its home and is held across the call.
+ * exception set.  The source is borrowed from its home and is held across the call.
  * The inline rows take the items (pycore_rop_rows.h, _PyRop_StagedItems()). */
 PyObject *
-_PyRop_StageIterable(PyValue *source_home, int before, int after,
+_PyRop_StageIterable(PyValueBorrow source, int before, int after,
                      Py_ssize_t count)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    PyValue seq = PyValue_DUP(PyValue_Borrow(*source_home));
+    PyValue seq = PyValue_DUP(source);
     PyObject *staged = NULL;
     // A number is not iterable
     if (!PyValue_IsObject(PyValue_Borrow(seq))) {
@@ -430,9 +430,9 @@ done:
  * copied under its lock, or, when the list's length changed since the
  * guard, the items of any iterable */
 PyObject *
-_PyRop_StageList(PyValue *source_home, Py_ssize_t n)
+_PyRop_StageList(PyValueBorrow source, Py_ssize_t n)
 {
-    PyObject *seq_o = PyValue_AsKnownObjectBorrow(PyValue_Borrow(*source_home));
+    PyObject *seq_o = PyValue_AsKnownObjectBorrow(source);
     assert(PyList_CheckExact(seq_o));
     PyObject *copy = NULL;
     int same = 1;
@@ -445,7 +445,7 @@ _PyRop_StageList(PyValue *source_home, Py_ssize_t n)
     }
     Py_END_CRITICAL_SECTION();
     if (!same) {
-        return _PyRop_StageIterable(source_home, (int)n, -1, n);
+        return _PyRop_StageIterable(source, (int)n, -1, n);
     }
     return copy;
 }

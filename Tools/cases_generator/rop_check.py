@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from rop_catalog import (HEAD_FLAG_ENUMS, HOME_HANDLES, HOME_PERMUTATIONS, RETIRING_LEAVES, UNCONVERTED_LEAVES, CONVENTIONS, ENVIRONMENT, Convention, EVIDENCE_KEYS,
+from rop_catalog import (HEAD_FLAG_ENUMS, HOME_HANDLES, HOME_PERMUTATIONS, RETIRING_LEAVES, CONVENTIONS, ENVIRONMENT, Convention, EVIDENCE_KEYS,
                          FEEDBACK_ROOTS, HOME_GROUP_PARTS, HOME_GROUPS, INDEX_BITS, HomePart,
                          TARGET_BITS, TRANSFER_EXITS, AccessMode,
                          READ_ONLY_EFFECTS, BuiltinType, LayoutRole,
@@ -1360,9 +1360,9 @@ def check_leaf_homes(c: Checker, x: Extern) -> None:
     with frame.Use, takes its owner with own.Take or own.Evict, and passes a
     span as a value span (`Span<B>`, `Span<O>`).  The exceptions are
     RETIRING_LEAVES, HOME_PERMUTATIONS and the leaves with an Args
-    parameter; UNCONVERTED_LEAVES lists those still to convert"""
+    parameter"""
     if x.kind is not RowKind.leaf or x.name in (
-            RETIRING_LEAVES | HOME_PERMUTATIONS | UNCONVERTED_LEAVES):
+            RETIRING_LEAVES | HOME_PERMUTATIONS):
         return
     if any(p.type == HandleType(Handle.Args) for p in x.params):
         return

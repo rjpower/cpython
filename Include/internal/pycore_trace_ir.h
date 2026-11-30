@@ -123,11 +123,14 @@ typedef struct {
      * i, it takes the owner of operand i (a field op takes its value's
      * owner when the field owns).  fresh: case 0's payload is a new object
      * (obj.Allocate's row).  pure: equal operands give an equal result, so
-     * it folds and CSEs. */
+     * it folds and CSEs.  sets: the init field of the new object that an
+     * allocator row sets from its size operand (its layout's
+     * `alloc(SYM sets(f))`), or _PyTRACE_FIELD_COUNT. */
     uint64_t writes[_PyTRACE_FIELD_WORDS];
     uint8_t spends;
     uint8_t fresh;
     uint8_t pure;
+    uint16_t sets;
 } _PyTraceOpInfo;
 
 /* The result of a row's out-of-line copy: the case it took, by position,

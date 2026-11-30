@@ -560,7 +560,8 @@ leaf @dict_first_probe(%v: B, %k: B)
 // _STORE_SUBSCR_LIST_INT did: check the bounds again under the lock and swap
 // the item.  absent: the lock was not taken or the index is out of bounds
 // under it; nothing changed and x was not counted, so the arm runs the
-// generic store.
+// generic store.  Both are cold: the arm's guards checked the bounds, and
+// only another thread's resize between the check and the lock fails them.
 macro obj.ListExchangeLocked(%v: B, %k: B, %x: B)
   cases(hit(%old: O), absent())
   effects(reads(List.size, List.items), writes(List.items))
@@ -574,10 +575,10 @@ macro obj.ListExchangeLocked(%v: B, %k: B, %x: B)
   %index = val.IntIndex %k : Size
   %folded = arith.FoldFromEnd %index, %size : Size
   %negative = arith.Lt %folded, 0 : Bool
-  cf.Branch %negative -> ^Out, ^Front
+  cf.Branch %negative -> cold ^Out, ^Front
 ^Front:
   %in = arith.Lt %folded, %size : Bool
-  cf.Branch %in -> ^Store, ^Out
+  cf.Branch %in -> ^Store, cold ^Out
 ^Store:
   %new = own.Dup %x : O
   %old = obj.StoreField %l, List.items[%folded], %new : O

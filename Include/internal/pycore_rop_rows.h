@@ -153,17 +153,17 @@ typedef struct {
  * of the park is written (_PyRop_PublishItemsRest()) */
 #define _PY_ROP_PARK 16
 
-PyAPI_FUNC(PyObject *) _PyRop_StageIterable(PyValue *source, int before,
+PyAPI_FUNC(PyObject *) _PyRop_StageIterable(PyValueBorrow source, int before,
                                              int after, Py_ssize_t count);
-PyAPI_FUNC(PyObject *) _PyRop_StageList(PyValue *source, Py_ssize_t n);
+PyAPI_FUNC(PyObject *) _PyRop_StageList(PyValueBorrow source, Py_ssize_t n);
 
-/* The items of the exact tuple of n items in the source home (Unpack.Tuple).
- * A span longer than a park holds a count: a park's closes may close a
- * local source that a destination displaced. */
+/* The items of the exact tuple of n items v, borrowed from the source home
+ * (Unpack.Tuple).  A span longer than a park holds a count: a park's closes
+ * may close a local source that a destination displaced. */
 static inline Py_ALWAYS_INLINE _PyRopItems
-_PyRop_UnpackTuple(PyValue *source_home, size_t n)
+_PyRop_UnpackTuple(PyValueBorrow v, size_t n)
 {
-    PyObject *seq_o = PyValue_AsKnownObjectBorrow(PyValue_Borrow(*source_home));
+    PyObject *seq_o = PyValue_AsKnownObjectBorrow(v);
     assert(PyTuple_CheckExact(seq_o) && (size_t)PyTuple_GET_SIZE(seq_o) == n);
     return (_PyRopItems){_PyTuple_ITEMS(seq_o),
                          n > _PY_ROP_PARK ? Py_NewRef(seq_o) : NULL,
@@ -188,40 +188,40 @@ _PyRop_StagedItems(PyObject *staged, Py_ssize_t count, _PyRopItems *out)
 
 /* Unpack's generic arm: the n values of any iterable, in a new tuple */
 static inline Py_ALWAYS_INLINE int
-_PyRop_UnpackIterable(PyValue *source_home, size_t n, _PyRopItems *out)
+_PyRop_UnpackIterable(PyValueBorrow source, size_t n, _PyRopItems *out)
 {
     return _PyRop_StagedItems(
-        _PyRop_StageIterable(source_home, (int)n, -1, (Py_ssize_t)n),
+        _PyRop_StageIterable(source, (int)n, -1, (Py_ssize_t)n),
         (Py_ssize_t)n, out);
 }
 
 /* UnpackStar: before values, a list of the rest, then after values */
 static inline Py_ALWAYS_INLINE int
-_PyRop_UnpackStar(PyValue *source_home, uint16_t shape, _PyRopItems *out)
+_PyRop_UnpackStar(PyValueBorrow source, uint16_t shape, _PyRopItems *out)
 {
     int before = shape & 0xFF, after = (int)(shape >> 8);
     Py_ssize_t count = before + 1 + after;
     return _PyRop_StagedItems(
-        _PyRop_StageIterable(source_home, before, after, count), count, out);
+        _PyRop_StageIterable(source, before, after, count), count, out);
 }
 
-/* The items of the exact list of n items in the source home (Unpack.List).
+/* The items of the exact list of n items of the source (Unpack.List).
  * The guard has checked the type and length; the length is checked again
  * where no code can run before the publish.  A list no longer than a park
  * gives its own items, except in the free-threaded build; any other is
  * staged (_PyRop_StageList()). */
 static inline Py_ALWAYS_INLINE int
-_PyRop_UnpackList(PyValue *source_home, size_t n, _PyRopItems *out)
+_PyRop_UnpackList(PyValueBorrow source, size_t n, _PyRopItems *out)
 {
 #ifndef Py_GIL_DISABLED
-    PyObject *seq_o = PyValue_AsKnownObjectBorrow(PyValue_Borrow(*source_home));
+    PyObject *seq_o = PyValue_AsKnownObjectBorrow(source);
     assert(PyList_CheckExact(seq_o));
     if (n <= _PY_ROP_PARK && (size_t)PyList_GET_SIZE(seq_o) == n) {
         *out = (_PyRopItems){_PyList_ITEMS(seq_o), NULL, (Py_ssize_t)n};
         return 0;
     }
 #endif
-    return _PyRop_StagedItems(_PyRop_StageList(source_home, (Py_ssize_t)n),
+    return _PyRop_StagedItems(_PyRop_StageList(source, (Py_ssize_t)n),
                               (Py_ssize_t)n, out);
 }
 

@@ -771,8 +771,4 @@ RETIRING_LEAVES = frozenset({
     "retire_failed_held", "retire_failed_held_ex", "retire_sources",
 })
 HOME_PERMUTATIONS = frozenset({"rotate_homes"})
-# Leaves not yet converted: the Unpack rows, which unit TX changes.  Each
-# leaves this set when it takes a value.
-UNCONVERTED_LEAVES = frozenset({"unpack_iterable", "tuple_items", "list_items",
-                                "unpack_star"})
 HOME_HANDLES = frozenset({Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free})

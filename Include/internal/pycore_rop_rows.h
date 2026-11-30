@@ -116,24 +116,24 @@ PyAPI_FUNC(void) _PyRop_CloseSpan(const _PyRopSpan *s);
 PyAPI_FUNC(void) _PyRop_CopyHomes(const _PyRopSpan *d, const _PyRopSpan *s);
 
 /* Build, AddElement, AddEntry, UpdateContainer and MergeKeywords, in ceval.c */
-PyAPI_FUNC(PyValue) _PyRop_BuildList(const _PyRopSpan *items);
-PyAPI_FUNC(PyValue) _PyRop_BuildSet(const _PyRopSpan *items);
-PyAPI_FUNC(PyValue) _PyRop_BuildMap(const _PyRopSpan *items);
+PyAPI_FUNC(PyValue) _PyRop_BuildList(PyValue *vals, Py_ssize_t n);
+PyAPI_FUNC(PyValue) _PyRop_BuildSet(PyValue *vals, Py_ssize_t n);
+PyAPI_FUNC(PyValue) _PyRop_BuildMap(PyValue *vals, Py_ssize_t n);
 /* BuildText, in ceval.c */
-PyAPI_FUNC(PyValue) _PyRop_JoinText(const _PyRopSpan *parts);
+PyAPI_FUNC(PyValue) _PyRop_JoinText(PyValue *vals, Py_ssize_t n);
 PyAPI_FUNC(PyValue) _PyRop_BuildInterpolation(PyValueBorrow value, PyValueBorrow text,
                                               int flags);
 PyAPI_FUNC(PyValue) _PyRop_BuildInterpolationFormat(PyValueBorrow value, PyValueBorrow text,
                                                     PyValueBorrow format, int flags);
 PyAPI_FUNC(PyValue) _PyRop_BuildTemplate(PyValueBorrow strings,
                                          PyValueBorrow interpolations);
-PyAPI_FUNC(int) _PyRop_ListAppend(PyValue *list, PyValue item);
-PyAPI_FUNC(int) _PyRop_SetAdd(PyValue *set, PyValue item);
-PyAPI_FUNC(int) _PyRop_DictPut(PyValue *dict, PyValue key, PyValue value);
-PyAPI_FUNC(int) _PyRop_ListExtend(PyValue *list, PyValue *iterable);
-PyAPI_FUNC(int) _PyRop_SetUnion(PyValue *set, PyValue *iterable);
-PyAPI_FUNC(int) _PyRop_DictOverlay(PyValue *dict, PyValue *update);
-PyAPI_FUNC(int) _PyRop_MergeKeywords(PyValue *fn, PyValue *dict, PyValue *update);
+PyAPI_FUNC(int) _PyRop_ListAppend(PyValueBorrow list, PyValue item);
+PyAPI_FUNC(int) _PyRop_SetAdd(PyValueBorrow set, PyValue item);
+PyAPI_FUNC(int) _PyRop_DictPut(PyValueBorrow dict, PyValue key, PyValue value);
+PyAPI_FUNC(int) _PyRop_ListExtend(PyValueBorrow list, PyValueBorrow iterable);
+PyAPI_FUNC(int) _PyRop_SetUnion(PyValueBorrow set, PyValueBorrow iterable);
+PyAPI_FUNC(int) _PyRop_DictOverlay(PyValueBorrow dict, PyValueBorrow update);
+PyAPI_FUNC(int) _PyRop_MergeKeywords(PyValueBorrow fn, PyValueBorrow dict, PyValueBorrow update);
 
 /* A Span<O> value: the count items that a publish `d[] = v` writes into
  * the homes of d, a count of each.  The items are those of a tuple or list
@@ -153,9 +153,9 @@ typedef struct {
  * of the park is written (_PyRop_PublishItemsRest()) */
 #define _PY_ROP_PARK 16
 
-PyAPI_FUNC(PyObject *) _PyRop_StageIterable(PyValue *source, int before,
+PyAPI_FUNC(PyObject *) _PyRop_StageIterable(PyValueBorrow source, int before,
                                              int after, Py_ssize_t count);
-PyAPI_FUNC(PyObject *) _PyRop_StageList(PyValue *source, Py_ssize_t n);
+PyAPI_FUNC(PyObject *) _PyRop_StageList(PyValueBorrow source, Py_ssize_t n);
 
 /* The items of the exact tuple of n items v, borrowed from the source home
  * (Unpack.Tuple).  A span longer than a park holds a count: a park's closes
@@ -188,40 +188,40 @@ _PyRop_StagedItems(PyObject *staged, Py_ssize_t count, _PyRopItems *out)
 
 /* Unpack's generic arm: the n values of any iterable, in a new tuple */
 static inline Py_ALWAYS_INLINE int
-_PyRop_UnpackIterable(PyValue *source_home, size_t n, _PyRopItems *out)
+_PyRop_UnpackIterable(PyValueBorrow source, size_t n, _PyRopItems *out)
 {
     return _PyRop_StagedItems(
-        _PyRop_StageIterable(source_home, (int)n, -1, (Py_ssize_t)n),
+        _PyRop_StageIterable(source, (int)n, -1, (Py_ssize_t)n),
         (Py_ssize_t)n, out);
 }
 
 /* UnpackStar: before values, a list of the rest, then after values */
 static inline Py_ALWAYS_INLINE int
-_PyRop_UnpackStar(PyValue *source_home, uint16_t shape, _PyRopItems *out)
+_PyRop_UnpackStar(PyValueBorrow source, uint16_t shape, _PyRopItems *out)
 {
     int before = shape & 0xFF, after = (int)(shape >> 8);
     Py_ssize_t count = before + 1 + after;
     return _PyRop_StagedItems(
-        _PyRop_StageIterable(source_home, before, after, count), count, out);
+        _PyRop_StageIterable(source, before, after, count), count, out);
 }
 
-/* The items of the exact list of n items in the source home (Unpack.List).
+/* The items of the exact list of n items of the source (Unpack.List).
  * The guard has checked the type and length; the length is checked again
  * where no code can run before the publish.  A list no longer than a park
  * gives its own items, except in the free-threaded build; any other is
  * staged (_PyRop_StageList()). */
 static inline Py_ALWAYS_INLINE int
-_PyRop_UnpackList(PyValue *source_home, size_t n, _PyRopItems *out)
+_PyRop_UnpackList(PyValueBorrow source, size_t n, _PyRopItems *out)
 {
 #ifndef Py_GIL_DISABLED
-    PyObject *seq_o = PyValue_AsKnownObjectBorrow(PyValue_Borrow(*source_home));
+    PyObject *seq_o = PyValue_AsKnownObjectBorrow(source);
     assert(PyList_CheckExact(seq_o));
     if (n <= _PY_ROP_PARK && (size_t)PyList_GET_SIZE(seq_o) == n) {
         *out = (_PyRopItems){_PyList_ITEMS(seq_o), NULL, (Py_ssize_t)n};
         return 0;
     }
 #endif
-    return _PyRop_StagedItems(_PyRop_StageList(source_home, (Py_ssize_t)n),
+    return _PyRop_StagedItems(_PyRop_StageList(source, (Py_ssize_t)n),
                               (Py_ssize_t)n, out);
 }
 
@@ -692,23 +692,6 @@ _PyRop_TextBinaryApplies(uint32_t op, PyValueBorrow a, PyValueBorrow b)
 
 /* The rows of the constants and locals (Python/register_ops/values.rop).
  * A home operand is passed as the address of its home. */
-/* Whether an optional source operand's home holds a value */
-static inline bool
-_PyRop_SrcPresent(PyValue *home)
-{
-    return !PyValue_IsNull(*home);
-}
-
-/* The local's binding, absent or not, taken out of its home; the arm
- * publishes it into dst */
-static inline PyValue
-_PyRop_SaveLocal(PyValue *local)
-{
-    PyValue saved = *local;
-    *local = PyValue_NULL;
-    return saved;
-}
-
 /* The rows of the cell families (Python/register_ops/cells.rop) */
 static inline bool
 _PyRop_OwnerPresent(PyValue v)
@@ -717,21 +700,18 @@ _PyRop_OwnerPresent(PyValue v)
 }
 
 /* Python/ceval.c: the error of an empty cell */
-PyAPI_FUNC(void) _PyRop_UnboundCell(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(void) _PyRop_UnboundCell(_PyInterpreterFrame *frame, uint16_t slot);
 /* The binding taken out of the local into a new cell, or NULL with the
  * exception set (the binding is closed) */
-PyAPI_FUNC(PyValue) _PyRop_MakeCell(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(PyValue) _PyRop_MakeCell(PyValue binding);
 PyAPI_FUNC(PyValue) _PyRop_GetAwaitable(PyValue x, uint32_t origin);
-PyAPI_FUNC(PyValue) _PyRop_GetANext(PyValue *aiter_home);
+PyAPI_FUNC(PyValue) _PyRop_GetANext(PyValueBorrow aiter);
 PyAPI_FUNC(_PyStatusValue) _PyRop_LoadFromDictCell(
-    PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyValue *);
+    PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, uint16_t);
 
 /* Python/ceval.c: UnboundLocalError for the local in home */
-PyAPI_FUNC(void) _PyRop_UnboundLocal(_PyInterpreterFrame *frame, PyValue *home);
-/* The local's binding taken out of its home, or NULL with UnboundLocalError
- * set when it is unbound */
-PyAPI_FUNC(PyValue) _PyRop_DeleteLocal(_PyInterpreterFrame *frame, PyValue *home);
-PyAPI_FUNC(PyValue) _PyRop_AppendText(PyValue *home, PyValueBorrow right);
+PyAPI_FUNC(void) _PyRop_UnboundLocal(_PyInterpreterFrame *frame, uint16_t slot);
+PyAPI_FUNC(PyValue) _PyRop_AppendText(PyValue left, PyValueBorrow right);
 
 
 /* The name at index in the code's co_names: every name operand of an arm

@@ -1052,7 +1052,7 @@ def value(w: Walk, st: State, e: Operand | Call, want: Type | None = None,
                 take(w, st, iv, item.span, f"[...] at {e.span}")
                 st.live.setdefault(vid, Token(e.span, "a [...] of owners"))
         return vid
-    return call_value(w, st, e, name)
+    return call_value(w, st, e, name, want)
 
 
 def take_range(w: Walk, st: State, e: Call) -> None:
@@ -1098,9 +1098,13 @@ def require_present(w: Walk, st: State, e: Operand, span: SrcSpan, what: str) ->
                  f"requires val.Present({e.name}), which no dominating fact proves")
 
 
-def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
+def call_value(w: Walk, st: State, e: Call, name: str | None,
+               want: Type | None = None) -> str | None:
     vid = name or w.temp(e.span, e.callee)
-    if e.callee in ("frame.Use", "own.Take"):
+    # `frame.Use x : Maybe<B>` and `own.Take x : Maybe<O>` read an optional
+    # operand as what it is, present or not
+    maybe = isinstance(want, WrapType) and want.wrap == Wrap.Maybe
+    if e.callee in ("frame.Use", "own.Take", "own.Evict") and not maybe:
         require_present(w, st, e.args[0], e.span, f"{e.callee}({expr_text(e.args[0])})")
     if e.callee == "frame.Use":
         (arg,) = e.args
@@ -1123,12 +1127,12 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
     if e.callee == TAKE_RANGE:
         take_range(w, st, e)
         return vid
-    if e.callee == "own.Take":
+    if e.callee in ("own.Take", "own.Evict"):
         (arg,) = e.args
         src = value(w, st, arg)
-        set_action(w, st, e.span, f"own.Take {expr_text(arg)}", adaptation=False)
+        set_action(w, st, e.span, f"{e.callee} {expr_text(arg)}", adaptation=False)
         # A temporary's owner leaves its home
-        use_effect(w, st, Effect.writes, e.span, f"own.Take {expr_text(arg)}", HOME_SLOTS)
+        use_effect(w, st, Effect.writes, e.span, f"{e.callee} {expr_text(arg)}", HOME_SLOTS)
         if src is not None and src in st.homes:
             h = st.homes[src]
             if h.state == Home.acquired:
@@ -1161,6 +1165,9 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
         return vid
     if e.callee == COUNT:
         # The count is read from the word or the span's header: no token
+        return vid
+    if e.callee == "frame.Slot":
+        # The home's index is a field of the word: no read, no token
         return vid
     if e.callee == FRAME_ALLOCATE:
         frame_allocate(w, st, e, vid)

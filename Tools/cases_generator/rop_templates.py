@@ -496,12 +496,17 @@ class Builder:
     def lower_let(self, s: Let) -> list[Op]:
         c = s.value
         callee, args = c.callee, c.args
+        if (callee in (rop_check.TAKE, "frame.Use") and isinstance(args[0], Name)
+                and self.low.is_span_operand(args[0].name)):
+            return [self.unsupported("a value span: the compiler does not gather one yet")]
         dst = NO_VALUE if s.name == DISCARD else self.value(s.name, s.type)
         rep = self.rep_of(s.type)
         if callee == "frame.Use":
             return [Op(Code.USE, dst=dst, aux=self.operand(args[0].name), rep=rep)]
         if callee == rop_check.TAKE:
             return [Op(Code.TAKE, dst=dst, aux=self.operand(args[0].name), rep=rep)]
+        if callee == rop_check.EVICT:
+            return [self.unsupported("own.Evict: the trace compiler does not vacate a local")]
         if callee == rop_check.COUNT:
             name = args[0].name
             if not self.low.is_span_operand(name):

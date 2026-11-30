@@ -1,6 +1,7 @@
 """Tests of the register instruction checker, Tools/cases_generator/rop_verify.py:
 each arm and macro proved correct against its own declarations."""
 
+import re
 import unittest
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from test import test_tools
 
 test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
+    import rop_catalog
     import rop_check
     import rop_model
     import rop_syntax
@@ -935,7 +937,7 @@ macro val.Bad(%l: Obj<List>)
         (8, 3, 'val.Bad', 'each: cf.Each %i = 0 to n: the bound is List.size, a atomic field; it is read from an init field, a feedback field or an immediate'),
     ]),
     ('h04 completion at redirect', """\
-leaf @eat(s: Src)
+leaf @retire_sources(s: Src)
   -> Unit
   effects(writes(*), releases)
   spends(s)
@@ -955,7 +957,7 @@ arm py.F.Bad split
   exits(next, redirect)
 {
 ^entry:
-  call.Leaf @eat(x) : Unit
+  call.Leaf @retire_sources(x) : Unit
   call.Leaf @frame_moved(%frame) -> running ^Next, cold redirected ^Gone
 ^Next:
   cf.Exit next
@@ -963,8 +965,8 @@ arm py.F.Bad split
   cf.Exit redirect(%r)
 }
 """, [
-        (24, 3, 'F.Bad', 'points: cf.Exit next: x is spent by call.Leaf @eat at t.rop:21, but no publish names a point for it'),
-        (26, 3, 'F.Bad', 'points: cf.Exit redirect: x is spent by call.Leaf @eat at t.rop:21, but no publish names a point for it'),
+        (24, 3, 'F.Bad', 'points: cf.Exit next: x is spent by call.Leaf @retire_sources at t.rop:21, but no publish names a point for it'),
+        (26, 3, 'F.Bad', 'points: cf.Exit redirect: x is spent by call.Leaf @retire_sources at t.rop:21, but no publish names a point for it'),
     ]),
     ('h05 span of borrows', """\
 leaf @call_all(%s: Span<B>)
@@ -1196,7 +1198,7 @@ macro val.M(d: Span<Dst>)
         (6, 13, 'val.M', 'parameter d:Span<Dst>: a row cannot write a home; return the value and publish it'),
     ]),
     ('old of a local runs python', """\
-leaf @take(%fr: Frame, x: Local)
+leaf @retire_failed_operand(%fr: Frame, x: Local)
   cases(ok(%old: O), err(%e: Err))
   effects(reads, writes(*), raises)
   spends(x)
@@ -1215,7 +1217,7 @@ arm py.F.Bad shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @take(%frame, local) -> ok ^Done, cold err ^Failed
+  call.Leaf @retire_failed_operand(%frame, local) -> ok ^Done, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.F.Unbound, %e
 ^Done(%old: O):
@@ -1301,13 +1303,13 @@ arm py.F.Read inline
         (19, 3, 'F.Read', 'facts: val.Peek requires val.Present(v), which no dominating fact proves'),
     ]),
     ('optional operand', """\
-leaf @eat(s: Src)
+leaf @retire_sources(s: Src)
   -> Unit
   effects(writes(*), releases)
   spends(s)
   pending;
 
-leaf @present_src(x: Maybe<Src>)
+leaf @retire_failed_call(x: Maybe<Src>)
   -> Bool
   effects(reads)
   test(val.Present(x))
@@ -1326,14 +1328,14 @@ arm py.F.Bad shared
 ^entry:
   %v = frame.Use x : B
   %o = own.Take x : O
-  call.Leaf @eat(x) : Unit
+  call.Leaf @retire_sources(x) : Unit
   frame.Publish {} retire [owned %o] at py.F.Done
   cf.Exit next
 }
 """, [
         (24, 3, 'F.Bad', 'facts: frame.Use(x) reads the optional operand x: it requires val.Present(x), which no dominating fact proves'),
         (25, 3, 'F.Bad', 'facts: own.Take(x) reads the optional operand x: it requires val.Present(x), which no dominating fact proves'),
-        (26, 3, 'F.Bad', 'facts: call.Leaf @eat reads the optional operand x: it requires val.Present(x), which no dominating fact proves'),
+        (26, 3, 'F.Bad', 'facts: call.Leaf @retire_sources reads the optional operand x: it requires val.Present(x), which no dominating fact proves'),
     ]),
     ('owners binding values', """\
 leaf @split(%v: B)
@@ -1511,7 +1513,7 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(language_diagnostics(selected), [])
         tested = src.replace(
             "^entry:\n  %v = frame.Use x : B",
-            "^entry:\n  %present_src = call.Leaf @present_src(x) : Bool\n"
+            "^entry:\n  %present_src = call.Leaf @retire_failed_call(x) : Bool\n"
             "  cf.Branch %present_src -> ^Yes, ^No\n"
             "^No:\n  cf.Exit next\n^Yes:\n  %v = frame.Use x : B", 1)
         tested = tested.replace("shared\n  effects(writes(*)", "shared\n  effects(reads, writes(*)", 1)
@@ -1932,7 +1934,7 @@ family py.U(exc: Src)
 
 point py.U.Raised(current, site, pending) keep(exc) spent() defs();
 
-leaf @restore(%t: Thread, e: Src)
+leaf @retire_failed_operand(%t: Thread, e: Src)
   cases(err(%x: Err))
   effects(runs_python, raises)
   c RESTORE as raised
@@ -1946,7 +1948,7 @@ arm py.U.Restore split
   exits(unwind)
 {
 ^entry:
-  call.Leaf @restore(%thread, exc) -> err ^Failed
+  call.Leaf @retire_failed_operand(%thread, exc) -> err ^Failed
 ^Failed(%e: Err):
   cf.Exit unwind(py.U.Raised, %e)
 }
@@ -1967,16 +1969,16 @@ UNWIND_CASES = [
     ('unwind without raises',
      '  effects(runs_python, raises)\n  feedback()',
      '  effects(writes(*))\n  feedback()', [
-         (20, 3, 'U.Restore', 'effects: call.Leaf @restore may raises, which effects(writes(*)) does not declare'),
-         (20, 3, 'U.Restore', 'effects: call.Leaf @restore may runs_python, which effects(writes(*)) does not declare'),
+         (20, 3, 'U.Restore', 'effects: call.Leaf @retire_failed_operand may raises, which effects(writes(*)) does not declare'),
+         (20, 3, 'U.Restore', 'effects: call.Leaf @retire_failed_operand may runs_python, which effects(writes(*)) does not declare'),
          (22, 3, 'U.Restore', 'effects: cf.Exit unwind may raises, which effects(writes(*)) does not declare'),
      ]),
     ('unwind in a transfer row',
      '  cases(err(%x: Err))\n  effects(runs_python, raises)\n  c RESTORE as raised',
      '  cases(unwind(%x: Err))\n  effects(runs_python, raises)\n  c RESTORE as transfer', [
-         (7, 9, 'restore', 'case unwind of a transfer row names the exit its callee performs (one of: jump, branch, return, redirect, exit, raise)'),
-         (20, 3, 'U.Restore', 'call.Leaf @restore at t.rop:20 has no edge for unwind'),
-         (20, 39, 'U.Restore', 'call.Leaf @restore at t.rop:20: restore has no case err (cases: unwind)'),
+         (7, 9, 'retire_failed_operand', 'case unwind of a transfer row names the exit its callee performs (one of: jump, branch, return, redirect, exit, raise)'),
+         (20, 3, 'U.Restore', 'call.Leaf @retire_failed_operand at t.rop:20 has no edge for unwind'),
+         (20, 53, 'U.Restore', 'call.Leaf @retire_failed_operand at t.rop:20: retire_failed_operand has no case err (cases: unwind)'),
      ]),
 ]
 
@@ -2419,6 +2421,75 @@ def at(filename: str, text: str, column: int | None = None, nth: int = 0,
     found = [i for i, source in enumerate(lines, 1) if text in source]
     line = found[index] if index is not None else found[-1] if last else found[nth]
     return f"{filename}:{line}" if column is None else f"{filename}:{line}:{column}"
+
+
+class LeafHomeTests(unittest.TestCase):
+    """A leaf takes values, never homes (jit.md 3.7)"""
+
+    @staticmethod
+    def check_diagnostics(src: str) -> list[str]:
+        program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACTS])
+        return [d.message for d in program.diagnostics]
+
+    def test_home_parameters_are_refused(self):
+        for param in ("x: Src", "x: Maybe<Src>", "x: Local", "x: Cell",
+                      "x: Free", "x: Span<Src>"):
+            with self.subTest(param=param):
+                got = self.check_diagnostics(
+                    f"leaf @probe({param})\n  -> Unit\n  effects(reads)\n  pending;\n")
+                self.assertEqual(len(got), 1, got)
+                self.assertIn("leaf probe: parameter x is", got[0])
+                self.assertIn("a home", got[0])
+
+    def test_value_parameters_are_accepted(self):
+        for param in ("x: B", "x: Maybe<B>", "x: O", "x: Span<B>", "x: U16"):
+            with self.subTest(param=param):
+                got = self.check_diagnostics(
+                    f"leaf @probe(%{param})\n  -> Unit\n  effects(reads)\n  pending;\n")
+                self.assertEqual(got, [])
+
+    def test_exceptions_keep_homes(self):
+        names = sorted(rop_catalog.RETIRING_LEAVES | rop_catalog.HOME_PERMUTATIONS)
+        for name in names:
+            with self.subTest(name=name):
+                got = self.check_diagnostics(
+                    f"leaf @{name}(x: Src)\n  -> Unit\n  effects(reads)\n  pending;\n")
+                self.assertEqual(got, [])
+
+    def test_exception_sets_name_declared_leaves(self):
+        declared = set()
+        for path in sorted(ROP_DIR.rglob("*.rop")):
+            declared.update(re.findall(r"^leaf @(\w+)", path.read_text(), re.M))
+        exempt = rop_catalog.RETIRING_LEAVES | rop_catalog.HOME_PERMUTATIONS
+        self.assertEqual(sorted(exempt - declared), [])
+
+    def test_value_span_is_passed_by_the_next_statement(self):
+        base = """leaf @sink(%s: Span<O>)
+  -> Unit
+  effects(releases)
+  pending;
+
+family py.S(items: Span<Src>)
+  exits(next);
+
+point py.S.Done(current, next_head, clear) keep() spent(items) defs();
+
+arm py.S.A shared
+  effects(releases)
+  feedback()
+  exits(next)
+{
+^entry:
+  %xs = own.Take items : Span<O>
+@@  call.Leaf @sink(%xs) : Unit
+  frame.Publish {} retire [spent items] at py.S.Done
+  cf.Exit next
+}
+"""
+        ok = self.check_diagnostics(base.replace("@@", ""))
+        self.assertEqual([m for m in ok if "value span" in m], [])
+        gap = self.check_diagnostics(base.replace("@@", "  %n = val.Scale %xs : B\n"))
+        self.assertNotEqual([m for m in gap if "value span" in m], [])
 
 
 class PilotTests(unittest.TestCase):

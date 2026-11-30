@@ -266,20 +266,18 @@ _PyRop_ReturnEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* The rows of the cell families (Python/register_ops/cells.rop) */
 void
-_PyRop_UnboundCell(_PyInterpreterFrame *frame, PyValue *home)
+_PyRop_UnboundCell(_PyInterpreterFrame *frame, uint16_t slot)
 {
-    _PyEval_FormatExcUnbound(_PyThreadState_GET(), _PyFrame_GetCode(frame),
-                             (int)(home - frame->base));
+    _PyEval_FormatExcUnbound(_PyThreadState_GET(), _PyFrame_GetCode(frame), slot);
 }
 
 _PyStatusValue
 _PyRop_LoadFromDictCell(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                        PyValueBorrow mapping, PyValue *home)
+                        PyValueBorrow mapping, uint16_t slot)
 {
     assert(PyValue_IsObject(mapping));
-    int index = (int)(home - frame->base);
     PyObject *name = _PyTuple_GET_OBJECT(
-        _PyFrame_GetCode(frame)->co_localsplusnames, index);
+        _PyFrame_GetCode(frame)->co_localsplusnames, slot);
     return _PyEval_value_load_from_dict(tstate, PyValue_AsKnownObjectBorrow(mapping), name);
 }
 
@@ -337,15 +335,21 @@ rop_close_items(PyValue *vals, int n)
     }
 }
 
-/* The span builders hold their items in a variable-length array: an arm
- * that inlined one would allocate on its C frame and could not tail-call
- * (Python/ceval_tail.h), so none is inlined. */
-Py_NO_INLINE PyValue
-_PyRop_BuildList(const _PyRopSpan *items)
+/* The borrowed values of the items of a span, in order */
+void
+_PyEval_rop_borrow_items(const _PyRopSpan *span, PyValueBorrow *vals)
 {
-    int n = items->count;
-    PyValue vals[n + 1];
-    _PyEval_rop_take_items(items, vals);
+    _PyInterpreterFrame *frame = span->frame;
+    for (int i = 0; i < span->count; i++) {
+        vals[i] = PyValue_Borrow(frame->base[_PyRopSpan_Slot(span, i)]);
+    }
+}
+
+/* The leaves that take a value span get the owners of the items and their
+ * count; the wrapper that gathers them is generated (generated_rop_spans.h) */
+PyValue
+_PyRop_BuildList(PyValue *vals, Py_ssize_t n)
+{
     PyObject *list = _PyList_FromValueStealOnSuccess(vals, n);
     if (list == NULL) {
         rop_close_items(vals, n);
@@ -355,11 +359,8 @@ _PyRop_BuildList(const _PyRopSpan *items)
 }
 
 Py_NO_INLINE PyValue
-_PyRop_BuildSet(const _PyRopSpan *items)
+_PyRop_BuildSet(PyValue *vals, Py_ssize_t n)
 {
-    int n = items->count;
-    PyValue vals[n + 1];
-    _PyEval_rop_take_items(items, vals);
     PyObject *set = PySet_New(NULL);
     int err = set == NULL;
     for (int i = 0; i < n; i++) {
@@ -379,12 +380,9 @@ _PyRop_BuildSet(const _PyRopSpan *items)
 }
 
 Py_NO_INLINE PyValue
-_PyRop_BuildMap(const _PyRopSpan *items)
+_PyRop_BuildMap(PyValue *vals, Py_ssize_t n)
 {
-    int n = items->count;
     assert(n % 2 == 0);
-    PyValue vals[n + 1];
-    _PyEval_rop_take_items(items, vals);
     PyObject *map = _PyDict_FromValueItems(vals, 2, vals + 1, 2, n / 2);
     rop_close_items(vals, n);
     if (map == NULL) {
@@ -397,11 +395,11 @@ _PyRop_BuildMap(const _PyRopSpan *items)
  * count of their own holds each across the call, which runs Python and may
  * reassign a local that names either. */
 int
-_PyRop_ListExtend(PyValue *list_home, PyValue *it_home)
+_PyRop_ListExtend(PyValueBorrow list_b, PyValueBorrow it)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    PyValue list_st = PyValue_DUP(PyValue_Borrow(*list_home));
-    PyValue iterable_st = PyValue_DUP(PyValue_Borrow(*it_home));
+    PyValue list_st = PyValue_DUP(list_b);
+    PyValue iterable_st = PyValue_DUP(it);
     int res = 0;
     // A number is not iterable
     if (!PyValue_IsObject(PyValue_Borrow(iterable_st))) {
@@ -436,11 +434,11 @@ done:
 }
 
 int
-_PyRop_SetUnion(PyValue *set_home, PyValue *it_home)
+_PyRop_SetUnion(PyValueBorrow set_b, PyValueBorrow it)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    PyValue set = PyValue_DUP(PyValue_Borrow(*set_home));
-    PyValue iterable = PyValue_DUP(PyValue_Borrow(*it_home));
+    PyValue set = PyValue_DUP(set_b);
+    PyValue iterable = PyValue_DUP(it);
     int res = 0;
     // A number is not iterable
     if (!PyValue_IsObject(PyValue_Borrow(iterable))) {
@@ -460,11 +458,11 @@ _PyRop_SetUnion(PyValue *set_home, PyValue *it_home)
 }
 
 int
-_PyRop_DictOverlay(PyValue *dict_home, PyValue *update_home)
+_PyRop_DictOverlay(PyValueBorrow dict_b, PyValueBorrow update_b)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    PyValue dict = PyValue_DUP(PyValue_Borrow(*dict_home));
-    PyValue update = PyValue_DUP(PyValue_Borrow(*update_home));
+    PyValue dict = PyValue_DUP(dict_b);
+    PyValue update = PyValue_DUP(update_b);
     int res = 0;
     // A number is not a mapping
     if (!PyValue_IsObject(PyValue_Borrow(update))) {
@@ -500,12 +498,12 @@ done:
 }
 
 int
-_PyRop_MergeKeywords(PyValue *fn_home, PyValue *dict_home, PyValue *update_home)
+_PyRop_MergeKeywords(PyValueBorrow fn, PyValueBorrow dict_b, PyValueBorrow update_b)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    PyValue dict = PyValue_DUP(PyValue_Borrow(*dict_home));
-    PyValue update = PyValue_DUP(PyValue_Borrow(*update_home));
-    PyValue callable = PyValue_DUP(PyValue_Borrow(*fn_home));
+    PyValue dict = PyValue_DUP(dict_b);
+    PyValue update = PyValue_DUP(update_b);
+    PyValue callable = PyValue_DUP(fn);
     int res = 0;
     // A number is not a mapping
     if (!PyValue_IsObject(PyValue_Borrow(update))) {
@@ -537,12 +535,9 @@ done:
  * for a bare raise that found a handled exception, now pending, and -1 for
  * every other outcome, with an exception pending. */
 int
-_PyRop_RaiseArgs(PyThreadState *tstate, const _PyRopSpan *args)
+_PyRop_RaiseArgs(PyThreadState *tstate, PyValue *vals, Py_ssize_t n)
 {
-    int n = args->count;
     assert(n < 3);
-    PyValue vals[3];
-    _PyEval_rop_take_items(args, vals);
     PyObject *exc = NULL;
     PyObject *cause = NULL;
     bool bad_exc = false;
@@ -573,14 +568,8 @@ _PyRop_RaiseArgs(PyThreadState *tstate, const _PyRopSpan *args)
 /* The match is returned, the rest through *rest.  Both operands are spent. */
 PyValue
 _PyRop_GroupMatch(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyValue *exc, PyValue *pattern, PyValue *rest)
+                  PyValue held_exc, PyValue held_type, PyValue *rest)
 {
-    int nlocals = _PyCode_IRFixed(_PyFrame_GetCode(frame));
-    PyValue held_exc = exc - _PyFrame_Slots(frame) < nlocals
-        ? PyValue_DUP(PyValue_Borrow(*exc)) : _PyFrame_TakeHome(frame, exc);
-    PyValue held_type = pattern - _PyFrame_Slots(frame) < nlocals
-        ? PyValue_DUP(PyValue_Borrow(*pattern))
-        : _PyFrame_TakeHome(frame, pattern);
     // The exception being handled is an object
     PyObject *exc_value = PyValue_AsKnownObjectBorrow(held_exc);
     PyObject *match_type = PyValue_AsKnownObjectBorrow(held_type);
@@ -605,11 +594,8 @@ _PyRop_GroupMatch(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * of their bits.  The code and every attribute are spent on both outcomes. */
 Py_NO_INLINE PyValue
 _PyRop_FunctionMake(_PyInterpreterFrame *frame, PyValue code,
-                    const _PyRopSpan *fields, uint32_t present)
+                    PyValue *vals, Py_ssize_t n, uint32_t present)
 {
-    int n = fields->count;
-    PyValue vals[n + 1];
-    _PyEval_rop_take_items(fields, vals);
     PyObject *codeobj = PyValue_AsKnownObjectBorrow(code);
     PyFunctionObject *func_obj = (PyFunctionObject *)
         PyFunction_New(codeobj, frame->f_globals);
@@ -669,31 +655,19 @@ _PyRop_IntrinsicStopIteration(PyThreadState *tstate, PyValue x)
  * is closed on both paths, a local stays; the error is set aside while a
  * finalizer may run. */
 PyValue
-_PyRop_SliceFromParts(const _PyRopSpan *parts)
+_PyRop_SliceFromParts(PyValue *parts, Py_ssize_t n)
 {
-    _PyInterpreterFrame *frame = parts->frame;
-    int n = parts->count;
     assert(n == 2 || n == 3);
-    PyValue *home[3] = {NULL, NULL, NULL};
-    for (int i = 0; i < n; i++) {
-        int slot = _PyRopSpan_Slot(parts, i);
-        home[i] = &frame->base[slot];
-    }
     // The bounds are stored as the values they are: no box of an inline one
     PyValueBorrow step = PyValue_Borrow(PyValue_NULL);
     if (n == 3) {
-        step = PyValue_Borrow(*home[2]);
+        step = PyValue_Borrow(parts[2]);
     }
     PyObject *slice = _PySlice_FromValues(
-        PyValue_Borrow(*home[0]), PyValue_Borrow(*home[1]), step);
+        PyValue_Borrow(parts[0]), PyValue_Borrow(parts[1]), step);
     PyObject *exc = slice == NULL ? PyErr_GetRaisedException() : NULL;
-    PyValue taken[3];
     for (int i = 0; i < n; i++) {
-        taken[i] = IR_IS_LOCAL(home[i] - frame->base)
-            ? PyValue_NULL : _PyFrame_TakeHome(frame, home[i]);
-    }
-    for (int i = 0; i < n; i++) {
-        PyValue_XCLOSE(taken[i]);
+        PyValue_XCLOSE(parts[i]);
     }
     if (slice == NULL) {
         PyErr_SetRaisedException(exc);
@@ -921,17 +895,15 @@ _PyRop_ImportName(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * that keeps a loop of appends linear.  Failure leaves the local vacant and
  * the string released, as the old handler did. */
 PyValue
-_PyRop_AppendText(PyValue *home, PyValueBorrow right)
+_PyRop_AppendText(PyValue left, PyValueBorrow right)
 {
-    PyValue held = *home;
-    assert(PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(held)));
-    *home = PyValue_NULL;
-    PyObject *left = value_unicode_append(PyValue_AsKnownObjectSteal(held),
-                                          PyValue_AsKnownObjectBorrow(right));
-    if (left == NULL) {
+    assert(PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(left)));
+    PyObject *grown = value_unicode_append(PyValue_AsKnownObjectSteal(left),
+                                           PyValue_AsKnownObjectBorrow(right));
+    if (grown == NULL) {
         return PyValue_NULL;
     }
-    return PyValue_FromNonNumberSteal(left);
+    return PyValue_FromNonNumberSteal(grown);
 }
 
 /* ---- Python/register_ops/resume.rop ---- */
@@ -1026,9 +998,9 @@ _PyRop_ResumeEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * where the redirect exit goes on. */
 Py_NO_INLINE int
 _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  _PyInstr *site, PyValue *home)
+                  _PyInstr *site, PyValueBorrow value)
 {
-    PyValue val = PyValue_DUP(PyValue_Borrow(*home));
+    PyValue val = PyValue_DUP(value);
     int err = _Py_call_instrumentation_arg(
         tstate, PY_MONITORING_EVENT_PY_YIELD, frame, site,
         PyValue_Borrow(val));
@@ -1142,12 +1114,9 @@ _PyRop_SendExitEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * every piece on every outcome; the interpolation and template rows borrow
  * theirs and the arm retires them. */
 Py_NO_INLINE PyValue
-_PyRop_JoinText(const _PyRopSpan *parts)
+_PyRop_JoinText(PyValue *vals, Py_ssize_t n)
 {
-    int n = parts->count;
-    PyValue vals[n + 1];
     PyObject *objects[n + 1];
-    _PyEval_rop_take_items(parts, vals);
     // The pieces are str objects (constants and the results of Format),
     // never inline words
     for (int i = 0; i < n; i++) {
@@ -1342,3 +1311,7 @@ _PyRop_FloatValueAny(uint32_t op, double x, double y)
 {
     return _PyRop_FloatValueInline(op, x, y);
 }
+
+/* The gathers of the value spans (Tools/cases_generator/rop_generator.py) */
+#define ROP_SPAN_DEFINITIONS
+#include "generated_rop_spans.h"

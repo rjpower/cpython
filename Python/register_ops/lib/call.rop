@@ -153,7 +153,7 @@ leaf @retire_failed_call(s: Span<Src>, %e: Err)
               "Drains nothing: its closes queue finalizers for a later drain point."
               "Writes: the temporaries' homes, emptied by _PyFrame_TakeHome (_PyRop_RetireFailedSrcs).");
 
-leaf @list_append(list: Src, %item: O)
+leaf @list_append(%list: B, %item: O)
   -> Unit
   effects(writes(List.*), allocates, releases(nodrain))
   c _PyRop_ListAppend as int_zero_ok
@@ -168,7 +168,7 @@ leaf @list_append(list: Src, %item: O)
 // The pending exception becomes a new reference to the exception in its home,
 // then the RERAISE event fires; always leaves the word with it pending.  The
 // owner of the home stays with the arm.
-leaf @restore_exception(%t: Thread, %f: Frame, %at: Site, e: Src)
+leaf @restore_exception(%t: Thread, %f: Frame, %at: Site, %e: B)
   cases(err(%x: Err))
   effects(runs_python, raises)
   c _PyRop_RestoreException as raised
@@ -287,17 +287,6 @@ leaf @jit_warm(%target: Head)
     review: "Reviewed P5. bytecodes.c _JIT_EVENT after JUMP_BACKWARD_NO_INTERRUPT: IR_JIT_EVENT"
             "with the target as next_instr, ceval_macros.h.",
     contract: "jit_run drives the unit and returns the frame and word to run.");
-
-// Whether an optional source operand holds a value: its true edge grants
-// val.Present(x), which use, acquire and spends of x require
-leaf @present_src(x: Maybe<Src>)
-  -> Bool
-  effects(reads)
-  test(val.Present(x))
-  c _PyRop_SrcPresent as bool
-  evidence(
-    review: "pycore_rop_rows.h: the word in the operand's home is not NULL.",
-    contract: "One load and a comparison: no count, no failure.");
 
 // The call word has a self operand, which may be NULL at run time: its
 // IR_F_NO_SELF flag is clear and it is not a CALL_FUNCTION_EX word

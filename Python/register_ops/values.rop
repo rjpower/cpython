@@ -72,7 +72,7 @@ point py.LocalRead.Unbound(current, site, pending) keep(local) spent() defs();
 
 point py.LocalRead.Done(current, next_head, clear) keep(local) spent() defs(dst);
 
-leaf @unbound_local(%fr: Frame, x: Src)
+leaf @unbound_local(%fr: Frame, %slot: U16)
   cases(err(%e: Err))
   effects(allocates, raises)
   c _PyRop_UnboundLocal as raised
@@ -108,7 +108,8 @@ arm py.LocalRead.Checked shared select(checked)
   frame.Publish {dst = %v} retire [old dst] at py.LocalRead.Done
   cf.Exit next
 ^Unbound:
-  call.Leaf @unbound_local(%frame, local) -> err ^Failed
+  %local_s = frame.Slot local : U16
+  call.Leaf @unbound_local(%frame, %local_s) -> err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.LocalRead.Unbound, %e
 }
@@ -150,26 +151,13 @@ family py.SaveLocal(dst: Dst, local: Src)
 
 point py.SaveLocal.Done(current, next_head, clear) keep() spent(local) defs(dst);
 
-// The local's binding, absent or not, taken out of its home: the local is
-// left vacant
-leaf @save_local(x: Src)
-  -> Maybe<O>
-  effects(reads, writes(Frame.slots))
-  spends(x)
-  c _PyRop_SaveLocal as value
-  evidence(
-    review: "pycore_rop_rows.h: LOAD_FAST_AND_CLEAR's take.",
-    contract: "The local's owner or absence moves out and the local is left vacant. No count, no"
-              "Python, no failure."
-              "Writes: the local's home, set to NULL (_PyRop_SaveLocal).");
-
 arm py.SaveLocal.Take shared
   effects(reads, writes(Frame.slots), releases on (dst))
   feedback()
   exits(next)
 {
 ^entry:
-  %v = call.Leaf @save_local(local) : Maybe<O>
+  %v = own.Evict local : Maybe<O>
   frame.Publish {dst = %v} retire [old dst] at py.SaveLocal.Done
   cf.Exit next
 }
@@ -178,34 +166,27 @@ arm py.SaveLocal.Take shared
 family py.LocalDelete(local: Local)
   exits(next, raise);
 
-point py.LocalDelete.Unbound(current, site, pending) keep() spent(local) defs();
+point py.LocalDelete.Unbound(current, site, pending) keep(local) spent() defs();
 
 point py.LocalDelete.Done(current, next_head, clear) keep() spent(local) defs(local);
 
-// The local's binding taken out of its home, or UnboundLocalError when it
-// is unbound (the home was vacant and stays so)
-leaf @delete_local(%fr: Frame, x: Local)
-  cases(ok(%old: O), err(%e: Err))
-  effects(reads, writes(Frame.slots), allocates, raises)
-  spends(x)
-  c _PyRop_DeleteLocal as value_or_null
-  evidence(
-    review: "pycore_rop_rows.h: DELETE_FAST: the binding is taken out of the home; an unbound"
-            "local raises UnboundLocalError.",
-    contract: "The owner, or NULL with the exception set when the local is unbound. It allocates"
-              "the message; no Python."
-              "Writes: the local's home, emptied (_PyFrame_TakeHome).");
-
+// The local's binding is closed and the home left vacant, or UnboundLocalError
+// when it is unbound (the home was vacant and stays so)
 arm py.LocalDelete.Checked shared
   effects(reads, writes, allocates, raises, releases on (local), runs_python)
   feedback()
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @delete_local(%frame, local) -> ok ^Done, cold err ^Failed
-^Done(%old: O):
-  frame.Publish {local = null} retire [old local, owned %old] at py.LocalDelete.Done
+  %m = frame.Use local : Maybe<B>
+  %present = val.Present %m : Bool
+  cf.Branch %present -> ^Done, cold ^Unbound
+^Done:
+  frame.Publish {local = null} retire [old local] at py.LocalDelete.Done
   cf.Exit next
+^Unbound:
+  %local_s = frame.Slot local : U16
+  call.Leaf @unbound_local(%frame, %local_s) -> err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.LocalDelete.Unbound, %e
 }

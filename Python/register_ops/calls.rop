@@ -1504,7 +1504,7 @@ leaf @call_native_observed_ex(%t: Thread, %f: Frame, %at: Site, %fo: O, %ko: O, 
 
 // MaterializeKwargs rows
 
-leaf @kwargs_pending(%f: Frame, x: Local)
+leaf @kwargs_pending(%f: Frame)
   -> Bool
   effects(reads)
   c _PyRop_KwargsPending as bool
@@ -1513,7 +1513,7 @@ leaf @kwargs_pending(%f: Frame, x: Local)
     contract: "A read of the frame; no memory, no failure.");
 
 // The dict that the pending binding stands for; the pending state is cleared
-leaf @new_kwargs(%f: Frame, x: Local)
+leaf @new_kwargs(%f: Frame)
   -> O
   effects(allocates, writes(Frame.*))
   c _PyRop_NewKwargs as value_or_null
@@ -1528,12 +1528,12 @@ arm py.MaterializeKwargs.Pending split
   exits(next)
 {
 ^entry:
-  %kwargs_pending = call.Leaf @kwargs_pending(%frame, local) : Bool
+  %kwargs_pending = call.Leaf @kwargs_pending(%frame) : Bool
   cf.Branch %kwargs_pending -> ^Make, ^Done
 ^Done:
   cf.Exit next
 ^Make:
-  %new_kwargs = call.Leaf @new_kwargs(%frame, local) : O
+  %new_kwargs = call.Leaf @new_kwargs(%frame) : O
   cf.Goto ^Store(%new_kwargs)
 ^Store(%z: O):
   frame.Publish {local = %z} retire [old local] at py.MaterializeKwargs.Done

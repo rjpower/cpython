@@ -726,40 +726,37 @@ intervals(compiler *c)
     }
     for (uint32_t k = 0; k < n; k++) {
         const _PyTraceIns *ins = &ir->ins[k];
-        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
         if (ins->op == _PyTRACE_OP_trace_Loop) {
             c->loop = k;
-        }
-        for (int i = 0; i < ins->nargs; i++) {
-            if (ins->op == _PyTRACE_OP_trace_Phi) {
-                /* The entry value moves at the loop, the backedge value at
-                 * the backedge */
-                use_at(c, args[i], i == 0 ? c->loop : n);
-            }
-            else {
-                use_at(c, args[i], k);
-            }
-            count_use(c, args[i]);
         }
         if (ins->op == _PyTRACE_OP_trace_Phi) {
             use_at(c, (_PyTraceRef)k, n);
         }
-        if (ins->snap != _PyTRACE_NO_SNAP) {
-            /* A call's guard reads its snapshot after the call; a committed
-             * home is not read */
-            uint32_t at = is_call(ir, ins) ? k + 1 : k;
-            const _PyTraceSnap *s = &ir->snaps[ins->snap];
-            uint32_t nrefs = _PyTraceSnap_NRefs(ir, s);
-            for (uint32_t i = 0; i < nrefs; i++) {
-                _PyTraceSnapRef r = _PyTraceSnap_Ref(ir, s, i);
-                if (r.value == _PyTRACE_NO_REF || r.role == _PyTRACE_SREF_COMMITTED) {
+        /* A call's guard reads its snapshot after the call */
+        uint32_t snap_at = is_call(ir, ins) ? k + 1 : k;
+        _PyTraceUses it;
+        _PyTraceUse u;
+        _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
+        while (_PyTraceUses_Next(&it, &u)) {
+            switch (u.role) {
+                case _PyTRACE_USE_ARG:
+                    /* A phi's entry value moves at the loop, its backedge
+                     * value at the backedge */
+                    use_at(c, u.value, ins->op != _PyTRACE_OP_trace_Phi ? k
+                                       : u.index == 0 ? c->loop : n);
+                    break;
+                case _PyTRACE_USE_KEEPER:
+                    /* A keeper is not read */
                     continue;
-                }
-                use_at(c, r.value, at);
-                /* A continuation reads a payload or capture: a test stays a
-                   Bool, as for any other snapshot reference */
-                count_use(c, r.value);
+                case _PyTRACE_USE_COMMITTED:
+                    /* A committed home is not read */
+                    continue;
+                default:
+                    use_at(c, u.value, snap_at);
+                    break;
             }
+            /* A snapshot reads a test as any other value: it stays a Bool */
+            count_use(c, u.value);
         }
     }
     if (c->loop != UINT32_MAX) {

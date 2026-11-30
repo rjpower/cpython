@@ -482,25 +482,12 @@ consumes(const backward *b, uint32_t k, _PyTraceRef v)
 static int
 names(const backward *b, uint32_t k, _PyTraceRef v)
 {
-    const _PyTraceIR *ir = b->ir;
-    const _PyTraceIns *ins = &ir->ins[k];
-    const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
-    for (int i = 0; i < ins->nargs; i++) {
-        if (resolve(b, args[i]) == v) {
+    _PyTraceUses it;
+    _PyTraceUse u;
+    _PyTraceUses_Ins(&it, b->ir, k, _PyTRACE_USES_ALL);
+    while (_PyTraceUses_Next(&it, &u)) {
+        if (resolve(b, u.value) == v) {
             return 1;
-        }
-    }
-    if (ins->keeper != _PyTRACE_NO_REF && resolve(b, ins->keeper) == v) {
-        return 1;
-    }
-    if (ins->snap != _PyTRACE_NO_SNAP) {
-        const _PyTraceSnap *s = &ir->snaps[ins->snap];
-        uint32_t nrefs = _PyTraceSnap_NRefs(ir, s);
-        for (uint32_t i = 0; i < nrefs; i++) {
-            _PyTraceRef r = _PyTraceSnap_Ref(ir, s, i).value;
-            if (r != _PyTRACE_NO_REF && resolve(b, r) == v) {
-                return 1;
-            }
         }
     }
     return 0;
@@ -519,24 +506,12 @@ typedef void (*naming_fn)(backward *b, uint32_t k, _PyTraceRef v, int take);
 static void
 for_each_naming(backward *b, naming_fn each)
 {
-    const _PyTraceIR *ir = b->ir;
     for (uint32_t k = 0; k < b->n; k++) {
-        const _PyTraceIns *ins = &ir->ins[k];
-        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
-        for (int i = 0; i < ins->nargs; i++) {
-            each(b, k, args[i], ins->op == _PyTRACE_OP_trace_Phi || _PyTraceIR_Spends(ir, k, i));
-        }
-        if (ins->keeper != _PyTRACE_NO_REF) {
-            each(b, k, ins->keeper, 0);
-        }
-        if (ins->snap != _PyTRACE_NO_SNAP) {
-            const _PyTraceSnap *s = &ir->snaps[ins->snap];
-            for (uint32_t h = 0; h < s->nhomes; h++) {
-                each(b, k, ir->homes[s->homes + h].value, 0);
-            }
-            for (uint32_t r = 0; r < s->nreleases; r++) {
-                each(b, k, ir->releases[s->releases + r], 0);
-            }
+        _PyTraceUses it;
+        _PyTraceUse u;
+        _PyTraceUses_Ins(&it, b->ir, k, _PyTRACE_USES_ALL);
+        while (_PyTraceUses_Next(&it, &u)) {
+            each(b, k, u.value, u.takes);
         }
     }
 }
@@ -650,17 +625,12 @@ borrow_holds(const backward *b, _PyTraceRef v, uint32_t from, uint32_t to)
 static int
 cont_names(const backward *b, uint32_t k, _PyTraceRef v)
 {
-    const _PyTraceIR *ir = b->ir;
-    uint16_t snap = ir->ins[k].snap;
-    if (snap == _PyTRACE_NO_SNAP || ir->snaps[snap].kind != _PyTRACE_SNAP_CONT) {
-        return 0;
-    }
-    const _PyTraceSnap *s = &ir->snaps[snap];
-    uint32_t nrefs = _PyTraceSnap_NRefs(ir, s);
-    for (uint32_t i = 0; i < nrefs; i++) {
-        _PyTraceSnapRef r = _PyTraceSnap_Ref(ir, s, i);
-        if ((r.role == _PyTRACE_SREF_PAYLOAD || r.role == _PyTRACE_SREF_CAPTURE) &&
-            r.value != _PyTRACE_NO_REF && resolve(b, r.value) == v) {
+    _PyTraceUses it;
+    _PyTraceUse u;
+    _PyTraceUses_Ins(&it, b->ir, k, _PyTRACE_USES_SNAPSHOT);
+    while (_PyTraceUses_Next(&it, &u)) {
+        if ((u.role == _PyTRACE_USE_PAYLOAD || u.role == _PyTRACE_USE_CAPTURE) &&
+            resolve(b, u.value) == v) {
             return 1;
         }
     }
@@ -808,28 +778,16 @@ dce_pass(backward *b)
             b->stats->dead_loads += ins->op == _PyTRACE_OP_obj_LoadField;
             continue;
         }
-        const _PyTraceRef *args = _PyTraceIR_Args(ir, ins);
-        for (int i = 0; i < ins->nargs; i++) {
-            mark(b, args[i]);
-        }
-        if (ins->keeper != _PyTRACE_NO_REF) {
-            mark(b, ins->keeper);
-        }
-        if (ins->snap != _PyTRACE_NO_SNAP) {
-            const _PyTraceSnap *s = &ir->snaps[ins->snap];
-            uint32_t nrefs = _PyTraceSnap_NRefs(ir, s);
-            for (uint32_t i = 0; i < nrefs; i++) {
-                _PyTraceSnapRef r = _PyTraceSnap_Ref(ir, s, i);
-                if (r.value == _PyTRACE_NO_REF) {
-                    continue;
-                }
-                _PyTraceRef v = resolve(b, r.value);
-                mark(b, v);
-                /* A home's borrow needs its keeper where the exit stores it */
-                if ((r.role == _PyTRACE_SREF_HOME || r.role == _PyTRACE_SREF_COMMITTED) &&
-                    v < b->n && ir->ins[v].keeper != _PyTRACE_NO_REF) {
-                    mark(b, ir->ins[v].keeper);
-                }
+        _PyTraceUses it;
+        _PyTraceUse u;
+        _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
+        while (_PyTraceUses_Next(&it, &u)) {
+            _PyTraceRef v = resolve(b, u.value);
+            mark(b, v);
+            /* A home's borrow needs its keeper where the exit stores it */
+            if ((u.role == _PyTRACE_USE_HOME || u.role == _PyTRACE_USE_COMMITTED) &&
+                v < b->n && ir->ins[v].keeper != _PyTRACE_NO_REF) {
+                mark(b, ir->ins[v].keeper);
             }
         }
     }
@@ -897,31 +855,6 @@ share_pass(backward *b)
     }
 }
 
-/* The continuation of snapshot s, with its values replaced, as out's
- * snapshot snap.  A continuation's owners are its template's to dispose of:
- * the refcount pass leaves a pair alone whose value it names (names()). */
-static int
-copy_cont(const backward *b, _PyTraceIR *out, const _PyTraceSnap *s, uint16_t snap,
-          const _PyTraceRef *to)
-{
-    const _PyTraceIR *ir = b->ir;
-    _PyTraceCont cont = ir->conts[s->cont];
-    _PyTraceContValue *values = PyMem_RawMalloc((cont.nvalues + 1) * sizeof(*values));
-    if (values == NULL) {
-        return -1;
-    }
-    for (uint32_t i = 0; i < cont.nvalues; i++) {
-        values[i] = ir->cont_values[cont.values + i];
-        values[i].value = to[resolve(b, values[i].value)];
-    }
-    if (cont.payload != _PyTRACE_NO_REF) {
-        cont.payload = to[resolve(b, cont.payload)];
-    }
-    int rc = _PyTraceIR_Continue(out, snap, &cont, values, cont.nvalues);
-    PyMem_RawFree(values);
-    return rc;
-}
-
 /* The trace without the removed instructions, values replaced, and only
  * the snapshots its instructions use */
 static _PyTraceIR *
@@ -931,18 +864,14 @@ compact(backward *b)
     _PyTraceIR *out = _PyTraceIR_New(ir->kernel);
     _PyTraceRef *to = PyMem_RawMalloc((b->n + 1) * sizeof(_PyTraceRef));
     uint16_t *snap_to = PyMem_RawMalloc((ir->nsnaps + 1) * sizeof(uint16_t));
-    _PyTraceHome *homes = NULL;
     _PyTraceRef *releases = NULL;
     _PyTraceRef *next = NULL;
     uint32_t most = 1;
     for (uint32_t i = 0; i < ir->nsnaps; i++) {
-        uint32_t m = ir->snaps[i].nhomes > ir->snaps[i].nreleases ? ir->snaps[i].nhomes
-                                                                   : ir->snaps[i].nreleases;
-        most = m > most ? m : most;
+        most = ir->snaps[i].nreleases > most ? ir->snaps[i].nreleases : most;
     }
-    homes = PyMem_RawMalloc(most * sizeof(_PyTraceHome));
     releases = PyMem_RawMalloc(most * sizeof(_PyTraceRef));
-    if (out == NULL || to == NULL || snap_to == NULL || homes == NULL || releases == NULL) {
+    if (out == NULL || to == NULL || snap_to == NULL || releases == NULL) {
         goto fail;
     }
     memset(snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
@@ -952,36 +881,51 @@ compact(backward *b)
             continue;
         }
         _PyTraceIns proto = ir->ins[k];
-        const _PyTraceRef *args = _PyTraceIR_Args(ir, &proto);
         _PyTraceRef nargs[_PyTRACE_MAX_ARGS + 2];
-        for (int i = 0; i < proto.nargs; i++) {
-            /* A phi's backedge value is set when it is emitted */
-            int back = proto.op == _PyTRACE_OP_trace_Phi && i == 1;
-            nargs[i] = back ? 0 : to[resolve(b, args[i])];
-        }
-        if (proto.keeper != _PyTRACE_NO_REF) {
-            proto.keeper = to[resolve(b, proto.keeper)];
+        _PyTraceUses it;
+        _PyTraceUse u;
+        _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_OPERANDS);
+        while (_PyTraceUses_Next(&it, &u)) {
+            _PyTraceRef v = to[resolve(b, u.value)];
+            if (u.role == _PyTRACE_USE_KEEPER) {
+                proto.keeper = v;
+            }
+            else {
+                /* A phi's backedge value is set when it is emitted */
+                int back = proto.op == _PyTRACE_OP_trace_Phi && u.index == 1;
+                nargs[u.index] = back ? 0 : v;
+            }
         }
         uint16_t snap = b->snap_of[k];
         if (snap != _PyTRACE_NO_SNAP && snap_to[snap] == _PyTRACE_NO_SNAP) {
+            /* The snapshot as it was, less the releases of replaced values,
+             * then each of its references mapped */
             const _PyTraceSnap *s = &ir->snaps[snap];
             uint32_t nreleases = 0;
-            for (uint32_t h = 0; h < s->nhomes; h++) {
-                homes[h] = ir->homes[s->homes + h];
-                homes[h].value = to[resolve(b, homes[h].value)];
-            }
             for (uint32_t r = 0; r < s->nreleases; r++) {
                 _PyTraceRef v = ir->releases[s->releases + r];
                 if (keeps_release(b, v)) {
-                    releases[nreleases++] = to[v];
+                    releases[nreleases++] = v;
                 }
             }
-            snap_to[snap] = _PyTraceIR_Snapshot(out, s->kind, s->word, s->raise_entry,
-                                                homes, s->nhomes, releases, nreleases);
-            if (s->kind == _PyTRACE_SNAP_CONT && snap_to[snap] != _PyTRACE_NO_SNAP &&
-                copy_cont(b, out, s, snap_to[snap], to) < 0) {
+            uint16_t to_snap = _PyTraceIR_Snapshot(out, s->kind, s->word, s->raise_entry,
+                                                   &ir->homes[s->homes], s->nhomes,
+                                                   releases, nreleases);
+            if (to_snap == _PyTRACE_NO_SNAP) {
                 goto fail;
             }
+            if (s->kind == _PyTRACE_SNAP_CONT) {
+                const _PyTraceCont *c = &ir->conts[s->cont];
+                if (_PyTraceIR_Continue(out, to_snap, c, &ir->cont_values[c->values],
+                                        c->nvalues) < 0) {
+                    goto fail;
+                }
+            }
+            _PyTraceUses_Snap(&it, out, to_snap);
+            while (_PyTraceUses_Next(&it, &u)) {
+                *u.at = to[resolve(b, u.value)];
+            }
+            snap_to[snap] = to_snap;
         }
         proto.snap = snap == _PyTRACE_NO_SNAP ? _PyTRACE_NO_SNAP : snap_to[snap];
         out->loc = ir->locs != NULL ? ir->locs[k] : 0;
@@ -1024,7 +968,6 @@ compact(backward *b)
     PyMem_RawFree(to);
     PyMem_RawFree(next);
     PyMem_RawFree(snap_to);
-    PyMem_RawFree(homes);
     PyMem_RawFree(releases);
     return out;
 fail:
@@ -1032,7 +975,6 @@ fail:
     PyMem_RawFree(next);
     PyMem_RawFree(to);
     PyMem_RawFree(snap_to);
-    PyMem_RawFree(homes);
     PyMem_RawFree(releases);
     return NULL;
 }

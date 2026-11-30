@@ -817,6 +817,50 @@ class LeafCaseTests(unittest.TestCase):
                    "(100, o := Truthy()), 1000, o, 1000", "BranchTruth.Slot")
 
 
+@JIT
+class AdaptationTests(unittest.TestCase):
+    """A trace that runs a generic arm keeps its word's adaptation schedule:
+    it ticks the counter, and leaves before the word when the counter is
+    due, so that the interpreter samples (rop_templates.adaptation_ticks)"""
+
+    def test_a_traced_generic_word_still_adapts(self):
+        got = child(textwrap.dedent("""
+            from test.support import ir_dis
+
+            def arms(f):
+                return {ir_dis.declared_arm(w.arm)
+                        for w in ir_dis.get_instructions(f, adaptive=True)}
+
+            class C:
+                pass
+
+            items = []
+            for _ in range(600):
+                item = C()
+                # A combined dict, without the attribute the loop stores
+                for i in range(t.SHARED_KEYS_MAX_SIZE - 1):
+                    setattr(item, f"_{i}", None)
+                items.append(item)
+
+            def store(items):
+                for item in items:
+                    item.a = None
+
+            # The first walk adds the attribute to each item: the word
+            # cannot adapt, and the loop's trace runs its generic arm
+            store(items)
+            out = t.trace_compile_last()
+            first = arms(store)
+            ticks = out['trace'] is not None and 'leaf.tick' in out['trace']
+            # The attribute is there now: the word adapts when its counter
+            # is next due, though the loop runs in the trace
+            for _ in range(4):
+                store(items)
+            print(repr(('AttrWrite.Generic' in first, ticks, 'AttrWrite.Hint' in arms(store))))
+        """))
+        self.assertEqual(got, (True, True, True))
+
+
 class EvalModeTests(unittest.TestCase):
     """The evaluation mode runs a word by its template (Python/trace_compile.c)
     on the reference evaluator's cases: the template's exits, homes,

@@ -903,12 +903,27 @@ class TraceTemplateTests(unittest.TestCase):
         self.assertTrue(unsettled)
 
     def test_adaptation_is_not_compiled(self):
-        # A generic arm's adaptation leaves through its quiet case
+        # A generic arm's adaptation is not in its template
         for t in self.tpls.values():
             for b in t.blocks:
                 for op in b.ops:
                     if op.code is rop_templates.Code.CASES:
                         self.assertNotIn("install", op.op or "")
+                        self.assertNotIn("classify", op.op or "")
+
+    def test_a_generic_arm_keeps_the_words_schedule(self):
+        # A trace that runs a generic arm ticks the word's counter as the
+        # interpreter does; when it is due the trace leaves before the word,
+        # whose generic arm samples and may adapt
+        tpl = self.tpls["AttrWrite.Generic"]
+        self.assertTrue(tpl.traceable, tpl.reason)
+        ticks = [(b, op) for b in tpl.blocks for op in b.ops
+                 if op.code is rop_templates.Code.CASES and op.op == "_PyTRACE_OP_leaf_tick"]
+        self.assertEqual(len(ticks), 1)
+        b, op = ticks[0]
+        quiet, due = rop_templates.term_edges_of(tpl, op)
+        self.assertNotEqual(quiet.block, rop_templates.NO_BLOCK)
+        self.assertEqual(due.block, rop_templates.NO_BLOCK)
 
     def test_ensured_kinds(self):
         tpl = self.tpls["Add.Int_TLL"]

@@ -277,29 +277,29 @@ def result_kinds(x) -> dict[str, int]:
     return out
 
 
-def adaptation_gotos(program: Program, fg: FlatGraph) -> dict[str, Target]:
-    """For each flat block that enters an adaptation macro's expansion, the
-    target that the macro's quiet case leads to"""
-    out: dict[str, Target] = {}
+def counter_only(program: Program, callee: str) -> bool:
+    """Whether a leaf's feedback is the word's counter alone (@tick): it
+    schedules adaptation and adapts nothing"""
+    x = program.externs.get(callee)
+    return (x is not None and x.kind is RowKind.leaf and bool(x.contract.feedback)
+            and all(a.field == "counter" for a in x.contract.feedback))
+
+
+def adaptation_ticks(program: Program, fg: FlatGraph) -> set[str]:
+    """The flat blocks of an adaptation macro's expansion that end in a call
+    of a counter-only leaf.  A trace keeps the word's schedule: it ticks
+    the counter as the interpreter does, and the leaf's cold case (due)
+    leaves before the word, whose generic arm then samples and may adapt.
+    The adaptation itself is never compiled (jit.md §6.3)"""
+    out: set[str] = set()
     for label, b in fg.blocks.items():
-        if not isinstance(b.term, Goto):
+        o = fg.origin.get(label)
+        t = b.term
+        if o is None or not o.chain or not isinstance(t, CallTerm):
             continue
-        to = b.term.target.label
-        o, mine = fg.origin.get(to), fg.origin.get(label)
-        if o is None or not o.chain or o.label != "entry":
-            continue
-        if mine is not None and mine.chain == o.chain:
-            continue
-        name, prefix = o.chain[-1]
-        case = rop_record.is_adaptation(program.macros.get(name))
-        if case is None or to != prefix + "entry":
-            continue
-        macro = program.macros[name]
-        quiet = next(mb for mb in macro.graph.blocks
-                     if isinstance(mb.term, Exit) and mb.term.kind == case)
-        t = fg.blocks[prefix + quiet.label].term
-        assert isinstance(t, Goto)
-        out[label] = t.target
+        if any(rop_record.is_adaptation(program.macros.get(name)) is not None
+               for name, _ in o.chain) and counter_only(program, t.callee):
+            out.add(label)
     return out
 
 
@@ -320,7 +320,7 @@ class Builder:
         self.loc_index: dict[tuple, int] = {(): 0}
         self.tpl.locs.append(("", 0))
         self.trails = self.low.trails
-        self.redirect = adaptation_gotos(self.program, self.fg)
+        self.ticks = adaptation_ticks(self.program, self.fg)
         self.block_index: dict[str, int] = {}
 
     # Values and operands
@@ -888,8 +888,12 @@ class Builder:
 
     def term_of(self, label: str):
         t = self.fg.blocks[label].term
-        if label in self.redirect:
-            return Goto(self.redirect[label])
+        if label in self.ticks:
+            # The cold case (due) misses: the word runs again in the
+            # interpreter, which samples
+            return CallTerm(t.callee, t.args, tuple(
+                Edge(e.case, None, e.span, Freq.cold) if e.freq is Freq.cold else e
+                for e in t.edges), t.span)
         return t
 
     def exit_kind(self, t: Exit) -> tuple[Exits, int]:

@@ -222,7 +222,7 @@ class TestDefaultModeRules(unittest.TestCase):
         def calls_recursive(n):
             s = 0
             for i in range(n):
-                s += fact(i % 4)
+                s += fact(i % 4 + 2)
             return s
 
         def fact(k):

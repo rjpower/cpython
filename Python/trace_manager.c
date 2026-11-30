@@ -775,7 +775,9 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
     if (mgr == NULL) {
         return;
     }
-    /* No thread runs code any more */
+    /* No thread runs code any more; a code that dies as a trace drops it
+     * finds no manager */
+    interp->ceval.trace = NULL;
     for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
         _PyTraceEntry *e = mgr->buckets[i];
         while (e != NULL) {

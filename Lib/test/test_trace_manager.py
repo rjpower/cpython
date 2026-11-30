@@ -470,6 +470,38 @@ class TestInstalledTrace(unittest.TestCase):
         self.assertEqual(e[1:6], (COMPILED, 0, 10, 1, True))
         self.assertEqual((entered, dead), (100, 0))
 
+    def test_finalization_with_the_last_reference_of_an_inlined_code(self):
+        # A trace holds the only reference to the code it inlines (made by a
+        # compile that nothing keeps), whose loops have entries, and its
+        # root code lives until the manager is finalized (a count that
+        # nothing drops).  The trace's free there deallocates the callee's
+        # code, whose death finds no manager, rather than the entries that
+        # finalization has freed (filled by the debug allocator).
+        got = run("""
+            import ctypes
+            t.trace_configure(-1, 1 << 30)
+            loops = "".join(f"        for i{k} in range(3):\\n            x -= 1\\n"
+                            for k in range(8))
+            exec(compile("def f(x):\\n    if x < 0:\\n" + loops + "    return x + 1\\n",
+                         "<f>", "exec"))
+            f(-1)
+            def calls(n):
+                s = 0
+                for i in range(n):
+                    s = f(s)
+                return s
+            result = calls(500)
+            inlined = "frame.Allocate" in (t.trace_compile_last()["trace"] or "")
+            ctypes.pythonapi.Py_IncRef(ctypes.py_object(calls.__code__))
+            entries = len(t.trace_entries(f.__code__))
+            del f
+            # A later recording replaces the thread's last log, which holds
+            # its codes
+            cold(10)
+            print((result, inlined, entries))
+        """, jit="always", trace="always", extra_env={"PYTHONMALLOC": "malloc_debug"})
+        self.assertEqual(got, (500, True, 8))
+
 
 @unittest.skipUnless(AVAILABLE, "the JIT is not available")
 class TestUnlinking(unittest.TestCase):

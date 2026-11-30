@@ -5,6 +5,7 @@
 
 #include "pycore_rop_metadata.h"  // _PyRop_Arms
 #include "pycore_trace.h"
+#include "pycore_trace_zone.h"
 
 #if _Py_TRACE_RECORDING
 
@@ -121,7 +122,20 @@ trace_arm_cases(PyObject *module, PyObject *name)
     return NULL;
 }
 
+/* trace_zone_state() -> (chunks, retained bytes) of the thread's recorder's
+   compile zone, or None */
+static PyObject *
+trace_zone_state(PyObject *module, PyObject *Py_UNUSED(ignored))
+{
+    const _PyTraceZone *z = _PyTrace_Zone(PyThreadState_Get());
+    if (z == NULL) {
+        Py_RETURN_NONE;
+    }
+    return Py_BuildValue("(In)", (unsigned)z->nchunks, (Py_ssize_t)z->retained);
+}
+
 static PyMethodDef trace_record_methods[] = {
+    {"trace_zone_state", trace_zone_state, METH_NOARGS},
     {"trace_last_log", trace_last_log, METH_NOARGS},
     {"trace_arm_cases", trace_arm_cases, METH_O},
     {NULL},

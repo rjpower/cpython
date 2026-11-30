@@ -505,6 +505,13 @@ _PyTrace_LastLog(PyThreadState *tstate)
     return &rec->log;
 }
 
+const _PyTraceZone *
+_PyTrace_Zone(PyThreadState *tstate)
+{
+    _PyTraceRecorder *rec = ((_PyThreadStateImpl *)tstate)->trace_recorder;
+    return rec == NULL ? NULL : &rec->zone;
+}
+
 void
 _PyTrace_ClearThread(PyThreadState *tstate)
 {

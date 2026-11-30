@@ -450,6 +450,51 @@ trace_compile_last(PyObject *module, PyObject *args)
     return result;
 }
 
+/* trace_compile_repeat(count, log=None) -> dict: compile the thread's last
+   log or the saved log count times in one zone, resetting it after each, as
+   the recorder does.  "chunks": the zone's chunks at the end of each
+   compile; "bytes": the compilation's high water; "why": a refusal. */
+static PyObject *
+trace_compile_repeat(PyObject *module, PyObject *args)
+{
+    unsigned int count;
+    PyObject *saved = Py_None;
+    if (!PyArg_ParseTuple(args, "I|O", &count, &saved) || saved_argument(saved) < 0) {
+        return NULL;
+    }
+    PyThreadState *tstate = PyThreadState_Get();
+    const _PyTraceLog *log = log_argument(tstate, saved);
+    if (log == NULL) {
+        Py_RETURN_NONE;
+    }
+    _PyTraceZone zone;
+    _PyTraceZone_Init(&zone);
+    PyObject *chunks = PyList_New(0), *bytes = PyList_New(0);
+    char why[256] = "";
+    for (unsigned i = 0; chunks != NULL && bytes != NULL && i < count; i++) {
+        _PyTraceIR *ir = _PyTrace_CompileLog(&zone, log, why, sizeof(why));
+        if (ir == NULL) {
+            break;
+        }
+        PyObject *n = PyLong_FromUnsignedLong(zone.nchunks);
+        PyObject *b = PyLong_FromSize_t(zone.used);
+        if (n == NULL || b == NULL || PyList_Append(chunks, n) < 0 ||
+            PyList_Append(bytes, b) < 0) {
+            Py_CLEAR(chunks);
+        }
+        Py_XDECREF(n);
+        Py_XDECREF(b);
+        _PyTraceZone_Reset(&zone);
+    }
+    _PyTraceZone_Fini(&zone);
+    if (chunks == NULL || bytes == NULL) {
+        Py_XDECREF(chunks);
+        Py_XDECREF(bytes);
+        return NULL;
+    }
+    return Py_BuildValue("{s:N,s:N,s:s}", "chunks", chunks, "bytes", bytes, "why", why);
+}
+
 /* trace_compile_run(func, args, log=None) -> (result, entered): compile the
    thread's last log or the saved log, which a loop of func's code recorded, through the backend; make
    the next run of the loop's backward jump enter the trace once and call
@@ -554,6 +599,7 @@ static PyMethodDef trace_compile_methods[] = {
     {"trace_log_save", trace_log_save, METH_NOARGS},
     {"trace_compile_last", trace_compile_last, METH_VARARGS},
     {"trace_compile_run", trace_compile_run, METH_VARARGS},
+    {"trace_compile_repeat", trace_compile_repeat, METH_VARARGS},
     {NULL},
 };
 

@@ -422,7 +422,142 @@ trace_pass_work(PyObject *module, PyObject *args)
     return result;
 }
 
+/* ---- The compile zone (Include/internal/pycore_trace_zone.h) ----------- */
+
+static PyObject *
+zone_state(const _PyTraceZone *z)
+{
+    return Py_BuildValue("{s:n,s:I,s:n}", "used", (Py_ssize_t)z->used, "nchunks",
+                         (unsigned)z->nchunks, "retained", (Py_ssize_t)z->retained);
+}
+
+typedef struct {
+    uint32_t *items;
+    uint32_t len, cap;
+} zone_vector;
+
+/* trace_zone_vectors(nvec, items) -> dict: grow nvec vectors in one zone to
+   items entries each, round robin, so that each growth finds another
+   vector's block after its own.  "ok": every vector holds what was written,
+   is 16-byte aligned and zero past its length; "before", "after": the
+   zone's state before and after Reset. */
+static PyObject *
+trace_zone_vectors(PyObject *module, PyObject *args)
+{
+    unsigned int nvec, items;
+    if (!PyArg_ParseTuple(args, "II", &nvec, &items)) {
+        return NULL;
+    }
+    _PyTraceZone zone;
+    _PyTraceZone_Init(&zone);
+    zone_vector *v = PyMem_RawCalloc(nvec ? nvec : 1, sizeof(*v));
+    if (v == NULL) {
+        return PyErr_NoMemory();
+    }
+    int ok = 1;
+    for (unsigned i = 0; i < items && ok; i++) {
+        for (unsigned j = 0; j < nvec; j++) {
+            if (_PyTraceZone_Reserve(&zone, (void **)&v[j].items, &v[j].cap, v[j].len, 1,
+                                     sizeof(uint32_t)) < 0) {
+                ok = 0;
+                break;
+            }
+            v[j].items[v[j].len++] = i * nvec + j;
+        }
+    }
+    for (unsigned j = 0; j < nvec && ok; j++) {
+        ok = ((uintptr_t)v[j].items & 15) == 0;
+        for (uint32_t i = 0; i < v[j].cap && ok; i++) {
+            ok = v[j].items[i] == (i < v[j].len ? i * nvec + j : 0);
+        }
+    }
+    PyMem_RawFree(v);
+    PyObject *before = zone_state(&zone);
+    _PyTraceZone_Reset(&zone);
+    PyObject *after = zone_state(&zone);
+    _PyTraceZone_Fini(&zone);
+    return Py_BuildValue("{s:O,s:N,s:N}", "ok", ok ? Py_True : Py_False, "before", before,
+                         "after", after);
+}
+
+/* trace_zone_alloc(size) -> dict: one allocation of size bytes, dirtied,
+   then Reset and the same size again.  "zeroed", "aligned": of both;
+   "before", "after": the state with the block and after Reset. */
+static PyObject *
+trace_zone_alloc(PyObject *module, PyObject *arg)
+{
+    Py_ssize_t size = PyLong_AsSsize_t(arg);
+    if (size < 0) {
+        return NULL;
+    }
+    _PyTraceZone zone;
+    _PyTraceZone_Init(&zone);
+    int zeroed = 1, aligned = 1;
+    char *p = _PyTraceZone_Alloc(&zone, size);
+    if (p == NULL) {
+        return PyErr_NoMemory();
+    }
+    for (int round = 0; round < 2; round++) {
+        aligned &= ((uintptr_t)p & 15) == 0;
+        for (Py_ssize_t i = 0; i < size; i++) {
+            zeroed &= p[i] == 0;
+        }
+        memset(p, 0xA5, size);
+        if (round == 0) {
+            _PyTraceZone_Reset(&zone);
+            p = _PyTraceZone_Alloc(&zone, size);
+            if (p == NULL) {
+                return PyErr_NoMemory();
+            }
+        }
+    }
+    PyObject *before = zone_state(&zone);
+    _PyTraceZone_Reset(&zone);
+    PyObject *after = zone_state(&zone);
+    _PyTraceZone_Fini(&zone);
+    return Py_BuildValue("{s:O,s:O,s:N,s:N}", "zeroed", zeroed ? Py_True : Py_False,
+                         "aligned", aligned ? Py_True : Py_False, "before", before,
+                         "after", after);
+}
+
+/* trace_zone_rounds(rounds, bytes) -> [nchunks]: in each round, take bytes
+   in 1000-byte pieces, then Reset; the chunks each round ended with */
+static PyObject *
+trace_zone_rounds(PyObject *module, PyObject *args)
+{
+    unsigned int rounds;
+    Py_ssize_t bytes;
+    if (!PyArg_ParseTuple(args, "In", &rounds, &bytes)) {
+        return NULL;
+    }
+    _PyTraceZone zone;
+    _PyTraceZone_Init(&zone);
+    PyObject *list = PyList_New(0);
+    for (unsigned r = 0; list != NULL && r < rounds; r++) {
+        for (Py_ssize_t done = 0; done < bytes; done += 1000) {
+            if (_PyTraceZone_Alloc(&zone, 1000) == NULL) {
+                Py_CLEAR(list);
+                PyErr_NoMemory();
+                break;
+            }
+        }
+        PyObject *n = list == NULL ? NULL : PyLong_FromUnsignedLong(zone.nchunks);
+        if (n == NULL || PyList_Append(list, n) < 0) {
+            Py_XDECREF(n);
+            Py_CLEAR(list);
+            break;
+        }
+        Py_DECREF(n);
+        _PyTraceZone_Reset(&zone);
+    }
+    _PyTraceZone_Fini(&zone);
+    return list;
+}
+
 static PyMethodDef test_methods[] = {
+    {"trace_zone_vectors", trace_zone_vectors, METH_VARARGS},
+    {"trace_zone_alloc", trace_zone_alloc, METH_O},
+    {"trace_zone_rounds", trace_zone_rounds, METH_VARARGS},
     {"trace_optimize", trace_optimize, METH_VARARGS},
     {"trace_passes", trace_passes, METH_NOARGS},
     {"trace_pass_work", trace_pass_work, METH_VARARGS},

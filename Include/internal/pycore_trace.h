@@ -449,6 +449,11 @@ extern void _PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log);
 /* The thread's last log, or NULL */
 PyAPI_FUNC(const _PyTraceLog *) _PyTrace_LastLog(PyThreadState *tstate);
 
+/* The memory of the thread's compilations, which its recorder keeps between
+ * them, or NULL (pycore_trace_zone.h) */
+struct _PyTraceZone;
+PyAPI_FUNC(const struct _PyTraceZone *) _PyTrace_Zone(PyThreadState *tstate);
+
 /* The name of a status, for dumps and tests */
 PyAPI_FUNC(const char *) _PyTrace_StatusName(int status);
 

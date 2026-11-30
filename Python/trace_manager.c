@@ -550,7 +550,9 @@ _PyTrace_SideAbort(PyInterpreterState *interp, _PyCompiledTrace *parent, uint32_
     assert(cause > _PyTrace_CLOSED && cause < _PyTrace_STATUS_COUNT);
     mgr->aborts[cause]++;
     _PyTraceExitInfo *info = &parent->exits[exit];
-    info->side_aborts++;
+    /* A generator ends the exit's recordings at the first, as a loop's */
+    info->side_aborts = cause == _PyTrace_ABORT_GENERATOR && mgr->mode == _PyTRACE_ON
+                        ? _PyTRACE_MAX_ABORTS : info->side_aborts + 1;
     if (info->side_aborts >= _PyTRACE_MAX_ABORTS) {
         /* Blacklisted: the exit goes to the copy from now on */
         info->side_count = 0;

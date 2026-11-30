@@ -5992,8 +5992,10 @@ side_trace_info(_PyTrace *t)
     if (exits == NULL) {
         return NULL;
     }
-    return Py_BuildValue("{sisIsN}", "depth", (int)t->depth, "anchor", ct->anchor,
-                         "exits", exits);
+    return Py_BuildValue("{sisIsNsK}", "depth", (int)t->depth, "anchor", ct->anchor,
+                         "exits", exits, "iterations",
+                         (unsigned long long)(ct->iterations != NULL
+                                              ? (uint32_t)ct->iterations->count : 0));
 }
 
 /* trace_side_info(code, word) -> the tree of the trace linked at the

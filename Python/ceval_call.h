@@ -202,15 +202,6 @@ call_gather_words(PyValue *slots, const _PyIRWord *head, int first, int n,
     }
 }
 
-/* The view that the call helpers take of a callable that a call leaf
- * receives as a borrow (`%fn: B`): the helpers keep views as PyValue, and
- * they read and borrow the callable, never close it */
-static inline PyValue
-call_view(PyValueBorrow fn)
-{
-    return (PyValue){fn.bits};
-}
-
 /* The native vectorcall of a call, on its operands as they stand in their
  * homes: they are borrowed for the call, as a temporary cannot change and a
  * local's old value survives a write through its frame's proxy.  The caller
@@ -221,7 +212,7 @@ call_view(PyValueBorrow fn)
  * index of the keyword names in co_consts. */
 static inline Py_ALWAYS_INLINE PyValue
 call_vector_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 const _PyIRWord *head, PyValue callable, PyValue receiver,
+                 const _PyIRWord *head, PyValueBorrow callable, PyValue receiver,
                  int keywords)
 {
     _PyIRWord word = *head;
@@ -267,7 +258,7 @@ call_vector_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 Py_NO_INLINE PyValue
 _PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
-            const _PyIRWord *head, PyValue callable);
+            const _PyIRWord *head, PyValueBorrow callable);
 
 /* The native call of a specialized handler: the callee reads operands first
  * to the end of the call's operand list, copied to a C array that the callee
@@ -293,7 +284,7 @@ _PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
 static inline Py_ALWAYS_INLINE PyValue
 call_builtin_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     const _PyIRWord *head, _PyIRWord word,
-                    PyValue callable, int first)
+                    PyValueBorrow callable, int first)
 {
     PyCFunctionObject *func =
         (PyCFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
@@ -321,7 +312,7 @@ call_builtin_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * vectorcall, else its object vectorcall through the adapter. */
 static inline Py_ALWAYS_INLINE PyValue
 call_class_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  const _PyIRWord *head, _PyIRWord word, PyValue callable,
+                  const _PyIRWord *head, _PyIRWord word, PyValueBorrow callable,
                   int first)
 {
     int n = (int)IR_C(word) - first;
@@ -350,7 +341,7 @@ call_class_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
 static inline Py_ALWAYS_INLINE PyValue
 call_descriptor_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        const _PyIRWord *head, _PyIRWord word,
-                       PyValue callable, int first)
+                       PyValueBorrow callable, int first)
 {
     PyMethodDescrObject *descr =
         (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(callable);
@@ -488,7 +479,7 @@ _PyEval_RetireThreadFrameWithResult(PyThreadState *tstate,
  * moves out of its home and a local is counted.  expanded: callable is a
  * bound method, whose function is counted; the method stays in its home. */
 static inline Py_ALWAYS_INLINE PyValue
-call_exact_function(PyValue *slots, _PyIRWord word, PyValue callable,
+call_exact_function(PyValue *slots, _PyIRWord word, PyValueBorrow callable,
                     int expanded)
 {
     if (expanded) {
@@ -767,7 +758,7 @@ _PyRop_NewIterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * of an expanded call is not a form of it.  The null value is an error. */
 static inline Py_ALWAYS_INLINE PyValue
 call_new_generator(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   const _PyIRWord *head, _PyIRWord word, PyValue callable,
+                   const _PyIRWord *head, _PyIRWord word, PyValueBorrow callable,
                    int call_state)
 {
     assert(!(call_state & CALL_EXPANDED));
@@ -821,7 +812,7 @@ borrowed_word(PyObject *obj)
 /* The handlers' calls (call_run_*), after the binder
  * (eval_frame_push_and_init_code), which they use. */
 _PyCallResult _PyEval_call_bind_positional(
-    PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue, PyValue,
+    PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValue,
     const _PyBindPlan *);
 
 typedef struct {
@@ -1024,8 +1015,8 @@ call_skipped_operands(const PyValue *slots, const _PyIRWord *head,
  * views of the method, which its operand keeps alive until the call is
  * published or has pushed its frame, and which the call counts if it keeps
  * them.  Otherwise the receiver is NULL. */
-static inline Py_ALWAYS_INLINE PyValue
-call_expand_method(PyValue callable, int flags, PyValue *receiver)
+static inline Py_ALWAYS_INLINE PyValueBorrow
+call_expand_method(PyValueBorrow callable, int flags, PyValue *receiver)
 {
     *receiver = PyValue_NULL;
     if ((flags & CALL_SELF_PRESENT) ||
@@ -1034,7 +1025,7 @@ call_expand_method(PyValue callable, int flags, PyValue *receiver)
     }
     PyMethodObject *method = (PyMethodObject *)PyValue_AsKnownObjectBorrow(callable);
     *receiver = method->im_self;
-    return _PyIR_AdoptTemp(PyValue_FromObjectBorrow(method->im_func));
+    return PyValue_Borrow(PyValue_FromObjectBorrow(method->im_func));
 }
 
 /* The first argument that a CALL event reports, as a view: the receiver or
@@ -1056,12 +1047,12 @@ call_first_argument(const PyValue *slots, const _PyIRWord *head,
 
 _Py_COLD_FUNCTION int
 _PyEval_call_monitor(PyThreadState *tstate, _PyInterpreterFrame *frame,
-             _PyInstr *head, PyValue callable, PyValue first);
+             _PyInstr *head, PyValueBorrow callable, PyValue first);
 
 /* Whether callable is a plain Python function that a call may push a frame
  * for: PEP 523 is not hooked and it runs through _PyFunction_Vectorcall. */
 static inline Py_ALWAYS_INLINE int
-call_is_python_function(PyThreadState *tstate, PyValue callable)
+call_is_python_function(PyThreadState *tstate, PyValueBorrow callable)
 {
     if (!PyValue_IsObject(callable) || IS_PEP523_HOOKED(tstate)) {
         return 0;
@@ -1167,7 +1158,7 @@ _PyEval_call_publish_object(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * it, and the status is 0 with no child. */
 static inline Py_ALWAYS_INLINE _PyCallResult
 call_bind_core(PyThreadState *tstate, _PyInterpreterFrame *frame,
-               _PyInstr *head, PyValue callable, PyValue receiver,
+               _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                const _PyBindPlan *plan, PyObject *tuple,
                const _CallDict *items, int simple)
 {
@@ -1259,7 +1250,7 @@ call_bind_core(PyThreadState *tstate, _PyInterpreterFrame *frame,
         function = PyValue_DUP(callable);
     }
     else {
-        function = callable;
+        function = slots[IR_B(word)];
         slots[IR_B(word)] = PyValue_NULL;
     }
     _PyInterpreterFrame *target;
@@ -1352,17 +1343,17 @@ call_bind_core(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 Py_NO_INLINE _PyCallResult
 _PyEval_call_bind_positional(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                     _PyInstr *head, PyValue callable, PyValue receiver,
+                     _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                      const _PyBindPlan *plan);
 
 Py_NO_INLINE _PyCallResult
 _PyEval_call_push_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 _PyInstr *head, PyValue callable, PyValue receiver,
+                 _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                  int keywords);
 
 Py_NO_INLINE _PyCallResult
 _PyEval_call_run_instrumented_result(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                             _PyInstr *head, _PyIRWord word, PyValue callable,
+                             _PyInstr *head, _PyIRWord word, PyValueBorrow callable,
                              PyValue first, PyValue result, int flags,
                              int keywords);
 
@@ -1379,7 +1370,7 @@ call_run(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *head,
     _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*head);
     PyValue *slots = _PyFrame_Slots(frame);
     PyValue receiver;
-    PyValue callable = call_expand_method(slots[IR_B(word)], flags, &receiver);
+    PyValueBorrow callable = call_expand_method(PyValue_Borrow(slots[IR_B(word)]), flags, &receiver);
     int instrumented = (flags & CALL_INSTRUMENTED) != 0;
     PyValue first = PyValue_NULL;
     if (Py_UNLIKELY(instrumented)) {
@@ -1461,7 +1452,7 @@ _PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValueBorrow fn, const _PyIRWord *head)
 {
     PyValue receiver;
-    PyValue callable = call_expand_method(call_view(fn), rop_call_self_state(frame, head),
+    PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
                                           &receiver);
     if (!call_is_python_function(tstate, callable)) {
         return false;

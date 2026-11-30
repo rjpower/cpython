@@ -1055,7 +1055,7 @@ _PyEval_SwitchResolve(PyThreadState *tstate, _PyInterpreterFrame *frame)
  * that left the stack without going on at the switch word: a consumer that
  * a generator returned to by its completion (gen_return) leaves one. */
 static int
-redirect_thread(PyThreadState *ts)
+redirect_thread(PyThreadState *ts, int keep_units)
 {
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)ts;
     _PyInterpreterFrame *top = ts->current_frame;
@@ -1083,7 +1083,9 @@ redirect_thread(PyThreadState *ts)
         _PyInstr *real = f->return_pc == &_PyEval_SwitchWord
             ? switch_pop(impl, f) : f->return_pc;
         f->return_pc = real;
-        if (child->owner == FRAME_OWNED_BY_INTERPRETER || _PyEval_SwitchSkips(f)) {
+        if (child->owner == FRAME_OWNED_BY_INTERPRETER ||
+            (keep_units && _PyEval_SwitchSkips(f)))
+        {
             continue;
         }
         items[--n] = (struct _PyEvalSwitch){f, real};
@@ -1098,11 +1100,17 @@ redirect_thread(PyThreadState *ts)
 }
 
 int
+_PyEval_RedirectThread(PyThreadState *ts)
+{
+    return redirect_thread(ts, 0);
+}
+
+int
 _PyEval_RedirectFrames(PyInterpreterState *interp)
 {
     int err = 0;
     _Py_FOR_EACH_TSTATE_BEGIN(interp, ts) {
-        if (redirect_thread(ts) < 0) {
+        if (redirect_thread(ts, 1) < 0) {
             err = -1;
             break;
         }

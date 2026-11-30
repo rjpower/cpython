@@ -74,6 +74,8 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_REFUSED] = "refused",
     [_PyTrace_ABORT_BACKEND] = "backend",
     [_PyTrace_ABORT_FRAME] = "frame",
+    [_PyTrace_ABORT_CALL] = "call",
+    [_PyTrace_ABORT_THRASH] = "thrash",
 };
 
 static const char *const event_names[] = {
@@ -199,7 +201,11 @@ _PyTrace_StartSide(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* Recording ends with status: the bit clears, the log takes its final form
  * and goes to _PyTrace_Recorded().  A generator frame stays in the observing
- * evaluator (_PyEval_SwitchesLoop()); the next poll moves it back. */
+ * evaluator (_PyEval_SwitchesLoop()), and so would every frame below it, for
+ * the rest of their activations (the generators kernel ran its whole loop
+ * there, 1.95 times the instructions of tracing off): the frames below go to
+ * the switch word, so that each goes on in the evaluator its code asks for
+ * when its child returns. */
 static int
 end_recording(PyThreadState *tstate, _PyTraceRecorder *rec, int status)
 {
@@ -210,7 +216,11 @@ end_recording(PyThreadState *tstate, _PyTraceRecorder *rec, int status)
     rec->log.status = status;
     _PyInterpreterFrame *current = tstate->current_frame;
     if (current != NULL && current->owner == FRAME_OWNED_BY_GENERATOR) {
-        _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
+        if (_PyEval_RedirectThread(tstate) < 0) {
+            /* Out of memory: the frames stay where they are, which is
+             * slow but correct */
+            PyErr_Clear();
+        }
     }
     _PyTrace_Recorded(tstate, &rec->log);
     return 1;
@@ -280,8 +290,8 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
  * _PyTrace_RECORDING with *event and *code set; *code is -1 for a word that
  * a residual callee runs, which is not logged. */
 static int
-frame_event(_PyTraceRecorder *rec, _PyInterpreterFrame *frame, int *event,
-            int *code)
+frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *frame,
+            int *event, int *code)
 {
     int d = rec->depth;
     if (frame == rec->stack[d]) {
@@ -339,6 +349,15 @@ frame_event(_PyTraceRecorder *rec, _PyInterpreterFrame *frame, int *event,
     if (_PyCode_IsObserved(callee)) {
         return _PyTrace_ABORT_OBSERVED;
     }
+    /* Until traces inline calls, a call into Python code costs a nested
+     * activation of the evaluator, dearer than the interpreter's own frame
+     * push (instructions per loop, tracing on over off: spectral_norm 1.58,
+     * float 1.27, logging_silent 1.50, deepcopy_memo 1.32): in the default
+     * mode a loop that calls Python is not traced.  The test modes trace
+     * every call. */
+    if (tstate->interp->ceval.trace->mode == _PyTRACE_ON) {
+        return _PyTrace_ABORT_CALL;
+    }
     /* A callee whose code the table has no room for is residual too, and
      * its entry names no code */
     int k = code_index(&rec->log, callee, frame_func_version(frame));
@@ -387,7 +406,7 @@ _PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return end_recording(tstate, rec, _PyTrace_ABORT_PENDING);
     }
     int event = _PyTrace_EVENT_NONE, code = 0;
-    int status = frame_event(rec, frame, &event, &code);
+    int status = frame_event(tstate, rec, frame, &event, &code);
     if (status != _PyTrace_RECORDING) {
         return end_recording(tstate, rec, status);
     }

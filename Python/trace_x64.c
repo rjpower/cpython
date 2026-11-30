@@ -1692,6 +1692,12 @@ lower(compiler *c, _PyTraceRef k)
         case _PyTRACE_OP_trace_Loop:
             emit_moves_to_phis(c, 0);
             bind(c, c->loop_label);
+            if (c->trace->iterations != NULL) {
+                /* inc dword [rip + iterations]: one pass of the header */
+                byte(c, 0xFF);
+                byte(c, 0x05);
+                rel32_to(c, -1, (uintptr_t)c->trace->iterations);
+            }
             return;
         case _PyTRACE_OP_trace_Phi:
             return;
@@ -2093,6 +2099,9 @@ _PyCompiledTrace_Free(_PyCompiledTrace *trace)
         }
     }
     PyMem_RawFree(trace->exits);
+    if (trace->iterations != NULL) {
+        _PyTrace_SlotFree(_PyInterpreterState_GET(), trace->iterations);
+    }
     for (uint32_t i = 0; i < trace->ninlined; i++) {
         Py_DECREF(trace->inlined[i]);
     }
@@ -2249,6 +2258,15 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     if (!c.failed) {
         intervals(&c);
         allocate(&c);
+    }
+    if (!c.failed && c.loop != UINT32_MAX && !ir->kernel) {
+        t->iterations = _PyTrace_SlotAlloc(_PyInterpreterState_GET());
+        if (t->iterations == NULL) {
+            compile_error(&c, "no counter slot for the trace");
+        }
+        else {
+            t->iterations->count = 0;
+        }
     }
     if (!c.failed) {
         /* Exits are counted as they are emitted; the stress state's bytes

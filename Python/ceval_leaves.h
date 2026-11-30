@@ -582,7 +582,7 @@ static inline PyValue
 _PyRop_CallBuiltinValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
                          PyValueBorrow fn, const _PyIRWord *head)
 {
-    return call_builtin_values(tstate, frame, head, head[0], call_view(fn),
+    return call_builtin_values(tstate, frame, head, head[0], fn,
                                rop_call_first(frame, head));
 }
 
@@ -590,7 +590,7 @@ static inline PyValue
 _PyRop_CallClassValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        PyValueBorrow fn, const _PyIRWord *head)
 {
-    return call_class_values(tstate, frame, head, head[0], call_view(fn),
+    return call_class_values(tstate, frame, head, head[0], fn,
                              rop_call_first(frame, head));
 }
 
@@ -598,7 +598,7 @@ static inline PyValue
 _PyRop_CallDescriptorValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             PyValueBorrow fn, const _PyIRWord *head)
 {
-    return call_descriptor_values(tstate, frame, head, head[0], call_view(fn),
+    return call_descriptor_values(tstate, frame, head, head[0], fn,
                                   rop_call_first(frame, head));
 }
 

@@ -11,6 +11,7 @@ prints the same lines in every run; under PYTHON_TRACE=always its loop's
 trace inlined the call (it holds a frame.Allocate) and ran.
 """
 
+import ast
 import textwrap
 import unittest
 
@@ -366,6 +367,34 @@ class InlineTests(unittest.TestCase):
                 print("recursion error")
             print(deep(50))
         """)
+
+    def test_reclamation_waits_for_the_running_trace(self):
+        # A residual call from the inlined callee unlinks the trace and
+        # asks for reclamation while the trace's code is on the stack: the
+        # trace is freed only once the loop is out of it
+        got = run("""
+            SEEN = []
+            def probe(x):
+                if x == 300:
+                    for e in t.trace_entries(loop.__code__):
+                        t.trace_unlink(loop.__code__, e[0], 2)
+                    t.trace_reclaim()
+                    SEEN.append(t.trace_info()[2])
+                return 1
+            def f(x):
+                return x + probe(x=x)
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s += f(i)
+                return s
+            print(loop(200))
+            print(loop(500))
+            t.trace_reclaim()
+            print((SEEN, t.trace_info()[2]))
+        """, "always")
+        self.assertEqual(got[:2], [str(sum(range(200)) + 200), str(sum(range(500)) + 500)])
+        self.assertEqual(ast.literal_eval(got[2]), ([1], 0))
 
     def test_refcounts_balanced(self):
         self.check("""

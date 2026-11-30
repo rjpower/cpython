@@ -688,6 +688,27 @@ COPIES = COVERAGE + """
     class Sub(list):
         pass
 
+    def member(n, c, item):
+        r = 0
+        for i in range(n):
+            if item in c:
+                r += 1
+        return r
+
+    class Truthy:
+        def __bool__(self):
+            return True
+
+    def temporaries(n, o):
+        return [(o, i)[0] for i in range(n)]
+
+    def truth(n, x):
+        r = 0
+        for i in range(n):
+            if x:
+                r += 1
+        return r
+
     def subclass_walk(n, o):
         r = None
         for x in Sub([o] * n):
@@ -699,6 +720,24 @@ COPIES = COVERAGE + """
 """
 
 
+def check_loop(case, call, balance, arm):
+    """call's loop compiles with arm in its trace, and balance's runs give
+    the result with the watched object's count unchanged"""
+    fn = call.partition(",")[0]
+    got = child(textwrap.dedent(COPIES) + textwrap.dedent(f"""
+        out = probe({call})
+        r = balance({fn}, {balance})
+        print(repr((out['trace'] is not None, out['why'],
+                    {arm!r} in (out['trace'] or ''), r)))
+    """))
+    compiled, why, has_arm, (right, entered, delta) = got
+    case.assertTrue(compiled, why)
+    case.assertTrue(has_arm)
+    case.assertTrue(right)
+    case.assertGreater(entered, 0)
+    case.assertEqual(delta, 0)
+
+
 @JIT
 class CopyTests(unittest.TestCase):
     """Rows that pass a struct by pointer to a slot, a span that may hold
@@ -706,19 +745,7 @@ class CopyTests(unittest.TestCase):
     interpreter's result and keep counts balanced (rop_trace_ops)"""
 
     def check(self, call, balance, arm):
-        fn = call.partition(",")[0]
-        got = child(textwrap.dedent(COPIES) + textwrap.dedent(f"""
-            out = probe({call})
-            r = balance({fn}, {balance})
-            print(repr((out['trace'] is not None, out['why'],
-                        {arm!r} in (out['trace'] or ''), r)))
-        """))
-        compiled, why, has_arm, (right, entered, delta) = got
-        self.assertTrue(compiled, why)
-        self.assertTrue(has_arm)
-        self.assertTrue(right)
-        self.assertGreater(entered, 0)
-        self.assertEqual(delta, 0)
+        check_loop(self, call, balance, arm)
 
     def test_poly_method_recipe_in_a_slot(self):
         # leaf.poly_method writes the recipe of the receiver's row to a
@@ -755,6 +782,39 @@ class CopyTests(unittest.TestCase):
         # which the out slot holds
         self.check("subclass_walk, 100, 1",
                    "(100, o := object()), 1000, o, o", "ForIter.Indexed")
+
+
+@JIT
+class LeafCaseTests(unittest.TestCase):
+    """A leaf whose cases reach a common exit and whose raise is cold: the
+    case trail settles the case, and the trace guards the raise"""
+
+    def check(self, call, balance, arm):
+        check_loop(self, call, balance, arm)
+
+    def test_set_contains(self):
+        self.check("member, 100, {1}, 1",
+                   "(100, {o := object()}, o), 1000, o, 1000", "TestBranch.Set")
+
+    def test_sequence_contains(self):
+        self.check("member, 100, (1, 2), 2",
+                   "(100, (1, o := object()), o), 1000, o, 1000", "TestBranch.Sequence")
+
+    def test_dict_contains(self):
+        self.check("member, 100, {1: 2}, 1",
+                   "(100, {(o := object()): 2}, o), 1000, o, 1000", "TestBranch.Dict")
+
+    def test_list_append_after_a_take(self):
+        # leaf.list_append's allocation failure is a case the arm does not
+        # name; after the take of a temporary it leaves by a continuation
+        self.check("temporaries, 100, 1",
+                   "(100, o := object()), 1000, o, [o] * 1000", "AddElement.Append")
+
+    def test_slot_truth(self):
+        # leaf.slot_truth's cases are value_truth's (BranchTruth.Generic),
+        # whose word adapts too soon for a test's loop to log it
+        self.check("truth, 100, Truthy()",
+                   "(100, o := Truthy()), 1000, o, 1000", "BranchTruth.Slot")
 
 
 class EvalModeTests(unittest.TestCase):

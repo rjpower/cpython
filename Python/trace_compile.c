@@ -2330,10 +2330,12 @@ settle(compiler *c, int first, int n)
         }
         live++;
         last_live = i;
-        trails &= e->trail != _PyTRACE_TPL_NO_TRAIL;
         if (e->freq != 2) {
+            /* A cold edge (a leaf's raise) has no trail: the trace guards
+             * against it whichever case the trail gives */
             hot++;
             last_hot = i;
+            trails &= e->trail != _PyTRACE_TPL_NO_TRAIL;
         }
     }
     if (live == 1) {
@@ -2342,7 +2344,7 @@ settle(compiler *c, int first, int n)
     if (hot == 1) {
         return last_hot;
     }
-    if (live > 1 && trails && c->ncases < c->entry->ncases) {
+    if (hot > 1 && trails && c->ncases < c->entry->ncases) {
         int t = c->entry->cases[c->ncases++];
         for (int i = 0; i < n; i++) {
             const _PyTraceTplEdge *e = TPL_EDGE(c->tpl, first + i);
@@ -2542,12 +2544,13 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
             return refuse(c, "a case of %s not followed has a second payload word",
                           info->name);
         }
-        /* A row that runs Python, and a call after one or with a
-           post-action case it does not follow, leave by the cases they do
-           not follow through a continuation (Calls into Python) */
+        /* A row that runs Python, and a call after one, after the word's
+           effects or with a post-action case it does not follow, leave by
+           the cases they do not follow through a continuation (Calls into
+           Python) */
         int python = python_row(op->op);
         int post = post_action_untaken(c, op->aux, op->flags, chosen);
-        int returned = python || ((c->python || post) &&
+        int returned = python || ((c->python || c->effect || post) &&
                                   info->lowering == _PyTRACE_LOWER_CALL);
         if (post && !returned) {
             return refuse(c, "a post-action case not taken of %s, which is not a call",

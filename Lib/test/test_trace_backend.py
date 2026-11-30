@@ -762,6 +762,34 @@ class FrameTraceTests(unittest.TestCase):
         boxed = capi.trace_code_info(t)["exits"][0] == 0
         self.assertEqual(result, (10, 2**62 if boxed else None))
 
+    def test_compare_in_a_snapshot_is_not_fused_with_its_guard(self):
+        """A compare whose Bool a snapshot names is materialized, though the
+        guard that follows is its only operand use"""
+        for left, right in ((5, 3), (3, 5)):
+            with self.subTest(left=left, right=right):
+                ins, snaps, head, jump = loop_trace([
+                    I("trace.Const", imm=left, rep="i64"),
+                    I("trace.Const", imm=right, rep="i64"),
+                    I("arith.Lt", 3, 4),
+                ])
+                lt = 5
+                # The guard on the compare follows it at once; its exit
+                # (snapshot 0) restores the Bool to its slot
+                at = lt + 1
+                shifted = []
+                for d in ins[at:]:
+                    d = dict(d)
+                    d["args"] = tuple(a + 1 if a >= at else a for a in d.get("args", ()))
+                    shifted.append(d)
+                ins[at:] = [I("trace.Guard", lt, snap=0)] + shifted
+                for snap in snaps:
+                    snap["homes"] = [(slot, v + 1 if v >= at else v)
+                                     for slot, v in snap.get("homes", ())]
+                t = capi.trace_compile(ins, snaps, h.__code__, head)
+                result, entered = capi.trace_run(t, h, jump, (10, None, 1.0))
+                self.assertEqual(entered, 1)
+                self.assertEqual(result, (10, left < right))
+
     def test_release_closed(self):
         "An owner the interpreter state does not hold is closed at the exit"
         result, _ = self.run_h([

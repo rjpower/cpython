@@ -692,6 +692,16 @@ use_at(compiler *c, _PyTraceRef v, uint32_t at)
     }
 }
 
+/* A use of v, in an operand or a snapshot, for test_done: whether the Bool
+ * has other readers than the guard that follows it (saturating) */
+static void
+count_use(compiler *c, _PyTraceRef v)
+{
+    if (c->uses[v] != UINT16_MAX) {
+        c->uses[v]++;
+    }
+}
+
 /* The intervals: from each value's definition to its last use or snapshot
  * reference; a value defined before the loop and used in it, and a phi,
  * live to the backedge (position nins) */
@@ -718,7 +728,7 @@ intervals(compiler *c)
             else {
                 use_at(c, args[i], k);
             }
-            c->uses[args[i]]++;
+            count_use(c, args[i]);
         }
         if (ins->op == _PyTRACE_OP_trace_Phi) {
             use_at(c, (_PyTraceRef)k, n);
@@ -729,9 +739,11 @@ intervals(compiler *c)
             const _PyTraceSnap *s = &ir->snaps[ins->snap];
             for (uint32_t h = 0; h < s->nhomes; h++) {
                 use_at(c, ir->homes[s->homes + h].value, at);
+                count_use(c, ir->homes[s->homes + h].value);
             }
             for (uint32_t r = 0; r < s->nreleases; r++) {
                 use_at(c, ir->releases[s->releases + r], at);
+                count_use(c, ir->releases[s->releases + r]);
             }
         }
     }

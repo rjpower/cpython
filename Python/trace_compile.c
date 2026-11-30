@@ -2160,7 +2160,10 @@ emit_side(compiler *c)
     c->frame = emit(c, _PyTRACE_OP_trace_Frame, _PyTRACE_REP_NONE, 0, 0, _PyTRACE_NO_REF,
                     _PyTRACE_NO_SNAP, 0, 0, NULL, 0);
     for (int slot = 0; slot < c->nslots; slot++) {
-        if (c->read_first[slot] || c->written[slot]) {
+        if (c->cleared[slot]) {
+            c->home[slot] = konst(c, _PyTRACE_REP_WORD, 0);
+        }
+        else if (c->read_first[slot] || c->written[slot]) {
             c->home[slot] = load_home(c, slot, c->tag[slot], c->written[slot]);
             if (failed(c)) {
                 return -1;
@@ -2170,7 +2173,7 @@ emit_side(compiler *c)
     /* A written home's load took the slot's count: exits write it back
      * until the trace writes the home */
     for (int slot = 0; slot < c->nslots; slot++) {
-        if (c->written[slot]) {
+        if (c->written[slot] && !c->cleared[slot]) {
             set_home(c, slot, c->home[slot]);
         }
     }
@@ -2303,9 +2306,14 @@ _PyTrace_CompileLog(PyThreadState *tstate, const _PyTraceLog *log, char *why, si
         if (!c.written[slot] || h == _PyTRACE_NO_REF) {
             continue;
         }
-        /* A side trace carries nothing round a loop */
-        c.cleared[slot] = !c.side && is_const(&c, h) && ir->ins[h].rep == _PyTRACE_REP_WORD &&
-                          const_value(&c, h) == 0;
+        /* A loop's temporary that is NULL at the iteration's end is NULL at
+           the header.  A side trace carries nothing round a loop; a
+           temporary it writes before it reads is dead at its start, and a
+           dead temporary is NULL (a word writes a temporary without closing
+           it) */
+        c.cleared[slot] = c.side ? !c.read_first[slot] && slot >= _PyCode_IRFixed(c.code)
+                                 : is_const(&c, h) && ir->ins[h].rep == _PyTRACE_REP_WORD &&
+                                   const_value(&c, h) == 0;
         /* A home the iteration writes before it reads it has no logged tag:
            its entry is guarded with the kind of the value the iteration
            leaves there, so that the phi has one kind round the loop */

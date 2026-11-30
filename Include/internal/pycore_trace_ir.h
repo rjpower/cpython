@@ -8,6 +8,7 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include <assert.h>
 #include <stdint.h>
 #include "pycore_trace_ops.h"       // _PyTraceOpId, _PyTraceFieldId
 
@@ -23,7 +24,7 @@ extern "C" {
    trace (pycore_trace_facts.h).
 
    An op with cases (arith.AddChecked, val.FloatWord, a row called out of
-   line that has cases) follows one case, imm: its result is that case's
+   line that has cases) follows one case, its `ncase`: its result is that case's
    payload, and every other case leaves through the instruction's snapshot,
    the guard fused into the op (jit.md 6.4).  trace.Loop marks the loop
    header, and the trace.Phi instructions after it name the value each
@@ -258,11 +259,12 @@ typedef struct {
     uint32_t args;          // the first operand in _PyTraceIR.operands
     _PyTraceRef keeper;     // _PyTRACE_OWN_BORROWED: what keeps the value alive
     uint16_t field;         // field ops: _PyTraceFieldId
-    /* trace.Const: the value (a double as its bits); a field op of an
-     * array field without an index operand: the constant index, or -1 for
-     * the member itself (an inline field's address, an array's pointer); an
-     * op with cases: the case it follows; trace.Arg, trace.Result: the
-     * index; obj.AddressAt: the byte offset */
+    /* The immediate, which the op's view names: trace.Const `value` (a
+     * double as its bits); a field op of an array field without an index
+     * operand, `at`: the constant index, or -1 for the member itself (an
+     * inline field's address, an array's pointer); an op with cases,
+     * `ncase`: the case it follows; trace.Arg and trace.Result, `index`.
+     * Readers use the view, not this field. */
     int64_t imm;
 } _PyTraceIns;
 
@@ -442,8 +444,20 @@ PyAPI_FUNC(int) _PyTraceIR_Continue(_PyTraceIR *ir, uint16_t snap, const _PyTrac
  * -1 with ir->error set on failure */
 PyAPI_FUNC(int) _PyTraceIR_Elide(_PyTraceIR *ir, _PyTraceRef cond, int want);
 
+/* The case that an instruction follows: of an op with cases, its `ncase`;
+ * else 0.  For code that reads every op alike (an op's view names it). */
+static inline int64_t
+_PyTraceIR_Case(const _PyTraceIns *ins)
+{
+    return _PyTrace_Ops[ins->op].ncases > 1 ? ins->imm : 0;
+}
+
+/* The operands of an instruction, in order, whatever its op: for the walker,
+ * the rewriter, compaction, dumps and the out-of-line call, which treat
+ * every op alike.  Code that reads an op's operands takes its view
+ * (_PyTraceV_<op>_of, pycore_trace_views.h) and reads them by name. */
 static inline const _PyTraceRef *
-_PyTraceIR_Args(const _PyTraceIR *ir, const _PyTraceIns *ins)
+_PyTraceIR_Operands(const _PyTraceIR *ir, const _PyTraceIns *ins)
 {
     return &ir->operands[ins->args];
 }
@@ -657,16 +671,19 @@ _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
 /* ---- Fields, for the optimizer and the verifier ------------------------- */
 
 /* The memory a field op reaches: field of object obj, element index (a
- * value) or imm (a constant; -1 the member itself) */
+ * value) or at (a constant; -1 the member itself) */
 typedef struct {
     uint16_t field;
     _PyTraceRef obj;
-    _PyTraceRef index;      // _PyTRACE_NO_REF: the constant imm
-    int64_t imm;
+    _PyTraceRef index;      // _PyTRACE_NO_REF: the constant at
+    int64_t at;
 } _PyTraceAccess;
 
 /* The access of field op k (obj.LoadField, obj.StoreField, obj.InitField) */
 PyAPI_FUNC(_PyTraceAccess) _PyTraceIR_Access(const _PyTraceIR *ir, uint32_t k);
+
+/* The value that field op k (obj.StoreField, obj.InitField) stores */
+PyAPI_FUNC(_PyTraceRef) _PyTraceIR_StoredValue(const _PyTraceIR *ir, uint32_t k);
 
 /* Whether two accesses of a field may reach the same memory (jit.md 6.8,
  * pass 4): the same object at equal or unknown indices, or different
@@ -722,6 +739,17 @@ PyAPI_FUNC(int) _PyTraceIR_Write(FILE *out, const _PyTraceIR *ir);
 PyAPI_FUNC(int) _PyTrace_OpNamed(const char *name);
 /* The field named name ("Frame.slots"), or -1 */
 PyAPI_FUNC(int) _PyTrace_FieldNamed(const char *name);
+
+/* The views and builders of the ops (generated from the op table) */
+#include "pycore_trace_views.h"
+
+/* Set the backedge value of phi k, which is known when the loop is done */
+static inline void
+_PyTraceIR_SetPhiBack(_PyTraceIR *ir, uint32_t k, _PyTraceRef back)
+{
+    assert(ir->ins[k].op == _PyTRACE_OP_trace_Phi);
+    ir->operands[ir->ins[k].args + 1] = back;
+}
 
 #ifdef __cplusplus
 }

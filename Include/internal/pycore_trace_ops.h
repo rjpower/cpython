@@ -36,7 +36,6 @@ typedef enum {
     _PyTRACE_OP_trace_PollGuard,
     _PyTRACE_OP_trace_Exit,
     _PyTRACE_OP_trace_Flush,
-    _PyTRACE_OP_trace_CallResidual,
     _PyTRACE_OP_trace_CStackOk,
     _PyTRACE_OP_trace_Link,
     _PyTRACE_OP_trace_Arg,

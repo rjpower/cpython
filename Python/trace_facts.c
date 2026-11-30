@@ -67,6 +67,7 @@ int
 _PyTraceFacts_Build(_PyTraceFacts *f, const _PyTraceIR *ir)
 {
     if (_PyTraceFacts_Init(f, ir) < 0) {
+        _PyTraceFacts_Fini(f);
         return -1;
     }
     for (uint32_t k = 0; k < ir->nins; k++) {

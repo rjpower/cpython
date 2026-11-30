@@ -21,7 +21,10 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
     _PyTraceIR *out = _PyTraceIR_New(ir->kernel);
     _PyTraceRef *to = PyMem_RawMalloc((ir->nins + 1) * sizeof(_PyTraceRef));
     uint16_t *snap_to = PyMem_RawMalloc((ir->nsnaps + 1) * sizeof(uint16_t));
-    _PyTraceOpt *opt = out == NULL ? NULL : _PyTraceOpt_New(out, passes);
+    /* The builder's facts, of each instruction it emits */
+    _PyTraceFacts facts;
+    _PyTraceFacts_Init(&facts, out != NULL ? out : ir);
+    _PyTraceOpt *opt = out == NULL ? NULL : _PyTraceOpt_New(out, passes, &facts);
     if (to == NULL || snap_to == NULL || opt == NULL) {
         goto fail;
     }
@@ -63,6 +66,11 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
         if (to[k] == _PyTRACE_NO_REF) {
             goto fail;
         }
+        while (facts.n < out->nins) {
+            if (_PyTraceFacts_Add(&facts, facts.n) < 0) {
+                goto fail;
+            }
+        }
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
         if (ir->ins[k].op == _PyTRACE_OP_trace_Phi) {
@@ -72,11 +80,13 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
     }
     *stats = *_PyTraceOpt_Stats(opt);
     _PyTraceOpt_Free(opt);
+    _PyTraceFacts_Fini(&facts);
     PyMem_RawFree(to);
     PyMem_RawFree(snap_to);
     return out;
 fail:
     _PyTraceOpt_Free(opt);
+    _PyTraceFacts_Fini(&facts);
     _PyTraceIR_Free(out);
     PyMem_RawFree(to);
     PyMem_RawFree(snap_to);
@@ -110,11 +120,11 @@ describe_ins(const _PyTraceIR *ir, uint32_t k)
         return NULL;
     }
     return Py_BuildValue(
-        "{s:s,s:N,s:L,s:i,s:z,s:s,s:s,s:s,s:i}",
+        "{s:s,s:N,s:L,s:i,s:z,s:s,s:s,s:i}",
         "op", _PyTrace_Ops[ins->op].name, "args", args, "imm", (long long)ins->imm,
         "snap", ins->snap == _PyTRACE_NO_SNAP ? -1 : (int)ins->snap,
         "field", field_op ? _PyTrace_Fields[ins->field].name : NULL,
-        "rep", _PyTestCapi_TraceReps[ins->rep], "kind", _PyTestCapi_TraceKinds[ins->kind],
+        "rep", _PyTestCapi_TraceReps[ins->rep],
         "own", _PyTestCapi_TraceOwns[ins->own],
         "keeper", ins->keeper == _PyTRACE_NO_REF ? -1 : (int)ins->keeper);
 }

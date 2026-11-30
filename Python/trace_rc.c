@@ -37,7 +37,8 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, _PyTraceRef v, uint3
                 continue;
         }
         if (ins->rep == _PyTRACE_REP_WORD && (ins->own == _PyTRACE_OWN_UNCOUNTED ||
-                                              ins->kind == _PyTRACE_KIND_IMMORTAL)) {
+                                              _PyTraceFacts_Uncounted(_PyTracePass_Facts(p),
+                                                                      v, from))) {
             return 1;
         }
         if (ins->rep == _PyTRACE_REP_WORD && ins->own == _PyTRACE_OWN_OWNED) {

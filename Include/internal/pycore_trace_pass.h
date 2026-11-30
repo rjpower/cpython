@@ -324,7 +324,9 @@ PyAPI_FUNC(int) _PyTracePasses_RunOne(_PyTraceIR **ir, const char *name,
  * field, or for a trace.Guard that an earlier guard proves, that guard
  * (recorded as elided).  NO_REF with ir->error set on failure. */
 typedef struct _PyTraceOpt _PyTraceOpt;
-PyAPI_FUNC(_PyTraceOpt *) _PyTraceOpt_New(_PyTraceIR *ir, unsigned passes);
+/* facts: the builder's, which it keeps of each instruction it emits */
+PyAPI_FUNC(_PyTraceOpt *) _PyTraceOpt_New(_PyTraceIR *ir, unsigned passes,
+                                          const _PyTraceFacts *facts);
 PyAPI_FUNC(void) _PyTraceOpt_Free(_PyTraceOpt *opt);
 PyAPI_FUNC(_PyTraceRef) _PyTraceOpt_Emit(_PyTraceOpt *opt, const _PyTraceIns *proto,
                                          const _PyTraceRef *args);

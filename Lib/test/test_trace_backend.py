@@ -218,7 +218,7 @@ class KernelTests(unittest.TestCase):
         before = sys.getrefcount(marker)
         ins = [
             I("trace.Arg", imm=0, rep="ptr"),                     # 0 list
-            I("trace.Arg", imm=1, rep="word", kind="object",
+            I("trace.Arg", imm=1, rep="word",
               own="borrowed", keeper=0),                           # 1 marker
             I("obj.LoadField", 0, field="List.size"),             # 2 size
             I("trace.Const", imm=0, rep="size"),                  # 3
@@ -260,8 +260,7 @@ class KernelTests(unittest.TestCase):
             I("arith.Lt", 5, 0),                                   # 8
             I("trace.Guard", 8, snap=0),                           # 9
             I("arith.Add", 5, 3),                                  # 10
-            I("leaf.box_i64", 10, imm=0, snap=0, own="owned",
-              kind="object"),                                      # 11
+            I("leaf.box_i64", 10, imm=0, snap=0, own="owned"),  # 11
             I("own.Close", 11, snap=0),                            # 12
             I("arith.Add", 5, 2),                                  # 13
             I("arith.Add", 6, 2),                                  # 14
@@ -698,9 +697,9 @@ def loop_trace(a_ins, a_home="home"):
     head, add, jump = words_of(h)
     ins = [
         I("trace.Frame"),                                                  # 0
-        I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["i"], kind="int",
+        I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["i"],
           own="uncounted"),                                                # 1
-        I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["n"], kind="int",
+        I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["n"],
           own="uncounted"),                                                # 2
     ]
     ins += a_ins                    # numbered from 3; snapshot 4 has no homes
@@ -900,7 +899,7 @@ class FrameTraceTests(unittest.TestCase):
     def test_owned_stored(self):
         result, t = self.run_h([
             I("trace.Const", imm=2**62, rep="i64"),
-            I("leaf.box_i64", 3, imm=0, snap=4, own="owned", kind="object"),
+            I("leaf.box_i64", 3, imm=0, snap=4, own="owned"),
         ])
         # A stress mode may take the call's exit (exit 0), before the int
         # exists
@@ -939,7 +938,7 @@ class FrameTraceTests(unittest.TestCase):
         "An owner the interpreter state does not hold is closed at the exit"
         result, _ = self.run_h([
             I("trace.Const", imm=2**62, rep="i64"),
-            I("leaf.box_i64", 3, imm=0, snap=4, own="owned", kind="object"),
+            I("leaf.box_i64", 3, imm=0, snap=4, own="owned"),
         ], a_home="release")
         self.assertEqual(result, (10, None))
 

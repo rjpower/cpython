@@ -45,13 +45,10 @@ name_index(PyObject *value, const char *const *names, const char *what)
 
 const char *const _PyTestCapi_TraceReps[] = {
     "none", "word", "ptr", "i64", "bool", "scaled", "size", "f64", NULL};
-const char *const _PyTestCapi_TraceKinds[] = {
-    "any", "int", "float", "index", "object", "immortal", NULL};
 const char *const _PyTestCapi_TraceOwns[] = {
     "none", "owned", "borrowed", "uncounted", NULL};
 const char *const _PyTestCapi_TraceSnaps[] = {"before", "at", "raise", NULL};
 #define REPS _PyTestCapi_TraceReps
-#define KINDS _PyTestCapi_TraceKinds
 #define OWNS _PyTestCapi_TraceOwns
 #define SNAPS _PyTestCapi_TraceSnaps
 
@@ -200,11 +197,10 @@ add_instruction(_PyTraceIR *ir, PyObject *d)
     _PyTraceIns ins = {.op = (uint16_t)op, .snap = _PyTRACE_NO_SNAP,
                        .keeper = _PyTRACE_NO_REF};
     long snap, keeper;
-    int rep, kind, own;
+    int rep, own;
     PyObject *imm;
     if (dict_long(d, "snap", -1, &snap) < 0 || dict_long(d, "keeper", -1, &keeper) < 0 ||
-        dict_name(d, "rep", REPS, 0, &rep) < 0 || dict_name(d, "kind", KINDS, 0, &kind) < 0 ||
-        dict_name(d, "own", OWNS, 0, &own) < 0) {
+        dict_name(d, "rep", REPS, 0, &rep) < 0 || dict_name(d, "own", OWNS, 0, &own) < 0) {
         return -1;
     }
     if (PyDict_GetItemStringRef(d, "imm", &imm) < 0) {
@@ -235,7 +231,6 @@ add_instruction(_PyTraceIR *ir, PyObject *d)
         ins.keeper = (_PyTraceRef)keeper;
     }
     ins.rep = (uint8_t)rep;
-    ins.kind = (uint8_t)kind;
     ins.own = (uint8_t)own;
     if (PyDict_GetItemStringRef(d, "field", &v) < 0) {
         return -1;

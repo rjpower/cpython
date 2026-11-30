@@ -247,7 +247,6 @@ typedef uint16_t _PyTraceRef;
 typedef struct {
     uint16_t op;            // _PyTraceOpId
     uint8_t rep;            // _PyTraceRep of the result
-    uint8_t kind;           // _PyTraceKind of a word result
     uint8_t own;            // _PyTraceOwn of a word result
     uint8_t nargs;
     uint16_t snap;          // the snapshot of a guard or fused guard, or _PyTRACE_NO_SNAP

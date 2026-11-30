@@ -46,6 +46,7 @@ typedef struct {
 
 struct _PyTraceOpt {
     _PyTraceIR *ir;
+    const _PyTraceFacts *facts;     // the builder's, of what it has emitted
     unsigned passes;
     uint32_t loop;              // trace.Loop, or UINT32_MAX
     _PyTraceRef *cse;           // open addressing over pure instructions
@@ -60,13 +61,14 @@ struct _PyTraceOpt {
 };
 
 _PyTraceOpt *
-_PyTraceOpt_New(_PyTraceIR *ir, unsigned passes)
+_PyTraceOpt_New(_PyTraceIR *ir, unsigned passes, const _PyTraceFacts *facts)
 {
     _PyTraceOpt *opt = PyMem_RawCalloc(1, sizeof(_PyTraceOpt));
     if (opt == NULL) {
         return NULL;
     }
     opt->ir = ir;
+    opt->facts = facts;
     opt->passes = passes;
     opt->loop = UINT32_MAX;
     _PyTraceRoots_Begin(&opt->roots, ir);
@@ -163,18 +165,16 @@ same_access(const _PyTraceAccess *a, const _PyTraceAccess *b)
  * of it stays as the IR states, because the field does not own or the
  * value is uncounted */
 static int
-forwardable(const _PyTraceIR *ir, uint16_t field, _PyTraceRef v)
+forwardable(const _PyTraceOpt *opt, uint16_t field, _PyTraceRef v, uint32_t at)
 {
-    const _PyTraceIns *ins = &ir->ins[v];
+    const _PyTraceIns *ins = &opt->ir->ins[v];
     if (ins->rep != _PyTrace_Fields[field].rep) {
         return 0;
     }
     if (!_PyTrace_Fields[field].owned || ins->rep != _PyTRACE_REP_WORD) {
         return 1;
     }
-    return ins->own == _PyTRACE_OWN_UNCOUNTED || ins->kind == _PyTRACE_KIND_INT ||
-           ins->kind == _PyTRACE_KIND_FLOAT || ins->kind == _PyTRACE_KIND_INDEX ||
-           ins->kind == _PyTRACE_KIND_IMMORTAL;
+    return _PyTraceFacts_Uncounted(opt->facts, v, at);
 }
 
 static uint32_t
@@ -390,7 +390,7 @@ _PyTraceOpt_Emit(_PyTraceOpt *opt, const _PyTraceIns *proto, const _PyTraceRef *
                 return r;
             }
             _PyTraceRef value = args[proto->nargs - 1];
-            if (forwardable(opt->ir, proto->field, value)) {
+            if (forwardable(opt, proto->field, value, r)) {
                 _PyTraceAccess a = _PyTraceIR_Access(opt->ir, r);
                 if (mem_add(opt, &a, value, r) < 0) {
                     opt->ir->error = 1;

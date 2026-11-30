@@ -85,6 +85,7 @@ _PyTraceIR_Free(_PyTraceIR *ir)
     PyMem_RawFree(ir->homes);
     PyMem_RawFree(ir->releases);
     PyMem_RawFree(ir->elided);
+    PyMem_RawFree(ir->locs);
     PyMem_RawFree(ir);
 }
 
@@ -113,6 +114,7 @@ _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *arg
 {
     if (ir->error || ir->nins >= _PyTRACE_MAX_INS ||
         grow((void **)&ir->ins, &ir->ins_cap, ir->nins, 1, sizeof(_PyTraceIns)) < 0 ||
+        grow((void **)&ir->locs, &ir->locs_cap, ir->nins, 1, sizeof(uint32_t)) < 0 ||
         grow((void **)&ir->operands, &ir->operands_cap, ir->noperands, proto->nargs,
              sizeof(_PyTraceRef)) < 0)
     {
@@ -143,6 +145,7 @@ _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *arg
         ins.rep = rep;
     }
     ir->ins[ir->nins] = ins;
+    ir->locs[ir->nins] = ir->loc;
     return (_PyTraceRef)ir->nins++;
 }
 

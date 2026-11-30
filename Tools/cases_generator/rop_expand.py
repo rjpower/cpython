@@ -48,6 +48,10 @@ class Origin:
     label: str
     offset: int = 0
     names: Mapping[str, str] = field(default_factory=dict)
+    # The macro instances the statements were expanded from, outermost
+    # first: each a macro's name and its instance's prefix (the trace
+    # templates' provenance, jit.md 4.4)
+    chain: tuple[tuple[str, str], ...] = ()
 
     def rest(self, split: int) -> "Origin":
         """The origin of the statements after statement `split`"""
@@ -119,9 +123,11 @@ class Instance:
     def stmt(self, st: Stmt) -> Stmt:
         return rename_stmt(st, self.names, lambda n: self.prefix + n)
 
-    def origin(self, program: Program, label: str) -> Origin:
+    def origin(self, program: Program, label: str,
+               chain: tuple[tuple[str, str], ...] = ()) -> Origin:
         names = {n: op.name for n, op in self.names.items() if isinstance(op, Name)}
-        return Origin(program.facts.get(self.macro.name, NO_GRAPH_FACTS), label, 0, names)
+        return Origin(program.facts.get(self.macro.name, NO_GRAPH_FACTS), label, 0, names,
+                      chain + ((self.macro.name, self.prefix),))
 
     def term(self, t: Term) -> Term:
         """A terminator other than an exit, its targets the instance's"""
@@ -199,7 +205,7 @@ def flatten(program: Program, arm: Arm | Macro) -> FlatGraph:
             params = tuple(Param(inst.label(p.name), p.type) for p in mb.params)
             blocks[inst.label(mb.label)] = Block(inst.label(mb.label), params, tuple(stmts),
                                                  new)
-            origin[inst.label(mb.label)] = inst.origin(program, mb.label)
+            origin[inst.label(mb.label)] = inst.origin(program, mb.label, origin[label].chain)
             work.append(inst.label(mb.label))
         start = inst.label("entry")
         if lock is not None:
@@ -261,7 +267,8 @@ def expand_value_macro(program: Program, blocks: dict[str, Block], types: dict[s
             raise Unsupported(f"{macro.name}: {type(t).__name__} in a -> T macro")
         params = tuple(Param(inst.label(p.name), p.type) for p in mb.params)
         blocks[inst.label(mb.label)] = Block(inst.label(mb.label), params, tuple(stmts), new)
-        origin[inst.label(mb.label)] = inst.origin(program, mb.label)
+        origin[inst.label(mb.label)] = inst.origin(program, mb.label,
+                                                   origin[label].chain if label in origin else ())
         work.append(inst.label(mb.label))
     blocks[rest] = Block(rest, (Param(let.name, let.type),), block.stmts[split + 1:],
                          block.term)

@@ -22,6 +22,7 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_print
     import rop_record
     import rop_syntax
+    import rop_templates
     import rop_verify
 
 # The declared layouts, which a fixture's feedback clauses and field
@@ -737,6 +738,113 @@ class PathLogTests(unittest.TestCase):
         body = body[:body.index("TARGET(", 10)]
         self.assertIn("IR_LOG_CASE(0);", body)
         self.assertIn("IR_LOG_CASE(1);", body)
+
+
+class TraceTemplateTests(unittest.TestCase):
+    """The tracing JIT's templates (rop_templates, jit.md §6.3): each arm's
+    flattened body as data, and the log contract that makes it traceable"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.products = products()
+        tpls, cls.pool, cls.info = rop_templates.build_all(cls.products)
+        cls.tpls = {t.arm: t for t in tpls}
+
+    def edges_of(self, tpl, label):
+        b = next(b for b in tpl.blocks if b.label == label)
+        return rop_templates.term_edges_of(tpl, b.ops[-1])
+
+    def test_traceable_count(self):
+        # The count is recorded in the report; it grows as rows gain trace
+        # lowerings and never falls below the canonical loops' needs
+        n = sum(t.traceable for t in self.tpls.values())
+        self.assertGreaterEqual(n, 124)
+
+    def test_canonical_loop_arms_are_traceable(self):
+        for arm in ("Add.Int_TLL", "Binary.Int_NB_INPLACE_ADD_LLL",
+                    "Binary.Float_NB_INPLACE_ADD", "TestBranch.Int_TEST_LT",
+                    "ForIter.List", "ForIter.Range", "LocalRead.Bound_TL",
+                    "GetAttr.Shape_TL", "Jump.Warm", "Jump.Poll"):
+            with self.subTest(arm=arm):
+                self.assertTrue(self.tpls[arm].traceable, self.tpls[arm].reason)
+
+    def test_untraceable_reasons(self):
+        observers = [t for t in self.tpls.values()
+                     if t.reason == "an observer or completion arm"]
+        self.assertTrue(observers)
+        # A call that runs Python is logged as frame events, not compiled:
+        # a traceable template that names such a row is a backedge, whose
+        # poll is trace.PollGuard, or holds the row on a path it refuses
+        calls = [t for t in self.tpls.values() if t.calls]
+        self.assertFalse(self.tpls["Call.Exact"].traceable)
+        self.assertTrue(self.tpls["Call.Exact"].calls)
+        for t in calls:
+            if t.traceable and not t.backedge:
+                with self.subTest(arm=t.arm):
+                    self.assertTrue(any(op.code is rop_templates.Code.UNSUPPORTED
+                                        for b in t.blocks for op in b.ops))
+
+    def test_backedge_is_not_expanded(self):
+        # Its poll is trace.PollGuard and its counter is the copy's
+        self.assertTrue(self.tpls["Jump.Warm"].backedge)
+        self.assertFalse(self.tpls["Add.Int_TLL"].backedge)
+
+    def test_range_step_box_edge_is_restartable(self):
+        # obj.RangeStep tests the next value before it writes the iterator,
+        # so the boxing edge resumes before the word
+        edges = self.edges_of(self.tpls["ForIter.Range"], "range_step1_Step")
+        box = [e for e in edges if e.freq == rop_templates.FREQ[rop_model.Freq.cold]]
+        self.assertEqual(len(box), 1)
+        self.assertEqual(box[0].resume, 0)
+
+    def test_cases_follow_the_rows_case_order(self):
+        tpl = self.tpls["Add.Int_TLL"]
+        op = tpl.blocks[0].ops[-1]
+        self.assertIs(op.code, rop_templates.Code.CASES)
+        fits, overflow = rop_templates.term_edges_of(tpl, op)
+        self.assertEqual(tpl.blocks[fits.block].label, "Fits")
+        self.assertEqual(overflow.freq, rop_templates.FREQ[rop_model.Freq.cold])
+        # The allocation-failure edge of the box is the generated one
+        box = next(b for b in tpl.blocks if b.label == "Overflow").ops[-1]
+        self.assertEqual([e.implicit for e in rop_templates.term_edges_of(tpl, box)],
+                         [False, True])
+
+    def test_publish_lowering(self):
+        codes = [op.code for op in next(
+            b for b in self.tpls["ForIter.Range"].blocks if b.label == "Item").ops]
+        C = rop_templates.Code
+        self.assertEqual(codes, [C.HOME_OLD, C.HOME_WRITE, C.POINT, C.CLOSE, C.EXIT])
+
+    def test_contract_settles_by_facts_and_edges(self):
+        # A branch on a test row of logged operands is settled by the facts;
+        # disjoint exits by the edge; a fold of feedback by the feedback
+        for arm in ("TestBranch.Int_TEST_LT", "ForIter.List", "GetAttr.Shape_TL"):
+            with self.subTest(arm=arm):
+                self.assertNotIn("not settled", self.tpls[arm].reason)
+        unsettled = [t for t in self.tpls.values() if "not settled" in t.reason]
+        self.assertTrue(unsettled)
+
+    def test_adaptation_is_not_compiled(self):
+        # A generic arm's adaptation leaves through its quiet case
+        for t in self.tpls.values():
+            for b in t.blocks:
+                for op in b.ops:
+                    if op.code is rop_templates.Code.CASES:
+                        self.assertNotIn("install", op.op or "")
+
+    def test_ensured_kinds(self):
+        tpl = self.tpls["Add.Int_TLL"]
+        fits = next(b for b in tpl.blocks if b.label == "Fits")
+        word = fits.ops[0]
+        self.assertEqual(word.op, "_PyTRACE_OP_val_FromIntScaled")
+        self.assertEqual(tpl.kinds[word.dst], 1)
+
+    def test_generated_file_is_current(self):
+        out = io.StringIO()
+        sources = sorted(str(p.relative_to(ROOT)) for p in rop_check.source_files())
+        rop_templates.write_templates(out, self.products, sources)
+        self.assertEqual((ROOT / "Python" / "generated_trace_templates.h").read_text(),
+                         out.getvalue())
 
 
 class HomeStateTests(unittest.TestCase):

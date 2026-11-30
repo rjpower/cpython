@@ -30,6 +30,7 @@ int _PyTestInternalCapi_Init_JitMemory(PyObject *module);
 int _PyTestInternalCapi_Init_TraceBackend(PyObject *module);
 int _PyTestInternalCapi_Init_TraceRecord(PyObject *module);
 int _PyTestInternalCapi_Init_TraceOpt(PyObject *module);
+int _PyTestInternalCapi_Init_TraceCompile(PyObject *module);
 
 /* The trace builder of the backend's hooks (trace_backend.c), which the
    optimizer's hooks share: a _PyTraceIR from lists of dicts */

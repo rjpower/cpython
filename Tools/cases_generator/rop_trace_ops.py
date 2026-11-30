@@ -15,7 +15,8 @@ dialect, a closed catalog here.  It writes two products:
   whether its result is a new object, the facts a `test` row establishes),
   a descriptor per
   field (offset, width, signedness, shape), and the out-of-line copy of
-  each row that the backend calls: a SysV function of the row's C
+  each row, MACHINE rows included (the backend calls the others; the log
+  compiler folds and evaluates through all of them): a SysV function of the row's C
   parameters that makes the row's C call and returns `{case, payload}`
   (`_PyTraceRet`, in rax:rdx).
 
@@ -39,9 +40,9 @@ from rop_eval_table import INTEGERS, result_c_type, test_c
 from rop_model import (ArrayKind, Cases, Extern, GuardedKind, HandleType, InlineKind, Layout,
                        LayoutField, LayoutType, PtrKind, ScalarType, SchemaType, Type,
                        WordKind, WrapType)
+import rop_layouts
 from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBER, IS_OBJECT,
                        IS_TAGGED_INDEX, PRESENT)
-import rop_layouts
 
 
 class Rep(enum.Enum):
@@ -329,33 +330,6 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
     return lines
 
 
-class Fact(enum.IntEnum):
-    """The facts of a word that a row declared `test(...)` establishes on its
-    true result, and that the trace's optimizer and verifier track
-    (_PyTRACE_FACT_*)"""
-    INLINE_INT = 1
-    INLINE_FLOAT = 2
-    INLINE_NUMBER = 3
-    OBJECT = 4
-    TAGGED_INDEX = 5
-    PRESENT = 6
-    EXACT = 7
-
-
-FACTS = {IS_INLINE_INT: Fact.INLINE_INT, IS_INLINE_FLOAT: Fact.INLINE_FLOAT,
-         IS_INLINE_NUMBER: Fact.INLINE_NUMBER, IS_OBJECT: Fact.OBJECT,
-         IS_TAGGED_INDEX: Fact.TAGGED_INDEX, PRESENT: Fact.PRESENT, IS_EXACT: Fact.EXACT}
-
-
-@dataclass(frozen=True)
-class TestFact:
-    """A fact of a `test` row: of its operand at position arg (among the
-    copy's operands), with the exact type's C object for EXACT"""
-    fact: Fact
-    arg: int
-    type: str | None = None
-
-
 # The writes of every field: a bare `writes`, or `runs_python`
 ALL_FIELDS = None
 
@@ -376,7 +350,7 @@ class Entry:
     writes: frozenset[int] | None = frozenset()
     spends: int = 0             # bit i: it takes the owner of operand i
     fresh: bool = False         # case 0's payload is a new object (obj.Allocate)
-    tests: tuple[TestFact, ...] = ()
+    tests: tuple = ()           # its declared test facts (test_facts)
     # No effects, no feedback, and not a leaf unless a `pure leaf`: equal
     # operands give an equal result (jit.md 3.7), so it folds and CSEs
     pure: bool = False
@@ -407,19 +381,6 @@ def written_fields(effects, index: dict[str, int]) -> frozenset[int] | None:
     return frozenset(out)
 
 
-def row_tests(x: Extern) -> tuple[TestFact, ...]:
-    """The facts a `test` row establishes of its operands, if each is a fact
-    of one wired operand that the table knows; else none"""
-    wired = [p.name for p in wired_params(x)]
-    out = []
-    for f in x.test:
-        if f.fact not in FACTS or len(f.subjects) != 1 or f.subjects[0] not in wired:
-            return ()
-        out.append(TestFact(FACTS[f.fact], wired.index(f.subjects[0]),
-                            f.type_arg.value if f.type_arg is not None else None))
-    return tuple(out)
-
-
 def row_spends(x: Extern) -> int:
     """The wired operands whose owner the row takes: an `O` parameter that
     `borrows` does not list"""
@@ -428,6 +389,39 @@ def row_spends(x: Extern) -> int:
         if is_owner(p.type) and p.name not in x.contract.borrows:
             out |= 1 << i
     return out
+
+
+class Fact(enum.IntEnum):
+    """The facts of a row's declared `test(...)` that a log entry's operand
+    facts decide (_PyTRACE_FACT_*)"""
+    INLINE_INT = 1
+    INLINE_FLOAT = 2
+    INLINE_NUMBER = 3
+    OBJECT = 4
+    TAGGED_INDEX = 5
+    PRESENT = 6
+    EXACT = 7
+
+
+FACTS = {IS_INLINE_INT: Fact.INLINE_INT, IS_INLINE_FLOAT: Fact.INLINE_FLOAT,
+         IS_INLINE_NUMBER: Fact.INLINE_NUMBER, IS_OBJECT: Fact.OBJECT,
+         IS_TAGGED_INDEX: Fact.TAGGED_INDEX, PRESENT: Fact.PRESENT, IS_EXACT: Fact.EXACT}
+
+
+def test_facts(x: Extern) -> tuple[tuple[Fact, int, str | None], ...]:
+    """The facts of row x's declared `test(...)`, each (fact, the operand's
+    index among the copy's operands, the exact type's C symbol or None);
+    empty unless a log decides every one"""
+    if not x.test:
+        return ()
+    wired = [p.name for p in wired_params(x)]
+    facts = []
+    for f in x.test:
+        if f.fact not in FACTS or len(f.subjects) != 1 or f.subjects[0] not in wired:
+            return ()
+        ty = f.type_arg.value if f.type_arg is not None else None
+        facts.append((FACTS[f.fact], wired.index(f.subjects[0]), ty))
+    return tuple(facts)
 
 
 def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
@@ -457,14 +451,13 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
             refused.append(f"{name}: {e}")
             entries.append(Entry(name, (), (Rep.NONE,), effects, Lowering.NONE, **contract))
             continue
-        contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=row_tests(x),
+        contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
                         pure=not effects and not x.contract.feedback
                         and (x.kind is not RowKind.leaf or x.pure))
-        if name in MACHINE:
-            entries.append(Entry(name, copy.args, copy.cases, effects, Lowering.MACHINE,
-                                 owned=copy.owned, **contract))
-            continue
-        entries.append(Entry(name, copy.args, copy.cases, effects, Lowering.CALL,
+        # A row lowered to machine code keeps its copy: the log compiler
+        # folds constant operands and evaluates templates through it
+        lowering = Lowering.MACHINE if name in MACHINE else Lowering.CALL
+        entries.append(Entry(name, copy.args, copy.cases, effects, lowering,
                              copy=len(copies), owned=copy.owned, **contract))
         copies.append(copy)
     return entries, copies, refused
@@ -534,11 +527,14 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
     for lay, f in fields(program):
         out.write(f"    {field_id(lay.name, f.name)},\n")
     out.write("    _PyTRACE_FIELD_COUNT\n} _PyTraceFieldId;\n\n")
+    out.write("/* The facts of a row's declared test(...) (_PyTraceOpInfo.tests) */\n"
+              "enum {\n" + "".join(f"    _PyTRACE_FACT_{f.name} = {int(f)},\n" for f in Fact)
+              + "};\n\n")
     out.write("/* The most operands, cases and test facts of any op, and the words of\n"
               " * a field bitset */\n"
               f"#define _PyTRACE_MAX_ARGS {max(len(e.args) for e in entries)}\n"
               f"#define _PyTRACE_MAX_CASES {max(len(e.cases) for e in entries)}\n"
-              f"#define _PyTRACE_MAX_TESTS {max(len(e.tests) for e in entries)}\n"
+              f"#define _PyTRACE_MAX_TESTS {max(1, *(len(e.tests) for e in entries))}\n"
               f"#define _PyTRACE_FIELD_WORDS {field_words(program)}\n\n"
               "#endif  /* !Py_INTERNAL_TRACE_OPS_H */\n")
 
@@ -555,16 +551,16 @@ def writes_text(writes: frozenset[int] | None, nwords: int) -> str:
     return "{" + ", ".join(f"{w:#x}" for w in words) + "}"
 
 
-def tests_text(tests: tuple[TestFact, ...]) -> str:
+def reps_text(reps: tuple[Rep, ...]) -> str:
+    return "{" + ", ".join(f"_PyTRACE_REP_{r.name}" for r in reps) + "}" if reps else "{0}"
+
+
+def tests_text(tests) -> str:
     if not tests:
         return "{{0}}"
     return "{" + ", ".join(
-        f"{{_PyTRACE_FACT_{t.fact.name}, {t.arg}, "
-        f"{'&' + t.type if t.type is not None else 'NULL'}}}" for t in tests) + "}"
-
-
-def reps_text(reps: tuple[Rep, ...]) -> str:
-    return "{" + ", ".join(f"_PyTRACE_REP_{r.name}" for r in reps) + "}" if reps else "{0}"
+        f"{{_PyTRACE_FACT_{f.name}, {i}, {f'(const void *)&{ty}' if ty else 'NULL'}}}"
+        for f, i, ty in tests) + "}"
 
 
 def effects_text(effects: frozenset[Effect]) -> str:
@@ -585,8 +581,9 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         out.write(f'    [{op_id(e.name)}] = {{"{e.name}", _PyTRACE_LOWER_{e.lowering.name}, '
                   f'{int(e.test_only)}, {len(e.args)}, {len(e.cases)}, {reps_text(e.args)}, '
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
-                  f'{call}, {writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
-                  f'{int(e.pure)}, {len(e.tests)}, {tests_text(e.tests)}}},\n')
+                  f'{call}, {len(e.tests)}, {tests_text(e.tests)}, '
+                  f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
+                  f'{int(e.pure)}}},\n')
     out.write("};\n\nconst _PyTraceFieldInfo _PyTrace_Fields[_PyTRACE_FIELD_COUNT] = {\n")
     for lay, f in fields(program):
         shape = field_shape(f.kind)

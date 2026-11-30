@@ -260,10 +260,20 @@ class Harness:
 
     # The build
 
-    def run_build(self, case: Case) -> Result:
+    def run_template(self, case: Case) -> Result:
+        """The case with the word run by its arm's trace template, in the
+        evaluation mode (Python/trace_compile.c), then by the build from
+        where the template left it: the same exits and homes as run_build's
+        when the template states the arm.  A guard that fails leaves the
+        word to the build; a word the template cannot run ends in the exit
+        `uncovered`."""
+        return self.run_build(case, self.capi.trace_template_run)
+
+    def run_build(self, case: Case, runner=None) -> Result:
         """The case in the build.  Each run is in a forked child: a home that
         the arm left NULL cannot be returned, and the child's death by SIGSEGV
         says so; a crash in the arm itself is the result `crash`."""
+        runner = runner or self.capi.rop_run
         words = self.encode(case)
         marker_slots = [STATE_LOCALS + i for i in range(MARKERS)]
         exit_names = ["next", "branch"]
@@ -273,13 +283,16 @@ class Harness:
             slots = [(s, w) for s, w in state.items()]
             slots += [(m, self.int_word(i + 1)) for i, m in enumerate(marker_slots)]
             names = {id(o): n for n, o in objs.items()}
-            r = self.capi.rop_run(self.template, words + sentinels, slots,
-                                  [(FB_FIELD, case.fb or self.header)])
+            r = runner(self.template, words + sentinels, slots,
+                       [(FB_FIELD, case.fb or self.header)])
             return objs, names, r
 
         def marker_run() -> Result:
             objs, names, (kind, value) = run([self.return_word(m) for m in marker_slots])
             result = Result("")
+            if kind == 2:
+                result.exit = f"uncovered: {value}"
+                return result
             if kind == 1:
                 result.exit = "raise"
                 result.exc = (type(value).__name__, str(value))
@@ -298,7 +311,7 @@ class Harness:
         def home_run(slot: int):
             objs, names, (kind, value) = run([self.return_word(slot)] * MARKERS)
             if kind:
-                return ("raise",)
+                return ("raise",) if kind == 1 else ("uncovered",)
             norm = self.normalize(value, names)
             if rop_eval.owns_count(self.cx, value):
                 decref(rop_eval.object_of(self.cx, value))
@@ -307,7 +320,7 @@ class Harness:
         ok, result = in_child(marker_run, self.capi)
         if not ok:
             return Result(f"crash {result}")
-        if result.exit == "raise":
+        if result.exit == "raise" or result.exit.startswith("uncovered"):
             # The frame unwinds: the homes are not observable
             return result
         for operand, home in case.homes:
@@ -537,6 +550,46 @@ class ArmReport:
     asserted: int = 0
     reasons: dict[str, int] = field(default_factory=dict)
     mismatches: list[str] = field(default_factory=list)
+
+
+def sweep_template(h: Harness, arm: str, count: int = 4) -> ArmReport:
+    """The arm's trace template in the evaluation mode against the build, on
+    the cases that sweep_arm draws: the template's exits, homes, exception
+    and counts are the interpreter's.  A case the template cannot run (a row
+    with no out-of-line copy, an exit it does not model) is unverified."""
+    try:
+        cases = inputs(h.program, arm, h.nfixed, count * 30)
+    except Uncovered as e:
+        return ArmReport(arm, "uncovered", str(e))
+    report = ArmReport(arm, "covered")
+    for case in cases:
+        if report.cases >= count:
+            break
+        got = h.run_build(case)
+        if got.exit.startswith("crash"):
+            # Outside the arm's contract
+            report.invalid += 1
+            if report.invalid >= 3 and report.cases == 0:
+                break
+            continue
+        want = h.run_template(case)
+        if want.exit.startswith("uncovered"):
+            report.unverified += 1
+            reason = want.exit.removeprefix("uncovered: ")
+            report.reasons[reason] = report.reasons.get(reason, 0) + 1
+            continue
+        report.cases += 1
+        report.hits += 1
+        diff = [f"{n}: template {getattr(want, n)!r}, build {getattr(got, n)!r}"
+                for n in ("exit", "exc", "homes", "refs", "contents")
+                if getattr(want, n) != getattr(got, n)]
+        if diff:
+            report.status = "mismatch"
+            report.mismatches.append(f"{case}: " + "; ".join(diff))
+    if report.cases == 0 and report.status == "covered":
+        report.status = "uncovered"
+        report.reason = ", ".join(report.reasons) or "no case the build accepts"
+    return report
 
 
 def sweep_arm(h: Harness, arm: str, count: int = 8) -> ArmReport:

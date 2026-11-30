@@ -93,25 +93,6 @@ enum {
     _PyTRACE_EFFECT_switches_frame = 1 << 7,
 };
 
-/* The facts of a word that a `test` row establishes on its true result
- * (rop_trace_ops.Fact) */
-typedef enum {
-    _PyTRACE_FACT_NONE,
-    _PyTRACE_FACT_INLINE_INT,
-    _PyTRACE_FACT_INLINE_FLOAT,
-    _PyTRACE_FACT_INLINE_NUMBER,
-    _PyTRACE_FACT_OBJECT,
-    _PyTRACE_FACT_TAGGED_INDEX,
-    _PyTRACE_FACT_PRESENT,
-    _PyTRACE_FACT_EXACT,
-} _PyTraceFactName;
-
-typedef struct {
-    uint8_t fact;           // _PyTraceFactName
-    uint8_t arg;            // of the operand at this position
-    const void *type;       // _PyTRACE_FACT_EXACT: the type object
-} _PyTraceTestFact;
-
 typedef struct {
     const char *name;       // "val.IntScaled", "leaf.box_i64", "trace.Guard"
     uint8_t lowering;       // _PyTraceLowering
@@ -122,9 +103,19 @@ typedef struct {
     uint8_t cases[_PyTRACE_MAX_CASES];  // _PyTraceRep of each case's payload
     uint8_t owned;          // bit i: case i's payload is an owner
     uint16_t effects;
-    /* _PyTRACE_LOWER_CALL: the row's copy, a SysV function of the row's C
-     * parameters returning _PyTraceRet */
+    /* The row's copy, a SysV function of the row's C parameters returning
+     * _PyTraceRet: what _PyTRACE_LOWER_CALL calls, and what the log
+     * compiler folds and evaluates through */
     const void *call;
+    /* The facts of the row's declared test(...), which its true result
+     * proves and a log entry's facts decide: each of an operand, EXACT
+     * with its type (the log compiler's fold, the optimizer) */
+    uint8_t ntests;
+    struct {
+        uint8_t fact;       // _PyTRACE_FACT_*
+        uint8_t arg;        // the operand it is of
+        const void *type;   // EXACT: the type object
+    } tests[_PyTRACE_MAX_TESTS];
     /* What the optimizer and the verifier read of the contract (jit.md 3.6,
      * 6.7).  writes: the fields it writes, bit i for field i, every field
      * for a bare `writes` or `runs_python`; obj.StoreField and
@@ -132,14 +123,11 @@ typedef struct {
      * i, it takes the owner of operand i (a field op takes its value's
      * owner when the field owns).  fresh: case 0's payload is a new object
      * (obj.Allocate's row).  pure: equal operands give an equal result, so
-     * it folds and CSEs.  tests: the facts a `test` row's true result
-     * establishes. */
+     * it folds and CSEs. */
     uint64_t writes[_PyTRACE_FIELD_WORDS];
     uint8_t spends;
     uint8_t fresh;
     uint8_t pure;
-    uint8_t ntests;
-    _PyTraceTestFact tests[_PyTRACE_MAX_TESTS];
 } _PyTraceOpInfo;
 
 /* The result of a row's out-of-line copy: the case it took, by position,
@@ -238,6 +226,11 @@ typedef struct _PyTraceIR {
     uint32_t nreleases, releases_cap;
     _PyTraceElided *elided;
     uint32_t nelided, elided_cap;
+    /* Each instruction's location, ir->loc when it was emitted: what the
+     * builder makes of it is its own (the log compiler's entry and macro
+     * instance, for its dumps); 0 by default */
+    uint32_t *locs;
+    uint32_t locs_cap, loc;
     /* The frameless form that tests compile: int fn(const uint64_t *in,
      * uint64_t *out), with trace.Arg, trace.Result and trace.Return */
     int kernel;

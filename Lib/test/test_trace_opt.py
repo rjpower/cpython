@@ -70,7 +70,7 @@ class TableTests(unittest.TestCase):
                 self.assertEqual(spends, e.spends)
                 self.assertEqual(fresh, int(e.fresh))
                 self.assertEqual(pure, int(e.pure))
-                self.assertEqual(tests, tuple((t.fact, t.arg) for t in e.tests))
+                self.assertEqual(tests, tuple((f, i) for f, i, _ in e.tests))
 
     def test_kill_model_from_declarations(self):
         # A field op writes its own field; runs_python writes every field

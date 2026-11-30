@@ -25569,6 +25569,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
         }
 
 typedef struct __attribute__((__may_alias__)) {
+    _PyRangeIterObject * range_step1_r;
+    int64_t range_step1_len;
     int64_t range_step1_value;
 } rop_in_Cold_ForIter_Range_range_step1_Box;
 static_assert(sizeof(rop_in_Cold_ForIter_Range_range_step1_Box) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
@@ -25591,10 +25593,10 @@ IR_OUTLINED_FN(Cold_ForIter_Range_range_step1_Box) {
     int64_t range_step1_len;
     bool range_step1_more;
     int64_t range_step1_value;
+    bool range_step1_int_outside_inline;
     int64_t range_step1_step;
     int64_t range_step1_start;
     int64_t range_step1_left;
-    bool range_step1_int_outside_inline;
     PyValue range_step1_small;
     PyValue old_item;
     PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
@@ -25602,11 +25604,16 @@ IR_OUTLINED_FN(Cold_ForIter_Range_range_step1_Box) {
     PyValue own_pair_receiver = PyValue_NULL;
     PyValue own_pair_cursor = PyValue_NULL;
     PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+    int64_t range_step1_box_step;
+    int64_t range_step1_box_start;
+    int64_t range_step1_box_left;
     PyValue ret1;
     PyValue iv;
     PyValue ev;
     PyValue range_step1_box_i64;
     { const rop_in_Cold_ForIter_Range_range_step1_Box *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Range_range_step1_Box);
+      range_step1_r = ir_in->range_step1_r;
+      range_step1_len = ir_in->range_step1_len;
       range_step1_value = ir_in->range_step1_value;
     }
     goto rop_ForIter_Range_range_step1_Box;
@@ -25621,6 +25628,11 @@ IR_OUTLINED_FN(Cold_ForIter_Range_range_step1_Box) {
     ROP_TAIL_PARK_FIRST(old_item);
     ROP_TAIL_DISPATCH();
     rop_ForIter_Range_range_step1_Box:
+    range_step1_box_step = ((_PyRangeIterObject *)(range_step1_r))->step;
+    range_step1_box_start = ((int64_t)(range_step1_value) + (int64_t)(range_step1_box_step));
+    ((_PyRangeIterObject *)(range_step1_r))->start = range_step1_box_start;
+    range_step1_box_left = ((int64_t)(range_step1_len) - (int64_t)(1));
+    ((_PyRangeIterObject *)(range_step1_r))->len = range_step1_box_left;
     IR_PUBLISH_IP();
     ret1 = _PyValue_BoxInt64(range_step1_value);
     if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
@@ -25651,10 +25663,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             int64_t range_step1_len;
             bool range_step1_more;
             int64_t range_step1_value;
+            bool range_step1_int_outside_inline;
             int64_t range_step1_step;
             int64_t range_step1_start;
             int64_t range_step1_left;
-            bool range_step1_int_outside_inline;
             PyValue range_step1_small;
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
@@ -25662,6 +25674,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+            int64_t range_step1_box_step;
+            int64_t range_step1_box_start;
+            int64_t range_step1_box_left;
             PyValue ret1;
             PyValue iv;
             PyValue ev;
@@ -25680,15 +25695,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             goto rop_ForIter_Range_range_step1_End;
             rop_ForIter_Range_range_step1_Step:
             range_step1_value = ((_PyRangeIterObject *)(range_step1_r))->start;
+            range_step1_int_outside_inline = _PyRop_IntOutsideInline(range_step1_value);
+            if (Py_UNLIKELY(range_step1_int_outside_inline)) {
+                goto rop_ForIter_Range_range_step1_Box;
+            }
             range_step1_step = ((_PyRangeIterObject *)(range_step1_r))->step;
             range_step1_start = ((int64_t)(range_step1_value) + (int64_t)(range_step1_step));
             ((_PyRangeIterObject *)(range_step1_r))->start = range_step1_start;
             range_step1_left = ((int64_t)(range_step1_len) - (int64_t)(1));
             ((_PyRangeIterObject *)(range_step1_r))->len = range_step1_left;
-            range_step1_int_outside_inline = _PyRop_IntOutsideInline(range_step1_value);
-            if (Py_UNLIKELY(range_step1_int_outside_inline)) {
-                goto rop_ForIter_Range_range_step1_Box;
-            }
             range_step1_small = PyValue_FromInlineInt(range_step1_value);
             iv = range_step1_small;
             old_item = IR_HOME_LOAD(home_item, A, 0);
@@ -25729,6 +25744,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_ForIter_Range_range_step1_Box:
             { rop_in_Cold_ForIter_Range_range_step1_Box *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Range_range_step1_Box);
+              ir_in->range_step1_r = range_step1_r;
+              ir_in->range_step1_len = range_step1_len;
               ir_in->range_step1_value = range_step1_value;
             }
             IR_OUTLINE_GOTO(Cold_ForIter_Range_range_step1_Box);

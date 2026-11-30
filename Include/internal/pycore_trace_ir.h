@@ -171,12 +171,16 @@ typedef struct {
      * allocator row sets from its size operand (its layout's
      * `alloc(SYM sets(f))`), or _PyTRACE_FIELD_COUNT.  frame_args: it
      * takes a call's Args, the word's address, and reads the homes the call
-     * names through the frame, which a trace.Flush before it stores. */
+     * names through the frame, which a trace.Flush before it stores.
+     * new_frame: its declared result is a NewFrame, a frame it pushes on
+     * the thread's arena (frame.Allocate, the push leaves), which a
+     * snapshot may name as a callee frame. */
     uint64_t writes[_PyTRACE_FIELD_WORDS];
     uint8_t spends;
     uint8_t fresh;
     uint8_t pure;
     uint8_t frame_args;
+    uint8_t new_frame;
     uint16_t sets;
     /* Its facts, from the row's declarations (jit.md 3.2; the trace facts,
      * _PyTraceFacts).  requires: what each operand must be before it runs,

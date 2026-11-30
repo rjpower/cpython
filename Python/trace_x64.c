@@ -1387,30 +1387,54 @@ lower_call(compiler *c, _PyTraceRef k, const _PyTraceIns *ins, const _PyTraceRef
     def_done(c, k, dst);
 }
 
-/* trace.Flush: each dirty home of the snapshot stored over its slot, as an
- * exit stores it, then the frame's instr_ptr set to the snapshot's word */
+/* r11 = the pointer of frame i of snapshot s: the root's is the trace's
+ * frame, saved at [rsp + 8]; a callee's is its push's result */
+static void
+load_snap_frame(compiler *c, const _PyTraceSnap *s, uint32_t i)
+{
+    if (i == 0) {
+        load(c, R11, RSP, NO_INDEX, 1, 8, 8, 0);
+        return;
+    }
+    int r = use_gpr(c, c->ir->frames[s->frames + i].frame, R11);
+    if (r != R11) {
+        mov_rr(c, R11, r);
+    }
+}
+
+/* trace.Flush: each dirty home of the snapshot stored over its slot in its
+ * frame, as an exit stores it, then the innermost frame's instr_ptr set to
+ * the snapshot's word (the callers' are their call words, which the enter
+ * stored) */
 static void
 lower_flush(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
 {
     const _PyTraceIR *ir = c->ir;
     const _PyTraceSnap *s = &ir->snaps[ins->snap];
-    /* r11 = frame->base */
-    load(c, R11, RSP, NO_INDEX, 1, 8, 8, 0);
-    load(c, R11, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, base), 8, 0);
-    for (uint32_t h = 0; h < s->nhomes; h++) {
-        const _PyTraceHome *home = &ir->homes[s->homes + h];
-        if (home->restore == _PyTRACE_RESTORE_KEEP) {
-            continue;
+    /* The homes by frame: at most _PyTrace_MAX_DEPTH + 1 passes */
+    for (uint32_t i = 0; i < s->nframes; i++) {
+        int based = 0;
+        for (uint32_t h = 0; h < s->nhomes; h++) {
+            const _PyTraceHome *home = &ir->homes[s->homes + h];
+            if (home->frame != i || home->restore == _PyTRACE_RESTORE_KEEP) {
+                continue;
+            }
+            if (home->restore != _PyTRACE_RESTORE_STORE) {
+                FAIL(c, "%%%u: a flush of slot %u, which holds no owned word", k,
+                     (unsigned)home->slot);
+            }
+            if (!based) {
+                /* r11 = frame->base */
+                load_snap_frame(c, s, i);
+                load(c, R11, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, base),
+                     8, 0);
+                based = 1;
+            }
+            int r = use_gpr(c, home->value, R10);
+            store(c, r, R11, NO_INDEX, 1, (int32_t)(sizeof(PyValue) * home->slot), 8);
         }
-        const _PyTraceIns *v = &ir->ins[home->value];
-        if (v->rep != _PyTRACE_REP_WORD || v->own == _PyTRACE_OWN_BORROWED) {
-            FAIL(c, "%%%u: a flush of slot %u, which holds no owned word", k,
-                 (unsigned)home->slot);
-        }
-        int r = use_gpr(c, home->value, R10);
-        store(c, r, R11, NO_INDEX, 1, (int32_t)(sizeof(PyValue) * home->slot), 8);
     }
-    load(c, R11, RSP, NO_INDEX, 1, 8, 8, 0);
+    load_snap_frame(c, s, s->nframes - 1);
     load(c, R10, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
     lea(c, R10, R10, NO_INDEX, 1, (int32_t)(sizeof(_PyInstr) * s->word));
     store(c, R10, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
@@ -2074,22 +2098,28 @@ exit_infos(compiler *c)
         x->raise_entry = s->raise_entry;
         x->nreleases = s->nreleases;
         x->end = c->exits[e].end;
+        x->nframes = s->nframes;
+        x->frames = PyMem_RawCalloc(s->nframes + 1, sizeof(_PyTraceLoc));
         x->homes = PyMem_RawCalloc(s->nhomes + 1, sizeof(_PyTraceExitHome));
         x->releases = PyMem_RawCalloc(s->nreleases + 1, sizeof(_PyTraceLoc));
-        if (x->homes == NULL || x->releases == NULL || exit_cont(c, s, x) < 0) {
+        if (x->frames == NULL || x->homes == NULL || x->releases == NULL ||
+            exit_cont(c, s, x) < 0) {
             c->trace->exits = exits;
             c->trace->nexits = (uint32_t)e + 1;
             return NULL;
+        }
+        /* The root's pointer is the trace's frame, which the exit has */
+        for (uint32_t i = 1; i < s->nframes; i++) {
+            x->frames[i] = c->loc[ir->frames[s->frames + i].frame];
         }
         for (uint32_t h = 0; h < s->nhomes; h++) {
             const _PyTraceHome *home = &ir->homes[s->homes + h];
             if (home->restore == _PyTRACE_RESTORE_KEEP) {
                 continue;
             }
-            const _PyTraceIns *v = &ir->ins[home->value];
             x->homes[x->nhomes++] = (_PyTraceExitHome){
-                home->slot, v->rep, v->own, written_kind(c, home->value, c->exits[e].at),
-                c->loc[home->value]};
+                home->slot, home->frame, home->restore,
+                written_kind(c, home->value, c->exits[e].at), c->loc[home->value]};
         }
         for (uint32_t r = 0; r < s->nreleases; r++) {
             x->releases[r] = c->loc[ir->releases[s->releases + r]];
@@ -2110,6 +2140,7 @@ _PyCompiledTrace_Free(_PyCompiledTrace *trace)
         _PyJitMemory_Free(&trace->code);
     }
     for (uint32_t e = 0; trace->exits != NULL && e < trace->nexits; e++) {
+        PyMem_RawFree(trace->exits[e].frames);
         PyMem_RawFree(trace->exits[e].homes);
         PyMem_RawFree(trace->exits[e].releases);
         if (trace->exits[e].cont != NULL) {
@@ -2250,16 +2281,28 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     t->kernel = (uint8_t)ir->kernel;
     t->stress = ir->kernel ? _PyTRACE_OFF : (uint8_t)_PyTrace_RequestedMode();
     if (root != NULL) {
-        const _PyIRWord **words = PyMem_RawMalloc(sizeof(const _PyIRWord *));
-        if (words == NULL) {
+        /* The words of every code its frames run, the root's first; it
+         * holds the codes it inlines (ir->codes past the root) */
+        uint32_t ncodes = ir->ncodes > 1 ? ir->ncodes : 1;
+        const _PyIRWord **words = PyMem_RawMalloc(ncodes * sizeof(const _PyIRWord *));
+        t->inlined = PyMem_RawMalloc(ncodes * sizeof(PyCodeObject *));
+        if (words == NULL || t->inlined == NULL) {
+            PyMem_RawFree(words);
             _PyCompiledTrace_Free(t);
             PyErr_NoMemory();
             return NULL;
         }
+        assert(ir->ncodes == 0 || ir->codes[0] == root);
         _PyCodeExec *exec = _PyCode_GetExec(root);
         words[0] = exec != NULL ? exec->words : NULL;
         t->base.words = words;
         t->base.nwords = 1;
+        for (uint32_t i = 1; i < ir->ncodes; i++) {
+            PyCodeObject *code = (PyCodeObject *)ir->codes[i];
+            exec = _PyCode_GetExec(code);
+            words[t->base.nwords++] = exec != NULL ? exec->words : NULL;
+            t->inlined[t->ninlined++] = (PyCodeObject *)Py_NewRef(code);
+        }
     }
     compiler c = {.ir = ir, .kernel = ir->kernel, .stress = t->stress, .msg = msg,
                   .msg_size = sizeof(msg), .loop = UINT32_MAX,
@@ -2271,11 +2314,6 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     if (c.loc == NULL || c.end == NULL || c.uses == NULL ||
         _PyTraceFacts_Build(&c.facts, ir) < 0) {
         compile_error(&c, "out of memory");
-    }
-    for (uint32_t h = 0; h < ir->nhomes && !c.failed; h++) {
-        if (ir->homes[h].frame != 0) {
-            compile_error(&c, "a home of an inlined frame: exits write the root frame's only");
-        }
     }
     if (!c.failed) {
         intervals(&c);

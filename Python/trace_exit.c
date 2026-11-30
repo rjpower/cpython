@@ -55,25 +55,25 @@ read_loc(const _PyTraceExitState *state, _PyTraceLoc loc)
     Py_UNREACHABLE();
 }
 
-/* The word that the home's value is in the interpreter.  A double is never
- * NaN, which only a box holds: the verifier proves it of every double a
- * snapshot stores (_PyTraceFacts_Verify), so an exit makes its inline word
- * and allocates nothing. */
+/* The word that the home's value is in the interpreter, by its restore
+ * action.  A double is never NaN, which only a box holds: the verifier
+ * proves it of every double a snapshot stores (_PyTraceFacts_Verify), so an
+ * exit makes its inline word and allocates nothing. */
 static PyValue
 home_word(const _PyTraceExitHome *home, uint64_t bits)
 {
-    switch (home->rep) {
-        case _PyTRACE_REP_WORD: {
-            PyValue v = {bits};
-            return home->own == _PyTRACE_OWN_BORROWED ? PyValue_XDUP(v) : v;
-        }
-        case _PyTRACE_REP_SCALED:
+    switch (home->restore) {
+        case _PyTRACE_RESTORE_STORE:
+            return (PyValue){bits};
+        case _PyTRACE_RESTORE_DUP:
+            return PyValue_XDUP((PyValue){bits});
+        case _PyTRACE_RESTORE_INT:
             return _PyValue_FromIntScaled((int64_t)bits);
-        case _PyTRACE_REP_SIZE:
+        case _PyTRACE_RESTORE_INDEX:
             return PyValue_TagIndex((intptr_t)bits);
-        case _PyTRACE_REP_BOOL:
+        case _PyTRACE_RESTORE_BOOL:
             return PyValue_FromBool(bits != 0);
-        case _PyTRACE_REP_F64: {
+        case _PyTRACE_RESTORE_DOUBLE: {
             double d;
             memcpy(&d, &bits, sizeof(d));
             PyValue v = PyValue_NULL;
@@ -116,7 +116,8 @@ raise_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t origin, uin
     return (const void *)_PyEval_JitProcessError;
 }
 
-/* The rest of the word from a continuation exit */
+/* The rest of the word from a continuation exit, in the innermost frame,
+ * whose callers wait at their call words */
 static const void *
 run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  const _PyTraceExitInfo *info, _PyTraceExitState *state)
@@ -135,7 +136,6 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
     for (uint32_t i = 0; i < cont->nvalues; i++) {
         values[i] = read_loc(state, cont->values[i]);
     }
-    (void)_PyFrame_TakeDisturbed(frame);
     uint32_t next = 0, entry = 0;
     char why[256];
     int r = _PyTrace_EvalContinuation(tstate, frame, info->word, cont->handler, cont->block,
@@ -169,10 +169,25 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     assert(exit < trace->nexits);
     _PyTraceExitInfo *info = &trace->exits[exit];
     info->count++;
+    /* The snapshot's frames, the root (the trace's) first: each pushed and
+     * linked to its caller by the trace, so real */
+    assert(info->nframes >= 1 && info->nframes <= _PyTrace_MAX_DEPTH + 1);
+    _PyInterpreterFrame *frames[_PyTrace_MAX_DEPTH + 1];
+    frames[0] = frame;
+    for (uint32_t i = 1; i < info->nframes; i++) {
+        frames[i] = (_PyInterpreterFrame *)(uintptr_t)read_loc(state, info->frames[i]);
+        assert(frames[i]->previous == frames[i - 1]);
+    }
+    /* Each dirty home over its slot, whose old content is not closed: the
+     * trace closed a dirty home's old owner, and a pushed frame's slot
+     * holds NULL or an owner the trace moved out */
     for (uint32_t h = 0; h < info->nhomes; h++) {
         const _PyTraceExitHome *home = &info->homes[h];
-        frame->base[home->slot] = home_word(home, read_loc(state, home->loc));
+        frames[home->frame]->base[home->slot] = home_word(home, read_loc(state, home->loc));
     }
+    /* The callers' instr_ptr, return_slot and return_pc are their call
+     * words', which the trace's enter stored */
+    frame = frames[info->nframes - 1];
     _PyInstr *next = frame->ir_words + info->word;
     frame->instr_ptr = next;
     tstate->current_frame = frame;
@@ -205,6 +220,11 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         /* The rest of the word, then the interpreter's copy; a continuation
          * exit has no side trace (it starts inside the word) */
         mgr->exits_to_copy++;
+        /* The template reads the homes, which a write through f_locals into
+         * any frame of the stack has reached: every frame's bit is taken */
+        for (uint32_t i = 0; i < info->nframes; i++) {
+            (void)_PyFrame_TakeDisturbed(frames[i]);
+        }
         return run_continuation(tstate, frame, info, state);
     }
     if (info->kind == _PyTRACE_SNAP_RAISE) {
@@ -215,6 +235,10 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (link != NULL) {
         mgr->exits_linked++;
         return link;
+    }
+    if (info->nframes > 1) {
+        /* Never armed (_PyTrace_Install) */
+        mgr->side_inlined++;
     }
     /* A hot exit records its side trace from the word, in the observing
      * evaluator */

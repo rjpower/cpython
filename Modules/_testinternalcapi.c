@@ -6033,15 +6033,17 @@ trace_side_info(PyObject *self, PyObject *args)
 }
 
 /* trace_side_stats() -> the manager's counts of exits of linked traces (to
- * the copy, through a link) and of side traces installed */
+ * the copy, through a link), of side traces installed, and of exits to the
+ * copy from inside an inlined frame, which are never armed */
 static PyObject *
 trace_side_stats(PyObject *self, PyObject *Py_UNUSED(ignored))
 {
     _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
-    return Py_BuildValue("{sKsKsK}",
+    return Py_BuildValue("{sKsKsKsK}",
                          "exits_to_copy", (unsigned long long)mgr->exits_to_copy,
                          "exits_linked", (unsigned long long)mgr->exits_linked,
-                         "sides_installed", (unsigned long long)mgr->sides_installed);
+                         "sides_installed", (unsigned long long)mgr->sides_installed,
+                         "side_inlined", (unsigned long long)mgr->side_inlined);
 }
 
 /* trace_aborts() -> {cause: count} of the recordings that failed, by the

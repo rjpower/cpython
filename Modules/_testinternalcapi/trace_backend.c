@@ -397,14 +397,17 @@ free_capsule(PyObject *capsule)
     _PyCompiledTrace_Free(PyCapsule_GetPointer(capsule, CAPSULE));
 }
 
-/* trace_compile(instructions, snapshots, code=None, anchor=0) -> trace: a
-   kernel when code is None, else a trace of code's frames */
+/* trace_compile(instructions, snapshots, code=None, anchor=0, inlined=())
+   -> trace: a kernel when code is None, else a trace of code's frames;
+   inlined lists the codes of its callee frames, which a snapshot's frame
+   names as 1, 2, ... (code is 0) */
 static PyObject *
 trace_compile(PyObject *module, PyObject *args)
 {
-    PyObject *instructions, *snapshots, *code = Py_None;
+    PyObject *instructions, *snapshots, *code = Py_None, *inlined = NULL;
     unsigned int anchor = 0;
-    if (!PyArg_ParseTuple(args, "OO|OI", &instructions, &snapshots, &code, &anchor)) {
+    if (!PyArg_ParseTuple(args, "OO|OIO", &instructions, &snapshots, &code, &anchor,
+                          &inlined)) {
         return NULL;
     }
     if (code != Py_None && !PyCode_Check(code)) {
@@ -414,9 +417,31 @@ trace_compile(PyObject *module, PyObject *args)
     if (code != Py_None && _PyCode_GetExec((PyCodeObject *)code) == NULL) {
         return NULL;
     }
+    Py_ssize_t ninlined = inlined == NULL ? 0 : PySequence_Size(inlined);
+    if (ninlined < 0) {
+        return NULL;
+    }
     _PyTraceIR *ir = _PyTestCapi_TraceBuild(instructions, snapshots, code == Py_None);
     if (ir == NULL) {
         return NULL;
+    }
+    if (code != Py_None && _PyTraceIR_Code(ir, code) < 0) {
+        _PyTraceIR_Free(ir);
+        return PyErr_NoMemory();
+    }
+    for (Py_ssize_t i = 0; i < ninlined; i++) {
+        PyObject *c = PySequence_GetItem(inlined, i);
+        if (c == NULL || !PyCode_Check(c) || _PyCode_GetExec((PyCodeObject *)c) == NULL ||
+            _PyTraceIR_Code(ir, c) < 0) {
+            if (c != NULL && !PyErr_Occurred()) {
+                PyErr_SetString(PyExc_TypeError, "inlined: expected code objects");
+            }
+            Py_XDECREF(c);
+            _PyTraceIR_Free(ir);
+            return NULL;
+        }
+        /* The trace holds it from compilation on (_PyTrace_Compile) */
+        Py_DECREF(c);
     }
     _PyCompiledTrace *trace = _PyTrace_Compile(
         ir, code == Py_None ? NULL : (PyCodeObject *)code, anchor);
@@ -577,7 +602,8 @@ _PyTestInternalCapi_TraceFreed(void)
 /* trace_install(trace, code, word, inlined=()) -> None: link the compiled
    frame trace at the table's entry of the backedge word of code, which the
    recorder has begun (trace_start()).  The manager owns the trace from now
-   on; inlined lists the codes whose frames may run it, besides the root's. */
+   on; inlined lists more codes whose frames may run it, besides the root's
+   and those its snapshots name. */
 static PyObject *
 trace_install(PyObject *module, PyObject *args)
 {
@@ -619,7 +645,7 @@ trace_install(PyObject *module, PyObject *args)
         return NULL;
     }
     const _PyIRWord **words = PyMem_RawRealloc((void *)trace->base.words,
-                                               (1 + n) * sizeof(*words));
+                                               (trace->base.nwords + n) * sizeof(*words));
     if (words == NULL) {
         return PyErr_NoMemory();
     }
@@ -658,6 +684,23 @@ trace_entered(PyObject *module, PyObject *Py_UNUSED(ignored))
         }
     }
     return PyLong_FromUnsignedLongLong(total);
+}
+
+/* trace_words(code) -> the address of code's words, which its frames'
+   instr_ptr and return_pc point into: what a hand-built trace's enter
+   stores in a caller's return_pc */
+static PyObject *
+trace_words(PyObject *module, PyObject *code)
+{
+    if (!PyCode_Check(code)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    return PyLong_FromVoidPtr((void *)exec->words);
 }
 
 /* trace_code_info(trace) -> dict of the compiled trace */
@@ -823,6 +866,7 @@ static PyMethodDef test_methods[] = {
     {"trace_kernel_run", trace_kernel_run, METH_VARARGS},
     {"trace_run", trace_run, METH_VARARGS},
     {"trace_code_info", trace_code_info, METH_O},
+    {"trace_words", trace_words, METH_O},
     {"trace_install", trace_install, METH_VARARGS},
     {"trace_entered", trace_entered, METH_NOARGS},
     {"trace_op", trace_op, METH_O},

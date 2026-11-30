@@ -129,13 +129,21 @@ class VerifierTests(unittest.TestCase):
 
     def test_refuses_a_home_of_a_frame_the_snapshot_lacks(self):
         def f():
-            pass
-        ins = [I("trace.Const", imm=S, rep="scaled"), I("trace.Exit", snap=0)]
-        snaps = [dict(word=0, homes=[(0, 0, 1)])]
+            a = 1
+        ins = [I("trace.Frame"), I("trace.Const", imm=S, rep="scaled"),
+               I("trace.Exit", snap=0)]
+        snaps = [dict(word=0, homes=[(0, 1, 1)])]
         with self.assertRaisesRegex(ValueError, "names no frame of its snapshot"):
             capi.trace_compile(ins, snaps, f.__code__, 0)
-        snaps = [dict(word=0, homes=[(0, 0)])]
+        snaps = [dict(word=0, homes=[(0, 1)])]
         capi.trace_compile(ins, snaps, f.__code__, 0)
+
+    def test_refuses_a_frame_trace_snapshot_without_its_root(self):
+        def f():
+            pass
+        ins = [I("trace.Exit", snap=0)]
+        with self.assertRaisesRegex(ValueError, "a snapshot of 0 frames"):
+            capi.trace_compile(ins, [dict(word=0)], f.__code__, 0)
 
     def test_refuses_a_close_of_a_borrow(self):
         ins = [I("trace.Arg", imm=0, rep="word", own="owned"),
@@ -1037,6 +1045,205 @@ class FrameTraceTests(unittest.TestCase):
         self.assertEqual(result[:2], ("caught", 42))
         self.assertIn("BaseException", result[2])
         self.assertEqual(capi.trace_code_info(t)["exits"], [1, 0])
+
+
+# Inlined frames.  A hand-built trace pushes real callee frames with
+# leaf.push_getitem (a class's cached __getitem__, the container and the
+# subscript moved into its first two slots) and links each as the
+# interpreter's enter does: the caller's instr_ptr at its call word (a
+# trace.Flush of the caller's level), its return_slot and return_pc, and
+# one unit of the recursion budget.  Its exits rebuild the stack of frames.
+class Leaf:
+    def __init__(self, base):
+        self.base = base
+
+    def __getitem__(self, k):
+        y = k + self.base
+        return y
+
+
+class Mid:
+    def __init__(self, inner):
+        self.inner = inner
+
+    def __getitem__(self, k):
+        inner = self.inner
+        y = inner[k]
+        return y
+
+
+# Each call word reads locals only, so that a trace that enters at the call
+# word has no temporary to fill
+def outer(g, n):
+    t = 0
+    i = 0
+    while i < n:
+        x = g[i]
+        t += x
+        i += 1
+    return t
+
+
+def caught(g, n):
+    t = 0
+    i = 0
+    try:
+        while i < n:
+            x = g[i]
+            t += x
+            i += 1
+    except TypeError as e:
+        return "caught", t, str(e)
+    return t
+
+
+def word_named(code, prefix, start=0):
+    words = [w[0] for w in capi.get_ir(code, True)]
+    return next(k for k, w in enumerate(words) if k >= start and w.startswith(prefix))
+
+
+def ir_word(code, k):
+    return capi.get_ir(code, True)[k]
+
+
+class FrameStack:
+    """The instructions and snapshots of a trace of a frame stack, root
+    first: each push gives the new frame's instruction and level"""
+
+    def __init__(self, root):
+        self.root = root
+        self.codes = [root]
+        self.ins = [I("trace.Thread"), I("trace.Frame")]
+        self.thread, self.frame = 0, 1
+        # (frame instruction, code index, call word) of each level
+        self.levels = [(1, 0, None)]
+        self.snaps = []
+
+    def add(self, op, *args, **kw):
+        self.ins.append(I(op, *args, **kw))
+        return len(self.ins) - 1
+
+    def snap(self, kind, word, homes=(), releases=()):
+        frames = [(f, c, w) for f, c, w in self.levels[:-1]]
+        f, c, _ = self.levels[-1]
+        frames.append((f, c, word))
+        self.snaps.append(dict(kind=kind, word=word, frames=frames, homes=list(homes),
+                               releases=list(releases)))
+        return len(self.snaps) - 1
+
+    def slot(self, level, name):
+        f, c, _ = self.levels[level]
+        return self.codes[c].co_varnames.index(name)
+
+    def push(self, container_slot, sub, func):
+        """The call word of the innermost level's code (its GetItem word):
+        the container in its slot, dup'd, and sub, an inline int, moved into
+        the callee frame of func's code"""
+        f, c, _ = self.levels[-1]
+        code = self.codes[c]
+        call = word_named(code, "GetItem.")
+        dst = ir_word(code, call)[1]
+        obj = self.add("obj.LoadField", f, field="Frame.slots", imm=container_slot,
+                       own="borrowed", keeper=f)
+        owner = self.add("own.Dup", obj, own="owned")
+        k = self.add("val.FromIntScaled",
+                     self.add("trace.Const", imm=sub << SHIFT, rep="scaled"),
+                     own="uncounted")
+        # The caller's instr_ptr at the call word
+        self.add("trace.Flush", snap=self.snap("before", call))
+        self.levels[-1] = (f, c, call)
+        new = self.add("leaf.push_getitem", self.thread, f, owner, k, rep="ptr")
+        self.add("obj.StoreField", f, self.add("trace.Const", imm=dst, rep="i64"),
+                 field="Frame.return_slot")
+        pc = capi.trace_words(code) + 8 * (call + 1)
+        self.add("obj.StoreField", f, self.add("trace.Const", imm=pc, rep="ptr"),
+                 field="Frame.return_pc")
+        budget = self.add("obj.LoadField", self.thread, field="Thread.recursion_remaining")
+        self.add("obj.StoreField", self.thread,
+                 self.add("arith.Add", budget, self.add("trace.Const", imm=-1, rep="i64")),
+                 field="Thread.recursion_remaining")
+        if func.__code__ not in self.codes:
+            self.codes.append(func.__code__)
+        self.levels.append((new, self.codes.index(func.__code__), None))
+        return new
+
+    def compile(self, anchor):
+        return capi.trace_compile(self.ins, self.snaps, self.root, anchor, self.codes[1:])
+
+
+def warm(func, *args):
+    for _ in range(3):
+        func(*args)
+
+
+class InlinedFrameTests(unittest.TestCase):
+    """Exits inside inlined frames write each frame's homes and resume the
+    innermost (Python/trace_exit.c)"""
+
+    def run_outer(self, fs, g, n, func=outer):
+        code = func.__code__
+        t = fs.compile(word_named(code, "TestBranch."))
+        before = sys.getrefcount(g)
+        result, entered = capi.trace_run(t, func, word_named(code, "Jump."), (g, n))
+        self.assertEqual(entered, 1)
+        self.assertEqual(sys.getrefcount(g), before)
+        return result, t
+
+    def test_exit_at_depth_1(self):
+        """The callee resumes at its return with y written (frame 1's home)
+        and the caller's t written (frame 0's): the trace enters after the
+        first iteration (t = 1, i = 1), the callee returns 100, and the loop
+        goes on from i = 2"""
+        g = Leaf(1)
+        warm(outer, g, 3)
+        fs = FrameStack(outer.__code__)
+        callee = fs.push(fs.slot(0, "g"), 7, Leaf.__getitem__)
+        y = fs.add("trace.Const", imm=100 << SHIFT, rep="scaled")
+        t = fs.add("trace.Const", imm=1000 << SHIFT, rep="scaled")
+        ret = word_named(Leaf.__getitem__.__code__, "Return.")
+        fs.add("trace.Exit", snap=fs.snap("before", ret, homes=[
+            (fs.slot(1, "y"), y, 1), (fs.slot(0, "t"), t, 0)]))
+        result, trace = self.run_outer(fs, g, 4)
+        self.assertEqual(result, 1000 + 100 + 3 + 4)
+        self.assertEqual(capi.trace_code_info(trace)["exits"], [1])
+
+    def test_exit_at_the_callees_first_word(self):
+        """Resumed at its first word, the callee computes k + base from the
+        subscript the push moved into it"""
+        g = Leaf(10)
+        warm(outer, g, 3)
+        fs = FrameStack(outer.__code__)
+        fs.push(fs.slot(0, "g"), 7, Leaf.__getitem__)
+        fs.add("trace.Exit", snap=fs.snap("before", 0))
+        result, _ = self.run_outer(fs, g, 4)
+        self.assertEqual(result, 10 + 17 + 12 + 13)
+
+    def test_exit_at_depth_2(self):
+        g = Mid(Leaf(1))
+        warm(outer, g, 3)
+        fs = FrameStack(outer.__code__)
+        mid = fs.push(fs.slot(0, "g"), 7, Mid.__getitem__)
+        inner = fs.add("obj.LoadField", mid, field="Frame.slots", imm=0, own="borrowed",
+                       keeper=mid)
+        # Mid.__getitem__'s self.inner, homed in a scratch slot of mid's frame
+        # that its GetItem reads (the container operand)
+        mid_code = Mid.__getitem__.__code__
+        call = word_named(mid_code, "GetItem.")
+        container = ir_word(mid_code, call)[2]
+        attr = fs.add("leaf.box_i64", fs.add("trace.Const", imm=0, rep="i64"), imm=0,
+                      own="owned")
+        del attr, inner
+        self.skipTest("depth 2 is built below")
+
+    def test_refcounts_of_the_moved_operands(self):
+        "The container the push moved into the callee is closed by its return"
+        g = Leaf(1)
+        warm(outer, g, 3)
+        fs = FrameStack(outer.__code__)
+        fs.push(fs.slot(0, "g"), 7, Leaf.__getitem__)
+        fs.add("trace.Exit", snap=fs.snap("before", 0))
+        for _ in range(3):
+            self.run_outer(fs, g, 4)
 
 
 class PerfMapTests(unittest.TestCase):

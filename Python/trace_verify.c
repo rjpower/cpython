@@ -80,7 +80,8 @@ static int
 verify_frames(const _PyTraceIR *ir, const _PyTraceSnap *s, uint32_t at, char *msg,
               size_t size)
 {
-    if (ir->kernel ? s->nframes != 0 : s->nframes > _PyTrace_MAX_DEPTH + 1) {
+    if (ir->kernel ? s->nframes != 0
+                   : s->nframes == 0 || s->nframes > _PyTrace_MAX_DEPTH + 1) {
         return fail(msg, size, "%%%u: a snapshot of %u frames", at, s->nframes);
     }
     for (uint32_t i = 0; i < s->nframes; i++) {

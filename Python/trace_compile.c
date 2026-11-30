@@ -1426,6 +1426,11 @@ check_destinations(compiler *c)
     }
     const _PyTraceLogEntry *next = &c->log->entries[c->k + 1];
     const _PyTraceTpl *t = template_of(next->arm);
+    if (t != NULL && t->noperands == 0 && t->ncands > 0) {
+        /* A generic arm's template is not walked: its candidates share its
+         * operands (rop_record.candidate_arms) */
+        t = template_of(tpl_candidates[t->cands]);
+    }
     if (t == NULL) {
         return 0;
     }

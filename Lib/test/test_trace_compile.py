@@ -1,126 +1,148 @@
 """Compilation from the path log (jit.md §6.3).
 
-Each test records one iteration of a loop with the recorder's test trigger
-(_testinternalcapi.trace_record_next_loop, posted in iteration 5, so that
-iteration 6 is recorded on specialised words), then compiles the thread's
-last log.  The compiled trace is checked through its dump: collapsed, one
-line per log entry with the instructions it gave, or full, one line per
-instruction with the macro chain it came from.
+Each case runs a program in a child process under PYTHON_JIT=always
+PYTHON_TRACE=always, where every threshold is 1: a loop is recorded at its
+first backedge, its closed log is compiled (Python/trace_compile.c) and,
+when the compile succeeds, its trace installed.  The child compiles the
+thread's last log again with trace_compile_last() right after the call that
+recorded it, before any other loop runs, and prints what the case checks.
+The compiled trace is checked through its dump: collapsed, one line per log
+entry with the instructions it gave, or full, one line per instruction with
+the macro chain it came from.  Which iteration a recording sees is not
+fixed, so each loop behaves the same way in every iteration but the first.
 """
 
+import ast
 import re
 import sys
+import textwrap
 import unittest
 
 from test import support, test_tools
-from test.support import import_helper
+from test.support import import_helper, script_helper
 
 _testinternalcapi = import_helper.import_module("_testinternalcapi")
 if not hasattr(_testinternalcapi, "trace_compile_last"):
     raise unittest.SkipTest("tracing is compiled out")
 
-request = _testinternalcapi.trace_record_next_loop
-last_log = _testinternalcapi.trace_last_log
-compile_last = _testinternalcapi.trace_compile_last
 template_info = _testinternalcapi.trace_template_info
 
-
-# The loops
+# The child's loops and helpers.  probe() runs a loop that has not run yet
+# and returns its log's arms and the compiled trace; it runs no loop until
+# both compiles have read the log.
+PRELUDE = """
+import sys
+import _testinternalcapi as t
 
 def int_counter(n):
     i = 0
     while i < n:
-        if i == 5:
-            request()
         i += 1
     return i
-
 
 def float_accumulator(n):
     total = 0.0
     x = 0.25
     for i in range(n):
-        if i == 5:
-            request()
         total += x
     return total
-
 
 def list_walk(items):
     total = 0
-    k = 0
     for x in items:
-        if k == 5:
-            request()
         total += x
-        k += 1
     return total
-
 
 def branching(n, cut):
     low = high = 0
     for i in range(n):
-        if i == 5:
-            request()
         if i < cut:
             low += 1
         else:
             high += 1
     return low, high
 
-
 class Point:
     def __init__(self, x):
         self.x = x
 
-
 def attribute_read(n, p):
     total = 0
     for i in range(n):
-        if i == 5:
-            request()
         total += p.x
     return total
 
-
-def float_nan(n, x):
-    total = 0.0
+def adding(n):
+    total = 0
+    step = 3
     for i in range(n):
-        if i == 5:
-            request()
-            total = x
-        total += 1.0
+        total = total + step
     return total
 
+def overflowing(n):
+    step = 8
+    for i in range(n):
+        # The largest inline int is 2**50 - 1: the add's result is an
+        # object, which the next word reads
+        total = 2**50 - 4
+        total = total + step
+        total = total + 0
+    return total
 
 def callee(x):
     return x + 1
 
-
 def calling_loop(n):
     total = 0
     for i in range(n):
-        if i == 5:
-            request()
         total = callee(total)
     return total
 
+def building(n):
+    for i in range(n):
+        pair = [i, i]
+    return pair
 
-LOOPS = [
-    (int_counter, (20,), 20),
-    (float_accumulator, (20,), 5.0),
-    (list_walk, (list(range(20)),), sum(range(20))),
-    (branching, (20, 3), (3, 17)),
-    (attribute_read, (20, Point(3)), 60),
-]
+def last_item(items):
+    for x in items:
+        pass
+    return x
 
+def attribute_hold(n, p):
+    for i in range(n):
+        v = p.x
+    return v
 
-def compiled(fn, *args):
-    """Run fn, which records one iteration, and compile the log"""
+def probe(fn, *args):
     result = fn(*args)
-    log = last_log()
-    assert log is not None
-    return result, log, compile_last(), compile_last(True)
+    out = t.trace_compile_last()
+    full = t.trace_compile_last(True)
+    log = t.trace_last_log()
+    return dict(result=result, status=log["status"],
+                root=log["codes"][0][0].co_name,
+                entries=[(e["word"], e["arm"]) for e in log["entries"]],
+                trace=out["trace"], why=out["why"],
+                instructions=out["instructions"], full=full["trace"])
+
+def exits(fn):
+    # The exits taken from the traces installed at fn's backedges
+    return sum(sum(t.trace_installed_exits(fn.__code__, e[0]) or [0])
+               for e in t.trace_entries(fn.__code__))
+"""
+
+
+def child(source):
+    """Run source after PRELUDE in a child; it prints one literal"""
+    script = textwrap.dedent(PRELUDE) + "\n" + textwrap.dedent(source)
+    res = script_helper.assert_python_ok(
+        "-c", script, PYTHON_JIT="always", PYTHON_TRACE="always", __isolated=False)
+    return ast.literal_eval(res.out.decode().splitlines()[-1])
+
+
+def probe(call):
+    """The probe of one loop call, e.g. "int_counter(20)" """
+    fn, _, args = call.partition("(")
+    return child(f"print(repr(probe({fn}, {args[:-1]})))")
 
 
 def lines_of(dump):
@@ -134,62 +156,151 @@ def lines_of(dump):
 
 def loop_body(dump):
     """The instructions of the collapsed dump after the loop's entry"""
-    lines = lines_of(dump)
-    return [ins for head, body in lines if head != "entry" for ins in body]
+    return [ins for head, body in lines_of(dump) if head != "entry" for ins in body]
 
 
 def preamble(dump):
     return [ins for head, body in lines_of(dump) if head == "entry" for ins in body]
 
 
+def phis(dump):
+    """{slot: the phi's text} of each loop-carried home: a phi's entry value
+    is the load of its home (obj.LoadField Frame.slots, #slot)"""
+    pre = preamble(dump)
+    loads = {}
+    for ins in pre:
+        m = re.match(r"%(\d+) = obj\.LoadField Frame\.slots %\d+(?: #(\d+))?$", ins)
+        if m:
+            loads[m.group(1)] = int(m.group(2) or 0)
+    out = {}
+    for ins in pre:
+        m = re.match(r"%\d+ = trace\.Phi %(\d+), %\d+", ins)
+        if m:
+            out[loads[m.group(1)]] = ins
+    return out
+
+
+LOOPS = [
+    ("int_counter(20)", 20),
+    ("float_accumulator(20)", 5.0),
+    ("list_walk(list(range(20)))", sum(range(20))),
+    ("branching(20, 0)", (0, 20)),
+    ("attribute_read(20, Point(3))", 60),
+]
+
+# The same loops run long enough to reach the copy's backward jump
+LONG_LOOPS = [
+    ("int_counter(1000)", 1000),
+    ("float_accumulator(1000)", 250.0),
+    ("list_walk(list(range(1000)))", sum(range(1000))),
+    ("branching(1000, 0)", (0, 1000)),
+    ("attribute_read(1000, Point(3))", 3000),
+]
+
+JIT = unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
+
+
+@JIT
 class SimpleLoopTests(unittest.TestCase):
     def test_loops_compile(self):
-        for fn, args, expected in LOOPS:
-            with self.subTest(fn=fn.__name__):
-                result, log, out, _ = compiled(fn, *args)
-                self.assertEqual(result, expected)
-                self.assertEqual(log["status"], "closed")
+        got = child("print(repr([" + ", ".join(
+            f"probe({call.partition('(')[0]}, {call.partition('(')[2]}"
+            for call, _ in LOOPS) + "]))")
+        for (call, expected), out in zip(LOOPS, got):
+            with self.subTest(call=call):
+                self.assertEqual(out["result"], expected)
+                self.assertEqual(out["status"], "closed")
+                self.assertEqual(out["root"], call.partition("(")[0])
                 self.assertIsNotNone(out["trace"], out["why"])
-                dump = out["trace"]
-                self.assertIn("trace.Loop", dump)
-                self.assertIn("trace.PollGuard", dump)
+                self.assertIn("trace.Loop", out["trace"])
+                self.assertIn("trace.PollGuard", out["trace"])
                 self.assertGreater(out["instructions"], 0)
 
     def test_dump_is_one_line_per_entry(self):
-        result, log, out, full = compiled(int_counter, 20)
+        out = probe("int_counter(20)")
         self.assertIsNotNone(out["trace"], out["why"])
-        heads = [head for head, _ in lines_of(out["trace"])]
+        heads = [head.partition(" as ")[0] for head, _ in lines_of(out["trace"])]
         self.assertEqual(heads[0], "entry")
-        words = [f"e{k} w{e['word']} py.{e['arm']}" for k, e in enumerate(log["entries"])]
+        words = [f"e{k} w{word} py.{arm}" for k, (word, arm) in enumerate(out["entries"])]
         # Each entry that gave instructions has one line, in log order
-        entries = [h for h in heads[1:]]
+        entries = heads[1:]
         self.assertEqual(entries, [w for w in words if w in entries])
         self.assertEqual(len(entries), len(set(entries)))
 
     def test_full_dump_names_macro_chains(self):
-        _, _, out, full = compiled(list_walk, list(range(20)))
-        self.assertIsNotNone(full["trace"], full["why"])
+        out = probe("list_walk(list(range(20)))")
+        self.assertIsNotNone(out["full"], out["why"])
         # One line per instruction; ForIter.List's bound test comes from its
         # list_step macro
-        self.assertGreater(len(full["trace"].splitlines()),
-                           len(out["trace"].splitlines()))
-        self.assertRegex(full["trace"], r"py\.ForIter\.List: \(obj\.ListStep\) .*arith\.LtU")
+        self.assertGreater(len(out["full"].splitlines()), len(out["trace"].splitlines()))
+        self.assertRegex(out["full"], r"py\.ForIter\.\w+( as ForIter\.List)?: "
+                                      r"\(obj\.ListStep\) .*arith\.LtU")
 
     def test_loop_carried_homes_are_phis(self):
-        _, _, out, _ = compiled(int_counter, 20)
-        pre = preamble(out["trace"])
-        phis = [ins for ins in pre if "trace.Phi" in ins]
+        out = probe("int_counter(20)")
         # i is written in the loop; n and the constants are only read
-        self.assertEqual(len(phis), 1)
-        self.assertTrue(any("obj.LoadField Frame.slots" in ins for ins in pre))
+        self.assertEqual(len(phis(out["trace"])), 1)
+
+    def test_int_counter_phi_is_an_int_with_no_counts(self):
+        # The counter's home is guarded an inline int where the loop first
+        # reads it (its logged tag), so its phi has kind INT and owns no
+        # count: the trace duplicates and closes nothing
+        out = probe("int_counter(20)")
+        dump = out["trace"]
+        self.assertIsNotNone(dump, out["why"])
+        (phi,) = phis(dump).values()
+        self.assertTrue(phi.endswith(": int uncounted"), phi)
+        self.assertNotIn("own.Dup", dump)
+        self.assertNotIn("own.Close", dump)
+
+    def test_temporaries_are_not_loop_carried(self):
+        # attribute_read's two temporaries (the local's copy and the
+        # attribute) are written and cleared in each iteration: they are
+        # NULL at the header, with no phi; total and i are the phis
+        out = child("""
+            out = probe(attribute_read, 20, Point(3))
+            print(repr((out, attribute_read.__code__.co_varnames)))
+        """)
+        out, names = out
+        dump = out["trace"]
+        self.assertIsNotNone(dump, out["why"])
+        carried = phis(dump)
+        self.assertEqual(sorted(carried),
+                         sorted([names.index("total"), names.index("i")]))
+        for phi in carried.values():
+            self.assertTrue(phi.endswith(": int uncounted"), phi)
+
+    def test_attribute_owners_balance_in_the_trace(self):
+        # The installed trace reads an object attribute into a local in each
+        # iteration (a duplicate, and a close of the local's old value):
+        # its count is the same after the runs
+        got = child("""
+            o = object()
+            p = Point(o)
+            r = attribute_hold(20, p)
+            del r
+            before = sys.getrefcount(o)
+            start = exits(attribute_hold)
+            a = attribute_hold(1000, p)
+            b = attribute_hold(1000, p)
+            c = attribute_hold(1000, p)
+            same = a is o and b is o and c is o
+            del a, b, c
+            print(repr((before, sys.getrefcount(o), exits(attribute_hold) - start, same)))
+        """)
+        before, after, entered, same = got
+        self.assertTrue(same)
+        self.assertGreater(entered, 0)
+        self.assertEqual(after, before)
 
 
+@JIT
 class SettledCaseTests(unittest.TestCase):
     """Every case of §6.3's table is settled from the log"""
 
     def test_tag_tests_by_logged_tags(self):
         # The kind guards come before the loop; the arms' tests fold
-        _, _, out, _ = compiled(int_counter, 20)
+        out = probe("int_counter(20)")
         dump = out["trace"]
         self.assertIsNotNone(dump, out["why"])
         self.assertTrue(any("val.BothInlineInt" in i for i in preamble(dump)))
@@ -198,7 +309,7 @@ class SettledCaseTests(unittest.TestCase):
         self.assertFalse(any("val.BothInlineInt" in i for i in arms), dump)
 
     def test_type_and_shape_guards_by_recipe(self):
-        _, _, out, _ = compiled(attribute_read, 20, Point(3))
+        out = probe("attribute_read(20, Point(3))")
         dump = out["trace"]
         self.assertIsNotNone(dump, out["why"])
         body = loop_body(dump)
@@ -209,29 +320,24 @@ class SettledCaseTests(unittest.TestCase):
         # Feedback readers fold: no load of the entry
         self.assertNotIn("AttrEntry", dump)
 
-    def test_bounds_tests_and_branch_words_by_the_edge(self):
-        _, _, out, _ = compiled(list_walk, list(range(20)))
+    def test_bounds_tests_by_the_edge(self):
+        out = probe("list_walk(list(range(20)))")
         self.assertIsNotNone(out["trace"], out["why"])
         self.assertTrue(any("arith.LtU" in i for i in loop_body(out["trace"])))
+
+    def test_branch_words_by_the_edge(self):
         # The branch word guards the direction the log took
-        _, _, taken, _ = compiled(branching, 20, 10)
-        _, _, fell, _ = compiled(branching, 20, 3)
+        taken = probe("branching(20, 20)")
+        fell = probe("branching(20, 0)")
+        self.assertEqual((taken["result"], fell["result"]), ((20, 0), (0, 20)))
         self.assertIsNotNone(taken["trace"], taken["why"])
         self.assertIsNotNone(fell["trace"], fell["why"])
         self.assertNotEqual(loop_body(taken["trace"]), loop_body(fell["trace"]))
 
     def test_overflow_by_the_fused_guard(self):
         # arith.AddChecked follows its fits case and exits on overflow
-        def adding(n):
-            total = 0
-            step = 3
-            for i in range(n):
-                if i == 5:
-                    request()
-                total = total + step
-            return total
-        result, _, out, _ = compiled(adding, 20)
-        self.assertEqual(result, 60)
+        out = probe("adding(20)")
+        self.assertEqual(out["result"], 60)
         self.assertIsNotNone(out["trace"], out["why"])
         self.assertTrue(any(re.search(r"arith\.AddChecked .* #0 \[before", i)
                             for i in loop_body(out["trace"])), out["trace"])
@@ -239,61 +345,47 @@ class SettledCaseTests(unittest.TestCase):
     def test_overflow_taken_by_the_log_is_refused(self):
         # The add overflows the inline range in the recorded iteration: the
         # next entry's tag class of the destination is an object's
-        def overflowing(n):
-            total = 0
-            step = 3
-            for i in range(n):
-                if i == 5:
-                    request()
-                    # The largest inline ints are below 2**50 - 2
-                    total = 2**50 - 4
-                total = total + step
-                total = total + 0
-            return total
-        overflowing(20)
-        out = compile_last()
+        out = probe("overflowing(20)")
         self.assertIsNone(out["trace"])
         self.assertIn("overflow or NaN", out["why"])
 
     def test_nan_by_the_fused_guard(self):
         # val.FloatWord follows its hit case: a NaN result exits
-        _, _, out, _ = compiled(float_accumulator, 20)
+        out = probe("float_accumulator(20)")
         self.assertIsNotNone(out["trace"], out["why"])
         self.assertTrue(any(re.search(r"val\.FloatWord .* #0 \[before", i)
                             for i in loop_body(out["trace"])), out["trace"])
 
     def test_frame_events_are_refused_with_their_cause(self):
-        calling_loop(20)
-        self.assertEqual(last_log()["status"], "closed")
-        out = compile_last()
+        out = probe("calling_loop(20)")
+        self.assertEqual(out["status"], "closed")
         self.assertIsNone(out["trace"])
         self.assertIn("frame events", out["why"])
 
 
+@JIT
 class GenericArmTests(unittest.TestCase):
     def test_generic_arm_expands_the_admitted_candidate(self):
-        # The add first runs in the recorded iteration, as Add.Generic; the
-        # logged facts (both inline ints) admit Add.Int, whose tag test
-        # folds against the guarded kinds
-        def late_site(n, step):
-            total = 0
-            for i in range(n):
-                if i == 5:
-                    request()
-                if i >= 6:
-                    total = total + step
-            return total
-        self.assertEqual(late_site(20, 2), 28)
-        arms = [e["arm"] for e in last_log()["entries"]]
-        self.assertIn("Add.Generic", arms)
-        out = compile_last()
+        # The loop is recorded before its words specialise: the add runs as
+        # Add.Generic and the iteration as ForIter.Generic.  The logged
+        # facts (both inline ints, a range iterator) admit Add.Int and
+        # ForIter.Range, and Add.Int's tag test folds against the guarded
+        # kinds
+        out = probe("adding(20)")
         self.assertIsNotNone(out["trace"], out["why"])
-        line = next(body for head, body in lines_of(out["trace"])
-                    if "py.Add.Generic" in head)
-        head = next(h for h, _ in lines_of(out["trace"]) if "py.Add.Generic" in h)
-        self.assertIn("as Add.Int", head)
+        heads = {h.partition(" as ")[0].split()[-1]: h for h, _ in lines_of(out["trace"])}
+        self.assertIn("as Add.Int", heads["py.Add.Generic"])
+        self.assertIn("as ForIter.Range", heads["py.ForIter.Generic"])
+        line = next(body for head, body in lines_of(out["trace"]) if "py.Add.Generic" in head)
         self.assertTrue(any("arith.AddChecked" in i for i in line))
         self.assertFalse(any("val.BothInlineInt" in i for i in line))
+
+    def test_candidate_of_another_family_with_the_same_operands(self):
+        # An in-place add of a local starts on AppendText.Generic, whose
+        # adaptation installs Binary's arms
+        out = probe("int_counter(20)")
+        self.assertIsNotNone(out["trace"], out["why"])
+        self.assertIn("py.AppendText.Generic as Binary.Int", out["trace"])
 
 
 class EvalModeTests(unittest.TestCase):
@@ -342,56 +434,51 @@ class EvalModeTests(unittest.TestCase):
                 print(f"  {len(names)}: {reason}: {', '.join(names[:6])}")
 
 
-def last_item(items):
-    k = 0
-    for x in items:
-        if k == 5:
-            request()
-        k += 1
-    return x
 
-
-@unittest.skipUnless(hasattr(_testinternalcapi, "trace_compile_run"), "no backend")
+@JIT
 class EndToEndTests(unittest.TestCase):
-    """The compiled log through the backend: the next run of the loop's
-    backward jump enters the trace (_PyTrace_TestArm)"""
-
-    def run_trace(self, fn, *args):
-        # The calls specialise the words before the loop, which the unit
-        # then runs up to the backward jump; each records the loop again
-        for _ in range(3):
-            fn(*args)
-        try:
-            return _testinternalcapi.trace_compile_run(fn, args)
-        except RuntimeError as e:
-            if "JIT cannot run" in str(e):
-                self.skipTest(str(e))
-            raise
+    """The end of a recording compiles the closed log through the backend
+    and installs the trace at the loop's backward jump (the trace manager)"""
 
     def test_loops_give_the_interpreters_result(self):
-        for fn, args, expected in LOOPS:
-            with self.subTest(fn=fn.__name__):
-                result, entered = self.run_trace(fn, *args)
-                self.assertTrue(entered)
-                self.assertEqual(result, expected)
+        # Each loop is recorded in its first run, and its trace entered in
+        # the later, longer ones
+        got = child("print(repr([" + ", ".join(
+            f"({call}, [{long}, {long}, {long}], exits({call.partition('(')[0]}))"
+            for (call, _), (long, _) in zip(LOOPS, LONG_LOOPS)) + "]))")
+        for (call, expected), (long, want), (first, results, entered) in zip(
+                LOOPS, LONG_LOOPS, got):
+            with self.subTest(call=call):
+                self.assertEqual(first, expected)
+                self.assertEqual(results, [want] * 3)
+                self.assertGreater(entered, 0)
 
     def test_exit_before_the_first_write_keeps_the_homes_count(self):
         # x is carried by a phi whose entry value takes the home's count.
         # Entered after the first item, the trace exits at ForIter.List's
         # bound test, before the word writes x: the exit stores the entry
         # value back, and the home keeps its one count.
-        items = [object() for _ in range(20)]
-        for _ in range(3):
-            last_item(items)
-        obj = object()
-        before = sys.getrefcount(obj)
-        result, entered = _testinternalcapi.trace_compile_run(last_item, ([obj],))
-        self.assertTrue(entered)
-        self.assertIs(result, obj)
-        del result
-        self.assertEqual(sys.getrefcount(obj), before)
+        got = child("""
+            items = [object(), object(), object(), object()]
+            r = last_item(items)
+            del r
+            obj = object()
+            before = sys.getrefcount(obj)
+            start = exits(last_item)
+            a = last_item([obj])
+            b = last_item([obj])
+            c = last_item([obj])
+            same = a is obj and b is obj and c is obj
+            del a, b, c
+            print(repr((before, sys.getrefcount(obj), exits(last_item) - start, same)))
+        """)
+        before, after, entered, same = got
+        self.assertTrue(same)
+        self.assertGreater(entered, 0)
+        self.assertEqual(after, before)
 
 
+@JIT
 class TemplateTests(unittest.TestCase):
     def test_template_info(self):
         self.assertEqual(template_info("Add.Int_TLL"), {"calls": False, "reason": ""})
@@ -407,17 +494,11 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(template_info("GlobalRead.Module")["reason"], "")
 
     def test_untraceable_word_is_refused_with_its_reason(self):
-        def building(n):
-            for i in range(n):
-                if i == 5:
-                    request()
-                t = (i, i)
-            return t
-        building(20)
-        self.assertEqual(last_log()["status"], "closed")
-        out = compile_last()
+        out = probe("building(20)")
+        self.assertEqual(out["status"], "closed")
         self.assertIsNone(out["trace"])
         self.assertIn("the arm is not traceable", out["why"])
+
 
 if __name__ == "__main__":
     unittest.main()

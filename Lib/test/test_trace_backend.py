@@ -1371,6 +1371,25 @@ class InlinedFrameTests(unittest.TestCase):
         self.assertEqual(result, 1000 + 55 + 3 + 4)
         self.assertEqual(seen, [("__getitem__", 7, 55, "Leaf", "outer", 1000, 1)])
 
+    def test_continuation_exit_at_depth_1(self):
+        """A continuation exit inside the callee runs the rest of the
+        callee's word (Add.Int, from its template's start) on the callee's
+        frame with the homes written, then the callee goes on: y = 30 + 100"""
+        g = Leaf(1)
+        warm(outer, g, 3)
+        code = Leaf.__getitem__.__code__
+        add = word_named(code, "Add.")
+        arm, _, a, b = capi.get_ir(code, True)[add][:4]
+        fs = FrameStack(outer.__code__)
+        fs.push("g", 7, Leaf.__getitem__)
+        homes = [(a, fs.add("trace.Const", imm=30 << SHIFT, rep="scaled"), 1),
+                 (b, fs.add("trace.Const", imm=100 << SHIFT, rep="scaled"), 1)]
+        fs.add("trace.Exit", snap=fs.snap("before", add, homes, cont=(arm, 0, 0)))
+        self.assertIsNone(fs.verify())
+        result, trace = self.run_root(fs, outer, g, 4)
+        self.assertEqual(result, 1 + 130 + 3 + 4)
+        self.assertEqual(capi.trace_code_info(trace)["exits"], [1])
+
     def test_side_inlined_counts_exits_inside_callees(self):
         g = Leaf(1)
         warm(outer, g, 3)

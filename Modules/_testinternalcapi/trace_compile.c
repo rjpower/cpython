@@ -43,6 +43,314 @@ trace_template_info(PyObject *module, PyObject *name)
                          "reason", reason);
 }
 
+/* A saved log: a copy of a thread's log that holds its codes, so that a test
+   compiles it again, and perturbed copies of it, in the same process */
+typedef struct {
+    PyObject_HEAD
+    _PyTraceLog *log;
+} SavedLog;
+
+static PyTypeObject *SavedLog_Type;
+
+static const char *const tag_names[] = {
+    "absent", "null", "int", "float", "index", "immortal", "object"};
+
+static PyObject *
+saved_from(const _PyTraceLog *log, int nentries)
+{
+    SavedLog *self = PyObject_New(SavedLog, SavedLog_Type);
+    if (self == NULL) {
+        return NULL;
+    }
+    self->log = PyMem_RawMalloc(sizeof(_PyTraceLog));
+    if (self->log == NULL) {
+        Py_DECREF(self);
+        return PyErr_NoMemory();
+    }
+    memcpy(self->log, log, sizeof(_PyTraceLog));
+    self->log->nentries = nentries;
+    for (int i = 0; i < log->ncodes; i++) {
+        Py_INCREF(log->codes[i].code);
+    }
+    return (PyObject *)self;
+}
+
+static void
+saved_dealloc(PyObject *op)
+{
+    SavedLog *self = (SavedLog *)op;
+    PyTypeObject *tp = Py_TYPE(self);
+    if (self->log != NULL) {
+        for (int i = 0; i < self->log->ncodes; i++) {
+            Py_DECREF(self->log->codes[i].code);
+        }
+        PyMem_RawFree(self->log);
+    }
+    PyObject_Free(self);
+    Py_DECREF(tp);
+}
+
+static Py_ssize_t
+saved_length(PyObject *op)
+{
+    return ((SavedLog *)op)->log->nentries;
+}
+
+/* Which entry and fact of the log, as the indexes of a perturbation */
+static _PyTraceLogEntry *
+entry_at(SavedLog *self, int k)
+{
+    if (k < 0 || k >= self->log->nentries) {
+        PyErr_Format(PyExc_IndexError, "no entry %d", k);
+        return NULL;
+    }
+    return &self->log->entries[k];
+}
+
+static _PyTraceFact *
+fact_at(SavedLog *self, int k, int i)
+{
+    _PyTraceLogEntry *e = entry_at(self, k);
+    if (e == NULL) {
+        return NULL;
+    }
+    if (i < 0 || i >= e->nfacts) {
+        PyErr_Format(PyExc_IndexError, "entry %d has no fact %d", k, i);
+        return NULL;
+    }
+    return &e->facts[i];
+}
+
+static int
+tag_named(const char *name)
+{
+    for (int i = 0; i < (int)Py_ARRAY_LENGTH(tag_names); i++) {
+        if (strcmp(tag_names[i], name) == 0) {
+            return i;
+        }
+    }
+    PyErr_Format(PyExc_ValueError, "no tag class %s", name);
+    return -1;
+}
+
+static int
+is_arm(int handler)
+{
+    return handler >= ROP_FIRST_HANDLER && handler < ROP_FIRST_HANDLER + ROP_NUM_HANDLERS;
+}
+
+static int
+is_object_tag(int tag)
+{
+    return tag == _PyTrace_TAG_IMMORTAL || tag == _PyTrace_TAG_OBJECT;
+}
+
+/* log.facts() -> [(entry, fact, operand, tag, type or None)] */
+static PyObject *
+saved_facts(PyObject *op, PyObject *Py_UNUSED(ignored))
+{
+    SavedLog *self = (SavedLog *)op;
+    PyObject *list = PyList_New(0);
+    for (int k = 0; list != NULL && k < self->log->nentries; k++) {
+        const _PyTraceLogEntry *e = &self->log->entries[k];
+        if (!is_arm(e->arm)) {
+            continue;
+        }
+        const _PyRopFamily *family =
+            &_PyRop_Families[_PyRop_Arms[e->arm - ROP_FIRST_HANDLER].family];
+        for (int i = 0; i < e->nfacts; i++) {
+            const _PyTraceFact *f = &e->facts[i];
+            PyObject *type = f->type ? (PyObject *)f->type : Py_None;
+            PyObject *item = Py_BuildValue("(iissO)", k, i, family->operands[f->operand].name,
+                                           tag_names[f->tag], type);
+            if (item == NULL || PyList_Append(list, item) < 0) {
+                Py_XDECREF(item);
+                Py_CLEAR(list);
+                break;
+            }
+            Py_DECREF(item);
+        }
+    }
+    return list;
+}
+
+/* log.cases() -> [(entry, index, case, ncases)] over the case trails;
+   ncases is the arm's number of case-trail edges */
+static PyObject *
+saved_cases(PyObject *op, PyObject *Py_UNUSED(ignored))
+{
+    SavedLog *self = (SavedLog *)op;
+    PyObject *list = PyList_New(0);
+    for (int k = 0; list != NULL && k < self->log->nentries; k++) {
+        const _PyTraceLogEntry *e = &self->log->entries[k];
+        if (!is_arm(e->arm)) {
+            continue;
+        }
+        int ncases = _PyRop_ArmLog[e->arm - ROP_FIRST_HANDLER].ncases;
+        for (int j = 0; j < e->ncases; j++) {
+            PyObject *item = Py_BuildValue("(iiii)", k, j, e->cases[j], ncases);
+            if (item == NULL || PyList_Append(list, item) < 0) {
+                Py_XDECREF(item);
+                Py_CLEAR(list);
+                break;
+            }
+            Py_DECREF(item);
+        }
+    }
+    return list;
+}
+
+/* log.with_fact(entry, fact, tag=None, type=None) -> a copy with the fact's
+   tag class or exact type replaced.  A non-object tag drops the type; an
+   object tag needs a type, the fact's or the given one.  The type's version
+   is its current one and the shape is dropped. */
+static PyObject *
+saved_with_fact(PyObject *op, PyObject *args, PyObject *kwargs)
+{
+    SavedLog *self = (SavedLog *)op;
+    static char *kwlist[] = {"entry", "fact", "tag", "type", NULL};
+    int k, i;
+    const char *tag_name = NULL;
+    PyObject *type = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "ii|zO", kwlist, &k, &i, &tag_name, &type)) {
+        return NULL;
+    }
+    if (fact_at(self, k, i) == NULL) {
+        return NULL;
+    }
+    PyObject *copy = saved_from(self->log, self->log->nentries);
+    if (copy == NULL) {
+        return NULL;
+    }
+    _PyTraceFact *f = fact_at((SavedLog *)copy, k, i);
+    int tag = f->tag;
+    if (tag_name != NULL && (tag = tag_named(tag_name)) < 0) {
+        goto error;
+    }
+    if (type != Py_None) {
+        if (!PyType_Check(type)) {
+            PyErr_SetString(PyExc_TypeError, "type must be a type");
+            goto error;
+        }
+        f->type = (uintptr_t)type;
+        f->type_version = ((PyTypeObject *)type)->tp_version_tag;
+        f->shape = 0;
+    }
+    if (is_object_tag(tag)) {
+        if (f->type == 0) {
+            PyErr_SetString(PyExc_ValueError, "an object tag needs a type");
+            goto error;
+        }
+    }
+    else {
+        f->type = 0;
+        f->type_version = 0;
+        f->shape = 0;
+    }
+    f->tag = tag;
+    return copy;
+error:
+    Py_DECREF(copy);
+    return NULL;
+}
+
+/* log.with_case(entry, index, case) -> a copy with one case of the entry's
+   trail replaced by another case of the same word */
+static PyObject *
+saved_with_case(PyObject *op, PyObject *args)
+{
+    SavedLog *self = (SavedLog *)op;
+    int k, j, value;
+    if (!PyArg_ParseTuple(args, "iii", &k, &j, &value)) {
+        return NULL;
+    }
+    const _PyTraceLogEntry *e = entry_at(self, k);
+    if (e == NULL) {
+        return NULL;
+    }
+    int ncases = is_arm(e->arm) ? _PyRop_ArmLog[e->arm - ROP_FIRST_HANDLER].ncases : 0;
+    if (j < 0 || j >= e->ncases || value < 0 || value >= ncases) {
+        PyErr_SetString(PyExc_ValueError, "no such case of the word's trail");
+        return NULL;
+    }
+    PyObject *copy = saved_from(self->log, self->log->nentries);
+    if (copy != NULL) {
+        ((SavedLog *)copy)->log->entries[k].cases[j] = (uint8_t)value;
+    }
+    return copy;
+}
+
+/* log.cut(k) -> a copy holding entries 0..k only: it no longer closes */
+static PyObject *
+saved_cut(PyObject *op, PyObject *arg)
+{
+    SavedLog *self = (SavedLog *)op;
+    int k = PyLong_AsInt(arg);
+    if (k == -1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    if (entry_at(self, k) == NULL) {
+        return NULL;
+    }
+    return saved_from(self->log, k + 1);
+}
+
+static PyMethodDef saved_methods[] = {
+    {"facts", saved_facts, METH_NOARGS},
+    {"cases", saved_cases, METH_NOARGS},
+    {"with_fact", (PyCFunction)(void (*)(void))saved_with_fact, METH_VARARGS | METH_KEYWORDS},
+    {"with_case", saved_with_case, METH_VARARGS},
+    {"cut", saved_cut, METH_O},
+    {NULL},
+};
+
+static PyType_Slot saved_slots[] = {
+    {Py_tp_dealloc, saved_dealloc},
+    {Py_tp_methods, saved_methods},
+    {Py_sq_length, saved_length},
+    {0, NULL},
+};
+
+static PyType_Spec saved_spec = {
+    .name = "_testinternalcapi.TraceLog",
+    .basicsize = sizeof(SavedLog),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_DISALLOW_INSTANTIATION
+             | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = saved_slots,
+};
+
+/* trace_log_save() -> a saved copy of the thread's last log, or None */
+static PyObject *
+trace_log_save(PyObject *module, PyObject *Py_UNUSED(ignored))
+{
+    const _PyTraceLog *log = _PyTrace_LastLog(PyThreadState_Get());
+    if (log == NULL) {
+        Py_RETURN_NONE;
+    }
+    return saved_from(log, log->nentries);
+}
+
+/* The log of an optional saved-log argument, or the thread's last; NULL
+   with no exception for no log */
+static const _PyTraceLog *
+log_argument(PyThreadState *tstate, PyObject *saved)
+{
+    if (saved == Py_None) {
+        return _PyTrace_LastLog(tstate);
+    }
+    return ((SavedLog *)saved)->log;
+}
+
+static int
+saved_argument(PyObject *saved)
+{
+    if (saved != Py_None && !PyObject_TypeCheck(saved, SavedLog_Type)) {
+        PyErr_SetString(PyExc_TypeError, "log must be a saved log or None");
+        return -1;
+    }
+    return 0;
+}
+
 /* The text that write(out) writes to a temporary file */
 static PyObject *
 text_of(int (*write)(FILE *, void *), void *arg)
@@ -85,19 +393,20 @@ write_dump(FILE *out, void *arg)
     return _PyTrace_WriteTrace(out, a->log, a->ir, a->full);
 }
 
-/* trace_compile_last(full=False) -> {"trace": the dump or None, "why": the
+/* trace_compile_last(full=False, log=None) -> {"trace": the dump or None, "why": the
    cause of a refusal, "instructions": the count, and for a trace "counts"
    (_PyTraceIR_Count) and "opt" (_PyTraceOptStats)}: compile the thread's
-   last log */
+   last log, or the saved log */
 static PyObject *
 trace_compile_last(PyObject *module, PyObject *args)
 {
     int full = 0;
-    if (!PyArg_ParseTuple(args, "|p", &full)) {
+    PyObject *saved = Py_None;
+    if (!PyArg_ParseTuple(args, "|pO", &full, &saved) || saved_argument(saved) < 0) {
         return NULL;
     }
     PyThreadState *tstate = PyThreadState_Get();
-    const _PyTraceLog *log = _PyTrace_LastLog(tstate);
+    const _PyTraceLog *log = log_argument(tstate, saved);
     if (log == NULL) {
         Py_RETURN_NONE;
     }
@@ -132,22 +441,25 @@ trace_compile_last(PyObject *module, PyObject *args)
                          nins, "counts", counts, "opt", opt);
 }
 
-/* trace_compile_run(func, args) -> (result, entered): compile the thread's
-   last log, which a loop of func's code recorded, through the backend; make
+/* trace_compile_run(func, args, log=None) -> (result, entered): compile the
+   thread's last log or the saved log, which a loop of func's code recorded, through the backend; make
    the next run of the loop's backward jump enter the trace once and call
    func(*args) */
 static PyObject *
 trace_compile_run(PyObject *module, PyObject *args)
 {
-    PyObject *func, *call_args;
-    if (!PyArg_ParseTuple(args, "O!O!", &PyFunction_Type, &func, &PyTuple_Type, &call_args)) {
+    PyObject *func, *call_args, *saved = Py_None;
+    if (!PyArg_ParseTuple(args, "O!O!|O", &PyFunction_Type, &func, &PyTuple_Type, &call_args,
+                          &saved)
+        || saved_argument(saved) < 0)
+    {
         return NULL;
     }
     PyThreadState *tstate = PyThreadState_Get();
-    const _PyTraceLog *log = _PyTrace_LastLog(tstate);
+    const _PyTraceLog *log = log_argument(tstate, saved);
     PyCodeObject *code = (PyCodeObject *)PyFunction_GET_CODE(func);
     if (log == NULL || log->ncodes < 1 || log->codes[0].code != code) {
-        PyErr_SetString(PyExc_ValueError, "the last log is not of func's code");
+        PyErr_SetString(PyExc_ValueError, "the log is not of func's code");
         return NULL;
     }
     if (!_PyJit_IsAvailable()) {
@@ -221,6 +533,7 @@ trace_installed_exits(PyObject *module, PyObject *args)
 static PyMethodDef trace_compile_methods[] = {
     {"trace_installed_exits", trace_installed_exits, METH_VARARGS},
     {"trace_template_info", trace_template_info, METH_O},
+    {"trace_log_save", trace_log_save, METH_NOARGS},
     {"trace_compile_last", trace_compile_last, METH_VARARGS},
     {"trace_compile_run", trace_compile_run, METH_VARARGS},
     {NULL},
@@ -233,6 +546,12 @@ _PyTestInternalCapi_Init_TraceCompile(PyObject *module)
 {
 #if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
     if (PyModule_AddFunctions(module, trace_compile_methods) < 0) {
+        return -1;
+    }
+    SavedLog_Type = (PyTypeObject *)PyType_FromSpec(&saved_spec);
+    if (SavedLog_Type == NULL
+        || PyModule_AddType(module, SavedLog_Type) < 0)
+    {
         return -1;
     }
 #endif

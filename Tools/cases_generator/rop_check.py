@@ -217,6 +217,11 @@ FRAME_DEPARTED = "frame.Departed"
 # The macro of an enter's links, which rop_expand.flatten expands before
 # every `frame.Enter` (lib/thread.rop)
 ENTER_LINKS = "frame.EnterLinks"
+# The frame transitions, the only definitions that store a frame link: the
+# caller's continuation, the thread's frame and its recursion budget
+FRAME_TRANSITIONS = (ENTER_LINKS, "frame.Depart")
+FRAME_LINKS = frozenset((("Frame", "return_slot"), ("Frame", "return_pc"),
+                         ("Thread", "current_frame"), ("Thread", "recursion_remaining")))
 SPECIAL_PRIMITIVES = frozenset((UNWRAP, CANDIDATE, COUNT, FRAME_ALLOCATE, FRAME_DEPARTED))
 
 
@@ -3267,6 +3272,10 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int
         if f.mutability is Mutability.init and e.callee == STORE_FIELD:
             c.report(ref.span, d, f"{e.callee} {ref.path}: an init field is set only "
                      "before the object escapes, by obj.InitField")
+        if (e.callee == STORE_FIELD and (ref.layout, ref.field) in FRAME_LINKS
+                and d not in FRAME_TRANSITIONS):
+            c.report(ref.span, d, f"{e.callee} {ref.path}: a frame link is written only "
+                     f"by a frame transition ({', '.join(FRAME_TRANSITIONS)})")
         if indexed and rop_layouts.access_type(f.kind, True) is None:
             c.report(ref.span, d, f"{e.callee} {expr_text(ref)}: {ref.path} is not an array")
             return None

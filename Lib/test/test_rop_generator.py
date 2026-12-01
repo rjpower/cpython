@@ -878,6 +878,27 @@ class FrameTransitionTests(unittest.TestCase):
                            if isinstance(st, rop_model.Let)}
                 self.assertIn("frame.Depart", callees)
 
+    def test_a_link_is_written_only_by_a_transition(self):
+        # A definition that restates a transition's store does not check
+        for layout, field, value in (("Frame", "return_pc", "%h"),
+                                     ("Thread", "current_frame", "%f")):
+            relink = SHARED + f"""
+macro frame.Relink(%t: Thread, %f: Frame, %h: Head)
+  -> Head
+  effects(writes({layout}.{field}))
+  feedback()
+{{
+^entry:
+  obj.StoreField %{"f" if layout == "Frame" else "t"}, {layout}.{field}, {value} : Unit
+  cf.Exit %h
+}}
+"""
+            program = rop_check.check([rop_syntax.parse(relink, "t.rop"), LAYOUTS, *FACTS])
+            with self.subTest(field=field):
+                self.assertTrue(any(f"{layout}.{field}: a frame link is written only by a "
+                                    "frame transition" in d.message
+                                    for d in program.diagnostics), program.diagnostics)
+
     def test_the_transfers_write_no_link(self):
         text = (ROOT / "Python" / "ceval_macros.h").read_text()
         for head in ("#define ROP_ENTER(", "#define DISPATCH_INLINED(",

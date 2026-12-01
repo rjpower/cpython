@@ -27,6 +27,9 @@ from test.test_trace_opt import ALL, LIST_KERNEL_WRITTEN, REFCOUNT, as_input, op
 HARNESS = backend.HARNESS
 # The owned-mask immediate of the generic count test (Py_OWNED_MASK)
 OWNED_MASK = (0xFFFF << 48 | 3).to_bytes(8, "little")
+# A Py_REF_DEBUG build counts through calls (_PyTrace_RefDup and
+# _PyTrace_RefClose), so the lowering's code shapes are of other builds
+REF_DEBUG = hasattr(sys, "gettotalrefcount")
 
 
 def code_of(trace):
@@ -119,16 +122,18 @@ class LoweringTests(unittest.TestCase):
 
     def test_unknown_word_tests_null_and_tags(self):
         t = self.compile(count_kernel([]))
-        self.assertIn(OWNED_MASK, code_of(t))
+        if not REF_DEBUG:
+            self.assertIn(OWNED_MASK, code_of(t))
         self.run_counts(t, [])
 
     def test_object_tests_the_immortal_tag_only(self):
         is_object = [I("val.IsObject", None), I("trace.Guard", 1, snap=0)]
         t = self.compile(count_kernel([], guard=is_object))
-        self.assertNotIn(OWNED_MASK, code_of(t))
         generic = self.compile(count_kernel([]))
-        self.assertLess(capi.trace_code_info(t)["size"],
-                        capi.trace_code_info(generic)["size"])
+        if not REF_DEBUG:
+            self.assertNotIn(OWNED_MASK, code_of(t))
+            self.assertLess(capi.trace_code_info(t)["size"],
+                            capi.trace_code_info(generic)["size"])
         self.run_counts(t, [])
         self.run_counts(t, None)        # an immortal object: its tag skips the count
 
@@ -140,9 +145,10 @@ class LoweringTests(unittest.TestCase):
         bare = self.compile(count_kernel(const))
         is_object = [I("val.IsObject", None), I("trace.Guard", 1, snap=0)]
         tagged = self.compile(count_kernel([], guard=is_object))
-        self.assertNotIn(OWNED_MASK, code_of(bare))
-        self.assertLess(capi.trace_code_info(bare)["size"],
-                        capi.trace_code_info(tagged)["size"])
+        if not REF_DEBUG:
+            self.assertNotIn(OWNED_MASK, code_of(bare))
+            self.assertLess(capi.trace_code_info(bare)["size"],
+                            capi.trace_code_info(tagged)["size"])
         before = sys.getrefcount(keep)
         for _ in range(3):
             status, _, _ = run_kernel(bare, HARNESS.object_word([]))

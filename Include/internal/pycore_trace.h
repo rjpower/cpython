@@ -346,6 +346,8 @@ typedef struct {
     uint8_t tag;                /* _PyTraceTag */
     uint16_t shape;             /* InlineValues.shape + 1 where the arm guards
                                    a shape and the object has one, else 0 */
+    uint32_t versioned;         /* bit f: versioned fact f (of the type at
+                                   type_version) holds of the object */
 } _PyTraceFact;
 
 /* The frame event of an entry, against the previous entry's frame */

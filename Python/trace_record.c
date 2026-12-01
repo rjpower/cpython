@@ -282,6 +282,15 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
         PyTypeObject *type = Py_TYPE(o);
         f->type = (uintptr_t)type;
         f->type_version = FT_ATOMIC_LOAD_UINT32_RELAXED(type->tp_version_tag);
+        /* The facts of the type at that version: the rows that decide them
+         * (lib/facts.rop), run on the operand */
+        uint64_t word = v.bits;
+        for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+            const _PyTraceFactInfo *info = &_PyTrace_Facts[b];
+            if (info->versioned && (_PyTrace_Ops[info->decider].eval(&word).payload & 1)) {
+                f->versioned |= UINT32_C(1) << b;
+            }
+        }
         if (op->shape && (type->tp_flags & Py_TPFLAGS_INLINE_VALUES)) {
             PyDictValues *values = _PyObject_InlineValues(o);
             if (values->valid) {

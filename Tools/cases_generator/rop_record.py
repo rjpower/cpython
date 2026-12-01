@@ -28,7 +28,7 @@ from rop_catalog import AccessMode, FieldKind, Handle, RowKind, Wrap
 from rop_check import CANDIDATE, Program, group_parts
 from rop_expand import Origin, flatten
 from rop_facts import SHAPE_IS
-from rop_model import (ADAPTS_COUNTER, Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq,
+from rop_model import (ADAPTS_COUNTER, Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq, Guard,
                        HandleType, Let, Name, ScalarType, WrapType, flat_stmts, reachable,
                        successors, term_edges)
 
@@ -254,13 +254,15 @@ def tested_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
 
 
 def admission_facts(program: Program, arm: Arm) -> tuple[tuple[str, object, int], ...]:
-    """The facts of one operand each that arm's entry block proves before
-    its terminator, past those in force at entry, each (fact, its type
+    """The facts of one operand each that arm's entry block proves by its
+    last guard, past those in force at entry, each (fact, its type
     argument, the operand's position in the family's placements): what the
     word's operands must satisfy for the arm to go on past its guards, so
     that the log compiler admits a candidate of a generic word by the
     logged facts (§6.3).  They come from the declared tests of the rows
-    and macros the guards call (Program.facts)."""
+    and macros the guards call (Program.facts).  They are read right after
+    the last guard: a release later in the block may run Python, which
+    kills a fact of the heap (a versioned fact of the type)."""
     graph_facts = program.facts.get(arm.name)
     if graph_facts is None:
         return ()
@@ -274,7 +276,9 @@ def admission_facts(program: Program, arm: Arm) -> tuple[tuple[str, object, int]
     last = max((p for p in graph_facts.points if p[0] == first), default=None)
     if last is None:
         return ()
-    pf = graph_facts.at(last)
+    guards = [i for i, st in enumerate(arm.graph.blocks[0].stmts) if isinstance(st, Guard)]
+    after = (first, (guards[-1] + 1,)) if guards else None
+    pf = graph_facts.at(after if after in graph_facts.points else last)
     out = set()
     for f in pf.facts - entry:
         if len(f.subjects) != 1:

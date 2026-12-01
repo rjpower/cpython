@@ -1850,6 +1850,9 @@ def check_fact_decl(c: Checker, d: FactDecl) -> None:
         if i.unless_inline is not None and i.unless_inline not in d.type_params:
             c.report(i.fact.span, where, f"unless inline({i.unless_inline}): "
                      f"{i.unless_inline} is not a type parameter of {d.fact}")
+    for path in d.reads:
+        if c.layouts.field_of(path) is None:
+            c.report(d.span, where, f"reads({path}): no such field")
     if d.graph is None:
         return
     m = Macro(where, (), d.params, Returns(BOOL, d.span),

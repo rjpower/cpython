@@ -1094,7 +1094,9 @@ class FactDecl:
     fact as a predicate over fields or a test of the word, a body of pure
     operations that exits with a Bool.  A fact may have several definitions
     (alternatives).  A fact of the execution context, which selection
-    evidence states, has no body: `fact thread_frame(%f: Frame);`"""
+    evidence states, has no body: `fact thread_frame(%f: Frame);`.  A fact
+    with no body that a write may change declares the fields it reads:
+    `reads(Object.type, Type.version)`."""
     fact: str
     type_params: tuple[str, ...]
     params: tuple[Param, ...]
@@ -1102,6 +1104,9 @@ class FactDecl:
     implies: tuple[Implication, ...] = ()
     span: SrcSpan = _span()
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+    # `reads(Layout.field, ...)` on a fact with no body: the fields it
+    # depends on, whose writes kill it (a fact of a type at its version)
+    reads: tuple[str, ...] = ()
 
     @property
     def name(self) -> str:

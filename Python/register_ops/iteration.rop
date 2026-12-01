@@ -176,10 +176,11 @@ leaf @iter_by_index(%v: B)
   -> Bool
   effects(reads)
   requires(val.IsObject(v))
+  test(obj.IterByIndex(v)) decides
   c _PyRop_IterByIndex as bool
   evidence(
     review: "FI. specialize.c _Py_Specialize_GetIter and _GUARD_ITER_VIRTUAL:"
-            "_PyType_IteratesByIndex.",
+            "_PyType_IteratesByIndex. Decides obj.IterByIndex(v).",
     contract: "Reads the type's slots: no memory, no failure.");
 
 // Whether the type is its own iterator
@@ -187,9 +188,10 @@ leaf @iter_self(%v: B)
   -> Bool
   effects(reads)
   requires(val.IsObject(v))
+  test(obj.IterSelf(v)) decides
   c _PyRop_IterSelf as bool
   evidence(
-    review: "FI. _GUARD_ITERATOR: tp_iter == PyObject_SelfIter.",
+    review: "FI. _GUARD_ITERATOR: tp_iter == PyObject_SelfIter. Decides obj.IterSelf(v).",
     contract: "Reads the type's slot: no memory, no failure.");
 
 // An exact list that this thread may step: with free threading, one that it
@@ -237,9 +239,11 @@ leaf @exact_generator_iter(%v: B)
 leaf @has_iternext_value(%v: B)
   -> Bool
   effects(reads)
+  test(obj.HasIternextValue(v)) decides
   c _PyRop_HasIternextValue as bool
   evidence(
-    review: "FI. specialize.c _Py_Specialize_ForIter: _PyType_VALUE_SLOT(tp, iternext) != NULL.",
+    review: "FI. specialize.c _Py_Specialize_ForIter: _PyType_VALUE_SLOT(tp, iternext) != NULL."
+            "Decides obj.HasIternextValue(v).",
     contract: "Reads the type's slot: no memory, no failure.");
 
 // The item at i, below the size just read, of a list being iterated, owned.

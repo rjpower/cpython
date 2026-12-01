@@ -22,6 +22,19 @@
                  _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX) |    \
                  _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT))
 
+/* The versioned facts (_PyTraceFactInfo.versioned) */
+static _PyTraceFactSet
+versioned_facts(void)
+{
+    _PyTraceFactSet out = 0;
+    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+        if (_PyTrace_Facts[b].versioned) {
+            out |= _PyTRACE_FACT_BIT(b);
+        }
+    }
+    return out;
+}
+
 static int
 grow(_PyTraceFacts *f, uint32_t n)
 {
@@ -90,7 +103,10 @@ static void
 establish(_PyTraceFacts *f, _PyTraceRef v, int fact, const void *type, uint32_t k)
 {
     _PyTraceFactRoot *r = &f->of[f->root[v]];
-    _PyTraceFactSet add = _PyTrace_Facts[fact].implies;
+    /* A versioned fact is of the type at a version, which a write may
+     * change: the lattice, which never kills, does not hold it, so each
+     * test of it runs (what it implies, an object, still holds) */
+    _PyTraceFactSet add = _PyTrace_Facts[fact].implies & ~versioned_facts();
     if (fact != _PyTRACE_FACT_EXACT) {
         type = _PyTrace_Facts[fact].type;
     }
@@ -404,9 +420,13 @@ _PyTraceFacts_Decide(const _PyTraceFacts *f, int fact, const void *type, _PyTrac
         return 1;
     }
     /* A fact that implies an exact type fails of a value of another one
-     * (obj.CompactAscii of a list); obj.ExactAnySet is of two types */
+     * (obj.CompactAscii of a list); obj.ExactAnySet and obj.ExactAnyDict
+     * are of two types each */
     if (have != NULL && fact == _PyTRACE_FACT_EXACT_ANY_SET) {
         return have == &PySet_Type || have == &PyFrozenSet_Type;
+    }
+    if (have != NULL && fact == _PyTRACE_FACT_EXACT_ANY_DICT) {
+        return have == &PyDict_Type || have == &PyFrozenDict_Type;
     }
     if (have != NULL && _PyTrace_Facts[fact].type != NULL && _PyTrace_Facts[fact].type != have) {
         return 0;

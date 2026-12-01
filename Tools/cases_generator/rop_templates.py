@@ -39,7 +39,8 @@ from rop_cgen import ArmLowerer, Unsupported, c_type
 from rop_check import Program, expand_debts, expand_group
 from rop_expand import FlatGraph, c_name
 from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBER, IS_OBJECT,
-                       IS_TAGGED_INDEX, PRESENT, EXACT_ANY_SET, FactT)
+                       IS_TAGGED_INDEX, PRESENT, EXACT_ANY_DICT, EXACT_ANY_SET,
+                       HAS_ITERNEXT_VALUE, ITER_BY_INDEX, ITER_SELF, FactT)
 from rop_model import (ADAPTS_COUNTER, ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Block, BoolLit, Branch, Call, CallTerm,
                        Cases, Each, Edge, Exit, Extern, FieldRef, Freq, GuardedKind, Goto, Guard,
                        HandleType, InlineKind, Let, Macro, Name, Nat, Null, Operand, Publish,
@@ -1687,9 +1688,11 @@ def admission_alternatives(program: Program, arm: Arm) -> list | None:
 
 
 # The facts of a value that a log entry records of an operand (its tag
-# class and an object's type; trace_compile.c fact_holds)
+# class, an object's type, and the versioned facts of the type at its
+# version; trace_compile.c fact_holds)
 LOGGED_FACTS = frozenset({IS_INLINE_INT, IS_INLINE_FLOAT, IS_INLINE_NUMBER, IS_OBJECT,
-                          IS_TAGGED_INDEX, PRESENT, IS_EXACT, EXACT_ANY_SET})
+                          IS_TAGGED_INDEX, PRESENT, IS_EXACT, EXACT_ANY_SET, EXACT_ANY_DICT,
+                          ITER_SELF, ITER_BY_INDEX, HAS_ITERNEXT_VALUE})
 
 
 # The product

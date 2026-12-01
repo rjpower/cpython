@@ -3300,7 +3300,10 @@ expand_backedge(compiler *c, int last)
 }
 
 /* The facts of a logged operand: whether fact holds of it, 1 or 0, or -1
- * for a fact the log does not record (a double's NaN, a str's layout) */
+ * for a fact the log does not record (a double's NaN, a str's layout).  A
+ * versioned fact is of the type at the logged version: a trace that relies
+ * on one still runs the leaf that tests it, which fails once the type
+ * changes */
 static int
 fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
 {
@@ -3318,11 +3321,19 @@ fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
         case _PyTRACE_FACT_EXACT_ANY_SET:
             return object && (f->type == (uintptr_t)&PySet_Type ||
                               f->type == (uintptr_t)&PyFrozenSet_Type);
+        case _PyTRACE_FACT_EXACT_ANY_DICT:
+            return object && (f->type == (uintptr_t)&PyDict_Type ||
+                              f->type == (uintptr_t)&PyFrozenDict_Type);
         case _PyTRACE_FACT_EXACT:
             return object ? f->type == type
                    : tag == _PyTrace_TAG_INT ? type == (uintptr_t)&PyLong_Type
                    : tag == _PyTrace_TAG_FLOAT ? type == (uintptr_t)&PyFloat_Type
                    : 0;
+    }
+    if (_PyTrace_Facts[fact].versioned) {
+        /* A fact of the type at the logged version, which the recorder
+         * decided */
+        return object && ((f->versioned >> fact) & 1);
     }
     return -1;
 }

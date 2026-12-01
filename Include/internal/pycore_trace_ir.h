@@ -272,11 +272,16 @@ typedef struct {
 
 /* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts
  * it implies as a set (bit f: _PyTRACE_FACT_f), itself included, and the
- * exact type it implies (val.IsInlineInt: int), or NULL */
+ * exact type it implies (val.IsInlineInt: int), or NULL.  versioned: a
+ * fact of an object's type at its version (lib/facts.rop `reads(...)`),
+ * with decider the row that decides it, which the recorder runs to log it.
+ * A trace never carries a versioned fact (trace_facts.c establish). */
 typedef struct {
     const char *name;
     uint32_t implies;
     const void *type;
+    uint8_t versioned;
+    uint16_t decider;
 } _PyTraceFactInfo;
 
 /* An exact type whose obj.IsExact implies more or less than an object:

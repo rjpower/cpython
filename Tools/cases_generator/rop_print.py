@@ -507,6 +507,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         lines = [f"fact {d.fact}{_schemas(d.type_params)}{_params(d.params)}"]
         if d.implies:
             lines.append(f"  implies({', '.join(_implication(i) for i in d.implies)})")
+        if d.reads:
+            lines.append(f"  reads({', '.join(d.reads)})")
         if d.graph is None:
             lines[-1] += ";"
             return lines

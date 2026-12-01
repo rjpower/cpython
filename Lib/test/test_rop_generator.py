@@ -18,6 +18,7 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_check
     import rop_expand
     import rop_generator
+    import rop_layouts
     import rop_model
     import rop_print
     import rop_record
@@ -1570,12 +1571,53 @@ class SufficientTests(unittest.TestCase):
         self.assertEqual(rop_syntax.parse(text, "s.rop").decls[0].sufficient,
                          parsed.decls[0].sufficient)
 
+    def test_decides_after_the_sets(self):
+        program = self.program(self.CLAUSE + " decides")
+        self.assertEqual(program.diagnostics, ())
+        entry = {e.name: e for e in rop_trace_ops.table(program)[0]}["val.Mixed"]
+        self.assertTrue(entry.sufficient_decides)
+        parsed = rop_syntax.parse(SUFFICIENT.replace("TEST", self.CLAUSE + " decides"), "s.rop")
+        text = printed(parsed, parsed.decls[0])
+        self.assertIn("  sufficient(val.IsInlineNumber(a), val.IsInlineFloat(b)) decides\n", text)
+        self.assertTrue(rop_syntax.parse(text, "s.rop").decls[0].sufficient_decides)
+
     def test_it_adds_to_a_test_that_does_not_decide(self):
         for test in ("sufficient(val.IsInlineFloat(a))",
                      "test(val.IsInlineFloat(a)) decides\n  sufficient(val.IsInlineFloat(b))"):
             with self.subTest(test=test):
                 self.assertIn("sufficient(...) adds to a test(...) that does not decide",
                               [d.message for d in self.program(test).diagnostics])
+
+
+class VersionedFactTests(unittest.TestCase):
+    """A fact of a type at its version (lib/facts.rop obj.IterSelf): no body,
+    and `reads(...)` names the fields whose writes kill it"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+
+    def test_its_kill_set_is_what_it_reads(self):
+        for fact in ("obj.IterSelf", "obj.IterByIndex", "obj.HasIternextValue"):
+            with self.subTest(fact=fact):
+                self.assertEqual(rop_layouts.kill_fields(self.program.layouts,
+                                                         self.program.macros, fact),
+                                 {"Object.type", "Type.version"})
+        # A fact of static types reads nothing that a write changes
+        self.assertEqual(rop_layouts.kill_fields(self.program.layouts, self.program.macros,
+                                                 "obj.ExactAnyDict"), frozenset())
+
+    def test_the_clause_prints_as_parsed(self):
+        src = "fact obj.Mine(%v: B)\n  implies(val.IsObject(v))\n  reads(Object.type, Type.version);\n"
+        parsed = rop_syntax.parse(src, "f.rop")
+        self.assertEqual(parsed.decls[0].reads, ("Object.type", "Type.version"))
+        self.assertEqual(printed(parsed, parsed.decls[0]), src.rstrip("\n"))
+
+    def test_each_is_logged_through_the_row_that_decides_it(self):
+        F = rop_trace_ops.Fact
+        self.assertEqual(rop_trace_ops.versioned_deciders(self.program),
+                         {F.ITER_SELF: "leaf.iter_self", F.ITER_BY_INDEX: "leaf.iter_by_index",
+                          F.HAS_ITERNEXT_VALUE: "leaf.has_iternext_value"})
 
 
 def locals_program(overs: str) -> "rop_check.Program":
@@ -2097,15 +2139,27 @@ leaf @list_in_bounds_probe(%v: B, %k: B)
         decided = {arm: rop_templates.admission_decided(program, program.arms[arm])
                    for arm in ("TestBranch.Set_CONTAINS", "TestBranch.Dict_CONTAINS",
                                "Binary.Int", "Add.Int", "GetItem.ListIndex",
-                               "GetItem.Getitem")}
+                               "GetItem.Getitem", "Binary.Float_NB_MULTIPLY", "IterOpen.Self",
+                               "IterOpen.Indexed")}
         # GetItem.Getitem's only test (obj.GetItemFrameReady) declares no
         # facts: the log's facts never select it (unit RF's deltablue log)
         self.assertEqual(decided, {"TestBranch.Set_CONTAINS": True,
-                                   "TestBranch.Dict_CONTAINS": False,
+                                   "TestBranch.Dict_CONTAINS": True,
                                    "Binary.Int": True, "Add.Int": True,
-                                   "GetItem.ListIndex": True, "GetItem.Getitem": False})
+                                   "GetItem.ListIndex": True, "GetItem.Getitem": False,
+                                   "Binary.Float_NB_MULTIPLY": True, "IterOpen.Self": True,
+                                   "IterOpen.Indexed": True})
         self.assertIn(F.EXACT_ANY_SET,
                       [f for f, *_ in self.tpls["TestBranch.Set_CONTAINS"].admits])
+        self.assertIn(F.EXACT_ANY_DICT,
+                      [f for f, *_ in self.tpls["TestBranch.Dict_CONTAINS"].admits])
+        self.assertIn(F.ITER_SELF, [f for f, *_ in self.tpls["IterOpen.Self"].admits])
+        # val.FloatOperands: its two deciding sets are one group of
+        # alternatives (an inline float and an inline number, either way)
+        alternatives = {(f, pos, k) for f, pos, _, g, k in self.tpls["Binary.Float_NB_MULTIPLY"].admits
+                        if g == 1}
+        self.assertEqual(alternatives, {(F.INLINE_FLOAT, 1, 0), (F.INLINE_NUMBER, 2, 0),
+                                        (F.INLINE_NUMBER, 1, 1), (F.INLINE_FLOAT, 2, 1)})
         # Only facts the log records admit: a bound stays a runtime guard
         for tpl in self.tpls.values():
             with self.subTest(arm=tpl.arm):

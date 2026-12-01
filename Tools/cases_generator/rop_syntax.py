@@ -715,6 +715,13 @@ class Parser:
         if self.accept("implies"):
             self.expect("(")
             implies = self.nonempty(")", self.implication)
+        reads: tuple[str, ...] = ()
+        if self.accept("reads"):
+            self.expect("(")
+            reads = self.nonempty(")", lambda: self.qname().text)
+            self.expect(";")
+            return FactDecl(tok.text, type_params, params, None, implies, start.span,
+                            reads=reads)
         if self.accept(";"):
             graph = None
         else:

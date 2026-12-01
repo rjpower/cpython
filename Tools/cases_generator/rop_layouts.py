@@ -752,7 +752,7 @@ def kill_fields(layouts: Layouts, macros: Mapping[str, Macro], fact: str) -> fro
     """The fields a declared fact reads, over every definition: none for a
     test of the word or a fact of the execution context"""
     subjects = tuple(f"s{i}" for i in range(len(layouts.facts[fact][0].params)))
-    out: frozenset[str] = frozenset()
+    out: frozenset[str] = frozenset(f for d in layouts.facts[fact] for f in d.reads)
     for _, cs in definition_terms(layouts, macros, fact, subjects, None):
         for c in cs:
             out |= term_fields(layouts, c)

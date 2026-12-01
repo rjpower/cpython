@@ -178,25 +178,14 @@
  * value sent in takes when it resumes, P's definition.  The suspension is a
  * delegation chain's (pyjit G4): every plain consumer that would run its
  * yield-from loop's chain(resume) word suspends too, and V goes to the last
- * consumer (_PyRop_SuspendChain, Python/ceval_shared.h). */
+ * consumer (_PyRop_SuspendChain, Python/ceval_leaves.h). */
 #define ROP_SUSPEND(V, SLOT, STATE) \
     do { \
         PyValue rop_yielded = (V); \
-        assert(frame->owner != FRAME_OWNED_BY_INTERPRETER); \
-        frame->instr_ptr = this_instr + 1; \
-        PyGenObject *rop_gen = _PyGen_GetGeneratorFromFrame(frame); \
         DTRACE_FUNCTION_RETURN(); \
-        tstate->exc_info = rop_gen->gi_exc_state.previous_item; \
-        rop_gen->gi_exc_state.previous_item = NULL; \
-        _Py_LeaveRecursiveCallPy(tstate); \
-        _PyInterpreterFrame *rop_suspended = frame; \
-        rop_suspended->return_slot = (uint16_t)(SLOT); \
-        _PyThreadState_UpdateLastProfiledFrame(tstate, rop_suspended, \
-                                               rop_suspended->previous); \
-        frame = tstate->current_frame = rop_suspended->previous; \
-        rop_suspended->previous = NULL; \
+        frame->return_slot = (uint16_t)(SLOT); \
         ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD; \
-        FT_ATOMIC_STORE_INT8_RELEASE(rop_gen->gi_frame_state, (STATE)); \
+        frame = _PyRop_SuspendFrame(tstate, frame, this_instr + 1, (STATE)); \
         frame = _PyRop_SuspendChain(tstate, frame); \
         next_instr = frame->return_pc; \
         LLTRACE_RESUME_FRAME(); \

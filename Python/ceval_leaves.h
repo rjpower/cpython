@@ -1580,6 +1580,28 @@ PyAPI_FUNC(PyValue) _PyRop_GetAwaitable(PyValue x, uint32_t origin);
 
 PyAPI_FUNC(PyValue) _PyRop_GetANext(PyValueBorrow aiter);
 
+/* Suspend generator frame, to go on at resume, in state (FRAME_SUSPENDED or
+ * FRAME_SUSPENDED_YIELD_FROM): it gives the thread back its exception state
+ * and its recursion unit and leaves the thread's chain.  Returns its
+ * consumer, the thread's frame now.  Nothing here runs Python. */
+static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
+_PyRop_SuspendFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    _PyInstr *resume, int state)
+{
+    assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+    frame->instr_ptr = resume;
+    tstate->exc_info = gen->gi_exc_state.previous_item;
+    gen->gi_exc_state.previous_item = NULL;
+    _Py_LeaveRecursiveCallPy(tstate);
+    _PyInterpreterFrame *consumer = frame->previous;
+    _PyThreadState_UpdateLastProfiledFrame(tstate, frame, consumer);
+    tstate->current_frame = consumer;
+    frame->previous = NULL;
+    FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, state);
+    return consumer;
+}
+
 /* A delegation chain's suspension (pyjit G4, golden87's gen_yield): a
  * generator has suspended to frame, its consumer.  While frame would run,
  * at its return_pc, the chain(resume) word of its yield-from loop, whose
@@ -1622,16 +1644,7 @@ _PyRop_SuspendChain(PyThreadState *tstate, _PyInterpreterFrame *frame)
         assert(!(word & IR_F_LOCAL_A) && IR_A(word) == frame->return_slot &&
                IR_B(word) == frame->return_slot);
         assert(PyValue_IsNull(frame->base[frame->return_slot]));
-        frame->instr_ptr = yield + 1;
-        PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
-        tstate->exc_info = gen->gi_exc_state.previous_item;
-        gen->gi_exc_state.previous_item = NULL;
-        _Py_LeaveRecursiveCallPy(tstate);
-        _PyInterpreterFrame *suspended = frame;
-        _PyThreadState_UpdateLastProfiledFrame(tstate, suspended, suspended->previous);
-        frame = tstate->current_frame = suspended->previous;
-        suspended->previous = NULL;
-        FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
+        frame = _PyRop_SuspendFrame(tstate, frame, yield + 1, FRAME_SUSPENDED_YIELD_FROM);
     }
 }
 

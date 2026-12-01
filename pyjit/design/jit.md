@@ -551,9 +551,16 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
   | `val.IsInlineInt(v)` and the other tag tests | a test of the word's tag bits; the body is that one primitive test (`val.BothInlineInt %v, %v`) |
   | `thread_frame(f)`, `entry_frame(f)`, `interruptible(s)` and the other context facts | none: `fact thread_frame(%f: Frame);` has no body, and an arm's `select` items state it at the arm's entry |
 
-  A macro declared `test` establishes its own fact on its true edge, and
-  the checker matches its body against the definition.  A leaf's review
-  evidence must name the fact.
+  A row or macro declared `test(f1, …, fn)` states facts that are
+  necessary for its true result: its true edge establishes them, and a
+  failed fact makes it false.  `test(…) decides` states that they are
+  also sufficient: the row is true exactly when every fact holds.  Only a
+  deciding row folds to true on its operands' facts, and only a deciding
+  row serves as a kind guard.  The checker verifies `decides` on a macro:
+  its body computes its facts' definitions and nothing more, apart from
+  what its parameters' types state.  On a leaf or primitive, `decides` is
+  the author's audit of the C body, and the leaf's review evidence names
+  the facts.
 - **Implications are declared** on the fact: `implies(val.Present(v),
   val.IsObject(v) unless inline(T))`.  The one conditional form is
   `unless inline(T)`, which drops the implied fact where the type argument
@@ -816,7 +823,7 @@ leaves.
 | Ownership | Every owned value is published, spent or retired exactly once on every path.  `own.TakeRange` spends its source and appears only in a macro that declares `spends` of it.  An interior borrow is not used after a write to its field, or after a release that may drain (§2.5).  A home borrow may cross a release and a `runs_python` call, because writers park the old owner (§2.6). |
 | Layouts | Every field binds a C member, checked by static assert with its offset taken from C.  `init` fields are set only by `obj.InitField` before the object escapes, or by leaves whose contract names them.  `dealloc leaf` requires no `V` and no `Own` field; `owns(...)` lists exactly the owned fields.  A `Maybe` value is refused where a value is wanted until `val.Present` consumes it.  A `Head` or guarded word is never stored.  A cast needs a non-empty invariant, and `obj.As` to a view layout needs the view's fact. |
 | Field access | An `obj.LoadField` or `obj.StoreField` names a field of the layout that the operand's type proves. |
-| Facts | A `test` macro's body computes its fact's definition.  Kills are derived from the fields in the definition. |
+| Facts | A `test(…) decides` macro's body computes its facts' definitions and nothing more.  Kills are derived from the fields in the definition. |
 | Allocation | Every `init` field is set exactly once or named by the allocator's `sets(...)`, and every `V` initialiser is owned.  The failure edge's raise point is generated from the ownership state.  `frame.Allocate` needs a dominating `frame.Space`. |
 | Speculation | Every edge is labelled restartable or post-action.  A `miss` is restartable. |
 | Effects | A macro's effects are the union of its body's.  A leaf's are declared and reviewed.  `runs_python` covers reads, writes, allocation and raising.  `releases(nodrain)` is refused beside `runs_python`, on a binding, and on a macro over an `own.Close`. |
@@ -1589,7 +1596,12 @@ arm, compilation expands the candidate arm whose guards the logged facts
 satisfy, in the admission order the family's adaptation macro states
 (`py.Add.Int`, `py.Add.Float`, `py.Add.Text`).  This applies to families whose
 admission tests are tag tests: numeric, comparison, truth and branch.
-Adaptation itself is never compiled.
+Adaptation itself is never compiled.  A candidate stands in for the
+generic word whenever the word's member and the logged facts admit it,
+and it reads no feedback.  So it must be right for every value of each
+immediate its adaptation chooses it by: it fixes that immediate by an
+`over` member or reads it in its body, and the generator checks this.
+The membership arms of `py.TestBranch` are `over(test: CONTAINS)`.
 
 **Replay.**  `-X trace_log` saves logs.  A test compiles a saved log
 again, perturbed (edges flipped, kinds changed), against the same

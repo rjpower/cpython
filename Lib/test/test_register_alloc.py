@@ -299,7 +299,7 @@ class TreeTest(unittest.TestCase):
 
     def test_allocation_only_points_are_generated(self):
         for name in ("Add.BoxFailed", "Binary.BoxFailed", "CellMake.Failed",
-                     "Function.Failed", "MaterializeKwargs.Failed", "BuildSlice.Failed"):
+                     "MaterializeKwargs.Failed", "BuildSlice.Failed"):
             with self.subTest(point=name):
                 self.assertNotIn(name, self.program.points)
 

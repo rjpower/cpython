@@ -1069,9 +1069,11 @@ shift(compiler *c, _PyTraceRef k, _PyTraceRef a, _PyTraceRef b, int digit)
         def_done(c, k, dst);
         return;
     }
-    /* The count goes through cl: r10 = a, r11 = count, swapped with rcx */
-    move_loc(c, (_PyTraceLoc){_PyTRACE_LOC_GPR, R10, 0}, c->loc[a], 0);
-    move_loc(c, (_PyTraceLoc){_PyTRACE_LOC_GPR, R11, 0}, c->loc[b], 0);
+    /* The count goes through cl: r10 = a, r11 = count, swapped with rcx.
+     * Each operand loads into its own scratch: move_loc() stages a spilled
+     * source through r10, which would overwrite a */
+    mov_rr(c, R10, use_gpr(c, a, R10));
+    mov_rr(c, R11, use_gpr(c, b, R11));
     rr(c, 0x87, R11, RCX);  // xchg rcx, r11
     rex(c, 1, 0, 0, R10, 0);
     byte(c, 0xD3);

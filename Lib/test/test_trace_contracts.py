@@ -7,12 +7,22 @@ compiler's fold calls, on a corpus of operands, and its declared facts are
 checked against facts that Python evaluates on its own: a true test implies
 its facts, a deciding test's facts imply true, and each ensured fact holds
 of its subject when the row takes the fact's case (jit.md §3.2).
+
+The trace compiler also expands a candidate arm in place of a generic word
+when the logged facts admit it (jit.md §6.3).  For every candidate of a
+generic word with an immediate member (rop_record's candidate tables and
+member sets), the candidate forced on its word must give what the generic
+arm gives on every operand pair, those it misses and the cold cases
+included: the same result or exception, and the same operand counts.
 """
 
+import copy
+import dis
 import itertools
 import math
 import struct
 import sys
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -24,6 +34,7 @@ if not hasattr(_testinternalcapi, "trace_eval_row"):
 test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
     import rop_check
+    import rop_record
     import rop_syntax
     import rop_trace_ops
     import rop_verify
@@ -284,6 +295,159 @@ class ContractTableTests(unittest.TestCase):
         row = next(r for r in contract_rows(program) if r.name == "leaf.box_float")
         errors = check_row(row)
         self.assertTrue(any("ensures INLINE_FLOAT" in e and "nan" in e for e in errors), errors)
+
+
+# The source of a word of each family with an immediate member, by member.
+# Its function takes the operands a and b.
+NB = {name: symbol for name, symbol in dis._nb_ops}
+RELATIONS = {"LT": "<", "LE": "<=", "EQ": "==", "NE": "!=", "GT": ">", "GE": ">="}
+SOURCES = {
+    # `a + b` and `a += b` of a local are words of Add and AppendText
+    "Binary": {
+        **{name: f"return a {symbol} b" for name, symbol in NB.items()
+           if name not in ("NB_SUBSCR", "NB_ADD") and not name.startswith("NB_INPLACE_")},
+        **{name: f"a {symbol} b; return a" for name, symbol in NB.items()
+           if name.startswith("NB_INPLACE_") and name != "NB_INPLACE_ADD"},
+        "NB_INPLACE_ADD": "c = [a]\nc[0] += b\nreturn c[0]",
+    },
+    "AppendText": {"NB_INPLACE_ADD": "a += b; return a"},
+    "Compare": {rel: f"return a {sym} b" for rel, sym in RELATIONS.items()},
+    "TestBranch": {
+        **{f"TEST_{rel}": f"if a {sym} b:\n    return True\nreturn False"
+           for rel, sym in RELATIONS.items()},
+        "CONTAINS": "if a in b:\n    return True\nreturn False",
+    },
+    "BranchTruth": {
+        "BRANCH_IF_FALSE": "if a:\n    return True\nreturn False",
+        "BRANCH_IF_TRUE": "if not a:\n    return True\nreturn False",
+    },
+}
+
+OPERANDS = [
+    0, 1, -1, 3, -7, 64, INT_MAX, INT_MIN, INT_MAX + 1, INT_MIN - 1, 2**70, True, False,
+    Sub.Int(5), 0.0, -0.0, 1.5, -2.5, 1e308, math.inf, math.nan, Sub.Float(2.0),
+    "", "ab", "é", Sub.Str("ab"), b"ab", None, (1,), [1], {1}, frozenset({1}), {1: 2},
+    Sub.Set({1}), Equal(),
+]
+
+
+def tame(member, a, b):
+    """Whether the pair finishes quickly: no huge powers, shifts or repeats"""
+    big = lambda v: isinstance(v, int) and abs(v) > 64
+    if member in ("NB_POWER", "NB_INPLACE_POWER", "NB_LSHIFT", "NB_INPLACE_LSHIFT"):
+        return not big(b) and not (isinstance(b, float) and abs(b) > 64)
+    if member in ("NB_MULTIPLY", "NB_INPLACE_MULTIPLY"):
+        return not (big(a) and not isinstance(b, (int, float))
+                    or big(b) and not isinstance(a, (int, float)))
+    return True
+
+
+def word_function(source):
+    namespace = {}
+    exec(f"def f(a, b):\n{textwrap.indent(source, '    ')}\n", namespace)
+    return namespace["f"]
+
+
+def word_offset(f, arm):
+    """The offset of the stack op whose word takes the family's arm"""
+    for ins in dis.get_instructions(f):
+        try:
+            capi.force_arm(f.__code__, ins.offset, arm)
+        except ValueError:
+            continue
+        return ins.offset
+    return None
+
+
+def outcome(f, arm, offset, a, b):
+    """f(a, b) with arm forced on its word: (result or exception, the change
+    of each operand's count)"""
+    # An in-place operator may change a mutable operand: each run has its own
+    a, b = (copy.copy(v) if isinstance(v, (list, set, dict)) else v for v in (a, b))
+    capi.force_arm(f.__code__, offset, arm)
+    counts = (sys.getrefcount(a), sys.getrefcount(b))
+    try:
+        r = f(a, b)
+        got = ("value", type(r), repr(r))
+    except Exception as e:
+        got = ("raise", type(e), str(e))
+    r = None
+    return got, (sys.getrefcount(a) - counts[0], sys.getrefcount(b) - counts[1])
+
+
+def candidate_members(program):
+    """For each family with an immediate member: its generic arm, and each
+    candidate arm with the members it runs for (its own, or every member
+    for a candidate over the whole immediate)"""
+    out = {}
+    for name, arm in program.arms.items():
+        cands = rop_record.candidate_arms(program, arm)
+        members = {k for ms in program.member_sets.values()
+                   if ms.arms and program.arms[next(iter(ms.arms.values()))].family == arm.family
+                   for k in ms.arms}
+        if not cands or not members:
+            continue
+        rows = []
+        for c in cands:
+            cand = program.arms[c]
+            rows.append((c, (cand.member,) if cand.member is not None else None))
+        out[arm.family] = (name, members, rows)
+    return out
+
+
+def differences(f, generic, candidate, member, offset):
+    errors = []
+    for a, b in itertools.product(OPERANDS, OPERANDS):
+        if not tame(member, a, b):
+            continue
+        want = outcome(f, generic, offset, a, b)
+        got = outcome(f, candidate, offset, a, b)
+        if got != want:
+            errors.append(f"{candidate} for {member} on ({a!r}, {b!r}): {got} != {want}")
+    return errors
+
+
+class CandidateDifferentialTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        assert not cls.program.diagnostics
+        cls.families = candidate_members(cls.program)
+
+    def test_every_immediate_member_has_a_source(self):
+        self.assertEqual(set(self.families), set(SOURCES))
+        for family, (_, members, _) in self.families.items():
+            self.assertLessEqual(members, set(SOURCES[family]), family)
+
+    def test_candidates_agree_with_the_generic_arm(self):
+        for family, (generic, members, rows) in self.families.items():
+            for member, source in SOURCES[family].items():
+                f = word_function(source)
+                offset = word_offset(f, generic)
+                self.assertIsNotNone(offset, (family, member))
+                ran = 0
+                for candidate, own in rows:
+                    if own is not None and member not in own:
+                        continue
+                    try:
+                        capi.force_arm(f.__code__, offset, candidate)
+                    except ValueError:
+                        continue    # another operand layout (_TLL, ...)
+                    ran += 1
+                    with self.subTest(candidate=candidate, member=member):
+                        self.assertEqual(
+                            differences(f, generic, candidate, member, offset), [])
+                if member in members:
+                    self.assertGreater(ran, 0, f"no candidate of {family} ran for {member}")
+
+    def test_a_candidate_of_the_wrong_member_fails(self):
+        # A member set that named Compare.Int_LT the arm of GT
+        generic, _, _ = self.families["Compare"]
+        f = word_function(SOURCES["Compare"]["GT"])
+        offset = word_offset(f, generic)
+        errors = differences(f, generic, "Compare.Int_LT", "GT", offset)
+        self.assertTrue(any("on (1, 3)" in e for e in errors), errors)
 
 
 if __name__ == "__main__":

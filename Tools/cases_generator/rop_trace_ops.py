@@ -611,6 +611,9 @@ class Entry:
     fresh: bool = False         # case 0's payload is a new object (obj.Allocate)
     tests: tuple = ()           # its declared test facts (test_facts)
     tests_decide: bool = False  # the facts decide it: `test(...) decides`
+    # Its `sufficient(...)` sets (sufficient_facts): (the set's index, the
+    # operand's index, the facts of that operand)
+    sufficient: tuple[tuple[int, int, frozenset[Fact]], ...] = ()
     # Its declared `inverse(...)` (row_inverses): (the producer's op, the
     # case it follows or None, the op the fold applies or None)
     inverses: tuple[tuple[str, int | None, str | None], ...] = ()
@@ -850,6 +853,23 @@ def test_facts(x: Extern) -> tuple[tuple[Fact, int, str | None], ...]:
     return tuple(facts)
 
 
+def sufficient_facts(x: Extern) -> tuple[tuple[int, int, frozenset[Fact]], ...]:
+    """Row x's `sufficient(...)` sets, each (its index, an operand's index
+    among the copy's operands, the facts of that operand); a set with a
+    fact the trace's facts cannot state, or of a type, is left out"""
+    wired = [p.name for p in wired_params(x)]
+    out = []
+    for k, facts in enumerate(x.sufficient):
+        of: dict[int, set[Fact]] = {}
+        if any(f.fact not in FACTS or len(f.subjects) != 1 or f.subjects[0] not in wired
+               or f.type_arg is not None for f in facts):
+            continue
+        for f in facts:
+            of.setdefault(wired.index(f.subjects[0]), set()).add(FACTS[f.fact])
+        out += [(k, i, frozenset(fs)) for i, fs in sorted(of.items())]
+    return tuple(out)
+
+
 def row_inverses(x: Extern, program: Program) -> tuple[tuple[str, int | None, str | None], ...]:
     """Row x's `inverse(...)` as (the producer's op, the index of the case
     it follows or None, the op that x(P(v)) is of v or None: v itself)"""
@@ -909,7 +929,8 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         requires, unchecked_r = row_requires(x)
         ensures, unchecked_e = row_ensures(x)
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
-                        tests_decide=x.test_decides, inverses=row_inverses(x, program),
+                        tests_decide=x.test_decides, sufficient=sufficient_facts(x),
+                        inverses=row_inverses(x, program),
                         requires=requires, ensures=ensures, unchecked=unchecked_r + unchecked_e,
                         sets=allocator_set(program, allocators.get(x.name)),
                         pure=not effects and not x.contract.feedback
@@ -1070,6 +1091,7 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               f"#define _PyTRACE_MAX_REQUIRES {max(1, *(len(e.requires) for e in entries))}\n"
               f"#define _PyTRACE_MAX_ENSURES {max(1, *(len(e.ensures) for e in entries))}\n"
               f"#define _PyTRACE_MAX_INVERSES {max(1, *(len(e.inverses) for e in entries))}\n"
+              f"#define _PyTRACE_MAX_SUFFICIENT {max(1, *(len(e.sufficient) for e in entries))}\n"
               f"#define _PyTRACE_FIELD_WORDS {field_words(program)}\n"
               f"#define _PyTRACE_EXACT_TYPES {len(exact_types(program))}\n\n"
               "#endif  /* !Py_INTERNAL_TRACE_OPS_H */\n")
@@ -1243,6 +1265,12 @@ def tests_text(tests) -> str:
         for f, i, ty in tests) + "}"
 
 
+def sufficient_text(sufficient) -> str:
+    if not sufficient:
+        return "{{0}}"
+    return "{" + ", ".join(f"{{{k}, {i}, {facts_mask(fs)}}}" for k, i, fs in sufficient) + "}"
+
+
 def effects_text(effects: frozenset[Effect]) -> str:
     bits = [f"_PyTRACE_EFFECT_{e.name}" for e in Effect if e in effects]
     return " | ".join(bits) if bits else "0"
@@ -1283,7 +1311,8 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{len(e.ensures)}, {ensures_text(e.ensures)}, '
                   f'{e.structs:#x}, {size_text(e.struct)}, {size_text(e.out)}, '
                   f'{e.held[0]}, {e.held[1]}, '
-                  f'{len(e.inverses)}, {inverses_text(e.inverses)}}},\n')
+                  f'{len(e.inverses)}, {inverses_text(e.inverses)}, '
+                  f'{len(e.sufficient)}, {sufficient_text(e.sufficient)}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
               "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")

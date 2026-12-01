@@ -96,14 +96,9 @@ class ShapeTests(unittest.TestCase):
 
     def test_double_body_converts_nothing(self):
         body = loop_body(self.dumps[3])
-        self.assertEqual(ops_of(body, ("val.AsDouble", "val.IntScaled")), [])
-        # FloatWord stays as the NaN check; its word is unused.  A box
-        # remains only for val.FloatOperands, whose declared facts are
-        # necessary, not sufficient, so it does not fold
-        boxes = [ins.split(" = ")[0] for ins in ops_of(body, ("val.DoubleWord",))]
-        for box in boxes:
-            users = [ins for ins in body if f" {box}," in ins or ins.endswith(f" {box}")]
-            self.assertTrue(all("val.FloatOperands" in u for u in users), users)
+        self.assertEqual(ops_of(body, UNBOX + BOX + ("val.FloatOperands",)), [])
+        # val.FloatWord stays as the NaN check (its word is unused)
+        self.assertTrue(ops_of(body, ("val.FloatWord",)), body)
 
     def test_snapshots_name_the_unboxed_values(self):
         affine = self.dumps[0]
@@ -111,6 +106,70 @@ class ShapeTests(unittest.TestCase):
                   if "= trace.Phi " in ins and ins.endswith(": scaled")]
         # The first snapshot in the loop stores x's phi itself (restore INT)
         self.assertRegex(" ".join(loop_body(affine)), rf"\[before w\d+ [^\]]*s\d+={phi}\b")
+
+
+def I(op, *args, **kw):
+    return dict(op=op, args=args, **kw)
+
+
+S = 1 << 13     # the scaled int 1
+
+
+@JIT
+class VerifierTests(unittest.TestCase):
+    def verify(self, ins, snaps=(), kernel=True):
+        return _testinternalcapi.trace_verify(ins, list(snaps), kernel)
+
+    def test_a_value_has_its_ops_declared_rep(self):
+        ins = [I("trace.Const", imm=S, rep="scaled"), I("val.FromIntScaled", 0),
+               I("trace.Result", 1, imm=0), I("trace.Return")]
+        self.assertIsNone(self.verify(ins))
+        ins[1] = I("val.FromIntScaled", 0, rep="scaled")
+        self.assertIn("not its declared", self.verify(ins))
+
+    def test_a_flush_stores_words_only(self):
+        ins = [I("trace.Frame"), I("trace.Const", imm=S, rep="scaled"),
+               I("trace.Flush", snap=0), I("trace.Exit", snap=1)]
+        snaps = [dict(word=0, homes=[(0, 1)]), dict(word=0)]
+        self.assertIn("trace.Flush stores home s0, which is not a word",
+                      self.verify(ins, snaps, kernel=False))
+        # The compiler boxes the home before the flush
+        ins = [I("trace.Frame"), I("trace.Const", imm=S, rep="scaled"),
+               I("val.FromIntScaled", 1, own="uncounted"), I("trace.Flush", snap=0),
+               I("trace.Exit", snap=1)]
+        snaps[0] = dict(word=0, homes=[(0, 2)])
+        self.assertIsNone(self.verify(ins, snaps, kernel=False))
+
+    def loop(self, entry, not_nan, back_op):
+        return [I("trace.Arg", imm=0, rep="i64"),       # 0 n
+                entry,                                  # 1
+                I("trace.Const", imm=0, rep="i64"),     # 2
+                I("trace.Const", imm=1, rep="i64"),     # 3
+                I("trace.Loop"),                        # 4
+                I("trace.Phi", 2, 10),                  # 5 i
+                I("trace.Phi", 1, 11, imm=not_nan),     # 6 x
+                I("trace.Result", 6, imm=0),            # 7
+                I("arith.Lt", 5, 0),                    # 8
+                I("trace.Guard", 8, snap=0),            # 9
+                I("arith.Add", 5, 3),                   # 10
+                back_op]                                # 11
+
+    def test_a_double_phi_claims_not_nan_where_both_values_are(self):
+        nan_free = I("trace.Const", imm=0x3FF0000000000000, rep="f64")
+        nan = I("trace.Const", imm=0x7FF8000000000000, rep="f64")
+        add = I("arith.AddDoubles", 6, 6)
+        snaps = [dict(word=0)]
+        # Unclaimed, any double is carried
+        self.assertIsNone(self.verify(self.loop(nan, 0, add), snaps))
+        self.assertIn("claims not NaN", self.verify(self.loop(nan, 1, add), snaps))
+        # A sum of doubles that are not NaN may be NaN (inf - inf)
+        self.assertIn("is not val.NotNaN at the backedge",
+                      self.verify(self.loop(nan_free, 1, add), snaps))
+
+    def test_an_unboxed_phi_owns_nothing(self):
+        ins = self.loop(I("trace.Const", imm=0, rep="scaled"), 0, I("arith.And", 6, 6))
+        ins[6] = I("trace.Phi", 1, 11, own="uncounted")
+        self.assertIn("unboxed phi claims an ownership", self.verify(ins, [dict(word=0)]))
 
 
 # Loops that leave their traces: each returns what the interpreter must

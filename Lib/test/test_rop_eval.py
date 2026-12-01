@@ -134,6 +134,24 @@ class ModelTests(unittest.TestCase):
                 checked += 1
             self.assertGreater(checked, 0, name)
 
+    def test_sufficient_facts_make_the_row_true(self):
+        "A row's sufficient(...) sets: wherever one holds of the words, its C gives true"
+        words = self.words()
+        rows = [x for x in PROGRAM.externs.values() if x.sufficient]
+        self.assertIn("val.FloatOperands", [x.name for x in rows])
+        for x in rows:
+            names = [p.name for p in x.params]
+            for facts in x.sufficient:
+                checked = 0
+                for args in itertools.product(*(self.pool(p.type, words) for p in x.params)):
+                    if not all(rop_eval.holds(CX, f.fact, args[names.index(f.subjects[0])],
+                                              f.type_arg) for f in facts):
+                        continue
+                    with self.subTest(row=x.name, args=args):
+                        self.assertTrue(HARNESS.leaves.call(x, list(args))[1][0])
+                    checked += 1
+                self.assertGreater(checked, 0, x.name)
+
     def test_add_checked_at_the_int51_boundaries(self):
         "The scaled sum, and on overflow the exact sum, at every edge of the range"
         x = PROGRAM.externs["arith.AddChecked"]

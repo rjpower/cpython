@@ -942,7 +942,9 @@ class Extern:
     `test` lists the facts a `-> Bool` row establishes when true: each is
     necessary for true.  `test(...) decides` states that they are also
     sufficient (the row is true exactly when every one holds), and only
-    such a row folds to true on its facts.  `c` None is a pending row whose
+    such a row folds to true on all its facts.  `sufficient(...)` lists facts
+    that make it true together, where the necessary ones do not
+    (val.FloatOperands: an inline float and an inline number).  `c` None is a pending row whose
     C body F2 supplies."""
     kind: RowKind
     name: str
@@ -959,6 +961,8 @@ class Extern:
     test_decides: bool = False
     # `inverse(...)`: the rows whose results it undoes
     inverses: tuple[Inverse, ...] = ()
+    # Each `sufficient(...)`: facts that together make the row true
+    sufficient: tuple[tuple[FactUse, ...], ...] = ()
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)

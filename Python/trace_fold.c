@@ -174,6 +174,28 @@ same_tests_of_both(const _PyTraceOpInfo *info)
     return of[0] == of[1];
 }
 
+/* Whether one of a test row's sufficient(...) sets holds of its operands */
+static int
+sufficient_holds(const _PyTraceEmitter *em, const _PyTraceOpInfo *info,
+                 const _PyTraceRef *args, uint32_t at)
+{
+    for (int i = 0; i < info->nsufficient;) {
+        int set = info->sufficient[i].set, holds = 1;
+        for (; i < info->nsufficient && info->sufficient[i].set == set; i++) {
+            for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+                if (info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
+                    holds &= _PyTraceFacts_Decide(&em->facts, b, NULL,
+                                                  args[info->sufficient[i].arg], at) == 1;
+                }
+            }
+        }
+        if (holds) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* fold: a test row whose operands' facts decide it is the Bool it gives */
 static _PyTraceRef
 rule_fold_test(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
@@ -206,6 +228,10 @@ rule_fold_test(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
         int i = known[0] ? 0 : 1;
         args[i] = args[1 - i];
         return _PyTRACE_RULE_RETRY;
+    }
+    if (sufficient_holds(em, info, args, at)) {
+        em->stats.folds++;
+        return _PyTraceEmit_Const(em, _PyTRACE_REP_BOOL, 1);
     }
     if (!all || !info->tests_decide) {
         return _PyTRACE_RULE_NEXT;

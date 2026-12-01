@@ -246,6 +246,16 @@ typedef struct {
         uint8_t ncase;
         uint16_t via;
     } inverses[_PyTRACE_MAX_INVERSES];
+    /* Its declared sufficient(...) sets: the facts that make the row true
+     * together, where its tests are necessary only.  Each entry is of one
+     * set and one operand: the facts (bit f: _PyTRACE_FACT_f) the operand
+     * must have.  The fold rule fold_test applies them. */
+    uint8_t nsufficient;
+    struct {
+        uint8_t set;
+        uint8_t arg;
+        uint16_t facts;
+    } sufficient[_PyTRACE_MAX_SUFFICIENT];
 } _PyTraceOpInfo;
 
 /* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts

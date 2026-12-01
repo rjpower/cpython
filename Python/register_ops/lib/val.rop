@@ -26,6 +26,8 @@ extern primitive val.FloatOperands(%a: B, %b: B)
   -> Bool
   effects()
   test(val.IsInlineNumber(a), val.IsInlineNumber(b))
+  sufficient(val.IsInlineFloat(a), val.IsInlineNumber(b))
+  sufficient(val.IsInlineNumber(a), val.IsInlineFloat(b))
   c _PyRop_FloatOperands as bool
   evidence(
     review: "Reviewed P2. pycore_value.h PyValue_FloatOperandsCheck.",

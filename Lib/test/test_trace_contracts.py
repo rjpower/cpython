@@ -1,0 +1,290 @@
+"""The declarations the trace compiler trusts, tested by running the rows.
+
+The generator's contract table (rop_trace_ops.contract_tests) names every
+leaf or primitive with `test(...) decides` and every one that `ensures`
+facts.  Each row runs through its evaluation adapter, the one the log
+compiler's fold calls, on a corpus of operands, and its declared facts are
+checked against facts that Python evaluates on its own: a true test implies
+its facts, a deciding test's facts imply true, and each ensured fact holds
+of its subject when the row takes the fact's case (jit.md §3.2).
+"""
+
+import itertools
+import math
+import struct
+import sys
+import unittest
+from pathlib import Path
+
+from test import support, test_tools
+
+_testinternalcapi = support.import_helper.import_module("_testinternalcapi")
+if not hasattr(_testinternalcapi, "trace_eval_row"):
+    raise unittest.SkipTest("the trace JIT is not built")
+test_tools.skip_if_missing("cases_generator")
+with test_tools.imports_under_tool("cases_generator"):
+    import rop_check
+    import rop_syntax
+    import rop_trace_ops
+    import rop_verify
+
+capi = _testinternalcapi
+ROOT = Path(test_tools.basepath)
+F = rop_trace_ops.Fact
+Rep = rop_trace_ops.Rep
+RESULT = rop_trace_ops.RESULT
+
+INT_MIN, INT_MAX = -2**50, 2**50 - 1    # Py_INT_MIN, Py_INT_MAX
+INT_SHIFT = 13                          # Py_INT_SHIFT
+NULL = object()                         # the NULL word
+
+# Preconditions of a row's C function that its declaration does not state
+# as facts: the function asserts them.  The corpus keeps to them.
+ASSERTED = {
+    "val.FromInlineInt": lambda v: INT_MIN <= v <= INT_MAX,
+    # The operator admits the pair: those of the inline-int fast path
+    "leaf.int_binary": lambda op, a, b: op in (0, 1, 5, 7, 10, 12),
+    "leaf.binary_inline_kind": lambda op, a, b: op in (0, 11),
+}
+
+# Rows whose facts no Python value can state: a tagged index is a cursor
+# word, never a language value.
+UNCHECKABLE = {
+    "val.TagIndex": "its payload is a tagged index, which no Python value is",
+    "val.IsTaggedIndex": "a tagged index is a cursor word, which no Python value is",
+}
+
+
+class Sub:
+    """Subclasses of each builtin the facts name"""
+    class Int(int): pass
+    class Float(float): pass
+    class Str(str): pass
+    class Bytes(bytes): pass
+    class Tuple(tuple): pass
+    class List(list): pass
+    class Dict(dict): pass
+    class Set(set): pass
+    class FrozenSet(frozenset): pass
+
+
+class Equal:
+    def __eq__(self, other):
+        return True
+
+    def __hash__(self):
+        return 0
+
+
+WORDS = [
+    0, 1, -1, 7, INT_MAX, INT_MIN, INT_MAX + 1, INT_MIN - 1, 2**63 - 1, -2**63, 2**100,
+    True, False,
+    0.0, -0.0, 1.5, -2.25, 1e308, 5e-324, math.inf, -math.inf, math.nan,
+    "", "a", "abc", "\x7f", "\x80", "é", "€", "\U0001f600", "a\U0001f600",
+    b"", b"x", bytearray(b"x"),
+    (), (1, 2), [], [1], {}, {1: 2}, set(), {1}, frozenset(), frozenset({1}),
+    None, Ellipsis, NotImplemented, Equal(), object(), int, len,
+    iter([]), iter([1]), iter(()), iter(range(3)), iter(range(2**70, 2**70 + 1)),
+    range(2), slice(1), 1j,
+    Sub.Int(1), Sub.Int(2**60), Sub.Float(1.5), Sub.Str("a"), Sub.Bytes(b"x"),
+    Sub.Tuple(), Sub.List(), Sub.Dict(), Sub.Set(), Sub.FrozenSet(),
+    NULL,
+]
+I64 = [0, 1, -1, 2, INT_MAX, INT_MIN, INT_MAX + 1, INT_MIN - 1, 2**62, 2**63 - 1, -2**63]
+SCALED = [0, 1, -1, 3, -7, INT_MAX, INT_MIN, 2**30, -2**30]
+F64 = [0.0, -0.0, 1.0, -1.5, 1e308, -1e308, 5e-324, math.inf, -math.inf, math.nan]
+BOOL = [0, 1]
+SIZE = [0, 1, 2, 5, 1000, 2**60]
+CORPUS = {Rep.WORD: WORDS, Rep.I64: I64, Rep.SCALED: SCALED, Rep.F64: F64,
+          Rep.BOOL: BOOL, Rep.SIZE: SIZE}
+
+# The C type objects the facts name
+TYPES = {
+    "PyLong_Type": int, "PyFloat_Type": float, "PyUnicode_Type": str, "PyBool_Type": bool,
+    "_PyNone_Type": type(None), "PyList_Type": list, "PyTuple_Type": tuple,
+    "PyDict_Type": dict, "PySet_Type": set, "PyFrozenSet_Type": frozenset,
+    "PyListIter_Type": type(iter([])), "PyRangeIter_Type": type(iter(range(0))),
+}
+
+
+def inline_int(v):
+    return type(v) is int and INT_MIN <= v <= INT_MAX
+
+
+def inline_float(v):
+    return type(v) is float and not math.isnan(v)
+
+
+def fact_holds(fact, v, ty):
+    """The fact of v, a Python value, evaluated without the runtime"""
+    if fact is F.PRESENT:
+        return v is not NULL
+    if v is NULL:
+        return False
+    match fact:
+        case F.INLINE_INT:
+            return inline_int(v)
+        case F.INLINE_FLOAT:
+            return inline_float(v)
+        case F.INLINE_NUMBER:
+            return inline_int(v) or inline_float(v)
+        case F.OBJECT:
+            return not (inline_int(v) or inline_float(v))
+        case F.TAGGED_INDEX:
+            return False
+        case F.EXACT:
+            return type(v) is TYPES[ty]
+        case F.INT_OUTSIDE:
+            return not INT_MIN <= v <= INT_MAX
+        case F.NOT_NAN:
+            return not math.isnan(v)
+        case F.COMPACT_ASCII:
+            return type(v) is str and v.isascii()
+        case F.EXACT_ANY_SET:
+            return type(v) in (set, frozenset)
+    raise AssertionError(f"no Python test of {fact!r}")
+
+
+def encode(rep, v):
+    """The operand word of v in rep: a borrowed word for a value"""
+    match rep:
+        case Rep.WORD:
+            return 0 if v is NULL else capi.trace_borrow_word(v)
+        case Rep.SCALED:
+            return (v << INT_SHIFT) & (2**64 - 1)
+        case Rep.F64:
+            return struct.unpack("<Q", struct.pack("<d", v))[0]
+    return v & (2**64 - 1)
+
+
+def decode(rep, bits, owned):
+    """The Python value of a payload word; an owned word is taken here.
+    Returns (value, canonical): canonical, for a word, that it is the
+    canonical word of its value"""
+    signed = bits - 2**64 if bits >= 2**63 else bits
+    match rep:
+        case Rep.NONE:
+            return None, True
+        case Rep.WORD:
+            if bits == 0:
+                return NULL, True
+            v = capi.trace_word_object(bits)
+            canonical = capi.trace_borrow_word(v) == bits
+            if owned:
+                capi.trace_take_word(bits)
+            return v, canonical
+        case Rep.F64:
+            return struct.unpack("<d", struct.pack("<Q", bits))[0], True
+        case Rep.SCALED:
+            return signed >> INT_SHIFT, True
+        case Rep.BOOL:
+            return bool(bits & 1), True
+    return signed, True
+
+
+def show(v):
+    return "NULL" if v is NULL else f"{type(v).__name__} {v!r}"
+
+
+def check_row(row):
+    """The contract violations of row on the corpus, as messages"""
+    errors = []
+    asserted = ASSERTED.get(row.name)
+    # A word that is not a Maybe holds a value: NULL only for a Maybe
+    pools = [[v for v in CORPUS[rep] if v is not NULL or row.maybe >> i & 1]
+             for i, rep in enumerate(row.args)]
+    for args in itertools.product(*pools):
+        if not all(fact_holds(f, args[i], ty) for f, i, ty in row.requires):
+            continue
+        if asserted is not None and not asserted(*args):
+            continue
+        counts = [sys.getrefcount(a) for a in args]
+        ret = capi.trace_eval_row(row.name, tuple(encode(r, a) for r, a in zip(row.args, args)))
+        if ret is None:
+            return [f"{row.name} has no evaluation adapter"]
+        case, bits, exc = ret
+        if exc is not None and row.cases[case] is not Rep.NONE:
+            errors.append(f"{row.name}{args!r}: case {case} has a payload but raised {exc!r}")
+        value, canonical = decode(row.cases[case], bits, row.owned >> case & 1)
+        where = f"{row.name}({', '.join(map(show, args))}) -> case {case}, {show(value)}"
+        if not canonical:
+            errors.append(f"{where}: the payload word is not canonical")
+        if row.tests:
+            facts = all(fact_holds(f, args[i], ty) for f, i, ty in row.tests)
+            if value and not facts:
+                errors.append(f"{where}: true, but its test facts do not hold")
+            if row.decides and facts and not value:
+                errors.append(f"{where}: false, but its deciding facts hold")
+        for n, f, subject, ty in row.ensures:
+            if n == case and not fact_holds(f, value if subject == RESULT else args[subject], ty):
+                errors.append(f"{where}: case {n} ensures {f.name}, which does not hold")
+        # The payload may be an operand: drop it before counting
+        value = None
+        if [sys.getrefcount(a) for a in args] != counts:
+            errors.append(f"{where}: an operand's count changed")
+    return errors
+
+
+def contract_rows(program):
+    return [row for row in rop_trace_ops.contract_tests(program)
+            if row.excluded is None and row.name not in UNCHECKABLE]
+
+
+def edited_program(filename, old, new):
+    files = []
+    for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
+        text = path.read_text()
+        if path.name == filename:
+            assert old in text, old
+            text = text.replace(old, new, 1)
+        files.append(rop_syntax.parse(text, path.name))
+    program = rop_verify.verified(rop_check.check(files))
+    assert not program.diagnostics, program.diagnostics
+    return program
+
+
+class ContractTableTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        assert not cls.program.diagnostics
+        cls.table = rop_trace_ops.contract_tests(cls.program)
+
+    def test_the_table_names_the_trusted_rows(self):
+        names = {row.name for row in self.table}
+        for name in ("leaf.compact_ascii_str", "leaf.exact_any_set", "val.InlineIntKey",
+                     "val.AsDouble", "leaf.box_float", "val.FloatWord"):
+            self.assertIn(name, names)
+        # Each row the test leaves out says why
+        for row in self.table:
+            if row.excluded is not None:
+                self.assertTrue(row.excluded)
+
+    def test_declarations_hold_of_the_rows(self):
+        for row in contract_rows(self.program):
+            with self.subTest(row=row.name):
+                self.assertEqual(check_row(row), [])
+
+    maxDiff = None
+
+    def test_a_wrong_deciding_test_fails(self):
+        # exact_any_set declared to decide exact set: true on a frozenset
+        program = edited_program(
+            "tests.rop", "test(obj.ExactAnySet(c)) decides", "test(obj.IsExact(c, set)) decides")
+        row = next(r for r in contract_rows(program) if r.name == "leaf.exact_any_set")
+        errors = check_row(row)
+        self.assertTrue(any("frozenset" in e and "test facts do not hold" in e
+                            for e in errors), errors)
+
+    def test_a_wrong_ensured_fact_fails(self):
+        program = edited_program(
+            "call.rop", "ensures(result.obj.IsExact(result, float))\n  c PyValue_FromDouble",
+            "ensures(result.val.IsInlineFloat(result))\n  c PyValue_FromDouble")
+        row = next(r for r in contract_rows(program) if r.name == "leaf.box_float")
+        errors = check_row(row)
+        self.assertTrue(any("ensures INLINE_FLOAT" in e and "nan" in e for e in errors), errors)
+
+
+if __name__ == "__main__":
+    unittest.main()

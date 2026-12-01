@@ -938,6 +938,56 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
     return entries, copies, refused
 
 
+@dataclass(frozen=True)
+class ContractTest:
+    """A row whose declared contract a test checks by running the row
+    (test_trace_contracts): a leaf or primitive with `test(...) decides`, or
+    one that `ensures` facts.  tests: (fact, operand, type) whose
+    conjunction its true result implies, and when decides, is implied by;
+    ensures: (case, fact, subject, type), subject an operand or RESULT.
+    maybe: bit i, operand i is a Maybe word, which may be NULL (any other
+    word holds a value).  excluded: why the test cannot run it on borrowed
+    operands, or None."""
+    name: str
+    args: tuple[Rep, ...]
+    maybe: int
+    cases: tuple[Rep, ...]
+    owned: int
+    tests: tuple
+    decides: bool
+    requires: tuple
+    ensures: tuple
+    excluded: str | None
+
+
+def contract_tests(program: Program) -> list[ContractTest]:
+    """The test table of the declarations the trace compiler trusts"""
+    entries = {e.name: e for e in table(program)[0]}
+    rows = []
+    for x in program.externs.values():
+        if x.kind not in (RowKind.leaf, RowKind.primitive):
+            continue
+        e = entries.get(row_op_name(x))
+        if e is None or e.copy is None or not ((e.tests and e.tests_decide) or e.ensures):
+            continue
+        excluded = None
+        if e.spends:
+            excluded = "it takes the owner of an operand"
+        elif Effect.runs_python in e.effects or Effect.writes in e.effects:
+            excluded = "it writes or runs Python"
+        elif e.structs or e.out:
+            excluded = "it passes a struct by pointer"
+        elif e.fresh or e.sets:
+            excluded = "its payload is an object its caller initializes"
+        elif e.witnessed or e.home_requires:
+            excluded = "it requires a fact no operand word states"
+        maybe = sum(1 << i for i, p in enumerate(wired_params(x))
+                    if isinstance(p.type, WrapType) and p.type.wrap is Wrap.Maybe)
+        rows.append(ContractTest(e.name, e.args, maybe, e.cases, e.owned, e.tests, e.tests_decide,
+                                 e.requires, e.ensures, excluded))
+    return rows
+
+
 class OpNamesError(Exception):
     """An op of the table whose operand names are missing or repeated"""
 

@@ -167,34 +167,6 @@ def shadowing(n, items):
         ys = [x for x in items]
     return ys, x
 
-class Cell1:
-    def execute(self):
-        return 1
-
-class Cell2:
-    def execute(self):
-        return 2
-
-class Cell3:
-    def execute(self):
-        return 3
-
-def dispatching(cells):
-    total = 0
-    for c in cells:
-        total += c.execute()
-    return total
-
-class SubList(list):
-    pass
-
-def nested_sum(items, n):
-    total = 0
-    for i in range(n):
-        for x in items:
-            total += x
-    return total
-
 def probe(fn, *args):
     result = fn(*args)
     out = t.trace_compile_last()
@@ -561,7 +533,27 @@ class GenericArmTests(unittest.TestCase):
         # guard misses and the generic arm runs it.  The log names the arm
         # that ran and the loop compiles; the specialised arm would claim
         # a callee that the log's entry names differently
-        out = probe("dispatching([Cell1(), Cell2(), Cell1(), Cell3(), Cell2()] * 4)")
+        out = child("""
+            class Cell1:
+                def execute(self):
+                    return 1
+
+            class Cell2:
+                def execute(self):
+                    return 2
+
+            class Cell3:
+                def execute(self):
+                    return 3
+
+            def dispatching(cells):
+                total = 0
+                for c in cells:
+                    total += c.execute()
+                return total
+
+            print(repr(probe(dispatching, [Cell1(), Cell2(), Cell1(), Cell3(), Cell2()] * 4)))
+        """)
         self.assertEqual(out["result"], 9 * 4)
         self.assertEqual(out["status"], "closed")
         self.assertIsNotNone(out["trace"], out["why"])
@@ -1010,6 +1002,16 @@ class EndToEndTests(unittest.TestCase):
         # longer.  The loop compiles, and the exits give the interpreter's
         # result.
         got = child("""
+            class SubList(list):
+                pass
+
+            def nested_sum(items, n):
+                total = 0
+                for i in range(n):
+                    for x in items:
+                        total += x
+                return total
+
             aborts = t.trace_aborts().get("refused", 0)
             short = SubList([1, 2, 3])
             longer = SubList(range(1, 8))

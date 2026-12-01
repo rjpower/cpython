@@ -270,6 +270,25 @@ fact obj.InBounds(%k: B, %v: B) {
   cf.Exit false
 }
 
+// The tuple v holds n items.  A relation of two values and the size, which
+// a log does not record: the length a candidate checks stays its guard.
+fact obj.HasLength(%v: B, %n: Size) {
+^entry:
+  %t = obj.As %v, Tuple : Obj<Tuple>
+  %size = obj.LoadField %t, Tuple.size : Size
+  %same = arith.Eq %size, %n : Bool
+  cf.Exit %same
+}
+
+// The list v holds n items; a store to the list's size kills it
+fact obj.HasLength(%v: B, %n: Size) {
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %same = arith.Eq %size, %n : Bool
+  cf.Exit %same
+}
+
 // The arena of t holds a frame of fb's callee: its slots and the header
 fact frame.Space(%t: Thread, %fb: Fb<Call>) {
 ^entry:

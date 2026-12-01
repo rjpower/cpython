@@ -1620,6 +1620,47 @@ class VersionedFactTests(unittest.TestCase):
                           F.HAS_ITERNEXT_VALUE: "leaf.has_iternext_value"})
 
 
+class HasLengthTests(unittest.TestCase):
+    """obj.TupleHasLength and obj.ListHasLength decide an exact type and a
+    length (obj.HasLength): the checker holds each body to exactly its
+    facts' definitions, and admission selects by the logged type alone"""
+
+    @staticmethod
+    def verified_messages(filename, old, new):
+        files = []
+        for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
+            text = path.read_text()
+            if path.name == filename:
+                assert old in text, old
+                text = text.replace(old, new, 1)
+            files.append(rop_syntax.parse(text, path.name))
+        return [d.message for d in rop_verify.verified(rop_check.check(files)).diagnostics]
+
+    def test_a_dropped_length_fact_fails(self):
+        self.assertTrue(any("is declared test(...) decides, and its body tests more" in m
+                            for m in self.verified_messages(
+                                "displays.rop",
+                                "test(obj.IsExact(v, tuple), obj.HasLength(v, n)) decides",
+                                "test(obj.IsExact(v, tuple)) decides")))
+
+    def test_a_wrong_length_definition_fails(self):
+        self.assertTrue(any("does not compute obj.HasLength(v, n)" in m
+                            for m in self.verified_messages(
+                                "facts.rop", "%same = arith.Eq %size, %n : Bool",
+                                "%same = arith.Ne %size, %n : Bool")))
+
+    def test_the_log_selects_by_the_type_only(self):
+        program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        F = rop_trace_ops.Fact
+        for arm, ty in (("Unpack.Tuple", "PyTuple_Type"), ("Unpack.List", "PyList_Type")):
+            with self.subTest(arm=arm):
+                self.assertTrue(rop_templates.admission_decided(program, program.arms[arm]))
+                facts = {(f, t and t.value) for f, t, _ in
+                         rop_record.admission_facts(program, program.arms[arm])}
+                self.assertIn(("obj.IsExact", ty), facts)
+                self.assertNotIn("obj.HasLength", {f for f, _ in facts})
+
+
 def locals_program(overs: str) -> "rop_check.Program":
     return rop_check.check([rop_syntax.parse(LOCALS.replace("OVERS", overs), "m.rop"), LAYOUTS, *FACTS])
 

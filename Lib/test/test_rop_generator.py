@@ -798,6 +798,12 @@ class PathLogTests(unittest.TestCase):
             trailed |= {getattr(blocks[label].term, "callee", None)
                         for label, _ in self.trails(arm.name)}
         self.assertNotIn("install", trailed)
+        # Nor are an adaptation's choices: a recording whose word samples
+        # would put them ahead of the word's own cases in its trail
+        self.assertEqual(sorted(self.trails("IterOpen.Generic").values()), [0, 1])
+        info = rop_expand.flatten(self.program, self.program.arms["IterOpen.Generic"])
+        for label, _ in self.trails("IterOpen.Generic"):
+            self.assertEqual(info.origin[label].chain, ())
         self.assertIn("dict_first_probe", trailed)
 
     def test_payload_field_trails(self):

@@ -1,7 +1,8 @@
 /* Refcount elision (pyjit/design/jit.md 6.8, pass 5), a whole-trace pass:
    no own.Dup or own.Close on a value that is uncounted where it runs, and
-   an own.Dup/own.Close pair on a borrow whose keeper holds in between
-   cancels, the duplicate becoming its source.
+   an own.Dup/own.Close pair on a value that stays alive in between (a
+   borrow whose keeper holds, an owner nothing takes) cancels, the
+   duplicate becoming its source.
 
    Requires ROOTS, FACTS, USES and WRITES; linear in the trace and its
    snapshots' references, with WRITES' bounded queries (n log n).
@@ -73,18 +74,21 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, _PyTraceRef v, uint3
     return 0;
 }
 
-/* A pair d = own.Dup s ... own.Close d whose borrowed s holds in between:
- * both go and d becomes s.  d has one consumer, the close, nothing names it
- * after the close, no continuation before it disposes of it, and the pair
- * lies on one side of the loop header.  (Pairs cancelled earlier replace
- * an owned dup by a borrow, so no value comes to stand for dup.) */
+/* A pair d = own.Dup s ... own.Close d whose s holds in between: both go
+ * and d becomes s.  A borrowed s holds while its keeper chain does; an
+ * owned s while nothing takes it and no flush has stored d, and a
+ * snapshot home of d becomes a counted home of s (the commit's DUP), since
+ * s keeps its one count where it is.  d has one consumer, the close, nothing names it after the close,
+ * no continuation before it disposes of it, and the pair lies on one side
+ * of the loop header. */
 static int
 cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, uint32_t dup)
 {
     const _PyTraceIR *ir = p->ir;
     _PyTraceRef s = _PyTraceRw_Resolve(p, _PyTraceV_own_Dup_of(ir, dup).value);
     const _PyTraceIns *src = &ir->ins[s];
-    if (src->rep != _PyTRACE_REP_WORD || src->own != _PyTRACE_OWN_BORROWED) {
+    if (src->rep != _PyTRACE_REP_WORD ||
+        (src->own != _PyTRACE_OWN_BORROWED && src->own != _PyTRACE_OWN_OWNED)) {
         return 0;
     }
     uint32_t close = UINT32_MAX;
@@ -109,9 +113,12 @@ cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, uint32_t dup)
         if (u.ins <= dup) {
             continue;
         }
-        /* A continuation there disposes of the duplicate itself */
+        /* A continuation there disposes of the duplicate itself; a frame
+         * slot that a flush gave the duplicate's count holds it (committed)
+         * where an owned source has its own */
         if (u.ins > close ||
-            u.role == _PyTRACE_USE_PAYLOAD || u.role == _PyTRACE_USE_CAPTURE) {
+            u.role == _PyTRACE_USE_PAYLOAD || u.role == _PyTRACE_USE_CAPTURE ||
+            (u.role == _PyTRACE_USE_COMMITTED && src->own == _PyTRACE_OWN_OWNED)) {
             return 0;
         }
     }

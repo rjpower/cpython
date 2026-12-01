@@ -192,6 +192,8 @@ _PyTraceRoots_Add(_PyTraceRoots *r, uint32_t k)
         case _PyTRACE_OP_own_Dup: {
             _PyTraceRef v = _PyTraceV_own_Dup_of(ir, k).value;
             r->word[k] = v < k ? r->word[v] : (_PyTraceRef)k;
+            /* The same word views the same object */
+            r->object[k] = v < k ? r->object[v] : (_PyTraceRef)k;
             break;
         }
         case _PyTRACE_OP_val_AsObject: {

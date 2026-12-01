@@ -431,9 +431,14 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
             }
             fs->key_stamp[key] = at + 1;
         }
+        /* An owner may also be stored counted (DUP): the home of a
+         * cancelled pair's duplicate, whose count its source keeps */
         if (home->restore > _PyTRACE_RESTORE_DOUBLE ||
             (home->value < at && home->restore != _PyTRACE_RESTORE_KEEP &&
-             home->restore != _PyTraceIR_RestoreOf(ir, home->value))) {
+             home->restore != _PyTraceIR_RestoreOf(ir, home->value) &&
+             !(home->restore == _PyTRACE_RESTORE_DUP &&
+               ir->ins[home->value].rep == _PyTRACE_REP_WORD &&
+               ir->ins[home->value].own == _PyTRACE_OWN_OWNED))) {
             return fail(msg, size, "%%%u: home f%u.s%u is not restored as its value %%%u is",
                         at, (unsigned)home->frame, (unsigned)home->slot,
                         (unsigned)home->value);
@@ -936,6 +941,15 @@ check_snapshot(pass_check *pc, uint32_t k)
             return -1;
         }
         if (!owner(ir, r.value) || _PyTraceFacts_Uncounted(&pc->facts, r.value, k)) {
+            continue;
+        }
+        /* A home stored counted takes no owner: the owner is held there */
+        if (r.role == _PyTRACE_USE_HOME &&
+            ir->homes[s->homes + r.index].restore == _PyTRACE_RESTORE_DUP) {
+            if (!pc->live[r.value]) {
+                rc = fail(pc->msg, pc->size, "%%%u: snapshot %u counts %%%u, an owner the "
+                          "trace no longer holds", k, snap, r.value);
+            }
             continue;
         }
         if (!pc->live[r.value]) {

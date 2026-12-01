@@ -256,27 +256,45 @@ cseable(const _PyTraceIns *ins)
             ins->op == _PyTRACE_OP_trace_Thread || ins->op == _PyTRACE_OP_trace_Frame);
 }
 
+/* A pure instruction is keyed by its operands' word roots: an own.Dup is
+ * its operand's word with another count, so a pure op of a Dup computes
+ * what the same op of its source does (jit.md 6.8, identity).  Part of
+ * the table's one query, as the probe is. */
+static inline _PyTraceRef
+word_root(const _PyTraceRoots *roots, _PyTraceRef v)
+{
+    return v < roots->n ? roots->word[v] : v;
+}
+
 static uint32_t
-hash_ins(const _PyTraceIns *ins, const _PyTraceRef *args)
+hash_ins(const _PyTraceRoots *roots, const _PyTraceIns *ins, const _PyTraceRef *args)
 {
     uint64_t h = (uint64_t)ins->op * 0x9E3779B97F4A7C15ULL;
     h ^= (uint64_t)ins->imm * 0xC2B2AE3D27D4EB4FULL;
     h ^= ((uint64_t)ins->field << 32) | ((uint64_t)ins->rep << 24) | ins->nargs;
     for (int i = 0; i < ins->nargs; i++) {
-        h = (h ^ args[i]) * 0x100000001B3ULL;
+        h = (h ^ word_root(roots, args[i])) * 0x100000001B3ULL;
     }
     return (uint32_t)(h ^ (h >> 29));
 }
 
 static int
-same_ins(const _PyTraceIR *ir, _PyTraceRef r, const _PyTraceIns *ins, const _PyTraceRef *args)
+same_ins(const _PyTraceRoots *roots, _PyTraceRef r, const _PyTraceIns *ins,
+         const _PyTraceRef *args)
 {
+    const _PyTraceIR *ir = roots->ir;
     const _PyTraceIns *o = &ir->ins[r];
     if (o->op != ins->op || o->imm != ins->imm || o->field != ins->field ||
         o->nargs != ins->nargs || (ins->rep != _PyTRACE_REP_NONE && o->rep != ins->rep)) {
         return 0;
     }
-    return memcmp(_PyTraceIR_Operands(ir, o), args, ins->nargs * sizeof(_PyTraceRef)) == 0;
+    const _PyTraceRef *oargs = _PyTraceIR_Operands(ir, o);
+    for (int i = 0; i < ins->nargs; i++) {
+        if (word_root(roots, oargs[i]) != word_root(roots, args[i])) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static int
@@ -294,7 +312,7 @@ cse_grow(_PyTraceEmitter *em)
             continue;
         }
         const _PyTraceIns *ins = &em->ir->ins[r];
-        uint32_t h = hash_ins(ins, _PyTraceIR_Operands(em->ir, ins)) & (cap - 1);
+        uint32_t h = hash_ins(&em->roots, ins, _PyTraceIR_Operands(em->ir, ins)) & (cap - 1);
         while (table[h] != _PyTRACE_NO_REF) {
             h = (h + 1) & (cap - 1);
         }
@@ -309,8 +327,8 @@ cse_grow(_PyTraceEmitter *em)
 static _PyTraceRef *
 cse_slot(_PyTraceEmitter *em, const _PyTraceIns *proto, const _PyTraceRef *args)
 {
-    uint32_t h = hash_ins(proto, args) & (em->cse_cap - 1);
-    while (em->cse[h] != _PyTRACE_NO_REF && !same_ins(em->ir, em->cse[h], proto, args)) {
+    uint32_t h = hash_ins(&em->roots, proto, args) & (em->cse_cap - 1);
+    while (em->cse[h] != _PyTRACE_NO_REF && !same_ins(&em->roots, em->cse[h], proto, args)) {
         h = (h + 1) & (em->cse_cap - 1);
     }
     return &em->cse[h];

@@ -159,6 +159,28 @@ class InlineTests(unittest.TestCase):
             print(first(loop, 500), loop(500))
         """)
 
+    def test_plan_callee_writes_a_local_first(self):
+        # A binder fills the parameters only; the callee's first touch of
+        # another local is a write, which retires the NULL the frame holds
+        self.check("""
+            class Node:
+                def __init__(self, n):
+                    self.n = n
+                    self.next = self
+            def find(node, update=False):
+                found = node.next
+                if update:
+                    node.n += 1
+                return found
+            def loop(n):
+                node = Node(0)
+                s = 0
+                for i in range(n):
+                    s += find(node, update=True).n & 3
+                return s, node.n
+            print(first(loop, 500), loop(500))
+        """)
+
     def test_star_parameter(self):
         # Call.PyGeneral binding a *rest tuple
         self.check("""

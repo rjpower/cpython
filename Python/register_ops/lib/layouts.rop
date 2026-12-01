@@ -60,6 +60,12 @@ layout InlineValues c PyDictValues dealloc owns(values) {
 layout Slot c PyObject {
 }
 
+// The word before an object with a managed dictionary (obj.ManagedDict), 0
+// until the dictionary is made; published with a release store
+layout ManagedDictPointer c PyManagedDictPointer {
+  dict: Ptr<Dict> acquire c dict;
+}
+
 // A dictionary, or a subclass's: the fields are those of PyDictObject
 layout Dict : Object c PyDictObject exact(dict) dealloc custom(dict_dealloc) {
   // Replaced with a release store when the dictionary resizes

@@ -102,6 +102,7 @@ typedef enum {
     _PyTrace_ABORT_MONITORING,  /* the instrumentation version moved */
     _PyTrace_ABORT_PENDING,     /* a GIL drop request, a signal or a loop switch */
     _PyTrace_ABORT_CASES,       /* more than _PyTrace_CASES case writes in a word */
+    _PyTrace_ABORT_LEAVES,      /* a root recording reached a word before its header */
     _PyTrace_ABORT_DECLINED,    /* the recorder did not start */
     _PyTrace_ABORT_REFUSED,     /* the log compiler refused the closed log */
     _PyTrace_ABORT_BACKEND,     /* the backend did not compile its trace */

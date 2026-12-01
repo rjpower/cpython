@@ -220,13 +220,17 @@ def preamble(dump):
 
 def phis(dump):
     """{slot: the phi's text} of each loop-carried home: a phi's entry value
-    is the load of its home (obj.LoadField Frame.slots, #slot)"""
+    is the load of its home (obj.LoadField Frame.slots, #slot), or of an
+    unboxed phi the unbox of that load"""
     pre = preamble(dump)
     loads = {}
     for ins in pre:
         m = re.match(r"%(\d+) = obj\.LoadField Frame\.slots %\d+(?: #(\d+))?$", ins)
         if m:
             loads[m.group(1)] = int(m.group(2) or 0)
+        m = re.match(r"%(\d+) = val\.(?:IntScaled|AsDouble|UntagIndex) %(\d+)$", ins)
+        if m and m.group(2) in loads:
+            loads[m.group(1)] = loads[m.group(2)]
     out = {}
     for ins in pre:
         m = re.match(r"%\d+ = trace\.Phi %(\d+), %\d+", ins)
@@ -309,13 +313,14 @@ class SimpleLoopTests(unittest.TestCase):
 
     def test_int_counter_phi_is_an_int_with_no_counts(self):
         # The counter's home is guarded an inline int where the loop first
-        # reads it (its logged tag), so its phi has kind INT and owns no
-        # count: the trace duplicates and closes nothing
+        # reads it (its logged tag), and the iteration leaves a scaled int
+        # there, so its phi carries the scaled int and owns no count: the
+        # trace duplicates and closes nothing
         out = probe("int_counter(20)")
         dump = out["trace"]
         self.assertIsNotNone(dump, out["why"])
         (phi,) = phis(dump).values()
-        self.assertTrue(phi.endswith(": int uncounted"), phi)
+        self.assertTrue(phi.endswith(": scaled"), phi)
         self.assertNotIn("own.Dup", dump)
         self.assertNotIn("own.Close", dump)
 
@@ -334,7 +339,7 @@ class SimpleLoopTests(unittest.TestCase):
         self.assertEqual(sorted(carried),
                          sorted([names.index("total"), names.index("i")]))
         for phi in carried.values():
-            self.assertTrue(phi.endswith(": int uncounted"), phi)
+            self.assertTrue(phi.endswith((": int uncounted", ": scaled")), phi)
 
     def test_attribute_owners_balance_in_the_trace(self):
         # The installed trace reads an object attribute into a local in each

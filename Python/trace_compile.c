@@ -161,6 +161,9 @@ typedef struct {
      * logged tag at the first read, NULL at the iteration's end (a temporary
      * that the iteration writes and clears); and the second walk's phis */
     uint8_t *read_first, *written, *tag, *cleared;
+    /* By slot, the rep of the home's value at the iteration's end in the
+     * first walk: an unboxed rep there selects the phi's (jit.md 4.6) */
+    uint8_t *back_rep;
     _PyTraceRef *phi;
     int flushes;            // the first walk emitted a trace.Flush
     /* The word being expanded: its entry k, the entry of the word the
@@ -363,6 +366,37 @@ uncounted(compiler *c, _PyTraceRef r)
     return _PyTraceFacts_Uncounted(_PyTraceEmit_Facts(c->em), r, c->ir->nins);
 }
 
+/* The word of home value r: r, or its rep's box of it (pure, so a read of
+ * the home in the same iteration shares it, and an unbox of it folds) */
+static _PyTraceRef
+word_of(compiler *c, _PyTraceRef r)
+{
+    if (r == _PyTRACE_NO_REF || failed(c)) {
+        return r;
+    }
+    const _PyTraceRepInfo *ri = _PyTraceIR_RepInfo(c->ir->ins[r].rep);
+    if (ri == NULL) {
+        return r;
+    }
+    /* The rep's unbox of a word of its kind: that word (a home the loop
+     * only reads, unboxed at the entry) */
+    if (c->ir->ins[r].op == ri->unbox) {
+        _PyTraceRef w = _PyTraceIR_Operands(c->ir, &c->ir->ins[r])[0];
+        if (kind_of(c, w) == ri->kind) {
+            return w;
+        }
+    }
+    return emit_pure(c, ri->box, _PyTRACE_REP_NONE, _PyTRACE_OWN_UNCOUNTED, 0, 0, &r, 1);
+}
+
+/* The kind of the word that home value r is or stands for */
+static uint8_t
+home_kind(compiler *c, _PyTraceRef r)
+{
+    const _PyTraceRepInfo *ri = _PyTraceIR_RepInfo(c->ir->ins[r].rep);
+    return ri != NULL ? ri->kind : kind_of(c, r);
+}
+
 /* The op table's declared test facts of op (_PyTraceOpInfo.tests), or NULL */
 static const _PyTraceOpInfo *
 test_of(int op)
@@ -403,9 +437,16 @@ pending_remove(compiler *c, _PyTraceRef r)
     }
 }
 
+/* Write home slot.  The home map holds a value of any rep (jit.md 4.6): a
+ * word that a box made is held as the unboxed value it boxes, which a
+ * snapshot restores by its rep's action and a read boxes again */
 static void
 set_home(compiler *c, int slot, _PyTraceRef r)
 {
+    _PyTraceRef u = _PyTraceIR_Unboxed(c->ir, r);
+    if (u != _PyTRACE_NO_REF) {
+        r = u;
+    }
     c->home[slot] = r;
     if (c->nwrote < MAX_PENDING) {
         c->wrote[c->nwrote++] = (uint16_t)slot;
@@ -719,7 +760,7 @@ read_slot(compiler *c, int slot, int tag)
         else {
             c->home[slot] = konst(c, _PyTRACE_REP_WORD, 0);
         }
-        return c->home[slot];
+        return word_of(c, c->home[slot]);
     }
     if (c->home[slot] == _PyTRACE_NO_REF) {
         if (!c->analysis) {
@@ -737,7 +778,7 @@ read_slot(compiler *c, int slot, int tag)
         }
         c->home[slot] = load_home(c, slot, c->tag[slot], 1, c->start);
     }
-    return c->home[slot];
+    return word_of(c, c->home[slot]);
 }
 
 /* The value of the home that operand i names */
@@ -1349,10 +1390,17 @@ flush(compiler *c)
         const level *l = &c->lv[d];
         for (int i = 0; i < l->ndirty; i++) {
             int slot = l->dirty_list[i];
-            if (l->dirty[slot] == HOME_DIRTY &&
-                c->ir->ins[l->home[slot]].rep != _PyTRACE_REP_WORD) {
-                return refuse(c, "a flush of slot %d of frame %d, whose value is not a word",
-                              slot, d);
+            /* The slot is to hold the word: the flush stores the box,
+             * and the committed home is that word */
+            if (l->dirty[slot] == HOME_DIRTY) {
+                l->home[slot] = word_of(c, l->home[slot]);
+                if (failed(c)) {
+                    return -1;
+                }
+                if (c->ir->ins[l->home[slot]].rep != _PyTRACE_REP_WORD) {
+                    return refuse(c, "a flush of slot %d of frame %d, whose value is not "
+                                  "a word", slot, d);
+                }
             }
         }
     }
@@ -1818,10 +1866,10 @@ frame_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n, int64
                                          _PyTRACE_NO_SNAP);
             emit_node(c, _PyTraceB_obj_StoreField(t, _PyTRACE_NO_REF, more,
                                                   _PyTRACE_FIELD_Thread_recursion_remaining, 0),
-                      _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+                      _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
             emit_node(c, _PyTraceB_obj_StoreField(t, _PyTRACE_NO_REF, c->lv[c->depth - 1].frame,
                                                   _PyTRACE_FIELD_Thread_current_frame, 0),
-                      _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+                      _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
             c->effect = 1;
             *r = c->frame;
             return failed(c) ? -1 : 1;
@@ -2006,27 +2054,27 @@ enter_callee(compiler *c, _PyTraceRef f, int dst)
      * callee is the thread's frame and takes a unit of the budget, which
      * the guard before the word proved is there (the shim took one more) */
     _PyTraceRef caller = c->frame;
-    struct { int field; _PyTraceRef value; uint8_t rep; } links[] = {
+    struct { int field; _PyTraceRef value; } links[] = {
         {_PyTRACE_FIELD_Frame_instr_ptr,
-         konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)&c->words[call]), _PyTRACE_REP_PTR},
-        {_PyTRACE_FIELD_Frame_return_slot, konst(c, _PyTRACE_REP_I64, dst), _PyTRACE_REP_I64},
+         konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)&c->words[call])},
+        {_PyTRACE_FIELD_Frame_return_slot, konst(c, _PyTRACE_REP_I64, dst)},
         {_PyTRACE_FIELD_Frame_return_pc,
-         konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)&c->words[after]), _PyTRACE_REP_PTR},
+         konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)&c->words[after])},
     };
     for (size_t i = 0; i < Py_ARRAY_LENGTH(links); i++) {
         emit_node(c, _PyTraceB_obj_StoreField(caller, _PyTRACE_NO_REF, links[i].value,
                                               (uint16_t)links[i].field, 0),
-                  links[i].rep, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+                  _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     }
     emit_node(c, _PyTraceB_obj_StoreField(c->thread, _PyTRACE_NO_REF, f,
                                           _PyTRACE_FIELD_Thread_current_frame, 0),
-              _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+              _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     _PyTraceRef less = emit_node(
         c, _PyTraceB_arith_Sub(c->recursion_left, konst(c, _PyTRACE_REP_I64, levels)),
         _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     emit_node(c, _PyTraceB_obj_StoreField(c->thread, _PyTRACE_NO_REF, less,
                                           _PyTRACE_FIELD_Thread_recursion_remaining, 0),
-              _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+              _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     _PyTraceRef shim = _PyTRACE_NO_REF;
     if (init) {
         shim = emit_node(c, _PyTraceB_obj_LoadField(f, _PyTRACE_NO_REF,
@@ -2764,7 +2812,7 @@ check_destinations(compiler *c)
                 }
                 /* An immortal object (None returned to __init__'s shim) is
                  * an object's tag class */
-                uint8_t have = kind_of(c, c->home[slot]);
+                uint8_t have = home_kind(c, c->home[slot]);
                 if (have == _PyTRACE_KIND_IMMORTAL && kind == _PyTRACE_KIND_OBJECT) {
                     continue;
                 }
@@ -3091,6 +3139,30 @@ expand_backedge(compiler *c, int last)
             continue;
         }
         _PyTraceRef back = c->home[slot];
+        const _PyTraceRepInfo *ri = _PyTraceIR_RepInfo(c->ir->ins[phi].rep);
+        if (ri != NULL) {
+            /* An unboxed phi: a word back value (a home a flush
+             * committed, or one written with a word of another producer)
+             * is guarded to the rep's kind and unboxed */
+            if (c->ir->ins[back].rep == _PyTRACE_REP_WORD) {
+                if (kind_of(c, back) != ri->kind &&
+                    kind_guard(c, back, ri->kind, c->entry->word) < 0) {
+                    return -1;
+                }
+                back = emit_pure(c, ri->unbox, _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, 0, 0,
+                                 &back, 1);
+            }
+            if (failed(c)) {
+                return -1;
+            }
+            if (c->ir->ins[back].rep != ri->rep) {
+                return refuse(c, "slot %d's value at the backedge is not of its phi's rep",
+                              slot);
+            }
+            _PyTraceIR_SetPhiBack(c->ir, phi, back);
+            continue;
+        }
+        back = word_of(c, back);
         /* kind_guard emits, which may move c->ir->ins: read the phi first.
          * The phi's kind is what holds at the loop's head, its entry
          * value's tag class */
@@ -3604,6 +3676,18 @@ emit_loop(compiler *c)
         }
         else if (c->read_first[slot] || c->written[slot]) {
             c->home[slot] = load_home(c, slot, c->tag[slot], c->written[slot], c->start);
+            /* Phi selection: a loop-carried home whose word is of an
+             * unboxed rep's kind at the entry, and which the iteration
+             * leaves holding a value of that rep, is carried unboxed; a
+             * home the loop only reads is held unboxed too.  The entry
+             * converts once; a read that wants the word boxes it */
+            const _PyTraceRepInfo *ri = _PyTraceIR_RepOfKind(tag_kind(c->tag[slot]));
+            if (ri != NULL && (c->written[slot] ? c->back_rep[slot] == ri->rep
+                                                : c->read_first[slot])) {
+                _PyTraceRef w = c->home[slot];
+                c->home[slot] = emit_pure(c, ri->unbox, _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE,
+                                          0, 0, &w, 1);
+            }
             if (failed(c)) {
                 return -1;
             }
@@ -3619,7 +3703,11 @@ emit_loop(compiler *c)
          * here on (the backedge value replaces the second operand) */
         _PyTraceRef entry = c->home[slot];
         const _PyTraceIns *e = &c->ir->ins[entry];
-        _PyTraceRef phi = emit_node(c, _PyTraceB_trace_Phi(entry, entry), e->rep, e->own,
+        /* A double phi claims not NaN, which its entry's unbox and its
+         * back value's FloatWord guard prove (the verifier checks both) */
+        _PyTraceRef phi = emit_node(c, _PyTraceB_trace_Phi(entry, entry,
+                                                           e->rep == _PyTRACE_REP_F64),
+                                    e->rep, e->own,
                                     _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         if (failed(c)) {
             return -1;
@@ -3735,7 +3823,7 @@ compile_log(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size,
     tpl_init_consts(c.consts);
     /* One block for the slot arrays */
     size_t n = (size_t)c.nslots;
-    char *mem = _PyTraceZone_Alloc(zone, n * (3 * sizeof(_PyTraceRef) + sizeof(uint16_t) + 5) + 16);
+    char *mem = _PyTraceZone_Alloc(zone, n * (3 * sizeof(_PyTraceRef) + sizeof(uint16_t) + 6) + 16);
     if (mem == NULL) {
         (void)refuse(&c, "no memory");
         goto fail;
@@ -3748,6 +3836,7 @@ compile_log(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size,
     c.written = c.read_first + n;
     c.tag = c.written + n;
     c.cleared = c.tag + n;
+    c.back_rep = c.cleared + n;
     c.side = log->side;
     c.start = log->side ? log->entries[0].word : log->header;
 
@@ -3784,8 +3873,9 @@ compile_log(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size,
            its entry is guarded with the kind of the value the iteration
            leaves there, so that the phi has one kind round the loop */
         if (c.tag[slot] == 0) {
-            c.tag[slot] = kind_tag(kind_of(&c, h));
+            c.tag[slot] = kind_tag(home_kind(&c, h));
         }
+        c.back_rep[slot] = ir->ins[h].rep;
     }
     if (status < 0) {
         c.ir = &scratch_check;

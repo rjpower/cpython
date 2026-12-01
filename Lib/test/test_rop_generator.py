@@ -1497,7 +1497,7 @@ class InverseTests(unittest.TestCase):
         entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
         self.assertEqual(entries["val.IntScaled"].inverses, (("val.FromIntScaled", None, None),))
         self.assertEqual(entries["val.AsDouble"].inverses,
-                         (("val.FloatWord", 0, None),
+                         (("val.FloatWord", 0, None), ("val.DoubleWord", None, None),
                           ("val.FromIntScaled", None, "arith.IntToDouble")))
         self.assertEqual(entries["val.UntagIndex"].inverses, (("val.TagIndex", None, None),))
 
@@ -2152,7 +2152,7 @@ class TraceOpNamesTests(unittest.TestCase):
         self.assertEqual(self.view("trace.Loop"), "")
 
     def test_builders(self):
-        self.assertIn("_PyTraceB_trace_Phi(_PyTraceRef entry, _PyTraceRef back)",
+        self.assertIn("_PyTraceB_trace_Phi(_PyTraceRef entry, _PyTraceRef back, int64_t not_nan)",
                       self.build("trace.Phi"))
         self.assertIn("_PyTraceB_obj_LoadField(_PyTraceRef obj, _PyTraceRef index, "
                       "uint16_t field, int64_t at)", self.build("obj.LoadField"))

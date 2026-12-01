@@ -240,9 +240,16 @@ _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k)
         case _PyTRACE_OP_trace_Phi: {
             /* Its entry value's tag class, which all of its facts hold by
              * trace.Loop, and which the back value must have (the compiler
-             * guards it): a class and what it implies, an inline number */
-            _PyTraceFactSet entry = f->of[f->root[_PyTraceV_trace_Phi_of(ir, k).entry]].facts &
+             * guards it): a class and what it implies, an inline number;
+             * and not NaN where a double phi claims it (its `not_nan`, which
+             * the compiler sets on the double phis it selects: the entry's
+             * unbox and FloatWord's guard on the back value prove it) */
+            _PyTraceV_trace_Phi phi = _PyTraceV_trace_Phi_of(ir, k);
+            _PyTraceFactSet entry = f->of[f->root[phi.entry]].facts &
                                     (CLASSES | _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_NUMBER));
+            if (phi.not_nan) {
+                entry |= _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN);
+            }
             for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
                 if (entry & _PyTRACE_FACT_BIT(b)) {
                     establish(f, (_PyTraceRef)k, b, NULL, k);
@@ -501,7 +508,13 @@ verify_phi(const _PyTraceFacts *f, uint32_t p, char *msg, size_t size)
             at_header |= _PyTRACE_FACT_BIT(b);
         }
     }
-    _PyTraceRef back = _PyTraceV_trace_Phi_of(f->ir, p).back;
+    _PyTraceV_trace_Phi phi = _PyTraceV_trace_Phi_of(f->ir, p);
+    _PyTraceRef back = phi.back;
+    if (phi.not_nan &&
+        !_PyTraceFacts_Has(f, phi.entry, _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN), p)) {
+        return fail(msg, size, "the phi %%%u claims not NaN, which its entry value %%%u is "
+                    "not", p, phi.entry);
+    }
     _PyTraceFactSet missing = at_header & ~facts_at(f, back, f->n);
     if (missing == 0 && (r->type == NULL || r->at[_PyTRACE_FACT_EXACT] != p ||
                          _PyTraceFacts_Type(f, back, f->n) == r->type)) {

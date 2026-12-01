@@ -564,6 +564,19 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
             return fail(msg, size, "%%%u: %s has no case %lld", k, info->name,
                         (long long)_PyTraceIR_Case(ins));
         }
+        /* Its rep is the one its op declares (a constant and a kernel's
+         * argument state their own; a phi's is checked against its
+         * operands above) */
+        if (ins->op != _PyTRACE_OP_trace_Const && ins->op != _PyTRACE_OP_trace_Arg &&
+            ins->op != _PyTRACE_OP_trace_Phi &&
+            !rep_accepts(_PyTraceIR_DeclaredRep(ir, ins, args), ins->rep)) {
+            return fail(msg, size, "%%%u: %s has rep %u, not its declared %u", k, info->name,
+                        ins->rep, _PyTraceIR_DeclaredRep(ir, ins, args));
+        }
+        if (ins->op == _PyTRACE_OP_trace_Phi && ins->rep != _PyTRACE_REP_WORD &&
+            ins->own != _PyTRACE_OWN_NONE) {
+            return fail(msg, size, "%%%u: an unboxed phi claims an ownership", k);
+        }
         int guards = ins->op == _PyTRACE_OP_trace_Guard ||
                      ins->op == _PyTRACE_OP_trace_PollGuard ||
                      ins->op == _PyTRACE_OP_trace_Flush ||
@@ -605,6 +618,17 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
                 return fail(msg, size, "%%%u: no snapshot %u", k, ins->snap);
             }
             const _PyTraceSnap *s = &ir->snaps[ins->snap];
+            /* A flush stores words: the compiler boxes an unboxed home
+             * before it (its rep's box), so the backend has no restore
+             * action to run there */
+            for (uint32_t h = 0; ins->op == _PyTRACE_OP_trace_Flush && h < s->nhomes; h++) {
+                uint8_t restore = ir->homes[s->homes + h].restore;
+                if (restore != _PyTRACE_RESTORE_KEEP && restore != _PyTRACE_RESTORE_STORE &&
+                    restore != _PyTRACE_RESTORE_DUP) {
+                    return fail(msg, size, "%%%u: trace.Flush stores home s%u, which is "
+                                "not a word", k, (unsigned)ir->homes[s->homes + h].slot);
+                }
+            }
             if (s->kind == _PyTRACE_SNAP_CONT &&
                 (s->cont >= ir->nconts || s->nreleases != 0)) {
                 return fail(msg, size, "%%%u: a continuation with no entry or with "

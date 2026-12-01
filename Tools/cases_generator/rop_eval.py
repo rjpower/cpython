@@ -258,6 +258,8 @@ def holds(cx, fact: str, w: int, type_arg=None) -> bool:
         return not (-(1 << 50) <= s64(w) < (1 << 50))
     if fact == rop_facts.IS_EXACT:
         return exact_type(type_arg.value)(cx, w)
+    if fact == rop_facts.NOT_NAN:
+        return not math.isnan(w)
     raise NotModelled(f"the fact {fact}")
 
 
@@ -322,6 +324,12 @@ def _float_word(cx, d):
     if math.isnan(d):
         return "absent", ()
     return "hit", (u64(f64_bits(d) + cx.k("Py_DOUBLE_OFFSET")),)
+
+
+@model("val.DoubleWord")
+def _double_word(cx, d):
+    assert not math.isnan(d)
+    return u64(f64_bits(d) + cx.k("Py_DOUBLE_OFFSET"))
 
 
 @model("arith.AddChecked")

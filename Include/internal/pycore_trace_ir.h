@@ -464,6 +464,14 @@ PyAPI_FUNC(_PyTraceIR *) _PyTraceIR_New(_PyTraceZone *zone, int kernel);
 PyAPI_FUNC(_PyTraceRef) _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto,
                                         const _PyTraceRef *args);
 
+/* The rep that instruction ins's op declares for its result (jit.md 4.6): the
+ * followed case's payload rep in the op table, a field op's field rep, or for
+ * an op of any rep (the builtins, own.Dup, trace.Phi) its first operand's.
+ * _PyTraceIR_Emit gives it to an instruction proposed with rep NONE, and the
+ * verifier checks every instruction's rep against it. */
+PyAPI_FUNC(uint8_t) _PyTraceIR_DeclaredRep(const _PyTraceIR *ir, const _PyTraceIns *ins,
+                                           const _PyTraceRef *args);
+
 /* Append a snapshot of the nframes frames (root first; 0 in a kernel);
  * returns its index, or _PyTRACE_NO_SNAP with ir->error set */
 PyAPI_FUNC(uint16_t) _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind,
@@ -479,6 +487,29 @@ PyAPI_FUNC(int) _PyTraceIR_Code(_PyTraceIR *ir, void *code);
 /* The action that makes a dirty home's slot word of value v, from its rep
  * and ownership (_PyTRACE_RESTORE_STORE .. DOUBLE) */
 PyAPI_FUNC(uint8_t) _PyTraceIR_RestoreOf(const _PyTraceIR *ir, _PyTraceRef v);
+
+/* An unboxed rep (jit.md 4.6): the action that restores its value's word, the
+ * row that makes that word of the value (box), the row that reads the value
+ * from the word (unbox, which declares inverse(box)), and the kind of word
+ * that unbox requires */
+typedef struct {
+    uint8_t rep;            // _PyTraceRep
+    uint8_t restore;        // _PyTraceRestore
+    uint16_t box, unbox;    // _PyTraceOpId
+    uint8_t kind;           // _PyTraceKind
+} _PyTraceRepInfo;
+
+/* rep's row of the table, or NULL for a rep a home holds as a word or not at
+ * all */
+PyAPI_FUNC(const _PyTraceRepInfo *) _PyTraceIR_RepInfo(uint8_t rep);
+
+/* The row of the unboxed rep whose word is of kind (_PyTraceKind), or NULL */
+PyAPI_FUNC(const _PyTraceRepInfo *) _PyTraceIR_RepOfKind(int kind);
+
+/* The unboxed value that word w holds when its op is a producer that an
+ * unbox's inverse(...) names directly (val.FromIntScaled, val.FloatWord's
+ * hit, val.DoubleWord, val.TagIndex), else _PyTRACE_NO_REF */
+PyAPI_FUNC(_PyTraceRef) _PyTraceIR_Unboxed(const _PyTraceIR *ir, _PyTraceRef w);
 
 /* Make snapshot snap (just appended) a continuation: kind CONT with cont
  * and its nvalues values; -1 with ir->error set on failure */

@@ -582,12 +582,12 @@ _PyTraceB_trace_Loop(void)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_Loop, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
 }
 
-typedef struct { _PyTraceRef entry; _PyTraceRef back; } _PyTraceV_trace_Phi;
+typedef struct { _PyTraceRef entry; _PyTraceRef back; int64_t not_nan; } _PyTraceV_trace_Phi;
 static inline _PyTraceV_trace_Phi
 _PyTraceV_trace_Phi_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
     _PyTraceView_Check(ins, _PyTRACE_OP_trace_Phi, 2, 2);
-    return (_PyTraceV_trace_Phi){x[0], x[1]};
+    return (_PyTraceV_trace_Phi){x[0], x[1], ins->imm};
 }
 static inline _PyTraceV_trace_Phi
 _PyTraceV_trace_Phi_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
@@ -600,9 +600,9 @@ _PyTraceV_trace_Phi_of(const _PyTraceIR *ir, uint32_t k)
     return _PyTraceV_trace_Phi_in(ir, &ir->ins[k]);
 }
 static inline _PyTraceNode
-_PyTraceB_trace_Phi(_PyTraceRef entry, _PyTraceRef back)
+_PyTraceB_trace_Phi(_PyTraceRef entry, _PyTraceRef back, int64_t not_nan)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_Phi, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {entry, back}};
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_Phi, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = not_nan, .nargs = 2}, .args = {entry, back}};
 }
 
 static inline _PyTraceNode
@@ -6133,6 +6133,29 @@ static inline _PyTraceNode
 _PyTraceB_val_FloatWord(_PyTraceRef z, int64_t ncase)
 {
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_val_FloatWord, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {z}};
+}
+
+typedef struct { _PyTraceRef z; } _PyTraceV_val_DoubleWord;
+static inline _PyTraceV_val_DoubleWord
+_PyTraceV_val_DoubleWord_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_val_DoubleWord, 1, 1);
+    return (_PyTraceV_val_DoubleWord){x[0]};
+}
+static inline _PyTraceV_val_DoubleWord
+_PyTraceV_val_DoubleWord_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_val_DoubleWord_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_val_DoubleWord
+_PyTraceV_val_DoubleWord_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_val_DoubleWord_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_val_DoubleWord(_PyTraceRef z)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_val_DoubleWord, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {z}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef invert; } _PyTraceV_val_TruthObject;

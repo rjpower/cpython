@@ -173,7 +173,7 @@ TRACE_OPS = (
     TraceOp("trace.Frame", (), (), Rep.PTR),
     TraceOp("trace.Guard", (Rep.BOOL,), ("cond",), Rep.NONE),
     TraceOp("trace.Loop", (), (), Rep.NONE),
-    TraceOp("trace.Phi", (A, A), ("entry", "back"), A),
+    TraceOp("trace.Phi", (A, A), ("entry", "back"), A, imm="not_nan"),
     TraceOp("trace.PollGuard", (), (), Rep.NONE, frozenset({Effect.polls})),
     TraceOp("trace.Exit", (), (), Rep.NONE),
     TraceOp("trace.Flush", (), (), Rep.NONE, frozenset({Effect.writes})),
@@ -206,6 +206,7 @@ MACHINE = frozenset((
     "val.BothInlineInt", "val.BothInlineFloat", "val.IsObject", "val.IsTaggedIndex",
     "val.Present", "val.OwnerPresent", "val.Same", "val.AsObject",
     "val.IntScaled", "val.FromIntScaled", "val.IntIndex", "val.AsDouble", "val.FloatWord",
+    "val.DoubleWord",
     "val.UntagIndex", "val.TagIndex", "val.None",
     # Python's numeric fast paths (lib/arith.rop).  arith.FloorDivChecked,
     # arith.ModScaled and the shifts are calls of their C lowering: idiv's

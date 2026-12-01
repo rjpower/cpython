@@ -1691,6 +1691,19 @@ lower_val(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
             int x = use_xmm(c, v.z, XMM_SCRATCH_A);
             sse_rr(c, 0x66, 0, 0x2E, x, x);    // ucomisd x, x
             jcc(c, CC_P, c->exits[e].label);
+            if (c->uses[k] == 0) {
+                /* Only the NaN check: a home holds the double, and an
+                 * exit or a flush boxes it (val.DoubleWord) */
+                return;
+            }
+            dst = def_reg(c, k);
+            movq_from_xmm(c, dst, x);
+            alu_imm64(c, 0, dst, Py_DOUBLE_OFFSET);
+            break;
+        }
+        case _PyTRACE_OP_val_DoubleWord: {
+            /* The double's bits plus the offset: it is not NaN */
+            int x = use_xmm(c, _PyTraceV_val_DoubleWord_of(ir, k).z, XMM_SCRATCH_A);
             dst = def_reg(c, k);
             movq_from_xmm(c, dst, x);
             alu_imm64(c, 0, dst, Py_DOUBLE_OFFSET);

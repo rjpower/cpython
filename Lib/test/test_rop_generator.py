@@ -2043,11 +2043,14 @@ leaf @list_in_bounds_probe(%v: B, %k: B)
         program = self.products.program
         decided = {arm: rop_templates.admission_decided(program, program.arms[arm])
                    for arm in ("TestBranch.Set_CONTAINS", "TestBranch.Dict_CONTAINS",
-                               "Binary.Int", "Add.Int", "GetItem.ListIndex")}
+                               "Binary.Int", "Add.Int", "GetItem.ListIndex",
+                               "GetItem.Getitem")}
+        # GetItem.Getitem's only test (obj.GetItemFrameReady) declares no
+        # facts: the log's facts never select it (unit RF's deltablue log)
         self.assertEqual(decided, {"TestBranch.Set_CONTAINS": True,
                                    "TestBranch.Dict_CONTAINS": False,
                                    "Binary.Int": True, "Add.Int": True,
-                                   "GetItem.ListIndex": True})
+                                   "GetItem.ListIndex": True, "GetItem.Getitem": False})
         self.assertIn(F.EXACT_ANY_SET,
                       [f for f, _, _ in self.tpls["TestBranch.Set_CONTAINS"].admits])
         # Only facts the log records admit: a bound stays a runtime guard

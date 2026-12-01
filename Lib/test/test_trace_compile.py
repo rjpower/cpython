@@ -876,6 +876,29 @@ class SelectionTests(unittest.TestCase):
         self.assertNotIn("Set_CONTAINS", why)
         self.assertIn("TestBranch.Set_CONTAINS", as_set)
 
+    def test_a_candidate_without_admission_facts_is_not_chosen(self):
+        # deltablue's OrderedCollection(list) indexed by a generic word
+        # (unit RF): GetItem.Getitem's only test declares no facts, so the
+        # log's facts do not select it, and no candidate stays to expand
+        got = child(textwrap.dedent("""
+            class Items(list):
+                pass
+
+            def indexing(n, items):
+                total = 0
+                for i in range(n):
+                    total = total + items[0]
+                return total
+
+            out = probe(indexing, 100, Items([1]))
+            print(repr(([a for _, a in out["entries"] if a.startswith("GetItem.")],
+                        out["trace"] or "", out["why"])))
+        """))
+        arms, trace, why = got
+        self.assertEqual(arms, ["GetItem.Generic"])
+        self.assertNotIn("GetItem.Getitem", trace + why)
+        self.assertIn("no candidate of the generic arm admits", why)
+
 
 @JIT
 class AdaptationTests(unittest.TestCase):

@@ -31583,6 +31583,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             _PyStatusValue ret1;
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+            _PyStatusValue ret2;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue iv;
@@ -31604,16 +31605,17 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
             IR_PUBLISH_IP();
-            ret1 = _PyRop_SlotStep(tstate, frame, a0);
-            ROP_LEAF_DRAIN();
+            ret1 = _PyRop_EnumerateListStep(a0);
             if (Py_UNLIKELY(ret1.status < 0)) {
                 goto rop_ForIter_Slot_Failed;
             }
-            if (ret1.status > 0) {
-                ev = ret1.value;
-                goto rop_ForIter_Slot_Exhausted;
+            if (ret1.status == 0) {
+                IR_LOG_CASE(1);
+                goto rop_ForIter_Slot_AnySlot;
             }
+            IR_LOG_CASE(0);
             iv = ret1.value;
+            rop_ForIter_Slot_Item:
             old_item = IR_HOME_LOAD(home_item, A, 0);
             IR_HOME_WRITE(home_item, A, 0, iv);
             _PyValue_CheckHome(*home_item);
@@ -31622,9 +31624,17 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             rop_ForIter_Slot_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_item);
             ROP_TAIL_DISPATCH();
-            rop_ForIter_Slot_Failed:
-            PROCESS_ERROR_AT(RAISE, 91, this_instr);
-            rop_ForIter_Slot_Exhausted:
+            rop_ForIter_Slot_AnySlot:
+            ret2 = _PyRop_SlotStep(tstate, frame, a0);
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(ret2.status < 0)) {
+                goto rop_ForIter_Slot_Failed;
+            }
+            if (ret2.status == 0) {
+                iv = ret2.value;
+                goto rop_ForIter_Slot_Item;
+            }
+            ev = ret2.value;
             own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
             own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
             ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Slot_Tail1_0);
@@ -31646,6 +31656,8 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             ROP_TAIL_PARK(ev);
             rop_ForIter_Slot_Tail1_Rest3:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_ForIter_Slot_Failed:
+            PROCESS_ERROR_AT(RAISE, 91, this_instr);
         }
 
 #ifndef IR_JIT_STENCILS

@@ -825,14 +825,13 @@ class CopyTests(unittest.TestCase):
                    "(100, Point(), o := object()), 1000, o, o", "AttrWrite.Shape")
 
     def test_list_unpack_items(self):
-        # leaf.list_items gives the list's items: the publish duplicates them
+        # obj.ListSpan gives the list's items: the publish duplicates them
         self.check("list_unpacking, 100, [1, 2]",
                    "(100, [o := object(), 's']), 1000, o, (o, 's')", "Unpack.List")
 
     def test_list_unpack_that_holds_a_copy(self):
-        # Seventeen items are more than a park: the copy holds a tuple, the
-        # case the trace does not follow, which leaves by a continuation
-        # that publishes the tuple's items and closes it
+        # Seventeen items are more than a park: leaf.list_copy_items gives
+        # the items of a tuple that it holds, which the publish closes
         self.check("items_17, 100, list(range(17))",
                    "(100, [o := object()] * 17), 1000, o, o", "Unpack.List")
 
@@ -841,6 +840,119 @@ class CopyTests(unittest.TestCase):
         # which the out slot holds
         self.check("subclass_walk, 100, 1",
                    "(100, o := object()), 1000, o, o", "ForIter.Indexed")
+
+
+# nbody's advance (pyjit/bench/internal/kernels/nbody.py), its exact list and
+# tuple unpacks over two bodies, and the sum loop of the branchy micro
+# benchmark
+LIST_LOOPS = """
+def advance(dt, n, bodies, pairs):
+    for i in range(n):
+        for (([x1, y1, z1], v1, m1),
+             ([x2, y2, z2], v2, m2)) in pairs:
+            dx = x1 - x2
+            dy = y1 - y2
+            dz = z1 - z2
+            mag = dt * ((dx * dx + dy * dy + dz * dz) ** (-1.5))
+            b1m = m1 * mag
+            b2m = m2 * mag
+            v1[0] -= dx * b2m
+            v1[1] -= dy * b2m
+            v1[2] -= dz * b2m
+            v2[0] += dx * b1m
+            v2[1] += dy * b1m
+            v2[2] += dz * b1m
+        for (r, [vx, vy, vz], m) in bodies:
+            r[0] += dt * vx
+            r[1] += dt * vy
+            r[2] += dt * vz
+
+def system():
+    bodies = [([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], 39.47),
+              ([4.84, -1.16, -0.10], [0.61, 2.81, -0.03], 0.04),
+              ([8.34, 4.12, -0.40], [-1.01, 1.83, 0.01], 0.01)]
+    pairs = [(bodies[i], bodies[j]) for i in range(3) for j in range(i + 1, 3)]
+    return bodies, pairs
+
+def straight(data):
+    a = 0
+    for x in data:
+        a += x
+    return a
+
+def enumerating(items):
+    s = 0
+    for i, x in enumerate(items):
+        s += i * x
+    return s
+
+def run():
+    bodies, pairs = system()
+    advance(0.01, 2000, bodies, pairs)
+    sums = [straight(list(range(1000))) for _ in range(50)]
+    return (repr(bodies), sums[-1], enumerating(list(range(3000))),
+            [e[0] for f in (advance, straight, enumerating)
+             for e in t.trace_entries(f.__code__)])
+"""
+
+
+@JIT
+class VisibleListTests(unittest.TestCase):
+    """The list and tuple bodies are visible: a trace of a list loop, an
+    index, an exact-length unpack or an enumerate over a list calls no
+    list leaf and flushes nothing"""
+
+    def test_loops_give_the_interpreters_results(self):
+        script = "import _testinternalcapi as t\n" + textwrap.dedent(LIST_LOOPS) + \
+            "print(repr(run()))\n"
+        def run(**env):
+            res = script_helper.assert_python_ok("-c", script, __isolated=False, **env)
+            return ast.literal_eval(res.out.decode().splitlines()[-1])
+        want = run(PYTHON_JIT="off")
+        for jit, trace in (("on", "on"), ("on", "always"), ("always", "always")):
+            with self.subTest(jit=jit, trace=trace):
+                got = run(PYTHON_JIT=jit, PYTHON_TRACE=trace)
+                self.assertEqual(got[:3], want[:3])
+                # Each of the three functions has an installed trace
+                self.assertGreaterEqual(len(got[3]), 3, got[3])
+
+    def check(self, call, arm):
+        out = child(textwrap.dedent(LIST_LOOPS) + f"print(repr(probe({call})))")
+        self.assertIsNotNone(out["trace"], out["why"])
+        self.assertIn(arm, out["trace"])
+        self.assertNotIn("trace.Flush", out["trace"])
+        self.assertEqual(re.findall(r"leaf\.(?:list|tuple)_\w+", out["trace"]), [])
+        return out
+
+    def test_list_walk(self):
+        self.check("list_walk, list(range(20))", "ForIter.List")
+
+    def test_list_index(self):
+        self.check("list_index, list(range(20)), 20", "GetItem.ListIndex")
+
+    def test_exact_length_list_unpack(self):
+        self.check("unpacking, 20, [1, 's']", "Unpack.List")
+
+    def test_tuple_unpack(self):
+        self.check("unpacking, 20, (1, 's')", "Unpack.Tuple")
+
+    def test_enumerate_over_a_list(self):
+        # The enumerate's step runs no Python: a call, with no flush and no
+        # drain after it.  The default mode records the loop once its word
+        # is ForIter.Slot.
+        script = "import _testinternalcapi as t\n" + textwrap.dedent(LIST_LOOPS) + \
+            textwrap.dedent("""
+            enumerating(list(range(3000)))
+            print(repr(t.trace_compile_last()["trace"]))
+            """)
+        res = script_helper.assert_python_ok("-c", script, __isolated=False,
+                                             PYTHON_JIT="on", PYTHON_TRACE="on")
+        trace = ast.literal_eval(res.out.decode().splitlines()[-1])
+        self.assertIsNotNone(trace)
+        self.assertIn("ForIter.Slot", trace)
+        self.assertIn("leaf.enumerate_list_step", trace)
+        for absent in ("leaf.slot_step", "leaf.drain_finalizers", "trace.Flush"):
+            self.assertNotIn(absent, trace)
 
 
 @JIT

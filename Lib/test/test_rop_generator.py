@@ -972,6 +972,19 @@ class TraceTemplateTests(unittest.TestCase):
                 self.assertTrue(self.tpls[arm].calls)
                 self.assertTrue(self.tpls[arm].traceable, self.tpls[arm].reason)
 
+    def test_a_calls_cold_post_action_case_leaves_by_a_continuation(self):
+        # leaf.enumerate_list_step runs no Python, and its cold err follows
+        # the enumerate's step; its trace leaves there through a
+        # continuation, as a row that runs Python does
+        t = self.tpls["ForIter.Slot"]
+        self.assertTrue(t.traceable, t.reason)
+        [cases] = [b.ops[-1] for b in t.blocks if b.ops and b.ops[-1].code is
+                   rop_templates.Code.CASES and b.ops[-1].op ==
+                   rop_trace_ops.op_id("leaf.enumerate_list_step")]
+        err = rop_templates.term_edges_of(t, cases)[2]
+        self.assertTrue(err.resume)
+        self.assertEqual(err.freq, rop_templates.FREQ[rop_model.Freq.cold])
+
     def test_a_refined_element_is_decoded_like_an_operand(self):
         # PatternClass.Match reads its three parts as homes of the word; what
         # keeps it untraceable is a row with no lowering

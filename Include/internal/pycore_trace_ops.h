@@ -233,6 +233,7 @@ typedef enum {
     _PyTRACE_OP_leaf_has_iternext_value,
     _PyTRACE_OP_leaf_indexed_step,
     _PyTRACE_OP_leaf_slot_step,
+    _PyTRACE_OP_leaf_enumerate_list_step,
     _PyTRACE_OP_leaf_validate_gen_method,
     _PyTRACE_OP_leaf_new_iter_generator,
     _PyTRACE_OP_leaf_close_completed_receiver,

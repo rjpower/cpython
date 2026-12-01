@@ -1150,6 +1150,25 @@ _PyRop_HasIternextValue(PyValueBorrow v)
         && _PyType_VALUE_SLOT(Py_TYPE(PyValue_AsKnownObjectBorrow(v)), iternext) != NULL;
 }
 
+static inline _PyStatusValue
+_PyRop_EnumerateListStep(PyValueBorrow iter)
+{
+    PyObject *o = PyValue_AsKnownObjectBorrow(iter);
+    if (!Py_IS_TYPE(o, &PyEnum_Type) || !_PyEnum_IteratesList(o)) {
+        return (_PyStatusValue){0, PyValue_NULL};
+    }
+    _PyStatusValue step = _PyType_VALUE_SLOT(&PyEnum_Type, iternext)(o);
+    if (step.status == PYGEN_NEXT) {
+        return (_PyStatusValue){1, step.value};
+    }
+    if (step.status == PYGEN_RETURN) {
+        // A list iterator ends with no value
+        assert(PyValue_IsNull(step.value));
+        return (_PyStatusValue){0, PyValue_NULL};
+    }
+    return (_PyStatusValue){-1, PyValue_NULL};
+}
+
 Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_IndexedStep(PyValueBorrow iter, PyValueBorrow cursor, PyValue *next);
 

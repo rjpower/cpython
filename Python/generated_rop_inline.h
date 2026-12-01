@@ -457,6 +457,7 @@ static Py_ALWAYS_INLINE int _PyRop_UnpackIterable(PyValueBorrow, size_t, _PyRopI
 static Py_ALWAYS_INLINE _PyRopItems _PyRop_TupleItemsHeld(PyValueBorrow, size_t);
 static Py_ALWAYS_INLINE int _PyRop_ListCopyItems(PyValueBorrow, size_t, _PyRopItems *);
 static Py_ALWAYS_INLINE int _PyRop_UnpackStar(PyValueBorrow, uint16_t, _PyRopItems *);
+static Py_ALWAYS_INLINE _PyStatusValue _PyRop_EnumerateListStep(PyValueBorrow);
 static Py_ALWAYS_INLINE PyValue PyValue_FromDouble(double);
 #ifdef __clang__
 #pragma clang diagnostic pop

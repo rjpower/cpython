@@ -157,6 +157,10 @@ PyAPI_FUNC(PyObject *) _PyRop_StageIterable(PyValueBorrow source, int before,
                                              int after, Py_ssize_t count);
 PyAPI_FUNC(PyObject *) _PyRop_CopyList(PyValueBorrow source, Py_ssize_t n);
 
+/* Whether the exact enumerate e steps an exact list iterator
+ * (Objects/enumobject.c, @enumerate_list_step) */
+PyAPI_FUNC(int) _PyEnum_IteratesList(PyObject *e);
+
 /* obj.TupleSpan: the n items of the tuple, its own array, nothing held */
 static inline Py_ALWAYS_INLINE _PyRopItems
 _PyRop_TupleSpan(PyTupleObject *t, size_t n)

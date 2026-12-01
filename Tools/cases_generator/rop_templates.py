@@ -1265,6 +1265,7 @@ class ContractInput:
     tests: Mapping[str, tuple]        # op id -> its test facts, of a row declared `decides`
     pure: frozenset[str]              # op ids that fold on constants
     python: frozenset[str] = frozenset()  # op ids of rows that run Python, poll or bind a frame
+    calls: frozenset[str] = frozenset()   # op ids of the rows the backend calls
 
 
 def static_values(tpl: Template, inp: ContractInput) -> set[int]:
@@ -1525,7 +1526,10 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
             if op.code is Code.EXIT and op.aux == 2:
                 return strings[op.flags]
         term = tpl.blocks[b].ops[-1]
-        from_python = b in python or (term.code is Code.CASES and term.op in inp.python)
+        # A call's cases, and every edge after Python, leave through a
+        # continuation (Python/trace_compile.c expand_cases)
+        from_python = b in python or (term.code is Code.CASES and
+                                      term.op in inp.python | inp.calls)
         # A cold post-action edge needs a path out of line, unless folding
         # settles its terminator (the GIL build's obj.Lock is the constant 1)
         if folds(term, static, inp):
@@ -1586,6 +1590,8 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
     python = frozenset(rop_trace_ops.op_id(n) for n, e in table.items()
                        if e.effects & {Effect.runs_python, Effect.polls} or
                        e.new_frame and n != rop_check.FRAME_ALLOCATE)
+    calls = frozenset(rop_trace_ops.op_id(n) for n, e in table.items()
+                      if e.lowering is rop_trace_ops.Lowering.CALL)
     out: list[Template] = []
     for name in products.lowered:
         arm = program.arms[name]
@@ -1604,7 +1610,7 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
             tpl.reason = ""
         else:
             strings = {v: k for k, v in pool.strings.items()}
-            why = check_traceable(tpl, ContractInput(program, logged, tests, pure, python),
+            why = check_traceable(tpl, ContractInput(program, logged, tests, pure, python, calls),
                                   strings)
             tpl.reason = why or ""
         tpl.traceable = not tpl.reason

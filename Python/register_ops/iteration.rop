@@ -428,6 +428,29 @@ leaf @slot_step(%t: Thread, %f: Frame, %it: B)
     review: "FI. _PyForIter_VirtualIteratorNextInline, the value-slot branch.",
     contract: "item: a new owner of the item; end: the completion value; err: set.");
 
+// The step of an enumerate over a list iterator, the loop of
+// `for i, x in enumerate(a_list)`: the list iterator's step and the
+// (index, item) pair, which is the enumerate's own tuple again when nothing
+// else holds it.  other() for any other iterator, and at the end, both of
+// which leave the step to @slot_step: nothing changes there, and an
+// exhausted list iterator ends again.  It runs no Python: the pair's old
+// items and the spent list close with their finalizers queued for the next
+// drain point.
+leaf @enumerate_list_step(%it: B)
+  cases(item(%v: O), other(), cold err(%e: Err))
+  effects(reads(List.size, List.items, Tuple.items), writes(Tuple.items), allocates,
+      releases(nodrain), raises)
+  requires(val.IsObject(it))
+  c _PyRop_EnumerateListStep as status_optional inline
+  evidence(
+    review: "FI. enumobject.c enum_next_value over listiter_next_value, for an exact enumerate"
+            "whose en_sit is an exact list iterator (_PyEnum_IteratesList): an int index, a"
+            "tuple made or recycled (_PyTuple_Recycle writes its items), PyValue_XCLOSE of the"
+            "displaced owners and Py_DECREF of the spent list, which queue finalizers and run"
+            "none (pycore_finalizer_queue.h).  Its only error is MemoryError.",
+    contract: "item: a new owner of the pair; other: nothing done, or the end; err: MemoryError"
+              "set.");
+
 // The type defines __iter__ as a generator function of one argument, and the
 // iterator is that generator, made at once with the source as its argument
 // (_GUARD_ITER_PY_GENERATOR: a heap type whose cached __iter__ is at its
@@ -861,6 +884,8 @@ arm py.ForIter.Slot split
   %has_iternext_value = call.Leaf @has_iternext_value(%pair_receiver_v1) : Bool
   cf.Check %has_iternext_value
   %a0 = frame.Use pair.receiver : B
+  call.Leaf @enumerate_list_step(%a0) -> item ^Item, other ^AnySlot, cold err ^Failed
+^AnySlot:
   call.Leaf @slot_step(%thread, %frame, %a0) -> item ^Item, end ^Exhausted, cold err ^Failed
 ^Item(%iv: O):
   frame.Publish {item = %iv} retire [old item] at py.ForIter.Advanced

@@ -6,6 +6,7 @@
 #include "pycore_long_value.h"    // _PyValue_IntAsSsize_t()
 #include "pycore_modsupport.h"    // _PyArg_NoKwnames()
 #include "pycore_object.h"        // _PyObject_GC_TRACK()
+#include "pycore_rop_rows.h"      // _PyEnum_IteratesList()
 #include "pycore_unicodeobject.h" // _PyUnicode_EqualToASCIIString
 #include "pycore_tuple.h"         // _PyTuple_Recycle()
 #include "pycore_value.h"         // PyValue_XCLOSE()
@@ -271,6 +272,13 @@ done:
 }
 
 _Py_VALUE_THUNK_ITERNEXT(enum_next, enum_next_value)
+
+int
+_PyEnum_IteratesList(PyObject *op)
+{
+    assert(Py_IS_TYPE(op, &PyEnum_Type));
+    return Py_IS_TYPE(_enumobject_CAST(op)->en_sit, &PyListIter_Type);
+}
 
 static PyObject *
 enum_reduce(PyObject *op, PyObject *Py_UNUSED(ignored))

@@ -4921,6 +4921,29 @@ _PyTraceB_leaf_slot_step(_PyTraceRef t, _PyTraceRef f, _PyTraceRef it, int64_t n
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_slot_step, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, it}};
 }
 
+typedef struct { _PyTraceRef it; int64_t ncase; } _PyTraceV_leaf_enumerate_list_step;
+static inline _PyTraceV_leaf_enumerate_list_step
+_PyTraceV_leaf_enumerate_list_step_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_enumerate_list_step, 1, 1);
+    return (_PyTraceV_leaf_enumerate_list_step){x[0], ins->imm};
+}
+static inline _PyTraceV_leaf_enumerate_list_step
+_PyTraceV_leaf_enumerate_list_step_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_leaf_enumerate_list_step_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_leaf_enumerate_list_step
+_PyTraceV_leaf_enumerate_list_step_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_leaf_enumerate_list_step_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_leaf_enumerate_list_step(_PyTraceRef it, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_enumerate_list_step, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {it}};
+}
+
 typedef struct { _PyTraceRef v; int64_t ncase; } _PyTraceV_leaf_validate_gen_method;
 static inline _PyTraceV_leaf_validate_gen_method
 _PyTraceV_leaf_validate_gen_method_from(const _PyTraceIns *ins, const _PyTraceRef *x)

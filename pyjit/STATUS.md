@@ -79,12 +79,31 @@ trace IR's representation, then brings calls into traces by inlining
     refuses 34; recordings ended by a call fell from 307 to 110.
     Instructions per loop, tracing on over off: geomean 0.991, no kernel
     above 1.008, float 0.958.
-- Running: the join's full suites, and CPU-15 timing against
-  `3e5affd9dde`.  A follow-up unit fixes the debug-build leaks in two trace
-  test modules, a debug-only template failure, two fragile tests and
-  missing build dependencies (FU).
-- The round closes at a safe point: then the user's call on promotion and
-  on `PYTHON_TRACE`'s default.
+- Landed (`3d6f305aa59`, pushed): the checkpoint.
+  - A generic arm in a trace keeps its word's adaptation counter, so a
+    traced word still adapts (AC).
+  - The Makefile lists every evaluator header an object includes, checked
+    by a test; the debug-build leaks are the bounded feedback tables,
+    which `-R 6:3` accepts (FU).
+  - `test(...)` facts are necessary by default; only a row declared
+    `test(...) decides` folds to true or serves as a kind guard (39 of 54
+    declarations).  An unsound fold of `compact_ascii_str` had crashed
+    release builds with tracing `always` (IN, TF).
+  - A trace candidate fixes, or reads, every immediate its adaptation
+    chooses it by, checked by the generator.  The membership arm
+    `TestBranch.Set` had stood in for set `==` and `<=` (WR).
+- **Checkpoint, 2026-11-30.**  Full suites at `72ff17ccfde` (176,512
+  tests: release off, on and always; assert always; clang on) fail only
+  `test_ir`, which named the renamed arms; `3d6f305aa59` fixes the test
+  and it passes in all five.  Timing against `3e5affd9dde` (all-29, two
+  rounds, CPU 15, same session): the interpreter 0.997, the default mode
+  0.980 (0.992 without golden's nbody outlier), the default mode with
+  tracing on 0.991 of golden's default mode and 1.000 of golden's with
+  tracing on.  Kernels over 5% are within 0.6% by instruction count.
+  Tracing on costs 1.010 of tracing off: the arithmetic rule and the
+  refusals keep the hot loops untraced.  Readout: loom artifact
+  `tj93-readout`.  Awaiting the user's call on promotion and on
+  `PYTHON_TRACE`'s default (recommended: promote; tracing stays off).
 
 Plan, rules and briefs: `E59/tj93`.
 

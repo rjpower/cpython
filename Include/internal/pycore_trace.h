@@ -67,18 +67,30 @@ typedef enum {
 /* Side traces of one root, and the depth of a side trace below its root */
 #define _PyTRACE_MAX_SIDES      100
 #define _PyTRACE_MAX_SIDE_DEPTH 8
-/* Exits of a tree between two looks at its iterations, and the passes of
- * the root's header that each exit must have earned over the window: a tree
- * below that ratio costs more in exits than its trace saves, and is
- * unlinked and its loop blacklisted (default mode).  Measured over the 29
- * kernels, instructions per loop with tracing on over off: ratios of 1, 2, 4
- * and 8 passes leave regex_compile at 1.006, 1.003, 1.003, 1.003 and fannkuch
- * at 1.000, where no rule gives 1.37 and 1.12; the winning loops
- * (unpack_sequence) run 160 passes or more per exit.  With calls inlined,
- * an inner list comprehension of comprehensions runs 6 passes per exit:
- * 4 leaves that kernel at 1.031 and 8 at 1.003 (geomean 0.992 and 0.991). */
+/* Failures of a tree between two looks at its iterations, and the passes of
+ * the root's header that each failure must have earned over the window: a
+ * tree below that ratio costs more in failures than its trace saves, and is
+ * retired (default mode).  A failure is an exit that returns to the
+ * baseline copy, and so loses the trace's work: not an exit that enters a
+ * linked side trace or the root (the tree goes on), and not an exit of a
+ * guard in the root frame's header word, which is the loop's own end
+ * (the iterator's exhaustion, the loop test leaving) and happens once per
+ * entry of the loop whatever its trips.  An exit that is hot enough to grow
+ * a side trace is a failure until the side trace links.  Measured over the
+ * 29 kernels, instructions per loop with tracing on over off, counting
+ * every exit: ratios of 1, 2, 4 and 8 passes leave regex_compile at 1.006,
+ * 1.003, 1.003, 1.003 and fannkuch at 1.000, where no rule gives 1.37 and
+ * 1.12; the winning loops (unpack_sequence) run 160 passes or more per exit.
+ * With calls inlined, an inner list comprehension of comprehensions runs 6
+ * passes per exit: 4 leaves that kernel at 1.031 and 8 at 1.003 (geomean
+ * 0.992 and 0.991). */
 #define _PyTRACE_THRASH_WINDOW  1024
 #define _PyTRACE_THRASH_ITERS   8
+/* A retired loop counts again from a threshold twice its last one (the
+ * baseline's warm-up before the next recording), so a loop whose behaviour
+ * changed returns to a trace and one that thrashes costs its recordings
+ * once per doubling; the third retirement blacklists it */
+#define _PyTRACE_MAX_RETIREMENTS 3
 
 typedef enum {
     _PyTRACE_COUNTING,
@@ -168,6 +180,7 @@ typedef struct _PyTraceEntry {
     uint32_t word;                  // the backedge word
     uint8_t state;                  // _PyTraceState
     uint8_t aborts;
+    uint8_t retired;                // the times the thrash rule has unlinked its tree
     uint8_t linked;                 // the copy's jump goes to trace
     int32_t threshold;              // what the slot is armed with
     _PyTrace *trace;
@@ -634,6 +647,7 @@ typedef struct {
     int32_t side_threshold;
     uint8_t side_aborts;
     uint8_t end;            // a trace.Link exit
+    uint8_t loop_exit;      // a guard of the root's header word: the loop's own end
 } _PyTraceExitInfo;
 
 /* The stress state that the code reads: exits' countdown and PRNG, deopt's
@@ -662,11 +676,11 @@ typedef struct _PyCompiledTrace {
     uint8_t kernel;         // the frameless test form
     /* A root's loop header counts its passes in iterations (a slot, so that
      * the trace reaches it by rel32); the manager reads them against the
-     * tree's exits (_PyTrace_Exit()).  seen_iters is the count at the last
-     * look and window_exits the exits of the tree since. */
+     * tree's failures (_PyTrace_Exit()).  seen_iters is the count at the
+     * last look and window_failures the failures of the tree since. */
     _PyTraceSlot *iterations;
     uint32_t seen_iters;
-    uint32_t window_exits;
+    uint32_t window_failures;
     uint8_t stress;         // the _PyTraceMode it was compiled under
     _PyTraceStress *stress_state;
     char name[];            // "py::trace:<qualname>:<filename>:<word>"
@@ -681,10 +695,12 @@ PyAPI_FUNC(_PyCompiledTrace *) _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObje
 /* Unregister and free a trace that no thread runs (base.free) */
 PyAPI_FUNC(void) _PyCompiledTrace_Free(_PyCompiledTrace *trace);
 
-/* An exit of a trace of the tree rooted at root: count it, and at the end
- * of a window unlink the tree and blacklist its loop if the exits outran
- * the iterations (_PyTRACE_THRASH_ITERS).  1 when it did. */
-extern int _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *root);
+/* A failure (an exit that returns to the copy) of a trace of the tree
+ * rooted at root: count it, and at the end of a window retire the tree if
+ * the failures outran the iterations (_PyTRACE_THRASH_ITERS): unlink it,
+ * and count the loop again after twice the warm-up, or blacklist it at the
+ * _PyTRACE_MAX_RETIREMENTS-th retirement.  1 when it retired the tree. */
+extern int _PyTrace_TreeFailure(PyInterpreterState *interp, _PyCompiledTrace *root);
 
 /* The registers of a trace at an exit, which its handler saves, and what
  * _PyTrace_Exit() hands back to the handler */

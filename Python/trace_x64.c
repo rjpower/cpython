@@ -2516,6 +2516,7 @@ exit_infos(compiler *c)
         x->raise_entry = s->raise_entry;
         x->nreleases = s->nreleases;
         x->end = c->exits[e].end;
+        x->loop_exit = s->loop_exit;
         x->nframes = s->nframes;
         x->frames = TAKE(c, s->nframes, _PyTraceLoc);
         x->homes = TAKE(c, s->nhomes, _PyTraceExitHome);

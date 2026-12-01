@@ -25,6 +25,7 @@ same_snapshot(const _PyTracePass *p, uint16_t x, uint16_t y)
     const _PyTraceIR *ir = p->ir;
     const _PyTraceSnap *s = &ir->snaps[x], *t = &ir->snaps[y];
     if (s->kind != t->kind || s->word != t->word || s->raise_entry != t->raise_entry ||
+        s->loop_exit != t->loop_exit ||
         s->nhomes != t->nhomes || s->nframes != t->nframes ||
         s->kind == _PyTRACE_SNAP_CONT) {
         return 0;

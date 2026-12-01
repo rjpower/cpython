@@ -169,6 +169,9 @@ typedef struct {
     int k, knext;
     uint32_t next;
     const _PyTraceLogEntry *entry;
+    /* The word is the root frame's loop header: its guards are the loop's
+     * own tests, and their exits end the loop (loop_exit) */
+    int header_word;
     const _PyTraceTpl *tpl;
     uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
     uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
@@ -524,10 +527,19 @@ snapshot_of(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
                                releases ? (uint32_t)c->npending : 0);
 }
 
+/* A snapshot of a guard: that of a guard in the root frame's header word
+ * marks its exit as the loop's own end.  The word is a for loop's step, or
+ * a while loop's test: its guards fail at most once per entry of the loop
+ * (the iterator's exhaustion, the test leaving), where those of the body
+ * fail per iteration. */
 static uint16_t
 snapshot(compiler *c, _PyTraceSnapKind kind, uint32_t word)
 {
-    return snapshot_of(c, kind, word, 1);
+    uint16_t snap = snapshot_of(c, kind, word, 1);
+    if (snap != _PyTRACE_NO_SNAP && c->header_word && kind == _PyTRACE_SNAP_BEFORE) {
+        c->ir->snaps[snap].loop_exit = 1;
+    }
+    return snap;
 }
 
 static uint16_t cont_snapshot(compiler *c, int start, int block, int op, int ncase,
@@ -3710,6 +3722,7 @@ walk(compiler *c)
         c->knext = c->k + 1;
         c->next = c->entry->next;
         c->tpl = NULL;
+        c->header_word = c->depth == 0 && c->entry->word == log->header;
         if (c->entry->depth != c->depth) {
             return refuse(c, "a word of depth %d at the trace's level %d",
                           (int)c->entry->depth, c->depth);
@@ -3800,6 +3813,7 @@ reset_frame_state(compiler *c)
     memset(c->dirty, 0, c->nslots);
     c->ndirty = 0;
     c->entry = NULL;
+    c->header_word = 0;
     c->tpl = NULL;
 }
 

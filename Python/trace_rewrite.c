@@ -259,6 +259,7 @@ commit_ins(committer *c, _PyTraceIns proto, const _PyTraceRef *args, uint16_t sn
         if (to_snap == _PyTRACE_NO_SNAP) {
             return _PyTRACE_NO_REF;
         }
+        c->out->snaps[to_snap].loop_exit = s->loop_exit;
         if (s->kind == _PyTRACE_SNAP_CONT) {
             const _PyTraceCont *ct = &ir->conts[s->cont];
             if (_PyTraceIR_Continue(c->out, to_snap, ct, &ir->cont_values[ct->values],

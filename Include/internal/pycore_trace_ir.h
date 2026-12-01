@@ -444,6 +444,8 @@ typedef struct {
     uint32_t releases;      // the first release in _PyTraceIR.releases
     uint32_t nreleases;
     uint32_t cont;          // CONT: its _PyTraceIR.conts entry
+    uint8_t loop_exit;      // the exit of a guard of the root's header word: the
+                            // loop's own end (not a failure; _PyTrace_Exit())
 } _PyTraceSnap;
 
 /* A row's dependence on the check that establishes one of its witnessed

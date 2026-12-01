@@ -464,13 +464,20 @@ _PyTrace_Unlink(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTraceUnlink
     arm(entry, armed_count(entry));
 }
 
-int
-_PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *root)
+/* The warm-up of a retired loop's next recording: twice its last */
+static int32_t
+backed_off(int32_t threshold)
 {
-    if (++root->window_exits < _PyTRACE_THRASH_WINDOW) {
+    return threshold > INT32_MAX / 4 ? INT32_MAX / 2 : 2 * threshold;
+}
+
+int
+_PyTrace_TreeFailure(PyInterpreterState *interp, _PyCompiledTrace *root)
+{
+    if (++root->window_failures < _PyTRACE_THRASH_WINDOW) {
         return 0;
     }
-    root->window_exits = 0;
+    root->window_failures = 0;
     if (root->iterations == NULL) {
         return 0;
     }
@@ -483,8 +490,12 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *root)
     _PyTraceEntry *entry = root->base.owner;
     manager_of(interp)->aborts[_PyTrace_ABORT_THRASH]++;
     _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EXITS);
-    entry->aborts = _PyTRACE_MAX_ABORTS;
-    entry->state = _PyTRACE_BLACKLISTED;
+    if (++entry->retired >= _PyTRACE_MAX_RETIREMENTS) {
+        entry->state = _PyTRACE_BLACKLISTED;
+    }
+    else {
+        entry->threshold = backed_off(entry->threshold);
+    }
     arm(entry, armed_count(entry));
     return 1;
 }

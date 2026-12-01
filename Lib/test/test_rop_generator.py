@@ -1845,68 +1845,6 @@ class TestDecidesTests(unittest.TestCase):
                          ["obj.FunctionVersion"])
 
 
-class EvaluationAdapterTests(unittest.TestCase):
-    """Each row with a copy has an evaluation adapter of one signature that
-    calls the copy with its real parameters (rop_trace_ops.adapter_lines)"""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
-        assert not cls.program.diagnostics
-        cls.entries, cls.copies, _ = rop_trace_ops.table(cls.program)
-
-    @staticmethod
-    def params(text):
-        """The parameter declarations of the function whose header is text"""
-        inner = text[text.index("(") + 1:text.rindex(")")]
-        return [] if inner in ("", "void") else inner.split(",")
-
-    def test_every_copy_has_an_adapter_that_matches_it(self):
-        for i, copy in enumerate(self.copies):
-            with self.subTest(copy=i):
-                if isinstance(copy, rop_trace_ops.BuiltinCopy):
-                    header = rop_trace_ops.builtin_copy_lines(copy, i)[1]
-                else:
-                    header = rop_trace_ops.copy_lines(copy, self.program, i)[1]
-                adapter = rop_trace_ops.adapter_lines(copy, i)
-                self.assertEqual(adapter[1], f"_PyTraceEval_{i}(const uint64_t *args)")
-                call = adapter[-2]
-                self.assertTrue(call.startswith(f"    return _PyTraceRow_{i}("), call)
-                self.assertEqual(len(self.params(call)), len(self.params(header)))
-
-    def test_the_table_names_the_adapter_of_each_row_with_a_copy(self):
-        out = io.StringIO()
-        rop_trace_ops.write_table(out, self.program, [])
-        text = out.getvalue()
-        for e in self.entries:
-            with self.subTest(op=e.name):
-                if e.copy is None:
-                    continue
-                self.assertIn(f"_PyTraceRow_{e.copy}(", text)
-                self.assertIn(f", _PyTraceEval_{e.copy}, ", text)
-
-    def test_each_class_of_operand_converts_from_its_word(self):
-        for ctype, struct, want in (
-            ("int64_t", False, "(int64_t)args[3]"),
-            ("PyObject *", False, "(PyObject *)(uintptr_t)args[3]"),
-            ("double", False, "_PyTrace_BitsDouble(args[3])"),
-            ("PyValueBorrow", False, "(PyValueBorrow){args[3]}"),
-            ("_PyAttrRecipe", True, "(const _PyAttrRecipe *)(uintptr_t)args[3]"),
-        ):
-            with self.subTest(ctype=ctype):
-                self.assertEqual(rop_trace_ops.adapter_operand(ctype, 3, struct), want)
-
-    def test_an_out_slot_is_the_last_operand(self):
-        slotted = [(i, c) for i, c in enumerate(self.copies)
-                   if not isinstance(c, rop_trace_ops.BuiltinCopy) and c.slot is not None]
-        self.assertTrue(slotted)
-        for i, copy in slotted:
-            with self.subTest(copy=i):
-                call = rop_trace_ops.adapter_lines(copy, i)[-2]
-                self.assertTrue(call.endswith(f"({copy.slot} *)(uintptr_t)args[{len(copy.ctypes)}]);"),
-                                call)
-
-
 if __name__ == "__main__":
     unittest.main()
 

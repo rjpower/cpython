@@ -377,7 +377,7 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
         int to = -1;
         for (int i = first; i < b->nops && to == -1; i++) {
             const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
-            uint64_t args[_PyTRACE_MAX_ARGS + 1], out = 0;
+            uint64_t args[_PyTRACE_MAX_ARGS + 1] = {0}, out = 0;
             int64_t index, field_index;
             switch (op->code) {
                 case _PyTRACE_TPL_OP: {

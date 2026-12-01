@@ -86,7 +86,7 @@ fold_const(const _PyTraceIR *ir, int op, const _PyTraceRef *args, int nargs,
     if (!_PyTrace_Ops[op].pure) {
         return 0;
     }
-    uint64_t v[_PyTRACE_MAX_ARGS];
+    uint64_t v[_PyTRACE_MAX_ARGS] = {0};
     for (int i = 0; i < nargs; i++) {
         if (!is_const(ir, args[i])) {
             return 0;

@@ -1393,8 +1393,23 @@ runnable_row(const _PyTraceTplOp *op)
         return 1;
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
-    /* A struct or an out slot: the evaluation mode has no slots */
-    return info->eval != NULL && !info->structs && !info->out_size;
+    if (info->eval == NULL || info->structs || info->out_size) {
+        /* A struct or an out slot: the evaluation mode has no slots */
+        return 0;
+    }
+    /* The evaluation mode has never run a row of more than six integer or
+       eight double operands (the super lookups, push_python_ex); they stay
+       refused until the mode is shown to run them */
+    int ng = 0, nx = 0;
+    for (int i = 0; i < op->nargs && i < info->nargs; i++) {
+        if (info->args[i] == _PyTRACE_REP_F64) {
+            nx++;
+        }
+        else {
+            ng++;
+        }
+    }
+    return ng <= 6 && nx <= 8;
 }
 
 /* What a continuation reads: the template values used on its paths and

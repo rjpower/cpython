@@ -2195,6 +2195,14 @@ leaf @list_in_bounds_probe(%v: B, %k: B)
         self.assertIn(F.EXACT_ANY_DICT,
                       [f for f, *_ in self.tpls["TestBranch.Dict_CONTAINS"].admits])
         self.assertIn(F.ITER_SELF, [f for f, *_ in self.tpls["IterOpen.Self"].admits])
+        # A candidate that settles a case from the trail is not selectable:
+        # a generic word's log holds the generic arm's trail
+        for arm, selectable in (("TestBranch.Set_CONTAINS", False),
+                                ("TestBranch.Dict_CONTAINS", False),
+                                ("Binary.Float_NB_MULTIPLY", True), ("IterOpen.Self", True),
+                                ("Unpack.Tuple", True)):
+            with self.subTest(arm=arm):
+                self.assertIs(self.tpls[arm].decided, selectable)
         # val.FloatOperands: its two deciding sets are one group of
         # alternatives (an inline float and an inline number, either way)
         alternatives = {(f, pos, k) for f, pos, _, g, k in self.tpls["Binary.Float_NB_MULTIPLY"].admits

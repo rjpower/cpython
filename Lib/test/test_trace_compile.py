@@ -899,8 +899,11 @@ class SelectionTests(unittest.TestCase):
         # The membership word's log, replayed as if the word held its
         # generic arm: a dict container fails obj.ExactAnySet, which
         # @exact_any_set decides, so TestBranch.Set_CONTAINS is not chosen
-        # (it would exit at its guard every iteration); a set container
-        # satisfies it
+        # (it would exit at its guard every iteration).  A set container
+        # satisfies it, and still does not select it: the candidate settles
+        # its leaf's cases from the case trail, and a generic word's log
+        # holds the generic arm's trail (test_trace_admission has the
+        # candidates that facts select)
         got = child(textwrap.dedent(COPIES) + textwrap.dedent("""
             out = probe(member, 100, {1: 2}, 1)
             log = t.trace_log_save()
@@ -919,7 +922,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(arm, "TestBranch.Dict_CONTAINS")
         self.assertNotIn("Set_CONTAINS", as_dict)
         self.assertNotIn("Set_CONTAINS", why)
-        self.assertIn("TestBranch.Set_CONTAINS", as_set)
+        self.assertNotIn("Set_CONTAINS", as_set)
 
     def test_a_candidate_without_admission_facts_is_not_chosen(self):
         # deltablue's OrderedCollection(list) indexed by a generic word

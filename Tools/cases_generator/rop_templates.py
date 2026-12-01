@@ -1595,7 +1595,11 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
         if f"ROP_HANDLER_{tpl.arm.replace('.', '_')}" not in named:
             continue
         arm = program.arms[tpl.arm]
-        tpl.decided = admission_decided(program, arm)
+        # A generic word's log holds the generic arm's case trail, never a
+        # candidate's: a candidate that settles an edge from the trail is
+        # not selectable by facts
+        tpl.decided = (admission_decided(program, arm)
+                       and all(e.settle is not Settle.TRAIL for e in tpl.edges))
         for fact, ty, position in rop_record.admission_facts(program, arm):
             if fact in LOGGED_FACTS:
                 tpl.admits.append((rop_trace_ops.FACTS[fact], position,

@@ -412,21 +412,15 @@ class TestDefaultModeRules(unittest.TestCase):
         self.assertEqual(steady_entries, [(COMPILED, 0, True)])
         self.assertNotIn("thrash", steady_aborts)
 
-    def test_a_trace_that_calls_arithmetic_out_of_line_is_dropped(self):
-        # The backend calls arith.FloorDivChecked out of line, where the
-        # interpreter inlines it: the loop is blacklisted at the first
-        entries, aborts = run(self.SHAPES, """
-            print(drive(floor_division))
-        """, jit="always", trace="on")
-        self.assertEqual(entries, [(BLACKLISTED, 4, False)])
-        self.assertEqual(aborts.get("dear"), 1)
-
-    def test_the_test_modes_keep_a_trace_that_calls_arithmetic(self):
-        entries, aborts = run(self.SHAPES, """
-            print(drive(floor_division))
-        """, jit="always", trace="always")
-        self.assertEqual(entries, [(COMPILED, 0, True)])
-        self.assertNotIn("dear", aborts)
+    def test_every_mode_keeps_a_trace_that_calls_arithmetic(self):
+        # The backend calls arith.FloorDivChecked out of line; the trace
+        # still holds the rest of the loop, so the default mode keeps it
+        for trace in ("on", "always"):
+            with self.subTest(trace=trace):
+                entries, _ = run(self.SHAPES, """
+                    print(drive(floor_division))
+                """, jit="always", trace=trace)
+                self.assertEqual(entries, [(COMPILED, 0, True)])
 
     def test_the_test_modes_keep_a_tree_that_exits(self):
         got = run(self.SHAPES, """

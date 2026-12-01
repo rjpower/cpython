@@ -1,8 +1,9 @@
 # Runtime architecture
 
 The runtime combines canonical eight-byte PyValues, a compiler-produced
-register interpreter and reference counting with cyclic collection. The
-method/tracing JIT is planned. [Status](../STATUS.md) owns current
+register interpreter and reference counting with cyclic collection. A
+copy-and-patch baseline JIT and a tracing JIT run on it; the
+[JIT design](jit.md) describes both. [Status](../STATUS.md) owns current
 qualification, measurements and limits.
 
 The [active plan](../issues/interpreter-performance56/plan.md) combines value
@@ -91,9 +92,9 @@ debugger Plans prove supported transfers and commit before closing surplus
 owners. General context exits, suspension actions and source-aware external
 readers remain bounded capabilities, not universal recovery claims.
 
-No native method/tracing JIT tier is qualified. Dashed diagram edges describe
-planned tiers, not implemented execution paths. Compiler and interpreter share
-one owning baseline ABI; future recovery reconstructs that state. Zero-box
+The baseline JIT and the tracing JIT are implemented (the [JIT design](jit.md)
+§5 and §6); the tracing JIT is off by default. Compiler and interpreter share
+one owning baseline ABI, and a trace's exits reconstruct that state. Zero-box
 counts and startup RSS are not throughput admission gates.
 
 The target has one canonical core representation and one selected collector.

@@ -75,6 +75,7 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_MONITORING] = "monitoring",
     [_PyTrace_ABORT_PENDING] = "pending",
     [_PyTrace_ABORT_CASES] = "cases",
+    [_PyTrace_ABORT_LEAVES] = "leaves",
     [_PyTrace_ABORT_DECLINED] = "declined",
     [_PyTrace_ABORT_REFUSED] = "refused",
     [_PyTrace_ABORT_BACKEND] = "backend",
@@ -456,6 +457,15 @@ _PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (log->nentries > 0 && rec->depth == 0 && next_instr == rec->header) {
         log->entries[log->nentries - 1].next = word;
         return end_recording(tstate, rec, _PyTrace_CLOSED);
+    }
+    /* A loop's recording that leaves the loop (its trigger met the exit
+     * iteration, or a break) goes on through the enclosing code until
+     * control returns to the header, which it reaches by a word that is no
+     * backedge: the log compiler refuses it after up to 2000 entries.  A
+     * word before the header is outside the loop: the loop's own trace is
+     * an iteration that stays in it, which the manager tries again */
+    if (log->nentries > 0 && rec->depth == 0 && !log->side && word < log->header) {
+        return end_recording(tstate, rec, _PyTrace_ABORT_LEAVES);
     }
     if (log->nentries == _PyTrace_MAX_ENTRIES) {
         return end_recording(tstate, rec, _PyTrace_ABORT_LENGTH);

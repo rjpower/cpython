@@ -80,6 +80,7 @@ class Code(enum.IntEnum):
     # taken and closed, in order, with the exception set aside
     # (retire_failed_call over a list of operands)
     RETIRE = 25
+    EVICT = 26      # dst = the owner of home aux (own.Evict), which is left vacant: a local too
     # Terminators
     CHECK = 16      # cf.Check args[0]: continue, else restart (a guard before the word)
     BRANCH = 17     # cf.Branch args[0]: edges aux (true), aux + 1 (false)
@@ -142,6 +143,7 @@ OPERAND_KINDS = ("HOME", "IMM", "FLAG", "TARGET", "FB", "SPAN", "CALL_HOME")
 # at byte offset k of an object is element 0 of the values of a struct that
 # starts k - VALUES_OFFSET bytes in (rop_layouts.SLOT_VIEWS)
 VALUES_FIELD = ("InlineValues", "values")
+MANAGED_DICT_FIELD = ("ManagedDictPointer", "dict")
 
 
 EXIT_RAISE = 3
@@ -574,7 +576,7 @@ class Builder:
         if callee == rop_check.TAKE:
             return [Op(Code.TAKE, dst=dst, aux=self.operand(args[0].name), rep=rep)]
         if callee == rop_check.EVICT:
-            return [self.unsupported("own.Evict: the trace compiler does not vacate a local")]
+            return [Op(Code.EVICT, dst=dst, aux=self.operand(args[0].name), rep=rep)]
         if callee == rop_check.COUNT:
             name = args[0].name
             if not self.low.is_span_operand(name):
@@ -635,6 +637,8 @@ class Builder:
                 f"(int64_t)(uintptr_t)&{BuiltinType[args[0].name].value}")], rep=rep)]
         if callee == rop_layouts.INLINE_VALUES:
             return self.inline_values(args[0], dst)
+        if callee == rop_layouts.MANAGED_DICT:
+            return self.managed_dict(args[0], dst, rep)
         if callee == rop_layouts.UNICODE_ENTRY:
             return self.unicode_entry(args[0], args[1], dst)
         if callee in rop_layouts.SLOT_VIEWS:
@@ -739,6 +743,19 @@ class Builder:
                (Arg.NOINDEX, 0)], rop_trace_ops.field_id("Type", "basicsize"), rep="SIZE"),
             Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), dst, [o, (Arg.VALUE, n)],
                rep="PTR"),
+        ]
+
+    def managed_dict(self, base: Operand, dst: int, rep: str) -> list[Op]:
+        """obj.ManagedDict %o: the dictionary in the managed dictionary
+        pointer that lies MANAGED_DICT_OFFSET bytes before the object, 0
+        when it has none"""
+        addr = self.temp("PTR")
+        return [
+            Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), addr, [self.arg(base), self.const(
+                "(int64_t)MANAGED_DICT_OFFSET")], rep="PTR"),
+            Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+               [(Arg.VALUE, addr), (Arg.NOINDEX, 0)],
+               rop_trace_ops.field_id(*MANAGED_DICT_FIELD), rep=rep),
         ]
 
     def slot_address(self, base: Operand, recipe: Operand) -> tuple[list[Op], int]:

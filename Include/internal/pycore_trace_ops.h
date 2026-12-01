@@ -392,6 +392,7 @@ typedef enum {
     _PyTRACE_FIELD_InlineValues_valid,
     _PyTRACE_FIELD_InlineValues_shape,
     _PyTRACE_FIELD_InlineValues_values,
+    _PyTRACE_FIELD_ManagedDictPointer_dict,
     _PyTRACE_FIELD_Dict_keys,
     _PyTRACE_FIELD_Dict_values,
     _PyTRACE_FIELD_Dict_watcher_tag,

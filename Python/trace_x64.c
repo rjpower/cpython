@@ -2461,6 +2461,9 @@ exit_cont(compiler *c, const _PyTraceSnap *s, _PyTraceExitInfo *x)
     if (cont->payload != _PyTRACE_NO_REF) {
         xc->payload = c->loc[cont->payload];
     }
+    if (cont->out != _PyTRACE_NO_REF) {
+        xc->out = c->loc[cont->out];
+    }
     xc->values = TAKE(c, cont->nvalues, _PyTraceLoc);
     xc->index = TAKE(c, cont->nvalues, uint16_t);
     if ((xc->index == NULL || xc->values == NULL) && cont->nvalues != 0) {

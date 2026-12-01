@@ -314,11 +314,22 @@
 #endif
 #define JUMP_TO_LABEL(name) IR_TAIL_GOTO(name)
 /* A specialisation deoptimises to its family head, which runs the word
- * again from its start. */
-#define JUMP_TO_PREDICTED(name) \
+ * again from its start.  The observing evaluator tells a recording that the
+ * generic arm runs the word (Python/trace_record.c). */
+#if IR_OBSERVING && _Py_TRACE_RECORDING
+#  define JUMP_TO_PREDICTED(name) \
+    do { \
+        if (Py_UNLIKELY(((_PyThreadStateImpl *)tstate)->trace_recording)) { \
+            _PyTrace_RecordMiss(tstate, frame, this_instr, ROP_HANDLER_##name); \
+        } \
+        Py_MUSTTAIL return IR_TAIL_ID(name)(tstate, frame, this_instr, ir_word); \
+    } while (0)
+#else
+#  define JUMP_TO_PREDICTED(name) \
     do { \
         Py_MUSTTAIL return IR_TAIL_ID(name)(tstate, frame, this_instr, ir_word); \
     } while (0)
+#endif
 
 /* The activation of the evaluation loop that runs the handler
  * (_PyEvalActivation, Include/internal/pycore_ceval.h) */

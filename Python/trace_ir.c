@@ -396,7 +396,9 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
                 (ct->start == _PyTRACE_CONT_CASE &&
                  fprintf(out, " #%u", (unsigned)ct->ncase) < 0) ||
                 (ct->payload != _PyTRACE_NO_REF &&
-                 fprintf(out, " payload %%%u", (unsigned)ct->payload) < 0)) {
+                 fprintf(out, " payload %%%u", (unsigned)ct->payload) < 0) ||
+                (ct->out != _PyTRACE_NO_REF &&
+                 fprintf(out, " out %%%u", (unsigned)ct->out) < 0)) {
                 return -1;
             }
             for (uint32_t i = 0; i < ct->nvalues; i++) {

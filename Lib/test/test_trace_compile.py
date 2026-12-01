@@ -532,6 +532,40 @@ class GenericArmTests(unittest.TestCase):
         self.assertTrue(any("arith.AddChecked" in i for i in line))
         self.assertFalse(any("val.BothInlineInt" in i for i in line))
 
+    def test_a_missed_arm_is_logged_as_the_generic_arm(self):
+        # The site specialises for the first cell's class; the recorded
+        # iteration meets the second cell's, so the call's function-version
+        # guard misses and the generic arm runs it.  The log names the arm
+        # that ran and the loop compiles; the specialised arm would claim
+        # a callee that the log's entry names differently
+        out = child("""
+            class Cell1:
+                def execute(self):
+                    return 1
+
+            class Cell2:
+                def execute(self):
+                    return 2
+
+            class Cell3:
+                def execute(self):
+                    return 3
+
+            def dispatching(cells):
+                total = 0
+                for c in cells:
+                    total += c.execute()
+                return total
+
+            print(repr(probe(dispatching, [Cell1(), Cell2(), Cell1(), Cell3(), Cell2()] * 4)))
+        """)
+        self.assertEqual(out["result"], 9 * 4)
+        self.assertEqual(out["status"], "closed")
+        self.assertIsNotNone(out["trace"], out["why"])
+        arms = [arm for _, arm in out["entries"]]
+        self.assertIn("Call.Generic", arms)
+        self.assertNotIn("Call.Exact", arms)
+
     def test_candidate_of_another_family_with_the_same_operands(self):
         # An in-place add of a local starts on AppendText.Generic, whose
         # adaptation installs Binary's arms
@@ -963,6 +997,40 @@ class EndToEndTests(unittest.TestCase):
                 self.assertEqual(first, expected)
                 self.assertEqual(results, [want] * 3)
                 self.assertGreater(entered, 0)
+
+    def test_a_continuation_exit_carries_two_payload_words(self):
+        # A list subclass's iteration calls __getitem__ (leaf.indexed_step),
+        # which gives the next item and the next index.  The outer loop's
+        # recorded iteration ends the inner loop after three items, so the
+        # trace follows the end and leaves through a continuation of the
+        # item case, which carries both words, when the inner list is
+        # longer.  The loop compiles, and the exits give the interpreter's
+        # result.
+        got = child("""
+            class SubList(list):
+                pass
+
+            def nested_sum(items, n):
+                total = 0
+                for i in range(n):
+                    for x in items:
+                        total += x
+                return total
+
+            aborts = t.trace_aborts().get("refused", 0)
+            short = SubList([1, 2, 3])
+            longer = SubList(range(1, 8))
+            first = nested_sum(short, 20)
+            start = exits(nested_sum)
+            results = [nested_sum(longer, 20), nested_sum(short, 20), nested_sum(longer, 20)]
+            print(repr((first, results, exits(nested_sum) - start,
+                        t.trace_aborts().get("refused", 0) - aborts)))
+        """)
+        first, results, entered, refused = got
+        self.assertEqual(first, 120)
+        self.assertEqual(results, [560, 120, 560])
+        self.assertGreater(entered, 0)
+        self.assertEqual(refused, 0)
 
     def test_exit_before_the_first_write_keeps_the_homes_count(self):
         # x is carried by a phi whose entry value takes the home's count.

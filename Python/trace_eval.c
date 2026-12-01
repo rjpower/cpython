@@ -605,9 +605,9 @@ static_assert(_PyTRACE_TPL_MAX_VALUES <= _PyTRACE_MAX_CONT_VALUES,
 int
 _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
                           int handler, int block, int op, int start, uint64_t index,
-                          uint64_t payload, const uint16_t *indices, const uint64_t *values,
-                          uint32_t nvalues, uint32_t *next, uint32_t *entry, char *why,
-                          size_t size)
+                          uint64_t payload, uint64_t payload2, const uint16_t *indices,
+                          const uint64_t *values, uint32_t nvalues, uint32_t *next,
+                          uint32_t *entry, char *why, size_t size)
 {
     const _PyTraceTpl *t = template_of(handler);
     if (t == NULL) {
@@ -634,6 +634,13 @@ _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uin
     eval_edge(e, o->aux + (int)index, payload, &to);
     if (to < 0) {
         return 1;
+    }
+    /* The edge's second payload word is the word the call left at its out
+     * slot; after a CASE start, it is a captured value */
+    const _PyTraceTplEdge *taken_edge = TPL_EDGE(t, o->aux + (int)index);
+    const _PyTraceTplBlock *target = TPL_BLOCK(t, taken_edge->block);
+    if (start == _PyTRACE_CONT_RETURNED && target->nparams - taken_edge->nargs == 2) {
+        e->val[TPL_PARAM(t, target, 1)] = payload2;
     }
     return eval_run(e, to, 0, next, entry);
 }

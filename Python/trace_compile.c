@@ -1488,6 +1488,9 @@ typedef struct {
     uint8_t seen[MAX_CONT_BLOCKS];
     uint8_t known[_PyTRACE_TPL_MAX_VALUES];
     int64_t kval[_PyTRACE_TPL_MAX_VALUES];
+    /* The exit binds an edge's second payload word itself (RETURNED
+       with the call's out slot) */
+    uint8_t second;
 } cont_walk;
 
 /* The value of template argument a if the word fixes it, in *out */
@@ -1599,9 +1602,9 @@ cont_edge(cont_walk *w, int edge)
     }
     const _PyTraceTplBlock *b = TPL_BLOCK(t, e->block);
     for (int i = 0; i < b->nparams; i++) {
-        /* A second payload word is no edge's: the continuation captures
-         * it (expand_cases) */
-        if (!(i == 1 && b->nparams - e->nargs == 2)) {
+        /* A second payload word is no edge's: the exit reads it from the
+         * out slot, or the continuation captures it (expand_cases) */
+        if (w->second || !(i == 1 && b->nparams - e->nargs == 2)) {
             w->defined[TPL_PARAM(t, b, i)] = 1;
         }
     }
@@ -1670,10 +1673,26 @@ cont_block(cont_walk *w, int block, int first)
     return refuse(w->c, "block %d has no terminator", block);
 }
 
+/* Whether an edge not followed binds two payload words: its exit has only
+ * the first, unless a continuation after a call reads the second from the
+ * call's out slot */
+static int
+second_unfollowed(compiler *c, int first, int n, int chosen)
+{
+    for (int i = 0; i < n; i++) {
+        const _PyTraceTplEdge *e = TPL_EDGE(c->tpl, first + i);
+        if (i != chosen && e->block != _PyTRACE_TPL_NO_BLOCK &&
+            TPL_BLOCK(c->tpl, e->block)->nparams - e->nargs == 2) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* A continuation snapshot of the word at template op (block, op): AT runs
    op on, CASE takes edge ncase of CASES op with payload, RETURNED takes the
    edge of the case the call at op returned (every edge but ncase, the one
-   the trace follows) */
+   the trace follows), whose second payload word is at the call's out slot */
 static uint16_t
 cont_snapshot(compiler *c, int start, int block, int op, int ncase, _PyTraceRef payload)
 {
@@ -1685,6 +1704,10 @@ cont_snapshot(compiler *c, int start, int block, int op, int ncase, _PyTraceRef 
     cont_walk w;
     memset(&w, 0, sizeof(w));
     w.c = c;
+    if (start == _PyTRACE_CONT_RETURNED && c->out_slot != _PyTRACE_NO_REF) {
+        const _PyTraceTplOp *o = TPL_OP(t, TPL_BLOCK(t, block)->ops + op);
+        w.second = second_unfollowed(c, o->aux, o->flags, ncase);
+    }
     word_consts(&w);
     int status = 0;
     if (start == _PyTRACE_CONT_AT) {
@@ -1722,6 +1745,7 @@ cont_snapshot(compiler *c, int start, int block, int op, int ncase, _PyTraceRef 
         .handler = (uint16_t)(ROP_FIRST_HANDLER + (t - _PyTrace_Templates)),
         .block = (uint16_t)block, .op = (uint16_t)op, .start = (uint8_t)start,
         .ncase = (uint8_t)(ncase < 0 ? 0 : ncase), .payload = payload,
+        .out = w.second ? c->out_slot : _PyTRACE_NO_REF,
     };
     if (_PyTraceIR_Continue(c->ir, snap, &cont, values, nvalues) < 0) {
         (void)failed(c);
@@ -2559,21 +2583,6 @@ post_action_untaken(compiler *c, int first, int n, int chosen)
     return 0;
 }
 
-/* Whether an edge not followed binds two payload words: its exit, before
- * the word or by a continuation, has only the first */
-static int
-second_unfollowed(compiler *c, int first, int n, int chosen)
-{
-    for (int i = 0; i < n; i++) {
-        const _PyTraceTplEdge *e = TPL_EDGE(c->tpl, first + i);
-        if (i != chosen && e->block != _PyTRACE_TPL_NO_BLOCK &&
-            TPL_BLOCK(c->tpl, e->block)->nparams - e->nargs == 2) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 /* Take edge e with payload: bind the target block's parameters */
 static int
 take_edge(compiler *c, int edge, _PyTraceRef payload, int *block)
@@ -2690,11 +2699,6 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
         if (chosen >= info->ncases) {
             return refuse(c, "%s has no case %d", info->name, chosen);
         }
-        if (info->out_size && !info->struct_size &&
-            second_unfollowed(c, op->aux, op->flags, chosen)) {
-            return refuse(c, "a case of %s not followed has a second payload word",
-                          info->name);
-        }
         /* A row that runs Python, and a call after one, after the word's
            effects or with a post-action case it does not follow, leave by
            the cases they do not follow through a continuation (Calls into
@@ -2703,6 +2707,13 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
         int post = post_action_untaken(c, op->aux, op->flags, chosen);
         int returned = python || ((c->python || c->effect || post) &&
                                   info->lowering == _PyTRACE_LOWER_CALL);
+        /* A continuation reads the second payload word of a case not
+           followed from the out slot; any other exit has the first only */
+        if (info->out_size && !info->struct_size && !(returned && info->ncases > 1) &&
+            second_unfollowed(c, op->aux, op->flags, chosen)) {
+            return refuse(c, "a case of %s not followed has a second payload word",
+                          info->name);
+        }
         if (post && !returned) {
             return refuse(c, "a post-action case not taken of %s, which is not a call",
                           info->name);
@@ -3345,8 +3356,10 @@ template_for_entry(compiler *c, int quiet)
     /* A generic arm that runs Python is its own last candidate, unless the
      * logged word was the generic arm and has adapted since: the trace
      * would run the generic arm where the interpreter runs the arm it
-     * chose, and a later log records that arm */
+     * chose, and a later log records that arm.  A word that missed stays
+     * as it was, and the generic arm runs it for these operands. */
     if (t->traceable && t == template_of(c->entry->arm) && t->ncands > 0 &&
+        !c->entry->missed &&
         (int)IR_HANDLER(c->words[c->entry->word]) != c->entry->arm) {
         if (!quiet) {
             (void)refuse(c, "the generic word adapted after the log");

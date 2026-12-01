@@ -71,13 +71,23 @@ macro arith.TestIsContains(%t: Enum<BranchTest>)
 
 // The relation of a compare test; any other test gives LT, which no arm
 // that asks for a relation reads from such a word
-pure leaf @relation_of(%t: Enum<BranchTest>)
+macro arith.RelationOf(%t: Enum<BranchTest>)
   -> Enum<Relation>
   effects()
-  c _PyRop_RelationOf as scalar
-  evidence(
-    review: "Reviewed CP. TEST_LT to TEST_GE are LT to GE.",
-    contract: "A function of the immediate: no memory, no failure.");
+  feedback()
+{
+^entry:
+  cf.Match %t ->
+      TEST_LT ^Done(Relation.LT),
+      TEST_LE ^Done(Relation.LE),
+      TEST_EQ ^Done(Relation.EQ),
+      TEST_NE ^Done(Relation.NE),
+      TEST_GT ^Done(Relation.GT),
+      TEST_GE ^Done(Relation.GE),
+      other ^Done(Relation.LT)
+^Done(%r: Enum<Relation>):
+  cf.Exit %r
+}
 
 macro arith.ResultIsTruth(%r: Enum<CompareResult>)
   -> Bool
@@ -117,23 +127,65 @@ extern primitive val.Same(%a: B, %b: B)
 
 // Compare: the relation of two admitted pairs
 
-pure leaf @compare_scaled(%r: Enum<Relation>, %a: Scaled51, %b: Scaled51)
+// The relation of two inline ints: the scaled words compare as the ints
+// do.  The machine compares are LT, LE and EQ; the others are those of the
+// operands swapped, or NE.
+macro arith.CompareInts(%r: Enum<Relation>, %a: Scaled51, %b: Scaled51)
   -> Bool
   effects()
-  c _PyRop_CompareScaled as bool
-  evidence(
-    review: "Reviewed CP. bytecodes.c _COMPARE_OP_INT: scaled values compare as the values do.",
-    contract: "Pure arithmetic on two int64 values.");
+  feedback()
+{
+^entry:
+  cf.Match %r -> LT ^Lt, LE ^Le, EQ ^Eq, NE ^Ne, GT ^Gt, GE ^Ge
+^Lt:
+  %lt = arith.Lt %a, %b : Bool
+  cf.Exit %lt
+^Le:
+  %le = arith.Le %a, %b : Bool
+  cf.Exit %le
+^Eq:
+  %eq = arith.Eq %a, %b : Bool
+  cf.Exit %eq
+^Ne:
+  %ne = arith.Ne %a, %b : Bool
+  cf.Exit %ne
+^Gt:
+  %gt = arith.Lt %b, %a : Bool
+  cf.Exit %gt
+^Ge:
+  %ge = arith.Le %b, %a : Bool
+  cf.Exit %ge
+}
 
-pure leaf @compare_floats(%r: Enum<Relation>, %a: B, %b: B)
+// The relation of two doubles, IEEE: every relation but NE is false when
+// either is NaN, and NE is true
+macro arith.CompareDoubles(%r: Enum<Relation>, %a: F64, %b: F64)
   -> Bool
   effects()
-  requires(val.IsInlineFloat(a), val.IsInlineFloat(b))
-  c _PyRop_CompareFloats as bool
-  evidence(
-    review: "Reviewed CP. bytecodes.c _COMPARE_OP_FLOAT: IEEE, so every relation but NE is false"
-            "when either is NaN.",
-    contract: "Reads two inline floats: no memory, no failure.");
+  feedback()
+{
+^entry:
+  cf.Match %r -> LT ^Lt, LE ^Le, EQ ^Eq, NE ^Ne, GT ^Gt, GE ^Ge
+^Lt:
+  %lt = arith.LtDoubles %a, %b : Bool
+  cf.Exit %lt
+^Le:
+  %le = arith.LeDoubles %a, %b : Bool
+  cf.Exit %le
+^Eq:
+  %eq = arith.EqDoubles %a, %b : Bool
+  cf.Exit %eq
+^Ne:
+  %same = arith.EqDoubles %a, %b : Bool
+  %ne = arith.Eq %same, false : Bool
+  cf.Exit %ne
+^Gt:
+  %gt = arith.LtDoubles %b, %a : Bool
+  cf.Exit %gt
+^Ge:
+  %ge = arith.LeDoubles %b, %a : Bool
+  cf.Exit %ge
+}
 
 leaf @equal_strings(%r: Enum<Relation>, %a: B, %b: B)
   -> Bool
@@ -545,7 +597,7 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
   %both_exact_str = obj.BothExactStr %x_v2, %y_v3 : Bool
   cf.Branch %both_exact_str -> ^TryEquality, ^NoArm
 ^TryEquality:
-  %relation_of = call.Leaf @relation_of(%test) : Enum<Relation>
+  %relation_of = arith.RelationOf %test : Enum<Relation>
   %equality_relation = arith.EqualityRelation %relation_of : Bool
   cf.Branch %equality_relation -> ^ChosenStr, ^NoArm
 ^ChosenStr:
@@ -576,8 +628,8 @@ arm py.Compare.Int shared over(relation: LT, LE, EQ, NE, GT, GE)
   cf.Check %both_inline_int
   %int_scaled = val.IntScaled %l : Scaled51
   %int_scaled1 = val.IntScaled %r : Scaled51
-  %compare_scaled = call.Leaf @compare_scaled(%relation, %int_scaled, %int_scaled1) : Bool
-  %truth_object = val.TruthObject %compare_scaled, false : O
+  %compare_ints = arith.CompareInts %relation, %int_scaled, %int_scaled1 : Bool
+  %truth_object = val.TruthObject %compare_ints, false : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Compare.Done
@@ -595,8 +647,10 @@ arm py.Compare.Float shared over(relation: LT, LE, EQ, NE, GT, GE)
   %r = frame.Use y : B
   %both_inline_float = val.BothInlineFloat %l, %r : Bool
   cf.Check %both_inline_float
-  %compare_floats = call.Leaf @compare_floats(%relation, %l, %r) : Bool
-  %truth_object = val.TruthObject %compare_floats, false : O
+  %a = val.AsDouble %l : F64
+  %b = val.AsDouble %r : F64
+  %compare_doubles = arith.CompareDoubles %relation, %a, %b : Bool
+  %truth_object = val.TruthObject %compare_doubles, false : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Compare.Done
@@ -778,11 +832,11 @@ arm py.TestBranch.Int shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TEST
   %r = frame.Use y : B
   %both_inline_int = val.BothInlineInt %l, %r : Bool
   cf.Check %both_inline_int
-  %relation_of = call.Leaf @relation_of(%test) : Enum<Relation>
+  %relation_of = arith.RelationOf %test : Enum<Relation>
   %int_scaled = val.IntScaled %l : Scaled51
   %int_scaled1 = val.IntScaled %r : Scaled51
-  %compare_scaled = call.Leaf @compare_scaled(%relation_of, %int_scaled, %int_scaled1) : Bool
-  cf.Goto ^Test(%compare_scaled)
+  %compare_ints = arith.CompareInts %relation_of, %int_scaled, %int_scaled1 : Bool
+  cf.Goto ^Test(%compare_ints)
 ^Test(%hit: Bool):
   %same_bool = arith.SameBool %sense, %hit : Bool
   cf.Branch %same_bool -> ^Taken, ^Fall
@@ -804,9 +858,11 @@ arm py.TestBranch.Float shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TE
   %r = frame.Use y : B
   %both_inline_float = val.BothInlineFloat %l, %r : Bool
   cf.Check %both_inline_float
-  %relation_of = call.Leaf @relation_of(%test) : Enum<Relation>
-  %compare_floats = call.Leaf @compare_floats(%relation_of, %l, %r) : Bool
-  cf.Goto ^Test(%compare_floats)
+  %relation_of = arith.RelationOf %test : Enum<Relation>
+  %a = val.AsDouble %l : F64
+  %b = val.AsDouble %r : F64
+  %compare_doubles = arith.CompareDoubles %relation_of, %a, %b : Bool
+  cf.Goto ^Test(%compare_doubles)
 ^Test(%hit: Bool):
   %same_bool = arith.SameBool %sense, %hit : Bool
   cf.Branch %same_bool -> ^Taken, ^Fall
@@ -829,7 +885,7 @@ arm py.TestBranch.Str shared over(test: TEST_EQ, TEST_NE)
   %r = frame.Use y : B
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
-  %relation_of = call.Leaf @relation_of(%test) : Enum<Relation>
+  %relation_of = arith.RelationOf %test : Enum<Relation>
   %equal_strings = call.Leaf @equal_strings(%relation_of, %l, %r) : Bool
   cf.Goto ^Test(%equal_strings)
 ^Test(%hit: Bool):
@@ -967,7 +1023,7 @@ arm py.TestBranch.Generic shared
   %test_is_contains = arith.TestIsContains %test : Bool
   cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
 ^RunCompare:
-  %rel = call.Leaf @relation_of(%test) : Enum<Relation>
+  %rel = arith.RelationOf %test : Enum<Relation>
   frame.CompareTestAtOrigin %rel, %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^RunContains:
   frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
@@ -1034,7 +1090,7 @@ arm py.TestBranch.Observed split observes
   %test_is_contains = arith.TestIsContains %test : Bool
   cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
 ^RunCompare:
-  %rel = call.Leaf @relation_of(%test) : Enum<Relation>
+  %rel = arith.RelationOf %test : Enum<Relation>
   frame.CompareTestAtOrigin %rel, %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^RunContains:
   frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed

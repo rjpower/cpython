@@ -858,9 +858,6 @@ class TestFoldTests(unittest.TestCase):
     @support.subTests("guard,row,args", [
         # Two inline ints are inline numbers, and not a float operand pair
         ("val.BothInlineInt", "val.FloatOperands", (0, 1)),
-        # The operator admits the pair: y may be 0
-        ("val.BothInlineInt", "leaf.int_binary_applies", ("NB_FLOOR_DIVIDE", 0, 1)),
-        ("val.BothInlineFloat", "leaf.float_binary_applies", ("NB_TRUE_DIVIDE", 0, 1)),
     ])
     def test_a_row_that_tests_more_stays(self, guard, row, args):
         self.assertFalse(self.folded(guard, row, *args))

@@ -14,7 +14,7 @@ generated C uses the value API and never `.bits`.
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 
 from rop_print import exit_label
@@ -30,11 +30,13 @@ from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Blo
                        HandleType, Let, Name, Nat, Null, Param, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
                        Returns, WrapType, Freq, term_edges, FieldRef,
-                       InlineKind, LayoutRef, LayoutType, PtrKind, WordKind, Macro,
+                       InlineKind, LayoutRef, LayoutType, PtrKind, WordKind, Macro, Match,
+                       MATCH_OTHER,
                        DISCARD, RESULT_CASE)
 import rop_facts
 import rop_record
-from rop_expand import LOCK, UNLOCK, FlatGraph, Unsupported, flatten, value_macro
+from rop_expand import (LOCK, UNLOCK, FlatGraph, Unsupported, flatten, member_constant,
+                        value_macro)
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, INLINE_VALUES, LOAD_FIELD,
                          MAKE_RECIPE, STORE_FIELD, TYPE_OBJECT,
@@ -509,6 +511,74 @@ class ColdRegion:
     live: list[tuple[str, str]]             # (C type, local) of each value
     body: list[str]
     hot: bool = False
+
+
+def switch_chains(program: Program, blocks: Mapping[str, Block], order: Iterable[str],
+                  types: Mapping[str, Type], trails: Container[str]) -> dict[str, Block]:
+    """The blocks with each chain of two or more tests of one value against
+    enum members (a cf.Match, rop_check.desugar_matches) made one
+    rop_model.Match terminator, whose lowering is a C switch.  A test is a
+    block's last statement, `%t = arith.Eq %v, E.M`, and its terminator a
+    cf.Branch on %t; the chain goes on along the false edge to a block that
+    holds only the next test and that nothing else reaches.  The compiler
+    sees a switch where a chain of ifs, threaded into the tests around it,
+    stays a chain of compares.  A test that writes a case trail
+    (rop_record) stays a branch."""
+    preds: dict[str, int] = {}
+    for b in blocks.values():
+        for label in successors(b.term):
+            preds[label] = preds.get(label, 0) + 1
+
+    def test_of(b: Block) -> tuple[Operand, str] | None:
+        t = b.term
+        last = b.stmts[-1] if b.stmts else None
+        if not (isinstance(t, Branch) and isinstance(t.cond, Name) and b.label not in trails
+                and isinstance(last, Let) and last.name == t.cond.name
+                and last.value.callee == "arith.Eq"):
+            return None
+        subject, member = last.value.args
+        m = member_constant(program, types, member)
+        if m is None or member_constant(program, types, subject) is not None:
+            return None
+        return subject, member.name
+
+    out = dict(blocks)
+    inner: set[str] = set()
+    for label in order:
+        b = blocks[label]
+        head = test_of(b)
+        if head is None or label in inner:
+            continue
+        subject, _ = head
+        cases: list[Edge] = []
+        seen: set[str] = set()
+        chain: list[str] = []
+        cur = b
+        while True:
+            test = test_of(cur)
+            assert test is not None
+            member = test[1]
+            if member.rpartition(".")[2] in seen:
+                break
+            seen.add(member.rpartition(".")[2])
+            cases.append(replace(cur.term.if_true, case=member))
+            no = cur.term.if_false
+            nxt = blocks.get(no.target.label) if no.target is not None else None
+            if (nxt is None or no.target.args or nxt.params or len(nxt.stmts) != 1
+                    or preds.get(no.target.label) != 1 or test_of(nxt) is None
+                    or test_of(nxt)[0] != subject
+                    or test_of(nxt)[1].rpartition(".")[2] in seen):
+                cases.append(replace(no, case=MATCH_OTHER))
+                break
+            chain.append(no.target.label)
+            cur = nxt
+        if len(chain) == 0:
+            continue
+        inner.update(chain)
+        for c in chain:
+            del out[c]
+        out[label] = replace(b, stmts=b.stmts[:-1], term=Match(subject, tuple(cases), b.term.span))
+    return out
 
 
 class ArmLowerer:
@@ -1377,6 +1447,8 @@ class ArmLowerer:
     # Statements
 
     def lower(self) -> Lowering:
+        self.blocks = switch_chains(self.program, self.blocks, self.info.order,
+                                    self.info.types, {label for label, _ in self.trails})
         # A transfer row's callee performs the exits of its edges' blocks
         self.transfer_blocks = {
             e.target.label for b in self.blocks.values()
@@ -1614,7 +1686,7 @@ class ArmLowerer:
 
         def ways_out(label: str) -> list[str]:
             t = self.blocks[label].term
-            if not isinstance(t, (Branch, CallTerm)):
+            if not isinstance(t, (Branch, CallTerm, Match)):
                 return successors(t)
             ways = [e for e in term_edges(t) if e.target is not None]
             ways.sort(key=lambda e: (e.freq is not Freq.likely,
@@ -1631,7 +1703,8 @@ class ArmLowerer:
                 label = nxt[0]
         trace("entry")
         for label in self.info.order:
-            trace(label)
+            if label in self.blocks:
+                trace(label)
         return done
 
     def lower_block(self, block, label: str) -> None:
@@ -1862,8 +1935,23 @@ class ArmLowerer:
             self.lower_branch(t)
         elif isinstance(t, CallTerm):
             self.lower_call(t)
+        elif isinstance(t, Match):
+            self.lower_switch(t)
         elif isinstance(t, Exit):
             self.lower_exit(t)
+
+    def lower_switch(self, t: Match) -> None:
+        """A chain of tests of one value against enum members
+        (switch_chains): a C switch, which the compiler makes a jump table
+        or a bit test where it pays"""
+        self.emit(f"switch ({self.expr(t.subject)}) {{")
+        for e in t.edges:
+            if e.case == MATCH_OTHER:
+                self.emit("    default:")
+            else:
+                self.emit(f"    case {self.expr(Name(e.case))}:")
+            self.edge_jump(e, indent="        ", force=True)
+        self.emit("}")
 
     def lower_branch(self, t: Branch) -> None:
         """The edge in the `if` is a cold one, under Py_UNLIKELY, when the

@@ -1238,7 +1238,9 @@ class MemberArmTests(unittest.TestCase):
         text = out.getvalue()
         body = text[text.index("TARGET(BranchTruth_Bool_BRANCH_IF_TRUE)"):]
         body = body[:body.index("\n        }\n")]
-        self.assertIn("_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit)", body)
+        # arith.BranchTaken folds on the constant mode: the test is the branch
+        self.assertIn("branch_taken = hit;", body)
+        self.assertNotIn("ROP_BRANCHMODE", body)
         # The mode sits in field C: the arm does not read it
         self.assertNotIn("IR_C(ir_word)", body)
         # The generic arm installs the member arm of the word's mode
@@ -1952,9 +1954,7 @@ class TestDecidesTests(unittest.TestCase):
 
     def test_rows_that_test_more_stay_undecided(self):
         undecided = {n for n, e in self.entries.items() if e.tests and not e.tests_decide}
-        self.assertEqual(undecided, {"leaf.compact_ascii_str", "val.FloatOperands",
-                                     "leaf.int_binary_applies",
-                                     "leaf.float_binary_applies"})
+        self.assertEqual(undecided, {"leaf.compact_ascii_str", "val.FloatOperands"})
         for name, e in self.entries.items():
             if not e.tests:
                 with self.subTest(op=name):

@@ -670,23 +670,14 @@ _PyRop_CheckExceptStarType(PyThreadState *tstate, PyValueBorrow home)
 }
 
 /* The Unary row (Python/register_ops/numeric.rop): closes x on both outcomes.
- * Only -Py_INT_MIN leaves the inline int range, and negating a float that is
- * not NaN gives one that is not. */
+ * Unary.Generic negates inline ints and floats before it calls this. */
 PyValue
 _PyRop_UnaryOp(uint32_t op, PyValue x)
 {
     PyValue value = x;
     PyValue res;
     if (op == ROP_UNARYOP_NEGATIVE) {
-        if (PyValue_IsInlineInt(value)) {
-            res = PyValue_FromInt64(-PyValue_InlineInt64(value));
-        }
-        else if (PyValue_IsInlineFloat(value)) {
-            res = PyValue_FromDoubleNotNaN(-PyValue_InlineFloat(value));
-        }
-        else {
-            res = _PyValue_Negative(value);
-        }
+        res = _PyValue_Negative(value);
     }
     else if (op == ROP_UNARYOP_POSITIVE) {
         res = _PyValue_Positive(value);

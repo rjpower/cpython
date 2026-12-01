@@ -24,93 +24,228 @@ point py.Unary.Failed(current, site, pending) keep() spent(value) defs();
 
 point py.Unary.Done(current, next_head, clear) keep() spent(value) defs(dst);
 
-// Int rows: two inline ints and an operator the pair admits (a zero divisor
-// or a negative shift count goes to the generic arm, which raises)
+// Int rows: two inline ints and an operator the pair admits.  Each
+// operator is one statement over the arith primitives (lib/arith.rop); an
+// arm whose operator is a constant (`over(op: ...)`) holds only its own
+// (rop_expand folds the cf.Match), and the rest arm and the generic arm
+// test the operator.
 
-pure leaf @int_binary_applies(%op: Enum<Numeric>, %a: B, %b: B)
+// Whether the int operation of op admits the pair: an operator that Binary
+// computes on inline ints, a nonzero divisor, a shift count of 0 or more.
+// A refused pair goes to the generic arm, which raises.  b is scaled: zero
+// or negative exactly when its int is.  The adaptation and arith.IntBinary
+// both ask this macro, so a site installs Binary.Int only for a pair the arm
+// computes.
+macro arith.IntAdmits(%op: Enum<Numeric>, %b: Scaled51)
   -> Bool
   effects()
-  test(val.IsInlineInt(a), val.IsInlineInt(b))
-  c _PyRop_IntBinaryApplies as bool
-  evidence(
-    review: "Reviewed BN. pycore_rop_rows.h: both words inline ints, and the operator defined for"
-            "this pair.",
-    contract: "Reads the two words and the operator: no memory, no failure, no callback.");
+  feedback()
+{
+^entry:
+  cf.Match %op ->
+      NB_INPLACE_ADD ^Yes,
+      NB_SUBTRACT ^Yes,
+      NB_INPLACE_SUBTRACT ^Yes,
+      NB_MULTIPLY ^Yes,
+      NB_INPLACE_MULTIPLY ^Yes,
+      NB_AND ^Yes,
+      NB_INPLACE_AND ^Yes,
+      NB_OR ^Yes,
+      NB_INPLACE_OR ^Yes,
+      NB_XOR ^Yes,
+      NB_INPLACE_XOR ^Yes,
+      NB_FLOOR_DIVIDE ^Divisor,
+      NB_INPLACE_FLOOR_DIVIDE ^Divisor,
+      NB_REMAINDER ^Divisor,
+      NB_INPLACE_REMAINDER ^Divisor,
+      NB_LSHIFT ^Count,
+      NB_INPLACE_LSHIFT ^Count,
+      NB_RSHIFT ^Count,
+      NB_INPLACE_RSHIFT ^Count,
+      other ^No
+^Yes:
+  cf.Exit true
+^Divisor:
+  %nonzero = arith.Ne %b, 0 : Bool
+  cf.Exit %nonzero
+^Count:
+  %counts = arith.Le 0, %b : Bool
+  cf.Exit %counts
+^No:
+  cf.Exit false
+}
 
-// The operator admits the decoded divisor or shift count (scaled)
-pure leaf @int_op_admits(%op: Enum<Numeric>, %b: Scaled51)
-  -> Bool
-  effects()
-  c _PyRop_IntOpAdmits as bool
-  evidence(
-    review: "TB. pycore_rop_rows.h: the operator half of _PyRop_IntBinaryApplies. A scaled value"
-            "is zero or negative exactly when its int is.",
-    contract: "Reads the operator and the value: no memory, no failure.");
-
-pure leaf @int_binary(%op: Enum<Numeric>, %a: Scaled51, %b: Scaled51)
+// The product of two int51s that leaves int51: a long int, whose value may
+// not fit 64 bits
+pure leaf @multiply_wide(%a: Scaled51, %b: Scaled51)
   -> O
   effects(allocates)
   ensures(result.obj.IsExact(result, int))
-  c _PyRop_IntBinary as value_or_null
+  c _PyRop_MultiplyWide as value_or_null
   evidence(
-    review: "Reviewed BN. pycore_rop_rows.h: the old _BINARY_OP_*_INT uops, on scaled values where"
-            "the sum, difference or product can overflow.",
-    contract: "The operator admits the pair (asserted). NULL with MemoryError only if the box of a"
-              "result outside int51 fails. No finalizer, no Python.");
+    review: "AX. pycore_rop_rows.h: _PyValue_MultiplyInt64 of the unscaled operands, as"
+            "_PyRop_IntBinaryInline's NB_MULTIPLY overflow did.",
+    contract: "NULL with MemoryError set only if the long int's allocation fails. No finalizer, no"
+              "Python.");
+
+// a << b outside int51, for a count of 0 or more: an int64 when the shift
+// fits, else a long int
+pure leaf @lshift_wide(%a: Scaled51, %b: Scaled51)
+  -> O
+  effects(allocates)
+  ensures(result.obj.IsExact(result, int))
+  c _PyRop_LshiftWide as value_or_null
+  evidence(
+    review: "AX. pycore_rop_rows.h: _PyRop_IntBinaryInline's NB_LSHIFT past int51:"
+            "PyValue_FromInt64 when the shift fits 64 bits, else _PyValue_LshiftInt64.",
+    contract: "The count is 0 or more and the result leaves int51 (asserted). NULL with"
+              "MemoryError set only if the allocation fails. No finalizer, no Python.");
+
+// The int operation of a pair: fits(s) for an int51 result; overflow(w)
+// for a result outside int51 that fits 64 bits (the caller boxes w); a
+// product or a left shift that leaves int51, which the caller makes
+// (@multiply_wide, @lshift_wide); refused() for a pair arith.IntAdmits
+// refuses.  Python's // rounds towards minus infinity and % takes the sign
+// of the divisor.  Ints behave as infinite two's complement under &, | and
+// ^, so those of int51s are int51s, and of the scaled words the scaled
+// results.  The macro computes and does not box, so a caller's refused
+// edge comes before any action.
+macro arith.IntBinary(%op: Enum<Numeric>, %a: Scaled51, %b: Scaled51)
+  cases(fits(%s: Scaled51), cold overflow(%w: I64), cold product(), cold shifted(), refused())
+  effects()
+  feedback()
+  ensures(overflow.val.IntOutsideInline(w))
+{
+^entry:
+  %admits = arith.IntAdmits %op, %b : Bool
+  cf.Branch %admits -> ^Run, ^Refused
+^Run:
+  cf.Match %op ->
+      NB_INPLACE_ADD ^Add,
+      NB_SUBTRACT ^Sub,
+      NB_INPLACE_SUBTRACT ^Sub,
+      NB_MULTIPLY ^Mul,
+      NB_INPLACE_MULTIPLY ^Mul,
+      NB_FLOOR_DIVIDE ^FloorDiv,
+      NB_INPLACE_FLOOR_DIVIDE ^FloorDiv,
+      NB_REMAINDER ^Mod,
+      NB_INPLACE_REMAINDER ^Mod,
+      NB_AND ^And,
+      NB_INPLACE_AND ^And,
+      NB_OR ^Or,
+      NB_INPLACE_OR ^Or,
+      NB_XOR ^Xor,
+      NB_INPLACE_XOR ^Xor,
+      NB_LSHIFT ^Lshift,
+      NB_INPLACE_LSHIFT ^Lshift,
+      NB_RSHIFT ^Rshift,
+      NB_INPLACE_RSHIFT ^Rshift,
+      other ^Refused
+^Add:
+  arith.AddChecked %a, %b -> fits ^Fits, cold overflow ^Overflow
+^Sub:
+  arith.SubChecked %a, %b -> fits ^Fits, cold overflow ^Overflow
+^Mul:
+  arith.MulChecked %a, %b -> fits ^Fits, cold overflow ^Product
+^FloorDiv:
+  arith.FloorDivChecked %a, %b -> fits ^Fits, cold overflow ^Overflow, zero ^Refused
+^Mod:
+  arith.ModScaled %a, %b -> fits ^Fits, zero ^Refused
+^And:
+  %and = arith.And %a, %b : Scaled51
+  cf.Goto ^Fits(%and)
+^Or:
+  %or = arith.Or %a, %b : Scaled51
+  cf.Goto ^Fits(%or)
+^Xor:
+  %xor = arith.Xor %a, %b : Scaled51
+  cf.Goto ^Fits(%xor)
+^Lshift:
+  arith.LshiftChecked %a, %b -> fits ^Fits, cold overflow ^Shifted, negative ^Refused
+^Rshift:
+  arith.RshiftScaled %a, %b -> fits ^Fits, negative ^Refused
+^Fits(%s: Scaled51):
+  cf.Exit fits(%s)
+^Overflow(%w: I64):
+  cf.Exit overflow(%w)
+^Product:
+  cf.Exit product
+^Shifted:
+  cf.Exit shifted
+^Refused:
+  cf.Exit refused
+}
 
 // Float rows: two inline floats, or an inline float and an inline int
 
-pure leaf @float_binary_applies(%op: Enum<Numeric>, %a: B, %b: B)
-  -> Bool
+// x ** y where float_pow returns pow(x, y) itself: a positive finite base,
+// a finite exponent, and a result that is zero or a normal float.  Any
+// other case is special-cased there or raises (overflow, a subnormal
+// result, a negative base), and is refused(): the generic arm's.
+pure leaf @float_power(%x: F64, %y: F64)
+  cases(value(%z: F64), cold refused())
   effects()
-  test(val.IsInlineNumber(a), val.IsInlineNumber(b))
-  c _PyRop_FloatBinaryApplies as bool
+  c _PyRop_FloatPower as case_index
   evidence(
-    review: "Reviewed BN; AR adds power. pycore_rop_rows.h: the float operand pair, and an"
-            "operator the pair's result admits (float_op_admits).",
-    contract: "Reads the two words and the operator: no memory, no failure, no callback.");
-
-// The operator's double result of two decoded operands: C's +, -, *, / or
-// pow.  The operator admits it or not (float_op_admits).
-pure leaf @float_value(%op: Enum<Numeric>, %a: F64, %b: F64)
-  -> F64
-  effects()
-  c _PyRop_FloatValue as scalar
-  evidence(
-    review: "AR. pycore_rop_rows.h: the operations of floatobject.c's float_add, float_sub,"
-            "float_mul, float_div and float_pow, before their checks.",
+    review: "AX. pycore_rop_rows.h: floatobject.c float_pow's cases, as _PyRop_FloatOpAdmits's"
+            "NB_POWER tested them.",
     contract: "Arithmetic on doubles: no memory, no failure.  pow may set errno, which no reader"
               "trusts without clearing it first.");
 
-// Whether the float operation's result is the language's: always for add,
-// subtract and multiply; for true divide when the divisor is nonzero; for
-// power when the base is positive and finite, the exponent finite and the
-// result zero or a normal float, where float_pow returns pow(a, b) with no
-// error and no special case.  Anything else is the generic arm's, which
-// raises or makes a complex.
-pure leaf @float_op_admits(%op: Enum<Numeric>, %a: F64, %b: F64, %z: F64)
+// The float operation of a pair: value(z), or refused() where the language
+// raises or makes a complex (a zero divisor; power's other cases), which
+// the generic arm does.  NaN propagates; signed zero is kept.
+macro arith.FloatBinary(%op: Enum<Numeric>, %x: F64, %y: F64)
+  cases(value(%z: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  cf.Match %op ->
+      NB_INPLACE_ADD ^Add,
+      NB_SUBTRACT ^Sub,
+      NB_INPLACE_SUBTRACT ^Sub,
+      NB_MULTIPLY ^Mul,
+      NB_INPLACE_MULTIPLY ^Mul,
+      NB_TRUE_DIVIDE ^Div,
+      NB_INPLACE_TRUE_DIVIDE ^Div,
+      NB_POWER ^Power,
+      NB_INPLACE_POWER ^Power,
+      other ^Refused
+^Add:
+  %sum = arith.AddDoubles %x, %y : F64
+  cf.Exit value(%sum)
+^Sub:
+  %difference = arith.SubDoubles %x, %y : F64
+  cf.Exit value(%difference)
+^Mul:
+  %product = arith.MulDoubles %x, %y : F64
+  cf.Exit value(%product)
+^Div:
+  arith.DivDoubles %x, %y -> value ^Value, zero ^Refused
+^Power:
+  call.Leaf @float_power(%x, %y) -> value ^Value, refused ^Refused
+^Value(%z: F64):
+  cf.Exit value(%z)
+^Refused:
+  cf.Exit refused
+}
+
+// Whether the float operation admits the pair: FloatBinary's value case.
+// The adaptation asks this, so a site installs Binary.Float only for a pair
+// the arm computes.
+macro arith.FloatAdmits(%op: Enum<Numeric>, %x: F64, %y: F64)
   -> Bool
   effects()
-  c _PyRop_FloatOpAdmits as bool
-  evidence(
-    review: "TB; AR adds power. pycore_rop_rows.h: floatobject.c float_div's zero test and"
-            "float_pow's cases.",
-    contract: "Reads the operator and the doubles: no memory, no failure.");
-
-// The pairs that the generic arm computes inline, as Binary.Int and
-// Binary.Float do: two inline ints the operator admits; a float pair whose
-// operator admits it before the result (all but power); any other pair is
-// the generic arm's cold path
-pure leaf @binary_inline_kind(%op: Enum<Numeric>, %a: B, %b: B)
-  cases(int(), float(), cold other())
-  effects()
-  ensures(int.val.IsInlineInt(a), int.val.IsInlineInt(b), float.val.IsInlineNumber(a),
-      float.val.IsInlineNumber(b))
-  c _PyRop_BinaryInlineKind as case_index
-  evidence(
-    review: "JC. pycore_rop_rows.h: _PyRop_IntBinaryApplies, then the float operand pair with"
-            "_PyRop_FloatOpAdmits on the operands alone.",
-    contract: "Reads the two words and the operator: no memory, no failure, no callback.");
+  feedback()
+{
+^entry:
+  arith.FloatBinary %op, %x, %y -> value ^Yes, refused ^No
+^Yes(%z: F64):
+  cf.Exit true
+^No:
+  cf.Exit false
+}
 
 // The word of a float result: the double itself, or a box for NaN
 macro obj.FloatResult(%v: F64)
@@ -174,16 +309,25 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   call.Leaf @record_operands(%f, %x_v, %y_v) : Unit
   %x_v1 = frame.Use x : B
   %y_v1 = frame.Use y : B
-  %int_binary_applies = call.Leaf @int_binary_applies(%op, %x_v1, %y_v1) : Bool
-  cf.Branch %int_binary_applies -> ^Chosen, ^Other
+  %both_inline_int = val.BothInlineInt %x_v1, %y_v1 : Bool
+  cf.Branch %both_inline_int -> ^IntPair, ^Other
+^IntPair:
+  %y_s = val.IntScaled %y_v1 : Scaled51
+  %int_admits = arith.IntAdmits %op, %y_s : Bool
+  cf.Branch %int_admits -> ^Chosen, ^Other
 ^Chosen:
   %c = fb.Candidate py.Binary.Int : Candidate<Binary>
   call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
-  %float_binary_applies = call.Leaf @float_binary_applies(%op, %x_v2, %y_v2) : Bool
-  cf.Branch %float_binary_applies -> ^ChosenFloat, ^TryText
+  %float_operands = val.FloatOperands %x_v2, %y_v2 : Bool
+  cf.Branch %float_operands -> ^FloatPair, ^TryText
+^FloatPair:
+  %x_d = val.AsDouble %x_v2 : F64
+  %y_d = val.AsDouble %y_v2 : F64
+  %float_admits = arith.FloatAdmits %op, %x_d, %y_d : Bool
+  cf.Branch %float_admits -> ^ChosenFloat, ^TryText
 ^ChosenFloat:
   %cf = fb.Candidate py.Binary.Float : Candidate<Binary>
   call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run
@@ -227,10 +371,24 @@ arm py.Binary.Int shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRA
   cf.Check %both_inline_int
   %a = val.IntScaled %l : Scaled51
   %b = val.IntScaled %r : Scaled51
-  %int_op_admits = call.Leaf @int_op_admits(%op, %b) : Bool
-  cf.Check %int_op_admits
-  %int_binary = call.Leaf @int_binary(%op, %a, %b) : O
-  cf.Goto ^Finish(%int_binary)
+  arith.IntBinary %op, %a, %b ->
+      fits ^Fits,
+      cold overflow ^Overflow,
+      cold product ^Product,
+      cold shifted ^Shifted,
+      refused miss
+^Fits(%s: Scaled51):
+  %from_int_scaled = val.FromIntScaled %s : O
+  cf.Goto ^Finish(%from_int_scaled)
+^Overflow(%w: I64):
+  %box_i64 = call.Leaf @box_i64(%w) : O
+  cf.Goto ^Finish(%box_i64)
+^Product:
+  %product = call.Leaf @multiply_wide(%a, %b) : O
+  cf.Goto ^Finish(%product)
+^Shifted:
+  %shifted = call.Leaf @lshift_wide(%a, %b) : O
+  cf.Goto ^Finish(%shifted)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
@@ -251,9 +409,8 @@ arm py.Binary.Float shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBT
   cf.Check %float_operands
   %a = val.AsDouble %l : F64
   %b = val.AsDouble %r : F64
-  %v = call.Leaf @float_value(%op, %a, %b) : F64
-  %float_op_admits = call.Leaf @float_op_admits(%op, %a, %b, %v) : Bool
-  cf.Check %float_op_admits
+  arith.FloatBinary %op, %a, %b -> value ^Value, refused miss
+^Value(%v: F64):
   %float_result = obj.FloatResult %v : O
   cf.Goto ^Finish(%float_result)
 ^Finish(%z: O):
@@ -300,7 +457,8 @@ arm py.Binary.Extended shared
 }
 
 // Inline int and float pairs run as in Binary.Int and Binary.Float, with the
-// operator read from the word; every other pair calls the operator's slots
+// operator read from the word; every other pair, and a pair the operator
+// refuses, calls the operator's slots out of line
 arm py.Binary.Generic shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
@@ -310,20 +468,43 @@ arm py.Binary.Generic shared
   fb.AdaptBeforeUseBinary %fb, x, y, %op -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Binary>):
   cf.Exit again(%t)
-^Run:
+// The operation, its releases and its exits: one function, which every
+// compiled copy tail-calls, so that no copy carries the operator's switch
+^Run outline:
   %l = frame.Use x : B
   %r = frame.Use y : B
-  call.Leaf @binary_inline_kind(%op, %l, %r) -> int ^Int, float ^Float, cold other ^Slots
+  %both_inline_int = val.BothInlineInt %l, %r : Bool
+  cf.Branch %both_inline_int -> ^Int, ^NotInt
 ^Int:
-  %int_scaled = val.IntScaled %l : Scaled51
-  %int_scaled1 = val.IntScaled %r : Scaled51
-  %int_binary = call.Leaf @int_binary(%op, %int_scaled, %int_scaled1) : O
-  cf.Goto ^Inline(%int_binary)
+  %a = val.IntScaled %l : Scaled51
+  %b = val.IntScaled %r : Scaled51
+  arith.IntBinary %op, %a, %b ->
+      fits ^IntFits,
+      cold overflow ^Overflow,
+      cold product ^Product,
+      cold shifted ^Shifted,
+      cold refused ^Slots
+^IntFits(%s: Scaled51):
+  %from_int_scaled = val.FromIntScaled %s : O
+  cf.Goto ^Inline(%from_int_scaled)
+^Overflow(%w: I64):
+  %box_i64 = call.Leaf @box_i64(%w) : O
+  cf.Goto ^Inline(%box_i64)
+^Product:
+  %product = call.Leaf @multiply_wide(%a, %b) : O
+  cf.Goto ^Inline(%product)
+^Shifted:
+  %shifted = call.Leaf @lshift_wide(%a, %b) : O
+  cf.Goto ^Inline(%shifted)
+^NotInt:
+  %float_operands = val.FloatOperands %l, %r : Bool
+  cf.Branch %float_operands -> ^Float, cold ^Slots
 ^Float:
-  %as_double = val.AsDouble %l : F64
-  %as_double1 = val.AsDouble %r : F64
-  %float_value = call.Leaf @float_value(%op, %as_double, %as_double1) : F64
-  %float_result = obj.FloatResult %float_value : O
+  %xd = val.AsDouble %l : F64
+  %yd = val.AsDouble %r : F64
+  arith.FloatBinary %op, %xd, %yd -> value ^FloatValue, cold refused ^Slots
+^FloatValue(%v: F64):
+  %float_result = obj.FloatResult %v : O
   cf.Goto ^Inline(%float_result)
 ^Inline(%inline_result: O):
   frame.Publish {dst = %inline_result} retire [spent y, spent x, old dst] at py.Binary.Done
@@ -340,8 +521,8 @@ arm py.Binary.Generic shared
   cf.Raise py.Binary.OpFailed, %saved
 }
 
-// Negation, inversion and unary plus: the operand is consumed.  Inline ints
-// and floats negate without a call.
+// Negation, inversion and unary plus: the operand is consumed.  The arm
+// negates inline ints and floats itself.
 leaf @unary_op(%op: Enum<UnaryOp>, %x: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises, releases)
@@ -358,6 +539,32 @@ arm py.Unary.Generic shared
   exits(next, raise)
 {
 ^entry:
+  cf.Match %op -> NEGATIVE ^Negative, other ^Slots
+^Negative:
+  %v = frame.Use value : B
+  %inline_int = val.BothInlineInt %v, %v : Bool
+  cf.Branch %inline_int -> ^NegateInt, ^NotInt
+^NegateInt:
+  %s = val.IntScaled %v : Scaled51
+  arith.NegChecked %s -> fits ^IntFits, cold overflow ^Overflow
+^IntFits(%n: Scaled51):
+  %from_int_scaled = val.FromIntScaled %n : O
+  cf.Goto ^Inline(%from_int_scaled)
+^Overflow(%w: I64):
+  %box_i64 = call.Leaf @box_i64(%w) : O
+  cf.Goto ^Inline(%box_i64)
+^NotInt:
+  %inline_float = val.BothInlineFloat %v, %v : Bool
+  cf.Branch %inline_float -> ^NegateFloat, ^Slots
+^NegateFloat:
+  %d = val.AsDouble %v : F64
+  %negated = arith.NegDouble %d : F64
+  %float_result = obj.FloatResult %negated : O
+  cf.Goto ^Inline(%float_result)
+^Inline(%r: O):
+  frame.Publish {dst = %r} retire [spent value, old dst] at py.Unary.Done
+  cf.Exit next
+^Slots:
   %xo = own.Take value : O
   call.Leaf @unary_op(%op, %xo) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
@@ -456,16 +663,25 @@ macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   call.Leaf @record_operands(%f, %x_v, %y_v) : Unit
   %x_v1 = frame.Use x : B
   %y_v1 = frame.Use y : B
-  %int_binary_applies = call.Leaf @int_binary_applies(%op, %x_v1, %y_v1) : Bool
-  cf.Branch %int_binary_applies -> ^Chosen, ^Other
+  %both_inline_int = val.BothInlineInt %x_v1, %y_v1 : Bool
+  cf.Branch %both_inline_int -> ^IntPair, ^Other
+^IntPair:
+  %y_s = val.IntScaled %y_v1 : Scaled51
+  %int_admits = arith.IntAdmits %op, %y_s : Bool
+  cf.Branch %int_admits -> ^Chosen, ^Other
 ^Chosen:
   %c = fb.Candidate py.Binary.Int : Candidate<Binary>
   call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
-  %float_binary_applies = call.Leaf @float_binary_applies(%op, %x_v2, %y_v2) : Bool
-  cf.Branch %float_binary_applies -> ^ChosenFloat, ^TryText
+  %float_operands = val.FloatOperands %x_v2, %y_v2 : Bool
+  cf.Branch %float_operands -> ^FloatPair, ^TryText
+^FloatPair:
+  %x_d = val.AsDouble %x_v2 : F64
+  %y_d = val.AsDouble %y_v2 : F64
+  %float_admits = arith.FloatAdmits %op, %x_d, %y_d : Bool
+  cf.Branch %float_admits -> ^ChosenFloat, ^TryText
 ^ChosenFloat:
   %cf = fb.Candidate py.Binary.Float : Candidate<Binary>
   call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run

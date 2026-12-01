@@ -1299,19 +1299,6 @@ _PyRop_PublishItemsRest(_PyInterpreterFrame *frame, const _PyIRWord *head,
     _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
 }
 
-/* The shared copies of the operator rows (pycore_rop_rows.h) */
-PyValue
-_PyRop_IntBinaryAny(uint32_t op, int64_t a, int64_t b)
-{
-    return _PyRop_IntBinaryInline(op, a, b);
-}
-
-double
-_PyRop_FloatValueAny(uint32_t op, double x, double y)
-{
-    return _PyRop_FloatValueInline(op, x, y);
-}
-
 /* The gathers of the value spans (Tools/cases_generator/rop_generator.py) */
 #define ROP_SPAN_DEFINITIONS
 #include "generated_rop_spans.h"

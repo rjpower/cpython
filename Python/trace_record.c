@@ -767,11 +767,9 @@ dominating_callee(const _PyTraceLog *log)
 }
 
 /* The default mode's rule against dear traces: the backend calls the
- * binary arithmetic leaves out of line, where the interpreter inlines their
- * bodies, and the call with the spills around it costs more than the trace
- * saves (instructions per loop, tracing on over off: spectral_norm 1.154,
- * whose loop inlines eval_A; a float loop 1.33; an int & loop 1.27).  The
- * loop or exit is not recorded again. */
+ * arithmetic rows that it does not lower (floor division, remainder, the
+ * shifts, power) out of line, where the interpreter inlines their bodies.
+ * The loop or exit is not recorded again. */
 static int
 dear(PyInterpreterState *interp, const _PyTraceIR *ir)
 {
@@ -780,10 +778,11 @@ dear(PyInterpreterState *interp, const _PyTraceIR *ir)
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
         switch (ir->ins[k].op) {
-        case _PyTRACE_OP_leaf_int_binary:
-        case _PyTRACE_OP_leaf_int_op_admits:
-        case _PyTRACE_OP_leaf_float_value:
-        case _PyTRACE_OP_leaf_float_op_admits:
+        case _PyTRACE_OP_arith_FloorDivChecked:
+        case _PyTRACE_OP_arith_ModScaled:
+        case _PyTRACE_OP_arith_LshiftChecked:
+        case _PyTRACE_OP_arith_RshiftScaled:
+        case _PyTRACE_OP_leaf_float_power:
             return 1;
         default:
             break;

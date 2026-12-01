@@ -386,12 +386,11 @@ class AllocationTests(unittest.TestCase):
         """15 doubles rotate while each iteration calls a row's C function:
         every double crosses the call, so none keeps a register"""
         m = 15
-        op = HARNESS.cx.enum("Numeric", "NB_MULTIPLY")
         ins = [I("trace.Arg", imm=k, rep="f64") for k in range(m)]   # 0..14
         ins += [I("trace.Const", imm=0.5, rep="f64"),                 # 15 acc0
                 I("trace.Const", imm=0, rep="i64"),                   # 16
                 I("trace.Const", imm=1, rep="i64"),                   # 17
-                I("trace.Const", imm=op, rep="i64"),                  # 18
+                I("trace.Const", imm=0, rep="i64"),                   # 18
                 I("trace.Const", imm=3, rep="i64"),                   # 19 n
                 I("trace.Loop")]                                      # 20
         phis = list(range(21, 21 + m))
@@ -403,19 +402,19 @@ class AllocationTests(unittest.TestCase):
         ins += [I("trace.Result", acc, imm=m),
                 I("arith.Lt", counter, 19),
                 I("trace.Guard", counter + 1 + m + 1, snap=0),
-                I("leaf.float_value", 18, acc, phis[0]),
+                I("leaf.float_power", acc, phis[0], imm=0, snap=0),
                 I("arith.Add", counter, 17)]
-        self.assertEqual(ins[call]["op"], "leaf.float_value")
+        self.assertEqual(ins[call]["op"], "leaf.float_power")
         t = kernel(ins, [dict(word=0)])
         args = [1.5 * k - 4 for k in range(m)]
         status, out, _ = run_kernel(t, *args)
         self.assertEqual(status, 1)
         n = 3
         self.assertEqual([f64(w) for w in out[:m]], [args[(k + n) % m] for k in range(m)])
-        x = PROGRAM.externs["float_value"]
+        x = PROGRAM.externs["float_power"]
         want = 0.5
         for k in range(n):
-            want = HARNESS.leaves.call(x, [op, want, args[k]])[1][0]
+            want = HARNESS.leaves.call(x, [want, args[k]])[1][0]
         self.assertNotEqual(want, 0.5)
         self.assertEqual(f64(out[m]), want)
 

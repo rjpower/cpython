@@ -309,13 +309,9 @@ typedef enum {
     _PyTRACE_OP_leaf_setup_annotations,
     _PyTRACE_OP_leaf_import_name,
     _PyTRACE_OP_leaf_import_from,
-    _PyTRACE_OP_leaf_int_binary_applies,
-    _PyTRACE_OP_leaf_int_op_admits,
-    _PyTRACE_OP_leaf_int_binary,
-    _PyTRACE_OP_leaf_float_binary_applies,
-    _PyTRACE_OP_leaf_float_value,
-    _PyTRACE_OP_leaf_float_op_admits,
-    _PyTRACE_OP_leaf_binary_inline_kind,
+    _PyTRACE_OP_leaf_multiply_wide,
+    _PyTRACE_OP_leaf_lshift_wide,
+    _PyTRACE_OP_leaf_float_power,
     _PyTRACE_OP_leaf_record_operands,
     _PyTRACE_OP_leaf_unary_op,
     _PyTRACE_OP_leaf_append_text,
@@ -342,10 +338,7 @@ typedef enum {
     _PyTRACE_OP_leaf_send_step,
     _PyTRACE_OP_leaf_send_stop_event,
     _PyTRACE_OP_leaf_send_exit_event,
-    _PyTRACE_OP_leaf_relation_of,
     _PyTRACE_OP_val_Same,
-    _PyTRACE_OP_leaf_compare_scaled,
-    _PyTRACE_OP_leaf_compare_floats,
     _PyTRACE_OP_leaf_equal_strings,
     _PyTRACE_OP_leaf_value_compare,
     _PyTRACE_OP_leaf_value_compare_truth,
@@ -372,7 +365,6 @@ typedef enum {
     _PyTRACE_OP_leaf_str_nonempty,
     _PyTRACE_OP_leaf_value_truth,
     _PyTRACE_OP_leaf_slot_truth,
-    _PyTRACE_OP_leaf_branch_taken,
     _PyTRACE_OP_leaf_branch_keeps,
     _PyTRACE_OP_leaf_begin_truth,
     _PyTRACE_OP_leaf_validate_plain,
@@ -515,7 +507,7 @@ enum {
 #define _PyTRACE_MAX_CASES 22
 #define _PyTRACE_MAX_TESTS 2
 #define _PyTRACE_MAX_REQUIRES 2
-#define _PyTRACE_MAX_ENSURES 4
+#define _PyTRACE_MAX_ENSURES 3
 #define _PyTRACE_FIELD_WORDS 2
 #define _PyTRACE_EXACT_TYPES 4
 

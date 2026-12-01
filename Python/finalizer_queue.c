@@ -284,9 +284,9 @@ spill_callback(PyThreadState *tstate, _PyFinalizerQueue *q, PyObject *ref,
     note_pending(tstate, q);
 }
 
-/* The next entry of the reserve, else of the spill */
+/* Take the next entry of the reserve, else of the spill */
 static int
-unspill(_PyFinalizerQueue *q, _PyFinalizerEntry *e)
+take_set_aside(_PyFinalizerQueue *q, _PyFinalizerEntry *e)
 {
     if (unreserve(q, e)) {
         return 1;
@@ -461,14 +461,13 @@ report_lost(_PyFinalizerQueue *q)
 }
 
 /* A drain runs the entries from the floor up, in order, and those that they
- * add, then the reserve and the spill.  While an entry runs, the floor is the queue's end: a
- * drain point inside the entry (a finalizer's own `del`, or its function's
- * start, which polls) runs only what the entry queued, as upstream would
- * have run it inside the entry, and the reserve and the spill; the older
- * entries wait for
- * this drain.  The inner drain leaves the queue's end where it found it, so
- * the run entries are always the top of the array, which this drain drops
- * when it ends. */
+ * add, then the reserve and the spill.  While an entry runs, the floor is
+ * the queue's end: a drain point inside the entry (a finalizer's own `del`,
+ * or its function's start, which polls) runs only what the entry queued, as
+ * upstream would have run it inside the entry, and the reserve and the
+ * spill; the older entries wait for this drain.  The inner drain leaves the
+ * queue's end where it found it, so the run entries are always the top of
+ * the array, which this drain drops when it ends. */
 void
 _PyFinalizerQueue_Drain(PyThreadState *tstate)
 {
@@ -493,7 +492,7 @@ _PyFinalizerQueue_Drain(PyThreadState *tstate)
                 q->items[i].state = _PyFinalizer_DONE;
                 i++;
             }
-            else if (unspill(q, &running.entry)) {
+            else if (take_set_aside(q, &running.entry)) {
                 /* A reserved or spilled entry runs from the C stack, where
                  * the tracing verifier finds it */
                 running.outer = q->running;

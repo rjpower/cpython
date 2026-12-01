@@ -85,7 +85,7 @@ from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, Effect, Han
 from rop_cgen import TOKENS, Unsupported, c_type, row_signature, value_span
 from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
 from rop_eval_table import INTEGERS, result_c_type, test_c
-from rop_model import (RESULT_CASE, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
+from rop_model import (RESULT_CASE, Build, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
                        InlineKind, Layout, LayoutField, LayoutRef, LayoutType, PtrKind, ScalarType,
                        SchemaType, Type, WordKind, WrapType)
 import rop_layouts
@@ -209,13 +209,12 @@ MACHINE = frozenset((
     "val.IntScaled", "val.FromIntScaled", "val.IntIndex", "val.AsDouble", "val.FloatWord",
     "val.DoubleWord",
     "val.UntagIndex", "val.TagIndex", "val.None",
-    # Python's numeric fast paths (lib/arith.rop).  arith.FloorDivChecked,
-    # arith.ModScaled and the shifts are calls of their C lowering: idiv's
-    # latency dwarfs the call, and a shift by a variable count needs cl
+    # Python's numeric fast paths (lib/arith.rop)
     "arith.SubChecked", "arith.MulChecked", "arith.NegChecked", "arith.IntToDouble",
     "arith.SubDoubles", "arith.MulDoubles", "arith.DivDoubles", "arith.NegDouble",
     "arith.EqDoubles", "arith.LtDoubles", "arith.LeDoubles", "arith.DoubleNonzero",
-    "val.FloatOperands",
+    "val.FloatOperands", "arith.FoldFromEnd", "val.CursorIsVacant", "arith.FloorDivChecked",
+    "arith.ModScaled", "arith.LshiftChecked", "arith.RshiftScaled",
     # The truth tests and the bool a test makes (truth.rop, lib/val.rop)
     "val.ExactBool", "val.BoolIsTrue", "val.ExactNone", "val.NotNone", "val.TruthObject",
 ))
@@ -976,7 +975,8 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
                              pure=op.name in PURE_BUILTINS,
                              new_frame=op.name == FRAME_ALLOCATE))
     for x in program.externs.values():
-        if x.kind is RowKind.constant:
+        # The free-threaded build compiles tracing out
+        if x.kind is RowKind.constant or x.build is Build.free_threaded:
             continue
         name = row_op_name(x)
         effects = x.contract.effect_set

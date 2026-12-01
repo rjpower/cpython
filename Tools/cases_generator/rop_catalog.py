@@ -683,6 +683,12 @@ CONVENTIONS: dict[str, Convention] = {c.name: c for c in (
     _conv("items_or_raised", CReturn.int_status,
           COutcome(CTest.zero, _RES, (CSource.out,), False),
           COutcome(CTest.negative, _RES, (_EXC,), True)),
+    # ok(vals) as items_or_raised; changed(): positive, nothing held and no
+    # exception (the source is not what the guard saw any more)
+    _conv("items_changed_or_raised", CReturn.int_status,
+          COutcome(CTest.zero, _RES, (CSource.out,), False),
+          COutcome(CTest.positive, _RES, (), False),
+          COutcome(CTest.negative, _RES, (_EXC,), True)),
     # A truth int: 1 true, 0 false, negative raised
     _conv("int_truth", CReturn.int_status,
           COutcome(CTest.positive, _RES, (), False),

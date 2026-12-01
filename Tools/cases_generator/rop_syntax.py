@@ -21,7 +21,7 @@ from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, TestKind, Wrap)
-from rop_model import (ADAPTS_COUNTER, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (ADAPTS_COUNTER, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Build, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
@@ -547,14 +547,25 @@ class Parser:
             self.expect("else")
             locked = Locked(param, self.ident("a case").text, tok.span)
         c_symbol = self.ident("a C function name").text if self.accept("c") else None
+        free_threaded = None
+        if self.peek(Build.free_threaded.value):
+            raise self.error("a free_threaded body follows the macro's gil body", self.take())
         if self.accept("pending"):
             self.expect(";")
             graph = None
+        elif self.accept(Build.gil.value):
+            # One header, a body for each build (jit.md §3.7)
+            graph = self.graph(schemas)
+            if not self.peek(Build.free_threaded.value):
+                raise self.error(f"macro {name.text} has a gil body and no free_threaded "
+                                 "body; each build needs its body", name)
+            self.take()
+            free_threaded = self.graph(schemas)
         else:
             graph = self.graph(schemas)
         return Macro(name.text, schemas, params, result, contract, graph, start.span,
                      test=test, test_decides=test_decides, c_symbol=c_symbol,
-                     locked=locked)
+                     locked=locked, free_threaded=free_threaded)
 
     def test_clause(self) -> tuple[tuple[FactUse, ...], bool]:
         """`test(facts)`, then `decides` if the facts are sufficient too"""
@@ -766,6 +777,12 @@ class Parser:
         params = self.params(schemas)
         result = self.result(schemas)
         contract = self.contract(exits=None, schemas=schemas)
+        build = None
+        if self.accept("build"):
+            self.expect("(")
+            self.expect(Build.free_threaded.value)
+            self.expect(")")
+            build = Build.free_threaded
         test, test_decides = self.test_clause()
         sufficient: list[tuple[FactUse, ...]] = []
         while self.accept("sufficient"):
@@ -792,7 +809,7 @@ class Parser:
         self.expect(";")
         return Extern(kind, name.text, schemas, params, result, contract, test,
                       binding, start.span, pure, test_decides, inverses, tuple(sufficient),
-                      sufficient_decides)
+                      sufficient_decides, build=build)
 
     def inverse(self) -> Inverse:
         """`dialect.Row`, `dialect.Row.case`, either `-> dialect.Row`"""

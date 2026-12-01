@@ -1075,19 +1075,19 @@ class LongTraceTests(unittest.TestCase):
     """The passes take work linear in the trace's length"""
 
     def test_long_trace_compiles_in_linear_work(self):
-        # 300 and 1200 Unpack.Tuple words: at 1200 some 38,000 instructions,
-        # each word with ten dups and closes and its snapshots.  Emission and
-        # each pass do the work that the framework counts
+        # 300 and 1200 Unpack.Tuple words, each with ten loads, dups and
+        # closes and its snapshots when emitted: the tuple's items are
+        # visible, so CSE and pair cancellation leave little of them.
+        # Emission and each pass do the work that the framework counts
         # (InternalDocs/trace_passes.md): about 4x for 4x the words, 5x if
         # n log n; a scan to the trace's end per dup made it 16x.
         sizes = (300, 1200)
         rows = [child(LONG_PROGRAM.format(words=words), "always") for words in sizes]
-        for words, (result, why, counts, _) in zip(sizes, rows):
+        for words, (result, why, _, work) in zip(sizes, rows):
             with self.subTest(words=words):
                 self.assertEqual(result, (0, 9))
                 self.assertEqual(why, "")
-                self.assertGreater(counts["instructions"], 20 * words)
-                self.assertGreaterEqual(counts["snapshots"], words)
+                self.assertGreater(work["emit"], 20 * words)
         (*_, short), (*_, long) = rows
         self.assertGreater(short["emit"], 0)
         for name, work in short.items():

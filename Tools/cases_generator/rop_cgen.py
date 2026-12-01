@@ -22,10 +22,10 @@ from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CRe
                          CSource, CTest, DebtKind, Effect, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, Wrap)
 from rop_check import (ElementRef, arm_elements, operand_tests, refined_lists,
-                       is_span_of_sources)
+                       is_span_of_sources, graph_calls)
 from rop_check import COLD_EXITS, FRAME_ALLOCATE, FRAME_DEPARTED, TAKE_RANGE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
 from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
-                       flat_stmts, reachable, successors,
+                       flat_stmts, reachable, successors, Build, free_threaded_entry,
                        Cases, Debt, Each, Edge, Encoding, Exit, Family, Operand, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Param, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
@@ -584,13 +584,13 @@ def switch_chains(program: Program, blocks: Mapping[str, Block], order: Iterable
 class ArmLowerer:
     def __init__(self, program: Program, arm: Arm | Macro, numbers: Mapping[str, int],
                  points: Mapping[str, int], generic: Mapping[str, str | None],
-                 outline_cold: bool = True) -> None:
+                 outline_cold: bool = True, build: Build = Build.gil) -> None:
         self.program = program
         # An arm of the evaluator outlines its cold regions; a completion,
         # which returns to its caller, keeps them
         self.outline_cold_regions = outline_cold
         self.arm = arm
-        self.info: FlatGraph = flatten(program, arm)
+        self.info: FlatGraph = flatten(program, arm, build)
         self.family: Family | None = None
         self.enc: Encoding | None = None
         self.placements: dict[str, Placement] = {}
@@ -2395,5 +2395,24 @@ def macro_functions(program: Program) -> list[str]:
 
 def lower_arm(program: Program, arm: Arm, numbers: Mapping[str, int],
               points: Mapping[str, int], generic: Mapping[str, str | None],
-              outline_cold: bool = True) -> Lowering:
-    return ArmLowerer(program, arm, numbers, points, generic, outline_cold).lower()
+              outline_cold: bool = True, build: Build = Build.gil) -> Lowering:
+    return ArmLowerer(program, arm, numbers, points, generic, outline_cold, build).lower()
+
+
+def has_build_bodies(program: Program, arm: Arm) -> bool:
+    """Whether a use in the arm, directly or through the macros it expands,
+    names a macro with a body for each build: the arm then lowers once per
+    build (jit.md §3.7)"""
+    seen: set[str] = set()
+    work = [arm.graph]
+    while work:
+        for callee, _ in graph_calls(work.pop()):
+            if callee in seen:
+                continue
+            seen.add(callee)
+            if free_threaded_entry(callee) in program.macros:
+                return True
+            m = program.macros.get(callee)
+            if m is not None and m.graph is not None:
+                work.append(m.graph)
+    return False

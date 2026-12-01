@@ -46,7 +46,7 @@ from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, FRAME_ALLOCATE
                        UNWRAP, source_files, Program, feedback_schemas,
                        is_source, result_cases)
 import rop_check
-from rop_model import (GuardedKind, RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (GuardedKind, RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Build, Call,
                        EffectDecl,
                        CallTerm, Cases, Contract, Diagnostic, Each, Exit, Operand, Extern,
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, NOWHERE, Name, Nat,
@@ -497,7 +497,10 @@ def check_tests(program: Program, broken: set[str]) -> list[Diagnostic]:
                 out.append(Diagnostic(f.span, m.name, f"{Rule.facts.value}: the body of "
                                       f"{m.name} does not compute {text} as a fact "
                                       f"{f.fact} definition states it"))
-        if m.test_decides and not rop_layouts.test_decides(lays, program.macros, m):
+        # `decides` states the GIL body's meaning, which folding and trace
+        # admission read; the free-threaded body may test more (jit.md §3.7)
+        if (m.test_decides and m.build is not Build.free_threaded
+                and not rop_layouts.test_decides(lays, program.macros, m)):
             out.append(Diagnostic(m.span, m.name, f"{Rule.facts.value}: {m.name} is "
                                   "declared test(...) decides, and its body tests more "
                                   "than its facts' definitions"))

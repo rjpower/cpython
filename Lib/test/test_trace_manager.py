@@ -412,9 +412,7 @@ class TestDefaultModeRules(unittest.TestCase):
         self.assertEqual(steady_entries, [(COMPILED, 0, True)])
         self.assertNotIn("thrash", steady_aborts)
 
-    def test_every_mode_keeps_a_trace_that_calls_arithmetic(self):
-        # The backend calls arith.FloorDivChecked out of line; the trace
-        # still holds the rest of the loop, so the default mode keeps it
+    def test_every_mode_keeps_a_trace_of_floor_division(self):
         for trace in ("on", "always"):
             with self.subTest(trace=trace):
                 entries, _ = run(self.SHAPES, """

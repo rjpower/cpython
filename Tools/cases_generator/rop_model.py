@@ -200,6 +200,19 @@ class Param:
     span: SrcSpan = _span()
 
 
+class Build(enum.Enum):
+    """The build a body or row is for: a macro with a `gil` body has a
+    `free_threaded` body too, and a row declared `build(free_threaded)`
+    exists only in that build (jit.md §3.7)"""
+    gil = "gil"
+    free_threaded = "free_threaded"
+
+
+def free_threaded_entry(name: str) -> str:
+    """The macro table's entry for the free-threaded body of macro name"""
+    return f"{name}.{Build.free_threaded.value}"
+
+
 class Freq(enum.Enum):
     """How often a successor is taken: `likely` falls through, `cold` runs
     out of line (rop_cgen.cold_blocks), normal is unwritten."""
@@ -902,6 +915,11 @@ class Macro:
     # `locked(p) else CASE`: the body runs in object p's critical section
     # (free-threaded); a use whose lock is not taken leaves through CASE
     locked: "Locked | None" = None
+    # `gil { ... } free_threaded { ... }`: as parsed, `graph` is the GIL body
+    # and this the free-threaded one.  The checker's macro table holds each
+    # body as its own entry (free_threaded_entry), which sets `build`.
+    free_threaded: Graph | None = None
+    build: Build | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -978,6 +996,9 @@ class Extern:
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+    # `build(free_threaded)`: the row exists only in that build, and only a
+    # free-threaded body uses it
+    build: Build | None = None
 
 
 # Layouts (jit.md §3.1)

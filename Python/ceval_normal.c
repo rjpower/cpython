@@ -426,27 +426,20 @@ done:
     return staged;
 }
 
-/* Unpack.List's staged items: a tuple of the n items of the exact list,
- * copied under its lock, or, when the list's length changed since the
- * guard, the items of any iterable */
+/* obj.ListItems's copy: a tuple of the n items of the exact list, copied
+ * under its lock, or NULL with no exception set when the list's length is
+ * not n any more, or NULL with MemoryError set */
 PyObject *
-_PyRop_StageList(PyValueBorrow source, Py_ssize_t n)
+_PyRop_CopyList(PyValueBorrow source, Py_ssize_t n)
 {
     PyObject *seq_o = PyValue_AsKnownObjectBorrow(source);
     assert(PyList_CheckExact(seq_o));
     PyObject *copy = NULL;
-    int same = 1;
     Py_BEGIN_CRITICAL_SECTION(seq_o);
     if (PyList_GET_SIZE(seq_o) == n) {
         copy = _PyTuple_FromValueArray(_PyList_ITEMS(seq_o), n);
     }
-    else {
-        same = 0;
-    }
     Py_END_CRITICAL_SECTION();
-    if (!same) {
-        return _PyRop_StageIterable(source, (int)n, -1, n);
-    }
     return copy;
 }
 

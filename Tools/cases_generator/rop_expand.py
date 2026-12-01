@@ -16,7 +16,8 @@ from dataclasses import dataclass, field, replace
 from rop_catalog import Scalar
 from rop_check import ENTER_LINKS, Program
 from rop_facts import NO_FACTS, GraphFacts, Point, PointFacts
-from rop_model import (BRANCH_FALSE, BRANCH_TRUE, Arm, Block, BoolLit, Branch, Call, CallTerm, DISCARD,
+from rop_model import (BRANCH_FALSE, BRANCH_TRUE, Arm, Block, BoolLit, Branch, Build, Call,
+                       CallTerm, DISCARD, free_threaded_entry,
                        Each, Edge, Exit, Operand, Freq, Goto, Let, MISS, Macro, Name, Param,
                        Publish, RESULT_CASE, Returns, ScalarType, Stmt, Target, Term, Type,
                        flat_stmts, rename_operand, rename_stmt, rename_term, retarget,
@@ -83,7 +84,9 @@ class FlatGraph:
 def c_name(op: str) -> str:
     """The C identifier part of an operation name: `fb.AdaptBeforeUseAdd` is
     `adapt_before_use_add`"""
-    return re.sub(r"(?<!^)(?=[A-Z])", "_", op.rsplit(".", 1)[-1]).lower()
+    base = op.removesuffix("." + Build.free_threaded.value)
+    name = re.sub(r"(?<!^)(?=[A-Z])", "_", base.rsplit(".", 1)[-1]).lower()
+    return name if base == op else name + "_ft"
 
 
 def macro_locals(macro: Macro) -> set[str]:
@@ -100,9 +103,19 @@ def macro_locals(macro: Macro) -> set[str]:
     return local
 
 
-def value_macro(program: Program, e: Call) -> Macro | None:
+def macro_for(program: Program, callee: str, build: Build) -> Macro | None:
+    """The macro a use of callee expands to in a build: its free-threaded
+    body there, if it has one"""
+    if build is Build.free_threaded:
+        m = program.macros.get(free_threaded_entry(callee))
+        if m is not None:
+            return m
+    return program.macros.get(callee)
+
+
+def value_macro(program: Program, e: Call, build: Build = Build.gil) -> Macro | None:
     """The `-> T` macro with a graph that an operation calls"""
-    m = program.macros.get(e.callee)
+    m = macro_for(program, e.callee, build)
     if m is None or m.graph is None or not isinstance(m.result, Returns):
         return None
     return m
@@ -181,7 +194,7 @@ def enter_links(program: Program, blocks: dict[str, Block], types: dict[str, Typ
         blocks[label] = replace(b, stmts=b.stmts + links)
 
 
-def flatten(program: Program, arm: Arm | Macro) -> FlatGraph:
+def flatten(program: Program, arm: Arm | Macro, build: Build = Build.gil) -> FlatGraph:
     blocks: dict[str, Block] = {b.label: b for b in arm.graph.blocks}
     types: dict[str, Type] = dict(program.graphs[arm.name].types)
     enter_links(program, blocks, types)
@@ -194,13 +207,14 @@ def flatten(program: Program, arm: Arm | Macro) -> FlatGraph:
         label = work.pop()
         block = blocks[label]
         split = next((i for i, st in enumerate(block.stmts) if isinstance(st, Let)
-                      and value_macro(program, st.value) is not None), None)
+                      and value_macro(program, st.value, build) is not None), None)
         if split is not None:
             instances += 1
-            expand_value_macro(program, blocks, types, origin, work, label, split, instances)
+            expand_value_macro(program, blocks, types, origin, work, label, split, instances,
+                               build)
             continue
         term = block.term
-        macro = program.macros.get(term.callee) if isinstance(term, CallTerm) else None
+        macro = macro_for(program, term.callee, build) if isinstance(term, CallTerm) else None
         if macro is None or macro.graph is None:
             continue
         instances += 1
@@ -415,7 +429,7 @@ def propagate_constant_params(program: Program, blocks: dict[str, Block],
 
 def expand_value_macro(program: Program, blocks: dict[str, Block], types: dict[str, Type],
                        origin: dict[str, Origin], work: list[str], label: str, split: int,
-                       instance: int) -> None:
+                       instance: int, build: Build) -> None:
     """Expand the `-> T` macro that statement `split` of a block lets: the
     block ends with a goto to the macro's entry, and each `cf.Exit v` of the
     macro goes to a block that receives v as the let's value and runs the
@@ -424,7 +438,7 @@ def expand_value_macro(program: Program, blocks: dict[str, Block], types: dict[s
     let = block.stmts[split]
     assert isinstance(let, Let)
     call = let.value
-    macro = value_macro(program, call)
+    macro = value_macro(program, call, build)
     assert macro is not None and macro.graph is not None
     inst = instantiate(program, macro, call, types, instance)
     rest = inst.label("rest")

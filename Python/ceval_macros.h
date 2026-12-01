@@ -713,15 +713,6 @@ gen_try_set_executing(PyGenObject *gen)
     return false;
 }
 
-/* The frame states below it can be claimed: created or suspended, and
- * free-threaded, not locked by a thread that reads the delegation (the
- * constant obj.GenClaimBound) */
-#ifdef Py_GIL_DISABLED
-#  define _PyGen_CLAIM_BOUND FRAME_SUSPENDED_YIELD_FROM_LOCKED
-#else
-#  define _PyGen_CLAIM_BOUND FRAME_EXECUTING
-#endif
-
 /* Whether a specialized send or loop step can claim gen for the frame that
  * it pushes: gen is created or suspended, and no other thread holds it.  A
  * read, for the handler's guard; gen_claim() then claims it. */

@@ -146,6 +146,23 @@ for _ in range(WARM):
 del x
 assert [sys.getrefcount(v) for v in keep] == before, (before, [sys.getrefcount(v) for v in keep])
 
+# An enumerate over a list steps with no Python (leaf.enumerate_list_step):
+# each item is released once, through the pair that enumerate recycles too
+def enumerated(it):
+    seen = 0
+    for i, x in it:
+        seen += i + x.n
+    return seen
+
+Value.released.clear()
+for round_ in range(WARM):
+    values = fresh(round_ * 10 + 3_000_000)
+    assert enumerated(enumerate(values)) == sum(i + v.n for i, v in enumerate(values))
+    del values
+gc.collect()
+assert "ForIter.Slot" in handlers(enumerated), sorted(handlers(enumerated))
+assert len(Value.released) == len(set(Value.released)) == COUNT * WARM, len(Value.released)
+
 # An iterator that raises: the cursor and the iterator are released, the error
 # is the iterator's
 Value.released.clear()

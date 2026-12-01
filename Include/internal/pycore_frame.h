@@ -84,6 +84,15 @@ typedef enum _framestate {
 
 #define FRAME_STATE_SUSPENDED(S) ((S) >= FRAME_SUSPENDED && (S) <= FRAME_SUSPENDED_YIELD_FROM_LOCKED)
 #define FRAME_STATE_FINISHED(S) ((S) == FRAME_CLEARED)
+
+/* The frame states below it can be claimed: created or suspended, and
+ * free-threaded, not locked by a thread that reads the delegation (the
+ * constant obj.GenClaimBound, which the trace templates read too) */
+#ifdef Py_GIL_DISABLED
+#  define _PyGen_CLAIM_BOUND FRAME_SUSPENDED_YIELD_FROM_LOCKED
+#else
+#  define _PyGen_CLAIM_BOUND FRAME_EXECUTING
+#endif
 #ifdef __cplusplus
 }
 #endif

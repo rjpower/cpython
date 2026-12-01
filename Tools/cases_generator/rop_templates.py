@@ -148,6 +148,9 @@ VALUES_FIELD = ("InlineValues", "values")
 MANAGED_DICT_FIELD = ("ManagedDictPointer", "dict")
 
 
+# The rows whose span is a container's own items: (layout, items field)
+SPAN_VIEWS = {"obj.ListSpan": ("List", "items"), "obj.TupleSpan": ("Tuple", "items")}
+
 EXIT_RAISE = 3
 EXIT_REDIRECT = 4
 # frame.Enter %c: the word enters the new frame args[0] (an inlined call);
@@ -646,6 +649,8 @@ class Builder:
                 f"(int64_t)(uintptr_t)&{BuiltinType[args[0].name].value}")], rep=rep)]
         if callee == rop_layouts.INLINE_VALUES:
             return self.inline_values(args[0], dst)
+        if callee in SPAN_VIEWS:
+            return self.span_view(callee, args[0], dst)
         if callee == rop_layouts.MANAGED_DICT:
             return self.managed_dict(args[0], dst, rep)
         if callee == rop_layouts.UNICODE_ENTRY:
@@ -739,6 +744,19 @@ class Builder:
             Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), dst, [k, (Arg.VALUE, off)],
                rep="PTR"),
         ]
+
+    def span_view(self, callee: str, base: Operand, dst: int) -> list[Op]:
+        """obj.ListSpan, obj.TupleSpan: the span is the address of the
+        container's items, which the publish reads word by word
+        (PUBLISH_ITEMS); its count is the word's"""
+        layout, field = SPAN_VIEWS[callee]
+        o = self.arg(base)
+        if layout == "List":
+            return [Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                       [o, (Arg.NOINDEX, 0)], rop_trace_ops.field_id(layout, field),
+                       rep="PTR")]
+        return [Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), dst, [o, self.const(
+            "(int64_t)offsetof(PyTupleObject, ob_item)")], rep="PTR")]
 
     def inline_values(self, base: Operand, dst: int) -> list[Op]:
         """obj.InlineValues %o: the object's address plus its type's basic
@@ -1247,6 +1265,7 @@ class ContractInput:
     tests: Mapping[str, tuple]        # op id -> its test facts, of a row declared `decides`
     pure: frozenset[str]              # op ids that fold on constants
     python: frozenset[str] = frozenset()  # op ids of rows that run Python, poll or bind a frame
+    calls: frozenset[str] = frozenset()   # op ids of the rows the backend calls
 
 
 def static_values(tpl: Template, inp: ContractInput) -> set[int]:
@@ -1507,7 +1526,10 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
             if op.code is Code.EXIT and op.aux == 2:
                 return strings[op.flags]
         term = tpl.blocks[b].ops[-1]
-        from_python = b in python or (term.code is Code.CASES and term.op in inp.python)
+        # A call's cases, and every edge after Python, leave through a
+        # continuation (Python/trace_compile.c expand_cases)
+        from_python = b in python or (term.code is Code.CASES and
+                                      term.op in inp.python | inp.calls)
         # A cold post-action edge needs a path out of line, unless folding
         # settles its terminator (the GIL build's obj.Lock is the constant 1)
         if folds(term, static, inp):
@@ -1568,6 +1590,8 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
     python = frozenset(rop_trace_ops.op_id(n) for n, e in table.items()
                        if e.effects & {Effect.runs_python, Effect.polls} or
                        e.new_frame and n != rop_check.FRAME_ALLOCATE)
+    calls = frozenset(rop_trace_ops.op_id(n) for n, e in table.items()
+                      if e.lowering is rop_trace_ops.Lowering.CALL)
     out: list[Template] = []
     for name in products.lowered:
         arm = program.arms[name]
@@ -1586,7 +1610,7 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
             tpl.reason = ""
         else:
             strings = {v: k for k, v in pool.strings.items()}
-            why = check_traceable(tpl, ContractInput(program, logged, tests, pure, python),
+            why = check_traceable(tpl, ContractInput(program, logged, tests, pure, python, calls),
                                   strings)
             tpl.reason = why or ""
         tpl.traceable = not tpl.reason

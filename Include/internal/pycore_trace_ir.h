@@ -67,7 +67,8 @@ extern "C" {
    - entry: the template of the arm `handler` at op (block, op); AT runs
      that op on, CASE takes the op's edge ncase with the payload value,
      RETURNED takes the edge of the case the call at that op returned (the
-     exit's rax) with its payload (rdx);
+     exit's rax) with its payload (rdx) and, for an edge of two payload
+     words, the word at the call's out slot as the second;
    - captures: the template values the paths from the entry read and do
      not define, each with the trace value it is;
    - ownership: the template disposes of every owner the word holds on
@@ -337,6 +338,9 @@ typedef struct {
     uint8_t start;          // _PyTraceContStart
     uint8_t ncase;          // CASE: the case
     _PyTraceRef payload;    // CASE: its payload, or _PyTRACE_NO_REF
+    _PyTraceRef out;        // RETURNED: the call's out slot (trace.Slot), whose
+                            // word is the second payload of an edge that has
+                            // two, or _PyTRACE_NO_REF
     uint32_t values, nvalues;   // in _PyTraceIR.cont_values
 } _PyTraceCont;
 
@@ -541,6 +545,7 @@ typedef enum {
     _PyTRACE_USE_RELEASE,   // snapshot release index: an owner the exit closes
     _PyTRACE_USE_PAYLOAD,   // a continuation's case payload
     _PyTRACE_USE_CAPTURE,   // continuation value index
+    _PyTRACE_USE_OUT,       // a continuation's out slot (its address)
 } _PyTraceUseRole;
 
 typedef struct {
@@ -588,6 +593,7 @@ enum {
     _PyTRACE_USES_STAGE_HOMES,
     _PyTRACE_USES_STAGE_RELEASES,
     _PyTRACE_USES_STAGE_PAYLOAD,
+    _PyTRACE_USES_STAGE_OUT,
     _PyTRACE_USES_STAGE_CAPTURES,
     _PyTRACE_USES_STAGE_DONE,
 };
@@ -691,9 +697,17 @@ _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
                 continue;
             case _PyTRACE_USES_STAGE_PAYLOAD: {
                 _PyTraceCont *c = &ir->conts[s->cont];
-                it->stage = _PyTRACE_USES_STAGE_CAPTURES;
+                it->stage = _PyTRACE_USES_STAGE_OUT;
                 if (c->payload != _PyTRACE_NO_REF) {
                     return _PyTraceUses_Yield(u, &c->payload, _PyTRACE_USE_PAYLOAD, 0, 0);
+                }
+                continue;
+            }
+            case _PyTRACE_USES_STAGE_OUT: {
+                _PyTraceCont *c = &ir->conts[s->cont];
+                it->stage = _PyTRACE_USES_STAGE_CAPTURES;
+                if (c->out != _PyTRACE_NO_REF) {
+                    return _PyTraceUses_Yield(u, &c->out, _PyTRACE_USE_OUT, 0, 0);
                 }
                 continue;
             }

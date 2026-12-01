@@ -361,7 +361,8 @@ typedef enum {
 typedef struct {
     uint32_t word;              /* index of the word in its executing copy */
     uint32_t next;              /* the edge: the next entry's word, in its frame */
-    uint16_t arm;               /* the handler installed when the word ran */
+    uint16_t arm;               /* the handler that ran the word: the installed
+                                   arm, or the generic arm after a miss */
     uint8_t event;              /* _PyTraceEvent */
     uint8_t code;               /* the frame's code, an index of the code table;
                                    for RESIDUAL, the residual callee's, or
@@ -369,6 +370,8 @@ typedef struct {
     uint8_t depth;              /* inline depth after the event, 0 = root */
     uint8_t nfacts;
     uint8_t ncases;
+    uint8_t missed;             /* the installed arm missed (JUMP_TO_PREDICTED)
+                                   and arm, the generic arm, ran the word */
     uint8_t cases[_PyTrace_CASES];  /* the case trail (IR_LOG_CASE), in order */
     _PyTraceFact facts[_PyTrace_FACTS];
 } _PyTraceLogEntry;
@@ -434,6 +437,13 @@ PyAPI_FUNC(int) _PyTrace_RecordWord(PyThreadState *tstate,
 /* IR_LOG_CASE(k) in the observing evaluator: append case k to the trail of
  * the word that runs, if it is the recording's */
 PyAPI_FUNC(void) _PyTrace_LogCase(PyThreadState *tstate, int k);
+
+/* JUMP_TO_PREDICTED(arm) in the observing evaluator, with the recording
+ * bit set: the arm the log names for the word that runs missed, and the
+ * family's generic arm runs the word.  The log's arm is the arm that ran:
+ * the entry names the generic arm, with its case trail and operand facts. */
+PyAPI_FUNC(void) _PyTrace_RecordMiss(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                                     const _PyInstr *word, int arm);
 
 /* process_error in the observing evaluator, with the recording bit set,
  * after the unwind: a raise in the recording activation aborts, unless a
@@ -520,7 +530,9 @@ PyAPI_FUNC(int) _PyTrace_EvalTemplate(PyThreadState *tstate,
  * (_PyTraceCont, Include/internal/pycore_trace_ir.h): run the template of
  * handler on the word at index word of frame from op (block, op), started
  * as start (_PyTraceContStart) says with the case index and payload, the
- * template value indices[i] being values[i].  0: the word went on to
+ * template value indices[i] being values[i].  A RETURNED start binds payload2,
+ * the word at the call's out slot, as the second payload word of an edge
+ * that has two.  0: the word went on to
  * *next; 2: it raised at the error entry *entry with origin word *next; 3:
  * the frame's control moved while the word ran, and it goes on at its
  * return_pc (IR_REDIRECT(): after a loop switch, the switch word, which
@@ -529,7 +541,7 @@ PyAPI_FUNC(int) _PyTrace_EvalContinuation(PyThreadState *tstate,
                                           struct _PyInterpreterFrame *frame, uint32_t word,
                                           int handler, int block, int op, int start,
                                           uint64_t index, uint64_t payload,
-                                          const uint16_t *indices, const uint64_t *values,
+                                          uint64_t payload2, const uint16_t *indices, const uint64_t *values,
                                           uint32_t nvalues, uint32_t *next, uint32_t *entry,
                                           char *why, size_t size);
 /* Whether the word at index word of code's executing copy is a call word,
@@ -587,6 +599,8 @@ typedef struct {
     uint8_t start;          // _PyTraceContStart
     uint8_t ncase;          // CASE: the case
     _PyTraceLoc payload;    // CASE: _PyTRACE_LOC_NONE if it has none
+    _PyTraceLoc out;        // RETURNED: the call's out slot's address, whose
+                            // word is the second payload, or _PyTRACE_LOC_NONE
     uint32_t nvalues;
     uint16_t *index;        // the template values
     _PyTraceLoc *values;    // where each is

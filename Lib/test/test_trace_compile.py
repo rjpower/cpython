@@ -890,6 +890,62 @@ class LeafCaseTests(unittest.TestCase):
 
 
 @JIT
+class SelectionTests(unittest.TestCase):
+    """A generic word's candidate is selected only when the logged facts
+    satisfy facts that decide its admission (jit.md §6.3): a fact the log
+    lacks, or a leaf type test that declares none, does not admit"""
+
+    def test_a_dict_container_does_not_admit_set_membership(self):
+        # The membership word's log, replayed as if the word held its
+        # generic arm: a dict container fails obj.ExactAnySet, which
+        # @exact_any_set decides, so TestBranch.Set_CONTAINS is not chosen
+        # (it would exit at its guard every iteration); a set container
+        # satisfies it
+        got = child(textwrap.dedent(COPIES) + textwrap.dedent("""
+            out = probe(member, 100, {1: 2}, 1)
+            log = t.trace_log_save()
+            entries = t.trace_last_log()["entries"]
+            k = next(k for k, e in enumerate(entries)
+                     if e["arm"].startswith("TestBranch."))
+            container = next(i for e, i, operand, _, _ in log.facts()
+                             if e == k and operand == "y")
+            generic = log.with_arm(k, "TestBranch.Generic")
+            as_dict = t.trace_compile_last(True, generic)
+            as_set = t.trace_compile_last(True, generic.with_fact(k, container, type=set))
+            print(repr((entries[k]["arm"], as_dict["trace"] or "", as_dict["why"],
+                        as_set["trace"] or "")))
+        """))
+        arm, as_dict, why, as_set = got
+        self.assertEqual(arm, "TestBranch.Dict_CONTAINS")
+        self.assertNotIn("Set_CONTAINS", as_dict)
+        self.assertNotIn("Set_CONTAINS", why)
+        self.assertIn("TestBranch.Set_CONTAINS", as_set)
+
+    def test_a_candidate_without_admission_facts_is_not_chosen(self):
+        # deltablue's OrderedCollection(list) indexed by a generic word
+        # (unit RF): GetItem.Getitem's only test declares no facts, so the
+        # log's facts do not select it, and no candidate stays to expand
+        got = child(textwrap.dedent("""
+            class Items(list):
+                pass
+
+            def indexing(n, items):
+                total = 0
+                for i in range(n):
+                    total = total + items[0]
+                return total
+
+            out = probe(indexing, 100, Items([1]))
+            print(repr(([a for _, a in out["entries"] if a.startswith("GetItem.")],
+                        out["trace"] or "", out["why"])))
+        """))
+        arms, trace, why = got
+        self.assertEqual(arms, ["GetItem.Generic"])
+        self.assertNotIn("GetItem.Getitem", trace + why)
+        self.assertIn("no candidate of the generic arm admits", why)
+
+
+@JIT
 class AdaptationTests(unittest.TestCase):
     """A trace that runs a generic arm keeps its word's adaptation schedule:
     it ticks the counter, and leaves before the word when the counter is
@@ -1030,7 +1086,11 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(first, 120)
         self.assertEqual(results, [560, 120, 560])
         self.assertGreater(entered, 0)
-        self.assertEqual(refused, 0)
+        # The outer loop's first log may see IterOpen.Generic before it
+        # adapts to IterOpen.Indexed, whose admission no fact decides
+        # (iter_by_index): that log is refused, and the next, the same
+        # iteration, compiles
+        self.assertLessEqual(refused, 1)
 
     def test_exit_before_the_first_write_keeps_the_homes_count(self):
         # x is carried by a phi whose entry value takes the home's count.

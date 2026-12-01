@@ -36,6 +36,7 @@
 #include "pycore_jit_memory.h"
 #include "pycore_rop_metadata.h"    // _PyRop_Arms
 #include "pycore_trace.h"
+#include "pycore_trace_pass.h"      // _PyTraceFold_CallRow()
 #include "pycore_trace_zone.h"
 #include "pycore_value.h"           // PyValue_AsObject()
 
@@ -979,6 +980,78 @@ trace_take_word(PyObject *module, PyObject *arg)
     return obj;
 }
 
+/* trace_borrow_word(obj) -> the canonical word of obj, borrowed: the
+   caller keeps obj alive while it uses the word */
+static PyObject *
+trace_borrow_word(PyObject *module, PyObject *obj)
+{
+    return PyLong_FromUnsignedLongLong(PyValue_FromObjectBorrow(obj).bits);
+}
+
+/* trace_word_object(word) -> the object of a borrowed word, a new
+   reference (a new box for an inline number) */
+static PyObject *
+trace_word_object(PyObject *module, PyObject *arg)
+{
+    uint64_t bits = PyLong_AsUnsignedLongLongMask(arg);
+    if (bits == (uint64_t)-1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    if (bits == 0) {
+        PyErr_SetString(PyExc_ValueError, "the NULL word has no object");
+        return NULL;
+    }
+    PyValueBorrow v = {bits};
+    return PyValue_AsObject(v);
+}
+
+/* trace_eval_row(name, words) -> (case, payload word, the exception it
+   raised or None), or None if the row
+   has no evaluation adapter: the row's copy called through the adapter the
+   log compiler's fold uses (_PyTraceFold_CallRow), on operand words the
+   caller encodes.  An owned payload is the caller's to take
+   (trace_take_word). */
+static PyObject *
+trace_eval_row(PyObject *module, PyObject *args)
+{
+    const char *name;
+    PyObject *words;
+    if (!PyArg_ParseTuple(args, "sO!", &name, &PyTuple_Type, &words)) {
+        return NULL;
+    }
+    int op = _PyTrace_OpNamed(name);
+    if (op < 0) {
+        PyErr_Format(PyExc_ValueError, "unknown row %s", name);
+        return NULL;
+    }
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
+    if (PyTuple_Size(words) != info->nargs) {
+        PyErr_Format(PyExc_ValueError, "%s takes %d operands", name, (int)info->nargs);
+        return NULL;
+    }
+    uint64_t v[_PyTRACE_MAX_ARGS] = {0};
+    for (int i = 0; i < info->nargs; i++) {
+        PyObject *word = PyTuple_GetItemRef(words, i);
+        if (word == NULL) {
+            return NULL;
+        }
+        v[i] = PyLong_AsUnsignedLongLongMask(word);
+        Py_DECREF(word);
+        if (v[i] == (uint64_t)-1 && PyErr_Occurred()) {
+            return NULL;
+        }
+    }
+    _PyTraceRet ret;
+    if (info->structs || info->out_size || _PyTraceFold_CallRow(op, v, &ret) < 0) {
+        Py_RETURN_NONE;
+    }
+    PyObject *exc = PyErr_GetRaisedException();
+    PyObject *res = Py_BuildValue("(LKO)", (long long)ret.index,
+                                  (unsigned long long)ret.payload, exc ? exc : Py_None);
+    Py_XDECREF(exc);
+    return res;
+}
+
 /* trace_stress_mode() -> the stress mode's name */
 static PyObject *
 trace_stress_mode(PyObject *module, PyObject *Py_UNUSED(ignored))
@@ -1000,6 +1073,9 @@ static PyMethodDef test_methods[] = {
     {"trace_op", trace_op, METH_O},
     {"trace_field", trace_field, METH_O},
     {"trace_take_word", trace_take_word, METH_O},
+    {"trace_borrow_word", trace_borrow_word, METH_O},
+    {"trace_word_object", trace_word_object, METH_O},
+    {"trace_eval_row", trace_eval_row, METH_VARARGS},
     {"trace_stress_mode", trace_stress_mode, METH_NOARGS},
     {NULL},
 };

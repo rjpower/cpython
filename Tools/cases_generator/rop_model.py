@@ -286,6 +286,9 @@ class EdgeFact:
     span: SrcSpan = _span()
 
 
+ADAPTS_COUNTER = "counter"
+
+
 @dataclass(frozen=True, slots=True)
 class Contract:
     effects: tuple[EffectDecl, ...] = ()
@@ -302,6 +305,11 @@ class Contract:
     # The `init` fields (`L.f`) that a leaf sets on the unescaped allocation
     # it is passed (jit.md §3.9, Layouts): they count as initialised
     inits: tuple[str, ...] = ()
+    # The adaptation role (jit.md §6.3): on an adaptation macro, the case it
+    # leaves by when it changes nothing (`adapts(quiet: run)`); on a leaf
+    # whose feedback is the word's counter alone, ADAPTS_COUNTER
+    # (`adapts(counter)`): it schedules adaptation and adapts nothing
+    adapts: str | None = None
 
     @property
     def effect_set(self) -> frozenset[Effect]:

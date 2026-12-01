@@ -648,7 +648,8 @@ class ArmLowerer:
         # The edges of leaf calls that write the word's case trail
         # (rop_record): (block, case) -> the trail number
         self.trails: dict[tuple[str, str], int] = (
-            rop_record.trail_edges(program, self.blocks, self.info.order)
+            rop_record.trail_edges(program, self.blocks, self.info.order,
+                                   self.info.origin)
             if isinstance(arm, Arm) and arm.completion is None and not arm.observes
             else {})
 

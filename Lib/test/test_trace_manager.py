@@ -480,8 +480,12 @@ class TestEndToEnd(unittest.TestCase):
                 return aborts.get("leaves", 0), aborts.get("refused", 0)
 
             before = counts()
+            # The driver's own loops iterate ranges: a tuple's IterOpen
+            # adapts to IterOpen.Indexed, whose admission is not declared
+            # (iter_by_index decides nothing), and a log of its generic word
+            # taken before it adapts is refused
             for _ in range(60):
-                for k in (1, 2, 3):
+                for k in range(1, 4):
                     assert nested(10, k) == 10 * (k * (k - 1) // 2 - 1)
             after = counts()
             print((after[0] - before[0], after[1] - before[1],

@@ -89,7 +89,7 @@ from rop_model import (RESULT_CASE, ArrayKind, Cases, Extern, FactUse, GuardedKi
                        InlineKind, Layout, LayoutField, LayoutRef, LayoutType, PtrKind, ScalarType,
                        SchemaType, Type, WordKind, WrapType)
 import rop_layouts
-from rop_facts import (INT_OUTSIDE_INLINE, IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT,
+from rop_facts import (COMPACT_ASCII, EXACT_ANY_SET, INT_OUTSIDE_INLINE, IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT,
                        IS_INLINE_NUMBER, IS_OBJECT, IS_TAGGED_INDEX, NOT_NAN, PRESENT,
                        UNCOUNTED, FactT, implied)
 
@@ -617,10 +617,18 @@ class Entry:
     # Its declared `inverse(...)` (row_inverses): (the producer's op, the
     # case it follows or None, the op the fold applies or None)
     inverses: tuple[tuple[str, int | None, str | None], ...] = ()
-    requires: tuple = ()        # its required facts (row_requires)
+    requires: tuple = ()        # its required facts of operands (row_requires)
+    # Its required facts of the values in homes it takes by address
+    # (row_requires), which pass 7 proves of what the slot holds
+    home_requires: tuple = ()
+    # Its required facts that no value's facts state: relational, heap and
+    # context facts, each carried by a witness, the check that establishes
+    # it (fact texts, in declaration order: the template's witnesses)
+    witnessed: tuple[str, ...] = ()
     ensures: tuple = ()         # its result and case facts (row_ensures)
-    # Its declared facts that the trace's facts cannot state (fact texts)
-    unchecked: tuple[str, ...] = ()
+    # Its ensured facts that no value's facts state: what a case's guard
+    # establishes, which a witness may name (fact texts)
+    provides: tuple[str, ...] = ()
     # No effects, no feedback, and not a leaf unless a `pure leaf`: equal
     # operands give an equal result (jit.md 3.7), so it folds and CSEs
     pure: bool = False
@@ -722,12 +730,15 @@ class Fact(enum.IntEnum):
     INT_OUTSIDE = 8
     NOT_NAN = 9
     IMMORTAL = 10
+    COMPACT_ASCII = 11
+    EXACT_ANY_SET = 12
 
 
 FACTS = {IS_INLINE_INT: Fact.INLINE_INT, IS_INLINE_FLOAT: Fact.INLINE_FLOAT,
          IS_INLINE_NUMBER: Fact.INLINE_NUMBER, IS_OBJECT: Fact.OBJECT,
          IS_TAGGED_INDEX: Fact.TAGGED_INDEX, PRESENT: Fact.PRESENT, IS_EXACT: Fact.EXACT,
-         INT_OUTSIDE_INLINE: Fact.INT_OUTSIDE, NOT_NAN: Fact.NOT_NAN}
+         INT_OUTSIDE_INLINE: Fact.INT_OUTSIDE, NOT_NAN: Fact.NOT_NAN,
+         COMPACT_ASCII: Fact.COMPACT_ASCII, EXACT_ANY_SET: Fact.EXACT_ANY_SET}
 NAMES = {f: n for n, f in FACTS.items()}
 
 # The subject of a case's fact that is the case's payload
@@ -745,24 +756,37 @@ def type_symbol(f: FactUse) -> str | None:
 HOME_TYPES = (HandleType(Handle.Src), HandleType(Handle.Local))
 
 
-def row_requires(x: Extern) -> tuple[tuple, tuple[str, ...]]:
-    """Row x's `requires(...)` as (fact, the operand's index among the
-    copy's operands, the exact type's C symbol or None), and the texts of
-    those the trace's facts cannot state"""
+class ContractError(ValueError):
+    """A row's declared fact that neither the trace's facts nor a witness
+    carries: the generator refuses it"""
+
+
+def row_requires(x: Extern) -> tuple[tuple, tuple, tuple[str, ...]]:
+    """Row x's `requires(...)`, each fact in one of three forms: a fact of a
+    value of one operand, (fact, the operand's index among the copy's
+    operands, the exact type's C symbol or None); the same of a home the
+    row takes by address, which pass 7 proves of the value the slot holds;
+    or a witnessed fact (its text): one the trace's facts cannot state, a
+    relation, a fact of the heap or of the context, which the template
+    carries as a dependence on the check that establishes it.  A fact that
+    fits none is refused (ContractError)."""
     params = list(wired_params(x))
     wired = [p.name for p in params]
     # A row that reads the frame takes a callable's home by its address
     # (rop_templates' Arg.HOME): a fact of the value is not one of an operand
     frame_args = any(is_args(p.type) for p in params)
     by_address = {p.name for p in params if frame_args and p.type in HOME_TYPES}
-    out, unchecked = [], []
+    out, homes, witnessed = [], [], []
     for f in x.contract.requires:
-        if (f.fact in FACTS and len(f.subjects) == 1 and f.subjects[0] in wired
-                and f.subjects[0] not in by_address):
-            out.append((FACTS[f.fact], wired.index(f.subjects[0]), type_symbol(f)))
+        if f.fact in FACTS and len(f.subjects) == 1 and f.subjects[0] in wired:
+            entry = (FACTS[f.fact], wired.index(f.subjects[0]), type_symbol(f))
+            (homes if f.subjects[0] in by_address else out).append(entry)
+        elif f.fact in FACTS:
+            raise ContractError(f"{x.name}: requires {fact_text(f)}, a fact of a value that "
+                                "is not one of its operands")
         else:
-            unchecked.append(f"requires {fact_text(f)}")
-    return tuple(out), tuple(unchecked)
+            witnessed.append(fact_text(f))
+    return tuple(out), tuple(homes), tuple(witnessed)
 
 
 def case_names(x: Extern) -> list[str]:
@@ -777,7 +801,9 @@ def row_ensures(x: Extern) -> tuple[tuple, tuple[str, ...]]:
     symbol or None): the subject RESULT is the case's payload, which the
     fact holds of whenever the row gives it; an operand's index is a fact
     the case's guard establishes of the operand.  With the texts of those
-    the trace's facts cannot state."""
+    the trace's facts cannot state: the case is their witness (a relation,
+    a heap or context fact).  A fact of a value that is neither the
+    payload nor an operand is refused (ContractError)."""
     wired = [p.name for p in wired_params(x)]
     names = case_names(x)
     payload = {RESULT_CASE: RESULT_CASE}
@@ -792,9 +818,12 @@ def row_ensures(x: Extern) -> tuple[tuple, tuple[str, ...]]:
                 subject = RESULT
             elif f.subjects[0] in wired:
                 subject = wired.index(f.subjects[0])
-        if f.fact not in FACTS or subject is None:
-            unchecked.append(f"ensures {ef.edge}.{fact_text(f)}")
+        if f.fact not in FACTS:
+            unchecked.append(f"{ef.edge}.{fact_text(f)}")
             continue
+        if subject is None:
+            raise ContractError(f"{x.name}: ensures {ef.edge}.{fact_text(f)}, a fact of a "
+                                "value that is neither the case's payload nor an operand")
         out.append((names.index(ef.edge), FACTS[f.fact], subject, type_symbol(f)))
     return tuple(out), tuple(unchecked)
 
@@ -929,12 +958,13 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
             entries.append(Entry(name, (), (), None, (Rep.NONE,), effects, Lowering.NONE,
                                  **contract))
             continue
-        requires, unchecked_r = row_requires(x)
-        ensures, unchecked_e = row_ensures(x)
+        requires, home_requires, witnessed = row_requires(x)
+        ensures, provides = row_ensures(x)
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
                         tests_decide=x.test_decides, sufficient=sufficient_facts(x),
                         inverses=row_inverses(x, program),
-                        requires=requires, ensures=ensures, unchecked=unchecked_r + unchecked_e,
+                        requires=requires, home_requires=home_requires,
+                        witnessed=witnessed, ensures=ensures, provides=provides,
                         sets=allocator_set(program, allocators.get(x.name)),
                         pure=not effects and not x.contract.feedback
                         and (x.kind is not RowKind.leaf or x.pure),
@@ -966,6 +996,56 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         copies.append(copy)
     check_names(entries)
     return entries, copies, refused
+
+
+@dataclass(frozen=True)
+class ContractTest:
+    """A row whose declared contract a test checks by running the row
+    (test_trace_contracts): a leaf or primitive with `test(...) decides`, or
+    one that `ensures` facts.  tests: (fact, operand, type) whose
+    conjunction its true result implies, and when decides, is implied by;
+    ensures: (case, fact, subject, type), subject an operand or RESULT.
+    maybe: bit i, operand i is a Maybe word, which may be NULL (any other
+    word holds a value).  excluded: why the test cannot run it on borrowed
+    operands, or None."""
+    name: str
+    args: tuple[Rep, ...]
+    maybe: int
+    cases: tuple[Rep, ...]
+    owned: int
+    tests: tuple
+    decides: bool
+    requires: tuple
+    ensures: tuple
+    excluded: str | None
+
+
+def contract_tests(program: Program) -> list[ContractTest]:
+    """The test table of the declarations the trace compiler trusts"""
+    entries = {e.name: e for e in table(program)[0]}
+    rows = []
+    for x in program.externs.values():
+        if x.kind not in (RowKind.leaf, RowKind.primitive):
+            continue
+        e = entries.get(row_op_name(x))
+        if e is None or e.copy is None or not ((e.tests and e.tests_decide) or e.ensures):
+            continue
+        excluded = None
+        if e.spends:
+            excluded = "it takes the owner of an operand"
+        elif Effect.runs_python in e.effects or Effect.writes in e.effects:
+            excluded = "it writes or runs Python"
+        elif e.structs or e.out:
+            excluded = "it passes a struct by pointer"
+        elif e.fresh or e.sets:
+            excluded = "its payload is an object its caller initializes"
+        elif e.witnessed or e.home_requires:
+            excluded = "it requires a fact no operand word states"
+        maybe = sum(1 << i for i, p in enumerate(wired_params(x))
+                    if isinstance(p.type, WrapType) and p.type.wrap is Wrap.Maybe)
+        rows.append(ContractTest(e.name, e.args, maybe, e.cases, e.owned, e.tests, e.tests_decide,
+                                 e.requires, e.ensures, excluded))
+    return rows
 
 
 class OpNamesError(Exception):
@@ -1093,7 +1173,8 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               f"#define _PyTRACE_MAX_ARGS {max(len(e.args) for e in entries)}\n"
               f"#define _PyTRACE_MAX_CASES {max(len(e.cases) for e in entries)}\n"
               f"#define _PyTRACE_MAX_TESTS {max(1, *(len(e.tests) for e in entries))}\n"
-              f"#define _PyTRACE_MAX_REQUIRES {max(1, *(len(e.requires) for e in entries))}\n"
+              f"#define _PyTRACE_MAX_REQUIRES "
+              f"{max(1, *(len(e.requires) + len(e.home_requires) for e in entries))}\n"
               f"#define _PyTRACE_MAX_ENSURES {max(1, *(len(e.ensures) for e in entries))}\n"
               f"#define _PyTRACE_MAX_INVERSES {max(1, *(len(e.inverses) for e in entries))}\n"
               f"#define _PyTRACE_MAX_SUFFICIENT {max(1, *(len(e.sufficient) for e in entries))}\n"
@@ -1245,12 +1326,14 @@ def facts_mask(facts) -> str:
     return " | ".join(f"(1 << _PyTRACE_FACT_{f.name})" for f in sorted(facts)) or "0"
 
 
-def requires_text(requires) -> str:
-    if not requires:
+def requires_text(requires, homes=()) -> str:
+    """The required facts of operands, then those of homes by address"""
+    rows = [(r, 0) for r in requires] + [(r, 1) for r in homes]
+    if not rows:
         return "{{0}}"
     return "{" + ", ".join(
-        f"{{_PyTRACE_FACT_{f.name}, {i}, {f'(const void *)&{ty}' if ty else 'NULL'}}}"
-        for f, i, ty in requires) + "}"
+        f"{{_PyTRACE_FACT_{f.name}, {i}, {f'(const void *)&{ty}' if ty else 'NULL'}, {home}}}"
+        for (f, i, ty), home in rows) + "}"
 
 
 def ensures_text(ensures) -> str:
@@ -1312,7 +1395,8 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
                   f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {e.dead_frame}, {int(e.nodrain)}, '
                   f'{sets_text(e.sets)}, '
-                  f'{len(e.requires)}, {requires_text(e.requires)}, '
+                  f'{len(e.requires) + len(e.home_requires)}, '
+                  f'{requires_text(e.requires, e.home_requires)}, {len(e.witnessed)}, '
                   f'{len(e.ensures)}, {ensures_text(e.ensures)}, '
                   f'{e.structs:#x}, {size_text(e.struct)}, {size_text(e.out)}, '
                   f'{e.held[0]}, {e.held[1]}, '
@@ -1353,9 +1437,10 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     if refused:
         out.write("\n/* Rows with no lowering:\n" + "\n".join(f" * {s}" for s in refused)
                   + "\n */\n")
-    unchecked = [f"{e.name}: {u}" for e in entries if e.lowering is not Lowering.NONE
-                 for u in e.unchecked]
-    if unchecked:
-        out.write("\n/* Facts of lowered rows that the trace's facts do not state, so the\n"
-                  " * trace verifier does not check them:\n"
-                  + "\n".join(f" * {s}" for s in unchecked) + "\n */\n")
+    witnessed = [f"{e.name}: requires {w}" for e in entries
+                 if e.lowering is not Lowering.NONE for w in e.witnessed]
+    if witnessed:
+        out.write("\n/* Requirements of lowered rows that no value's facts state: the\n"
+                  " * template names the check that establishes each (its witness),\n"
+                  " * and pass 7 proves that check before the row:\n"
+                  + "\n".join(f" * {s}" for s in witnessed) + "\n */\n")

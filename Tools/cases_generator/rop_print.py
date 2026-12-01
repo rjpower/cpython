@@ -12,7 +12,7 @@ from typing import Iterable
 
 from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, TestKind
 from rop_facts import fact_text
-from rop_model import (OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
+from rop_model import (ADAPTS_COUNTER, OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Operand, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
                        Implication,
@@ -259,6 +259,10 @@ def _contract(c: Contract, feedback: bool, exits: bool) -> list[str]:
     if feedback or c.feedback:
         accesses = ", ".join(f"{a.mode.value}({a.field})" for a in c.feedback)
         lines.append(f"  feedback({accesses})")
+    if c.adapts == ADAPTS_COUNTER:
+        lines.append(f"  adapts({ADAPTS_COUNTER})")
+    elif c.adapts is not None:
+        lines.append(f"  adapts(quiet: {c.adapts})")
     if exits or c.exits:
         lines.append(f"  exits{_names(c.exits)}")
     if c.borrows:

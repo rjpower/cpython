@@ -39,8 +39,8 @@ from rop_cgen import ArmLowerer, Unsupported, c_type
 from rop_check import Program, expand_debts, expand_group
 from rop_expand import FlatGraph, c_name
 from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBER, IS_OBJECT,
-                       IS_TAGGED_INDEX, PRESENT)
-from rop_model import (ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Block, BoolLit, Branch, Call, CallTerm,
+                       IS_TAGGED_INDEX, PRESENT, EXACT_ANY_SET, FactT)
+from rop_model import (ADAPTS_COUNTER, ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Block, BoolLit, Branch, Call, CallTerm,
                        Cases, Each, Edge, Exit, FieldRef, Freq, GuardedKind, Goto, Guard,
                        HandleType, InlineKind, Let, Macro, Name, Nat, Null, Operand, Publish,
                        Resume, ScalarType, SchemaType, SpanLit, Target, Type, WrapType, successors,
@@ -160,6 +160,20 @@ class Untraceable(Exception):
     """Why an arm has no template"""
 
 
+class Settle(enum.IntEnum):
+    """What settles which edge of a terminator on a hot path the log took
+    (jit.md §6.3), declared on each of its edges by check_contract and
+    followed by the compiler after its proofs (a constant, a guarded
+    condition, the condition's facts)"""
+    NONE = 0        # not a terminator of a hot path
+    LIVE = 1        # one edge is neither cold nor a miss
+    FOLD = 2        # constants, immediates and feedback fold it
+    CHECKED = 3     # a check before it made its condition true
+    TRAIL = 4       # the case trail the word logged
+    EXIT = 5        # the arm exits it reaches, by the following word
+    FACTS = 6       # a test declared `decides`, of logged operands
+
+
 @dataclass
 class Op:
     code: Code
@@ -182,6 +196,7 @@ class TplEdge:
     trail: int
     exits: int
     implicit: bool = False       # the generated allocation-failure edge
+    settle: Settle = Settle.NONE  # what settles it (check_contract)
 
 
 @dataclass
@@ -237,6 +252,16 @@ class Template:
     # A candidate's admission: (Fact, operand position, the exact type's C
     # symbol or None), from rop_record.admission_facts
     admits: list[tuple] = field(default_factory=list)
+    # Whether the admission facts decide the candidate's guards
+    # (admission_decided): only then do logged facts select it
+    decided: bool = False
+    # The witness of each witnessed requirement of a row op (rop_trace_ops
+    # .Entry.witnessed): (the op, its index among the template's ops; the
+    # Bool the check tested, an arg; the truth the check established)
+    witnesses: list[tuple] = field(default_factory=list)
+    # The witnessed requirements of rows on hot paths that no check in the
+    # arm establishes (Builder.find_witnesses): the generator refuses them
+    unwitnessed: list[str] = field(default_factory=list)
 
 
 class Pool:
@@ -281,11 +306,10 @@ def result_kinds(x) -> dict[str, int]:
 
 
 def counter_only(program: Program, callee: str) -> bool:
-    """Whether a leaf's feedback is the word's counter alone (@tick): it
-    schedules adaptation and adapts nothing"""
+    """Whether a leaf declares `adapts(counter)` (@tick): it schedules
+    adaptation and adapts nothing"""
     x = program.externs.get(callee)
-    return (x is not None and x.kind is RowKind.leaf and bool(x.contract.feedback)
-            and all(a.field == "counter" for a in x.contract.feedback))
+    return x is not None and x.contract.adapts == ADAPTS_COUNTER
 
 
 def adaptation_ticks(program: Program, fg: FlatGraph) -> set[str]:
@@ -325,6 +349,10 @@ class Builder:
         self.trails = self.low.trails
         self.ticks = adaptation_ticks(self.program, self.fg)
         self.block_index: dict[str, int] = {}
+        # The flat points of the rows with witnessed requirements, and the
+        # arg each cf.Check tests, by flat point (find_witnesses)
+        self.witnessed_rows: list[tuple[Op, str, int, object, tuple]] = []
+        self.checks: dict[tuple[str, int], tuple[Arg, int]] = {}
 
     # Values and operands
 
@@ -1054,6 +1082,7 @@ class Builder:
                         new = self.lower_let(st)
                     elif isinstance(st, Guard):
                         new = [Op(Code.CHECK, args=[self.arg(st.cond)])]
+                        self.checks[(label, i)] = new[0].args[0]
                     elif isinstance(st, Publish):
                         new = self.lower_publish(st, label, i)
                     elif isinstance(st, Each):
@@ -1065,17 +1094,95 @@ class Builder:
                 for op in new:
                     op.loc = loc
                 ops.extend(new)
-                if new and new[-1].code is Code.CHECK:
-                    pass
+                if isinstance(st, Let) and new and new[-1].code is Code.OP:
+                    self.note_row(new[-1], label, i, st.value.callee, st.value.args)
             try:
                 term = self.lower_term(label)
             except (Untraceable, Unsupported) as e:
                 term = [self.unsupported(str(e))]
+            t = self.term_of(label)
+            if term and term[-1].code is Code.CASES and isinstance(t, CallTerm):
+                self.note_row(term[-1], label, len(b.stmts), t.callee, t.args)
             for op in term:
                 op.loc = loc
             ops.extend(term)
             tpl.blocks[self.block_index[label]].ops = ops
+        self.find_witnesses()
         return tpl
+
+    # Witnesses (jit.md 3.2): the check that establishes each requirement
+    # of a row that no value's facts state
+
+    def note_row(self, op: Op, label: str, index: int, callee: str, args) -> None:
+        x = self.program.externs.get(callee)
+        if x is None or op.op != rop_trace_ops.op_id(rop_trace_ops.row_op_name(x)):
+            return
+        facts = [f for f in x.contract.requires if f.fact not in rop_trace_ops.FACTS]
+        if facts:
+            self.witnessed_rows.append((op, label, index, x, tuple(args)))
+
+    def find_witnesses(self) -> None:
+        """For each witnessed requirement of a row, the check that
+        establishes it: walking back from the row along the flat graph's
+        dominating points (one predecessor at a time), the statement or
+        edge after which the verifier first proves the fact of the row's
+        operands.  A cf.Check gives its Bool, true; a cf.Branch's edge its
+        condition and the edge's truth.  Anything else (a select item, a
+        case's ensures, a join) is no witness the trace can carry."""
+        if not self.witnessed_rows:
+            return
+        preds: dict[str, list[str]] = {}
+        for lab in self.block_index:
+            for succ in successors(self.term_of(lab)):
+                preds.setdefault(succ, []).append(lab)
+        index = {}
+        for b in self.tpl.blocks:
+            for op in b.ops:
+                index[id(op)] = len(index)
+        for op, label, at, x, args in self.witnessed_rows:
+            names = {p.name: a.name for p, a in zip(x.params, args) if isinstance(a, Name)}
+            for f in x.contract.requires:
+                if f.fact in rop_trace_ops.FACTS:
+                    continue
+                text = f"{x.name}: requires {rop_trace_ops.fact_text(f)}"
+                if not all(s in names for s in f.subjects):
+                    self.tpl.unwitnessed.append(f"{text}, of a value that is not a name")
+                    continue
+                found = self.witness_of(f, [names[s] for s in f.subjects], label, at, preds)
+                if found is None:
+                    self.tpl.unwitnessed.append(f"{text} at ^{label}: no check in the arm "
+                                                "establishes it")
+                    continue
+                self.tpl.witnesses.append((index[id(op)], found[0], found[1]))
+
+    def witness_of(self, f, subjects: list[str], label: str, at: int,
+                   preds: Mapping[str, list[str]]) -> tuple[tuple[Arg, int], int] | None:
+        def holds(lab: str, j: int) -> bool:
+            pf = self.fg.facts_at((lab, (j,)))
+            return FactT(f.fact, f.type_arg,
+                         tuple(pf.canonical(s) for s in subjects)) in pf.facts
+
+        if not holds(label, at):
+            return None
+        lab, j = label, at
+        while True:
+            for k in range(j - 1, -1, -1):
+                if not holds(lab, k):
+                    check = self.checks.get((lab, k))
+                    return None if check is None else (check, 1)
+            ps = preds.get(lab, [])
+            if len(ps) != 1:
+                return None
+            p = ps[0]
+            n = len(self.fg.blocks[p].stmts)
+            if not holds(p, n):
+                t = self.term_of(p)
+                if not isinstance(t, Branch) or t.if_true.target is None or \
+                        t.if_false.target is None or \
+                        t.if_true.target.label == t.if_false.target.label:
+                    return None
+                return (self.arg(t.cond), int(t.if_true.target.label == lab))
+            lab, j = p, n
 
     def reachable(self) -> list[str]:
         seen: set[str] = set()
@@ -1134,7 +1241,7 @@ def term_edges_of(tpl: Template, op: Op) -> list[TplEdge]:
 class ContractInput:
     program: Program
     logged: frozenset[int]            # the positions of the logged operands
-    tests: Mapping[str, tuple]        # op id -> its test facts
+    tests: Mapping[str, tuple]        # op id -> its test facts, of a row declared `decides`
     pure: frozenset[str]              # op ids that fold on constants
     python: frozenset[str] = frozenset()  # op ids of rows that run Python, poll or bind a frame
 
@@ -1313,7 +1420,8 @@ def checked_tests(tpl: Template, blocks: list[int], keys: dict[int, tuple]
 
 
 def check_contract(tpl: Template, inp: ContractInput) -> str | None:
-    """Why a case edge of the template's hot paths is not settled, or None"""
+    """Declare what settles each edge of the template's hot paths (Settle,
+    on the edge), or say why one is not settled: the log contract"""
     static = static_values(tpl, inp)
     root = roots(tpl)
     defs = definitions(tpl)
@@ -1325,33 +1433,43 @@ def check_contract(tpl: Template, inp: ContractInput) -> str | None:
         if term.code not in (Code.BRANCH, Code.CASES):
             continue
         edges = term_edges_of(tpl, term)
-        # An edge whose every path misses is not the logged path of a word
-        # that went on: the trace guards against it
-        live = [e for e in edges if e.freq != FREQ[Freq.cold] and e.block != NO_BLOCK
-                and not e.implicit and e.exits != int(Exits.MISS)]
-        if len(live) < 2:
-            continue
-        if folds(term, static, inp):
-            continue
-        if all(e.trail != NO_TRAIL for e in live):
-            continue
-        if term.code is Code.BRANCH and term.args[0][0] is Arg.VALUE and \
-                keys.get(term.args[0][1]) in checked[b]:
-            # A test that a check before it made true: the guard rule's
-            continue
-        sets = [e.exits & ~int(Exits.MISS) for e in live]
-        if all(s and s & t == 0 for i, s in enumerate(sets) for t in sets[i + 1:]):
-            continue
-        cond = defs.get(term.args[0][1]) if term.code is Code.BRANCH else term
-        if cond is not None and cond.code in (Code.OP, Code.CASES) and cond.op in inp.tests:
-            facts = inp.tests[cond.op]
-            subjects = [cond.args[i] for _, i, _ in facts if i < len(cond.args)]
-            if facts and all(a[0] is Arg.VALUE and root.get(a[1]) in inp.logged
-                             for a in subjects):
-                continue
-        where = tpl.blocks[b].label
-        return f"the case edge at ^{where} is not settled by the log"
+        source = settle_source(tpl, term, edges, b, inp, static, root, defs, keys, checked)
+        if source is Settle.NONE:
+            return f"the case edge at ^{tpl.blocks[b].label} is not settled by the log"
+        for e in edges:
+            e.settle = source
     return None
+
+
+def settle_source(tpl, term, edges, b, inp, static, root, defs, keys, checked) -> Settle:
+    """What settles the edges of hot terminator term in block b"""
+    # An edge whose every path misses is not the logged path of a word
+    # that went on: the trace guards against it
+    live = [e for e in edges if e.freq != FREQ[Freq.cold] and e.block != NO_BLOCK
+            and not e.implicit and e.exits != int(Exits.MISS)]
+    if len(live) < 2:
+        return Settle.LIVE
+    if folds(term, static, inp):
+        return Settle.FOLD
+    if all(e.trail != NO_TRAIL for e in live):
+        return Settle.TRAIL
+    if term.code is Code.BRANCH and term.args[0][0] is Arg.VALUE and \
+            keys.get(term.args[0][1]) in checked[b]:
+        # A test that a check before it made true: the guard rule's
+        return Settle.CHECKED
+    sets = [e.exits & ~int(Exits.MISS) for e in live]
+    if all(s and s & t == 0 for i, s in enumerate(sets) for t in sets[i + 1:]):
+        return Settle.EXIT
+    # A test whose declared facts decide it, of operands the log records:
+    # necessary facts alone would choose a path that may exit every time
+    cond = defs.get(term.args[0][1]) if term.code is Code.BRANCH else term
+    if cond is not None and cond.code in (Code.OP, Code.CASES) and cond.op in inp.tests:
+        facts = inp.tests[cond.op]
+        subjects = [cond.args[i] for _, i, _ in facts if i < len(cond.args)]
+        if facts and all(a[0] is Arg.VALUE and root.get(a[1]) in inp.logged
+                         for a in subjects):
+            return Settle.FACTS
+    return Settle.NONE
 
 
 def after_python(tpl: Template, inp: ContractInput) -> set[int]:
@@ -1402,8 +1520,10 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
 # Inputs from the declarations
 
 def test_facts(entries) -> dict[str, tuple]:
-    """For each op with declared test facts, the facts (rop_trace_ops.test_facts)"""
-    return {rop_trace_ops.op_id(e.name): e.tests for e in entries if e.tests}
+    """For each op declared `test(...) decides`, its facts
+    (rop_trace_ops.test_facts): what settles a branch on it from the log"""
+    return {rop_trace_ops.op_id(e.name): e.tests for e in entries
+            if e.tests and e.tests_decide}
 
 
 def pure_ops(program: Program, table) -> frozenset[str]:
@@ -1467,6 +1587,8 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
                                   strings)
             tpl.reason = why or ""
         tpl.traceable = not tpl.reason
+        if tpl.traceable and tpl.unwitnessed:
+            raise rop_trace_ops.ContractError("; ".join(tpl.unwitnessed))
         tpl.candidates = [f"ROP_HANDLER_{c.replace('.', '_')}"
                           for c in rop_record.candidate_arms(program, arm, products.lowered)]
         out.append(tpl)
@@ -1476,12 +1598,56 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
     for tpl in out:
         if f"ROP_HANDLER_{tpl.arm.replace('.', '_')}" not in named:
             continue
-        for fact, ty, position in rop_record.admission_facts(program, program.arms[tpl.arm]):
-            if fact in rop_trace_ops.FACTS:
+        arm = program.arms[tpl.arm]
+        tpl.decided = admission_decided(program, arm)
+        for fact, ty, position in rop_record.admission_facts(program, arm):
+            if fact in LOGGED_FACTS:
                 tpl.admits.append((rop_trace_ops.FACTS[fact], position,
                                    ty.value if ty is not None else None))
     info = {"tests": tests, "pure": pure, "kind_guards": kind_guards(program, table)}
     return out, pool, info
+
+
+def admission_decided(program: Program, arm: Arm) -> bool:
+    """Whether a candidate's admission is decided by declared facts (jit.md
+    §6.3): every cf.Check of its entry block tests the result of a row or
+    macro declared `test(...) decides`.  The facts the log records among
+    them (LOGGED_FACTS, the template's admits) select the candidate; the
+    others (a bound, a str's layout) stay its runtime guards, as does a
+    check of a computed value that declares no fact.  A check of an operand
+    with no deciding facts (a leaf type test that declares none, or facts
+    only necessary) leaves the candidate unselectable by facts, and the
+    generic word stays."""
+    entry = arm.graph.blocks[0]
+    lets = {st.name: st.value for st in entry.stmts if isinstance(st, Let)}
+    operand_of = rop_record.operand_roots(arm)
+    homes = {o.operand for o in rop_record.read_operands(program, arm)}
+    for st in entry.stmts:
+        if not isinstance(st, Guard):
+            continue
+        call = lets.get(st.cond.name) if isinstance(st.cond, Name) else None
+        if call is None:
+            return False
+        callee = program.macros.get(call.callee) or program.externs.get(call.callee)
+        if callee is None:
+            return False
+        if callee.test:
+            if not callee.test_decides:
+                return False
+            continue
+        # A check that declares no fact: a test of the word's operand that
+        # says nothing of it (a leaf type test) leaves the admission
+        # undecided; one of a value it computed (a divisor's range) is a
+        # runtime guard
+        if any(isinstance(a, Name) and operand_of(a.name) in homes for a in call.args):
+            return False
+    return True
+
+
+# The facts of a value that a log entry records of an operand (its tag
+# class and an object's type; trace_compile.c fact_holds)
+LOGGED_FACTS = frozenset({IS_INLINE_INT, IS_INLINE_FLOAT, IS_INLINE_NUMBER, IS_OBJECT,
+                          IS_TAGGED_INDEX, PRESENT, IS_EXACT, EXACT_ANY_SET})
 
 
 # The product
@@ -1523,6 +1689,7 @@ typedef struct {
     uint8_t trail;          // the case trail's number, or _PyTRACE_TPL_NO_TRAIL
     uint8_t exits;          // _PyTRACE_TPLEXIT_* that the edge reaches
     uint8_t implicit;       // the generated allocation-failure edge
+    uint8_t settle;         // _PyTRACE_SETTLE_*: what settles its terminator
 } _PyTraceTplEdge;
 
 typedef struct {
@@ -1557,6 +1724,15 @@ typedef struct {
     uint16_t parent;
 } _PyTraceTplLoc;
 
+/* The witness of a witnessed requirement of row op `op` (an index among the
+ * template's ops): the Bool `by` that a check established with truth want,
+ * on which the row's instruction depends (_PyTraceDep) */
+typedef struct {
+    uint16_t op;
+    uint8_t want;
+    _PyTraceTplArg by;
+} _PyTraceTplWitness;
+
 /* A fact that a candidate arm's guards require of a logged operand before
  * the arm goes on (rop_record.admission_facts): a generic word's candidate
  * is admitted only if the word's logged facts do not contradict it */
@@ -1572,12 +1748,14 @@ typedef struct {
     uint8_t backedge;
     uint8_t calls;          // it calls a row that runs Python or switches frames
     uint8_t enters;         // it declares an enter exit: a call word
+    uint8_t decided;        // its admits decide its guards (admission_decided)
     uint8_t member;         // a member arm: the operand its member fixes, else 0xFF
     uint16_t member_value;  // the constant of that member
     uint16_t reason;        // the string saying why it is not traceable
     uint16_t size;          // words of the instruction, 0 if variable
-    uint16_t nblocks, nvalues, noperands, ncands, nadmits;
-    uint32_t ops, args, edges, blocks, params, values, operands, locs, cands, admits;
+    uint16_t nblocks, nvalues, noperands, ncands, nadmits, nwitnesses;
+    uint32_t ops, args, edges, blocks, params, values, operands, locs, cands, admits,
+             witnesses;
 } _PyTraceTpl;
 """
 
@@ -1592,13 +1770,14 @@ def write_enum(out: TextIO, prefix: str, members) -> None:
 def write_templates(out: TextIO, products, sources: list[str]) -> None:
     write_header(__file__, sources, out)
     tpls, pool, info = build_all(products)
-    ops, args, edges, blocks, params, values, operands, locs, cands, admits = (
-        [] for _ in range(10))
+    ops, args, edges, blocks, params, values, operands, locs, cands, admits, witnesses = (
+        [] for _ in range(11))
     heads = []
     for t in tpls:
         head = {"ops": len(ops), "args": len(args), "edges": len(edges), "blocks": len(blocks),
                 "params": len(params), "values": len(values), "operands": len(operands),
-                "locs": len(locs), "cands": len(cands), "admits": len(admits)}
+                "locs": len(locs), "cands": len(cands), "admits": len(admits),
+                "witnesses": len(witnesses)}
         heads.append((t, head))
         cands.extend(t.candidates)
         admits.extend(f"{{_PyTRACE_FACT_{f.name}, {pos}, "
@@ -1609,11 +1788,12 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
         # runs a call residually (trace_compile.c's residual calls)
         if not walked_template(t):
             continue
+        witnesses.extend(f"{{{op}, {want}, {arg_text(by)}}}" for op, by, want in t.witnesses)
         for e in t.edges:
             first = len(args) - head["args"]
             args.extend(e.args)
             edges.append(f"{{{e.block}, {first}, {len(e.args)}, {e.freq}, {e.resume}, "
-                         f"{e.trail}, {e.exits}, {int(e.implicit)}}}")
+                         f"{e.trail}, {e.exits}, {int(e.implicit)}, {int(e.settle)}}}")
         for b in t.blocks:
             first_op = len(ops) - head["ops"]
             first_param = len(params) - head["params"]
@@ -1639,6 +1819,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     write_enum(out, "_PyTRACE_TPL_", Code)
     write_enum(out, "_PyTRACE_TPLARG_", Arg)
     write_enum(out, "_PyTRACE_TPLEXIT_", Exits)
+    write_enum(out, "_PyTRACE_SETTLE_", Settle)
     out.write("enum {\n" + "".join(f"    _PyTRACE_TPLOPD_{k} = {i},\n" for i, k in
                                    enumerate(OPERAND_KINDS)) + "};\n\n")
     out.write(f"#define _PyTRACE_TPL_EXIT_RAISE {EXIT_RAISE}\n"
@@ -1677,7 +1858,8 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
               ("uint16_t", "_PyTrace_TplValues"),
               ("_PyTraceTplOperand", "_PyTrace_TplOperands"),
               ("_PyTraceTplLoc", "_PyTrace_TplLocs"), ("uint16_t", "_PyTrace_TplCandidates"),
-              ("_PyTraceTplAdmit", "_PyTrace_TplAdmits")]
+              ("_PyTraceTplAdmit", "_PyTrace_TplAdmits"),
+              ("_PyTraceTplWitness", "_PyTrace_TplWitnesses")]
     for ctype, name in tables:
         out.write(f"extern const {ctype} {name}[];\n")
     out.write("extern const _PyTraceTpl _PyTrace_Templates[ROP_NUM_ARMS];\n\n"
@@ -1703,19 +1885,20 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     table_of("_PyTraceTplLoc", "_PyTrace_TplLocs", locs)
     table_of("uint16_t", "_PyTrace_TplCandidates", cands)
     table_of("_PyTraceTplAdmit", "_PyTrace_TplAdmits", admits)
+    table_of("_PyTraceTplWitness", "_PyTrace_TplWitnesses", witnesses)
     out.write("const _PyTraceTpl _PyTrace_Templates[ROP_NUM_ARMS] = {\n")
     for t, h in heads:
         walked = walked_template(t)
         out.write(f"    [{t.handler} - ROP_FIRST_HANDLER] = {{\"{t.arm}\", {int(t.traceable)}, "
-                  f"{int(t.backedge)}, {int(t.calls)}, {int(t.enters)}, "
+                  f"{int(t.backedge)}, {int(t.calls)}, {int(t.enters)}, {int(t.decided)}, "
                   f"{t.member if walked else 0xFF}, "
                   f"{t.member_value}, {pool.string(t.reason)}, {t.size}, "
                   f"{len(t.blocks) if walked else 0}, {len(t.reps) if walked else 0}, "
                   f"{len(t.operands) if walked else 0}, {len(t.candidates)}, "
-                  f"{len(t.admits)}, "
+                  f"{len(t.admits)}, {len(t.witnesses) if walked else 0}, "
                   f"{h['ops']}, {h['args']}, {h['edges']}, {h['blocks']}, {h['params']}, "
                   f"{h['values']}, {h['operands']}, {h['locs']}, {h['cands']}, "
-                  f"{h['admits']}}},\n")
+                  f"{h['admits']}, {h['witnesses']}}},\n")
     out.write("};\n\n#endif  // _PyTRACE_TPL_TABLES\n\n")
     out.write("/* The kind guard of each tag class: the row and its arity */\n")
     for tag, (op, n) in info["kind_guards"].items():

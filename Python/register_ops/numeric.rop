@@ -300,6 +300,7 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cases(run(), cold changed(%t: Ticket<Binary>))
   effects(reads, writes(BinaryEntry.*, Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
@@ -654,6 +655,7 @@ macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cases(run(), cold changed(%t: Ticket<Binary>))
   effects(reads, writes(BinaryEntry.*, Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample

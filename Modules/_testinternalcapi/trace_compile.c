@@ -284,6 +284,38 @@ saved_with_case(PyObject *op, PyObject *args)
     return copy;
 }
 
+/* log.with_arm(entry, arm) -> a copy whose entry ran arm instead: a word
+   of the same family (its generic arm, so that the compiler chooses among
+   its candidates by the logged facts) */
+static PyObject *
+saved_with_arm(PyObject *op, PyObject *args)
+{
+    SavedLog *self = (SavedLog *)op;
+    int k;
+    PyObject *name;
+    if (!PyArg_ParseTuple(args, "iU", &k, &name)) {
+        return NULL;
+    }
+    const _PyTraceLogEntry *e = entry_at(self, k);
+    if (e == NULL) {
+        return NULL;
+    }
+    int handler = handler_named(name);
+    if (handler < 0) {
+        return NULL;
+    }
+    if (!is_arm(e->arm) || _PyRop_Arms[handler - ROP_FIRST_HANDLER].family !=
+                           _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].family) {
+        PyErr_SetString(PyExc_ValueError, "the arm is not of the entry's family");
+        return NULL;
+    }
+    PyObject *copy = saved_from(self->log, self->log->nentries);
+    if (copy != NULL) {
+        ((SavedLog *)copy)->log->entries[k].arm = (uint16_t)handler;
+    }
+    return copy;
+}
+
 /* log.cut(k) -> a copy holding entries 0..k only: it no longer closes */
 static PyObject *
 saved_cut(PyObject *op, PyObject *arg)
@@ -304,6 +336,7 @@ static PyMethodDef saved_methods[] = {
     {"cases", saved_cases, METH_NOARGS},
     {"with_fact", (PyCFunction)(void (*)(void))saved_with_fact, METH_VARARGS | METH_KEYWORDS},
     {"with_case", saved_with_case, METH_VARARGS},
+    {"with_arm", saved_with_arm, METH_VARARGS},
     {"cut", saved_cut, METH_O},
     {NULL},
 };

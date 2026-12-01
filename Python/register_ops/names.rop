@@ -159,6 +159,7 @@ macro fb.AdaptBeforeUseGlobal(%f: Fb<Global>, %n: Name)
   cases(run(), cold changed(%t: Ticket<Global>))
   effects(reads, writes(Code.*, Dict.watcher_tag, DictKeys.version, GlobalEntry.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample

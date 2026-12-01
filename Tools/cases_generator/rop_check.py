@@ -31,7 +31,7 @@ from rop_catalog import (CALLEE_TAKERS, HEAD_FLAG_ENUMS, HOME_HANDLES, HOME_PERM
                          Effect, ExcRole, ExitKind, FieldKind, FrameRole, Handle, PcRole,
                          Region, RowKind, Scalar, Schema, SchemaCtor, Select, Slot, TestKind,
                          Wrap)
-from rop_model import (Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (ADAPTS_COUNTER, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
                        EnumType, Exit, Operand, Extern, FactUse, Family, Goto, Graph,
@@ -1372,6 +1372,50 @@ def check_constant(c: Checker, x: Extern) -> None:
         c.report(x.c.span, x.name, f"const {x.name}: {v} does not fit {type_text(t)}")
 
 
+def adaptation_shape(result: Result, contract: Contract) -> str | None:
+    """The quiet case of a definition shaped as an adaptation: it writes the
+    word's feedback and has one case that is not cold and has no payload"""
+    if not isinstance(result, Cases):
+        return None
+    if not any(a.mode is AccessMode.write for a in contract.feedback):
+        return None
+    quiet = [k for k in result.cases if k.freq is not Freq.cold and not k.params]
+    return quiet[0].name if len(quiet) == 1 else None
+
+
+def counter_shape(contract: Contract) -> bool:
+    """Whether a definition's feedback is the word's counter alone"""
+    return bool(contract.feedback) and all(a.field == "counter" for a in contract.feedback)
+
+
+def check_adapts(c: Checker, definition: str, result: Result, contract: Contract,
+                 leaf: bool) -> None:
+    """The declared adaptation role against the body's shape (jit.md §6.3):
+    the record and the trace compiler read the declaration, so a definition
+    of the shape declares it and a declaration states the shape"""
+    role = contract.adapts
+    if role == ADAPTS_COUNTER:
+        if not leaf or not counter_shape(contract):
+            c.report(contract.span, definition, "adapts(counter) is a leaf's whose feedback "
+                     "is the word's counter alone")
+        return
+    if role is not None:
+        shape = adaptation_shape(result, contract)
+        if leaf:
+            c.report(contract.span, definition, "adapts(quiet: ...) is an adaptation macro's")
+        elif shape != role:
+            c.report(contract.span, definition, f"adapts(quiet: {role}): an adaptation "
+                     "writes the word's feedback and leaves by one case that is not cold "
+                     f"and has no payload, its quiet case ({shape or 'none here'})")
+        return
+    if leaf and counter_shape(contract):
+        c.report(contract.span, definition, "a leaf whose feedback is the word's counter "
+                 "alone schedules adaptation: declare adapts(counter)")
+    elif not leaf and (shape := adaptation_shape(result, contract)) is not None:
+        c.report(contract.span, definition, "a macro that writes the word's feedback and "
+                 f"leaves quietly by {shape} adapts: declare adapts(quiet: {shape})")
+
+
 def same_kind(a: Type, b: Type) -> bool:
     """Whether a value of type a stands for one of type b: equal types, or
     two handles (an owner passes where a borrow is wanted)"""
@@ -1437,6 +1481,7 @@ def check_extern(c: Checker, x: Extern) -> None:
     if x.kind is RowKind.constant:
         check_constant(c, x)
         return
+    check_adapts(c, x.name, x.result, x.contract, x.kind is RowKind.leaf)
     check_params(c, x.params, x.name)
     check_result(c, x.result, x.name, x.params)
     check_contract(c, x.contract, x.name, x.params, result_cases(x.result), False,
@@ -1700,6 +1745,7 @@ def check_macro(c: Checker, m: Macro) -> None:
     check_no_dst(c, m.params, m.name)
     check_result(c, m.result, m.name, m.params)
     check_contract(c, m.contract, m.name, m.params, result_cases(m.result), False)
+    check_adapts(c, m.name, m.result, m.contract, False)
     if m.test:
         if not (isinstance(m.result, Returns) and m.result.type == BOOL):
             c.report(m.span, m.name, "test(...) is the true result of a -> Bool macro")

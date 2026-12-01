@@ -212,13 +212,20 @@ typedef struct {
      * which the verifier proves.  ensures: what case `case` guarantees of
      * subject, its payload (_PyTRACE_FACT_RESULT) whenever the row gives
      * it, or an operand, which the case's fused guard establishes from the
-     * instruction on.  A fact of a type, EXACT, names it. */
+     * instruction on.  A fact of a type, EXACT, names it.  A required fact
+     * of a home the row takes by address (push_plan's callable, `home`) is
+     * of the value the slot holds, which pass 7 proves.  nwitness: the
+     * requirements no value's facts state (a relation, a heap or context
+     * fact), each of which the instruction depends on a check for
+     * (_PyTraceDep, from the template's witnesses). */
     uint8_t nrequires;
     struct {
         uint8_t fact;       // _PyTRACE_FACT_*
         uint8_t arg;        // the operand it is of
         const void *type;   // EXACT: the type object
+        uint8_t home;       // arg is a home's address: the fact is of its value
     } requires[_PyTRACE_MAX_REQUIRES];
+    uint8_t nwitness;
     uint8_t nensures;
     struct {
         uint8_t ncase;      // the case that ensures it
@@ -430,6 +437,17 @@ typedef struct {
     uint32_t cont;          // CONT: its _PyTraceIR.conts entry
 } _PyTraceSnap;
 
+/* A row's dependence on the check that establishes one of its witnessed
+ * requirements (_PyTraceOpInfo.nwitness): instruction at needs Bool by to
+ * have truth want there, as an elided guard would (jit.md 3.2, 6.7).  The
+ * verifier proves it as it proves an elided guard, so a pass that moves the
+ * row must keep it after its check. */
+typedef struct {
+    uint32_t at;
+    _PyTraceRef by;
+    uint8_t want;
+} _PyTraceDep;
+
 /* A guard that the optimizer removed because an earlier one proves it: at
  * is the instruction it would have preceded, cond the Bool it tested and
  * want the truth it required.  The verifier checks that the facts behind it
@@ -483,6 +501,9 @@ typedef struct _PyTraceIR {
     uint32_t ncont_values, cont_values_cap;
     _PyTraceElided *elided;
     uint32_t nelided, elided_cap;
+    /* The rows' witnesses, in the order of their instructions */
+    _PyTraceDep *deps;
+    uint32_t ndeps, deps_cap;
     /* The codes of its logical frames, the root's first
      * (PyCodeObject *, borrowed: the log holds them while it compiles; a
      * compiled trace holds the others, the codes it inlines) */
@@ -575,6 +596,10 @@ PyAPI_FUNC(int) _PyTraceIR_Continue(_PyTraceIR *ir, uint16_t snap, const _PyTrac
 /* Record a guard that cond is want, removed before the next instruction;
  * -1 with ir->error set on failure */
 PyAPI_FUNC(int) _PyTraceIR_Elide(_PyTraceIR *ir, _PyTraceRef cond, int want);
+
+/* Record that instruction at, a row, depends on Bool by having truth want
+ * (its witness); -1 with ir->error set on failure */
+PyAPI_FUNC(int) _PyTraceIR_Depend(_PyTraceIR *ir, uint32_t at, _PyTraceRef by, int want);
 
 /* The case that an instruction follows: of an op with cases, its `ncase`;
  * else 0.  For code that reads every op alike (an op's view names it). */

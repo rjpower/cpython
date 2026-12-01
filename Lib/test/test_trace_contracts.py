@@ -1,0 +1,482 @@
+"""The declarations the trace compiler trusts, tested by running the rows.
+
+The generator's contract table (rop_trace_ops.contract_tests) names every
+leaf or primitive with `test(...) decides` and every one that `ensures`
+facts.  Each row runs through its evaluation adapter, the one the log
+compiler's fold calls, on a corpus of operands, and its declared facts are
+checked against facts that Python evaluates on its own: a true test implies
+its facts, a deciding test's facts imply true, and each ensured fact holds
+of its subject when the row takes the fact's case (jit.md §3.2).
+
+The trace compiler also expands a candidate arm in place of a generic word
+when the logged facts admit it (jit.md §6.3).  For every candidate of a
+generic word with an immediate member (rop_record's candidate tables and
+member sets), the candidate forced on its word must give what the generic
+arm gives on every operand pair, those it misses and the cold cases
+included: the same result or exception, and the same operand counts.
+"""
+
+import copy
+import dis
+import itertools
+import math
+import struct
+import sys
+import textwrap
+import unittest
+from pathlib import Path
+
+from test import support, test_tools
+
+_testinternalcapi = support.import_helper.import_module("_testinternalcapi")
+if not hasattr(_testinternalcapi, "trace_eval_row"):
+    raise unittest.SkipTest("the trace JIT is not built")
+test_tools.skip_if_missing("cases_generator")
+with test_tools.imports_under_tool("cases_generator"):
+    import rop_check
+    import rop_record
+    import rop_syntax
+    import rop_trace_ops
+    import rop_verify
+
+capi = _testinternalcapi
+ROOT = Path(test_tools.basepath)
+F = rop_trace_ops.Fact
+Rep = rop_trace_ops.Rep
+RESULT = rop_trace_ops.RESULT
+
+INT_MIN, INT_MAX = -2**50, 2**50 - 1    # Py_INT_MIN, Py_INT_MAX
+INT_SHIFT = 13                          # Py_INT_SHIFT
+NULL = object()                         # the NULL word
+
+NB_OPS = range(len(dis._nb_ops))
+NB_INPLACE_ADD = [name for name, _ in dis._nb_ops].index("NB_INPLACE_ADD")
+
+
+# Preconditions of a row's C function that its declaration does not state
+# as facts: the function asserts them.  The corpus keeps to them.
+ASSERTED = {
+    "val.FromInlineInt": lambda v: INT_MIN <= v <= INT_MAX,
+    # The operator admits the pair (_PyRop_IntOpAdmits)
+    "leaf.int_binary": lambda op, a, b: int_op_admits(op, b),
+    # The count is 0 or more, a is not 0, and the result leaves int51
+    "leaf.lshift_wide": lambda a, b: a != 0 and 0 <= b <= 64
+                                     and not INT_MIN <= a << b <= INT_MAX,
+}
+
+# Operands that are an enum's members (the NB_* operator), by row
+MEMBERS = {"leaf.int_binary": {0: NB_OPS}, "leaf.binary_inline_kind": {0: NB_OPS}}
+
+def int_op_admits(op, b):
+    name = dis._nb_ops[op][0].replace("INPLACE_", "")
+    if name in ("NB_FLOOR_DIVIDE", "NB_REMAINDER"):
+        return b != 0
+    if name in ("NB_LSHIFT", "NB_RSHIFT"):
+        return 0 <= b <= 64     # and no huge result
+    return name in ("NB_MULTIPLY", "NB_SUBTRACT", "NB_AND", "NB_OR", "NB_XOR") or op == NB_INPLACE_ADD
+
+
+# Rows whose facts no Python value can state: a tagged index is a cursor
+# word, never a language value.
+UNCHECKABLE = {
+    "val.TagIndex": "its payload is a tagged index, which no Python value is",
+    "val.IsTaggedIndex": "a tagged index is a cursor word, which no Python value is",
+}
+
+
+class Sub:
+    """Subclasses of each builtin the facts name"""
+    class Int(int): pass
+    class Float(float): pass
+    class Str(str): pass
+    class Bytes(bytes): pass
+    class Tuple(tuple): pass
+    class List(list): pass
+    class Dict(dict): pass
+    class Set(set): pass
+    class FrozenSet(frozenset): pass
+
+
+class Equal:
+    def __eq__(self, other):
+        return True
+
+    def __hash__(self):
+        return 0
+
+
+WORDS = [
+    0, 1, -1, 7, INT_MAX, INT_MIN, INT_MAX + 1, INT_MIN - 1, 2**63 - 1, -2**63, 2**100,
+    True, False,
+    0.0, -0.0, 1.5, -2.25, 1e308, 5e-324, math.inf, -math.inf, math.nan,
+    "", "a", "abc", "\x7f", "\x80", "é", "€", "\U0001f600", "a\U0001f600",
+    b"", b"x", bytearray(b"x"),
+    (), (1, 2), [], [1], {}, {1: 2}, set(), {1}, frozenset(), frozenset({1}),
+    None, Ellipsis, NotImplemented, Equal(), object(), int, len,
+    iter([]), iter([1]), iter(()), iter(range(3)), iter(range(2**70, 2**70 + 1)),
+    range(2), slice(1), 1j,
+    Sub.Int(1), Sub.Int(2**60), Sub.Float(1.5), Sub.Str("a"), Sub.Bytes(b"x"),
+    Sub.Tuple(), Sub.List(), Sub.Dict(), Sub.Set(), Sub.FrozenSet(),
+    NULL,
+]
+I64 = [0, 1, -1, 2, INT_MAX, INT_MIN, INT_MAX + 1, INT_MIN - 1, 2**62, 2**63 - 1, -2**63]
+SCALED = [0, 1, -1, 3, -7, INT_MAX, INT_MIN, 2**30, -2**30]
+F64 = [0.0, -0.0, 1.0, -1.5, 1e308, -1e308, 5e-324, math.inf, -math.inf, math.nan]
+BOOL = [0, 1]
+SIZE = [0, 1, 2, 5, 1000, 2**60]
+CORPUS = {Rep.WORD: WORDS, Rep.I64: I64, Rep.SCALED: SCALED, Rep.F64: F64,
+          Rep.BOOL: BOOL, Rep.SIZE: SIZE}
+
+# The C type objects the facts name
+TYPES = {
+    "PyLong_Type": int, "PyFloat_Type": float, "PyUnicode_Type": str, "PyBool_Type": bool,
+    "_PyNone_Type": type(None), "PyList_Type": list, "PyTuple_Type": tuple,
+    "PyDict_Type": dict, "PySet_Type": set, "PyFrozenSet_Type": frozenset,
+    "PyListIter_Type": type(iter([])), "PyRangeIter_Type": type(iter(range(0))),
+}
+
+
+def inline_int(v):
+    return type(v) is int and INT_MIN <= v <= INT_MAX
+
+
+def inline_float(v):
+    return type(v) is float and not math.isnan(v)
+
+
+def fact_holds(fact, v, ty):
+    """The fact of v, a Python value, evaluated without the runtime"""
+    if fact is F.PRESENT:
+        return v is not NULL
+    if v is NULL:
+        return False
+    match fact:
+        case F.INLINE_INT:
+            return inline_int(v)
+        case F.INLINE_FLOAT:
+            return inline_float(v)
+        case F.INLINE_NUMBER:
+            return inline_int(v) or inline_float(v)
+        case F.OBJECT:
+            return not (inline_int(v) or inline_float(v))
+        case F.TAGGED_INDEX:
+            return False
+        case F.EXACT:
+            return type(v) is TYPES[ty]
+        case F.INT_OUTSIDE:
+            return not INT_MIN <= v <= INT_MAX
+        case F.NOT_NAN:
+            return not math.isnan(v)
+        case F.COMPACT_ASCII:
+            return type(v) is str and v.isascii()
+        case F.EXACT_ANY_SET:
+            return type(v) in (set, frozenset)
+    raise AssertionError(f"no Python test of {fact!r}")
+
+
+def encode(rep, v):
+    """The operand word of v in rep: a borrowed word for a value"""
+    match rep:
+        case Rep.WORD:
+            return 0 if v is NULL else capi.trace_borrow_word(v)
+        case Rep.SCALED:
+            return (v << INT_SHIFT) & (2**64 - 1)
+        case Rep.F64:
+            return struct.unpack("<Q", struct.pack("<d", v))[0]
+    return v & (2**64 - 1)
+
+
+def decode(rep, bits, owned):
+    """The Python value of a payload word; an owned word is taken here.
+    Returns (value, canonical): canonical, for a word, that it is the
+    canonical word of its value"""
+    signed = bits - 2**64 if bits >= 2**63 else bits
+    match rep:
+        case Rep.NONE:
+            return None, True
+        case Rep.WORD:
+            if bits == 0:
+                return NULL, True
+            v = capi.trace_word_object(bits)
+            canonical = capi.trace_borrow_word(v) == bits
+            if owned:
+                capi.trace_take_word(bits)
+            return v, canonical
+        case Rep.F64:
+            return struct.unpack("<d", struct.pack("<Q", bits))[0], True
+        case Rep.SCALED:
+            return signed >> INT_SHIFT, True
+        case Rep.BOOL:
+            return bool(bits & 1), True
+    return signed, True
+
+
+def show(v):
+    if v is NULL:
+        return "NULL"
+    if isinstance(v, int) and v.bit_length() > 128:
+        return f"{type(v).__name__} of {v.bit_length()} bits"
+    return f"{type(v).__name__} {v!r}"
+
+
+def check_row(row):
+    """The contract violations of row on the corpus, as messages"""
+    errors = []
+    asserted = ASSERTED.get(row.name)
+    # A word that is not a Maybe holds a value: NULL only for a Maybe
+    members = MEMBERS.get(row.name, {})
+    pools = [members.get(i) or [v for v in CORPUS[rep] if v is not NULL or row.maybe >> i & 1]
+             for i, rep in enumerate(row.args)]
+    for args in itertools.product(*pools):
+        if not all(fact_holds(f, args[i], ty) for f, i, ty in row.requires):
+            continue
+        if asserted is not None and not asserted(*args):
+            continue
+        counts = [sys.getrefcount(a) for a in args]
+        ret = capi.trace_eval_row(row.name, tuple(encode(r, a) for r, a in zip(row.args, args)))
+        if ret is None:
+            return [f"{row.name} has no evaluation adapter"]
+        case, bits, exc = ret
+        if exc is not None and row.cases[case] is not Rep.NONE:
+            errors.append(f"{row.name}{args!r}: case {case} has a payload but raised {exc!r}")
+        value, canonical = decode(row.cases[case], bits, row.owned >> case & 1)
+        where = f"{row.name}({', '.join(map(show, args))}) -> case {case}, {show(value)}"
+        if not canonical:
+            errors.append(f"{where}: the payload word is not canonical")
+        if row.tests:
+            facts = all(fact_holds(f, args[i], ty) for f, i, ty in row.tests)
+            if value and not facts:
+                errors.append(f"{where}: true, but its test facts do not hold")
+            if row.decides and facts and not value:
+                errors.append(f"{where}: false, but its deciding facts hold")
+        for n, f, subject, ty in row.ensures:
+            if n == case and not fact_holds(f, value if subject == RESULT else args[subject], ty):
+                errors.append(f"{where}: case {n} ensures {f.name}, which does not hold")
+        # The payload may be an operand: drop it before counting
+        value = None
+        if [sys.getrefcount(a) for a in args] != counts:
+            errors.append(f"{where}: an operand's count changed")
+    return errors
+
+
+def contract_rows(program):
+    return [row for row in rop_trace_ops.contract_tests(program)
+            if row.excluded is None and row.name not in UNCHECKABLE]
+
+
+def edited_program(filename, old, new):
+    files = []
+    for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
+        text = path.read_text()
+        if path.name == filename:
+            assert old in text, old
+            text = text.replace(old, new, 1)
+        files.append(rop_syntax.parse(text, path.name))
+    program = rop_verify.verified(rop_check.check(files))
+    assert not program.diagnostics, program.diagnostics
+    return program
+
+
+class ContractTableTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        assert not cls.program.diagnostics
+        cls.table = rop_trace_ops.contract_tests(cls.program)
+
+    def test_the_table_names_the_trusted_rows(self):
+        names = {row.name for row in self.table}
+        for name in ("leaf.compact_ascii_str", "leaf.exact_any_set", "val.InlineIntKey",
+                     "val.AsDouble", "leaf.box_float", "val.FloatWord"):
+            self.assertIn(name, names)
+        # Each row the test leaves out says why
+        for row in self.table:
+            if row.excluded is not None:
+                self.assertTrue(row.excluded)
+
+    def test_declarations_hold_of_the_rows(self):
+        for row in contract_rows(self.program):
+            with self.subTest(row=row.name):
+                self.assertEqual(check_row(row), [])
+
+    maxDiff = None
+
+    def test_a_wrong_deciding_test_fails(self):
+        # exact_any_set declared to decide exact set: true on a frozenset
+        program = edited_program(
+            "tests.rop", "test(obj.ExactAnySet(c)) decides", "test(obj.IsExact(c, set)) decides")
+        row = next(r for r in contract_rows(program) if r.name == "leaf.exact_any_set")
+        errors = check_row(row)
+        self.assertTrue(any("frozenset" in e and "test facts do not hold" in e
+                            for e in errors), errors)
+
+    def test_a_wrong_ensured_fact_fails(self):
+        program = edited_program(
+            "call.rop", "ensures(result.obj.IsExact(result, float))\n  c PyValue_FromDouble",
+            "ensures(result.val.IsInlineFloat(result))\n  c PyValue_FromDouble")
+        row = next(r for r in contract_rows(program) if r.name == "leaf.box_float")
+        errors = check_row(row)
+        self.assertTrue(any("ensures INLINE_FLOAT" in e and "nan" in e for e in errors), errors)
+
+
+# The source of a word of each family with an immediate member, by member.
+# Its function takes the operands a and b.
+NB = {name: symbol for name, symbol in dis._nb_ops}
+RELATIONS = {"LT": "<", "LE": "<=", "EQ": "==", "NE": "!=", "GT": ">", "GE": ">="}
+SOURCES = {
+    # `a + b` and `a += b` of a local are words of Add and AppendText
+    "Binary": {
+        **{name: f"return a {symbol} b" for name, symbol in NB.items()
+           if name not in ("NB_SUBSCR", "NB_ADD") and not name.startswith("NB_INPLACE_")},
+        **{name: f"a {symbol} b; return a" for name, symbol in NB.items()
+           if name.startswith("NB_INPLACE_") and name != "NB_INPLACE_ADD"},
+        "NB_INPLACE_ADD": "c = [a]\nc[0] += b\nreturn c[0]",
+    },
+    "AppendText": {"NB_INPLACE_ADD": "a += b; return a"},
+    "Compare": {rel: f"return a {sym} b" for rel, sym in RELATIONS.items()},
+    "TestBranch": {
+        **{f"TEST_{rel}": f"if a {sym} b:\n    return True\nreturn False"
+           for rel, sym in RELATIONS.items()},
+        "CONTAINS": "if a in b:\n    return True\nreturn False",
+    },
+    "BranchTruth": {
+        "BRANCH_IF_FALSE": "if a:\n    return True\nreturn False",
+        "BRANCH_IF_TRUE": "if not a:\n    return True\nreturn False",
+    },
+}
+
+OPERANDS = [
+    0, 1, -1, 3, -7, 64, INT_MAX, INT_MIN, INT_MAX + 1, INT_MIN - 1, 2**70, True, False,
+    Sub.Int(5), 0.0, -0.0, 1.5, -2.5, 1e308, math.inf, math.nan, Sub.Float(2.0),
+    "", "ab", "é", Sub.Str("ab"), b"ab", None, (1,), [1], {1}, frozenset({1}), {1: 2},
+    Sub.Set({1}), Equal(),
+]
+
+
+def tame(member, a, b):
+    """Whether the pair finishes quickly: no huge powers, shifts or repeats"""
+    big = lambda v: isinstance(v, int) and abs(v) > 64
+    if member in ("NB_POWER", "NB_INPLACE_POWER", "NB_LSHIFT", "NB_INPLACE_LSHIFT"):
+        return not big(b) and not (isinstance(b, float) and abs(b) > 64)
+    if member in ("NB_MULTIPLY", "NB_INPLACE_MULTIPLY"):
+        return not (big(a) and not isinstance(b, (int, float))
+                    or big(b) and not isinstance(a, (int, float)))
+    return True
+
+
+def word_function(source):
+    namespace = {}
+    exec(f"def f(a, b):\n{textwrap.indent(source, '    ')}\n", namespace)
+    return namespace["f"]
+
+
+def word_offset(f, arm):
+    """The offset of the stack op whose word takes the family's arm"""
+    for ins in dis.get_instructions(f):
+        try:
+            capi.force_arm(f.__code__, ins.offset, arm)
+        except ValueError:
+            continue
+        return ins.offset
+    return None
+
+
+def outcome(f, arm, offset, a, b):
+    """f(a, b) with arm forced on its word: (result or exception, the change
+    of each operand's count)"""
+    # An in-place operator may change a mutable operand: each run has its own
+    a, b = (copy.copy(v) if isinstance(v, (list, set, dict)) else v for v in (a, b))
+    capi.force_arm(f.__code__, offset, arm)
+    counts = (sys.getrefcount(a), sys.getrefcount(b))
+    try:
+        r = f(a, b)
+        got = ("value", type(r), repr(r))
+    except Exception as e:
+        got = ("raise", type(e), str(e))
+    r = None
+    return got, (sys.getrefcount(a) - counts[0], sys.getrefcount(b) - counts[1])
+
+
+def candidate_members(program):
+    """For each family with an immediate member: its generic arm, and each
+    candidate arm with the members it runs for (its own, or every member
+    for a candidate over the whole immediate)"""
+    out = {}
+    for name, arm in program.arms.items():
+        cands = rop_record.candidate_arms(program, arm)
+        members = {k for ms in program.member_sets.values()
+                   if ms.arms and program.arms[next(iter(ms.arms.values()))].family == arm.family
+                   for k in ms.arms}
+        if not cands or not members:
+            continue
+        rows = []
+        for c in cands:
+            # A slot-class copy (Int_NB_SUBTRACT_TLL) fixes where its operands
+            # live, which force_arm does not check: its base arm stands for it
+            if any(c.startswith(b + "_") and set(c[len(b) + 1:]) <= set("TL")
+                   for b in cands):
+                continue
+            cand = program.arms[c]
+            rows.append((c, (cand.member,) if cand.member is not None else None))
+        out[arm.family] = (name, members, rows)
+    return out
+
+
+def differences(f, generic, candidate, member, offset):
+    errors = []
+    for a, b in itertools.product(OPERANDS, OPERANDS):
+        if not tame(member, a, b):
+            continue
+        want = outcome(f, generic, offset, a, b)
+        got = outcome(f, candidate, offset, a, b)
+        if got != want:
+            errors.append(f"{candidate} for {member} on ({a!r}, {b!r}): {got} != {want}")
+    return errors
+
+
+class CandidateDifferentialTests(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        assert not cls.program.diagnostics
+        cls.families = candidate_members(cls.program)
+
+    def test_every_immediate_member_has_a_source(self):
+        self.assertEqual(set(self.families), set(SOURCES))
+        for family, (_, members, _) in self.families.items():
+            self.assertLessEqual(members, set(SOURCES[family]), family)
+
+    def test_candidates_agree_with_the_generic_arm(self):
+        for family, (generic, members, rows) in self.families.items():
+            for member, source in SOURCES[family].items():
+                f = word_function(source)
+                offset = word_offset(f, generic)
+                self.assertIsNotNone(offset, (family, member))
+                ran = 0
+                for candidate, own in rows:
+                    if own is not None and member not in own:
+                        continue
+                    try:
+                        capi.force_arm(f.__code__, offset, candidate)
+                    except ValueError:
+                        continue    # another operand layout (_TLL, ...)
+                    ran += 1
+                    with self.subTest(candidate=candidate, member=member):
+                        self.assertEqual(
+                            differences(f, generic, candidate, member, offset), [])
+                if member in members:
+                    self.assertGreater(ran, 0, f"no candidate of {family} ran for {member}")
+
+    def test_a_candidate_of_the_wrong_member_fails(self):
+        # A member set that named Compare.Int_LT the arm of GT
+        generic, _, _ = self.families["Compare"]
+        f = word_function(SOURCES["Compare"]["GT"])
+        offset = word_offset(f, generic)
+        errors = differences(f, generic, "Compare.Int_LT", "GT", offset)
+        self.assertTrue(any("on (1, 3)" in e for e in errors), errors)
+
+
+if __name__ == "__main__":
+    unittest.main()

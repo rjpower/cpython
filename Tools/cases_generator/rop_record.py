@@ -26,9 +26,9 @@ from dataclasses import dataclass, fields, is_dataclass
 
 from rop_catalog import AccessMode, FieldKind, Handle, RowKind, Wrap
 from rop_check import CANDIDATE, Program, group_parts
-from rop_expand import flatten
+from rop_expand import Origin, flatten
 from rop_facts import SHAPE_IS
-from rop_model import (Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq,
+from rop_model import (ADAPTS_COUNTER, Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq,
                        HandleType, Let, Name, ScalarType, WrapType, flat_stmts, reachable,
                        successors, term_edges)
 
@@ -64,15 +64,12 @@ def read_operand(param_type: object) -> bool:
 
 
 def is_adaptation(macro) -> str | None:
-    """The case an adaptation macro leaves by when it changes nothing: a
-    macro that writes the word's feedback, with one case that is not cold
-    and has no payload.  Adaptation is never compiled (jit.md §6.3)."""
-    if macro is None or not isinstance(macro.result, Cases):
+    """The case an adaptation macro leaves by when it changes nothing, its
+    declared `adapts(quiet: case)`, which the checker holds to the body.
+    Adaptation is never compiled (jit.md §6.3)."""
+    if macro is None or macro.contract.adapts in (None, ADAPTS_COUNTER):
         return None
-    if not any(a.mode is AccessMode.write for a in macro.contract.feedback):
-        return None
-    quiet = [c for c in macro.result.cases if c.freq is not Freq.cold and not c.params]
-    return quiet[0].name if len(quiet) == 1 else None
+    return macro.contract.adapts
 
 
 def candidates(program: Program, arm: Arm) -> list[str]:
@@ -359,12 +356,20 @@ def payload_field(block: Block, t: Branch, payloads: set[str]) -> bool:
 
 
 def trail_edges(program: Program, blocks: Mapping[str, Block],
-                order: tuple[str, ...]) -> dict[tuple[str, str], int]:
+                order: tuple[str, ...],
+                origin: Mapping[str, Origin]) -> dict[tuple[str, str], int]:
     """The case-trail number of each edge (block label, case) of the flat
-    graph that writes IR_LOG_CASE"""
+    graph that writes IR_LOG_CASE.  An adaptation's edges write none: no
+    template compiles it (jit.md §6.3), and the log compiler reads the
+    trail in order, so a recording that samples would misread the word's
+    later cases."""
     out: dict[tuple[str, str], int] = {}
     payloads = payload_params(program, blocks, order)
     for label in order:
+        o = origin.get(label)
+        if o is not None and any(is_adaptation(program.macros.get(name)) is not None
+                                 for name, _ in o.chain):
+            continue
         t = blocks[label].term
         if isinstance(t, Branch) and payload_field(blocks[label], t, payloads):
             live = [e for e in (t.if_true, t.if_false) if e.freq is not Freq.cold and not e.miss]
@@ -389,4 +394,4 @@ def trail_edges(program: Program, blocks: Mapping[str, Block],
 
 def arm_trail_edges(program: Program, arm: Arm) -> dict[tuple[str, str], int]:
     info = flatten(program, arm)
-    return trail_edges(program, info.blocks, info.order)
+    return trail_edges(program, info.blocks, info.order, info.origin)

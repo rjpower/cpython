@@ -163,7 +163,7 @@ leaf @close_one()
 leaf @tick<K>(%f: Fb<K>)
   cases(quiet(), due())
   effects(reads, writes(*))
-  feedback(read(counter), write(counter))
+  feedback(read(counter), write(counter)) adapts(counter)
   pending;
 
 leaf @install<K>(%f: Fb<K>, %c: Candidate<K>)
@@ -225,7 +225,7 @@ macro val.RetireGone(%r: Route)
 macro val.Adapt(%f: Fb<Binary>, x: Src, y: Src)
   cases(run(), changed(%t: Ticket<Binary>))
   effects(reads, writes(*), allocates)
-  feedback(read(entry), write(entry), write(handler))
+  feedback(read(entry), write(entry), write(handler)) adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, due ^Sample

@@ -2174,6 +2174,41 @@ release_callable(compiler *c)
     return failed(c) ? -1 : 0;
 }
 
+/* Row instruction r, which template op op emitted, depends on the check
+ * that establishes each of its witnessed requirements (jit.md 3.2): the
+ * template names the Bool and its truth, and the IR records the dependence
+ * that pass 7 proves (_PyTraceDep) */
+static int
+witness(compiler *c, const _PyTraceTplOp *op, _PyTraceRef r)
+{
+    int need = _PyTrace_Ops[op->op].nwitness;
+    if (need == 0 || r == _PyTRACE_NO_REF || r + 1 != c->ir->nins ||
+        c->ir->ins[r].op != op->op) {
+        /* No instruction of the row: nothing depends */
+        return 0;
+    }
+    uint16_t index = (uint16_t)(op - TPL_OP(c->tpl, 0));
+    int have = 0;
+    for (int i = 0; i < c->tpl->nwitnesses; i++) {
+        const _PyTraceTplWitness *w = TPL_WITNESS(c->tpl, i);
+        if (w->op != index) {
+            continue;
+        }
+        _PyTraceRef by = arg_ref(c, &w->by, _PyTRACE_REP_BOOL);
+        if (failed(c) || by == _PyTRACE_NO_REF) {
+            return refuse(c, "%s's witness has no value", _PyTrace_Ops[op->op].name);
+        }
+        if (_PyTraceIR_Depend(c->ir, r, by, w->want) < 0) {
+            return -1;
+        }
+        have++;
+    }
+    if (have != need) {
+        return refuse(c, "%s has %d witnesses of %d", _PyTrace_Ops[op->op].name, have, need);
+    }
+    return 0;
+}
+
 static int
 expand_op(compiler *c, const _PyTraceTplOp *op)
 {
@@ -2273,6 +2308,9 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
             }
             r = emit(c, op->op, _PyTRACE_REP_NONE, own, keeper,
                      snap, is_field_op(op->op) ? op->aux : 0, imm, args, n);
+            if (witness(c, op, r) < 0) {
+                return -1;
+            }
             if (own == _PyTRACE_OWN_OWNED) {
                 pending_add(c, r);
             }
@@ -2514,7 +2552,11 @@ settle(compiler *c, int first, int n)
     return found;
 }
 
-/* A test row's facts on the logged operands: 1, 0, or -1 */
+/* A test row's result on the logged operands (jit.md 3.2): 0 when a
+ * logged fact fails one of its test facts, which are necessary for true; 1
+ * when every one holds and the row is declared `decides`, so they are
+ * sufficient too; else -1, which the log's own case settles or nothing
+ * does */
 static int fact_holds(const _PyTraceFact *f, int fact, uintptr_t type);
 
 static int
@@ -2526,17 +2568,17 @@ logged_test(compiler *c, _PyTraceRef cond)
         return -1;
     }
     const _PyTraceRef *args = _PyTraceIR_Operands(c->ir, ins);
+    int all = 1;
     for (int i = 0; i < test->ntests; i++) {
         const _PyTraceFact *f = logged_fact_of(c, args[test->tests[i].arg]);
-        if (f == NULL) {
-            return -1;
-        }
-        uintptr_t type = (uintptr_t)test->tests[i].type;
-        if (!fact_holds(f, test->tests[i].fact, type)) {
+        int holds = f == NULL ? -1 : fact_holds(f, test->tests[i].fact,
+                                                (uintptr_t)test->tests[i].type);
+        if (holds == 0) {
             return 0;
         }
+        all &= holds == 1;
     }
-    return 1;
+    return all && test->tests_decide ? 1 : -1;
 }
 
 /* Whether an edge not followed is post-action: its guard cannot resume
@@ -2622,12 +2664,15 @@ expand_branch(compiler *c, const _PyTraceTplOp *op, int *block)
             return refuse(c, "the trace settles a branch the log took the other way");
         }
     }
-    if (chosen < 0) {
-        chosen = settle(c, op->aux, 2);
-    }
-    if (chosen < 0) {
+    /* After the proofs (a constant, a guarded or known condition), the
+     * source the template declares for the branch (check_contract): the
+     * condition's deciding facts on the logged operands, or the log's edge */
+    if (chosen < 0 && TPL_EDGE(c->tpl, op->aux)->settle == _PyTRACE_SETTLE_FACTS) {
         int t = logged_test(c, cond);
         chosen = t < 0 ? -1 : !t;
+    }
+    else if (chosen < 0) {
+        chosen = settle(c, op->aux, 2);
     }
     if (chosen < 0) {
         return refuse(c, "the case edge at block %u is not settled by the log",
@@ -2723,6 +2768,9 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
         uint8_t own = own_of(c, pvalue, rep, &keeper);
         payload = emit(c, op->op, _PyTRACE_REP_NONE, own, keeper, snap, 0, chosen,
                        args, n);
+        if (witness(c, op, payload) < 0) {
+            return -1;
+        }
         if (own == _PyTRACE_OWN_OWNED) {
             pending_add(c, payload);
         }
@@ -3202,7 +3250,8 @@ expand_backedge(compiler *c, int last)
     return failed(c) ? -1 : 0;
 }
 
-/* The facts of a logged operand: whether fact holds of it */
+/* The facts of a logged operand: whether fact holds of it, 1 or 0, or -1
+ * for a fact the log does not record (a double's NaN, a str's layout) */
 static int
 fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
 {
@@ -3217,24 +3266,32 @@ fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
         case _PyTRACE_FACT_TAGGED_INDEX: return tag == _PyTrace_TAG_INDEX;
         case _PyTRACE_FACT_PRESENT:
             return tag != _PyTrace_TAG_NULL && tag != _PyTrace_TAG_ABSENT;
+        case _PyTRACE_FACT_EXACT_ANY_SET:
+            return object && (f->type == (uintptr_t)&PySet_Type ||
+                              f->type == (uintptr_t)&PyFrozenSet_Type);
         case _PyTRACE_FACT_EXACT:
             return object ? f->type == type
                    : tag == _PyTrace_TAG_INT ? type == (uintptr_t)&PyLong_Type
                    : tag == _PyTrace_TAG_FLOAT ? type == (uintptr_t)&PyFloat_Type
                    : 0;
     }
-    return 1;
+    return -1;
 }
 
 /* Whether candidate t of a generic word stands in for it on the logged
  * path (§6.3, trace-local specialization): its member and the slot classes
  * it fixes are the word's, it reads no feedback (its admission is by tag
- * tests alone), and no fact that its guards require of an operand
- * (_PyTrace_TplAdmits, from the declared tests) is contradicted by the logged
- * facts */
+ * tests alone), its admission facts decide its guards (t->decided: every
+ * guard of its entry is a deciding test of what the log records), and the
+ * logged facts satisfy every one (_PyTrace_TplAdmits).  A fact the log
+ * lacks does not admit: the generic word stays, which is right for every
+ * operand. */
 static int
 admits(compiler *c, const _PyTraceTpl *t)
 {
+    if (!t->decided) {
+        return 0;
+    }
     const _PyIRWord *w = &c->words[c->entry->word];
     for (int i = 0; i < t->noperands; i++) {
         const _PyTraceTplOperand *o = TPL_OPERAND(t, i);
@@ -3254,17 +3311,22 @@ admits(compiler *c, const _PyTraceTpl *t)
     }
     for (int i = 0; i < t->nadmits; i++) {
         const _PyTraceTplAdmit *a = &_PyTrace_TplAdmits[t->admits + i];
-        for (int m = 0; m < c->entry->nfacts; m++) {
+        int holds = -1;
+        for (int m = 0; m < c->entry->nfacts && holds < 0; m++) {
             const _PyTraceFact *f = &c->entry->facts[m];
-            if (f->operand == a->position && !fact_holds(f, a->fact, (uintptr_t)a->type)) {
-                return 0;
+            if (f->operand == a->position) {
+                holds = fact_holds(f, a->fact, (uintptr_t)a->type);
             }
+        }
+        if (holds != 1) {
+            return 0;
         }
     }
     return 1;
 }
 
-/* Whether the logged facts satisfy t's admission facts */
+/* Whether the logged facts do not contradict t's admission facts: a word
+ * that holds t's arm and whose facts fail them missed (template_for_entry) */
 static int
 facts_admit(compiler *c, const _PyTraceTpl *t)
 {

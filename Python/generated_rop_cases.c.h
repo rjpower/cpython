@@ -929,10 +929,8 @@ IR_OUTLINED_FN(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample) {
     rop_SuperAttr_Generic_adapt_before_use_super1_Sample:
     ret3 = _PyRop_ClassifySuper(gv, cv, this_instr, ((_PyFbUnary *)IR_FB(IR_D(ir_word))));
     if (ret3 == 1) {
-        IR_LOG_CASE(1);
         goto rop_SuperAttr_Generic_adapt_before_use_super1_Other;
     }
-    IR_LOG_CASE(0);
     adapt_before_use_super1_c = ROP_HANDLER_SuperAttr_Builtin;
     ret4 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_super1_c);
     if (ret4 == 0) {
@@ -1108,10 +1106,8 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_S
     rop_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Sample:
     ret3 = _PyRop_ClassifySuper(gv, cv, this_instr, ((_PyFbUnary *)IR_FB(IR_D(ir_word))));
     if (ret3 == 1) {
-        IR_LOG_CASE(1);
         goto rop_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Other;
     }
-    IR_LOG_CASE(0);
     adapt_before_use_super_explicit1_c = ROP_HANDLER_SuperAttrExplicit_Builtin;
     ret4 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_super_explicit1_c);
     if (ret4 == 0) {
@@ -1307,10 +1303,8 @@ IR_OUTLINED_FN(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample) {
     rop_SuperMethod_Generic_adapt_before_use_super_method1_Sample:
     ret6 = _PyRop_ClassifySuper(gv, cv, this_instr, ((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))));
     if (ret6 == 1) {
-        IR_LOG_CASE(1);
         goto rop_SuperMethod_Generic_adapt_before_use_super_method1_Other;
     }
-    IR_LOG_CASE(0);
     adapt_before_use_super_method1_c = ROP_HANDLER_SuperMethod_Builtin;
     ret7 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_super_method1_c);
     if (ret7 == 0) {
@@ -1532,10 +1526,8 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_ex
     rop_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Sample:
     ret6 = _PyRop_ClassifySuper(gv, cv, this_instr, ((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))));
     if (ret6 == 1) {
-        IR_LOG_CASE(1);
         goto rop_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Other;
     }
-    IR_LOG_CASE(0);
     adapt_before_use_super_method_explicit1_c = ROP_HANDLER_SuperMethodExplicit_Builtin;
     ret7 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_super_method_explicit1_c);
     if (ret7 == 0) {
@@ -5745,11 +5737,11 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
         goto rop_IterOpen_Generic_Failed;
     }
     if (ret1.status > 0) {
-        IR_LOG_CASE(3);
+        IR_LOG_CASE(1);
         ir = ret1.value;
         goto rop_IterOpen_Generic_Indexed;
     }
-    IR_LOG_CASE(2);
+    IR_LOG_CASE(0);
     pr = ret1.value;
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_source = IR_HOME_TAKE(home_source, B, 0);
@@ -5824,10 +5816,8 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     rop_IterOpen_Generic_adapt_before_use_iter1_TryGenMethod:
     adapt_before_use_iter1_v_v3 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
     if (!_PyRop_ValidateGenMethod(adapt_before_use_iter1_v_v3)) {
-        IR_LOG_CASE(1);
         goto rop_IterOpen_Generic_adapt_before_use_iter1_Backoff;
     }
-    IR_LOG_CASE(0);
     adapt_before_use_iter1_c_gen = ROP_HANDLER_IterOpen_GenMethod;
     ret4 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_iter1_c_gen);
     if (Py_UNLIKELY(ret4 > 0)) {
@@ -5963,11 +5953,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
                 goto rop_IterOpen_Generic_Failed;
             }
             if (ret1.status > 0) {
-                IR_LOG_CASE(3);
+                IR_LOG_CASE(1);
                 ir = ret1.value;
                 goto rop_IterOpen_Generic_Indexed;
             }
-            IR_LOG_CASE(2);
+            IR_LOG_CASE(0);
             pr = ret1.value;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_source = IR_HOME_TAKE(home_source, B, 0);

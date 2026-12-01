@@ -288,6 +288,7 @@ typedef enum {
     _PyTRACE_OP_val_FromObject,
     _PyTRACE_OP_val_Present,
     _PyTRACE_OP_val_FloatWord,
+    _PyTRACE_OP_val_DoubleWord,
     _PyTRACE_OP_val_TruthObject,
     _PyTRACE_OP_val_UntagIndex,
     _PyTRACE_OP_val_TagIndex,
@@ -511,7 +512,8 @@ enum {
 #define _PyTRACE_MAX_TESTS 2
 #define _PyTRACE_MAX_REQUIRES 2
 #define _PyTRACE_MAX_ENSURES 3
-#define _PyTRACE_MAX_INVERSES 2
+#define _PyTRACE_MAX_INVERSES 3
+#define _PyTRACE_MAX_SUFFICIENT 4
 #define _PyTRACE_FIELD_WORDS 2
 #define _PyTRACE_EXACT_TYPES 4
 

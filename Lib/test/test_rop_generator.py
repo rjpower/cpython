@@ -1503,7 +1503,7 @@ class InverseTests(unittest.TestCase):
         entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
         self.assertEqual(entries["val.IntScaled"].inverses, (("val.FromIntScaled", None, None),))
         self.assertEqual(entries["val.AsDouble"].inverses,
-                         (("val.FloatWord", 0, None),
+                         (("val.FloatWord", 0, None), ("val.DoubleWord", None, None),
                           ("val.FromIntScaled", None, "arith.IntToDouble")))
         self.assertEqual(entries["val.UntagIndex"].inverses, (("val.TagIndex", None, None),))
 
@@ -1529,6 +1529,53 @@ class InverseTests(unittest.TestCase):
             with self.subTest(clause=clause):
                 program = self.program(clause)
                 self.assertIn(message, [d.message for d in program.diagnostics])
+
+
+SUFFICIENT = """\
+extern primitive val.Mixed(%a: B, %b: B)
+  -> Bool
+  effects()
+  TEST
+  c mixed_c as bool
+  evidence(review: "r", contract: "c");
+"""
+
+
+class SufficientTests(unittest.TestCase):
+    """`sufficient(...)`: facts that make a test row true together, where its
+    test(...) facts are necessary only (val.FloatOperands)"""
+
+    CLAUSE = ("test(val.IsInlineNumber(a), val.IsInlineNumber(b))\n"
+              "  sufficient(val.IsInlineFloat(a), val.IsInlineNumber(b))\n"
+              "  sufficient(val.IsInlineNumber(a), val.IsInlineFloat(b))")
+
+    def program(self, test):
+        return rop_check.check([rop_syntax.parse(SUFFICIENT.replace("TEST", test), "s.rop"),
+                                LAYOUTS, *FACTS])
+
+    def test_the_table_carries_each_set_by_operand(self):
+        program = self.program(self.CLAUSE)
+        self.assertEqual(program.diagnostics, ())
+        entry = {e.name: e for e in rop_trace_ops.table(program)[0]}["val.Mixed"]
+        F = rop_trace_ops.Fact
+        self.assertEqual(entry.sufficient,
+                         ((0, 0, frozenset({F.INLINE_FLOAT})), (0, 1, frozenset({F.INLINE_NUMBER})),
+                          (1, 0, frozenset({F.INLINE_NUMBER})), (1, 1, frozenset({F.INLINE_FLOAT}))))
+        self.assertFalse(entry.tests_decide)
+
+    def test_the_clause_prints_as_parsed(self):
+        parsed = rop_syntax.parse(SUFFICIENT.replace("TEST", self.CLAUSE), "s.rop")
+        text = printed(parsed, parsed.decls[0])
+        self.assertIn("  sufficient(val.IsInlineFloat(a), val.IsInlineNumber(b))\n", text)
+        self.assertEqual(rop_syntax.parse(text, "s.rop").decls[0].sufficient,
+                         parsed.decls[0].sufficient)
+
+    def test_it_adds_to_a_test_that_does_not_decide(self):
+        for test in ("sufficient(val.IsInlineFloat(a))",
+                     "test(val.IsInlineFloat(a)) decides\n  sufficient(val.IsInlineFloat(b))"):
+            with self.subTest(test=test):
+                self.assertIn("sufficient(...) adds to a test(...) that does not decide",
+                              [d.message for d in self.program(test).diagnostics])
 
 
 def locals_program(overs: str) -> "rop_check.Program":
@@ -2352,7 +2399,7 @@ class TraceOpNamesTests(unittest.TestCase):
         self.assertEqual(self.view("trace.Loop"), "")
 
     def test_builders(self):
-        self.assertIn("_PyTraceB_trace_Phi(_PyTraceRef entry, _PyTraceRef back)",
+        self.assertIn("_PyTraceB_trace_Phi(_PyTraceRef entry, _PyTraceRef back, int64_t not_nan)",
                       self.build("trace.Phi"))
         self.assertIn("_PyTraceB_obj_LoadField(_PyTraceRef obj, _PyTraceRef index, "
                       "uint16_t field, int64_t at)", self.build("obj.LoadField"))

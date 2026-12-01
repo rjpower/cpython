@@ -1490,6 +1490,11 @@ def check_extern(c: Checker, x: Extern) -> None:
             c.report(x.span, x.name, "test(...) is the true edge of a -> Bool row")
         for f in x.test:
             check_fact(c, f, x.name, {p.name for p in x.params})
+    if x.sufficient and (not x.test or x.test_decides):
+        c.report(x.span, x.name, "sufficient(...) adds to a test(...) that does not decide")
+    for facts in x.sufficient:
+        for f in facts:
+            check_fact(c, f, x.name, {p.name for p in x.params})
     for inv in x.inverses:
         check_inverse(c, x, inv)
     if x.c is None:

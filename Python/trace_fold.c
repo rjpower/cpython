@@ -160,6 +160,42 @@ rule_evaluate(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
     return rule_fold_const(em, proto, args);
 }
 
+/* Whether a test row of two operands declares the same facts of each */
+static int
+same_tests_of_both(const _PyTraceOpInfo *info)
+{
+    uint32_t of[2] = {0, 0};
+    for (int i = 0; i < info->ntests; i++) {
+        if (info->tests[i].arg > 1 || info->tests[i].type != NULL) {
+            return 0;
+        }
+        of[info->tests[i].arg] |= 1u << info->tests[i].fact;
+    }
+    return of[0] == of[1];
+}
+
+/* Whether one of a test row's sufficient(...) sets holds of its operands */
+static int
+sufficient_holds(const _PyTraceEmitter *em, const _PyTraceOpInfo *info,
+                 const _PyTraceRef *args, uint32_t at)
+{
+    for (int i = 0; i < info->nsufficient;) {
+        int set = info->sufficient[i].set, holds = 1;
+        for (; i < info->nsufficient && info->sufficient[i].set == set; i++) {
+            for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+                if (info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
+                    holds &= _PyTraceFacts_Decide(&em->facts, b, NULL,
+                                                  args[info->sufficient[i].arg], at) == 1;
+                }
+            }
+        }
+        if (holds) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* fold: a test row whose operands' facts decide it is the Bool it gives */
 static _PyTraceRef
 rule_fold_test(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
@@ -167,6 +203,7 @@ rule_fold_test(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
     const _PyTraceOpInfo *info = &_PyTrace_Ops[proto->op];
     uint32_t at = em->ir->nins;
     int all = 1;
+    int known[2] = {1, 1};
     for (int i = 0; i < info->ntests; i++) {
         if (info->tests[i].arg >= proto->nargs) {
             return _PyTRACE_RULE_NEXT;
@@ -178,6 +215,23 @@ rule_fold_test(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
             return _PyTraceEmit_Const(em, _PyTRACE_REP_BOOL, 0);
         }
         all &= v == 1;
+        if (info->tests[i].arg < 2) {
+            known[info->tests[i].arg] &= v == 1;
+        }
+    }
+    if (!all && info->tests_decide && proto->nargs == 2 && args[0] != args[1] &&
+        known[0] != known[1] && same_tests_of_both(info)) {
+        /* val.BothInlineInt %w, %x where %w is known an inline int is the
+         * test of %x alone: the operand whose facts hold takes the other's
+         * place, so a box read only for the test (a home's unboxed value,
+         * jit.md 4.6) is dead */
+        int i = known[0] ? 0 : 1;
+        args[i] = args[1 - i];
+        return _PyTRACE_RULE_RETRY;
+    }
+    if (sufficient_holds(em, info, args, at)) {
+        em->stats.folds++;
+        return _PyTraceEmit_Const(em, _PyTRACE_REP_BOOL, 1);
     }
     if (!all || !info->tests_decide) {
         return _PyTRACE_RULE_NEXT;
@@ -326,9 +380,8 @@ rule_guard(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 /* inverse: a row of one operand that undoes its operand's producer, as the
  * row declares (`inverse(...)`, jit.md 6.10): val.IntScaled of
  * val.FromIntScaled is the scaled int, val.AsDouble of val.FloatWord's hit
- * the double.  Within the trace's instructions only: a value that a phi or
- * a home carries across iterations keeps its word (representation
- * selection is later work). */
+ * the double.  A home holds a box's value unboxed and a read boxes it again
+ * (trace_compile.c, jit.md 4.6), so the unbox of a read folds here too. */
 static _PyTraceRef
 rule_inverse(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 {

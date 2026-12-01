@@ -83,6 +83,29 @@ _PyTraceIR_New(_PyTraceZone *zone, int kernel)
     return ir;
 }
 
+uint8_t
+_PyTraceIR_DeclaredRep(const _PyTraceIR *ir, const _PyTraceIns *ins, const _PyTraceRef *args)
+{
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    uint8_t rep = info->cases[_PyTraceIR_Case(ins)];
+    if (ins->op == _PyTRACE_OP_obj_LoadField && ins->field < _PyTRACE_FIELD_COUNT) {
+        const _PyTraceFieldInfo *f = &_PyTrace_Fields[ins->field];
+        int member = f->shape != _PyTRACE_SHAPE_SCALAR && ins->nargs == 1 && ins->imm < 0;
+        rep = member ? _PyTRACE_REP_PTR : f->rep;
+    }
+    else if (ins->op == _PyTRACE_OP_obj_StoreField && ins->field < _PyTRACE_FIELD_COUNT) {
+        rep = _PyTrace_Fields[ins->field].owned ? _PyTrace_Fields[ins->field].rep
+                                                : _PyTRACE_REP_NONE;
+    }
+    if (rep == _PyTRACE_REP_ANY) {
+        /* An op of any rep (arith.Add, trace.Phi) has its first operand's;
+         * a constant without one is an integer */
+        rep = ins->nargs > 0 && args[0] < ir->nins ? ir->ins[args[0]].rep
+                                                   : _PyTRACE_REP_I64;
+    }
+    return rep;
+}
+
 _PyTraceRef
 _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *args)
 {
@@ -102,24 +125,7 @@ _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *arg
     memcpy(&ir->operands[ir->noperands], args, proto->nargs * sizeof(_PyTraceRef));
     ir->noperands += proto->nargs;
     if (ins.rep == _PyTRACE_REP_NONE && ins.op < _PyTRACE_OP_COUNT) {
-        const _PyTraceOpInfo *info = &_PyTrace_Ops[ins.op];
-        uint8_t rep = info->cases[_PyTraceIR_Case(&ins)];
-        if (ins.op == _PyTRACE_OP_obj_LoadField && ins.field < _PyTRACE_FIELD_COUNT) {
-            const _PyTraceFieldInfo *f = &_PyTrace_Fields[ins.field];
-            int member = f->shape != _PyTRACE_SHAPE_SCALAR && ins.nargs == 1 && ins.imm < 0;
-            rep = member ? _PyTRACE_REP_PTR : f->rep;
-        }
-        else if (ins.op == _PyTRACE_OP_obj_StoreField && ins.field < _PyTRACE_FIELD_COUNT) {
-            rep = _PyTrace_Fields[ins.field].owned ? _PyTrace_Fields[ins.field].rep
-                                                   : _PyTRACE_REP_NONE;
-        }
-        if (rep == _PyTRACE_REP_ANY) {
-            /* An op of any rep (arith.Add, trace.Phi) has its first
-             * operand's; a constant without one is an integer */
-            rep = ins.nargs > 0 && args[0] < ir->nins ? ir->ins[args[0]].rep
-                                                      : _PyTRACE_REP_I64;
-        }
-        ins.rep = rep;
+        ins.rep = _PyTraceIR_DeclaredRep(ir, &ins, args);
     }
     ir->ins[ir->nins] = ins;
     ir->locs[ir->nins] = ir->loc;
@@ -191,6 +197,59 @@ _PyTraceIR_RestoreOf(const _PyTraceIR *ir, _PyTraceRef v)
             return _PyTRACE_RESTORE_DOUBLE;
     }
     return ins->own == _PyTRACE_OWN_BORROWED ? _PyTRACE_RESTORE_DUP : _PyTRACE_RESTORE_STORE;
+}
+
+/* The unboxed reps (jit.md 4.6): the box rows are the reps' words as the
+ * exit's restore actions make them (_PyTrace_Exit's home_word) */
+static const _PyTraceRepInfo rep_infos[] = {
+    {_PyTRACE_REP_SCALED, _PyTRACE_RESTORE_INT, _PyTRACE_OP_val_FromIntScaled,
+     _PyTRACE_OP_val_IntScaled, _PyTRACE_KIND_INT},
+    {_PyTRACE_REP_F64, _PyTRACE_RESTORE_DOUBLE, _PyTRACE_OP_val_DoubleWord,
+     _PyTRACE_OP_val_AsDouble, _PyTRACE_KIND_FLOAT},
+    {_PyTRACE_REP_SIZE, _PyTRACE_RESTORE_INDEX, _PyTRACE_OP_val_TagIndex,
+     _PyTRACE_OP_val_UntagIndex, _PyTRACE_KIND_INDEX},
+};
+
+const _PyTraceRepInfo *
+_PyTraceIR_RepInfo(uint8_t rep)
+{
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(rep_infos); i++) {
+        if (rep_infos[i].rep == rep) {
+            return &rep_infos[i];
+        }
+    }
+    return NULL;
+}
+
+const _PyTraceRepInfo *
+_PyTraceIR_RepOfKind(int kind)
+{
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(rep_infos); i++) {
+        if (rep_infos[i].kind == kind) {
+            return &rep_infos[i];
+        }
+    }
+    return NULL;
+}
+
+_PyTraceRef
+_PyTraceIR_Unboxed(const _PyTraceIR *ir, _PyTraceRef w)
+{
+    if (w >= ir->nins) {
+        return _PyTRACE_NO_REF;
+    }
+    const _PyTraceIns *made = &ir->ins[w];
+    for (size_t r = 0; r < Py_ARRAY_LENGTH(rep_infos); r++) {
+        const _PyTraceOpInfo *unbox = &_PyTrace_Ops[rep_infos[r].unbox];
+        for (int i = 0; i < unbox->ninverses; i++) {
+            if (made->op == unbox->inverses[i].of &&
+                unbox->inverses[i].via == _PyTRACE_OP_COUNT &&
+                (unbox->inverses[i].ncase == 0xFF || made->imm == unbox->inverses[i].ncase)) {
+                return _PyTraceIR_Operands(ir, made)[0];
+            }
+        }
+    }
+    return _PyTRACE_NO_REF;
 }
 
 int
@@ -296,6 +355,16 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
         static const char *const owns[] = {"", "owned", "borrowed", "uncounted"};
         int kind = facts == NULL ? _PyTRACE_KIND_ANY : _PyTraceFacts_Kind(facts, k, k + 1);
         if (fprintf(out, " : %s %s", kinds[kind % 6], owns[ins->own % 4]) < 0) {
+            return -1;
+        }
+    }
+    else if (ins->op == _PyTRACE_OP_trace_Phi) {
+        static const char *const reps[] = {
+            [_PyTRACE_REP_SCALED] = "scaled", [_PyTRACE_REP_F64] = "f64",
+            [_PyTRACE_REP_SIZE] = "size", [_PyTRACE_REP_BOOL] = "bool",
+            [_PyTRACE_REP_I64] = "i64", [_PyTRACE_REP_PTR] = "ptr"};
+        const char *rep = ins->rep < Py_ARRAY_LENGTH(reps) ? reps[ins->rep] : NULL;
+        if (fprintf(out, " : %s", rep != NULL ? rep : "?") < 0) {
             return -1;
         }
     }

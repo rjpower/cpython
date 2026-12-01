@@ -523,6 +523,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
     lines += _contract(d.contract, False, False)
     if d.test:
         lines.append(_test_line(d.test, d.test_decides))
+    for facts in d.sufficient:
+        lines.append(f"  sufficient({', '.join(_fact(f) for f in facts)})")
     if d.inverses:
         lines.append("  inverse(" + ", ".join(
             i.of + (f".{i.case}" if i.case else "") + (f" -> {i.via}" if i.via else "")

@@ -760,6 +760,10 @@ class Parser:
         result = self.result(schemas)
         contract = self.contract(exits=None, schemas=schemas)
         test, test_decides = self.test_clause()
+        sufficient: list[tuple[FactUse, ...]] = []
+        while self.accept("sufficient"):
+            self.expect("(")
+            sufficient.append(self.nonempty(")", self.fact))
         inverses: tuple[Inverse, ...] = ()
         if self.accept("inverse"):
             self.expect("(")
@@ -778,7 +782,7 @@ class Parser:
             binding = CBinding(symbol.text, convention.text, evidence, c.span, inline)
         self.expect(";")
         return Extern(kind, name.text, schemas, params, result, contract, test,
-                      binding, start.span, pure, test_decides, inverses)
+                      binding, start.span, pure, test_decides, inverses, tuple(sufficient))
 
     def inverse(self) -> Inverse:
         """`dialect.Row`, `dialect.Row.case`, either `-> dialect.Row`"""

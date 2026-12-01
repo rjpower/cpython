@@ -190,6 +190,15 @@ MACHINE = frozenset((
     "val.Present", "val.OwnerPresent", "val.Same", "val.AsObject",
     "val.IntScaled", "val.FromIntScaled", "val.IntIndex", "val.AsDouble", "val.FloatWord",
     "val.UntagIndex", "val.TagIndex", "val.None",
+    # Python's numeric fast paths (lib/arith.rop).  arith.FloorDivChecked,
+    # arith.ModScaled and the shifts are calls of their C lowering: idiv's
+    # latency dwarfs the call, and a shift by a variable count needs cl
+    "arith.SubChecked", "arith.MulChecked", "arith.NegChecked", "arith.IntToDouble",
+    "arith.SubDoubles", "arith.MulDoubles", "arith.DivDoubles", "arith.NegDouble",
+    "arith.EqDoubles", "arith.LtDoubles", "arith.LeDoubles", "arith.DoubleNonzero",
+    "val.FloatOperands",
+    # The truth tests and the bool a test makes (truth.rop, lib/val.rop)
+    "val.ExactBool", "val.BoolIsTrue", "val.ExactNone", "val.NotNone", "val.TruthObject",
 ))
 
 

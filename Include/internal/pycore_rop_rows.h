@@ -407,6 +407,172 @@ _PyRop_AddDoubles(double x, double y)
     return x + y;
 }
 
+/* The numeric primitives (Python/register_ops/lib/arith.rop).  Ints are
+ * Scaled51: an int51 times 2**Py_INT_SHIFT, so a result fits int51 exactly
+ * when the scaled operation fits 64 bits.  Python's // rounds towards minus
+ * infinity and % takes the sign of the divisor, where C truncates; int51
+ * operands do not trap in int64 division.  A shift by a count of 64 or more
+ * is Python's, not the hardware's masked count. */
+
+#define _PyRop_SCALE_MASK ((((int64_t)1) << Py_INT_SHIFT) - 1)
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_SubScaled(int64_t a, int64_t b, int64_t *out)
+{
+    int64_t difference;
+    if (__builtin_sub_overflow(a, b, &difference)) {
+        *out = _PyValue_UnscaleInt(a) - _PyValue_UnscaleInt(b);
+        return true;
+    }
+    *out = difference;
+    return false;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_MulScaled(int64_t a, int64_t b, int64_t *out)
+{
+    return __builtin_mul_overflow(a, _PyValue_UnscaleInt(b), out) ? 1 : 0;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_NegScaled(int64_t a, int64_t *out)
+{
+    int64_t negation;
+    if (__builtin_sub_overflow((int64_t)0, a, &negation)) {
+        *out = -_PyValue_UnscaleInt(a);
+        return true;
+    }
+    *out = negation;
+    return false;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_LshiftScaled(int64_t a, int64_t b, int64_t *out)
+{
+    if (b < 0) {
+        return 2;
+    }
+    int64_t count = _PyValue_UnscaleInt(b);
+    if (a == 0) {
+        *out = 0;
+        return 0;
+    }
+    if (count >= 64) {
+        return 1;
+    }
+    int64_t shifted = (int64_t)((uint64_t)a << count);
+    if (Py_ARITHMETIC_RIGHT_SHIFT(int64_t, shifted, count) != a) {
+        return 1;
+    }
+    *out = shifted;
+    return 0;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_RshiftScaled(int64_t a, int64_t b, int64_t *out)
+{
+    if (b < 0) {
+        return 1;
+    }
+    int64_t count = _PyValue_UnscaleInt(b);
+    *out = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, a, count < 63 ? count : 63) & ~_PyRop_SCALE_MASK;
+    return 0;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_FloorDivScaled(int64_t a, int64_t b, int64_t *out)
+{
+    if (b == 0) {
+        return 2;
+    }
+    int64_t x = _PyValue_UnscaleInt(a);
+    int64_t y = _PyValue_UnscaleInt(b);
+    int64_t quotient = x / y;
+    if (quotient * y != x && (x ^ y) < 0) {
+        quotient--;
+    }
+    if (!_PyValue_IntFitsInline(quotient)) {
+        *out = quotient;
+        return 1;
+    }
+    *out = (int64_t)((uint64_t)quotient << Py_INT_SHIFT);
+    return 0;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_ModScaled(int64_t a, int64_t b, int64_t *out)
+{
+    if (b == 0) {
+        return 1;
+    }
+    int64_t x = _PyValue_UnscaleInt(a);
+    int64_t y = _PyValue_UnscaleInt(b);
+    int64_t remainder = x % y;
+    if (remainder != 0 && (remainder ^ y) < 0) {
+        remainder += y;
+    }
+    *out = (int64_t)((uint64_t)remainder << Py_INT_SHIFT);
+    return 0;
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_IntToDouble(int64_t a)
+{
+    return (double)_PyValue_UnscaleInt(a);
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_SubDoubles(double x, double y)
+{
+    return x - y;
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_MulDoubles(double x, double y)
+{
+    return x * y;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_DivDoubles(double x, double y, double *out)
+{
+    if (y == 0.0) {
+        return 1;
+    }
+    *out = x / y;
+    return 0;
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_NegDouble(double x)
+{
+    return -x;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_EqDoubles(double x, double y)
+{
+    return x == y;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_LtDoubles(double x, double y)
+{
+    return x < y;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_LeDoubles(double x, double y)
+{
+    return x <= y;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_DoubleNonzero(double x)
+{
+    return x != 0.0;
+}
+
 static inline bool
 _PyRop_BothExactStr(PyValueBorrow a, PyValueBorrow b)
 {

@@ -784,7 +784,6 @@ dear(PyInterpreterState *interp, const _PyTraceIR *ir)
         case _PyTRACE_OP_leaf_int_op_admits:
         case _PyTRACE_OP_leaf_float_value:
         case _PyTRACE_OP_leaf_float_op_admits:
-        case _PyTRACE_OP_leaf_float_operands:
             return 1;
         default:
             break;

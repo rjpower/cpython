@@ -1817,7 +1817,7 @@ class TestDecidesTests(unittest.TestCase):
 
     def test_rows_that_test_more_stay_undecided(self):
         undecided = {n for n, e in self.entries.items() if e.tests and not e.tests_decide}
-        self.assertEqual(undecided, {"leaf.compact_ascii_str", "leaf.float_operands",
+        self.assertEqual(undecided, {"leaf.compact_ascii_str", "val.FloatOperands",
                                      "leaf.int_binary_applies",
                                      "leaf.float_binary_applies"})
         for name, e in self.entries.items():

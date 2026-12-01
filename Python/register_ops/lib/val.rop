@@ -20,6 +20,17 @@ extern primitive val.BothInlineFloat(%a: B, %b: B)
             "boxed float is a NaN and takes the generic arm.",
     contract: "A test of the two words: no memory, no failure.");
 
+// The operands of float arithmetic: two inline floats, or an inline float
+// and an inline int
+extern primitive val.FloatOperands(%a: B, %b: B)
+  -> Bool
+  effects()
+  test(val.IsInlineNumber(a), val.IsInlineNumber(b))
+  c _PyRop_FloatOperands as bool
+  evidence(
+    review: "Reviewed P2. pycore_value.h PyValue_FloatOperandsCheck.",
+    contract: "A comparison of the two words: no memory, no failure, no callback.");
+
 // The cursor's kind: a tagged index or nothing
 extern primitive val.IsTaggedIndex(%c: B)
   -> Bool

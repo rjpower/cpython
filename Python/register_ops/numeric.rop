@@ -247,7 +247,7 @@ arm py.Binary.Float shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBT
 ^entry:
   %l = frame.Use x : B
   %r = frame.Use y : B
-  %float_operands = call.Leaf @float_operands(%l, %r) : Bool
+  %float_operands = val.FloatOperands %l, %r : Bool
   cf.Check %float_operands
   %a = val.AsDouble %l : F64
   %b = val.AsDouble %r : F64

@@ -568,8 +568,9 @@ class LoweringTests(unittest.TestCase):
         return {
             Scalar.Bool: [False, True],
             Scalar.F64: [0.0, -0.0, 1.5, -2.5, 1e300, math.inf, math.nan],
-            Scalar.Scaled51: [i << SHIFT for i in (0, 1, -1, 5, 2**49, -2**50,
-                                                   INT51 - 1, -INT51)],
+            # Overflow, a zero divisor, negative counts and counts past the width
+            Scalar.Scaled51: [i << SHIFT for i in (0, 1, -1, -7, 5, 13, 51, 63, 64, 2**49,
+                                                   -2**50, INT51 - 1, -INT51)],
             Scalar.Size: [-1, 0, 1, 5, 2**40],
             Scalar.I64: [0, 1, -1, 5, 2**62, -2**63],
         }.get(t.scalar)
@@ -645,20 +646,22 @@ class LoweringTests(unittest.TestCase):
                 self.assertTrue(self.check_row(name, x, [0]), name)
             checked.append(name)
         # Every val and arith row the backend lowers in machine code
-        self.assertGreaterEqual(len(checked), 18, checked)
+        self.assertGreaterEqual(len(checked), 37, checked)
 
     def test_out_of_line_rows(self):
         "The out-of-line path, following each case of rows with cases"
         checked = []
-        for row in ("box_i64", "box_float", "is_none", "float_operands",
-                    "val.IntOutsideInline"):
+        for row in ("box_i64", "box_float", "is_none", "val.IntOutsideInline",
+                    # Python's // and %, and the shifts, are calls of their C
+                    "arith.FloorDivChecked", "arith.ModScaled", "arith.LshiftChecked",
+                    "arith.RshiftScaled"):
             x = PROGRAM.externs[row]
             ncases = len(x.result.cases) if isinstance(x.result, Cases) else 1
             name = row if "." in row else f"leaf.{row}"
             with self.subTest(row=row):
                 if self.check_row(name, x, range(ncases)):
                     checked.append(row)
-        self.assertEqual(len(checked), 5, checked)
+        self.assertEqual(len(checked), 8, checked)
 
     def test_unfollowed_owner_is_dropped(self):
         """A row that takes a case the trace does not follow leaves through
@@ -672,6 +675,20 @@ class LoweringTests(unittest.TestCase):
         for _ in range(1000):
             self.assertEqual(run_kernel(t, 2**62)[0], 1)
         self.assertLess(abs(sys.getallocatedblocks() - blocks), 20)
+
+    def test_truth_object_of_a_constant_invert(self):
+        true, false = HARNESS.object_word(True), HARNESS.object_word(False)
+        for invert in (0, 1):
+            ins = [I("trace.Arg", imm=0, rep="bool"),
+                   I("trace.Const", imm=invert, rep="bool"),
+                   I("val.TruthObject", 0, 1), I("trace.Result", 2, imm=0),
+                   I("trace.Return")]
+            t = kernel(ins)
+            for test in (0, 1):
+                with self.subTest(test=test, invert=invert):
+                    status, out, _ = run_kernel(t, test)
+                    self.assertEqual(status, 0)
+                    self.assertEqual(out[0], true if test != invert else false)
 
     def binary(self, op, a, b, const):
         ins = [I("trace.Arg", imm=0, rep="i64")]

@@ -94,7 +94,7 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
 ^Other:
   %x_v1 = frame.Use x : B
   %y_v1 = frame.Use y : B
-  %float_operands = call.Leaf @float_operands(%x_v1, %y_v1) : Bool
+  %float_operands = val.FloatOperands %x_v1, %y_v1 : Bool
   cf.Branch %float_operands -> ^ChosenFloat, ^TryText
 ^ChosenFloat:
   %cf = fb.Candidate py.Add.Float : Candidate<Binary>
@@ -158,7 +158,7 @@ arm py.Add.Float shared over(locals: TTT; rest)
 ^entry:
   %l = frame.Use x : B
   %r = frame.Use y : B
-  %float_operands = call.Leaf @float_operands(%l, %r) : Bool
+  %float_operands = val.FloatOperands %l, %r : Bool
   cf.Check %float_operands
   %a = val.AsDouble %l : F64
   %b = val.AsDouble %r : F64

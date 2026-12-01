@@ -196,6 +196,16 @@ _PyTraceRoots_Add(_PyTraceRoots *r, uint32_t k)
             r->object[k] = v < k ? r->object[v] : (_PyTraceRef)k;
             break;
         }
+        case _PyTRACE_OP_obj_StoreField: {
+            /* The old owner whose word is a known load (trace_mem.c) */
+            _PyTraceRef v = ir->ins[k].keeper;
+            if (v < k && ir->ins[k].rep == _PyTRACE_REP_WORD &&
+                ir->ins[k].own == _PyTRACE_OWN_OWNED) {
+                r->word[k] = r->word[v];
+                r->object[k] = r->object[v];
+            }
+            break;
+        }
         case _PyTRACE_OP_val_AsObject: {
             _PyTraceRef v = _PyTraceV_val_AsObject_of(ir, k).v;
             r->object[k] = v < k ? r->object[v] : (_PyTraceRef)k;

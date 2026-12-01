@@ -520,6 +520,7 @@ append(_PyTraceEmitter *em, const _PyTraceIns *proto, const _PyTraceRef *args)
         return r;
     }
     _PyTrace_Work.edits++;
+    _PyTraceMem_OldValue(em, r);
     if (_PyTraceRoots_Add(&em->roots, r) < 0 || _PyTraceFacts_Add(&em->facts, r) < 0 ||
         (_PyTraceIR_Writes(ir, r) && _PyTraceWrites_Add(&em->writes, r) < 0) ||
         _PyTraceMem_Note(em, r) < 0) {

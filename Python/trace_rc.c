@@ -76,13 +76,15 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, _PyTraceRef v, uint3
 
 /* A pair d = own.Dup s ... own.Close d whose s holds in between: both go
  * and d becomes s.  A borrowed s holds while its keeper chain does; an
- * owned s while nothing takes it and no flush has stored d, and a
+ * owned s while nothing takes it, no retirement or binder may close or
+ * move it from a frame's slot, and no flush has stored d, and a
  * snapshot home of d becomes a counted home of s (the commit's DUP), since
  * s keeps its one count where it is.  d has one consumer, the close, nothing names it after the close,
  * no continuation before it disposes of it, and the pair lies on one side
  * of the loop header. */
 static int
-cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, uint32_t dup)
+cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves,
+            uint32_t dup)
 {
     const _PyTraceIR *ir = p->ir;
     _PyTraceRef s = _PyTraceRw_Resolve(p, _PyTraceV_own_Dup_of(ir, dup).value);
@@ -125,6 +127,11 @@ cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, uint32_t dup)
     if (p->loop != UINT32_MAX && dup < p->loop && close > p->loop) {
         return 0;
     }
+    /* A retirement or a binder in between may close or move an owner that a
+     * frame's slot holds, which no use of it shows */
+    if (src->own == _PyTRACE_OWN_OWNED && moves[close] != moves[dup]) {
+        return 0;
+    }
     if (!borrow_holds(p, writes, s, dup, close)) {
         return 0;
     }
@@ -162,9 +169,20 @@ _PyTracePass_Refcount(_PyTracePass *p)
             }
         }
     }
+    /* moves[k]: the retirements and binders before k */
+    uint32_t *moves = _PyTraceZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(uint32_t));
+    if (moves == NULL) {
+        return -1;
+    }
+    uint32_t nmoves = 0;
+    _PyTracePass_ForIns(p, k) {
+        const _PyTraceOpInfo *info = &_PyTrace_Ops[ir->ins[k].op];
+        moves[k] = nmoves;
+        nmoves += info->dead_frame || (info->new_frame && info->frame_args);
+    }
     _PyTracePass_ForIns(p, k) {
         if (!p->erased[k] && ir->ins[k].op == _PyTRACE_OP_own_Dup &&
-            cancel_pair(p, writes, k)) {
+            cancel_pair(p, writes, moves, k)) {
             p->stats->pairs++;
         }
     }

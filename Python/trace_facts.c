@@ -233,6 +233,14 @@ _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k)
         case _PyTRACE_OP_own_Dup:
             f->root[k] = f->root[_PyTraceV_own_Dup_of(ir, k).value];
             return 0;
+        case _PyTRACE_OP_obj_StoreField:
+            /* The old owner of a store whose field held a known load is
+             * that load's word (pass 7 checks the claim) */
+            if (ins->keeper < k && ins->rep == _PyTRACE_REP_WORD &&
+                ins->own == _PyTRACE_OWN_OWNED) {
+                f->root[k] = f->root[ins->keeper];
+            }
+            break;
         case _PyTRACE_OP_trace_Const: {
             int64_t value = _PyTraceV_trace_Const_of(ir, k).value;
             if (ins->rep == _PyTRACE_REP_WORD) {

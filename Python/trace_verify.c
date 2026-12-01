@@ -1315,12 +1315,42 @@ binder_owners(pass_check *pc, uint32_t k)
     }
 }
 
+/* A store whose keeper names the load its old owner is (trace_mem.c):
+ * the keeper is a load of the same access that takes no count, and no
+ * write between it and the store may reach the access, so the field still
+ * holds the load's word */
+static int
+check_old_value(pass_check *pc, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    const _PyTraceIns *ins = &ir->ins[k];
+    if (ins->op != _PyTRACE_OP_obj_StoreField || ins->keeper == _PyTRACE_NO_REF ||
+        ins->own != _PyTRACE_OWN_OWNED) {
+        return 0;
+    }
+    _PyTraceRef v = ins->keeper;
+    const _PyTraceIns *load = &ir->ins[v];
+    if (v < k && load->op == _PyTRACE_OP_obj_LoadField && load->rep == _PyTRACE_REP_WORD &&
+        load->own != _PyTRACE_OWN_OWNED && ins->rep == _PyTRACE_REP_WORD) {
+        _PyTraceAccess a = _PyTraceIR_Access(ir, v), b = _PyTraceIR_Access(ir, k);
+        if (a.field == b.field && a.obj == b.obj && a.index == b.index && a.at == b.at &&
+            write_between(pc, &a, v, k) == UINT32_MAX) {
+            return 0;
+        }
+    }
+    return fail(pc->msg, pc->size, "%%%u: the store's old owner claims the word of %%%u, "
+                "which is no load of its access", k, v);
+}
+
 static int
 check_pass_ins(pass_check *pc, uint32_t k)
 {
     const _PyTraceIR *ir = pc->ir;
     const _PyTraceIns *ins = &ir->ins[k];
     int phi = ins->op == _PyTRACE_OP_trace_Phi;
+    if (check_old_value(pc, k) < 0) {
+        return -1;
+    }
     /* The owners that stop being counted words here */
     for (uint32_t i = pc->uncount_at[k]; i < pc->uncount_at[k + 1]; i++) {
         uncount(pc, pc->uncount[i]);

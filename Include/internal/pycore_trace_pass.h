@@ -435,6 +435,9 @@ extern _PyTraceRef _PyTraceRule_Forward(_PyTraceEmitter *em, _PyTraceIns *proto,
 extern _PyTraceRef _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyTraceIns *proto,
                                         _PyTraceRef *args);
 extern int _PyTraceMem_Note(_PyTraceEmitter *em, _PyTraceRef k);
+/* Before the analyses add store k: its keeper, the borrowed load of the
+ * same access that the field still holds, if the trace knows one */
+extern void _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyTraceRef k);
 
 #ifdef __cplusplus
 }

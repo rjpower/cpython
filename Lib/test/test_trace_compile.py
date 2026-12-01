@@ -161,6 +161,12 @@ def list_store(items, n, v):
         items[i] = v
     return items
 
+def shadowing(n, items):
+    x = 5
+    for i in range(n):
+        ys = [x for x in items]
+    return ys, x
+
 def probe(fn, *args):
     result = fn(*args)
     out = t.trace_compile_last()
@@ -1011,6 +1017,18 @@ class TemplateTests(unittest.TestCase):
         # SaveLocal.Take's own.Evict takes the local's owner and leaves it
         # vacant, a local too (a comprehension's shadowed binding)
         self.assertEqual(template_info("SaveLocal.Take"), {"calls": False, "reason": ""})
+
+    def test_a_saved_local_compiles_past_its_word(self):
+        # An inlined comprehension saves the local that its variable
+        # shadows (own.Evict).  The word compiles; the loop is refused at
+        # the comprehension's list, a span, which the compiler does not
+        # gather yet
+        out = probe("shadowing(20, [])")
+        self.assertEqual(out["status"], "closed")
+        self.assertEqual(out["result"], ([], 5))
+        self.assertIn("SaveLocal.Take", [arm for _, arm in out["entries"]])
+        self.assertNotIn("SaveLocal", out["why"])
+        self.assertIn("value span", out["why"])
 
     def test_the_managed_dictionary_pointer_has_a_lowering(self):
         # AttrWrite.Instance reads obj.ManagedDict; its template stops at a

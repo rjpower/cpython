@@ -1919,12 +1919,15 @@ lower(compiler *c, _PyTraceRef k)
             shift(c, k, v.a, v.b, 4);
             return;
         }
+        case _PyTRACE_OP_arith_Xor: {
+            _PyTraceV_arith_Xor v = _PyTraceV_arith_Xor_of(ir, k);
+            alu(c, k, v.a, v.b, 0x31, 6);
+            return;
+        }
         case _PyTRACE_OP_arith_Shr: {
-            /* C's >> on the let's type: arithmetic for a signed one */
+            /* Arithmetic: the checker admits Shr only on a signed type */
             _PyTraceV_arith_Shr v = _PyTraceV_arith_Shr_of(ir, k);
-            uint8_t rep = ins->rep;
-            int sar = rep == _PyTRACE_REP_I64 || rep == _PyTRACE_REP_SCALED;
-            shift(c, k, v.a, v.b, sar ? 7 : 5);
+            shift(c, k, v.a, v.b, 7);
             return;
         }
         case _PyTRACE_OP_arith_Eq: {
@@ -1940,6 +1943,11 @@ lower(compiler *c, _PyTraceRef k)
         case _PyTRACE_OP_arith_Lt: {
             _PyTraceV_arith_Lt v = _PyTraceV_arith_Lt_of(ir, k);
             compare(c, k, v.a, v.b, CC_L);
+            return;
+        }
+        case _PyTRACE_OP_arith_Le: {
+            _PyTraceV_arith_Le v = _PyTraceV_arith_Le_of(ir, k);
+            compare(c, k, v.a, v.b, CC_LE);
             return;
         }
         case _PyTRACE_OP_arith_LtU: {

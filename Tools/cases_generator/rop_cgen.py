@@ -937,12 +937,16 @@ class ArmLowerer:
         return text
 
     def arith_expr(self, e: Call, want: Type | None) -> str:
-        """An integer operation in the C type of its result"""
+        """An integer operation in the C type of its result; a wrapping one
+        and a left shift through uint64_t, as the backend computes them
+        (rop_layouts.WRAPPING)"""
         ctype = c_type(want, self.program.layouts) if want is not None else None
         a, b = (self.expr_text(x) for x in e.args)
         op = rop_layouts.ARITH[e.callee]
         if ctype is None:
             return f"(({a}) {op} ({b}))"
+        if e.callee in rop_layouts.WRAPPING or e.callee == "arith.Shl":
+            return f"(({ctype})((uint64_t)({a}) {op} (uint64_t)({b})))"
         return f"(({ctype})({a}) {op} ({ctype})({b}))"
 
     def expr_text(self, e: Operand) -> str:
@@ -1189,8 +1193,8 @@ class ArmLowerer:
             return self.arith_expr(e, None)
         a, b = (self.expr_text(x) for x in e.args)
         if e.callee in rop_layouts.ORDERED:
-            ctype = rop_layouts.ORDERED[e.callee]
-            return f"(({ctype})({a}) < ({ctype})({b}))"
+            ctype, op = rop_layouts.ORDERED[e.callee]
+            return f"(({ctype})({a}) {op} ({ctype})({b}))"
         return f"({a} {'==' if e.callee == 'arith.Eq' else '!='} {b})"
 
     def lower_store_field(self, s: Let) -> None:

@@ -334,6 +334,29 @@ _PyTraceB_arith_Or(_PyTraceRef a, _PyTraceRef b)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_arith_Or, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {a, b}};
 }
 
+typedef struct { _PyTraceRef a; _PyTraceRef b; } _PyTraceV_arith_Xor;
+static inline _PyTraceV_arith_Xor
+_PyTraceV_arith_Xor_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_arith_Xor, 2, 2);
+    return (_PyTraceV_arith_Xor){x[0], x[1]};
+}
+static inline _PyTraceV_arith_Xor
+_PyTraceV_arith_Xor_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_arith_Xor_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_arith_Xor
+_PyTraceV_arith_Xor_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_arith_Xor_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_arith_Xor(_PyTraceRef a, _PyTraceRef b)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_arith_Xor, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {a, b}};
+}
+
 typedef struct { _PyTraceRef a; _PyTraceRef b; } _PyTraceV_arith_Shl;
 static inline _PyTraceV_arith_Shl
 _PyTraceV_arith_Shl_from(const _PyTraceIns *ins, const _PyTraceRef *x)
@@ -401,6 +424,29 @@ static inline _PyTraceNode
 _PyTraceB_arith_Eq(_PyTraceRef a, _PyTraceRef b)
 {
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_arith_Eq, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {a, b}};
+}
+
+typedef struct { _PyTraceRef a; _PyTraceRef b; } _PyTraceV_arith_Le;
+static inline _PyTraceV_arith_Le
+_PyTraceV_arith_Le_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_arith_Le, 2, 2);
+    return (_PyTraceV_arith_Le){x[0], x[1]};
+}
+static inline _PyTraceV_arith_Le
+_PyTraceV_arith_Le_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_arith_Le_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_arith_Le
+_PyTraceV_arith_Le_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_arith_Le_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_arith_Le(_PyTraceRef a, _PyTraceRef b)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_arith_Le, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {a, b}};
 }
 
 typedef struct { _PyTraceRef a; _PyTraceRef b; } _PyTraceV_arith_Lt;

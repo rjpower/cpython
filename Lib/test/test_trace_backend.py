@@ -691,11 +691,13 @@ class LoweringTests(unittest.TestCase):
             "arith.Mul": lambda a, b: a * b,
             "arith.And": lambda a, b: a & b,
             "arith.Or": lambda a, b: a | b,
-            "arith.Shl": lambda a, b: a << (b & 63),
-            "arith.Shr": lambda a, b: a >> (b & 63),
+            "arith.Xor": lambda a, b: a ^ b,
+            "arith.Shl": lambda a, b: a << b,
+            "arith.Shr": lambda a, b: a >> b,
             "arith.Eq": lambda a, b: int(a == b),
             "arith.Ne": lambda a, b: int(a != b),
             "arith.Lt": lambda a, b: int(a < b),
+            "arith.Le": lambda a, b: int(a <= b),
             "arith.LtU": lambda a, b: int((a & MASK) < (b & MASK)),
         }
         values = [0, 1, -1, 3, 13, 63, 2**31 - 1, -2**31, 2**40 + 5, -2**63, 2**63 - 1]

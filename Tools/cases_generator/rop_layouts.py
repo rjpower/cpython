@@ -51,13 +51,28 @@ UNICODE_ENTRY = "obj.UnicodeEntry"
 # The dictionary in an object's managed dictionary pointer, 0 when it has
 # none: `obj.ManagedDict %o`, which a managed-dict recipe of o's type admits
 MANAGED_DICT = "obj.ManagedDict"
-# The ordered compares of two scalars, by the C type they compare as
-ORDERED = {"arith.Lt": "int64_t", "arith.LtU": "uint64_t"}
+# The ordered compares of two integer scalars, by the C type they compare as
+# and the C operator: Lt and Le signed (their operands are signed, or unsigned
+# and narrower than 64 bits), LtU unsigned
+ORDERED = {"arith.Lt": ("int64_t", "<"), "arith.Le": ("int64_t", "<="),
+           "arith.LtU": ("uint64_t", "<")}
 COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
 # The integer operations of two scalars, by their C operator; the result has
-# the let's type, to which both operands convert
+# the let's type, to which both operands convert.  The domains
+# (rop_check.type_of_arith, which refuses the rest; the backend and the trace
+# folder compute in 64-bit registers):
+# - BITWISE: any integer type, and Scaled51, whose scale they keep; they
+#   never leave the width of the extended operands;
+# - WRAPPING: a 64-bit result (I64, U64, Size), modulo 2**64, which the C
+#   lowering computes through uint64_t; Add or Sub of the constant 0 is a
+#   conversion to any integer type;
+# - SHIFTS: a 64-bit result and a constant count in 0..63; Shr is arithmetic
+#   and its result I64 (Size is C's size_t).
 ARITH = {"arith.Add": "+", "arith.Sub": "-", "arith.Mul": "*", "arith.And": "&",
-         "arith.Or": "|", "arith.Shl": "<<", "arith.Shr": ">>"}
+         "arith.Or": "|", "arith.Xor": "^", "arith.Shl": "<<", "arith.Shr": ">>"}
+BITWISE = frozenset(("arith.And", "arith.Or", "arith.Xor"))
+WRAPPING = frozenset(("arith.Add", "arith.Sub", "arith.Mul"))
+SHIFTS = frozenset(("arith.Shl", "arith.Shr"))
 
 
 @dataclass(frozen=True)

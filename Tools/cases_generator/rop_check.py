@@ -2864,15 +2864,43 @@ def type_of_arith(c: Checker, scope: Scope, e: Call, want: Type | None, block: s
         for a in e.args:
             type_of(c, scope, a, None, block, i)
         return want if isinstance(want, ScalarType) and want.scalar in INTEGERS else SIZE
-    result = want if isinstance(want, ScalarType) and want.scalar in INTEGERS else None
+    # Scaled51 is an integer for the bitwise operations, which keep its scale
+    kinds = INTEGERS | {Scalar.Scaled51} if e.callee in rop_layouts.BITWISE else INTEGERS
+    result = want if isinstance(want, ScalarType) and want.scalar in kinds else None
     for a in e.args:
         t = type_of(c, scope, a, result or SIZE, block, i)
-        if t is not None and not (isinstance(t, ScalarType) and t.scalar in INTEGERS):
+        if t is not None and not (isinstance(t, ScalarType) and t.scalar in kinds):
             c.report(a.span, scope.definition, f"{e.callee}: {expr_text(a)} is "
                      f"{type_text(t)}, not an integer")
         elif result is None and t is not None and not isinstance(a, Nat):
             result = t
-    return result or SIZE
+    result = result or SIZE
+    check_arith_domain(c, scope, e, result)
+    return result
+
+
+def check_arith_domain(c: Checker, scope: Scope, e: Call, result: ScalarType) -> None:
+    """The result type and operands that the operation's domain admits
+    (rop_layouts.ARITH): the C lowering, the trace folder and the backend
+    agree on these, and only on these"""
+    wide = result.scalar in WIDE_INTEGERS
+    if e.callee in rop_layouts.WRAPPING and not wide and not (
+            e.callee != "arith.Mul" and any(isinstance(a, Nat) and a.value == 0
+                                            for a in e.args[1:])):
+        c.report(e.span, scope.definition, f"{e.callee} on {type_text(result)} can leave its "
+                 "width: compute in I64, U64 or Size")
+    if e.callee in rop_layouts.SHIFTS:
+        count = e.args[1]
+        if not (isinstance(count, Nat) and 0 <= count.value < 64):
+            c.report(e.span, scope.definition, f"{e.callee}: the count is a constant in "
+                     "0..63")
+        if not wide or (e.callee == "arith.Shr" and result.scalar not in SIGNED_WIDE):
+            c.report(e.span, scope.definition, f"{e.callee} on {type_text(result)}: a shift "
+                     "is on I64, U64 or Size, and Shr on I64 (it is arithmetic)")
+
+
+WIDE_INTEGERS = frozenset((Scalar.I64, Scalar.U64, Scalar.Size))
+SIGNED_WIDE = frozenset((Scalar.I64,))
 
 
 def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int,
@@ -3206,7 +3234,26 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int
                  "are not two scalars of one type or two pointers")
     if pointers and e.callee in rop_layouts.ORDERED:
         c.report(e.span, d, f"{e.callee} compares scalars")
+    check_compare_domain(c, d, e, first, second)
     return BOOL
+
+
+def check_compare_domain(c: Checker, d: str, e: Call, first: Type | None,
+                         second: Type | None) -> None:
+    """A builtin compare is of integers, Bools or enum members (the backend's
+    `cmp`): doubles compare with arith.EqDoubles and its kind, and Lt and Le
+    are signed, so not of U64 (arith.LtU is)"""
+    for t in (first, second):
+        if not isinstance(t, ScalarType):
+            continue
+        if t.scalar is Scalar.F64:
+            c.report(e.span, d, f"{e.callee} compares integers: doubles compare with "
+                     "arith.EqDoubles, arith.LtDoubles and arith.LeDoubles")
+        elif e.callee in rop_layouts.ORDERED and t.scalar not in INTEGERS | {Scalar.Scaled51}:
+            c.report(e.span, d, f"{e.callee} orders integers, not {type_text(t)}")
+        elif e.callee in ("arith.Lt", "arith.Le") and t.scalar is Scalar.U64:
+            c.report(e.span, d, f"{e.callee} is signed: an unsigned 64-bit order is "
+                     "arith.LtU")
 
 
 def type_of_candidate(c: Checker, scope: Scope, e: Call, block: str, i: int

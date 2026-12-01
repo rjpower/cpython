@@ -726,11 +726,14 @@ class Interpreter:
             return a != b
         if c == "arith.Lt":
             return s64(a) < s64(b)
+        if c == "arith.Le":
+            return s64(a) <= s64(b)
         if c == "arith.LtU":
             return u64(a) < u64(b)
         ops = {"arith.Add": lambda: a + b, "arith.Sub": lambda: a - b,
                "arith.Mul": lambda: a * b, "arith.And": lambda: a & b,
-               "arith.Or": lambda: a | b, "arith.Shl": lambda: a << b,
+               "arith.Or": lambda: a | b, "arith.Xor": lambda: a ^ b,
+               "arith.Shl": lambda: a << b,
                "arith.Shr": lambda: s64(a) >> b}
         if c in ops:
             return s64(ops[c]())

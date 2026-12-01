@@ -33,7 +33,7 @@
 /* ---- Constant arithmetic ---------------------------------------------- */
 
 int
-_PyTraceFold_Builtin(int op, uint8_t rep, int64_t a, int64_t b, int64_t *out)
+_PyTraceFold_Builtin(int op, int64_t a, int64_t b, int64_t *out)
 {
     uint64_t ua = (uint64_t)a, ub = (uint64_t)b;
     switch (op) {
@@ -42,18 +42,25 @@ _PyTraceFold_Builtin(int op, uint8_t rep, int64_t a, int64_t b, int64_t *out)
         case _PyTRACE_OP_arith_Mul: *out = (int64_t)(ua * ub); return 1;
         case _PyTRACE_OP_arith_And: *out = (int64_t)(ua & ub); return 1;
         case _PyTRACE_OP_arith_Or: *out = (int64_t)(ua | ub); return 1;
-        case _PyTRACE_OP_arith_Shl: *out = (int64_t)(ua << (ub & 63)); return 1;
+        case _PyTRACE_OP_arith_Xor: *out = (int64_t)(ua ^ ub); return 1;
+        /* The checker admits only a constant count in 0..63 (rop_layouts.SHIFTS),
+         * and Shr only on a signed type */
+        case _PyTRACE_OP_arith_Shl:
+            if (ub > 63) {
+                return 0;
+            }
+            *out = (int64_t)(ua << ub);
+            return 1;
         case _PyTRACE_OP_arith_Shr:
-            if (rep == _PyTRACE_REP_I64 || rep == _PyTRACE_REP_SCALED) {
-                *out = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, a, (int)(ub & 63));
+            if (ub > 63) {
+                return 0;
             }
-            else {
-                *out = (int64_t)(ua >> (ub & 63));
-            }
+            *out = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, a, (int)ub);
             return 1;
         case _PyTRACE_OP_arith_Eq: *out = a == b; return 1;
         case _PyTRACE_OP_arith_Ne: *out = a != b; return 1;
         case _PyTRACE_OP_arith_Lt: *out = a < b; return 1;
+        case _PyTRACE_OP_arith_Le: *out = a <= b; return 1;
         case _PyTRACE_OP_arith_LtU: *out = ua < ub; return 1;
     }
     return 0;
@@ -117,8 +124,7 @@ fold_const(const _PyTraceIR *ir, int op, const _PyTraceRef *args, int nargs,
         v[i] = (uint64_t)_PyTraceV_trace_Const_of(ir, args[i]).value;
     }
     *index = 0;
-    uint8_t rep = nargs ? ir->ins[args[0]].rep : _PyTRACE_REP_I64;
-    if (nargs == 2 && _PyTraceFold_Builtin(op, rep, (int64_t)v[0], (int64_t)v[1], value)) {
+    if (nargs == 2 && _PyTraceFold_Builtin(op, (int64_t)v[0], (int64_t)v[1], value)) {
         return 1;
     }
     _PyTraceRet ret;

@@ -210,7 +210,7 @@ eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int
             return 0;
     }
     int64_t v;
-    if (n == 2 && _PyTraceFold_Builtin(op->op, op->rep, (int64_t)args[0], (int64_t)args[1], &v)) {
+    if (n == 2 && _PyTraceFold_Builtin(op->op, (int64_t)args[0], (int64_t)args[1], &v)) {
         *out = (uint64_t)v;
         return 0;
     }

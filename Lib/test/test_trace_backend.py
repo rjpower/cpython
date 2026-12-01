@@ -358,6 +358,27 @@ class AllocationTests(unittest.TestCase):
         with self.assertRaisesRegex(OverflowError, "the frame is .* bytes"):
             kernel(self.live_sum(700))
 
+    def test_shift_of_spilled_operands(self):
+        """Both operands of a shift by a variable count are spilled: 30
+        values that end sooner take the registers, then out[0] = in[0] <<
+        in[1] (and >>), with the count through cl"""
+        for op, want in (("arith.Shl", lambda a, b: a << b),
+                         ("arith.Shr", lambda a, b: a >> b)):
+            with self.subTest(op=op):
+                ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Arg", imm=1, rep="i64"),
+                       I("trace.Const", imm=1, rep="i64")]
+                ins += [I("arith.Add", 0, 2) for _ in range(30)]
+                acc = 3
+                for v in range(4, 33):
+                    ins.append(I("arith.Add", acc, v))
+                    acc = len(ins) - 1
+                ins += [I(op, 0, 1), I("trace.Result", len(ins), imm=0),
+                        I("trace.Result", acc, imm=1), I("trace.Return")]
+                t = kernel(ins)
+                for a, b in ((3, 5), (0x1234, 7), (1 << 40, 9)):
+                    out = run_kernel(t, a, b)[1]
+                    self.assertEqual((out[0], out[1]), (want(a, b), 30 * (a + 1)))
+
     def test_gpr_rotation(self):
         "14 integers rotate each iteration: a cycle of moves through spills"
         m = 14

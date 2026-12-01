@@ -2105,11 +2105,11 @@ leaf @list_in_bounds_probe(%v: B, %k: B)
                                    "Binary.Int": True, "Add.Int": True,
                                    "GetItem.ListIndex": True, "GetItem.Getitem": False})
         self.assertIn(F.EXACT_ANY_SET,
-                      [f for f, _, _ in self.tpls["TestBranch.Set_CONTAINS"].admits])
+                      [f for f, *_ in self.tpls["TestBranch.Set_CONTAINS"].admits])
         # Only facts the log records admit: a bound stays a runtime guard
         for tpl in self.tpls.values():
             with self.subTest(arm=tpl.arm):
-                self.assertNotIn(F.COMPACT_ASCII, [f for f, _, _ in tpl.admits])
+                self.assertNotIn(F.COMPACT_ASCII, [f for f, *_ in tpl.admits])
 
 
 class ArmSignatureTests(unittest.TestCase):

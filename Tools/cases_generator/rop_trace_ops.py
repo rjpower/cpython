@@ -614,6 +614,8 @@ class Entry:
     # Its `sufficient(...)` sets (sufficient_facts): (the set's index, the
     # operand's index, the facts of that operand)
     sufficient: tuple[tuple[int, int, frozenset[Fact]], ...] = ()
+    # `decides` after its last set: the row is true exactly when one holds
+    sufficient_decides: bool = False
     # Its declared `inverse(...)` (row_inverses): (the producer's op, the
     # case it follows or None, the op the fold applies or None)
     inverses: tuple[tuple[str, int | None, str | None], ...] = ()
@@ -959,6 +961,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         ensures, provides = row_ensures(x)
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
                         tests_decide=x.test_decides, sufficient=sufficient_facts(x),
+                        sufficient_decides=x.sufficient_decides,
                         inverses=row_inverses(x, program),
                         requires=requires, home_requires=home_requires,
                         witnessed=witnessed, ensures=ensures, provides=provides,
@@ -1000,6 +1003,8 @@ class ContractTest:
     one that `ensures` facts.  tests: (fact, operand, type) whose
     conjunction its true result implies, and when decides, is implied by;
     ensures: (case, fact, subject, type), subject an operand or RESULT.
+    sufficient: its `sufficient(...)` sets, each a tuple of (fact, operand,
+    type), each of which implies true; sufficient_decides, true implies one.
     maybe: bit i, operand i is a Maybe word, which may be NULL (any other
     word holds a value).  excluded: why the test cannot run it on borrowed
     operands, or None."""
@@ -1013,6 +1018,8 @@ class ContractTest:
     requires: tuple
     ensures: tuple
     excluded: str | None
+    sufficient: tuple = ()
+    sufficient_decides: bool = False
 
 
 def contract_tests(program: Program) -> list[ContractTest]:
@@ -1023,7 +1030,7 @@ def contract_tests(program: Program) -> list[ContractTest]:
         if x.kind not in (RowKind.leaf, RowKind.primitive):
             continue
         e = entries.get(row_op_name(x))
-        if e is None or e.copy is None or not ((e.tests and e.tests_decide) or e.ensures):
+        if e is None or e.copy is None or not ((e.tests and e.tests_decide) or e.sufficient or e.ensures):
             continue
         excluded = None
         if e.spends:
@@ -1039,8 +1046,17 @@ def contract_tests(program: Program) -> list[ContractTest]:
         maybe = sum(1 << i for i, p in enumerate(wired_params(x))
                     if isinstance(p.type, WrapType) and p.type.wrap is Wrap.Maybe)
         rows.append(ContractTest(e.name, e.args, maybe, e.cases, e.owned, e.tests, e.tests_decide,
-                                 e.requires, e.ensures, excluded))
+                                 e.requires, e.ensures, excluded, contract_sets(e),
+                                 e.sufficient_decides))
     return rows
+
+
+def contract_sets(e: Entry) -> tuple:
+    """Entry e's sufficient(...) sets as tuples of (fact, operand, None)"""
+    sets: dict[int, list] = {}
+    for k, i, facts in e.sufficient:
+        sets.setdefault(k, []).extend((f, i, None) for f in sorted(facts))
+    return tuple(tuple(v) for _, v in sorted(sets.items()))
 
 
 class OpNamesError(Exception):
@@ -1396,7 +1412,8 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{e.structs:#x}, {size_text(e.struct)}, {size_text(e.out)}, '
                   f'{e.held[0]}, {e.held[1]}, '
                   f'{len(e.inverses)}, {inverses_text(e.inverses)}, '
-                  f'{len(e.sufficient)}, {sufficient_text(e.sufficient)}}},\n')
+                  f'{len(e.sufficient)}, {sufficient_text(e.sufficient)}, '
+                  f'{int(e.sufficient_decides)}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
               "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")

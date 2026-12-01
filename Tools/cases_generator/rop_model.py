@@ -952,7 +952,9 @@ class Extern:
     sufficient (the row is true exactly when every one holds), and only
     such a row folds to true on all its facts.  `sufficient(...)` lists facts
     that make it true together, where the necessary ones do not
-    (val.FloatOperands: an inline float and an inline number).  `c` None is a pending row whose
+    (val.FloatOperands: an inline float and an inline number); `decides`
+    after the last set states that the sets decide it: it is true exactly
+    when one of them holds.  `c` None is a pending row whose
     C body F2 supplies."""
     kind: RowKind
     name: str
@@ -971,6 +973,8 @@ class Extern:
     inverses: tuple[Inverse, ...] = ()
     # Each `sufficient(...)`: facts that together make the row true
     sufficient: tuple[tuple[FactUse, ...], ...] = ()
+    # `decides` after the last set: the row is true exactly when one set holds
+    sufficient_decides: bool = False
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)

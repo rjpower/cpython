@@ -257,13 +257,17 @@ typedef struct {
     /* Its declared sufficient(...) sets: the facts that make the row true
      * together, where its tests are necessary only.  Each entry is of one
      * set and one operand: the facts (bit f: _PyTRACE_FACT_f) the operand
-     * must have.  The fold rule fold_test applies them. */
+     * must have.  sufficient_decides, from `decides` after the last set:
+     * the row is true exactly when one set holds, so it is false when every
+     * set has a fact that fails.  The fold rule fold_test, the fact
+     * analysis and the log compiler's logged_test apply them. */
     uint8_t nsufficient;
     struct {
         uint8_t set;
         uint8_t arg;
-        uint16_t facts;
+        uint32_t facts;
     } sufficient[_PyTRACE_MAX_SUFFICIENT];
+    uint8_t sufficient_decides;
 } _PyTraceOpInfo;
 
 /* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts
@@ -271,7 +275,7 @@ typedef struct {
  * exact type it implies (val.IsInlineInt: int), or NULL */
 typedef struct {
     const char *name;
-    uint16_t implies;
+    uint32_t implies;
     const void *type;
 } _PyTraceFactInfo;
 
@@ -279,7 +283,7 @@ typedef struct {
  * an inline one (an inline int is exactly int) or an immortal one */
 typedef struct {
     const void *type;
-    uint16_t implies;
+    uint32_t implies;
 } _PyTraceExactInfo;
 
 /* How a field is reached */

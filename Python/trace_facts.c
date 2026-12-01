@@ -453,7 +453,29 @@ _PyTraceFacts_Test(const _PyTraceFacts *f, _PyTraceRef cond, uint32_t at)
         }
         all &= v == 1;
     }
-    return all && info->tests_decide ? 1 : -1;
+    if (all && info->tests_decide) {
+        return 1;
+    }
+    /* The sufficient(...) sets: one that holds makes the row true; when
+     * they decide it, every one failing makes it false */
+    int none = info->nsufficient > 0;
+    for (int i = 0; i < info->nsufficient;) {
+        int set = info->sufficient[i].set, holds = 1, fails = 0;
+        for (; i < info->nsufficient && info->sufficient[i].set == set; i++) {
+            for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+                if (info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
+                    int v = _PyTraceFacts_Decide(f, b, NULL, args[info->sufficient[i].arg], at);
+                    holds &= v == 1;
+                    fails |= v == 0;
+                }
+            }
+        }
+        if (holds) {
+            return 1;
+        }
+        none &= fails;
+    }
+    return none && info->sufficient_decides ? 0 : -1;
 }
 
 /* ---- The verifier's proofs -------------------------------------------- */

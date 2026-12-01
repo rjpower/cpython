@@ -249,6 +249,12 @@ def check_row(row):
                 errors.append(f"{where}: true, but its test facts do not hold")
             if row.decides and facts and not value:
                 errors.append(f"{where}: false, but its deciding facts hold")
+        if row.sufficient:
+            sets = [all(fact_holds(f, args[i], ty) for f, i, ty in s) for s in row.sufficient]
+            if any(sets) and not value:
+                errors.append(f"{where}: false, but sufficient set {sets.index(True)} holds")
+            if row.sufficient_decides and value and not any(sets):
+                errors.append(f"{where}: true, but none of its deciding sets holds")
         for n, f, subject, ty in row.ensures:
             if n == case and not fact_holds(f, value if subject == RESULT else args[subject], ty):
                 errors.append(f"{where}: case {n} ensures {f.name}, which does not hold")
@@ -309,6 +315,32 @@ class ContractTableTests(unittest.TestCase):
         row = next(r for r in contract_rows(program) if r.name == "leaf.exact_any_set")
         errors = check_row(row)
         self.assertTrue(any("frozenset" in e and "test facts do not hold" in e
+                            for e in errors), errors)
+
+    def test_the_sets_of_a_deciding_disjunction_are_checked(self):
+        row = next(r for r in contract_rows(self.program) if r.name == "val.FloatOperands")
+        self.assertTrue(row.sufficient_decides)
+        self.assertEqual(len(row.sufficient), 2)
+
+    def test_a_missing_deciding_set_fails(self):
+        # With the int-float set dropped, an int and a float are true and
+        # no set states it
+        program = edited_program(
+            "val.rop",
+            "  sufficient(val.IsInlineNumber(a), val.IsInlineFloat(b)) decides\n",
+            " decides\n")
+        row = next(r for r in contract_rows(program) if r.name == "val.FloatOperands")
+        errors = check_row(row)
+        self.assertTrue(any("none of its deciding sets holds" in e for e in errors), errors)
+
+    def test_a_wrong_sufficient_set_fails(self):
+        # Two inline ints are not float operands
+        program = edited_program(
+            "val.rop", "sufficient(val.IsInlineNumber(a), val.IsInlineFloat(b)) decides",
+            "sufficient(val.IsInlineNumber(a), val.IsInlineNumber(b)) decides")
+        row = next(r for r in contract_rows(program) if r.name == "val.FloatOperands")
+        errors = check_row(row)
+        self.assertTrue(any("false, but sufficient set 1 holds" in e and "int 0" in e
                             for e in errors), errors)
 
     def test_a_wrong_ensured_fact_fails(self):

@@ -174,26 +174,31 @@ same_tests_of_both(const _PyTraceOpInfo *info)
     return of[0] == of[1];
 }
 
-/* Whether one of a test row's sufficient(...) sets holds of its operands */
+/* A test row's sufficient(...) sets on its operands' facts: 1 when one set
+ * holds; 0 when every set has a fact that fails; else -1 */
 static int
 sufficient_holds(const _PyTraceEmitter *em, const _PyTraceOpInfo *info,
                  const _PyTraceRef *args, uint32_t at)
 {
+    int none = info->nsufficient > 0;
     for (int i = 0; i < info->nsufficient;) {
-        int set = info->sufficient[i].set, holds = 1;
+        int set = info->sufficient[i].set, holds = 1, fails = 0;
         for (; i < info->nsufficient && info->sufficient[i].set == set; i++) {
             for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
                 if (info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
-                    holds &= _PyTraceFacts_Decide(&em->facts, b, NULL,
-                                                  args[info->sufficient[i].arg], at) == 1;
+                    int v = _PyTraceFacts_Decide(&em->facts, b, NULL,
+                                                 args[info->sufficient[i].arg], at);
+                    holds &= v == 1;
+                    fails |= v == 0;
                 }
             }
         }
         if (holds) {
             return 1;
         }
+        none &= fails;
     }
-    return 0;
+    return none ? 0 : -1;
 }
 
 /* fold: a test row whose operands' facts decide it is the Bool it gives */
@@ -229,9 +234,11 @@ rule_fold_test(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
         args[i] = args[1 - i];
         return _PyTRACE_RULE_RETRY;
     }
-    if (sufficient_holds(em, info, args, at)) {
+    int sufficient = sufficient_holds(em, info, args, at);
+    if (sufficient == 1 || (sufficient == 0 && info->sufficient_decides)) {
+        /* One set holds, or the sets decide the row and every one fails */
         em->stats.folds++;
-        return _PyTraceEmit_Const(em, _PyTRACE_REP_BOOL, 1);
+        return _PyTraceEmit_Const(em, _PyTRACE_REP_BOOL, sufficient);
     }
     if (!all || !info->tests_decide) {
         return _PyTRACE_RULE_NEXT;

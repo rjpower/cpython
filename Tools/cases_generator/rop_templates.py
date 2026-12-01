@@ -41,7 +41,7 @@ from rop_expand import FlatGraph, c_name
 from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBER, IS_OBJECT,
                        IS_TAGGED_INDEX, PRESENT, EXACT_ANY_SET, FactT)
 from rop_model import (ADAPTS_COUNTER, ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Block, BoolLit, Branch, Call, CallTerm,
-                       Cases, Each, Edge, Exit, FieldRef, Freq, GuardedKind, Goto, Guard,
+                       Cases, Each, Edge, Exit, Extern, FieldRef, Freq, GuardedKind, Goto, Guard,
                        HandleType, InlineKind, Let, Macro, Name, Nat, Null, Operand, Publish,
                        Resume, ScalarType, SchemaType, SpanLit, Target, Type, WrapType, successors,
                        term_edges)
@@ -249,7 +249,9 @@ class Template:
     locs: list[tuple[str, int]] = field(default_factory=list)   # (chain, parent loc)
     candidates: list[str] = field(default_factory=list)          # handler C names
     # A candidate's admission: (Fact, operand position, the exact type's C
-    # symbol or None), from rop_record.admission_facts
+    # symbol or None, group, alternative), from rop_record.admission_facts
+    # (group 0: every one must hold) and admission_alternatives (group g > 0:
+    # every fact of one alternative of the group must hold)
     admits: list[tuple] = field(default_factory=list)
     # Whether the admission facts decide the candidate's guards
     # (admission_decided): only then do logged facts select it
@@ -1596,7 +1598,12 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
         for fact, ty, position in rop_record.admission_facts(program, arm):
             if fact in LOGGED_FACTS:
                 tpl.admits.append((rop_trace_ops.FACTS[fact], position,
-                                   ty.value if ty is not None else None))
+                                   ty.value if ty is not None else None, 0, 0))
+        for g, alternatives in enumerate(admission_alternatives(program, arm) or (), 1):
+            for k, facts in enumerate(alternatives):
+                tpl.admits.extend((rop_trace_ops.FACTS[fact], position,
+                                   ty.value if ty is not None else None, g, k)
+                                  for fact, ty, position in facts)
     info = {"tests": tests, "pure": pure, "kind_guards": kind_guards(program, table)}
     return out, pool, info
 
@@ -1604,13 +1611,17 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
 def admission_decided(program: Program, arm: Arm) -> bool:
     """Whether a candidate's admission is decided by declared facts (jit.md
     §6.3): every cf.Check of its entry block tests the result of a row or
-    macro declared `test(...) decides`.  The facts the log records among
-    them (LOGGED_FACTS, the template's admits) select the candidate; the
-    others (a bound, a str's layout) stay its runtime guards, as does a
-    check of a computed value that declares no fact.  A check of an operand
-    with no deciding facts (a leaf type test that declares none, or facts
-    only necessary) leaves the candidate unselectable by facts, and the
-    generic word stays."""
+    macro declared `test(...) decides`, or of a row whose `sufficient(...)`
+    sets decide it, each set of logged facts of the word's operands
+    (admission_alternatives).  The facts the log records among them
+    (LOGGED_FACTS, the template's admits) select the candidate; the others
+    (a bound, a str's layout) stay its runtime guards, as does a check of a
+    computed value that declares no fact.  A check of an operand with no
+    deciding facts (a leaf type test that declares none, or facts only
+    necessary) leaves the candidate unselectable by facts, and the generic
+    word stays."""
+    if admission_alternatives(program, arm) is None:
+        return False
     entry = arm.graph.blocks[0]
     lets = {st.name: st.value for st in entry.stmts if isinstance(st, Let)}
     operand_of = rop_record.operand_roots(arm)
@@ -1625,7 +1636,8 @@ def admission_decided(program: Program, arm: Arm) -> bool:
         if callee is None:
             return False
         if callee.test:
-            if not callee.test_decides:
+            if not (callee.test_decides or
+                    isinstance(callee, Extern) and callee.sufficient_decides):
                 return False
             continue
         # A check that declares no fact: a test of the word's operand that
@@ -1635,6 +1647,43 @@ def admission_decided(program: Program, arm: Arm) -> bool:
         if any(isinstance(a, Name) and operand_of(a.name) in homes for a in call.args):
             return False
     return True
+
+
+def admission_alternatives(program: Program, arm: Arm) -> list | None:
+    """The disjunctive admissions of a candidate's entry block: for each
+    cf.Check of a row whose `sufficient(...)` sets decide it
+    (val.FloatOperands), its sets as alternatives, each a list of (fact,
+    type, operand position) of logged facts of the word's operands.  None
+    when a set states a fact the log does not record or of a value that is
+    not one of the word's read operands: no log decides that check."""
+    entry = arm.graph.blocks[0]
+    lets = {st.name: st.value for st in entry.stmts if isinstance(st, Let)}
+    operand_of = rop_record.operand_roots(arm)
+    positions = {pl.operand: i for i, pl in
+                 enumerate(program.encodings[arm.family].placements)
+                 if pl.kind is FieldKind.home and pl.slots}
+    homes = {o.operand for o in rop_record.read_operands(program, arm)}
+    out = []
+    for st in entry.stmts:
+        if not isinstance(st, Guard) or not isinstance(st.cond, Name):
+            continue
+        call = lets.get(st.cond.name)
+        callee = program.externs.get(call.callee) if call is not None else None
+        if callee is None or not callee.sufficient_decides:
+            continue
+        bound = {p.name: a for p, a in zip(callee.params, call.args)}
+        alternatives = []
+        for facts in callee.sufficient:
+            alternative = []
+            for f in facts:
+                a = bound.get(f.subjects[0]) if len(f.subjects) == 1 else None
+                op = operand_of(a.name) if isinstance(a, Name) else None
+                if f.fact not in LOGGED_FACTS or op not in homes or op not in positions:
+                    return None
+                alternative.append((f.fact, f.type_arg, positions[op]))
+            alternatives.append(alternative)
+        out.append(alternatives)
+    return out
 
 
 # The facts of a value that a log entry records of an operand (its tag
@@ -1728,11 +1777,16 @@ typedef struct {
 
 /* A fact that a candidate arm's guards require of a logged operand before
  * the arm goes on (rop_record.admission_facts): a generic word's candidate
- * is admitted only if the word's logged facts do not contradict it */
+ * is admitted only if the word's logged facts satisfy it.  group 0: the
+ * fact is required.  group g > 0: one check whose sufficient(...) sets
+ * decide it (rop_templates.admission_alternatives); the candidate needs
+ * every fact of one alternative `alt` of each group. */
 typedef struct {
     uint8_t fact;           // _PyTRACE_FACT_*
     uint8_t position;       // the operand's position in the family's placements
     const void *type;       // EXACT: the type object
+    uint8_t group;
+    uint8_t alt;
 } _PyTraceTplAdmit;
 
 typedef struct {
@@ -1774,8 +1828,8 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
         heads.append((t, head))
         cands.extend(t.candidates)
         admits.extend(f"{{_PyTRACE_FACT_{f.name}, {pos}, "
-                      f"{f'(const void *)&{ty}' if ty else 'NULL'}}}"
-                      for f, pos, ty in t.admits)
+                      f"{f'(const void *)&{ty}' if ty else 'NULL'}, {g}, {k}}}"
+                      for f, pos, ty, g, k in t.admits)
         # Only a traceable arm's template is walked (an arm that is not
         # aborts the recording at its word), and a generic arm's block that
         # runs a call residually (trace_compile.c's residual calls)

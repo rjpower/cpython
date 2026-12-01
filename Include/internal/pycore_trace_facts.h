@@ -47,7 +47,7 @@ extern "C" {
    ir->nins. */
 
 /* A set of facts: bit f is _PyTRACE_FACT_f */
-typedef uint16_t _PyTraceFactSet;
+typedef uint32_t _PyTraceFactSet;
 #define _PyTRACE_FACT_BIT(f) ((_PyTraceFactSet)(1u << (f)))
 
 /* What is known of one root, and where each fact starts */

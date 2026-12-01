@@ -49,14 +49,29 @@ INT_MIN, INT_MAX = -2**50, 2**50 - 1    # Py_INT_MIN, Py_INT_MAX
 INT_SHIFT = 13                          # Py_INT_SHIFT
 NULL = object()                         # the NULL word
 
+NB_OPS = range(len(dis._nb_ops))
+NB_INPLACE_ADD = [name for name, _ in dis._nb_ops].index("NB_INPLACE_ADD")
+
+
 # Preconditions of a row's C function that its declaration does not state
 # as facts: the function asserts them.  The corpus keeps to them.
 ASSERTED = {
     "val.FromInlineInt": lambda v: INT_MIN <= v <= INT_MAX,
-    # The operator admits the pair: those of the inline-int fast path
-    "leaf.int_binary": lambda op, a, b: op in (0, 1, 5, 7, 10, 12),
-    "leaf.binary_inline_kind": lambda op, a, b: op in (0, 11),
+    # The operator admits the pair (_PyRop_IntOpAdmits)
+    "leaf.int_binary": lambda op, a, b: int_op_admits(op, b),
 }
+
+# Operands that are an enum's members (the NB_* operator), by row
+MEMBERS = {"leaf.int_binary": {0: NB_OPS}, "leaf.binary_inline_kind": {0: NB_OPS}}
+
+def int_op_admits(op, b):
+    name = dis._nb_ops[op][0].replace("INPLACE_", "")
+    if name in ("NB_FLOOR_DIVIDE", "NB_REMAINDER"):
+        return b != 0
+    if name in ("NB_LSHIFT", "NB_RSHIFT"):
+        return 0 <= b <= 64     # and no huge result
+    return name in ("NB_MULTIPLY", "NB_SUBTRACT", "NB_AND", "NB_OR", "NB_XOR") or op == NB_INPLACE_ADD
+
 
 # Rows whose facts no Python value can state: a tagged index is a cursor
 # word, never a language value.
@@ -194,7 +209,11 @@ def decode(rep, bits, owned):
 
 
 def show(v):
-    return "NULL" if v is NULL else f"{type(v).__name__} {v!r}"
+    if v is NULL:
+        return "NULL"
+    if isinstance(v, int) and v.bit_length() > 128:
+        return f"{type(v).__name__} of {v.bit_length()} bits"
+    return f"{type(v).__name__} {v!r}"
 
 
 def check_row(row):
@@ -202,7 +221,8 @@ def check_row(row):
     errors = []
     asserted = ASSERTED.get(row.name)
     # A word that is not a Maybe holds a value: NULL only for a Maybe
-    pools = [[v for v in CORPUS[rep] if v is not NULL or row.maybe >> i & 1]
+    members = MEMBERS.get(row.name, {})
+    pools = [members.get(i) or [v for v in CORPUS[rep] if v is not NULL or row.maybe >> i & 1]
              for i, rep in enumerate(row.args)]
     for args in itertools.product(*pools):
         if not all(fact_holds(f, args[i], ty) for f, i, ty in row.requires):
@@ -389,6 +409,11 @@ def candidate_members(program):
             continue
         rows = []
         for c in cands:
+            # A slot-class copy (Int_NB_SUBTRACT_TLL) fixes where its operands
+            # live, which force_arm does not check: its base arm stands for it
+            if any(c.startswith(b + "_") and set(c[len(b) + 1:]) <= set("TL")
+                   for b in cands):
+                continue
             cand = program.arms[c]
             rows.append((c, (cand.member,) if cand.member is not None else None))
         out[arm.family] = (name, members, rows)

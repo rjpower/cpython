@@ -666,22 +666,22 @@ class LoweringTests(unittest.TestCase):
                 self.assertTrue(self.check_row(name, x, [0]), name)
             checked.append(name)
         # Every val and arith row the backend lowers in machine code
-        self.assertGreaterEqual(len(checked), 37, checked)
+        self.assertGreaterEqual(len(checked), 43, checked)
+        self.assertLessEqual({"arith.FoldFromEnd", "val.CursorIsVacant", "arith.FloorDivChecked",
+                              "arith.ModScaled", "arith.LshiftChecked", "arith.RshiftScaled"},
+                             set(checked))
 
     def test_out_of_line_rows(self):
         "The out-of-line path, following each case of rows with cases"
         checked = []
-        for row in ("box_i64", "box_float", "is_none", "val.IntOutsideInline",
-                    # Python's // and %, and the shifts, are calls of their C
-                    "arith.FloorDivChecked", "arith.ModScaled", "arith.LshiftChecked",
-                    "arith.RshiftScaled"):
+        for row in ("box_i64", "box_float", "is_none", "val.IntOutsideInline"):
             x = PROGRAM.externs[row]
             ncases = len(x.result.cases) if isinstance(x.result, Cases) else 1
             name = row if "." in row else f"leaf.{row}"
             with self.subTest(row=row):
                 if self.check_row(name, x, range(ncases)):
                     checked.append(row)
-        self.assertEqual(len(checked), 8, checked)
+        self.assertEqual(len(checked), 4, checked)
 
     def test_unfollowed_owner_is_dropped(self):
         """A row that takes a case the trace does not follow leaves through

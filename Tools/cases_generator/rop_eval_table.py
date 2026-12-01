@@ -22,7 +22,7 @@ from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Hand
                          SchemaCtor, Scalar)
 from rop_cgen import TOKENS, Unsupported, c_type, row_signature, value_span
 from rop_check import Program, enum_c_name
-from rop_model import (Cases, Extern, HandleType, Param, ScalarType, SchemaType,
+from rop_model import (Build, Cases, Extern, HandleType, Param, ScalarType, SchemaType,
                        Type, WrapType)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -280,7 +280,9 @@ def write_eval_table(out: TextIO, program: Program, sources: list[str]) -> None:
     skipped = []
     linkable = linkable_symbols()
     for x in program.externs.values():
-        if x.c is None or x.c.symbol in ("",):
+        # A free-threaded row runs in no GIL build, which the evaluator's
+        # tests run in
+        if x.c is None or x.c.symbol in ("",) or x.build is Build.free_threaded:
             continue
         if x.kind is not RowKind.constant and callee(x) not in linkable:
             skipped.append(f"{x.name}: {callee(x)} is neither declared PyAPI_FUNC nor defined "

@@ -972,6 +972,19 @@ class TraceTemplateTests(unittest.TestCase):
                 self.assertTrue(self.tpls[arm].calls)
                 self.assertTrue(self.tpls[arm].traceable, self.tpls[arm].reason)
 
+    def test_a_calls_cold_post_action_case_leaves_by_a_continuation(self):
+        # leaf.enumerate_list_step runs no Python, and its cold err follows
+        # the enumerate's step; its trace leaves there through a
+        # continuation, as a row that runs Python does
+        t = self.tpls["ForIter.Slot"]
+        self.assertTrue(t.traceable, t.reason)
+        [cases] = [b.ops[-1] for b in t.blocks if b.ops and b.ops[-1].code is
+                   rop_templates.Code.CASES and b.ops[-1].op ==
+                   rop_trace_ops.op_id("leaf.enumerate_list_step")]
+        err = rop_templates.term_edges_of(t, cases)[2]
+        self.assertTrue(err.resume)
+        self.assertEqual(err.freq, rop_templates.FREQ[rop_model.Freq.cold])
+
     def test_a_refined_element_is_decoded_like_an_operand(self):
         # PatternClass.Match reads its three parts as homes of the word; what
         # keeps it untraceable is a row with no lowering
@@ -2195,7 +2208,7 @@ class TraceContractTests(unittest.TestCase):
         return [op for b in tpl.blocks for op in b.ops]
 
     def test_each_witnessed_requirement_names_its_check(self):
-        for arm in ("GetItem.ListIndex", "GetItem.Ascii", "GetItem.UnicodeAsciiChar"):
+        for arm in ("GetItem.Ascii", "GetItem.UnicodeAsciiChar"):
             with self.subTest(arm=arm):
                 tpl = self.tpls[arm]
                 ops = self.ops_of(tpl)
@@ -2222,25 +2235,27 @@ class TraceContractTests(unittest.TestCase):
         # The bound comes from a leaf's case: the verifier proves it, but no
         # check the trace can carry establishes it
         products = edited_products("items.rop", [
-            ("""  %list_in_bounds = obj.ListInBounds %l, %i : Bool
-  cf.Check %list_in_bounds
-  call.Leaf @list_item_ref(%l, %i) -> hit ^Item, cold absent ^Raced""",
-             """  call.Leaf @list_in_bounds_probe(%l, %i) -> yes ^Within, cold no ^Raced
+            ("""  %str_in_bounds = call.Leaf @str_in_bounds(%l, %i) : Bool
+  cf.Check %str_in_bounds
+  %item = call.Leaf @ascii_char(%l, %i) : B""",
+             """  call.Leaf @str_in_bounds_probe(%l, %i) -> yes ^Within, cold no ^Raced
+^Raced:
+  cf.Miss
 ^Within:
-  call.Leaf @list_item_ref(%l, %i) -> hit ^Item, cold absent ^Raced"""),
+  %item = call.Leaf @ascii_char(%l, %i) : B"""),
             ("// The cached one-character string of an ASCII character", """\
-leaf @list_in_bounds_probe(%v: B, %k: B)
+leaf @str_in_bounds_probe(%v: B, %k: B)
   cases(yes(), no())
   effects(reads)
-  requires(obj.IsExact(v, list), val.IsInlineInt(k))
+  requires(obj.IsExact(v, str), val.IsInlineInt(k))
   ensures(yes.obj.InBounds(k, v))
-  c _PyRop_ListInBoundsProbe as bool_cases
+  c _PyRop_StrInBoundsProbe as bool_cases
   evidence(review: "r", contract: "c");
 
 // The cached one-character string of an ASCII character"""),
         ])
         with self.assertRaisesRegex(rop_trace_ops.ContractError,
-                                    "list_item_ref: requires obj.InBounds"):
+                                    "ascii_char: requires obj.InBounds"):
             rop_templates.build_all(products)
 
     def test_every_hot_edge_declares_its_settlement(self):
@@ -2612,6 +2627,98 @@ class TraceOpNamesTests(unittest.TestCase):
         self.assertNotIn("trace.CallResidual", self.entries)
 
 
+class BuildBodyTests(unittest.TestCase):
+    """A macro with a body for each build: one header, a gil and a
+    free_threaded body, each checked as a macro of its own; the C lowers an
+    arm once per build, and the templates read the GIL body (jit.md §3.7)"""
+
+    MACROS = ("obj.ExactListIter", "obj.ListItemDup", "obj.ListItems")
+    FT_ROWS = ("obj.StepsHere", "obj.ListItemTryDup")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.products = products()
+        cls.program = cls.products.program
+
+    def test_each_build_has_its_body(self):
+        for name in self.MACROS:
+            with self.subTest(macro=name):
+                gil = self.program.macros[name]
+                ft = self.program.macros[rop_model.free_threaded_entry(name)]
+                self.assertIs(gil.build, rop_model.Build.gil)
+                self.assertIs(ft.build, rop_model.Build.free_threaded)
+                self.assertEqual((gil.params, gil.result, gil.contract),
+                                 (ft.params, ft.result, ft.contract))
+                self.assertNotEqual(gil.graph, ft.graph)
+                self.assertIn(ft.name, self.program.facts)
+
+    def test_a_missing_free_threaded_body_is_refused(self):
+        path = ROOT / "Python" / "register_ops" / "iteration.rop"
+        text = path.read_text()
+        start = text.index("free_threaded {\n^entry:\n  %l = obj.As %v, List")
+        end = text.index("}\n", start) + 2
+        with self.assertRaisesRegex(rop_model.RopError,
+                                    "obj.ListItemDup has a gil body and no free_threaded"):
+            rop_syntax.parse(text[:start] + text[end:], path.name)
+
+    def test_a_free_threaded_row_in_a_gil_body_is_refused(self):
+        found = edited_diagnostics(
+            "iteration.rop",
+            "gil {\n^entry:\n  %exact = obj.ExactList %v : Bool\n  cf.Exit %exact\n}",
+            "gil {\n^entry:\n  %exact = obj.ExactList %v : Bool\n"
+            "  cf.Branch %exact -> ^List, ^No\n^List:\n  %l = obj.As %v, List : Obj<List>\n"
+            "  %here = obj.StepsHere %l : Bool\n  cf.Exit %here\n^No:\n  cf.Exit false\n}")
+        self.assertTrue(any("obj.ExactListIter: obj.StepsHere exists only in the "
+                            "free-threaded build" in f for f in found), found)
+
+    def test_the_bodies_print_and_parse_back(self):
+        path = ROOT / "Python" / "register_ops" / "iteration.rop"
+        parsed = rop_syntax.parse(path.read_text(), path.name)
+        again = rop_syntax.parse(rop_print.print_file(parsed), path.name)
+        self.assertEqual(again, parsed)
+
+    def test_an_arm_lowers_once_per_build(self):
+        for arm in ("ForIter.List", "GetItem.ListIndex", "Unpack.List"):
+            with self.subTest(arm=arm):
+                gil = "\n".join(self.products.lowered[arm].body)
+                ft = "\n".join(self.products.lowered_ft[arm].body)
+                self.assertNotEqual(gil, ft)
+                for row in ("_PyRop_ListStepsHere", "_PyRop_ListItemTryDup"):
+                    self.assertNotIn(row, gil)
+        ft = "\n".join(self.products.lowered_ft["GetItem.ListIndex"].body)
+        self.assertIn("_PyRop_ListItemTryDup", ft)
+        self.assertIn("_PyRop_ListStepsHere",
+                      "\n".join(self.products.lowered_ft["ForIter.List"].body))
+        self.assertNotIn("Tuple.Generic", self.products.lowered_ft)
+        out = io.StringIO()
+        rop_generator.write_cases(out, self.products, [])
+        text = out.getvalue()
+        at = text.index("TARGET(ForIter_List)")
+        self.assertGreater(text.rindex("#ifdef Py_GIL_DISABLED", 0, at),
+                           text.rindex("#endif", 0, at))
+
+    def test_free_threaded_rows_are_left_out_of_the_gil_tables(self):
+        names = {e.name for e in rop_trace_ops.table(self.program)[0]}
+        for row in self.FT_ROWS:
+            with self.subTest(row=row):
+                self.assertNotIn(rop_trace_ops.row_op_name(self.program.externs[row]), names)
+
+    def test_the_gil_templates_call_no_list_leaf(self):
+        tpls, _, _ = rop_templates.build_all(self.products)
+        entries = {rop_trace_ops.op_id(e.name): e.name
+                   for e in rop_trace_ops.table(self.program)[0]}
+        for arm in ("ForIter.List", "GetItem.ListIndex", "Unpack.List", "Unpack.Tuple"):
+            tpl = next(t for t in tpls if t.arm == arm)
+            with self.subTest(arm=arm):
+                self.assertTrue(tpl.traceable)
+                called = {entries.get(op.op) for b in tpl.blocks for op in b.ops
+                          if op.code is rop_templates.Code.OP}
+                self.assertFalse(called & {"obj.ListSpan", "obj.TupleSpan"})
+                self.assertFalse({n for n in called if n and n.startswith("leaf.")}
+                                 - {"leaf.list_copy_items", "leaf.tuple_items_held",
+                                    "leaf.unpack_iterable"})
+
+
 class TraceCopyTests(unittest.TestCase):
     """The out-of-line copies of the rows (rop_trace_ops, the module
     docstring): a struct by pointer to a slot, a span's held case, a
@@ -2656,14 +2763,14 @@ class TraceCopyTests(unittest.TestCase):
         self.assertIn("_PyAttr_GetSetRead(*a0, a1)", c)
 
     def test_span_that_holds_is_the_case_after_the_declared(self):
-        e = self.entries["leaf.list_items"]
+        e = self.entries["leaf.list_copy_items"]
         self.assertEqual(e.cases, (rop_trace_ops.Rep.PTR, rop_trace_ops.Rep.NONE,
-                                   rop_trace_ops.Rep.WORD))
-        self.assertEqual(e.owned, 0b100)
-        self.assertEqual(e.held, (2, 0))
-        self.assertEqual(self.entries["leaf.tuple_items"].held, (1, 0))
-        c = self.copy("list_items")
-        self.assertIn("return (_PyTraceRet){2, (uint64_t)PyValue_FromObjectSteal(o.hold).bits};",
+                                   rop_trace_ops.Rep.NONE, rop_trace_ops.Rep.WORD))
+        self.assertEqual(e.owned, 0b1000)
+        self.assertEqual(e.held, (3, 0))
+        self.assertEqual(self.entries["leaf.tuple_items_held"].held, (1, 0))
+        c = self.copy("list_copy_items")
+        self.assertIn("return (_PyTraceRet){3, (uint64_t)PyValue_FromObjectSteal(o.hold).bits};",
                       c)
         self.assertIn("return (_PyTraceRet){0, (uint64_t)(uintptr_t)o.items};", c)
 

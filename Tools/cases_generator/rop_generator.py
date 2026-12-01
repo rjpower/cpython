@@ -35,13 +35,13 @@ import rop_layouts
 from rop_layouts import Layouts
 from generators_common import root_relative_path, write_header
 from handler_table import first_arm, handler_ids
-from rop_cgen import (ColdRegion, Lowering, Unsupported, inline_rows, lower_arm,
+from rop_cgen import (ColdRegion, Lowering, Unsupported, has_build_bodies, inline_rows, lower_arm,
                       macro_functions, pending_blockers, row_signature, span_params,
                       span_wrapper, value_span)
 from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind, RowKind,
                          Handle, Select, Slot, Wrap)
 from rop_check import Program, enum_c_name, select_dimension, source_files
-from rop_model import Arm, Call, CallTerm, Encoding, HandleType, Let, Param, WrapType
+from rop_model import Arm, Build, Call, CallTerm, Encoding, HandleType, Let, Param, WrapType
 import rop_expand
 from rop_print import type_text
 
@@ -86,6 +86,10 @@ class Products:
     generic: Mapping[str, str | None]  # family -> its generic arm, if emitted
     # The completion arms, which compile to functions only
     completions: Mapping[str, Lowering] = dataclasses.field(default_factory=dict)
+    # The free-threaded lowering of each arm that expands a macro with a
+    # body for each build (rop_cgen.has_build_bodies); `lowered` has its GIL
+    # lowering
+    lowered_ft: Mapping[str, Lowering] = dataclasses.field(default_factory=dict)
 
 
 def point_numbers(program: Program) -> dict[str, int]:
@@ -110,10 +114,15 @@ def lower_all(program: Program, numbers: Mapping[str, int]) -> Products:
     generic: dict[str, str | None] = {f: None for f in program.families}
     generic_arms: dict[str, str | None] = {f: None for f in program.families}
     ordered = sorted(program.arms.values(), key=lambda a: not is_generic(program, a))
+    lowered_ft: dict[str, Lowering] = {}
     for arm in ordered:
         try:
             lowered[arm.name] = lower_arm(program, arm, numbers, points, generic)
+            if has_build_bodies(program, arm):
+                lowered_ft[arm.name] = lower_arm(program, arm, numbers, points, generic,
+                                                 build=Build.free_threaded)
         except Unsupported as e:
+            lowered.pop(arm.name, None)
             pending = pending_blockers(program, arm)
             left_out[arm.name] = (f"pending: {', '.join(pending)}" if pending
                                   else str(e))
@@ -121,9 +130,13 @@ def lower_all(program: Program, numbers: Mapping[str, int]) -> Products:
         if is_generic(program, arm):
             generic[arm.family] = c_name(arm.name)
             generic_arms[arm.family] = arm.name
-    share_cold_regions(program, lowered)
+    # An arm lowered per build keeps its regions: its builds' regions differ
+    share_cold_regions(program, {n: low for n, low in lowered.items() if n not in lowered_ft})
     completions: dict[str, Lowering] = {}
     for arm in program.completions.values():
+        if has_build_bodies(program, arm):
+            raise GenerateError(f"{arm.name}: a completion expands a macro with a body "
+                                "for each build")
         try:
             completions[arm.name] = lower_arm(program, arm, numbers, points, generic,
                                               outline_cold=False)
@@ -132,7 +145,7 @@ def lower_all(program: Program, numbers: Mapping[str, int]) -> Products:
             left_out[arm.name] = (f"pending: {', '.join(pending)}" if pending
                                   else str(e))
     return Products(program, numbers, points, lowered, left_out,
-                    generic_arms, completions)
+                    generic_arms, completions, lowered_ft)
 
 
 # Interpreter cases
@@ -293,16 +306,29 @@ def write_cases(out: TextIO, p: Products, sources: list[str]) -> None:
     out.write(MISS_MACRO)
     for name, low in p.lowered.items():
         arm = p.program.arms[name]
-        # The inputs and declarations first: a region may tail-call another
-        for c in low.cold:
-            text = cold_region_inputs(c) + ["#ifndef IR_JIT_STENCILS",
-                                            f"IR_OUTLINED_FN({c.name});", "#endif"]
-            out.write("\n" + "\n".join(text) + "\n")
-        for c in low.cold:
-            out.write("\n" + "\n".join(cold_region_text(arm, low, c)) + "\n")
-        out.write(f"\n        TARGET({c_name(name)}) {{\n")
-        text = handler_text(arm, low, "            ")
-        out.write("\n".join(text) + "\n        }\n")
+        ft = p.lowered_ft.get(name)
+        if ft is None:
+            write_arm(out, arm, low)
+            continue
+        # One lowering per build, each with its own regions (jit.md §3.7)
+        out.write("\n#ifdef Py_GIL_DISABLED\n")
+        write_arm(out, arm, ft)
+        out.write("\n#else\n")
+        write_arm(out, arm, low)
+        out.write("\n#endif\n")
+
+
+def write_arm(out: TextIO, arm: Arm, low: Lowering) -> None:
+    # The inputs and declarations first: a region may tail-call another
+    for c in low.cold:
+        text = cold_region_inputs(c) + ["#ifndef IR_JIT_STENCILS",
+                                        f"IR_OUTLINED_FN({c.name});", "#endif"]
+        out.write("\n" + "\n".join(text) + "\n")
+    for c in low.cold:
+        out.write("\n" + "\n".join(cold_region_text(arm, low, c)) + "\n")
+    out.write(f"\n        TARGET({c_name(arm.name)}) {{\n")
+    text = handler_text(arm, low, "            ")
+    out.write("\n".join(text) + "\n        }\n")
 
 
 MISS_MACRO = """\
@@ -360,7 +386,10 @@ def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> N
         except Unsupported as e:
             raise GenerateError(str(e)) from e
         sep = "" if ret.endswith("*") else " "
-        out.write(f"static Py_ALWAYS_INLINE {ret}{sep}{x.c.symbol}({', '.join(params)});\n")
+        decl = f"static Py_ALWAYS_INLINE {ret}{sep}{x.c.symbol}({', '.join(params)});\n"
+        if x.build is Build.free_threaded:
+            decl = f"#ifdef Py_GIL_DISABLED\n{decl}#endif\n"
+        out.write(decl)
     out.write("#ifdef __clang__\n#pragma clang diagnostic pop\n#endif\n")
 
 

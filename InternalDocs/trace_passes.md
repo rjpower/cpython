@@ -215,7 +215,7 @@ mandatory lowering.
 |---|---|---|---|
 | evaluate | pure | mandatory | computes a pure op that has no lowering |
 | fold_const | pure | fold | constant operands give a constant |
-| fold_test | test rows | fold | a test that the operands' facts decide |
+| fold_test | test rows | fold | false when an operand's test fact fails; true when all hold and the row is declared `test(...) decides` |
 | cse | any | cse | a pure instruction already in the trace |
 | guard | `trace.Guard` | guards | a guard repeated or proven by facts |
 | init_field | `obj.LoadField` | forward | a load of a field the trace initialized |
@@ -367,6 +367,14 @@ contract.
   `Python/trace_x64.c`.  `test_trace_backend` checks that `MACHINE` names
   only defined ops and runs each lowered `val` and `arith` row against
   its C lowering on generated values.
+- **A test row.**  A `-> Bool` row's `test(...)` lists facts necessary
+  for its true result: its true edge establishes them, and a failed one
+  folds it to false.  Add `decides` (`test(...) decides`) only when its
+  body is true exactly when every fact holds; only such a row folds to
+  true on its operands' facts or serves as a kind guard.  A row whose
+  body tests more (compact ASCII, an operator that must admit its
+  operands) has no `decides`.  The generator checks `decides` on a macro
+  against its body; on a leaf or primitive it is the author's audit.
 - **A `trace` op.**  Add a `TraceOp` row to `TRACE_OPS`, giving the
   operands' reps and names, the result's rep, the effects and the
   immediate's name, and add what the op writes or spends to

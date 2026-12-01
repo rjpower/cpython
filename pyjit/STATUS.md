@@ -2,31 +2,35 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `4a4b68f335d`, 2026-12-01** (tag
-`pyjit-golden-20261201-arith94`).  This is round tj94, visible
-arithmetic, with `PYTHON_TRACE` off by default.  The numeric, compare and
-truth fast paths are `.rop` over declared machine primitives, one
-statement per operator; ints and doubles stay unboxed in traces; trace
-contracts are checked (no unchecked facts); frame transitions are stated
-once in the `.rop`.  `pyjit/golden` is the one running golden branch;
-earlier goldens are tags, the last `3d6f305aa59`
+**Selected: `pyjit/golden` at `da295629781`, 2026-12-01** (tag
+`pyjit-golden-20261201-traceon94`).  This is round tj94, visible
+arithmetic (`4a4b68f335d`, tag `pyjit-golden-20261201-arith94`), with
+`PYTHON_TRACE` on by default; `PYTHON_TRACE=off` or the baseline's off
+mode turns tracing off.  The numeric, compare and truth fast paths are
+`.rop` over declared machine primitives, one statement per operator; ints
+and doubles stay unboxed in traces; trace contracts are checked (no
+unchecked facts); frame transitions are stated once in the `.rop`.
+`pyjit/golden` is the one running golden branch; earlier goldens are
+tags, the last before this round `3d6f305aa59`
 (`pyjit-golden-20261130-calls93`).  Against it in the same session
 (all-29, two rounds, CPU 15): the interpreter 1.007, the default mode
-1.001, the default mode with tracing on 0.978 of the previous golden's
-default mode and 0.975 of its tracing on.  The interpreter's outliers
-over 5% are within 0.7% by instruction count; nbody and spectral_norm
-with tracing on execute 0.787 and 0.830 of the previous golden's
-instructions.  Within tj94, tracing on runs 0.978 of tracing off.  97
-loops compile on the 29 kernels (92 before), 24 are refused (34).  Full
-suites (176,612 tests: release off, on and always; assert always; clang
-on) pass after a test-fixture fix.  Readout: loom artifact
-`tj94-readout`.
+with tracing off 1.001, with tracing on 0.978 of the previous golden's
+default mode.  The interpreter's outliers over 5% are within 0.7% by
+instruction count; nbody and spectral_norm execute 0.787 and 0.830 of
+the previous golden's instructions.  97 loops compile on the 29 kernels
+(92 before), 24 are refused (34).  Full suites (176,612 tests) pass at
+`4a4b68f335d` (release off, on and always; assert always; clang on) and,
+with tracing on by default, at `da295629781` (release, clang and assert
+on).  Readouts: loom artifacts `tj94-readout` and `tracing-perf-tj94`.
 
-**Next: the tracing default, then the remaining refusals.**  Whether
-`PYTHON_TRACE` defaults to on is the user's call, gated by a full suite
-with default-mode tracing on.  Then the refusals by cause: generic binary
-candidates, attribute-write shape edges, loops in inlined callees, value
-spans.
+**Next: tj95, trace quality and coverage.**  The tracing analysis
+(`tracing-perf-tj94`) finds nbody's trace at about 1,700 instructions
+per pair against about 150 for a good trace (boxing, refcounts, leaf
+calls for list and tuple access), and the call-heavy kernels barely
+traced (the thrash rule, aborts at the root frame's return and at calls).
+Proposed order: the thrash rule; visible GIL-build list, tuple and
+iteration primitives; facts through `own.Dup` and refcounts by facts; a
+direct float path; recordings past the root frame's return.
 
 **Timing control: golden87, 2026-11-23.** `684a98eb30e` (`pyjit/round87-golden`,
 tag `pyjit-golden-20261123-contract87`, pushed) is

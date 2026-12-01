@@ -6,24 +6,25 @@ extensions. Preserve Python behavior, explicit ownership and useful
 observation APIs.
 
 Selected runtime: `pyjit/golden`, the one running golden branch, at
-`4a4b68f335d` (tag `pyjit-golden-20261201-arith94`), selected on
-2026-12-01.  It is round tj94, visible arithmetic: the numeric, compare
-and truth fast paths are `.rop` over declared machine primitives, one
-statement per operator, so traces keep ints and doubles unboxed; trace
-contracts are checked; frame transitions are stated once in the `.rop`.
-97 loops compile on the 29 kernels.  `PYTHON_TRACE` is off by default.
-Against the previous golden (`3d6f305aa59`, tag
-`pyjit-golden-20261130-calls93`), timed in the same session on the
-all-29 geomean, its interpreter runs 1.007, its default mode 1.001 and
-its default mode with tracing on 0.978 of the previous golden's default
-mode; within tj94 tracing on runs 0.978 of tracing off (summary: loom
-artifact `tj94-readout`).  golden87 (`684a98eb30e`, tag
+`da295629781` (tag `pyjit-golden-20261201-traceon94`), selected on
+2026-12-01.  It is round tj94, visible arithmetic (`4a4b68f335d`, tag
+`pyjit-golden-20261201-arith94`), with `PYTHON_TRACE` on by default: the
+numeric, compare and truth fast paths are `.rop` over declared machine
+primitives, one statement per operator, so traces keep ints and doubles
+unboxed; trace contracts are checked; frame transitions are stated once
+in the `.rop`.  97 loops compile on the 29 kernels.  Against the previous
+golden (`3d6f305aa59`, tag `pyjit-golden-20261130-calls93`), timed in the
+same session on the all-29 geomean, its interpreter runs 1.007, its
+default mode with tracing off 1.001 and with tracing on 0.978 of the
+previous golden's default mode (summaries: loom artifacts `tj94-readout`
+and `tracing-perf-tj94`).  golden87 (`684a98eb30e`, tag
 `pyjit-golden-20261123-contract87`) ran 0.876 of upstream's time and stays
 the timing control.  Earlier goldens are tags (`pyjit-golden-*`).
 
-Next: whether `PYTHON_TRACE` defaults to on (the user's call, gated by a
-full suite with default-mode tracing on), then the remaining refused
-loops by cause ([JIT design](design/jit.md) §8.1 item 2).
+Next: round tj95, trace quality and coverage, from the tracing analysis:
+the thrash rule, visible GIL-build list, tuple and iteration primitives,
+facts through `own.Dup` with refcounts lowered by facts, a direct float
+path, and recordings that survive the root frame's return.
 
 ## Next steps
 

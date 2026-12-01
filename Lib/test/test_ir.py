@@ -3931,8 +3931,9 @@ class FusedJumpTest(AssemblerTestCase):
         source = ("def f(a, b):\n    if a in b:\n        return 1\n"
                   "    return 0\n")
         threshold = _testinternalcapi.SPECIALIZATION_THRESHOLD + 3
-        for container, name in (({1, 2}, "Set"), (frozenset({1, 2}), "Set"),
-                                ({1: 0, 2: 0}, "Dict")):
+        for container, name in (({1, 2}, "Set_CONTAINS"),
+                                (frozenset({1, 2}), "Set_CONTAINS"),
+                                ({1: 0, 2: 0}, "Dict_CONTAINS")):
             with self.subTest(container=type(container)):
                 f = make_function(source)
                 for _ in range(threshold):

@@ -382,6 +382,22 @@ KERNELS = """
     print(sys.getrefcount(points[0]), sys.getrefcount(bodies[0][1]))
 """
 
+UNBOUND_AT_ENTRY = """
+    class C:
+        pass
+
+    def g(items):
+        n = 0
+        for st in items:
+            if st is not None:
+                x = C() if st else None
+            n += 1
+        return n
+
+    items = [None] * 64 + [1] * 64
+    print(sum(g(items) for _ in range(500)))
+"""
+
 
 class KernelTests(unittest.TestCase):
     """nbody, spectral_norm and float give the interpreter's results"""
@@ -395,6 +411,17 @@ class KernelTests(unittest.TestCase):
                 got = script_helper.assert_python_ok("-c", source, PYTHON_JIT="on",
                                                      PYTHON_TRACE=mode).out
                 self.assertEqual(got, want)
+
+    def test_unbound_local_at_entry(self):
+        # The trace is entered on iterations that have not bound x: its
+        # entry guard proves x an object only once x is present, so the
+        # close of x's old value at the store never reads a NULL word
+        source = textwrap.dedent(UNBOUND_AT_ENTRY)
+        for mode in ("on", "always"):
+            with self.subTest(mode=mode):
+                got = script_helper.assert_python_ok("-c", source, PYTHON_JIT="on",
+                                                     PYTHON_TRACE=mode).out
+                self.assertEqual(got, b"64000\n")
 
 
 if __name__ == "__main__":

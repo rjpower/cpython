@@ -1081,7 +1081,11 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(first, 120)
         self.assertEqual(results, [560, 120, 560])
         self.assertGreater(entered, 0)
-        self.assertEqual(refused, 0)
+        # The outer loop's first log may see IterOpen.Generic before it
+        # adapts to IterOpen.Indexed, whose admission no fact decides
+        # (iter_by_index): that log is refused, and the next, the same
+        # iteration, compiles
+        self.assertLessEqual(refused, 1)
 
     def test_exit_before_the_first_write_keeps_the_homes_count(self):
         # x is carried by a phi whose entry value takes the home's count.

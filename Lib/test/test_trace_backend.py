@@ -1677,6 +1677,51 @@ class UnwindTests(unittest.TestCase):
                         err)
 
 
+class GlobalReadTests(unittest.TestCase):
+    """A traced module-global read in nested loops, in a trace with enough
+    live values that the keys' index width spills: the read computes
+    1 << index_bytes, and the shift once read a neighbouring entry"""
+
+    def test_global_read_in_nested_loops(self):
+        code = textwrap.dedent("""
+            import enum, types
+
+            class Code(enum.IntEnum):
+                A = 1
+                CASES = 3
+
+            ns = types.ModuleType("ns")
+            ns.Code = Code
+
+            class Op:
+                def __init__(self, code):
+                    self.code = code
+
+            class Block:
+                def __init__(self, ops):
+                    self.ops = ops
+
+            for i in range(20):
+                globals()["Extra%d" % i] = type("Extra%d" % i, (), {})
+
+            def run(blocks):
+                cases = 0
+                for b in blocks:
+                    for op in b.ops:
+                        if op.code is ns.Code.CASES:
+                            cases += 1
+                return cases
+
+            blocks = [Block([Op(Code.A), Op(Code.CASES)] * 12) for _ in range(6)]
+            for _ in range(5):
+                assert run(blocks) == 6 * 12
+        """)
+        for jit in ("on", "always"):
+            with self.subTest(jit=jit):
+                script_helper.assert_python_ok(
+                    "-c", code, PYTHON_JIT=jit, PYTHON_TRACE="always")
+
+
 class ModeTests(unittest.TestCase):
     """The frame traces give the same results under PYTHON_JIT=always, where
     the exits go to the baseline unit, and under the stress modes, where every

@@ -404,6 +404,21 @@ _PyValue_UnscaleInt(int64_t s)
     return Py_ARITHMETIC_RIGHT_SHIFT(int64_t, s, Py_INT_SHIFT);
 }
 
+// The scaled form of v, an int51: the scaling.
+static inline int64_t
+_PyValue_ScaleInt(int64_t v)
+{
+    assert(Py_INT_MIN <= v && v <= Py_INT_MAX);
+    return (int64_t)((uint64_t)v << Py_INT_SHIFT);
+}
+
+// s with the bits below the scale cleared: the scaled int51 at or below s.
+static inline int64_t
+_PyValue_FloorScaled(int64_t s)
+{
+    return s & ~((((int64_t)1) << Py_INT_SHIFT) - 1);
+}
+
 /* The sum of two scaled int51 words.  Returns false with the scaled sum in
  * *out when it fits 64 bits.  Returns true with the unscaled sum of the two
  * int51s in *out when it does not: that sum fits 64 bits and lies outside

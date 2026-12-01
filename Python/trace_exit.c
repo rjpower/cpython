@@ -10,7 +10,10 @@
  * the old owner, which the trace has already closed.  That is sound because
  * nothing reads the homes in that window: the collector runs only at polls
  * (jit.md 2.8), which exit first, Python runs only after trace.Flush, and a
- * deallocator reads no home.  The exit stores every dirty home over its
+ * deallocator reads no home and runs no Python.  What a deallocation would
+ * run goes to the finalizer queue, whose pushes from a release never run
+ * their entry, even when the queue cannot grow (Python/finalizer_queue.c),
+ * so _PyTrace_Dealloc() can test the queue after the deallocation.  The exit stores every dirty home over its
  * slot without closing what the slot held; a committed home (stored by a
  * trace.Flush since its last write) is not stored again, so that a write
  * through f_locals during a call stays.

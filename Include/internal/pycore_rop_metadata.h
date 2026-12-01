@@ -1078,8 +1078,8 @@ _PyRop_ArmAdmits(int handler, _PyIRWord word)
 #define ROP_POINT_Format_Failed 95
 #define ROP_POINT_FormatSpec_Done 96
 #define ROP_POINT_FormatSpec_Failed 97
-#define ROP_POINT_Function_AllocFailedSpentCodeFields 98
-#define ROP_POINT_Function_Done 99
+#define ROP_POINT_Function_Done 98
+#define ROP_POINT_Function_Failed 99
 #define ROP_POINT_GetAttr_Done 100
 #define ROP_POINT_GetAttr_Failed 101
 #define ROP_POINT_GetAttr_Returned 102
@@ -2695,8 +2695,8 @@ static const _PyRopPoint _PyRop_Points[213] = {
     {"Format.Failed", ROP_FAMILY_Format, 95, 0, 0, 1, 0, (1 << 1), 0},
     {"FormatSpec.Done", ROP_FAMILY_FormatSpec, 96, 0, 1, 0, 0, (1 << 1) | (1 << 2), (1 << 0)},
     {"FormatSpec.Failed", ROP_FAMILY_FormatSpec, 97, 0, 0, 1, 0, (1 << 1) | (1 << 2), 0},
-    {"Function.AllocFailedSpentCodeFields", ROP_FAMILY_Function, 98, 0, 0, 1, 0, (1 << 1) | (1 << 2), 0},
-    {"Function.Done", ROP_FAMILY_Function, 99, 0, 1, 0, 0, (1 << 1) | (1 << 2), (1 << 0)},
+    {"Function.Done", ROP_FAMILY_Function, 98, 0, 1, 0, 0, (1 << 1) | (1 << 2), (1 << 0)},
+    {"Function.Failed", ROP_FAMILY_Function, 99, 0, 0, 1, 0, (1 << 1) | (1 << 2), 0},
     {"GetAttr.Done", ROP_FAMILY_GetAttr, 100, 0, 1, 0, 0, (1 << 1), (1 << 0)},
     {"GetAttr.Failed", ROP_FAMILY_GetAttr, 101, 0, 0, 1, 0, (1 << 1), 0},
     {"GetAttr.Returned", ROP_FAMILY_GetAttr, 102, 1, 1, 0, 0, (1 << 1), (1 << 0)},

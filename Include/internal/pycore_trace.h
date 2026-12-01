@@ -694,7 +694,8 @@ PyAPI_FUNC(const void *) _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFram
 
 /* The zero path of own.Close in a trace: deallocate op; returns whether the
  * finalizer queue has entries, when the trace exits at the close's point
- * for the interpreter to drain (jit.md 6.5) */
+ * for the interpreter to drain (jit.md 6.5).  The deallocation runs no
+ * Python: the queue never runs an entry inside a release. */
 PyAPI_FUNC(int) _PyTrace_Dealloc(PyObject *op);
 /* A row called out of line took a case other than the one its trace
  * follows: close payload if the case (index) is in owned, the cases whose

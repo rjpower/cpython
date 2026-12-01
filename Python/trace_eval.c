@@ -215,7 +215,7 @@ eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int
         return 0;
     }
     _PyTraceRet ret;
-    if (_PyTraceFold_CallRow(op->op, args, n, &ret) < 0) {
+    if (_PyTraceFold_CallRow(op->op, args, &ret) < 0) {
         return eval_refuse(e, "%s has no out-of-line copy", _PyTrace_Ops[op->op].name);
     }
     *index = ret.index;
@@ -377,7 +377,7 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
         int to = -1;
         for (int i = first; i < b->nops && to == -1; i++) {
             const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
-            uint64_t args[_PyTRACE_MAX_ARGS + 1], out = 0;
+            uint64_t args[_PyTRACE_MAX_ARGS + 1] = {0}, out = 0;
             int64_t index, field_index;
             switch (op->code) {
                 case _PyTRACE_TPL_OP: {

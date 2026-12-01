@@ -139,6 +139,13 @@ enum {
     _PyTRACE_EFFECT_switches_frame = 1 << 7,
 };
 
+/* The result of a row's out-of-line copy: the case it took, by position,
+ * and the case's payload word (a double as its bits) */
+typedef struct {
+    int64_t index;
+    uint64_t payload;
+} _PyTraceRet;
+
 typedef struct {
     const char *name;       // "val.IntScaled", "leaf.box_i64", "trace.Guard"
     uint8_t lowering;       // _PyTraceLowering
@@ -150,9 +157,13 @@ typedef struct {
     uint8_t owned;          // bit i: case i's payload is an owner
     uint16_t effects;
     /* The row's copy, a SysV function of the row's C parameters returning
-     * _PyTraceRet: what _PyTRACE_LOWER_CALL calls, and what the log
-     * compiler folds and evaluates through */
+     * _PyTraceRet: what _PyTRACE_LOWER_CALL calls */
     const void *call;
+    /* The evaluation adapter of that copy: one signature for every row. It
+     * takes the operands as words (rop_trace_ops.adapter_lines) and calls
+     * the copy with its real C signature; the log compiler's fold and
+     * evaluation mode call it, never the copy */
+    _PyTraceRet (*eval)(const uint64_t *args);
     /* The facts of the row's declared test(...), which its true result
      * proves and a log entry's facts decide: each of an operand, EXACT
      * with its type (the log compiler's fold, the optimizer) */
@@ -252,13 +263,6 @@ typedef struct {
     const void *type;
     uint16_t implies;
 } _PyTraceExactInfo;
-
-/* The result of a row's out-of-line copy: the case it took, by position,
- * and the case's payload word (a double as its bits) */
-typedef struct {
-    int64_t index;
-    uint64_t payload;
-} _PyTraceRet;
 
 /* How a field is reached */
 typedef enum {

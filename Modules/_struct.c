@@ -13,6 +13,7 @@
 #include "pycore_bytesobject.h"   // _PyBytesWriter
 #include "pycore_dict.h"          // PyDict_SetValue()
 #include "pycore_lock.h"          // _PyOnceFlag_CallOnce()
+#include "pycore_memoryobject.h"  // _PyBuffer_ReleaseInDealloc()
 #include "pycore_long_value.h"    // _PyLong_ValueAsByteArray()
 #include "pycore_moduleobject.h"  // _PyModule_GetState()
 #include "pycore_value.h"         // PyValue_AsKnownObjectBorrow()
@@ -2257,7 +2258,7 @@ unpackiter_dealloc(PyObject *op)
     PyTypeObject *tp = Py_TYPE(self);
     PyObject_GC_UnTrack(self);
     Py_XDECREF(self->so);
-    PyBuffer_Release(&self->buf);
+    _PyBuffer_ReleaseInDealloc(&self->buf);
     PyObject_GC_Del(self);
     Py_DECREF(tp);
 }

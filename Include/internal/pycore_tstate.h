@@ -102,7 +102,35 @@ typedef struct {
     _PyFinalizerEntry *items;
     // The object whose finalize entry the drain is releasing
     PyObject *releasing;
+    // The spill: the entries that the array had no room for, linked through
+    // their own objects.  Dying GC objects, through their GC header's prev
+    // word; cleared weak references (the callback in wr_callback), through
+    // wr_next.
+    PyObject *dying_head;
+    PyObject *dying_tail;
+    PyObject *callbacks_head;
+    PyObject *callbacks_tail;
+    // The reserve: a fixed array, allocated with the thread state, for the
+    // entries that have no link of their own when the array cannot grow;
+    // the waiting ones are [reserve_head, reserve_tail).  NULL if its
+    // allocation failed.
+    _PyFinalizerEntry *reserve;
+    Py_ssize_t reserve_head;
+    Py_ssize_t reserve_tail;
+    // The reserved and spilled entries that drains are running: roots of
+    // the tracing verifier
+    struct _PyFinalizerRunning *running;
+    // Entries that could be neither stored nor spilled, not yet reported
+    Py_ssize_t lost;
+    // The most entries the array holds: PY_SSIZE_T_MAX, lowered by tests
+    Py_ssize_t limit;
 } _PyFinalizerQueue;
+
+// A reserved or spilled entry while it runs, on the drain's C stack
+typedef struct _PyFinalizerRunning {
+    _PyFinalizerEntry entry;
+    struct _PyFinalizerRunning *outer;
+} _PyFinalizerRunning;
 
 // Every PyThreadState is actually allocated as a _PyThreadStateImpl. The
 // PyThreadState fields are exposed as part of the C API, although most fields

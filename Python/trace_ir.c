@@ -38,6 +38,14 @@ _PyTrace_DoubleBits(double d)
     return bits;
 }
 
+static inline double
+_PyTrace_BitsDouble(uint64_t bits)
+{
+    double d;
+    memcpy(&d, &bits, sizeof(d));
+    return d;
+}
+
 /* The op table, the field table and the rows' out-of-line copies
  * (Tools/cases_generator/rop_trace_ops.py) */
 #include "generated_trace_ops.c.h"

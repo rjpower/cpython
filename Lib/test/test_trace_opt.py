@@ -14,6 +14,7 @@ process, as that module does, with the passes and without them
 """
 
 import ast
+import io
 import opcode
 import os
 import sys
@@ -879,6 +880,87 @@ class TestFoldTests(unittest.TestCase):
 
 
 @unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
+class EvaluationAdapterTests(unittest.TestCase):
+    """Each row with a copy has an evaluation adapter of one signature that
+    calls the copy with its real parameters (rop_trace_ops.adapter_lines)"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_check.load(sorted(rop_check.ROP_DIR.rglob("*.rop")))
+        assert not cls.program.diagnostics
+        cls.entries, cls.copies, _ = rop_trace_ops.table(cls.program)
+
+    @staticmethod
+    def params(text):
+        """The parameter declarations of the function whose header is text"""
+        inner = text[text.index("(") + 1:text.rindex(")")]
+        return [] if inner in ("", "void") else inner.split(",")
+
+    def test_every_copy_has_an_adapter_that_matches_it(self):
+        for i, copy in enumerate(self.copies):
+            with self.subTest(copy=i):
+                if isinstance(copy, rop_trace_ops.BuiltinCopy):
+                    header = rop_trace_ops.builtin_copy_lines(copy, i)[1]
+                else:
+                    header = rop_trace_ops.copy_lines(copy, self.program, i)[1]
+                adapter = rop_trace_ops.adapter_lines(copy, i)
+                self.assertEqual(adapter[1], f"_PyTraceEval_{i}(const uint64_t *args)")
+                call = adapter[-2]
+                self.assertTrue(call.startswith(f"    return _PyTraceRow_{i}("), call)
+                self.assertEqual(len(self.params(call)), len(self.params(header)))
+
+    def test_the_table_names_the_adapter_of_each_row_with_a_copy(self):
+        out = io.StringIO()
+        rop_trace_ops.write_table(out, self.program, [])
+        text = out.getvalue()
+        for e in self.entries:
+            with self.subTest(op=e.name):
+                if e.copy is None:
+                    continue
+                self.assertIn(f"_PyTraceRow_{e.copy}(", text)
+                self.assertIn(f", _PyTraceEval_{e.copy}, ", text)
+
+    def test_each_class_of_operand_converts_from_its_word(self):
+        for ctype, struct, want in (
+            ("int64_t", False, "(int64_t)args[3]"),
+            ("PyObject *", False, "(PyObject *)(uintptr_t)args[3]"),
+            ("double", False, "_PyTrace_BitsDouble(args[3])"),
+            ("PyValueBorrow", False, "(PyValueBorrow){args[3]}"),
+            ("_PyAttrRecipe", True, "(const _PyAttrRecipe *)(uintptr_t)args[3]"),
+        ):
+            with self.subTest(ctype=ctype):
+                self.assertEqual(rop_trace_ops.adapter_operand(ctype, 3, struct), want)
+
+    def test_an_out_slot_is_the_last_operand(self):
+        slotted = [(i, c) for i, c in enumerate(self.copies)
+                   if not isinstance(c, rop_trace_ops.BuiltinCopy) and c.slot is not None]
+        self.assertTrue(slotted)
+        for i, copy in slotted:
+            with self.subTest(copy=i):
+                call = rop_trace_ops.adapter_lines(copy, i)[-2]
+                self.assertTrue(call.endswith(f"({copy.slot} *)(uintptr_t)args[{len(copy.ctypes)}]);"),
+                                call)
+
+
+class FoldRowTests(unittest.TestCase):
+    """A pure row on constants folds through its evaluation adapter, which
+    passes its double operands in the double registers"""
+
+    def test_a_row_of_doubles_folds(self):
+        for op, x, y, want in (("arith.MulDoubles", 1.5, 2.0, 3.0),
+                               ("arith.SubDoubles", 1.25, 1.75, -0.5)):
+            with self.subTest(op=op):
+                out = optimize([I("trace.Const", imm=x, rep="f64"),
+                                I("trace.Const", imm=y, rep="f64"),
+                                I(op, 0, 1),
+                                I("trace.Result", 2, imm=0), I("trace.Return")])
+                self.assertIsNone(out["verify_after"], out)
+                self.assertEqual(out["stats"]["folds"], 1)
+                const = out["instructions"][0]
+                self.assertEqual(const["op"], "trace.Const")
+                self.assertEqual(backend.f64(const["imm"]), want)
+
+
 class PartialTestTests(unittest.TestCase):
     """compact_ascii_str tests more than its facts state (an exact str):
     the facts that its operand has do not fold it to true"""

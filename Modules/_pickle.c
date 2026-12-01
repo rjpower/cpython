@@ -17,6 +17,7 @@
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long.h"          // _PyLong_AsByteArray()
 #include "pycore_long_value.h"    // _PyValue_AsLong()
+#include "pycore_memoryobject.h"  // _PyBuffer_ReleaseInDealloc()
 #include "pycore_methodobject.h"  // _PyCFunction_GET_SELF_VALUE()
 #include "pycore_moduleobject.h"  // _PyModule_GetState()
 #include "pycore_object.h"        // _PyNone_Type
@@ -8398,6 +8399,11 @@ Unpickler_dealloc(PyObject *self)
 {
     PyTypeObject *tp = Py_TYPE(self);
     PyObject_GC_UnTrack(self);
+    UnpicklerObject *unpickler = UnpicklerObject_CAST(self);
+    if (unpickler->buffer.buf != NULL) {
+        _PyBuffer_ReleaseInDealloc(&unpickler->buffer);
+        unpickler->buffer.buf = NULL;
+    }
     (void)Unpickler_clear(self);
     tp->tp_free(self);
     Py_DECREF(tp);

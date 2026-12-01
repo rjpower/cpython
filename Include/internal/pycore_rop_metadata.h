@@ -352,7 +352,7 @@ enum {
 #define ROP_HANDLER_Binary_Extended (ROP_FIRST_HANDLER + 236)
 #define ROP_HANDLER_Binary_Generic (ROP_FIRST_HANDLER + 237)
 #define ROP_HANDLER_Unary_Generic (ROP_FIRST_HANDLER + 238)
-#define ROP_HANDLER_AppendText_Text (ROP_FIRST_HANDLER + 239)
+#define ROP_HANDLER_AppendText_Text_NB_INPLACE_ADD (ROP_FIRST_HANDLER + 239)
 #define ROP_HANDLER_AppendText_Generic (ROP_FIRST_HANDLER + 240)
 #define ROP_HANDLER_Length_Size (ROP_FIRST_HANDLER + 241)
 #define ROP_HANDLER_Pattern_Flag (ROP_FIRST_HANDLER + 242)
@@ -415,10 +415,10 @@ enum {
 #define ROP_HANDLER_TestBranch_Float_TEST_GE (ROP_FIRST_HANDLER + 299)
 #define ROP_HANDLER_TestBranch_Str_TEST_EQ (ROP_FIRST_HANDLER + 300)
 #define ROP_HANDLER_TestBranch_Str_TEST_NE (ROP_FIRST_HANDLER + 301)
-#define ROP_HANDLER_TestBranch_Set_TT (ROP_FIRST_HANDLER + 302)
-#define ROP_HANDLER_TestBranch_Set (ROP_FIRST_HANDLER + 303)
-#define ROP_HANDLER_TestBranch_Dict (ROP_FIRST_HANDLER + 304)
-#define ROP_HANDLER_TestBranch_Sequence (ROP_FIRST_HANDLER + 305)
+#define ROP_HANDLER_TestBranch_Set_CONTAINS_TT (ROP_FIRST_HANDLER + 302)
+#define ROP_HANDLER_TestBranch_Set_CONTAINS (ROP_FIRST_HANDLER + 303)
+#define ROP_HANDLER_TestBranch_Dict_CONTAINS (ROP_FIRST_HANDLER + 304)
+#define ROP_HANDLER_TestBranch_Sequence_CONTAINS (ROP_FIRST_HANDLER + 305)
 #define ROP_HANDLER_TestBranch_Generic (ROP_FIRST_HANDLER + 306)
 #define ROP_HANDLER_TestBranch_Observed (ROP_FIRST_HANDLER + 307)
 #define ROP_HANDLER_BuildText_Join (ROP_FIRST_HANDLER + 308)
@@ -726,7 +726,7 @@ static_assert(ROP_CFG_BASE >= IR_HANDLER_ONLY_BASE(IR_NUM_HANDLERS),
 #define ROP_OP_Binary_Extended (ROP_CFG_BASE + 236)
 #define ROP_OP_Binary_Generic (ROP_CFG_BASE + 237)
 #define ROP_OP_Unary_Generic (ROP_CFG_BASE + 238)
-#define ROP_OP_AppendText_Text (ROP_CFG_BASE + 239)
+#define ROP_OP_AppendText_Text_NB_INPLACE_ADD (ROP_CFG_BASE + 239)
 #define ROP_OP_AppendText_Generic (ROP_CFG_BASE + 240)
 #define ROP_OP_Length_Size (ROP_CFG_BASE + 241)
 #define ROP_OP_Pattern_Flag (ROP_CFG_BASE + 242)
@@ -789,10 +789,10 @@ static_assert(ROP_CFG_BASE >= IR_HANDLER_ONLY_BASE(IR_NUM_HANDLERS),
 #define ROP_OP_TestBranch_Float_TEST_GE (ROP_CFG_BASE + 299)
 #define ROP_OP_TestBranch_Str_TEST_EQ (ROP_CFG_BASE + 300)
 #define ROP_OP_TestBranch_Str_TEST_NE (ROP_CFG_BASE + 301)
-#define ROP_OP_TestBranch_Set_TT (ROP_CFG_BASE + 302)
-#define ROP_OP_TestBranch_Set (ROP_CFG_BASE + 303)
-#define ROP_OP_TestBranch_Dict (ROP_CFG_BASE + 304)
-#define ROP_OP_TestBranch_Sequence (ROP_CFG_BASE + 305)
+#define ROP_OP_TestBranch_Set_CONTAINS_TT (ROP_CFG_BASE + 302)
+#define ROP_OP_TestBranch_Set_CONTAINS (ROP_CFG_BASE + 303)
+#define ROP_OP_TestBranch_Dict_CONTAINS (ROP_CFG_BASE + 304)
+#define ROP_OP_TestBranch_Sequence_CONTAINS (ROP_CFG_BASE + 305)
 #define ROP_OP_TestBranch_Generic (ROP_CFG_BASE + 306)
 #define ROP_OP_TestBranch_Observed (ROP_CFG_BASE + 307)
 #define ROP_OP_BuildText_Join (ROP_CFG_BASE + 308)
@@ -916,12 +916,16 @@ static_assert(ROP_CFG_BASE >= IR_HANDLER_ONLY_BASE(IR_NUM_HANDLERS),
  * generic arm.  Adaptation installs from them (candidate()). */
 static const uint16_t _PyRop_Members_Binary_Int[26] = {ROP_ARM(Binary_Int), ROP_ARM(Binary_Int_NB_AND), ROP_ARM(Binary_Int_NB_FLOOR_DIVIDE), ROP_ARM(Binary_Int_NB_LSHIFT), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int_NB_MULTIPLY), ROP_ARM(Binary_Int_NB_REMAINDER), ROP_ARM(Binary_Int_NB_OR), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int_NB_RSHIFT), ROP_ARM(Binary_Int_NB_SUBTRACT), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int_NB_XOR), ROP_ARM(Binary_Int_NB_INPLACE_ADD), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int_NB_INPLACE_MULTIPLY), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int_NB_INPLACE_SUBTRACT), ROP_ARM(Binary_Int), ROP_ARM(Binary_Int)};
 static const uint16_t _PyRop_Members_Binary_Float[26] = {ROP_ARM(Binary_Generic), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Float_NB_MULTIPLY), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Float_NB_POWER), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Float_NB_SUBTRACT), ROP_ARM(Binary_Float_NB_TRUE_DIVIDE), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Float_NB_INPLACE_ADD), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Float_NB_INPLACE_MULTIPLY), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Float_NB_INPLACE_POWER), ROP_ARM(Binary_Generic), ROP_ARM(Binary_Float_NB_INPLACE_SUBTRACT), ROP_ARM(Binary_Float_NB_INPLACE_TRUE_DIVIDE), ROP_ARM(Binary_Generic)};
+static const uint16_t _PyRop_Members_AppendText_Text[26] = {ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Text_NB_INPLACE_ADD), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic), ROP_ARM(AppendText_Generic)};
 static const uint16_t _PyRop_Members_Compare_Int[6] = {ROP_ARM(Compare_Int_LT), ROP_ARM(Compare_Int_LE), ROP_ARM(Compare_Int_EQ), ROP_ARM(Compare_Int_NE), ROP_ARM(Compare_Int_GT), ROP_ARM(Compare_Int_GE)};
 static const uint16_t _PyRop_Members_Compare_Float[6] = {ROP_ARM(Compare_Float_LT), ROP_ARM(Compare_Float_LE), ROP_ARM(Compare_Float_EQ), ROP_ARM(Compare_Float_NE), ROP_ARM(Compare_Float_GT), ROP_ARM(Compare_Float_GE)};
 static const uint16_t _PyRop_Members_Compare_Str[6] = {ROP_ARM(Compare_Generic), ROP_ARM(Compare_Generic), ROP_ARM(Compare_Str_EQ), ROP_ARM(Compare_Str_NE), ROP_ARM(Compare_Generic), ROP_ARM(Compare_Generic)};
 static const uint16_t _PyRop_Members_TestBranch_Int[8] = {ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Int_TEST_LT), ROP_ARM(TestBranch_Int_TEST_LE), ROP_ARM(TestBranch_Int_TEST_EQ), ROP_ARM(TestBranch_Int_TEST_NE), ROP_ARM(TestBranch_Int_TEST_GT), ROP_ARM(TestBranch_Int_TEST_GE)};
 static const uint16_t _PyRop_Members_TestBranch_Float[8] = {ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Float_TEST_LT), ROP_ARM(TestBranch_Float_TEST_LE), ROP_ARM(TestBranch_Float_TEST_EQ), ROP_ARM(TestBranch_Float_TEST_NE), ROP_ARM(TestBranch_Float_TEST_GT), ROP_ARM(TestBranch_Float_TEST_GE)};
 static const uint16_t _PyRop_Members_TestBranch_Str[8] = {ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Str_TEST_EQ), ROP_ARM(TestBranch_Str_TEST_NE), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic)};
+static const uint16_t _PyRop_Members_TestBranch_Set[8] = {ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Set_CONTAINS), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic)};
+static const uint16_t _PyRop_Members_TestBranch_Dict[8] = {ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Dict_CONTAINS), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic)};
+static const uint16_t _PyRop_Members_TestBranch_Sequence[8] = {ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Sequence_CONTAINS), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic)};
 static const uint16_t _PyRop_Members_BranchTruth_Bool[4] = {ROP_ARM(BranchTruth_Bool_BRANCH_IF_FALSE), ROP_ARM(BranchTruth_Bool_BRANCH_IF_TRUE), ROP_ARM(BranchTruth_Generic), ROP_ARM(BranchTruth_Generic)};
 static const uint16_t _PyRop_Members_BranchTruth_Int[4] = {ROP_ARM(BranchTruth_Int_BRANCH_IF_FALSE), ROP_ARM(BranchTruth_Int_BRANCH_IF_TRUE), ROP_ARM(BranchTruth_Generic), ROP_ARM(BranchTruth_Generic)};
 static const uint16_t _PyRop_Members_BranchTruth_List[4] = {ROP_ARM(BranchTruth_List_BRANCH_IF_FALSE), ROP_ARM(BranchTruth_List_BRANCH_IF_TRUE), ROP_ARM(BranchTruth_Generic), ROP_ARM(BranchTruth_Generic)};
@@ -2067,7 +2071,7 @@ static const _PyRopArm _PyRop_Arms[ROP_NUM_ARMS] = {
     {"Binary.Extended", ROP_HANDLER_Binary_Extended, ROP_FAMILY_Binary, 1},
     {"Binary.Generic", ROP_HANDLER_Binary_Generic, ROP_FAMILY_Binary, 1},
     {"Unary.Generic", ROP_HANDLER_Unary_Generic, ROP_FAMILY_Unary, 1},
-    {"AppendText.Text", ROP_HANDLER_AppendText_Text, ROP_FAMILY_AppendText, 1},
+    {"AppendText.Text_NB_INPLACE_ADD", ROP_HANDLER_AppendText_Text_NB_INPLACE_ADD, ROP_FAMILY_AppendText, 1},
     {"AppendText.Generic", ROP_HANDLER_AppendText_Generic, ROP_FAMILY_AppendText, 1},
     {"Length.Size", ROP_HANDLER_Length_Size, ROP_FAMILY_Length, 1},
     {"Pattern.Flag", ROP_HANDLER_Pattern_Flag, ROP_FAMILY_Pattern, 1},
@@ -2130,10 +2134,10 @@ static const _PyRopArm _PyRop_Arms[ROP_NUM_ARMS] = {
     {"TestBranch.Float_TEST_GE", ROP_HANDLER_TestBranch_Float_TEST_GE, ROP_FAMILY_TestBranch, 1},
     {"TestBranch.Str_TEST_EQ", ROP_HANDLER_TestBranch_Str_TEST_EQ, ROP_FAMILY_TestBranch, 1},
     {"TestBranch.Str_TEST_NE", ROP_HANDLER_TestBranch_Str_TEST_NE, ROP_FAMILY_TestBranch, 1},
-    {"TestBranch.Set_TT", ROP_HANDLER_TestBranch_Set_TT, ROP_FAMILY_TestBranch, 1},
-    {"TestBranch.Set", ROP_HANDLER_TestBranch_Set, ROP_FAMILY_TestBranch, 1},
-    {"TestBranch.Dict", ROP_HANDLER_TestBranch_Dict, ROP_FAMILY_TestBranch, 1},
-    {"TestBranch.Sequence", ROP_HANDLER_TestBranch_Sequence, ROP_FAMILY_TestBranch, 1},
+    {"TestBranch.Set_CONTAINS_TT", ROP_HANDLER_TestBranch_Set_CONTAINS_TT, ROP_FAMILY_TestBranch, 1},
+    {"TestBranch.Set_CONTAINS", ROP_HANDLER_TestBranch_Set_CONTAINS, ROP_FAMILY_TestBranch, 1},
+    {"TestBranch.Dict_CONTAINS", ROP_HANDLER_TestBranch_Dict_CONTAINS, ROP_FAMILY_TestBranch, 1},
+    {"TestBranch.Sequence_CONTAINS", ROP_HANDLER_TestBranch_Sequence_CONTAINS, ROP_FAMILY_TestBranch, 1},
     {"TestBranch.Generic", ROP_HANDLER_TestBranch_Generic, ROP_FAMILY_TestBranch, 1},
     {"TestBranch.Observed", ROP_HANDLER_TestBranch_Observed, ROP_FAMILY_TestBranch, 1},
     {"BuildText.Join", ROP_HANDLER_BuildText_Join, ROP_FAMILY_BuildText, 1},
@@ -2451,7 +2455,7 @@ static const _PyRopArmLog _PyRop_ArmLog[ROP_NUM_ARMS] = {
     [ROP_HANDLER_Binary_Extended - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* Binary.Extended */
     [ROP_HANDLER_Binary_Generic - ROP_FIRST_HANDLER] = {2, 2, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* Binary.Generic */
     [ROP_HANDLER_Unary_Generic - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* Unary.Generic */
-    [ROP_HANDLER_AppendText_Text - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* AppendText.Text */
+    [ROP_HANDLER_AppendText_Text_NB_INPLACE_ADD - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* AppendText.Text_NB_INPLACE_ADD */
     [ROP_HANDLER_AppendText_Generic - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* AppendText.Generic */
     [ROP_HANDLER_Length_Size - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* Length.Size */
     [ROP_HANDLER_Pattern_Flag - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* Pattern.Flag */
@@ -2514,10 +2518,10 @@ static const _PyRopArmLog _PyRop_ArmLog[ROP_NUM_ARMS] = {
     [ROP_HANDLER_TestBranch_Float_TEST_GE - ROP_FIRST_HANDLER] = {2, 0, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Float_TEST_GE */
     [ROP_HANDLER_TestBranch_Str_TEST_EQ - ROP_FIRST_HANDLER] = {2, 0, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Str_TEST_EQ */
     [ROP_HANDLER_TestBranch_Str_TEST_NE - ROP_FIRST_HANDLER] = {2, 0, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Str_TEST_NE */
-    [ROP_HANDLER_TestBranch_Set_TT - ROP_FIRST_HANDLER] = {2, 2, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Set_TT */
-    [ROP_HANDLER_TestBranch_Set - ROP_FIRST_HANDLER] = {2, 2, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Set */
-    [ROP_HANDLER_TestBranch_Dict - ROP_FIRST_HANDLER] = {2, 2, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Dict */
-    [ROP_HANDLER_TestBranch_Sequence - ROP_FIRST_HANDLER] = {2, 2, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Sequence */
+    [ROP_HANDLER_TestBranch_Set_CONTAINS_TT - ROP_FIRST_HANDLER] = {2, 2, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Set_CONTAINS_TT */
+    [ROP_HANDLER_TestBranch_Set_CONTAINS - ROP_FIRST_HANDLER] = {2, 2, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Set_CONTAINS */
+    [ROP_HANDLER_TestBranch_Dict_CONTAINS - ROP_FIRST_HANDLER] = {2, 2, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Dict_CONTAINS */
+    [ROP_HANDLER_TestBranch_Sequence_CONTAINS - ROP_FIRST_HANDLER] = {2, 2, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Sequence_CONTAINS */
     [ROP_HANDLER_TestBranch_Generic - ROP_FIRST_HANDLER] = {2, 4, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Generic */
     [ROP_HANDLER_TestBranch_Observed - ROP_FIRST_HANDLER] = {2, 0, {{0, 16, 12, 0}, {1, 28, 12, 0}}},  /* TestBranch.Observed */
     [ROP_HANDLER_BuildText_Join - ROP_FIRST_HANDLER] = {0, 0},  /* BuildText.Join */

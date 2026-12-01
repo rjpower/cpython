@@ -237,9 +237,9 @@ class AdaptationTests(unittest.TestCase):
         self.assertIn("TestBranch.Str_TEST_EQ", self.arms(template.format("=="), "a", "b"))
         self.assertIn("TestBranch.Str_TEST_NE", self.arms(template.format("!="), "a", "b"))
         self.assertIn("TestBranch.Generic", self.arms(template.format("<"), "a", "b"))
-        self.assertIn("TestBranch.Set", self.arms(template.format("in"), 1, {1}))
-        self.assertIn("TestBranch.Dict", self.arms(template.format("in"), 1, {1: 2}))
-        self.assertIn("TestBranch.Sequence", self.arms(template.format("in"), 1, [1]))
+        self.assertIn("TestBranch.Set_CONTAINS", self.arms(template.format("in"), 1, {1}))
+        self.assertIn("TestBranch.Dict_CONTAINS", self.arms(template.format("in"), 1, {1: 2}))
+        self.assertIn("TestBranch.Sequence_CONTAINS", self.arms(template.format("in"), 1, [1]))
 
     def test_a_miss_runs_the_generic_arm_and_adapts(self):
         f = make("def f(a, b):\n    if a < b:\n        return 1\n    return 2\n")

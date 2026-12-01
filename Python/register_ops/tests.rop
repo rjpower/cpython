@@ -843,7 +843,7 @@ arm py.TestBranch.Str shared over(test: TEST_EQ, TEST_NE)
   cf.Exit next
 }
 
-arm py.TestBranch.Set shared over(locals: TT; rest)
+arm py.TestBranch.Set shared over(test: CONTAINS) over(locals: CONTAINS.TT; rest)
   effects(reads, runs_python, writes, releases, raises)
   feedback()
   exits(next, branch, miss, raise)
@@ -873,7 +873,7 @@ arm py.TestBranch.Set shared over(locals: TT; rest)
   cf.Raise py.TestBranch.Failed, %saved
 }
 
-arm py.TestBranch.Dict shared
+arm py.TestBranch.Dict shared over(test: CONTAINS)
   effects(reads, runs_python, writes, releases, raises)
   feedback()
   exits(next, branch, miss, raise)
@@ -903,7 +903,7 @@ arm py.TestBranch.Dict shared
   cf.Raise py.TestBranch.Failed, %saved
 }
 
-arm py.TestBranch.Sequence shared
+arm py.TestBranch.Sequence shared over(test: CONTAINS)
   effects(reads, runs_python, writes, releases, raises)
   feedback()
   exits(next, branch, miss, raise)

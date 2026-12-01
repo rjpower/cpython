@@ -695,6 +695,20 @@ COPIES = COVERAGE + """
                 r += 1
         return r
 
+    def equal(n, x, y):
+        r = 0
+        for i in range(n):
+            if x == y:
+                r += 1
+        return r
+
+    def subset(n, x, y):
+        r = 0
+        for i in range(n):
+            if x <= y:
+                r += 1
+        return r
+
     class Truthy:
         def __bool__(self):
             return True
@@ -803,6 +817,19 @@ class LeafCaseTests(unittest.TestCase):
     def test_dict_contains(self):
         self.check("member, 100, {1: 2}, 1",
                    "(100, {(o := object()): 2}, o), 1000, o, 1000", "TestBranch.Dict")
+
+    def test_a_relation_of_sets_is_not_membership(self):
+        # TestBranch.Set, Dict and Sequence test membership: they are the
+        # candidates of a word whose test is CONTAINS only, and a set
+        # relation (==, <=) of a generic word runs the generic arm
+        for call, balance in [
+            ("equal, 100, frozenset([1]), frozenset([1])",
+             "(100, o := frozenset([object()]), frozenset(o)), 1000, o, 1000"),
+            ("subset, 100, {1}, {1, 2}",
+             "(100, o := {object()}, set(o)), 1000, o, 1000"),
+        ]:
+            with self.subTest(call):
+                check_loop(self, call, balance, "TestBranch.Generic:")
 
     def test_list_append_after_a_take(self):
         # leaf.list_append's allocation failure is a case the arm does not

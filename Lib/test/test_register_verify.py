@@ -2621,9 +2621,9 @@ class PilotTests(unittest.TestCase):
                 ("Contains", 0, "Contains.Set", ("container", "item")),
                 ("Contains", 1, "Contains.Dict", ("container", "item")),
                 ("Contains", 2, "Contains.Generic", ("container", "item")),
-                ("TestBranch", 0, "TestBranch.Set", ("x", "y")),
-                ("TestBranch", 1, "TestBranch.Dict", ("x", "y")),
-                ("TestBranch", 2, "TestBranch.Sequence", ("x", "y")),
+                ("TestBranch", 0, "TestBranch.Set_CONTAINS", ("x", "y")),
+                ("TestBranch", 1, "TestBranch.Dict_CONTAINS", ("x", "y")),
+                ("TestBranch", 2, "TestBranch.Sequence_CONTAINS", ("x", "y")),
                 ("TestBranch", 3, "TestBranch.Generic", ("x", "y")),
                 ("TestBranch", 4, "TestBranch.Observed", ("x", "y"))]
             for operand in operands]
@@ -2700,7 +2700,7 @@ class PilotTests(unittest.TestCase):
               "Binary.OpFailed lists x in spent, but x is intact",
               f"{binary_raise}: Binary.Generic: points: raise at Binary.OpFailed: "
               "Binary.OpFailed lists y in spent, but y is intact",
-              f"{append_text}: AppendText.Text: points: raise at AppendText.Failed: "
+              f"{append_text}: AppendText.Text_NB_INPLACE_ADD: points: raise at AppendText.Failed: "
               "AppendText.Failed lists y in spent, but y is intact",
               f"{append_raise}: AppendText.Generic: points: raise at AppendText.OpFailed: "
               "AppendText.OpFailed lists x in spent, but x is intact",

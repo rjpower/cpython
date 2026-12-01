@@ -398,7 +398,7 @@ leaf @append_text(%x: O, %r: B)
               "(asserted). The owner leaves the home, which is vacant on return; the result is a"
               "new owner or NULL with an exception set (the string is released).");
 
-arm py.AppendText.Text shared
+arm py.AppendText.Text shared over(op: NB_INPLACE_ADD)
   effects(reads, writes, allocates, raises, runs_python, releases on (dst))
   feedback()
   exits(next, miss, raise)

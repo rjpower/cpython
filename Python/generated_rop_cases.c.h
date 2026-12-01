@@ -7237,7 +7237,7 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     }
     goto rop_AppendText_Generic_adapt_before_use_append2_TryExtended;
     rop_AppendText_Generic_adapt_before_use_append2_ChosenText:
-    adapt_before_use_append2_ct = ROP_HANDLER_AppendText_Text;
+    adapt_before_use_append2_ct = _PyRop_Members_AppendText_Text[(uint32_t)IR_D(ir_word)];
     ret4 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_append2_ct);
     if (Py_UNLIKELY(ret4 > 0)) {
         goto rop_AppendText_Generic_adapt_before_use_append2_Changed;
@@ -9127,7 +9127,7 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test4_Sample) {
     goto rop_TestBranch_Generic_classify_contains9_Tfrozendict;
     rop_TestBranch_Generic_classify_contains9_Kdict:
     rop_TestBranch_Generic_adapt_before_use_test4_ChosenDict:
-    adapt_before_use_test4_cd = ROP_HANDLER_TestBranch_Dict;
+    adapt_before_use_test4_cd = _PyRop_Members_TestBranch_Dict[(((uint32_t)IR_C(ir_word) >> 0) & 0x7)];
     ret2 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test4_cd);
     if (ret2 == 0) {
         goto rop_TestBranch_Generic_adapt_before_use_test4_Run;
@@ -9267,7 +9267,7 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test4_Sample) {
     goto rop_TestBranch_Generic_classify_contains9_Tfrozenset;
     rop_TestBranch_Generic_classify_contains9_Kset:
     rop_TestBranch_Generic_adapt_before_use_test4_ChosenSet:
-    adapt_before_use_test4_cs = ROP_HANDLER_TestBranch_Set;
+    adapt_before_use_test4_cs = _PyRop_Members_TestBranch_Set[(((uint32_t)IR_C(ir_word) >> 0) & 0x7)];
     ret6 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test4_cs);
     if (Py_UNLIKELY(ret6 > 0)) {
         goto rop_TestBranch_Generic_adapt_before_use_test4_Changed;
@@ -9294,7 +9294,7 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test4_Sample) {
     goto rop_TestBranch_Generic_classify_contains9_Ttuple;
     rop_TestBranch_Generic_classify_contains9_Kstr:
     rop_TestBranch_Generic_adapt_before_use_test4_ChosenSequence:
-    adapt_before_use_test4_cq = ROP_HANDLER_TestBranch_Sequence;
+    adapt_before_use_test4_cq = _PyRop_Members_TestBranch_Sequence[(((uint32_t)IR_C(ir_word) >> 0) & 0x7)];
     ret7 = _PyRop_Install(this_instr, &((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_test4_cq);
     if (Py_UNLIKELY(ret7 > 0)) {
         goto rop_TestBranch_Generic_adapt_before_use_test4_Changed;
@@ -30945,13 +30945,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
         }
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_AppendText_Text_Failed);
+IR_OUTLINED_FN(Cold_AppendText_Text_NB_INPLACE_ADD_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_AppendText_Text_Failed) {
-    // AppendText.Text: the cold region from rop_AppendText_Text_Failed
-    int opcode = ROP_HANDLER_AppendText_Text;
+IR_OUTLINED_FN(Cold_AppendText_Text_NB_INPLACE_ADD_Failed) {
+    // AppendText.Text_NB_INPLACE_ADD: the cold region from rop_AppendText_Text_NB_INPLACE_ADD_Failed
+    int opcode = ROP_HANDLER_AppendText_Text_NB_INPLACE_ADD;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
@@ -30980,24 +30980,24 @@ IR_OUTLINED_FN(Cold_AppendText_Text_Failed) {
     bool both_exact_str;
     bool both_exact_str1_b_str;
     bool both_exact_str1_a_str;
-    goto rop_AppendText_Text_Failed;
-    rop_AppendText_Text_Failed:
+    goto rop_AppendText_Text_NB_INPLACE_ADD_Failed;
+    rop_AppendText_Text_NB_INPLACE_ADD_Failed:
     srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_C)}, {home_y}};
     _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 10, this_instr);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
+IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_NB_INPLACE_ADD_Failed)
 #endif
 
-        TARGET(AppendText_Text) {
-            // AppendText.Text (shared)
-            int opcode = ROP_HANDLER_AppendText_Text;
+        TARGET(AppendText_Text_NB_INPLACE_ADD) {
+            // AppendText.Text_NB_INPLACE_ADD (shared)
+            int opcode = ROP_HANDLER_AppendText_Text_NB_INPLACE_ADD;
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
-            INSTRUCTION_STATS(ROP_HANDLER_AppendText_Text);
+            INSTRUCTION_STATS(ROP_HANDLER_AppendText_Text_NB_INPLACE_ADD);
             PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
@@ -31026,35 +31026,35 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             exact_str3_is_object = PyValue_IsPointerSpace(l);
             if (exact_str3_is_object) {
-                goto rop_AppendText_Text_exact_str3_Object;
+                goto rop_AppendText_Text_NB_INPLACE_ADD_exact_str3_Object;
             }
-            goto rop_AppendText_Text_exact_str3_No;
-            rop_AppendText_Text_exact_str3_Object:
+            goto rop_AppendText_Text_NB_INPLACE_ADD_exact_str3_No;
+            rop_AppendText_Text_NB_INPLACE_ADD_exact_str3_Object:
             exact_str3_o = PyValue_AsKnownObjectBorrow(l);
             exact_str3_type = ((PyObject *)(exact_str3_o))->ob_type;
             exact_str3_of = (&PyUnicode_Type);
             exact_str3_exact = (exact_str3_type == exact_str3_of);
             both_exact_str1_a_str = exact_str3_exact;
-            rop_AppendText_Text_exact_str3_rest:
+            rop_AppendText_Text_NB_INPLACE_ADD_exact_str3_rest:
             if (both_exact_str1_a_str) {
-                goto rop_AppendText_Text_both_exact_str1_First;
+                goto rop_AppendText_Text_NB_INPLACE_ADD_both_exact_str1_First;
             }
-            goto rop_AppendText_Text_both_exact_str1_No;
-            rop_AppendText_Text_both_exact_str1_First:
+            goto rop_AppendText_Text_NB_INPLACE_ADD_both_exact_str1_No;
+            rop_AppendText_Text_NB_INPLACE_ADD_both_exact_str1_First:
             exact_str2_is_object = PyValue_IsPointerSpace(r);
             if (exact_str2_is_object) {
-                goto rop_AppendText_Text_exact_str2_Object;
+                goto rop_AppendText_Text_NB_INPLACE_ADD_exact_str2_Object;
             }
-            goto rop_AppendText_Text_exact_str2_No;
-            rop_AppendText_Text_exact_str2_Object:
+            goto rop_AppendText_Text_NB_INPLACE_ADD_exact_str2_No;
+            rop_AppendText_Text_NB_INPLACE_ADD_exact_str2_Object:
             exact_str2_o = PyValue_AsKnownObjectBorrow(r);
             exact_str2_type = ((PyObject *)(exact_str2_o))->ob_type;
             exact_str2_of = (&PyUnicode_Type);
             exact_str2_exact = (exact_str2_type == exact_str2_of);
             both_exact_str1_b_str = exact_str2_exact;
-            rop_AppendText_Text_exact_str2_rest:
+            rop_AppendText_Text_NB_INPLACE_ADD_exact_str2_rest:
             both_exact_str = both_exact_str1_b_str;
-            rop_AppendText_Text_both_exact_str1_rest:
+            rop_AppendText_Text_NB_INPLACE_ADD_both_exact_str1_rest:
             if (Py_UNLIKELY(!(both_exact_str))) {
                 JUMP_TO_PREDICTED(AppendText_Generic);
             }
@@ -31063,7 +31063,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             ret1 = _PyRop_AppendText(left, r);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-                goto rop_AppendText_Text_Failed;
+                goto rop_AppendText_Text_NB_INPLACE_ADD_Failed;
             }
             z = ret1;
             if (!(ir_word & IR_F_LOCAL_C)) {
@@ -31072,30 +31072,30 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(own_y, rop_AppendText_Text_Tail0_0);
-            ROP_TAIL_CLOSE(old_dst, rop_AppendText_Text_Tail0_1);
+            ROP_TAIL_CLOSE(own_y, rop_AppendText_Text_NB_INPLACE_ADD_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_AppendText_Text_NB_INPLACE_ADD_Tail0_1);
             DISPATCH();
-            rop_AppendText_Text_Tail0_0:
+            rop_AppendText_Text_NB_INPLACE_ADD_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_AppendText_Text_Tail0_Rest1;
-            rop_AppendText_Text_Tail0_1:
+            goto rop_AppendText_Text_NB_INPLACE_ADD_Tail0_Rest1;
+            rop_AppendText_Text_NB_INPLACE_ADD_Tail0_1:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_AppendText_Text_Tail0_Rest2;
-            rop_AppendText_Text_Tail0_Rest1:
+            goto rop_AppendText_Text_NB_INPLACE_ADD_Tail0_Rest2;
+            rop_AppendText_Text_NB_INPLACE_ADD_Tail0_Rest1:
             ROP_TAIL_PARK(old_dst);
-            rop_AppendText_Text_Tail0_Rest2:
+            rop_AppendText_Text_NB_INPLACE_ADD_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
-            rop_AppendText_Text_exact_str3_No:
+            rop_AppendText_Text_NB_INPLACE_ADD_exact_str3_No:
             both_exact_str1_a_str = false;
-            goto rop_AppendText_Text_exact_str3_rest;
-            rop_AppendText_Text_both_exact_str1_No:
+            goto rop_AppendText_Text_NB_INPLACE_ADD_exact_str3_rest;
+            rop_AppendText_Text_NB_INPLACE_ADD_both_exact_str1_No:
             both_exact_str = false;
-            goto rop_AppendText_Text_both_exact_str1_rest;
-            rop_AppendText_Text_exact_str2_No:
+            goto rop_AppendText_Text_NB_INPLACE_ADD_both_exact_str1_rest;
+            rop_AppendText_Text_NB_INPLACE_ADD_exact_str2_No:
             both_exact_str1_b_str = false;
-            goto rop_AppendText_Text_exact_str2_rest;
-            rop_AppendText_Text_Failed:
-            IR_OUTLINE_GOTO(Cold_AppendText_Text_Failed);
+            goto rop_AppendText_Text_NB_INPLACE_ADD_exact_str2_rest;
+            rop_AppendText_Text_NB_INPLACE_ADD_Failed:
+            IR_OUTLINE_GOTO(Cold_AppendText_Text_NB_INPLACE_ADD_Failed);
         }
 
         TARGET(Length_Size) {
@@ -34971,13 +34971,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
         }
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed);
+IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed) {
-    // TestBranch.Set_TT: the cold region from rop_TestBranch_Set_TT_set_test_at_origin1_Failed
-    int opcode = ROP_HANDLER_TestBranch_Set_TT;
+IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed) {
+    // TestBranch.Set_CONTAINS_TT: the cold region from rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed
+    int opcode = ROP_HANDLER_TestBranch_Set_CONTAINS_TT;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
@@ -34995,24 +34995,24 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed) {
     _PyRopSrcs srcs2;
     bool hit;
     bool set_test_at_origin1_hit;
-    goto rop_TestBranch_Set_TT_set_test_at_origin1_Failed;
-    rop_TestBranch_Set_TT_set_test_at_origin1_Failed:
+    goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed;
+    rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 2, {0, 0}, {home_y, home_x}};
     _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 194, this_instr);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
+IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed)
 #endif
 
-        TARGET(TestBranch_Set_TT) {
-            // TestBranch.Set_TT (shared)
-            int opcode = ROP_HANDLER_TestBranch_Set_TT;
+        TARGET(TestBranch_Set_CONTAINS_TT) {
+            // TestBranch.Set_CONTAINS_TT (shared)
+            int opcode = ROP_HANDLER_TestBranch_Set_CONTAINS_TT;
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
-            INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Set_TT);
+            INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Set_CONTAINS_TT);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow y_v;
             bool exact_any_set;
@@ -35038,77 +35038,77 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
             ret1 = _PyRop_SetContains(a1, a0);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_TestBranch_Set_TT_set_test_at_origin1_Failed;
+                goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed;
             }
             if (ret1 == 0) {
                 IR_LOG_CASE(1);
-                goto rop_TestBranch_Set_TT_set_test_at_origin1_No;
+                goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_No;
             }
             IR_LOG_CASE(0);
             set_test_at_origin1_hit = true;
-            rop_TestBranch_Set_TT_set_test_at_origin1_Said:
+            rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Said:
             if (set_test_at_origin1_hit) {
-                goto rop_TestBranch_Set_TT_set_test_at_origin1_Is;
+                goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Is;
             }
-            goto rop_TestBranch_Set_TT_set_test_at_origin1_Not;
-            rop_TestBranch_Set_TT_set_test_at_origin1_Is:
+            goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Not;
+            rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Is:
             hit = true;
-            rop_TestBranch_Set_TT_Test:
+            rop_TestBranch_Set_CONTAINS_TT_Test:
             same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
             if (same_bool) {
-                goto rop_TestBranch_Set_TT_Taken;
+                goto rop_TestBranch_Set_CONTAINS_TT_Taken;
             }
-            goto rop_TestBranch_Set_TT_Fall;
-            rop_TestBranch_Set_TT_Taken:
+            goto rop_TestBranch_Set_CONTAINS_TT_Fall;
+            rop_TestBranch_Set_CONTAINS_TT_Taken:
             own_x = IR_HOME_TAKE(home_x, A, 0);
             own_y = IR_HOME_TAKE(home_y, B, 0);
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_TT_Tail0_0);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_TT_Tail0_1);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_CONTAINS_TT_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_TT_Tail0_1);
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_TestBranch_Set_TT_Tail0_0:
+            rop_TestBranch_Set_CONTAINS_TT_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Set_TT_Tail0_Rest1;
-            rop_TestBranch_Set_TT_Tail0_1:
+            goto rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest1;
+            rop_TestBranch_Set_CONTAINS_TT_Tail0_1:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Set_TT_Tail0_Rest2;
-            rop_TestBranch_Set_TT_Tail0_Rest1:
+            goto rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest2;
+            rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest1:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Set_TT_Tail0_Rest2:
+            rop_TestBranch_Set_CONTAINS_TT_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_TestBranch_Set_TT_set_test_at_origin1_Failed:
-            IR_OUTLINE_GOTO(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed);
-            rop_TestBranch_Set_TT_set_test_at_origin1_No:
+            rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed:
+            IR_OUTLINE_GOTO(Cold_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Failed);
+            rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_No:
             set_test_at_origin1_hit = false;
-            goto rop_TestBranch_Set_TT_set_test_at_origin1_Said;
-            rop_TestBranch_Set_TT_set_test_at_origin1_Not:
+            goto rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Said;
+            rop_TestBranch_Set_CONTAINS_TT_set_test_at_origin1_Not:
             hit = false;
-            goto rop_TestBranch_Set_TT_Test;
-            rop_TestBranch_Set_TT_Fall:
+            goto rop_TestBranch_Set_CONTAINS_TT_Test;
+            rop_TestBranch_Set_CONTAINS_TT_Fall:
             own_x = IR_HOME_TAKE(home_x, A, 0);
             own_y = IR_HOME_TAKE(home_y, B, 0);
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_TT_Tail1_0);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_TT_Tail1_1);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_CONTAINS_TT_Tail1_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_TT_Tail1_1);
             DISPATCH();
-            rop_TestBranch_Set_TT_Tail1_0:
+            rop_TestBranch_Set_CONTAINS_TT_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Set_TT_Tail1_Rest1;
-            rop_TestBranch_Set_TT_Tail1_1:
+            goto rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest1;
+            rop_TestBranch_Set_CONTAINS_TT_Tail1_1:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Set_TT_Tail1_Rest2;
-            rop_TestBranch_Set_TT_Tail1_Rest1:
+            goto rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest2;
+            rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest1:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Set_TT_Tail1_Rest2:
+            rop_TestBranch_Set_CONTAINS_TT_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
         }
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_TestBranch_Set_set_test_at_origin1_Failed);
+IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_TestBranch_Set_set_test_at_origin1_Failed) {
-    // TestBranch.Set: the cold region from rop_TestBranch_Set_set_test_at_origin1_Failed
-    int opcode = ROP_HANDLER_TestBranch_Set;
+IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed) {
+    // TestBranch.Set_CONTAINS: the cold region from rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed
+    int opcode = ROP_HANDLER_TestBranch_Set_CONTAINS;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
@@ -35126,24 +35126,24 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_set_test_at_origin1_Failed) {
     _PyRopSrcs srcs2;
     bool hit;
     bool set_test_at_origin1_hit;
-    goto rop_TestBranch_Set_set_test_at_origin1_Failed;
-    rop_TestBranch_Set_set_test_at_origin1_Failed:
+    goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed;
+    rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
     _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 194, this_instr);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
+IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed)
 #endif
 
-        TARGET(TestBranch_Set) {
-            // TestBranch.Set (shared)
-            int opcode = ROP_HANDLER_TestBranch_Set;
+        TARGET(TestBranch_Set_CONTAINS) {
+            // TestBranch.Set_CONTAINS (shared)
+            int opcode = ROP_HANDLER_TestBranch_Set_CONTAINS;
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
-            INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Set);
+            INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Set_CONTAINS);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow y_v;
             bool exact_any_set;
@@ -35168,85 +35168,85 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
             ret1 = _PyRop_SetContains(a1, a0);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_TestBranch_Set_set_test_at_origin1_Failed;
+                goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed;
             }
             if (ret1 == 0) {
                 IR_LOG_CASE(1);
-                goto rop_TestBranch_Set_set_test_at_origin1_No;
+                goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_No;
             }
             IR_LOG_CASE(0);
             set_test_at_origin1_hit = true;
-            rop_TestBranch_Set_set_test_at_origin1_Said:
+            rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Said:
             if (set_test_at_origin1_hit) {
-                goto rop_TestBranch_Set_set_test_at_origin1_Is;
+                goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Is;
             }
-            goto rop_TestBranch_Set_set_test_at_origin1_Not;
-            rop_TestBranch_Set_set_test_at_origin1_Is:
+            goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Not;
+            rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Is:
             hit = true;
-            rop_TestBranch_Set_Test:
+            rop_TestBranch_Set_CONTAINS_Test:
             same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
             if (same_bool) {
-                goto rop_TestBranch_Set_Taken;
+                goto rop_TestBranch_Set_CONTAINS_Taken;
             }
-            goto rop_TestBranch_Set_Fall;
-            rop_TestBranch_Set_Taken:
+            goto rop_TestBranch_Set_CONTAINS_Fall;
+            rop_TestBranch_Set_CONTAINS_Taken:
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_x = IR_HOME_TAKE(home_x, A, 0);
             }
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_Tail0_0);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_Tail0_1);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_CONTAINS_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_Tail0_1);
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_TestBranch_Set_Tail0_0:
+            rop_TestBranch_Set_CONTAINS_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Set_Tail0_Rest1;
-            rop_TestBranch_Set_Tail0_1:
+            goto rop_TestBranch_Set_CONTAINS_Tail0_Rest1;
+            rop_TestBranch_Set_CONTAINS_Tail0_1:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Set_Tail0_Rest2;
-            rop_TestBranch_Set_Tail0_Rest1:
+            goto rop_TestBranch_Set_CONTAINS_Tail0_Rest2;
+            rop_TestBranch_Set_CONTAINS_Tail0_Rest1:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Set_Tail0_Rest2:
+            rop_TestBranch_Set_CONTAINS_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_TestBranch_Set_set_test_at_origin1_Failed:
-            IR_OUTLINE_GOTO(Cold_TestBranch_Set_set_test_at_origin1_Failed);
-            rop_TestBranch_Set_set_test_at_origin1_No:
+            rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed:
+            IR_OUTLINE_GOTO(Cold_TestBranch_Set_CONTAINS_set_test_at_origin1_Failed);
+            rop_TestBranch_Set_CONTAINS_set_test_at_origin1_No:
             set_test_at_origin1_hit = false;
-            goto rop_TestBranch_Set_set_test_at_origin1_Said;
-            rop_TestBranch_Set_set_test_at_origin1_Not:
+            goto rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Said;
+            rop_TestBranch_Set_CONTAINS_set_test_at_origin1_Not:
             hit = false;
-            goto rop_TestBranch_Set_Test;
-            rop_TestBranch_Set_Fall:
+            goto rop_TestBranch_Set_CONTAINS_Test;
+            rop_TestBranch_Set_CONTAINS_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_x = IR_HOME_TAKE(home_x, A, 0);
             }
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_Tail1_0);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_Tail1_1);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_CONTAINS_Tail1_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_CONTAINS_Tail1_1);
             DISPATCH();
-            rop_TestBranch_Set_Tail1_0:
+            rop_TestBranch_Set_CONTAINS_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Set_Tail1_Rest1;
-            rop_TestBranch_Set_Tail1_1:
+            goto rop_TestBranch_Set_CONTAINS_Tail1_Rest1;
+            rop_TestBranch_Set_CONTAINS_Tail1_1:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Set_Tail1_Rest2;
-            rop_TestBranch_Set_Tail1_Rest1:
+            goto rop_TestBranch_Set_CONTAINS_Tail1_Rest2;
+            rop_TestBranch_Set_CONTAINS_Tail1_Rest1:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Set_Tail1_Rest2:
+            rop_TestBranch_Set_CONTAINS_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
         }
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_TestBranch_Dict_dict_test_at_origin1_Failed);
+IR_OUTLINED_FN(Cold_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_TestBranch_Dict_dict_test_at_origin1_Failed) {
-    // TestBranch.Dict: the cold region from rop_TestBranch_Dict_dict_test_at_origin1_Failed
-    int opcode = ROP_HANDLER_TestBranch_Dict;
+IR_OUTLINED_FN(Cold_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Failed) {
+    // TestBranch.Dict_CONTAINS: the cold region from rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Failed
+    int opcode = ROP_HANDLER_TestBranch_Dict_CONTAINS;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
@@ -35264,24 +35264,24 @@ IR_OUTLINED_FN(Cold_TestBranch_Dict_dict_test_at_origin1_Failed) {
     _PyRopSrcs srcs2;
     bool hit;
     bool dict_test_at_origin1_hit;
-    goto rop_TestBranch_Dict_dict_test_at_origin1_Failed;
-    rop_TestBranch_Dict_dict_test_at_origin1_Failed:
+    goto rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Failed;
+    rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
     _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 194, this_instr);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
+IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Failed)
 #endif
 
-        TARGET(TestBranch_Dict) {
-            // TestBranch.Dict (shared)
-            int opcode = ROP_HANDLER_TestBranch_Dict;
+        TARGET(TestBranch_Dict_CONTAINS) {
+            // TestBranch.Dict_CONTAINS (shared)
+            int opcode = ROP_HANDLER_TestBranch_Dict_CONTAINS;
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
-            INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Dict);
+            INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Dict_CONTAINS);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow y_v;
             bool exact_any_dict;
@@ -35306,85 +35306,85 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
             ret1 = _PyRop_DictContains(a1, a0);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_TestBranch_Dict_dict_test_at_origin1_Failed;
+                goto rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Failed;
             }
             if (ret1 == 0) {
                 IR_LOG_CASE(1);
-                goto rop_TestBranch_Dict_dict_test_at_origin1_No;
+                goto rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_No;
             }
             IR_LOG_CASE(0);
             dict_test_at_origin1_hit = true;
-            rop_TestBranch_Dict_dict_test_at_origin1_Said:
+            rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Said:
             if (dict_test_at_origin1_hit) {
-                goto rop_TestBranch_Dict_dict_test_at_origin1_Is;
+                goto rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Is;
             }
-            goto rop_TestBranch_Dict_dict_test_at_origin1_Not;
-            rop_TestBranch_Dict_dict_test_at_origin1_Is:
+            goto rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Not;
+            rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Is:
             hit = true;
-            rop_TestBranch_Dict_Test:
+            rop_TestBranch_Dict_CONTAINS_Test:
             same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
             if (same_bool) {
-                goto rop_TestBranch_Dict_Taken;
+                goto rop_TestBranch_Dict_CONTAINS_Taken;
             }
-            goto rop_TestBranch_Dict_Fall;
-            rop_TestBranch_Dict_Taken:
+            goto rop_TestBranch_Dict_CONTAINS_Fall;
+            rop_TestBranch_Dict_CONTAINS_Taken:
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_x = IR_HOME_TAKE(home_x, A, 0);
             }
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Dict_Tail0_0);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Dict_Tail0_1);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Dict_CONTAINS_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Dict_CONTAINS_Tail0_1);
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_TestBranch_Dict_Tail0_0:
+            rop_TestBranch_Dict_CONTAINS_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Dict_Tail0_Rest1;
-            rop_TestBranch_Dict_Tail0_1:
+            goto rop_TestBranch_Dict_CONTAINS_Tail0_Rest1;
+            rop_TestBranch_Dict_CONTAINS_Tail0_1:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Dict_Tail0_Rest2;
-            rop_TestBranch_Dict_Tail0_Rest1:
+            goto rop_TestBranch_Dict_CONTAINS_Tail0_Rest2;
+            rop_TestBranch_Dict_CONTAINS_Tail0_Rest1:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Dict_Tail0_Rest2:
+            rop_TestBranch_Dict_CONTAINS_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_TestBranch_Dict_dict_test_at_origin1_Failed:
-            IR_OUTLINE_GOTO(Cold_TestBranch_Dict_dict_test_at_origin1_Failed);
-            rop_TestBranch_Dict_dict_test_at_origin1_No:
+            rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Failed:
+            IR_OUTLINE_GOTO(Cold_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Failed);
+            rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_No:
             dict_test_at_origin1_hit = false;
-            goto rop_TestBranch_Dict_dict_test_at_origin1_Said;
-            rop_TestBranch_Dict_dict_test_at_origin1_Not:
+            goto rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Said;
+            rop_TestBranch_Dict_CONTAINS_dict_test_at_origin1_Not:
             hit = false;
-            goto rop_TestBranch_Dict_Test;
-            rop_TestBranch_Dict_Fall:
+            goto rop_TestBranch_Dict_CONTAINS_Test;
+            rop_TestBranch_Dict_CONTAINS_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_x = IR_HOME_TAKE(home_x, A, 0);
             }
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Dict_Tail1_0);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Dict_Tail1_1);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Dict_CONTAINS_Tail1_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Dict_CONTAINS_Tail1_1);
             DISPATCH();
-            rop_TestBranch_Dict_Tail1_0:
+            rop_TestBranch_Dict_CONTAINS_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Dict_Tail1_Rest1;
-            rop_TestBranch_Dict_Tail1_1:
+            goto rop_TestBranch_Dict_CONTAINS_Tail1_Rest1;
+            rop_TestBranch_Dict_CONTAINS_Tail1_1:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Dict_Tail1_Rest2;
-            rop_TestBranch_Dict_Tail1_Rest1:
+            goto rop_TestBranch_Dict_CONTAINS_Tail1_Rest2;
+            rop_TestBranch_Dict_CONTAINS_Tail1_Rest1:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Dict_Tail1_Rest2:
+            rop_TestBranch_Dict_CONTAINS_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
         }
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed);
+IR_OUTLINED_FN(Cold_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed) {
-    // TestBranch.Sequence: the cold region from rop_TestBranch_Sequence_sequence_test_at_origin1_Failed
-    int opcode = ROP_HANDLER_TestBranch_Sequence;
+IR_OUTLINED_FN(Cold_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Failed) {
+    // TestBranch.Sequence_CONTAINS: the cold region from rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Failed
+    int opcode = ROP_HANDLER_TestBranch_Sequence_CONTAINS;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
@@ -35402,24 +35402,24 @@ IR_OUTLINED_FN(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed) {
     _PyRopSrcs srcs2;
     bool hit;
     bool sequence_test_at_origin1_hit;
-    goto rop_TestBranch_Sequence_sequence_test_at_origin1_Failed;
-    rop_TestBranch_Sequence_sequence_test_at_origin1_Failed:
+    goto rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Failed;
+    rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
     _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 194, this_instr);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
+IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Failed)
 #endif
 
-        TARGET(TestBranch_Sequence) {
-            // TestBranch.Sequence (shared)
-            int opcode = ROP_HANDLER_TestBranch_Sequence;
+        TARGET(TestBranch_Sequence_CONTAINS) {
+            // TestBranch.Sequence_CONTAINS (shared)
+            int opcode = ROP_HANDLER_TestBranch_Sequence_CONTAINS;
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
-            INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Sequence);
+            INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Sequence_CONTAINS);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow y_v;
             bool exact_sequence;
@@ -35444,74 +35444,74 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
             ret1 = _PyRop_SequenceContains(a1, a0);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 < 0)) {
-                goto rop_TestBranch_Sequence_sequence_test_at_origin1_Failed;
+                goto rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Failed;
             }
             if (ret1 == 0) {
                 IR_LOG_CASE(1);
-                goto rop_TestBranch_Sequence_sequence_test_at_origin1_No;
+                goto rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_No;
             }
             IR_LOG_CASE(0);
             sequence_test_at_origin1_hit = true;
-            rop_TestBranch_Sequence_sequence_test_at_origin1_Said:
+            rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Said:
             if (sequence_test_at_origin1_hit) {
-                goto rop_TestBranch_Sequence_sequence_test_at_origin1_Is;
+                goto rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Is;
             }
-            goto rop_TestBranch_Sequence_sequence_test_at_origin1_Not;
-            rop_TestBranch_Sequence_sequence_test_at_origin1_Is:
+            goto rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Not;
+            rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Is:
             hit = true;
-            rop_TestBranch_Sequence_Test:
+            rop_TestBranch_Sequence_CONTAINS_Test:
             same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
             if (same_bool) {
-                goto rop_TestBranch_Sequence_Taken;
+                goto rop_TestBranch_Sequence_CONTAINS_Taken;
             }
-            goto rop_TestBranch_Sequence_Fall;
-            rop_TestBranch_Sequence_Taken:
+            goto rop_TestBranch_Sequence_CONTAINS_Fall;
+            rop_TestBranch_Sequence_CONTAINS_Taken:
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_x = IR_HOME_TAKE(home_x, A, 0);
             }
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Sequence_Tail0_0);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Sequence_Tail0_1);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Sequence_CONTAINS_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Sequence_CONTAINS_Tail0_1);
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_TestBranch_Sequence_Tail0_0:
+            rop_TestBranch_Sequence_CONTAINS_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Sequence_Tail0_Rest1;
-            rop_TestBranch_Sequence_Tail0_1:
+            goto rop_TestBranch_Sequence_CONTAINS_Tail0_Rest1;
+            rop_TestBranch_Sequence_CONTAINS_Tail0_1:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Sequence_Tail0_Rest2;
-            rop_TestBranch_Sequence_Tail0_Rest1:
+            goto rop_TestBranch_Sequence_CONTAINS_Tail0_Rest2;
+            rop_TestBranch_Sequence_CONTAINS_Tail0_Rest1:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Sequence_Tail0_Rest2:
+            rop_TestBranch_Sequence_CONTAINS_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_TestBranch_Sequence_sequence_test_at_origin1_Failed:
-            IR_OUTLINE_GOTO(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed);
-            rop_TestBranch_Sequence_sequence_test_at_origin1_No:
+            rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Failed:
+            IR_OUTLINE_GOTO(Cold_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Failed);
+            rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_No:
             sequence_test_at_origin1_hit = false;
-            goto rop_TestBranch_Sequence_sequence_test_at_origin1_Said;
-            rop_TestBranch_Sequence_sequence_test_at_origin1_Not:
+            goto rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Said;
+            rop_TestBranch_Sequence_CONTAINS_sequence_test_at_origin1_Not:
             hit = false;
-            goto rop_TestBranch_Sequence_Test;
-            rop_TestBranch_Sequence_Fall:
+            goto rop_TestBranch_Sequence_CONTAINS_Test;
+            rop_TestBranch_Sequence_CONTAINS_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_x = IR_HOME_TAKE(home_x, A, 0);
             }
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Sequence_Tail1_0);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Sequence_Tail1_1);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Sequence_CONTAINS_Tail1_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Sequence_CONTAINS_Tail1_1);
             DISPATCH();
-            rop_TestBranch_Sequence_Tail1_0:
+            rop_TestBranch_Sequence_CONTAINS_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Sequence_Tail1_Rest1;
-            rop_TestBranch_Sequence_Tail1_1:
+            goto rop_TestBranch_Sequence_CONTAINS_Tail1_Rest1;
+            rop_TestBranch_Sequence_CONTAINS_Tail1_1:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Sequence_Tail1_Rest2;
-            rop_TestBranch_Sequence_Tail1_Rest1:
+            goto rop_TestBranch_Sequence_CONTAINS_Tail1_Rest2;
+            rop_TestBranch_Sequence_CONTAINS_Tail1_Rest1:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Sequence_Tail1_Rest2:
+            rop_TestBranch_Sequence_CONTAINS_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
         }
 

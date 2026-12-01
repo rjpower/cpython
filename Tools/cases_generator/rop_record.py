@@ -22,14 +22,15 @@ The trace compiler reads the same numbering to settle the leaf's case.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 
 from rop_catalog import AccessMode, FieldKind, Handle, RowKind, Wrap
 from rop_check import CANDIDATE, Program, group_parts
 from rop_expand import flatten
 from rop_facts import SHAPE_IS
-from rop_model import (Arm, Block, Branch, CallTerm, Cases, Edge, Exit, Freq, HandleType, Let,
-                       Name, WrapType, flat_stmts, reachable, successors, term_edges)
+from rop_model import (Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq,
+                       HandleType, Let, Name, ScalarType, WrapType, flat_stmts, reachable,
+                       successors, term_edges)
 
 # The most operands an entry logs (_PyTrace_FACTS in pycore_trace.h)
 LOG_OPERANDS = 2
@@ -101,6 +102,7 @@ def candidate_arms(program: Program, generic: Arm, names=None) -> list[str]:
     the candidate's name stands for (its `over` members and slot classes),
     of names if given"""
     out = []
+    decides = adaptation_immediates(program, generic)
     for c in candidates(program, generic):
         for name in program.arms:
             if names is not None and name not in names:
@@ -110,8 +112,60 @@ def candidate_arms(program: Program, generic: Arm, names=None) -> list[str]:
             # encoding is its own (AppendText.Generic installs Binary's arms)
             if same_operands(program, program.arms[name].family, generic.family) and (
                     name == c or name.startswith(c + "_")):
+                check_candidate(program, generic, program.arms[name], decides)
                 out.append(name)
     return out
+
+
+def adaptation_immediates(program: Program, generic: Arm) -> set[str]:
+    """The word's immediates (its enum and scalar operands) that the generic
+    arm's adaptation takes: it chooses a candidate by them as well as by the
+    operands' values"""
+    params = {p.name for p in program.families[generic.family].params
+              if isinstance(p.type, (EnumType, ScalarType))}
+    out: set[str] = set()
+    for b in generic.graph.blocks:
+        t = b.term
+        if isinstance(t, CallTerm) and is_adaptation(program.macros.get(t.callee)) is not None:
+            out |= {a.name for a in t.args if isinstance(a, Name) and a.name in params}
+    return out
+
+
+def member_operand(program: Program, arm: Arm) -> str | None:
+    """The operand that arm's `over` member fixes, or None"""
+    if arm.member is None:
+        return None
+    for ms in program.member_sets.values():
+        base = ms.arms.get(arm.member)
+        if base is not None and (arm.name == base or arm.name.startswith(base + "_")):
+            return ms.operand
+    return None
+
+
+def names_operand(node: object, name: str) -> bool:
+    if isinstance(node, Name):
+        return node.name == name
+    if isinstance(node, (tuple, list)):
+        return any(names_operand(x, name) for x in node)
+    if is_dataclass(node) and not isinstance(node, type):
+        return any(names_operand(getattr(node, f.name), name) for f in fields(node))
+    return False
+
+
+def check_candidate(program: Program, generic: Arm, arm: Arm, decides: set[str]) -> None:
+    """The trace compiler expands a candidate in place of a generic word
+    when the word's member and the logged facts admit it (jit.md §6.3), so
+    a candidate must be right for every value of an immediate that the
+    adaptation chooses by: it fixes the immediate by its member (`over`), or
+    reads it.  A candidate that reads feedback is admitted only through the
+    entry its installer wrote, never in a trace (trace_compile.c admits)."""
+    if arm.contract.feedback:
+        return
+    for op in sorted(decides):
+        if member_operand(program, arm) != op and not names_operand(arm.graph, op):
+            raise RecordError(
+                f"{arm.name}: a candidate of {generic.name}, whose adaptation chooses by "
+                f"{op}, neither fixes {op} (over) nor reads it")
 
 
 def same_operands(program: Program, a: str, b: str) -> bool:

@@ -248,7 +248,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(237, Binary_Extended) \
     X(238, Binary_Generic) \
     X(239, Unary_Generic) \
-    X(240, AppendText_Text) \
+    X(240, AppendText_Text_NB_INPLACE_ADD) \
     X(241, AppendText_Generic) \
     X(242, Length_Size) \
     X(243, Pattern_Flag) \
@@ -311,10 +311,10 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(300, TestBranch_Float_TEST_GE) \
     X(301, TestBranch_Str_TEST_EQ) \
     X(302, TestBranch_Str_TEST_NE) \
-    X(303, TestBranch_Set_TT) \
-    X(304, TestBranch_Set) \
-    X(305, TestBranch_Dict) \
-    X(306, TestBranch_Sequence) \
+    X(303, TestBranch_Set_CONTAINS_TT) \
+    X(304, TestBranch_Set_CONTAINS) \
+    X(305, TestBranch_Dict_CONTAINS) \
+    X(306, TestBranch_Sequence_CONTAINS) \
     X(307, TestBranch_Generic) \
     X(308, TestBranch_Observed) \
     X(309, BuildText_Join) \
@@ -763,7 +763,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(237, Binary_Extended) \
     X(238, Binary_Generic) \
     X(239, Unary_Generic) \
-    X(240, AppendText_Text) \
+    X(240, AppendText_Text_NB_INPLACE_ADD) \
     X(241, AppendText_Generic) \
     X(242, Length_Size) \
     X(243, Pattern_Flag) \
@@ -826,10 +826,10 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(300, TestBranch_Float_TEST_GE) \
     X(301, TestBranch_Str_TEST_EQ) \
     X(302, TestBranch_Str_TEST_NE) \
-    X(303, TestBranch_Set_TT) \
-    X(304, TestBranch_Set) \
-    X(305, TestBranch_Dict) \
-    X(306, TestBranch_Sequence) \
+    X(303, TestBranch_Set_CONTAINS_TT) \
+    X(304, TestBranch_Set_CONTAINS) \
+    X(305, TestBranch_Dict_CONTAINS) \
+    X(306, TestBranch_Sequence_CONTAINS) \
     X(307, TestBranch_Generic) \
     X(308, TestBranch_Observed) \
     X(309, BuildText_Join) \
@@ -1218,10 +1218,10 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(TestBranch_Float_TEST_GE) \
     X(TestBranch_Str_TEST_EQ) \
     X(TestBranch_Str_TEST_NE) \
-    X(TestBranch_Set_TT) \
-    X(TestBranch_Set) \
-    X(TestBranch_Dict) \
-    X(TestBranch_Sequence) \
+    X(TestBranch_Set_CONTAINS_TT) \
+    X(TestBranch_Set_CONTAINS) \
+    X(TestBranch_Dict_CONTAINS) \
+    X(TestBranch_Sequence_CONTAINS) \
     X(TestBranch_Observed) \
     X(BranchTruth_Bool_BRANCH_IF_FALSE_T) \
     X(BranchTruth_Bool_BRANCH_IF_FALSE) \
@@ -1358,7 +1358,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(ImportFrom_From) \
     X(ImportFrom_FromLast) \
     X(Unary_Generic) \
-    X(AppendText_Text) \
+    X(AppendText_Text_NB_INPLACE_ADD) \
     X(Length_Size) \
     X(Pattern_Flag) \
     X(PatternClass_Match) \

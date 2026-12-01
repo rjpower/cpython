@@ -766,6 +766,23 @@ class PathLogTests(unittest.TestCase):
             ops = rop_record.logged_operands(self.program, arm)
             self.assertLessEqual(len(ops), rop_record.LOG_OPERANDS, arm.name)
 
+    def test_a_candidate_fixes_what_the_adaptation_chooses_by(self):
+        # TestBranch.Set tests membership, and the adaptation installs it
+        # for a CONTAINS word only.  Without its member the trace compiler
+        # would expand it for any test of sets (x == y as x in y).
+        declared = "arm py.TestBranch.Set shared over(test: CONTAINS) over(locals: CONTAINS.TT; rest)"
+        files = []
+        for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
+            text = path.read_text()
+            if path.name == "tests.rop":
+                self.assertIn(declared, text)
+                text = text.replace(declared, "arm py.TestBranch.Set shared over(locals: TT; rest)")
+            files.append(rop_syntax.parse(text, str(path)))
+        program = rop_check.check(files)
+        with self.assertRaisesRegex(rop_record.RecordError,
+                                    r"TestBranch\.Set(_TT)?: .* chooses by test, neither fixes"):
+            rop_record.candidate_arms(program, program.arms["TestBranch.Generic"])
+
     def test_case_trails(self):
         # Both cases of the first probe go on to the next word
         self.assertEqual(sorted(case for _, case in self.trails("GetItem.Dict")),

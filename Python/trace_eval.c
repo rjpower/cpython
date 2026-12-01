@@ -395,6 +395,7 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     break;
                 }
                 case _PyTRACE_TPL_COUNT:
+                case _PyTRACE_TPL_SLOT:
                     out = e->opd[op->aux];
                     break;
                 case _PyTRACE_TPL_TAKE_RANGE:

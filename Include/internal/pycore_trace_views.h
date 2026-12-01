@@ -2297,52 +2297,6 @@ _PyTraceB_leaf_init_result_error(_PyTraceRef v)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_init_result_error, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {v}};
 }
 
-typedef struct { _PyTraceRef f; } _PyTraceV_leaf_previous_frame;
-static inline _PyTraceV_leaf_previous_frame
-_PyTraceV_leaf_previous_frame_from(const _PyTraceIns *ins, const _PyTraceRef *x)
-{
-    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_previous_frame, 1, 1);
-    return (_PyTraceV_leaf_previous_frame){x[0]};
-}
-static inline _PyTraceV_leaf_previous_frame
-_PyTraceV_leaf_previous_frame_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
-{
-    return _PyTraceV_leaf_previous_frame_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyTraceV_leaf_previous_frame
-_PyTraceV_leaf_previous_frame_of(const _PyTraceIR *ir, uint32_t k)
-{
-    return _PyTraceV_leaf_previous_frame_in(ir, &ir->ins[k]);
-}
-static inline _PyTraceNode
-_PyTraceB_leaf_previous_frame(_PyTraceRef f)
-{
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_previous_frame, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {f}};
-}
-
-typedef struct { _PyTraceRef t; _PyTraceRef f; } _PyTraceV_leaf_depart;
-static inline _PyTraceV_leaf_depart
-_PyTraceV_leaf_depart_from(const _PyTraceIns *ins, const _PyTraceRef *x)
-{
-    _PyTraceView_Check(ins, _PyTRACE_OP_leaf_depart, 2, 2);
-    return (_PyTraceV_leaf_depart){x[0], x[1]};
-}
-static inline _PyTraceV_leaf_depart
-_PyTraceV_leaf_depart_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
-{
-    return _PyTraceV_leaf_depart_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyTraceV_leaf_depart
-_PyTraceV_leaf_depart_of(const _PyTraceIR *ir, uint32_t k)
-{
-    return _PyTraceV_leaf_depart_in(ir, &ir->ins[k]);
-}
-static inline _PyTraceNode
-_PyTraceB_leaf_depart(_PyTraceRef t, _PyTraceRef f)
-{
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_depart, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {t, f}};
-}
-
 typedef struct { _PyTraceRef t; _PyTraceRef d; } _PyTraceV_leaf_retire_frame;
 static inline _PyTraceV_leaf_retire_frame
 _PyTraceV_leaf_retire_frame_from(const _PyTraceIns *ins, const _PyTraceRef *x)

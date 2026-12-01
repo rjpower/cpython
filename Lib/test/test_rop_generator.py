@@ -375,8 +375,9 @@ class ArmLoweringTests(unittest.TestCase):
         self.assertNotIn("S.Complete", numbers)
         p = rop_generator.lower_all(rop_verify.verified(program), numbers)
         self.assertEqual(p.left_out, {})
-        self.assertIn("ROP_ENTER(c, (IR_B(ir_word) + 2));",
-                      "\n".join(p.lowered["S.Generator"].body))
+        body = "\n".join(p.lowered["S.Generator"].body)
+        self.assertIn("enter_slot = (uint16_t)(IR_B(ir_word) + 2);", body)
+        self.assertIn("ROP_ENTER(c);", body)
         out = io.StringIO()
         rop_generator.write_completions(out, p, [])
         text = out.getvalue()
@@ -575,7 +576,7 @@ class ColdRegionTests(unittest.TestCase):
         self.assertIn("_PyRop_RetireFrameEmpty(tstate, dying);", pop)
         self.assertNotIn("_PyRop_RetireFrame(", pop)
         self.assertIn(f"IR_OUTLINE_GOTO({c.name});", pop)
-        self.assertLess(pop.index("_PyRop_FrameUnobserved("), pop.index("_PyRop_Depart("))
+        self.assertLess(pop.index("_PyRop_FrameUnobserved("), pop.index("IR_DEPARTED("))
         self.assertEqual(c.live, [])
         body = "\n".join(c.body)
         self.assertIn("_PyRop_RetireFrame(tstate, odying);", body)
@@ -594,7 +595,7 @@ class ColdRegionTests(unittest.TestCase):
         self.assertIn(f"IR_OUTLINE_HOT_GOTO({c.name});", arm)
         body = "\n".join(c.body)
         self.assertIn("_PyRop_PushPython(", body)
-        self.assertIn("ROP_ENTER(c, ", body)
+        self.assertIn("ROP_ENTER(c);", body)
 
     def test_an_outlined_entry_leaves_the_arm_its_decode(self):
         # `entry() outline:` in Return.Empty and Call.Exact: the whole
@@ -603,7 +604,7 @@ class ColdRegionTests(unittest.TestCase):
         arm = self.p.lowered["Return.Empty"].body
         self.assertEqual([line for line in arm if "IR_OUTLINE" in line],
                          ["IR_OUTLINE_HOT_GOTO(Out_Return_Empty_entry);"])
-        self.assertNotIn("_PyRop_Depart(", "\n".join(arm))
+        self.assertNotIn("IR_DEPARTED(", "\n".join(arm))
         arm = self.p.lowered["Call.Exact"].body
         self.assertEqual([line for line in arm if "IR_OUTLINE" in line],
                          ["IR_OUTLINE_HOT_GOTO(Out_Call_Exact_entry);"])
@@ -821,6 +822,84 @@ class PathLogTests(unittest.TestCase):
         body = body[:body.index("TARGET(", 10)]
         self.assertIn("IR_LOG_CASE(0);", body)
         self.assertIn("IR_LOG_CASE(1);", body)
+
+
+def c_definition(text: str, head: str) -> str:
+    """The text of a C function or macro definition that starts with head:
+    up to the end of its body (a function's closing brace, a macro's last
+    continued line)"""
+    start = text.index(head)
+    if head.startswith("#define"):
+        end = start
+        while True:
+            end = text.index("\n", end)
+            if text[end - 1] != "\\":
+                return text[start:end]
+            end += 1
+    return text[start:text.index("\n}\n", start)]
+
+
+class FrameTransitionTests(unittest.TestCase):
+    """The frame transitions are stated once, in lib/thread.rop: every enter
+    expands frame.EnterLinks, every return departs by frame.Depart, and
+    neither the interpreter's transfers nor the trace compiler restate a
+    field they write (pyjit/design/jit.md 6.6)"""
+
+    # An assignment of a link, or a change of the budget
+    LINK_WRITES = (r"return_slot\s*=(?!=)", r"return_pc\s*=(?!=)",
+                   r"current_frame\s*=(?!=)", r"py_recursion_remaining\s*(--|\+\+|[-+]?=(?!=))",
+                   r"_Py_EnterRecursivePy", r"_Py_LeaveRecursiveCallPy")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+
+    def test_every_enter_runs_the_links(self):
+        enters = 0
+        for name, arm in self.program.arms.items():
+            if arm.graph is None or not any(
+                    isinstance(b.term, rop_model.Exit) and b.term.kind == "enter"
+                    for b in arm.graph.blocks):
+                continue
+            enters += 1
+            fg = rop_expand.flatten(self.program, arm)
+            with self.subTest(arm=name):
+                self.assertTrue(any(o.chain and o.chain[-1][0] == rop_check.ENTER_LINKS
+                                    for o in fg.origin.values()))
+        self.assertGreater(enters, 10)
+
+    def test_every_return_departs_by_the_macro(self):
+        for name, arm in self.program.arms.items():
+            if not name.startswith("Return.") or name == "Return.External":
+                continue
+            with self.subTest(arm=name):
+                callees = {st.value.callee for b in arm.graph.blocks
+                           for st in rop_model.flat_stmts(b.stmts)
+                           if isinstance(st, rop_model.Let)}
+                self.assertIn("frame.Depart", callees)
+
+    def test_the_transfers_write_no_link(self):
+        text = (ROOT / "Python" / "ceval_macros.h").read_text()
+        for head in ("#define ROP_ENTER(", "#define DISPATCH_INLINED(",
+                     "#define IR_ENTER_FRAME(", "#define IR_RUN_FRAME(",
+                     "#define ROP_RETURN(", "#define IR_DEPARTED("):
+            body = c_definition(text, head)
+            for write in self.LINK_WRITES:
+                with self.subTest(macro=head, write=write):
+                    self.assertIsNone(re.search(write, body))
+
+    def test_the_trace_compiler_names_no_row_of_a_transition(self):
+        # Its rules for a call's push, enter and return are bookkeeping: they
+        # name ops by declared properties and fields, never a row, and write
+        # no thread field (frame.EnterLinks and frame.Depart do)
+        text = (ROOT / "Python" / "trace_compile.c").read_text()
+        for head in ("\nretire_level(", "\nframe_rule(", "\nenter_callee("):
+            body = c_definition(text, head)
+            for name in ("_PyTRACE_OP_leaf_", "_PyTraceB_leaf_",
+                         "_PyTRACE_FIELD_Thread_current_frame",
+                         "_PyTRACE_FIELD_Thread_recursion_remaining"):
+                with self.subTest(function=head.strip(), name=name):
+                    self.assertNotIn(name, body)
 
 
 class TraceTemplateTests(unittest.TestCase):

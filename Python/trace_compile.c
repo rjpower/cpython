@@ -1835,26 +1835,27 @@ require(compiler *c, int op, const _PyTraceRef *args, int n)
 
 /* ---- Inlined calls (jit.md 6.6) ----------------------------------------
 
-   A Call.Exact or Call.BoundExact word whose callee the log entered
-   compiles from its template: the push allocates the callee's frame
-   (frame.Allocate) and fills it, and frame.Enter (EXIT_ENTER) links it as
-   ROP_ENTER and IR_START_FRAME do, eagerly, so that every frame of the
-   trace's stack is a real frame at every instruction: the caller's
-   instr_ptr, return_slot and return_pc, the thread's current frame, and a
-   unit of the recursion budget, whose guard is before the call word.  The
-   callee's words compile at a new level whose homes start as the push left
-   them: the arguments are dirty homes (the push's slot writes are home
-   writes, which a flush or an exit stores), the others are NULL or the
+   A call word whose callee the log entered compiles from its template: the
+   push allocates the callee's frame (frame.Allocate) and fills it, or a
+   binder row returns the frame it bound; then frame.EnterLinks
+   (lib/thread.rop, which the generator expands before every enter) links it
+   under the caller and takes its unit of the budget, whose guard is before
+   the call word.  The links are eager, so every frame of the trace's stack
+   is a real frame at every instruction.  frame.Enter (EXIT_ENTER) is
+   bookkeeping only (enter_callee): the caller's pc, as the publish rule
+   stores it, and a level for the callee, whose homes start as the push
+   left them: the arguments are dirty homes (the push's slot writes are home
+   writes, which a flush or an exit stores), the others NULL or the
    constants frame_exec_init copied.  The return word (Return.Empty)
-   compiles from its template too, with the rules below for the steps it
-   states as leaves and for its field ops on the caller, which the trace
-   knows: frame.Unobserved is a guard before the word; the caller is the
-   level below; the departure is the thread's two stores; the retirement
-   runs after a flush, which puts the callee's homes in its slots, and the
-   level is popped there; the deliver's store to the caller's return slot
-   is a home write of the caller; its return head is the word after the
-   call, which a guard before the return word checks if a row that ran
-   Python may have moved it. */
+   compiles from its template too: frame.Unobserved is a guard before the
+   word; frame.Depart's loads and stores are emitted as written, with the
+   caller the level below; the row that retires the frame runs after a
+   flush, which puts the callee's homes in its slots, and the level pops
+   there; the deliver's store to the caller's return slot is a home write of
+   the caller; its return head is the word after the call, which a guard
+   before the return word checks if a row that ran Python may have moved
+   it.  These rules name ops by their declared properties (dead_frame,
+   new_frame) and fields, never a particular row. */
 
 /* A field of a call's feedback entry (Callee.*): read when the trace
  * compiles, as feedback is (the version guard holds it to the callee) */
@@ -1866,6 +1867,43 @@ callee_field(int field)
            field == _PyTRACE_FIELD_Callee_self_present;
 }
 
+/* A row that retires a frame (its dead_frame operand): the innermost
+ * inlined level's.  The callee's homes go to its slots, where the row
+ * closes them, then it pops the frame and the level */
+static int
+retire_level(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
+{
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
+    if (c->depth == 0 || args[info->dead_frame - 1] != c->frame) {
+        return refuse(c, "a return from a frame the trace did not push");
+    }
+    if (info->nodrain || (info->effects & (_PyTRACE_EFFECT_runs_python |
+                                           _PyTRACE_EFFECT_switches_frame))) {
+        /* Its finalizers wait for a drain, or it runs Python, inside the
+         * return, where no snapshot may sit (jit.md 6.5) */
+        return refuse(c, "a retirement that runs Python or leaves a drain to the return");
+    }
+    if (c->npending > 1) {
+        return refuse(c, "%d owners held at an inlined frame's retirement", c->npending);
+    }
+    if (flush(c) < 0) {
+        return -1;
+    }
+    emit(c, op->op, _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP,
+         0, 0, args, n);
+    if (failed(c)) {
+        return -1;
+    }
+    c->depth--;
+    load_level(c);
+    /* The caller is the frame now: an exit from here on resumes it at the
+     * word after the call, with the result in its home */
+    c->returned = 1;
+    c->published = 1;
+    c->effect = 1;
+    return 0;
+}
+
 /* The rules for the ops of an inlined call's push and return: 1 with *r
  * set when one applies, 0 when none does, -1 on a refusal */
 static int
@@ -1873,81 +1911,17 @@ frame_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n, int64
            _PyTraceRef *r)
 {
     *r = _PyTRACE_NO_REF;
-    switch (op->op) {
-        case _PyTRACE_OP_leaf_mark_departure:
-            /* The departure flag of a baseline unit's frame switch: a trace
-             * is not a unit */
-            return 1;
-        case _PyTRACE_OP_frame_Allocate:
-            *r = emit(c, op->op, _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                      _PyTRACE_NO_SNAP, 0, 0, args, n);
-            c->push_frame = *r;
-            c->push_bound = 0;
-            c->npush = 0;
-            c->effect = 1;
-            return failed(c) ? -1 : 1;
-        case _PyTRACE_OP_leaf_previous_frame:
-            if (c->depth == 0 || args[0] != c->frame) {
-                return 0;
-            }
-            *r = c->lv[c->depth - 1].frame;
-            return 1;
-        case _PyTRACE_OP_leaf_depart: {
-            if (c->depth == 0 || args[1] != c->frame) {
-                return 0;
-            }
-            /* _PyRop_Depart: a unit back to the budget, and the caller is
-             * the thread's current frame */
-            _PyTraceRef t = c->thread;
-            _PyTraceRef left = emit_node(
-                c, _PyTraceB_obj_LoadField(t, _PyTRACE_NO_REF,
-                                           _PyTRACE_FIELD_Thread_recursion_remaining, 0),
-                _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-            _PyTraceRef more = emit_node(c, _PyTraceB_arith_Add(left, konst(c, _PyTRACE_REP_I64, 1)),
-                                         _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                                         _PyTRACE_NO_SNAP);
-            emit_node(c, _PyTraceB_obj_StoreField(t, _PyTRACE_NO_REF, more,
-                                                  _PyTRACE_FIELD_Thread_recursion_remaining, 0),
-                      _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-            emit_node(c, _PyTraceB_obj_StoreField(t, _PyTRACE_NO_REF, c->lv[c->depth - 1].frame,
-                                                  _PyTRACE_FIELD_Thread_current_frame, 0),
-                      _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-            c->effect = 1;
-            *r = c->frame;
-            return failed(c) ? -1 : 1;
-        }
-        case _PyTRACE_OP_leaf_retire_frame:
-            if (c->depth > 0 && args[1] == c->frame) {
-                return refuse(c, "the general retirement of an inlined frame");
-            }
-            return 0;
-        case _PyTRACE_OP_leaf_retire_frame_empty: {
-            if (c->depth == 0 || args[1] != c->frame) {
-                return 0;
-            }
-            if (c->npending > 1) {
-                return refuse(c, "%d owners held at an inlined frame's retirement",
-                              c->npending);
-            }
-            /* The callee's homes go to its slots, where the retirement
-             * closes them, then it pops the frame */
-            if (flush(c) < 0) {
-                return -1;
-            }
-            emit(c, op->op, _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                 _PyTRACE_NO_SNAP, 0, 0, args, n);
-            if (failed(c)) {
-                return -1;
-            }
-            c->depth--;
-            load_level(c);
-            /* The caller is the frame now: an exit from here on resumes it
-             * at the word after the call, with the result in its home */
-            c->returned = 1;
-            c->published = 1;
-            c->effect = 1;
-            return 1;
-        }
+    if (_PyTrace_Ops[op->op].dead_frame) {
+        return retire_level(c, op, args, n) < 0 ? -1 : 1;
+    }
+    if (op->op == _PyTRACE_OP_frame_Allocate) {
+        *r = emit(c, op->op, _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+                  _PyTRACE_NO_SNAP, 0, 0, args, n);
+        c->push_frame = *r;
+        c->push_bound = 0;
+        c->npush = 0;
+        c->effect = 1;
+        return failed(c) ? -1 : 1;
     }
     if (!is_field_op(op->op)) {
         return 0;
@@ -1968,6 +1942,13 @@ frame_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n, int64
         }
         *r = konst(c, op->rep, v);
         return failed(c) ? -1 : 1;
+    }
+    if (op->op == _PyTRACE_OP_obj_LoadField && field == _PyTRACE_FIELD_Frame_previous &&
+        c->depth > 0 && obj == c->frame) {
+        /* An inlined frame's caller is the level below's, which the
+         * frame's push linked */
+        *r = c->lv[c->depth - 1].frame;
+        return 1;
     }
     if (c->returned && obj == c->frame && op->op == _PyTRACE_OP_obj_LoadField) {
         const level *l = &c->lv[c->depth];
@@ -2060,11 +2041,11 @@ push_level(compiler *c, _PyTraceRef f, PyCodeObject *code, int bound)
     return nl;
 }
 
-/* frame.Enter %f (EXIT_ENTER): the links of ROP_ENTER and IR_START_FRAME,
- * then a level for the callee, whose first word the log entered next.  An
- * __init__ call (push_init) entered two frames: the cleanup shim, which
- * holds the instance and takes the initializer's result, then the
- * initializer */
+/* frame.Enter %f (EXIT_ENTER), after frame.EnterLinks linked f: the
+ * caller's pc, then a level for the callee, whose first word the log
+ * entered next.  A binder that pushed two frames (__init__'s) entered the
+ * cleanup shim, which holds the instance and takes the initializer's
+ * result, under the initializer */
 static int
 enter_callee(compiler *c, _PyTraceRef f, int dst)
 {
@@ -2091,31 +2072,12 @@ enter_callee(compiler *c, _PyTraceRef f, int dst)
         return refuse(c, "the callee's code has no executing copy");
     }
     uint32_t call = c->entry->word, after = call + word_length(c);
-    /* ROP_ENTER and IR_PUBLISH_IP: the caller waits at the call word, its
-     * result goes to dst and it goes on after the call; IR_START_FRAME: the
-     * callee is the thread's frame and takes a unit of the budget, which
-     * the guard before the word proved is there (the shim took one more) */
-    _PyTraceRef caller = c->frame;
-    struct { int field; _PyTraceRef value; } links[] = {
-        {_PyTRACE_FIELD_Frame_instr_ptr,
-         konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)&c->words[call])},
-        {_PyTRACE_FIELD_Frame_return_slot, konst(c, _PyTRACE_REP_I64, dst)},
-        {_PyTRACE_FIELD_Frame_return_pc,
-         konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)&c->words[after])},
-    };
-    for (size_t i = 0; i < Py_ARRAY_LENGTH(links); i++) {
-        emit_node(c, _PyTraceB_obj_StoreField(caller, _PyTRACE_NO_REF, links[i].value,
-                                              (uint16_t)links[i].field, 0),
-                  _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    }
-    emit_node(c, _PyTraceB_obj_StoreField(c->thread, _PyTRACE_NO_REF, f,
-                                          _PyTRACE_FIELD_Thread_current_frame, 0),
-              _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    _PyTraceRef less = emit_node(
-        c, _PyTraceB_arith_Sub(c->recursion_left, konst(c, _PyTRACE_REP_I64, levels)),
-        _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    emit_node(c, _PyTraceB_obj_StoreField(c->thread, _PyTRACE_NO_REF, less,
-                                          _PyTRACE_FIELD_Thread_recursion_remaining, 0),
+    /* The publish rule (HT-R1): the caller waits at the call word, as the
+     * arm's publication before its enter stores it */
+    emit_node(c, _PyTraceB_obj_StoreField(c->frame, _PyTRACE_NO_REF,
+                                          konst(c, _PyTRACE_REP_PTR,
+                                                (int64_t)(uintptr_t)&c->words[call]),
+                                          _PyTRACE_FIELD_Frame_instr_ptr, 0),
               _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     _PyTraceRef shim = _PyTRACE_NO_REF;
     if (init) {
@@ -3069,6 +3031,9 @@ expand_from(compiler *c, int block)
                     break;
                 case _PyTRACE_TPL_COUNT:
                     c->val[op->dst] = konst(c, _PyTRACE_REP_SIZE, (int64_t)c->opd[op->aux]);
+                    break;
+                case _PyTRACE_TPL_SLOT:
+                    c->val[op->dst] = konst(c, _PyTRACE_REP_I64, (int64_t)c->opd[op->aux]);
                     break;
                 case _PyTRACE_TPL_TAKE_RANGE:
                     status = expand_take_range(c, op);

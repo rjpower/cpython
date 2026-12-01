@@ -113,8 +113,6 @@ typedef enum {
     _PyTRACE_OP_leaf_call_descriptor_o,
     _PyTRACE_OP_leaf_call_descriptor_noargs,
     _PyTRACE_OP_leaf_init_result_error,
-    _PyTRACE_OP_leaf_previous_frame,
-    _PyTRACE_OP_leaf_depart,
     _PyTRACE_OP_leaf_retire_frame,
     _PyTRACE_OP_frame_Unobserved,
     _PyTRACE_OP_leaf_drain_finalizers,

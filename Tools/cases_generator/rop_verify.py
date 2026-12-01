@@ -120,7 +120,9 @@ REFERENCE_HANDLES = frozenset({Handle.B, Handle.Obj, Handle.Fun, Handle.Gen,
 CONTROL_HANDLES = frozenset({Handle.Head})
 
 # The row that marks the departure before a return or yield releases the
-# frame: compiled code may still be running in the frame's unit
+# frame: compiled code may still be running in the frame's unit.  A return
+# marks it by the frame's departure itself (frame.Departed, the DeadFrame
+# that frame.Depart makes, whose binding sets the mark)
 MARK_DEPARTURE = "mark_departure"
 DEPARTING_EXITS = frozenset({"return", "yield"})
 
@@ -1176,6 +1178,13 @@ def call_value(w: Walk, st: State, e: Call, name: str | None,
     if e.callee == FRAME_ALLOCATE:
         frame_allocate(w, st, e, vid)
         return vid
+    if e.callee == rop_check.FRAME_DEPARTED:
+        # The departure: the frame's token for its retirement, and the mark
+        what = f"{e.callee} {expr_text(e.args[0])}"
+        st.live[vid] = Token(e.span, what)
+        if st.marked is None:
+            st.marked = (e.span, what)
+        return vid
     if e.callee == UNWRAP:
         (arg,) = e.args
         src = value(w, st, arg)
@@ -1652,7 +1661,9 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Operand, ...],
     for d in sorted(c.effects, key=lambda x: x.effect.value):
         use_effect(w, st, d.effect, span, what, frozenset(d.fields) if d.fields else None,
                    d.nodrain)
-    if callee.name == MARK_DEPARTURE and st.marked is None:
+    if st.marked is None and (callee.name == MARK_DEPARTURE or (
+            isinstance(callee.result, Returns)
+            and callee.result.type == HandleType(Handle.DeadFrame))):
         st.marked = (span, what)
     if effects - {Effect.reads}:
         adapt = is_feedback_write(c) and effects <= ADAPTATION

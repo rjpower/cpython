@@ -870,25 +870,6 @@ leaf @init_result_error(%v: B)
     review: "P4. bytecodes.c EXIT_INIT_CHECK: the TypeError and its message.",
     contract: "Sets the exception; formats the type's name, runs no Python.");
 
-leaf @previous_frame(%f: Frame)
-  -> Frame
-  effects(reads)
-  c _PyRop_PreviousFrame as pointer
-  evidence(
-    review: "P4. ceval.c: frame->previous.",
-    contract: "A read; no failure.");
-
-// The frame leaves the recursion budget and the thread's frame chain
-leaf @depart(%t: Thread, %f: Frame)
-  -> DeadFrame
-  effects(writes(Thread.*))
-  c _PyRop_Depart as pointer
-  evidence(
-    review: "P4. ceval.c: DTRACE_FUNCTION_RETURN, _Py_LeaveRecursiveCallPy, then current_frame ="
-            "previous (GH-99729: unlink before clearing).",
-    contract: "Writes the thread state; no failure, no callback."
-              "Writes: the thread's recursion budget and current_frame (_PyRop_Depart); current_frame has no declared field.");
-
 leaf @retire_frame(%t: Thread, %d: DeadFrame)
   -> Unit
   effects(releases(nodrain))
@@ -1214,10 +1195,9 @@ arm py.Return.Ordinary split select(thread_frame, live_scratch)
   exits(return)
 {
 ^entry:
-  call.Leaf @mark_departure() : Unit
   %r = own.Take value : O
-  %caller = call.Leaf @previous_frame(%frame) : Frame
-  %dying = call.Leaf @depart(%thread, %frame) : DeadFrame
+  %caller = obj.LoadField %frame, Frame.previous : Frame
+  %dying = frame.Depart %thread, %frame : DeadFrame
   call.Leaf @retire_frame(%thread, %dying) : Unit
   call.Leaf @drain_finalizers(%thread) : Unit
   %h = frame.Deliver %caller, %r : Head
@@ -1237,17 +1217,15 @@ arm py.Return.Empty split select(thread_frame, vacant_scratch)
 ^entry outline:
   frame.Unobserved %thread, %frame -> plain ^Plain, cold observed ^Observed
 ^Plain:
-  call.Leaf @mark_departure() : Unit
   %r = own.Take value : O
-  %caller = call.Leaf @previous_frame(%frame) : Frame
-  %dying = call.Leaf @depart(%thread, %frame) : DeadFrame
+  %caller = obj.LoadField %frame, Frame.previous : Frame
+  %dying = frame.Depart %thread, %frame : DeadFrame
   call.Leaf @retire_frame_empty(%thread, %dying) : Unit
   cf.Goto ^Deliver(%caller, %r)
 ^Observed:
-  call.Leaf @mark_departure() : Unit
   %or = own.Take value : O
-  %ocaller = call.Leaf @previous_frame(%frame) : Frame
-  %odying = call.Leaf @depart(%thread, %frame) : DeadFrame
+  %ocaller = obj.LoadField %frame, Frame.previous : Frame
+  %odying = frame.Depart %thread, %frame : DeadFrame
   call.Leaf @retire_frame(%thread, %odying) : Unit
   call.Leaf @drain_finalizers(%thread) : Unit
   cf.Goto ^Deliver(%ocaller, %or)
@@ -1263,10 +1241,9 @@ arm py.Return.Generator split select(generator_frame, live_scratch)
   exits(return, raise, redirect)
 {
 ^entry:
-  call.Leaf @mark_departure() : Unit
   %r = own.Take value : O
-  %caller = call.Leaf @previous_frame(%frame) : Frame
-  %dying = call.Leaf @depart(%thread, %frame) : DeadFrame
+  %caller = obj.LoadField %frame, Frame.previous : Frame
+  %dying = frame.Depart %thread, %frame : DeadFrame
   call.Leaf @generator_return(%caller, %r, %dying) ->
       return ^Completed,
       redirect ^Moved,
@@ -1285,10 +1262,9 @@ arm py.Return.GeneratorEmpty split select(generator_frame, vacant_scratch)
   exits(return, raise, redirect)
 {
 ^entry:
-  call.Leaf @mark_departure() : Unit
   %r = own.Take value : O
-  %caller = call.Leaf @previous_frame(%frame) : Frame
-  %dying = call.Leaf @depart(%thread, %frame) : DeadFrame
+  %caller = obj.LoadField %frame, Frame.previous : Frame
+  %dying = frame.Depart %thread, %frame : DeadFrame
   call.Leaf @generator_return_empty(%caller, %r, %dying) ->
       return ^Completed,
       redirect ^Moved,
@@ -1315,12 +1291,11 @@ arm py.Return.Observed split observes
 ^Failed(%e: Err):
   cf.Raise py.Return.EventFailed, %e
 ^Observed(%v: O):
-  call.Leaf @mark_departure() : Unit
   %generator_frame = call.Leaf @generator_frame(%frame) : Bool
   cf.Branch %generator_frame -> ^Generator, ^Thread
 ^Generator:
-  %gcaller = call.Leaf @previous_frame(%frame) : Frame
-  %gdying = call.Leaf @depart(%thread, %frame) : DeadFrame
+  %gcaller = obj.LoadField %frame, Frame.previous : Frame
+  %gdying = frame.Depart %thread, %frame : DeadFrame
   call.Leaf @generator_return(%gcaller, %v, %gdying) ->
       return ^Completed,
       redirect ^Moved,
@@ -1332,8 +1307,8 @@ arm py.Return.Observed split observes
 ^ConsumerFailed(%ge: Err):
   cf.Raise py.Return.ConsumerFailed, %ge
 ^Thread:
-  %caller = call.Leaf @previous_frame(%frame) : Frame
-  %dying = call.Leaf @depart(%thread, %frame) : DeadFrame
+  %caller = obj.LoadField %frame, Frame.previous : Frame
+  %dying = frame.Depart %thread, %frame : DeadFrame
   call.Leaf @retire_frame(%thread, %dying) : Unit
   call.Leaf @drain_finalizers(%thread) : Unit
   %h = frame.Deliver %caller, %v : Head

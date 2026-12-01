@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from rop_catalog import Scalar
-from rop_check import Program
+from rop_check import ENTER_LINKS, Program
 from rop_facts import NO_FACTS, GraphFacts, Point, PointFacts
 from rop_model import (BRANCH_FALSE, BRANCH_TRUE, Arm, Block, BoolLit, Branch, Call, CallTerm, DISCARD,
                        Each, Edge, Exit, Operand, Freq, Goto, Let, MISS, Macro, Name, Param,
@@ -154,9 +154,37 @@ def instantiate(program: Program, macro: Macro, call: Call, types: dict[str, Typ
 NO_GRAPH_FACTS = GraphFacts({})
 
 
+# The enter's links (lib/thread.rop): the home index of the resume point's
+# definition and the budget left, which the flat graph names
+ENTER_SLOT, ENTER_LEFT = "enter_slot", "enter_left"
+U16_T, I32_T = ScalarType(Scalar.U16), ScalarType(Scalar.I32)
+
+
+def enter_links(program: Program, blocks: dict[str, Block], types: dict[str, Type]) -> None:
+    """Every `frame.Enter %c resume P` runs frame.EnterLinks first: the
+    caller's return slot (P's one definition) and return head, the thread's
+    frame and the callee's unit of the budget, stated once in the .rop.  The
+    exit's own binding (ROP_ENTER, EXIT_ENTER) adds only control."""
+    for label, b in list(blocks.items()):
+        t = b.term
+        if not (isinstance(t, Exit) and t.kind == "enter"):
+            continue
+        defs = program.points[t.resume].defs if t.resume else ()
+        if len(defs) != 1:
+            raise Unsupported(f"{label}: an enter whose resume point defines no home")
+        types[ENTER_SLOT] = U16_T
+        types[ENTER_LEFT] = I32_T
+        links = (Let(ENTER_SLOT, U16_T, Call("frame.Slot", (Name(defs[0]),), t.span), t.span),
+                 Let(ENTER_LEFT, I32_T, Call(ENTER_LINKS, (
+                     Name("thread"), Name("frame"), t.args[0], Name(ENTER_SLOT),
+                     Name("next_head")), t.span), t.span))
+        blocks[label] = replace(b, stmts=b.stmts + links)
+
+
 def flatten(program: Program, arm: Arm | Macro) -> FlatGraph:
     blocks: dict[str, Block] = {b.label: b for b in arm.graph.blocks}
     types: dict[str, Type] = dict(program.graphs[arm.name].types)
+    enter_links(program, blocks, types)
     facts = program.facts.get(arm.name, NO_GRAPH_FACTS)
     origin = {label: Origin(facts, label) for label in blocks}
     work = list(blocks)

@@ -141,20 +141,16 @@
  * over the evaluator's bindings of DISPATCH_INLINED, DISPATCH and
  * IR_GEN_RETURN.
  *
- * ROP_ENTER: `exit enter(NEW) resume P`.  The caller goes on at next_instr
- * with the child's value in SLOT, P's definition, when NEW returns.
+ * ROP_ENTER: `exit enter(NEW) resume P`, after frame.EnterLinks
+ * (Python/register_ops/lib/thread.rop) linked NEW under the caller and took
+ * its unit of the budget: NEW starts.
  * ROP_RETURN: `exit return(CALLER, HEAD)`.  The value is in the caller's
  * slot already, and the caller goes on at HEAD, in its code's unit if it
  * has live entries (IR_JIT_SWITCH()).
  * ROP_GEN_RETURN: `tail generator_return(CALLER, V, DYING)`;
  * ROP_GEN_RETURN_EMPTY: generator_return_empty's, for a frame whose scratch
  * is vacant, whose retirement clears only its fixed slots. */
-#define ROP_ENTER(NEW, SLOT) \
-    do { \
-        frame->return_slot = (uint16_t)(SLOT); \
-        frame->return_pc = next_instr; \
-        DISPATCH_INLINED(NEW); \
-    } while (0)
+#define ROP_ENTER(NEW) DISPATCH_INLINED(NEW)
 #define ROP_RETURN(CALLER, HEAD) \
     do { \
         frame = (CALLER); \
@@ -464,9 +460,10 @@ _PyRop_EntersBelow(_PyInterpreterFrame *new_frame, _PyInterpreterFrame *frame)
     do {                                                         \
         assert(!IS_PEP523_HOOKED(tstate));                       \
         assert(_PyRop_EntersBelow((NEW_FRAME), frame));          \
-        frame = tstate->current_frame = (NEW_FRAME);             \
+        frame = (NEW_FRAME);                                     \
+        assert(tstate->current_frame == frame);                  \
         CALL_STAT_INC(inlined_py_calls);                         \
-        IR_START_FRAME();                                        \
+        IR_ENTER_FRAME();                                        \
     } while (0)
 
 /* Code access macros */
@@ -541,9 +538,13 @@ void _PyEval_dtrace_function_return(_PyInterpreterFrame *);
     if (PyDTrace_FUNCTION_RETURN_ENABLED()) { \
         _PyEval_dtrace_function_return(frame); \
     }
+#define DTRACE_FUNCTION_RETURN_EXPR() \
+    (PyDTrace_FUNCTION_RETURN_ENABLED() ? _PyEval_dtrace_function_return(frame) \
+                                        : (void)0)
 #else
 #define DTRACE_FUNCTION_ENTRY() ((void)0)
 #define DTRACE_FUNCTION_RETURN() ((void)0)
+#define DTRACE_FUNCTION_RETURN_EXPR() ((void)0)
 #endif
 
 /* Counters live in feedback entries (pycore_feedback.h).  fb is the entry
@@ -1032,6 +1033,21 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
         if (_Py_EnterRecursivePy(tstate)) { \
             PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr); \
         } \
+        IR_RUN_FRAME(); \
+    } while (0)
+/* The start of a frame that an arm entered: frame.EnterLinks took its unit
+ * of the budget, so only the test of _Py_EnterRecursivePy remains, on the
+ * budget left (below 0 where the old value was 0 or less) */
+#define IR_ENTER_FRAME() \
+    do { \
+        if (Py_UNLIKELY(tstate->py_recursion_remaining < 0) && \
+            _Py_CheckRecursiveCallPy(tstate)) { \
+            PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr); \
+        } \
+        IR_RUN_FRAME(); \
+    } while (0)
+#define IR_RUN_FRAME() \
+    do { \
         DTRACE_FUNCTION_ENTRY(); \
         next_instr = frame->instr_ptr; \
         ROP_ENTER_GATE(); \
@@ -1174,6 +1190,12 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * to mark.  The stencils (Python/jit_stencils.c) bind it to the thread's
  * flag. */
 #define IR_MARK_DEPARTURE() ((void)0)
+
+/* frame.Departed %f (Python/register_ops/lib/thread.rop): F, the frame the
+ * arm runs in, has left the thread's chain.  Its DTrace return probe, and the
+ * departure mark of a baseline unit (a return marks by departing). */
+#define IR_DEPARTED(F) \
+    (assert((F) == frame), DTRACE_FUNCTION_RETURN_EXPR(), IR_MARK_DEPARTURE(), (F))
 
 /* The feedback entry of another instruction of the frame. */
 #define _PyIR_FbHeaderOf(FRAME, INSTR, HANDLER) \

@@ -33,7 +33,7 @@ import rop_expand
 import rop_layouts
 import rop_facts
 from rop_catalog import CONVENTIONS, BuiltinType, DebtKind, RowKind, Scalar, SchemaCtor
-from rop_check import COUNT, TAKE_RANGE, Program, enum_of_member, expand_debts, fixed_locals
+from rop_check import COUNT, FRAME_DEPARTED, TAKE_RANGE, Program, enum_of_member, expand_debts, fixed_locals
 from rop_model import (DISCARD, GuardedKind, Branch, BoolLit, Call, CallTerm, Cases, Exit, Operand, Extern,
                        FieldRef, Goto, Guard, HandleType, InlineKind, Let, Name, Nat, Null, Publish,
                        PtrKind, ScalarType, SchemaType, SpanLit, WordKind)
@@ -713,7 +713,7 @@ class Interpreter:
                 return dup(cx, ws.slots[i])
             w, ws.slots[i] = ws.slots[i], 0
             return w
-        if c == "val.Unwrap":
+        if c in ("val.Unwrap", FRAME_DEPARTED):
             return self.eval(e.args[0])
         if c == rop_expand.LOCK:
             # The GIL build's critical section always succeeds

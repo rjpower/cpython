@@ -1159,26 +1159,6 @@ static int rop_leaf_68(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_69(const uint64_t *in, uint64_t *out)
 {
-    _PyInterpreterFrame * r = _PyRop_PreviousFrame((_PyInterpreterFrame *)(uintptr_t)in[0]);
-    if (1) {
-        out[0] = (uint64_t)(uintptr_t)(r);
-        return 0;
-    }
-    return -1;
-}
-
-static int rop_leaf_70(const uint64_t *in, uint64_t *out)
-{
-    _PyInterpreterFrame * r = _PyRop_Depart((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]);
-    if (1) {
-        out[0] = (uint64_t)(uintptr_t)(r);
-        return 0;
-    }
-    return -1;
-}
-
-static int rop_leaf_71(const uint64_t *in, uint64_t *out)
-{
     _PyRop_RetireFrame((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]);
     if (1) {
         return 0;
@@ -1186,7 +1166,7 @@ static int rop_leaf_71(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_72(const uint64_t *in, uint64_t *out)
+static int rop_leaf_70(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_FrameUnobserved((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]);
     if (r) {
@@ -1198,7 +1178,7 @@ static int rop_leaf_72(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_73(const uint64_t *in, uint64_t *out)
+static int rop_leaf_71(const uint64_t *in, uint64_t *out)
 {
     _PyFinalizerQueue_DrainPending((PyThreadState *)(uintptr_t)in[0]);
     if (1) {
@@ -1207,7 +1187,7 @@ static int rop_leaf_73(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_74(const uint64_t *in, uint64_t *out)
+static int rop_leaf_72(const uint64_t *in, uint64_t *out)
 {
     _PyRop_RetireFrameEmpty((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]);
     if (1) {
@@ -1216,7 +1196,7 @@ static int rop_leaf_74(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_75(const uint64_t *in, uint64_t *out)
+static int rop_leaf_73(const uint64_t *in, uint64_t *out)
 {
     _PyRop_LeaveActivation((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]);
     if (1) {
@@ -1225,7 +1205,7 @@ static int rop_leaf_75(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_76(const uint64_t *in, uint64_t *out)
+static int rop_leaf_74(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_PythonTargetHeld((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3]);
     if (1) {
@@ -1235,7 +1215,7 @@ static int rop_leaf_76(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_77(const uint64_t *in, uint64_t *out)
+static int rop_leaf_75(const uint64_t *in, uint64_t *out)
 {
     _PyInterpreterFrame * r = _PyRop_PushPythonHeld((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue *)(uintptr_t)in[2], (PyValue){.bits = in[3]}, (const _PyIRWord *)(uintptr_t)in[4]);
     if (r != NULL) {
@@ -1249,7 +1229,7 @@ static int rop_leaf_77(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_78(const uint64_t *in, uint64_t *out)
+static int rop_leaf_76(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_CallNativeObservedHeld((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2], (PyValue){.bits = in[3]}, (const _PyIRWord *)(uintptr_t)in[4]);
     if ((r).bits != 0) {
@@ -1263,7 +1243,7 @@ static int rop_leaf_78(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_79(const uint64_t *in, uint64_t *out)
+static int rop_leaf_77(const uint64_t *in, uint64_t *out)
 {
     _PyRop_RetireFailedHeld((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValue *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3]);
     int r = 0;
@@ -1274,7 +1254,7 @@ static int rop_leaf_79(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_80(const uint64_t *in, uint64_t *out)
+static int rop_leaf_78(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_HoldKwargs((_PyInterpreterFrame *)(uintptr_t)in[0], (const _PyIRWord *)(uintptr_t)in[1]);
     if (1) {
@@ -1284,7 +1264,7 @@ static int rop_leaf_80(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_81(const uint64_t *in, uint64_t *out)
+static int rop_leaf_79(const uint64_t *in, uint64_t *out)
 {
     _PyRop_RetireFailedHeldEx((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValue *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (PyValue){.bits = in[3]}, (const _PyIRWord *)(uintptr_t)in[4]);
     int r = 0;
@@ -1295,7 +1275,7 @@ static int rop_leaf_81(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_82(const uint64_t *in, uint64_t *out)
+static int rop_leaf_80(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_StarTuple((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3]);
     if ((r).bits != 0) {
@@ -1309,7 +1289,7 @@ static int rop_leaf_82(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_83(const uint64_t *in, uint64_t *out)
+static int rop_leaf_81(const uint64_t *in, uint64_t *out)
 {
     _PyInterpreterFrame * r = _PyRop_PushPythonEx((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue *)(uintptr_t)in[2], (PyValue){.bits = in[3]}, (PyValue){.bits = in[4]}, (PyValue){.bits = in[5]}, (const _PyIRWord *)(uintptr_t)in[6], (const _PyFbCall *)(uintptr_t)in[7]);
     if (r != NULL) {
@@ -1323,7 +1303,7 @@ static int rop_leaf_83(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_84(const uint64_t *in, uint64_t *out)
+static int rop_leaf_82(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_CallNativeEx((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (PyValue){.bits = in[3]}, (PyValue){.bits = in[4]}, (const _PyIRWord *)(uintptr_t)in[5]);
     if ((r).bits != 0) {
@@ -1337,7 +1317,7 @@ static int rop_leaf_84(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_85(const uint64_t *in, uint64_t *out)
+static int rop_leaf_83(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_CallEventEx((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2], (PyValue){.bits = in[3]}, (PyValue){.bits = in[4]}, (const _PyIRWord *)(uintptr_t)in[5]);
     if ((r).bits != 0) {
@@ -1351,7 +1331,7 @@ static int rop_leaf_85(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_86(const uint64_t *in, uint64_t *out)
+static int rop_leaf_84(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_CallNativeObservedEx((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2], (PyValue){.bits = in[3]}, (PyValue){.bits = in[4]}, (PyValue){.bits = in[5]}, (const _PyIRWord *)(uintptr_t)in[6]);
     if ((r).bits != 0) {
@@ -1365,7 +1345,7 @@ static int rop_leaf_86(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_87(const uint64_t *in, uint64_t *out)
+static int rop_leaf_85(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_KwargsPending((_PyInterpreterFrame *)(uintptr_t)in[0]);
     if (1) {
@@ -1375,7 +1355,7 @@ static int rop_leaf_87(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_88(const uint64_t *in, uint64_t *out)
+static int rop_leaf_86(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_NewKwargs((_PyInterpreterFrame *)(uintptr_t)in[0]);
     if ((r).bits != 0) {
@@ -1389,13 +1369,13 @@ static int rop_leaf_88(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_89(const uint64_t *in, uint64_t *out)
+static int rop_leaf_87(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_ClassifyCallKw((_PyInstr *)(uintptr_t)in[0], (_PyFbCall *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3]);
     return (int)r;
 }
 
-static int rop_leaf_90(const uint64_t *in, uint64_t *out)
+static int rop_leaf_88(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_PlanFits((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3], (const _PyFbCall *)(uintptr_t)in[4]);
     if (1) {
@@ -1405,7 +1385,7 @@ static int rop_leaf_90(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_91(const uint64_t *in, uint64_t *out)
+static int rop_leaf_89(const uint64_t *in, uint64_t *out)
 {
     _PyInterpreterFrame * r = _PyRop_PushPlan((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue *)(uintptr_t)in[2], (const _PyIRWord *)(uintptr_t)in[3], (const _PyFbCall *)(uintptr_t)in[4]);
     if (r != NULL) {
@@ -1419,7 +1399,7 @@ static int rop_leaf_91(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_92(const uint64_t *in, uint64_t *out)
+static int rop_leaf_90(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_NotPythonCallable((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -1429,7 +1409,7 @@ static int rop_leaf_92(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_93(const uint64_t *in, uint64_t *out)
+static int rop_leaf_91(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_PlanGenerator((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue *)(uintptr_t)in[2], (const _PyIRWord *)(uintptr_t)in[3], (const _PyFbCall *)(uintptr_t)in[4]);
     if ((r).bits != 0) {
@@ -1443,7 +1423,7 @@ static int rop_leaf_93(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_94(const uint64_t *in, uint64_t *out)
+static int rop_leaf_92(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_PyCallableEx((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -1453,7 +1433,7 @@ static int rop_leaf_94(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_95(const uint64_t *in, uint64_t *out)
+static int rop_leaf_93(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_NotPyCallableEx((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -1463,13 +1443,13 @@ static int rop_leaf_95(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_96(const uint64_t *in, uint64_t *out)
+static int rop_leaf_94(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_ClassifyCallEx((_PyInstr *)(uintptr_t)in[0], (_PyFbCall *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3]);
     return (int)r;
 }
 
-static int rop_leaf_97(const uint64_t *in, uint64_t *out)
+static int rop_leaf_95(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_MakeCell((PyValue){.bits = in[0]});
     if ((r).bits != 0) {
@@ -1483,7 +1463,7 @@ static int rop_leaf_97(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_98(const uint64_t *in, uint64_t *out)
+static int rop_leaf_96(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
@@ -1498,7 +1478,7 @@ static int rop_leaf_98(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_99(const uint64_t *in, uint64_t *out)
+static int rop_leaf_97(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_CellSwap((PyValueBorrow){.bits = in[0]}, (PyValue){.bits = in[1]});
     if (1) {
@@ -1508,7 +1488,7 @@ static int rop_leaf_99(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_100(const uint64_t *in, uint64_t *out)
+static int rop_leaf_98(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_CellEmpty((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -1518,7 +1498,7 @@ static int rop_leaf_100(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_101(const uint64_t *in, uint64_t *out)
+static int rop_leaf_99(const uint64_t *in, uint64_t *out)
 {
     _PyRop_UnboundCell((_PyInterpreterFrame *)(uintptr_t)in[0], (uint16_t)in[1]);
     if (1) {
@@ -1528,7 +1508,7 @@ static int rop_leaf_101(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_102(const uint64_t *in, uint64_t *out)
+static int rop_leaf_100(const uint64_t *in, uint64_t *out)
 {
     _PyStatusValue r = _PyRop_LoadFromDictCell((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (uint16_t)in[3]);
     if (r.status > 0) {
@@ -1545,7 +1525,7 @@ static int rop_leaf_102(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_103(const uint64_t *in, uint64_t *out)
+static int rop_leaf_101(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_IsStopIteration((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -1555,7 +1535,7 @@ static int rop_leaf_103(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_104(const uint64_t *in, uint64_t *out)
+static int rop_leaf_102(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_StopIterationValue((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -1565,7 +1545,7 @@ static int rop_leaf_104(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_105(const uint64_t *in, uint64_t *out)
+static int rop_leaf_103(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_IsStopAsyncIteration((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -1575,7 +1555,7 @@ static int rop_leaf_105(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_106(const uint64_t *in, uint64_t *out)
+static int rop_leaf_104(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_EndAsyncForEvent((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2]);
     if (r == 0) {
@@ -1592,7 +1572,7 @@ static int rop_leaf_106(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_107(const uint64_t *in, uint64_t *out)
+static int rop_leaf_105(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_WithExitCall((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     if ((r).bits != 0) {
@@ -1606,7 +1586,7 @@ static int rop_leaf_107(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_108(const uint64_t *in, uint64_t *out)
+static int rop_leaf_106(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_WithExitBound((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if ((r).bits != 0) {
@@ -1620,7 +1600,7 @@ static int rop_leaf_108(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_109(const uint64_t *in, uint64_t *out)
+static int rop_leaf_107(const uint64_t *in, uint64_t *out)
 {
     _PyRop_TupleTrack((PyTupleObject *)(uintptr_t)in[0]);
     if (1) {
@@ -1629,7 +1609,7 @@ static int rop_leaf_109(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_110(const uint64_t *in, uint64_t *out)
+static int rop_leaf_108(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_BuildList((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]);
     if ((r).bits != 0) {
@@ -1643,7 +1623,7 @@ static int rop_leaf_110(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_111(const uint64_t *in, uint64_t *out)
+static int rop_leaf_109(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_BuildSet((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]);
     if ((r).bits != 0) {
@@ -1657,7 +1637,7 @@ static int rop_leaf_111(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_112(const uint64_t *in, uint64_t *out)
+static int rop_leaf_110(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_BuildMap((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]);
     if ((r).bits != 0) {
@@ -1671,7 +1651,7 @@ static int rop_leaf_112(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_113(const uint64_t *in, uint64_t *out)
+static int rop_leaf_111(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_SetAdd((PyValueBorrow){.bits = in[0]}, (PyValue){.bits = in[1]});
     if (r == 0) {
@@ -1684,7 +1664,7 @@ static int rop_leaf_113(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_114(const uint64_t *in, uint64_t *out)
+static int rop_leaf_112(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_DictPut((PyValueBorrow){.bits = in[0]}, (PyValue){.bits = in[1]}, (PyValue){.bits = in[2]});
     if (r == 0) {
@@ -1697,7 +1677,7 @@ static int rop_leaf_114(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_115(const uint64_t *in, uint64_t *out)
+static int rop_leaf_113(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_ListExtend((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (r == 0) {
@@ -1710,7 +1690,7 @@ static int rop_leaf_115(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_116(const uint64_t *in, uint64_t *out)
+static int rop_leaf_114(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_SetUnion((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (r == 0) {
@@ -1723,7 +1703,7 @@ static int rop_leaf_116(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_117(const uint64_t *in, uint64_t *out)
+static int rop_leaf_115(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_DictOverlay((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (r == 0) {
@@ -1736,7 +1716,7 @@ static int rop_leaf_117(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_118(const uint64_t *in, uint64_t *out)
+static int rop_leaf_116(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_MergeKeywords((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     if (r == 0) {
@@ -1749,7 +1729,7 @@ static int rop_leaf_118(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_119(const uint64_t *in, uint64_t *out)
+static int rop_leaf_117(const uint64_t *in, uint64_t *out)
 {
     _PyRopItems o;
     memset(&o, 0, sizeof o);
@@ -1765,7 +1745,7 @@ static int rop_leaf_119(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_120(const uint64_t *in, uint64_t *out)
+static int rop_leaf_118(const uint64_t *in, uint64_t *out)
 {
     _PyRopItems r = _PyRop_UnpackTuple((PyValueBorrow){.bits = in[0]}, (size_t)in[1]);
     if (1) {
@@ -1775,7 +1755,7 @@ static int rop_leaf_120(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_121(const uint64_t *in, uint64_t *out)
+static int rop_leaf_119(const uint64_t *in, uint64_t *out)
 {
     _PyRopItems o;
     memset(&o, 0, sizeof o);
@@ -1791,7 +1771,7 @@ static int rop_leaf_121(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_122(const uint64_t *in, uint64_t *out)
+static int rop_leaf_120(const uint64_t *in, uint64_t *out)
 {
     _PyRopItems o;
     memset(&o, 0, sizeof o);
@@ -1807,7 +1787,7 @@ static int rop_leaf_122(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_123(const uint64_t *in, uint64_t *out)
+static int rop_leaf_121(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_RaiseArgs((PyThreadState *)(uintptr_t)in[0], (void *)((uintptr_t)in[1] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[1]);
     if (r == 0) {
@@ -1820,7 +1800,7 @@ static int rop_leaf_123(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_124(const uint64_t *in, uint64_t *out)
+static int rop_leaf_122(const uint64_t *in, uint64_t *out)
 {
     _PyRop_ReraisePending((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2]);
     if (1) {
@@ -1830,7 +1810,7 @@ static int rop_leaf_124(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_125(const uint64_t *in, uint64_t *out)
+static int rop_leaf_123(const uint64_t *in, uint64_t *out)
 {
     _PyRop_SetOrigin((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -1839,7 +1819,7 @@ static int rop_leaf_125(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_126(const uint64_t *in, uint64_t *out)
+static int rop_leaf_124(const uint64_t *in, uint64_t *out)
 {
     _PyRop_RetireFailedOperand((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValue *)(uintptr_t)in[1]);
     int r = 0;
@@ -1850,7 +1830,7 @@ static int rop_leaf_126(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_127(const uint64_t *in, uint64_t *out)
+static int rop_leaf_125(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_SwapHandled((PyThreadState *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -1860,7 +1840,7 @@ static int rop_leaf_127(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_128(const uint64_t *in, uint64_t *out)
+static int rop_leaf_126(const uint64_t *in, uint64_t *out)
 {
     _PyRop_RestoreHandled((PyThreadState *)(uintptr_t)in[0], (PyValue){.bits = in[1]});
     if (1) {
@@ -1869,7 +1849,7 @@ static int rop_leaf_128(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_129(const uint64_t *in, uint64_t *out)
+static int rop_leaf_127(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_CheckExceptType((PyThreadState *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]});
     if (r == 0) {
@@ -1882,7 +1862,7 @@ static int rop_leaf_129(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_130(const uint64_t *in, uint64_t *out)
+static int rop_leaf_128(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ExceptionMatches((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -1892,7 +1872,7 @@ static int rop_leaf_130(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_131(const uint64_t *in, uint64_t *out)
+static int rop_leaf_129(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_CheckExceptStarType((PyThreadState *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]});
     if (r == 0) {
@@ -1905,7 +1885,7 @@ static int rop_leaf_131(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_132(const uint64_t *in, uint64_t *out)
+static int rop_leaf_130(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
@@ -1922,7 +1902,7 @@ static int rop_leaf_132(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_133(const uint64_t *in, uint64_t *out)
+static int rop_leaf_131(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_FunctionMake((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValue){.bits = in[1]}, (void *)((uintptr_t)in[2] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[2], (uint8_t)in[3]);
     if ((r).bits != 0) {
@@ -1936,7 +1916,7 @@ static int rop_leaf_133(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_134(const uint64_t *in, uint64_t *out)
+static int rop_leaf_132(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_IntrinsicUnary((PyThreadState *)(uintptr_t)in[0], (uint32_t)in[1], (PyValue){.bits = in[2]});
     if ((r).bits != 0) {
@@ -1950,7 +1930,7 @@ static int rop_leaf_134(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_135(const uint64_t *in, uint64_t *out)
+static int rop_leaf_133(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_IntrinsicImportStar((PyThreadState *)(uintptr_t)in[0], (PyValue){.bits = in[1]});
     if ((r).bits != 0) {
@@ -1964,7 +1944,7 @@ static int rop_leaf_135(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_136(const uint64_t *in, uint64_t *out)
+static int rop_leaf_134(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_IntrinsicStopIteration((PyThreadState *)(uintptr_t)in[0], (PyValue){.bits = in[1]});
     if ((r).bits != 0) {
@@ -1978,7 +1958,7 @@ static int rop_leaf_136(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_137(const uint64_t *in, uint64_t *out)
+static int rop_leaf_135(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_IntrinsicBinary((PyThreadState *)(uintptr_t)in[0], (uint32_t)in[1], (PyValue){.bits = in[2]}, (PyValue){.bits = in[3]});
     if ((r).bits != 0) {
@@ -1992,7 +1972,7 @@ static int rop_leaf_137(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_138(const uint64_t *in, uint64_t *out)
+static int rop_leaf_136(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_IntrinsicAttr((PyThreadState *)(uintptr_t)in[0], (uint32_t)in[1], (PyValue){.bits = in[2]}, (PyValue){.bits = in[3]});
     if ((r).bits != 0) {
@@ -2006,7 +1986,7 @@ static int rop_leaf_138(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_139(const uint64_t *in, uint64_t *out)
+static int rop_leaf_137(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyValue_GetAttr((PyValueBorrow){.bits = in[0]}, (PyObject *)(uintptr_t)in[1]);
     if ((r).bits != 0) {
@@ -2020,7 +2000,7 @@ static int rop_leaf_139(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_140(const uint64_t *in, uint64_t *out)
+static int rop_leaf_138(const uint64_t *in, uint64_t *out)
 {
     _PyAttrRecipe o;
     memset(&o, 0, sizeof o);
@@ -2029,7 +2009,7 @@ static int rop_leaf_140(const uint64_t *in, uint64_t *out)
     return (int)r;
 }
 
-static int rop_leaf_141(const uint64_t *in, uint64_t *out)
+static int rop_leaf_139(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyAttr_PolyShapeReady((_PyInstr *)(uintptr_t)in[0], (const _PyFbAttr *)(uintptr_t)in[1]);
     if (1) {
@@ -2039,7 +2019,7 @@ static int rop_leaf_141(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_142(const uint64_t *in, uint64_t *out)
+static int rop_leaf_140(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyAttr_GetSetRead(*(const _PyAttrRecipe *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]});
     if ((r).bits != 0) {
@@ -2053,7 +2033,7 @@ static int rop_leaf_142(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_143(const uint64_t *in, uint64_t *out)
+static int rop_leaf_141(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyAttr_FrameReady((PyThreadState *)(uintptr_t)in[0], *(const _PyAttrRecipe *)(uintptr_t)in[1]);
     if (1) {
@@ -2063,7 +2043,7 @@ static int rop_leaf_143(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_144(const uint64_t *in, uint64_t *out)
+static int rop_leaf_142(const uint64_t *in, uint64_t *out)
 {
     _PyInterpreterFrame * r = _PyAttr_PushProperty((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, *(const _PyAttrRecipe *)(uintptr_t)in[3]);
     if (1) {
@@ -2073,7 +2053,7 @@ static int rop_leaf_144(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_145(const uint64_t *in, uint64_t *out)
+static int rop_leaf_143(const uint64_t *in, uint64_t *out)
 {
     _PyInterpreterFrame * r = _PyAttr_PushGetattribute((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (PyObject *)(uintptr_t)in[3], *(const _PyAttrRecipe *)(uintptr_t)in[4]);
     if (1) {
@@ -2083,7 +2063,7 @@ static int rop_leaf_145(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_146(const uint64_t *in, uint64_t *out)
+static int rop_leaf_144(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyAttr_FrameClaimable((PyThreadState *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyObject *)(uintptr_t)in[2]);
     if (1) {
@@ -2093,7 +2073,7 @@ static int rop_leaf_146(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_147(const uint64_t *in, uint64_t *out)
+static int rop_leaf_145(const uint64_t *in, uint64_t *out)
 {
     _PyInterpreterFrame * r = _PyAttr_PushFrame((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (PyObject *)(uintptr_t)in[3]);
     if (1) {
@@ -2103,7 +2083,7 @@ static int rop_leaf_147(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_148(const uint64_t *in, uint64_t *out)
+static int rop_leaf_146(const uint64_t *in, uint64_t *out)
 {
     _PyAttrRecipe o;
     memset(&o, 0, sizeof o);
@@ -2118,7 +2098,7 @@ static int rop_leaf_148(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_149(const uint64_t *in, uint64_t *out)
+static int rop_leaf_147(const uint64_t *in, uint64_t *out)
 {
     bool r = ((bool)(_PyAttr_GIL_BUILT));
     if (1) {
@@ -2128,7 +2108,7 @@ static int rop_leaf_149(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_150(const uint64_t *in, uint64_t *out)
+static int rop_leaf_148(const uint64_t *in, uint64_t *out)
 {
     PyValueBorrow r = _PyAttr_ClassMethodFunction(*(const _PyAttrRecipe *)(uintptr_t)in[0]);
     if (1) {
@@ -2138,7 +2118,7 @@ static int rop_leaf_150(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_151(const uint64_t *in, uint64_t *out)
+static int rop_leaf_149(const uint64_t *in, uint64_t *out)
 {
     _PyAttrRecipe o;
     memset(&o, 0, sizeof o);
@@ -2153,7 +2133,7 @@ static int rop_leaf_151(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_152(const uint64_t *in, uint64_t *out)
+static int rop_leaf_150(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
@@ -2170,7 +2150,7 @@ static int rop_leaf_152(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_153(const uint64_t *in, uint64_t *out)
+static int rop_leaf_151(const uint64_t *in, uint64_t *out)
 {
     _PyAttrRecipe o;
     memset(&o, 0, sizeof o);
@@ -2179,7 +2159,7 @@ static int rop_leaf_153(const uint64_t *in, uint64_t *out)
     return (int)r;
 }
 
-static int rop_leaf_154(const uint64_t *in, uint64_t *out)
+static int rop_leaf_152(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyAttr_PolyMethodReady((_PyInstr *)(uintptr_t)in[0], (const _PyFbAttr *)(uintptr_t)in[1]);
     if (1) {
@@ -2189,7 +2169,7 @@ static int rop_leaf_154(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_155(const uint64_t *in, uint64_t *out)
+static int rop_leaf_153(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_Subscript((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if ((r).bits != 0) {
@@ -2203,7 +2183,7 @@ static int rop_leaf_155(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_156(const uint64_t *in, uint64_t *out)
+static int rop_leaf_154(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_SetItem((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     if (r == 0) {
@@ -2216,7 +2196,7 @@ static int rop_leaf_156(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_157(const uint64_t *in, uint64_t *out)
+static int rop_leaf_155(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_DelItem((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (r == 0) {
@@ -2229,7 +2209,7 @@ static int rop_leaf_157(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_158(const uint64_t *in, uint64_t *out)
+static int rop_leaf_156(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_BinarySlice((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     if ((r).bits != 0) {
@@ -2243,7 +2223,7 @@ static int rop_leaf_158(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_159(const uint64_t *in, uint64_t *out)
+static int rop_leaf_157(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_StoreSlice((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]}, (PyValueBorrow){.bits = in[3]});
     if (r == 0) {
@@ -2256,7 +2236,7 @@ static int rop_leaf_159(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_160(const uint64_t *in, uint64_t *out)
+static int rop_leaf_158(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_SliceFromParts((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]);
     if ((r).bits != 0) {
@@ -2270,7 +2250,7 @@ static int rop_leaf_160(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_161(const uint64_t *in, uint64_t *out)
+static int rop_leaf_159(const uint64_t *in, uint64_t *out)
 {
     _PyInterpreterFrame * r = _PyRop_PushGetItem((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (PyValue){.bits = in[3]});
     if (1) {
@@ -2280,7 +2260,7 @@ static int rop_leaf_161(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_162(const uint64_t *in, uint64_t *out)
+static int rop_leaf_160(const uint64_t *in, uint64_t *out)
 {
     bool r = PyValue_IsInlineInt((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2290,7 +2270,7 @@ static int rop_leaf_162(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_163(const uint64_t *in, uint64_t *out)
+static int rop_leaf_161(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_CompactAsciiStr((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2300,7 +2280,7 @@ static int rop_leaf_163(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_164(const uint64_t *in, uint64_t *out)
+static int rop_leaf_162(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_StrInBounds((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -2310,7 +2290,7 @@ static int rop_leaf_164(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_165(const uint64_t *in, uint64_t *out)
+static int rop_leaf_163(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
@@ -2325,7 +2305,7 @@ static int rop_leaf_165(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_166(const uint64_t *in, uint64_t *out)
+static int rop_leaf_164(const uint64_t *in, uint64_t *out)
 {
     PyValueBorrow r = _PyRop_AsciiChar((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -2335,7 +2315,7 @@ static int rop_leaf_166(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_167(const uint64_t *in, uint64_t *out)
+static int rop_leaf_165(const uint64_t *in, uint64_t *out)
 {
     PyValueBorrow r = _PyRop_UnicodeAsciiChar((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -2345,7 +2325,7 @@ static int rop_leaf_167(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_168(const uint64_t *in, uint64_t *out)
+static int rop_leaf_166(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_DictSubscriptSlot((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2355,7 +2335,7 @@ static int rop_leaf_168(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_169(const uint64_t *in, uint64_t *out)
+static int rop_leaf_167(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_DictAssignSlot((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2365,7 +2345,7 @@ static int rop_leaf_169(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_170(const uint64_t *in, uint64_t *out)
+static int rop_leaf_168(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
@@ -2380,7 +2360,7 @@ static int rop_leaf_170(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_171(const uint64_t *in, uint64_t *out)
+static int rop_leaf_169(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_ListSlice((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if ((r).bits != 0) {
@@ -2394,7 +2374,7 @@ static int rop_leaf_171(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_172(const uint64_t *in, uint64_t *out)
+static int rop_leaf_170(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_DictStore((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     if (r == 0) {
@@ -2407,19 +2387,19 @@ static int rop_leaf_172(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_173(const uint64_t *in, uint64_t *out)
+static int rop_leaf_171(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_ClassifyGetItem((_PyFbBinary *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     return (int)r;
 }
 
-static int rop_leaf_174(const uint64_t *in, uint64_t *out)
+static int rop_leaf_172(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_ClassifySetItem((_PyFbBinary *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     return (int)r;
 }
 
-static int rop_leaf_175(const uint64_t *in, uint64_t *out)
+static int rop_leaf_173(const uint64_t *in, uint64_t *out)
 {
     _PyStatusValue r = _PyRop_OpenIter((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (uint32_t)in[2]);
     if (r.status == 0) {
@@ -2437,7 +2417,7 @@ static int rop_leaf_175(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_176(const uint64_t *in, uint64_t *out)
+static int rop_leaf_174(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
@@ -2458,7 +2438,7 @@ static int rop_leaf_176(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_177(const uint64_t *in, uint64_t *out)
+static int rop_leaf_175(const uint64_t *in, uint64_t *out)
 {
     _PyInterpreterFrame * r = _PyRop_EnterForGenerator((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]});
     if (r != NULL) {
@@ -2472,7 +2452,7 @@ static int rop_leaf_177(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_178(const uint64_t *in, uint64_t *out)
+static int rop_leaf_176(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ClaimForGenerator((PyThreadState *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -2482,7 +2462,7 @@ static int rop_leaf_178(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_179(const uint64_t *in, uint64_t *out)
+static int rop_leaf_177(const uint64_t *in, uint64_t *out)
 {
     _PyInterpreterFrame * r = _PyRop_EnterForClaimed((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]});
     if (1) {
@@ -2492,7 +2472,7 @@ static int rop_leaf_179(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_180(const uint64_t *in, uint64_t *out)
+static int rop_leaf_178(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_StopIterationEvent((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2], (PyValueBorrow){.bits = in[3]}, (PyValue){.bits = in[4]});
     if (r == 0) {
@@ -2509,7 +2489,7 @@ static int rop_leaf_180(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_181(const uint64_t *in, uint64_t *out)
+static int rop_leaf_179(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_IterByIndex((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2519,7 +2499,7 @@ static int rop_leaf_181(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_182(const uint64_t *in, uint64_t *out)
+static int rop_leaf_180(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_IterSelf((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2529,7 +2509,7 @@ static int rop_leaf_182(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_183(const uint64_t *in, uint64_t *out)
+static int rop_leaf_181(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ExactListIter((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2539,7 +2519,7 @@ static int rop_leaf_183(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_184(const uint64_t *in, uint64_t *out)
+static int rop_leaf_182(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ExactRangeIter((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2549,7 +2529,7 @@ static int rop_leaf_184(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_185(const uint64_t *in, uint64_t *out)
+static int rop_leaf_183(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_CursorIsVacant((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2559,7 +2539,7 @@ static int rop_leaf_185(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_186(const uint64_t *in, uint64_t *out)
+static int rop_leaf_184(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ExactGeneratorIter((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2569,7 +2549,7 @@ static int rop_leaf_186(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_187(const uint64_t *in, uint64_t *out)
+static int rop_leaf_185(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_HasIternextValue((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2579,7 +2559,7 @@ static int rop_leaf_187(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_188(const uint64_t *in, uint64_t *out)
+static int rop_leaf_186(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
@@ -2594,7 +2574,7 @@ static int rop_leaf_188(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_189(const uint64_t *in, uint64_t *out)
+static int rop_leaf_187(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
@@ -2615,7 +2595,7 @@ static int rop_leaf_189(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_190(const uint64_t *in, uint64_t *out)
+static int rop_leaf_188(const uint64_t *in, uint64_t *out)
 {
     _PyStatusValue r = _PyRop_SlotStep((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]});
     if (r.status == 0) {
@@ -2633,7 +2613,7 @@ static int rop_leaf_190(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_191(const uint64_t *in, uint64_t *out)
+static int rop_leaf_189(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ValidateGenMethod((PyValueBorrow){.bits = in[0]});
     if (r) {
@@ -2645,7 +2625,7 @@ static int rop_leaf_191(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_192(const uint64_t *in, uint64_t *out)
+static int rop_leaf_190(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_NewIterGenerator((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]});
     if ((r).bits != 0) {
@@ -2659,7 +2639,7 @@ static int rop_leaf_192(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_193(const uint64_t *in, uint64_t *out)
+static int rop_leaf_191(const uint64_t *in, uint64_t *out)
 {
     _PyRop_CloseCompletedReceiver((PyValue){.bits = in[0]});
     if (1) {
@@ -2668,7 +2648,7 @@ static int rop_leaf_193(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_194(const uint64_t *in, uint64_t *out)
+static int rop_leaf_192(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_SameBool((bool)in[0], (bool)in[1]);
     if (1) {
@@ -2678,7 +2658,7 @@ static int rop_leaf_194(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_195(const uint64_t *in, uint64_t *out)
+static int rop_leaf_193(const uint64_t *in, uint64_t *out)
 {
     size_t r = _PyRop_FoldFromEnd((size_t)in[0], (size_t)in[1]);
     if (1) {
@@ -2688,7 +2668,7 @@ static int rop_leaf_195(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_196(const uint64_t *in, uint64_t *out)
+static int rop_leaf_194(const uint64_t *in, uint64_t *out)
 {
     int64_t o;
     memset(&o, 0, sizeof o);
@@ -2704,7 +2684,7 @@ static int rop_leaf_196(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_197(const uint64_t *in, uint64_t *out)
+static int rop_leaf_195(const uint64_t *in, uint64_t *out)
 {
     int64_t o;
     memset(&o, 0, sizeof o);
@@ -2713,7 +2693,7 @@ static int rop_leaf_197(const uint64_t *in, uint64_t *out)
     return (int)r;
 }
 
-static int rop_leaf_198(const uint64_t *in, uint64_t *out)
+static int rop_leaf_196(const uint64_t *in, uint64_t *out)
 {
     int64_t o;
     memset(&o, 0, sizeof o);
@@ -2729,7 +2709,7 @@ static int rop_leaf_198(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_199(const uint64_t *in, uint64_t *out)
+static int rop_leaf_197(const uint64_t *in, uint64_t *out)
 {
     int64_t o;
     memset(&o, 0, sizeof o);
@@ -2738,7 +2718,7 @@ static int rop_leaf_199(const uint64_t *in, uint64_t *out)
     return (int)r;
 }
 
-static int rop_leaf_200(const uint64_t *in, uint64_t *out)
+static int rop_leaf_198(const uint64_t *in, uint64_t *out)
 {
     int64_t o;
     memset(&o, 0, sizeof o);
@@ -2747,7 +2727,7 @@ static int rop_leaf_200(const uint64_t *in, uint64_t *out)
     return (int)r;
 }
 
-static int rop_leaf_201(const uint64_t *in, uint64_t *out)
+static int rop_leaf_199(const uint64_t *in, uint64_t *out)
 {
     int64_t o;
     memset(&o, 0, sizeof o);
@@ -2756,7 +2736,7 @@ static int rop_leaf_201(const uint64_t *in, uint64_t *out)
     return (int)r;
 }
 
-static int rop_leaf_202(const uint64_t *in, uint64_t *out)
+static int rop_leaf_200(const uint64_t *in, uint64_t *out)
 {
     int64_t o;
     memset(&o, 0, sizeof o);
@@ -2765,7 +2745,7 @@ static int rop_leaf_202(const uint64_t *in, uint64_t *out)
     return (int)r;
 }
 
-static int rop_leaf_203(const uint64_t *in, uint64_t *out)
+static int rop_leaf_201(const uint64_t *in, uint64_t *out)
 {
     double r = _PyRop_IntToDouble((int64_t)in[0]);
     if (1) {
@@ -2775,7 +2755,7 @@ static int rop_leaf_203(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_204(const uint64_t *in, uint64_t *out)
+static int rop_leaf_202(const uint64_t *in, uint64_t *out)
 {
     double r = _PyRop_SubDoubles(rop_double(in[0]), rop_double(in[1]));
     if (1) {
@@ -2785,7 +2765,7 @@ static int rop_leaf_204(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_205(const uint64_t *in, uint64_t *out)
+static int rop_leaf_203(const uint64_t *in, uint64_t *out)
 {
     double r = _PyRop_MulDoubles(rop_double(in[0]), rop_double(in[1]));
     if (1) {
@@ -2795,7 +2775,7 @@ static int rop_leaf_205(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_206(const uint64_t *in, uint64_t *out)
+static int rop_leaf_204(const uint64_t *in, uint64_t *out)
 {
     double o;
     memset(&o, 0, sizeof o);
@@ -2804,7 +2784,7 @@ static int rop_leaf_206(const uint64_t *in, uint64_t *out)
     return (int)r;
 }
 
-static int rop_leaf_207(const uint64_t *in, uint64_t *out)
+static int rop_leaf_205(const uint64_t *in, uint64_t *out)
 {
     double r = _PyRop_NegDouble(rop_double(in[0]));
     if (1) {
@@ -2814,7 +2794,7 @@ static int rop_leaf_207(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_208(const uint64_t *in, uint64_t *out)
+static int rop_leaf_206(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_EqDoubles(rop_double(in[0]), rop_double(in[1]));
     if (1) {
@@ -2824,7 +2804,7 @@ static int rop_leaf_208(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_209(const uint64_t *in, uint64_t *out)
+static int rop_leaf_207(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_LtDoubles(rop_double(in[0]), rop_double(in[1]));
     if (1) {
@@ -2834,7 +2814,7 @@ static int rop_leaf_209(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_210(const uint64_t *in, uint64_t *out)
+static int rop_leaf_208(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_LeDoubles(rop_double(in[0]), rop_double(in[1]));
     if (1) {
@@ -2844,7 +2824,7 @@ static int rop_leaf_210(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_211(const uint64_t *in, uint64_t *out)
+static int rop_leaf_209(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_DoubleNonzero(rop_double(in[0]));
     if (1) {
@@ -2854,7 +2834,7 @@ static int rop_leaf_211(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_212(const uint64_t *in, uint64_t *out)
+static int rop_leaf_210(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_ConcatText((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if ((r).bits != 0) {
@@ -2868,7 +2848,7 @@ static int rop_leaf_212(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_213(const uint64_t *in, uint64_t *out)
+static int rop_leaf_211(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ExtensionApplies((const _PyFbBinary *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     if (1) {
@@ -2878,7 +2858,7 @@ static int rop_leaf_213(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_214(const uint64_t *in, uint64_t *out)
+static int rop_leaf_212(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_FindExtension((_PyFbBinary *)(uintptr_t)in[0], (uint32_t)in[1], (PyValueBorrow){.bits = in[2]}, (PyValueBorrow){.bits = in[3]});
     if (r) {
@@ -2890,7 +2870,7 @@ static int rop_leaf_214(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_215(const uint64_t *in, uint64_t *out)
+static int rop_leaf_213(const uint64_t *in, uint64_t *out)
 {
     bool r = PyValue_IsNone((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -2900,7 +2880,7 @@ static int rop_leaf_215(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_216(const uint64_t *in, uint64_t *out)
+static int rop_leaf_214(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyFb_TickQuiet((_PyFbHeader *)(uintptr_t)in[0]);
     if (r) {
@@ -2912,7 +2892,7 @@ static int rop_leaf_216(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_217(const uint64_t *in, uint64_t *out)
+static int rop_leaf_215(const uint64_t *in, uint64_t *out)
 {
     _PyRop_Backoff((_PyFbHeader *)(uintptr_t)in[0]);
     if (1) {
@@ -2921,7 +2901,7 @@ static int rop_leaf_217(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_218(const uint64_t *in, uint64_t *out)
+static int rop_leaf_216(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_Install((_PyInstr *)(uintptr_t)in[0], (_PyFbHeader *)(uintptr_t)in[1], (int)in[2]);
     if (r > 0) {
@@ -2937,7 +2917,7 @@ static int rop_leaf_218(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_219(const uint64_t *in, uint64_t *out)
+static int rop_leaf_217(const uint64_t *in, uint64_t *out)
 {
     _PyRop_RetireFailedSpan((void *)(uintptr_t)in[0]);
     int r = 0;
@@ -2948,7 +2928,7 @@ static int rop_leaf_219(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_220(const uint64_t *in, uint64_t *out)
+static int rop_leaf_218(const uint64_t *in, uint64_t *out)
 {
     _PyRop_RetireFailedSrcs((void *)(uintptr_t)in[0]);
     int r = 0;
@@ -2959,7 +2939,7 @@ static int rop_leaf_220(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_221(const uint64_t *in, uint64_t *out)
+static int rop_leaf_219(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_ListAppend((PyValueBorrow){.bits = in[0]}, (PyValue){.bits = in[1]});
     if (r == 0) {
@@ -2972,7 +2952,7 @@ static int rop_leaf_221(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_222(const uint64_t *in, uint64_t *out)
+static int rop_leaf_220(const uint64_t *in, uint64_t *out)
 {
     _PyRop_RestoreException((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2], (PyValueBorrow){.bits = in[3]});
     if (1) {
@@ -2982,7 +2962,7 @@ static int rop_leaf_222(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_223(const uint64_t *in, uint64_t *out)
+static int rop_leaf_221(const uint64_t *in, uint64_t *out)
 {
     PyValue r = PyValue_FromDouble(rop_double(in[0]));
     if ((r).bits != 0) {
@@ -2996,7 +2976,7 @@ static int rop_leaf_223(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_224(const uint64_t *in, uint64_t *out)
+static int rop_leaf_222(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_BranchEvent((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2], (bool)in[3]);
     if (r == 0) {
@@ -3013,7 +2993,7 @@ static int rop_leaf_224(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_225(const uint64_t *in, uint64_t *out)
+static int rop_leaf_223(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_Poll((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2]);
     if (r == 0) {
@@ -3030,7 +3010,7 @@ static int rop_leaf_225(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_226(const uint64_t *in, uint64_t *out)
+static int rop_leaf_224(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_CallHasSelf((const _PyIRWord *)(uintptr_t)in[0]);
     if (1) {
@@ -3040,7 +3020,7 @@ static int rop_leaf_226(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_227(const uint64_t *in, uint64_t *out)
+static int rop_leaf_225(const uint64_t *in, uint64_t *out)
 {
     PyValueBorrow r = _PyRop_CallSelfOperand((_PyInterpreterFrame *)(uintptr_t)in[0], (const _PyIRWord *)(uintptr_t)in[1]);
     if (1) {
@@ -3050,7 +3030,7 @@ static int rop_leaf_227(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_228(const uint64_t *in, uint64_t *out)
+static int rop_leaf_226(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyDict_ReadableUnlocked((PyDictObject *)(uintptr_t)in[0]);
     if (1) {
@@ -3060,7 +3040,7 @@ static int rop_leaf_228(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_229(const uint64_t *in, uint64_t *out)
+static int rop_leaf_227(const uint64_t *in, uint64_t *out)
 {
     uint64_t r = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
     if (1) {
@@ -3070,7 +3050,7 @@ static int rop_leaf_229(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_230(const uint64_t *in, uint64_t *out)
+static int rop_leaf_228(const uint64_t *in, uint64_t *out)
 {
     uint64_t r = ((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS));
     if (1) {
@@ -3080,7 +3060,7 @@ static int rop_leaf_230(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_231(const uint64_t *in, uint64_t *out)
+static int rop_leaf_229(const uint64_t *in, uint64_t *out)
 {
     uint64_t r = ((uint64_t)(Py_TPFLAGS_BASE_EXC_SUBCLASS));
     if (1) {
@@ -3090,7 +3070,7 @@ static int rop_leaf_231(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_232(const uint64_t *in, uint64_t *out)
+static int rop_leaf_230(const uint64_t *in, uint64_t *out)
 {
     uint8_t r = ((uint8_t)(DICT_KEYS_GENERAL));
     if (1) {
@@ -3100,7 +3080,7 @@ static int rop_leaf_232(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_233(const uint64_t *in, uint64_t *out)
+static int rop_leaf_231(const uint64_t *in, uint64_t *out)
 {
     uint8_t r = ((uint8_t)(DICT_KEYS_UNICODE));
     if (1) {
@@ -3110,7 +3090,7 @@ static int rop_leaf_233(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_234(const uint64_t *in, uint64_t *out)
+static int rop_leaf_232(const uint64_t *in, uint64_t *out)
 {
     uint64_t r = ((uint64_t)(DICT_WATCHER_MASK));
     if (1) {
@@ -3120,7 +3100,7 @@ static int rop_leaf_234(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_235(const uint64_t *in, uint64_t *out)
+static int rop_leaf_233(const uint64_t *in, uint64_t *out)
 {
     int8_t r = ((int8_t)(FRAME_CREATED));
     if (1) {
@@ -3130,7 +3110,7 @@ static int rop_leaf_235(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_236(const uint64_t *in, uint64_t *out)
+static int rop_leaf_234(const uint64_t *in, uint64_t *out)
 {
     int8_t r = ((int8_t)(FRAME_SUSPENDED_YIELD_FROM));
     if (1) {
@@ -3140,7 +3120,7 @@ static int rop_leaf_236(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_237(const uint64_t *in, uint64_t *out)
+static int rop_leaf_235(const uint64_t *in, uint64_t *out)
 {
     int8_t r = ((int8_t)(FRAME_SUSPENDED_YIELD_FROM_LOCKED));
     if (1) {
@@ -3150,7 +3130,7 @@ static int rop_leaf_237(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_238(const uint64_t *in, uint64_t *out)
+static int rop_leaf_236(const uint64_t *in, uint64_t *out)
 {
     int8_t r = ((int8_t)(_PyGen_CLAIM_BOUND));
     if (1) {
@@ -3160,7 +3140,7 @@ static int rop_leaf_238(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_239(const uint64_t *in, uint64_t *out)
+static int rop_leaf_237(const uint64_t *in, uint64_t *out)
 {
     bool r = ((bool)(_PyAttr_SHAPES_BUILT));
     if (1) {
@@ -3170,7 +3150,7 @@ static int rop_leaf_239(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_240(const uint64_t *in, uint64_t *out)
+static int rop_leaf_238(const uint64_t *in, uint64_t *out)
 {
     size_t r = ((size_t)(FRAME_SPECIALS_SIZE));
     if (1) {
@@ -3180,7 +3160,7 @@ static int rop_leaf_240(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_241(const uint64_t *in, uint64_t *out)
+static int rop_leaf_239(const uint64_t *in, uint64_t *out)
 {
     bool r = PyValue_BothInlineInt((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -3190,7 +3170,7 @@ static int rop_leaf_241(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_242(const uint64_t *in, uint64_t *out)
+static int rop_leaf_240(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_BothInlineFloat((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -3200,7 +3180,7 @@ static int rop_leaf_242(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_243(const uint64_t *in, uint64_t *out)
+static int rop_leaf_241(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_FloatOperands((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -3210,7 +3190,7 @@ static int rop_leaf_243(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_244(const uint64_t *in, uint64_t *out)
+static int rop_leaf_242(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_CursorIsIndex((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -3220,7 +3200,7 @@ static int rop_leaf_244(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_245(const uint64_t *in, uint64_t *out)
+static int rop_leaf_243(const uint64_t *in, uint64_t *out)
 {
     int64_t r = _PyValue_IntScaled((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -3230,7 +3210,7 @@ static int rop_leaf_245(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_246(const uint64_t *in, uint64_t *out)
+static int rop_leaf_244(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyValue_FromIntScaled((int64_t)in[0]);
     if (1) {
@@ -3240,7 +3220,7 @@ static int rop_leaf_246(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_247(const uint64_t *in, uint64_t *out)
+static int rop_leaf_245(const uint64_t *in, uint64_t *out)
 {
     size_t r = _PyRop_IntIndex((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -3250,7 +3230,7 @@ static int rop_leaf_247(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_248(const uint64_t *in, uint64_t *out)
+static int rop_leaf_246(const uint64_t *in, uint64_t *out)
 {
     double r = PyValue_NumberAsDouble((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -3260,7 +3240,7 @@ static int rop_leaf_248(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_249(const uint64_t *in, uint64_t *out)
+static int rop_leaf_247(const uint64_t *in, uint64_t *out)
 {
     bool r = PyValue_IsPointerSpace((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -3270,7 +3250,7 @@ static int rop_leaf_249(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_250(const uint64_t *in, uint64_t *out)
+static int rop_leaf_248(const uint64_t *in, uint64_t *out)
 {
     PyObject * r = PyValue_AsKnownObjectBorrow((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -3280,7 +3260,7 @@ static int rop_leaf_250(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_251(const uint64_t *in, uint64_t *out)
+static int rop_leaf_249(const uint64_t *in, uint64_t *out)
 {
     PyValueBorrow r = PyValue_FromObjectBorrow((PyObject *)(uintptr_t)in[0]);
     if (1) {
@@ -3290,7 +3270,7 @@ static int rop_leaf_251(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_252(const uint64_t *in, uint64_t *out)
+static int rop_leaf_250(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyValue_BorrowPresent((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -3300,7 +3280,7 @@ static int rop_leaf_252(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_253(const uint64_t *in, uint64_t *out)
+static int rop_leaf_251(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
@@ -3315,7 +3295,7 @@ static int rop_leaf_253(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_254(const uint64_t *in, uint64_t *out)
+static int rop_leaf_252(const uint64_t *in, uint64_t *out)
 {
     PyValue r = PyValue_FromDoubleNotNaN(rop_double(in[0]));
     if (1) {
@@ -3325,7 +3305,7 @@ static int rop_leaf_254(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_255(const uint64_t *in, uint64_t *out)
+static int rop_leaf_253(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_TruthObject((bool)in[0], (bool)in[1]);
     if (1) {
@@ -3335,7 +3315,7 @@ static int rop_leaf_255(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_256(const uint64_t *in, uint64_t *out)
+static int rop_leaf_254(const uint64_t *in, uint64_t *out)
 {
     size_t r = PyValue_UntagIndex((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -3345,7 +3325,7 @@ static int rop_leaf_256(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_257(const uint64_t *in, uint64_t *out)
+static int rop_leaf_255(const uint64_t *in, uint64_t *out)
 {
     PyValue r = PyValue_TagIndex((size_t)in[0]);
     if (1) {
@@ -3355,7 +3335,7 @@ static int rop_leaf_257(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_258(const uint64_t *in, uint64_t *out)
+static int rop_leaf_256(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_None();
     if (1) {
@@ -3365,7 +3345,7 @@ static int rop_leaf_258(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_259(const uint64_t *in, uint64_t *out)
+static int rop_leaf_257(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_IntOutsideInline((int64_t)in[0]);
     if (1) {
@@ -3375,7 +3355,7 @@ static int rop_leaf_259(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_260(const uint64_t *in, uint64_t *out)
+static int rop_leaf_258(const uint64_t *in, uint64_t *out)
 {
     PyValue r = PyValue_FromInlineInt((int64_t)in[0]);
     if (1) {
@@ -3385,7 +3365,7 @@ static int rop_leaf_260(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_261(const uint64_t *in, uint64_t *out)
+static int rop_leaf_259(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_OwnerPresent((PyValue){.bits = in[0]});
     if (1) {
@@ -3395,7 +3375,7 @@ static int rop_leaf_261(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_262(const uint64_t *in, uint64_t *out)
+static int rop_leaf_260(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_LoadGlobal((_PyInterpreterFrame *)(uintptr_t)in[0], (PyObject *)(uintptr_t)in[1]);
     if ((r).bits != 0) {
@@ -3409,7 +3389,7 @@ static int rop_leaf_262(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_263(const uint64_t *in, uint64_t *out)
+static int rop_leaf_261(const uint64_t *in, uint64_t *out)
 {
     _PyGlobalRecipe o;
     memset(&o, 0, sizeof o);
@@ -3418,7 +3398,7 @@ static int rop_leaf_263(const uint64_t *in, uint64_t *out)
     return (int)r;
 }
 
-static int rop_leaf_264(const uint64_t *in, uint64_t *out)
+static int rop_leaf_262(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_LoadName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint16_t)in[2]);
     if ((r).bits != 0) {
@@ -3432,7 +3412,7 @@ static int rop_leaf_264(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_265(const uint64_t *in, uint64_t *out)
+static int rop_leaf_263(const uint64_t *in, uint64_t *out)
 {
     _PyRop_NoLocals((PyThreadState *)(uintptr_t)in[0]);
     if (1) {
@@ -3442,7 +3422,7 @@ static int rop_leaf_265(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_266(const uint64_t *in, uint64_t *out)
+static int rop_leaf_264(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_LoadBuildClass((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]);
     if ((r).bits != 0) {
@@ -3456,7 +3436,7 @@ static int rop_leaf_266(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_267(const uint64_t *in, uint64_t *out)
+static int rop_leaf_265(const uint64_t *in, uint64_t *out)
 {
     _PyStatusValue r = _PyRop_LoadFromDict((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (uint16_t)in[3]);
     if (r.status > 0) {
@@ -3473,7 +3453,7 @@ static int rop_leaf_267(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_268(const uint64_t *in, uint64_t *out)
+static int rop_leaf_266(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_LoadGlobalOrBuiltin((_PyInterpreterFrame *)(uintptr_t)in[0], (uint16_t)in[1]);
     if ((r).bits != 0) {
@@ -3487,7 +3467,7 @@ static int rop_leaf_268(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_269(const uint64_t *in, uint64_t *out)
+static int rop_leaf_267(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_StoreName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint16_t)in[2], (PyValue){.bits = in[3]});
     if (r == 0) {
@@ -3500,7 +3480,7 @@ static int rop_leaf_269(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_270(const uint64_t *in, uint64_t *out)
+static int rop_leaf_268(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_StoreGlobal((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint16_t)in[2], (PyValue){.bits = in[3]});
     if (r == 0) {
@@ -3513,7 +3493,7 @@ static int rop_leaf_270(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_271(const uint64_t *in, uint64_t *out)
+static int rop_leaf_269(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_DeleteName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint16_t)in[2]);
     if (r == 0) {
@@ -3526,7 +3506,7 @@ static int rop_leaf_271(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_272(const uint64_t *in, uint64_t *out)
+static int rop_leaf_270(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_DeleteGlobal((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint16_t)in[2]);
     if (r == 0) {
@@ -3539,7 +3519,7 @@ static int rop_leaf_272(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_273(const uint64_t *in, uint64_t *out)
+static int rop_leaf_271(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_SetupAnnotations((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]);
     if (r == 0) {
@@ -3552,7 +3532,7 @@ static int rop_leaf_273(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_274(const uint64_t *in, uint64_t *out)
+static int rop_leaf_272(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_ImportName((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyObject *)(uintptr_t)in[2], (PyValue){.bits = in[3]}, (PyValue){.bits = in[4]}, (uint32_t)in[5]);
     if ((r).bits != 0) {
@@ -3566,7 +3546,7 @@ static int rop_leaf_274(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_275(const uint64_t *in, uint64_t *out)
+static int rop_leaf_273(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_ImportFrom((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue){.bits = in[2]}, (uint16_t)in[3]);
     if ((r).bits != 0) {
@@ -3580,7 +3560,7 @@ static int rop_leaf_275(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_276(const uint64_t *in, uint64_t *out)
+static int rop_leaf_274(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_MultiplyWide((int64_t)in[0], (int64_t)in[1]);
     if ((r).bits != 0) {
@@ -3594,7 +3574,7 @@ static int rop_leaf_276(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_277(const uint64_t *in, uint64_t *out)
+static int rop_leaf_275(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_LshiftWide((int64_t)in[0], (int64_t)in[1]);
     if ((r).bits != 0) {
@@ -3608,7 +3588,7 @@ static int rop_leaf_277(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_278(const uint64_t *in, uint64_t *out)
+static int rop_leaf_276(const uint64_t *in, uint64_t *out)
 {
     double o;
     memset(&o, 0, sizeof o);
@@ -3617,7 +3597,7 @@ static int rop_leaf_278(const uint64_t *in, uint64_t *out)
     return (int)r;
 }
 
-static int rop_leaf_279(const uint64_t *in, uint64_t *out)
+static int rop_leaf_277(const uint64_t *in, uint64_t *out)
 {
     _PyRop_RecordOperands((_PyFbBinary *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     if (1) {
@@ -3626,7 +3606,7 @@ static int rop_leaf_279(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_280(const uint64_t *in, uint64_t *out)
+static int rop_leaf_278(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_UnaryOp((uint32_t)in[0], (PyValue){.bits = in[1]});
     if ((r).bits != 0) {
@@ -3640,7 +3620,7 @@ static int rop_leaf_280(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_281(const uint64_t *in, uint64_t *out)
+static int rop_leaf_279(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_AppendText((PyValue){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if ((r).bits != 0) {
@@ -3654,7 +3634,7 @@ static int rop_leaf_281(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_282(const uint64_t *in, uint64_t *out)
+static int rop_leaf_280(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_ValueLength((PyValueBorrow){.bits = in[0]});
     if ((r).bits != 0) {
@@ -3668,7 +3648,7 @@ static int rop_leaf_282(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_283(const uint64_t *in, uint64_t *out)
+static int rop_leaf_281(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_TypeHasFlag((uint32_t)in[0], (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -3678,7 +3658,7 @@ static int rop_leaf_283(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_284(const uint64_t *in, uint64_t *out)
+static int rop_leaf_282(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_MatchClass((uint16_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]}, (PyValueBorrow){.bits = in[3]});
     if ((r).bits != 0) {
@@ -3692,7 +3672,7 @@ static int rop_leaf_284(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_285(const uint64_t *in, uint64_t *out)
+static int rop_leaf_283(const uint64_t *in, uint64_t *out)
 {
     _PyRop_RetireSources((void *)(uintptr_t)in[0]);
     if (1) {
@@ -3701,7 +3681,7 @@ static int rop_leaf_285(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_286(const uint64_t *in, uint64_t *out)
+static int rop_leaf_284(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_MatchKeys((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if ((r).bits != 0) {
@@ -3715,7 +3695,7 @@ static int rop_leaf_286(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_287(const uint64_t *in, uint64_t *out)
+static int rop_leaf_285(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_InstrumentationCurrent((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]);
     if (1) {
@@ -3725,7 +3705,7 @@ static int rop_leaf_287(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_288(const uint64_t *in, uint64_t *out)
+static int rop_leaf_286(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ObservingCurrent((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]);
     if (1) {
@@ -3735,7 +3715,7 @@ static int rop_leaf_288(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_289(const uint64_t *in, uint64_t *out)
+static int rop_leaf_287(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ResumePolls((uint32_t)in[0]);
     if (1) {
@@ -3745,7 +3725,7 @@ static int rop_leaf_289(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_290(const uint64_t *in, uint64_t *out)
+static int rop_leaf_288(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_InstrumentIfStale((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2]);
     if (r == 0) {
@@ -3762,7 +3742,7 @@ static int rop_leaf_290(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_291(const uint64_t *in, uint64_t *out)
+static int rop_leaf_289(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_ObserveIfStale((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2]);
     if (r == 0) {
@@ -3779,7 +3759,7 @@ static int rop_leaf_291(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_292(const uint64_t *in, uint64_t *out)
+static int rop_leaf_290(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_ResumeEvent((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2], (uint32_t)in[3]);
     if (r == 0) {
@@ -3796,7 +3776,7 @@ static int rop_leaf_292(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_293(const uint64_t *in, uint64_t *out)
+static int rop_leaf_291(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_GetAwaitable((PyValue){.bits = in[0]}, (uint32_t)in[1]);
     if ((r).bits != 0) {
@@ -3810,7 +3790,7 @@ static int rop_leaf_293(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_294(const uint64_t *in, uint64_t *out)
+static int rop_leaf_292(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyEval_GetAIter((PyThreadState *)(uintptr_t)in[0], (PyValue){.bits = in[1]});
     if ((r).bits != 0) {
@@ -3824,7 +3804,7 @@ static int rop_leaf_294(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_295(const uint64_t *in, uint64_t *out)
+static int rop_leaf_293(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_GetANext((PyValueBorrow){.bits = in[0]});
     if ((r).bits != 0) {
@@ -3838,7 +3818,7 @@ static int rop_leaf_295(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_296(const uint64_t *in, uint64_t *out)
+static int rop_leaf_294(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_YieldEvent((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2], (PyValueBorrow){.bits = in[3]});
     if (r == 0) {
@@ -3855,7 +3835,7 @@ static int rop_leaf_296(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_297(const uint64_t *in, uint64_t *out)
+static int rop_leaf_295(const uint64_t *in, uint64_t *out)
 {
     _PyInterpreterFrame * r = _PyRop_EnterGenerator((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (PyValue){.bits = in[3]});
     if (r != NULL) {
@@ -3869,7 +3849,7 @@ static int rop_leaf_297(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_298(const uint64_t *in, uint64_t *out)
+static int rop_leaf_296(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ClaimGenerator((PyThreadState *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     if (1) {
@@ -3879,7 +3859,7 @@ static int rop_leaf_298(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_299(const uint64_t *in, uint64_t *out)
+static int rop_leaf_297(const uint64_t *in, uint64_t *out)
 {
     _PyInterpreterFrame * r = _PyRop_EnterClaimed((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (PyValue){.bits = in[3]});
     if (1) {
@@ -3889,7 +3869,7 @@ static int rop_leaf_299(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_300(const uint64_t *in, uint64_t *out)
+static int rop_leaf_298(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_GeneratorReceiver((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -3899,7 +3879,7 @@ static int rop_leaf_300(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_301(const uint64_t *in, uint64_t *out)
+static int rop_leaf_299(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
@@ -3920,7 +3900,7 @@ static int rop_leaf_301(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_302(const uint64_t *in, uint64_t *out)
+static int rop_leaf_300(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
@@ -3941,7 +3921,7 @@ static int rop_leaf_302(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_303(const uint64_t *in, uint64_t *out)
+static int rop_leaf_301(const uint64_t *in, uint64_t *out)
 {
     _PyStatusValue r = _PyRop_SendStopEvent((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2], (PyValueBorrow){.bits = in[3]}, (PyValue){.bits = in[4]});
     if (r.status == 0) {
@@ -3959,7 +3939,7 @@ static int rop_leaf_303(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_304(const uint64_t *in, uint64_t *out)
+static int rop_leaf_302(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_SendExitEvent((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2]);
     if (r == 0) {
@@ -3976,7 +3956,7 @@ static int rop_leaf_304(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_305(const uint64_t *in, uint64_t *out)
+static int rop_leaf_303(const uint64_t *in, uint64_t *out)
 {
     bool r = PyValue_Is((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -3986,7 +3966,7 @@ static int rop_leaf_305(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_306(const uint64_t *in, uint64_t *out)
+static int rop_leaf_304(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_EqualStrings((uint32_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     if (1) {
@@ -3996,7 +3976,7 @@ static int rop_leaf_306(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_307(const uint64_t *in, uint64_t *out)
+static int rop_leaf_305(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_RichCompare((uint32_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     if ((r).bits != 0) {
@@ -4010,7 +3990,7 @@ static int rop_leaf_307(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_308(const uint64_t *in, uint64_t *out)
+static int rop_leaf_306(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_CompareTruth((uint32_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]});
     if (r > 0) {
@@ -4026,7 +4006,7 @@ static int rop_leaf_308(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_309(const uint64_t *in, uint64_t *out)
+static int rop_leaf_307(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ExactAnySet((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -4036,7 +4016,7 @@ static int rop_leaf_309(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_310(const uint64_t *in, uint64_t *out)
+static int rop_leaf_308(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ExactAnyDict((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -4046,7 +4026,7 @@ static int rop_leaf_310(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_311(const uint64_t *in, uint64_t *out)
+static int rop_leaf_309(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ExactSequence((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -4056,7 +4036,7 @@ static int rop_leaf_311(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_312(const uint64_t *in, uint64_t *out)
+static int rop_leaf_310(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_SetContains((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (r > 0) {
@@ -4072,7 +4052,7 @@ static int rop_leaf_312(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_313(const uint64_t *in, uint64_t *out)
+static int rop_leaf_311(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_DictContains((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (r > 0) {
@@ -4088,7 +4068,7 @@ static int rop_leaf_313(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_314(const uint64_t *in, uint64_t *out)
+static int rop_leaf_312(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_SequenceContains((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (r > 0) {
@@ -4104,7 +4084,7 @@ static int rop_leaf_314(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_315(const uint64_t *in, uint64_t *out)
+static int rop_leaf_313(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_ValueContains((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if (r > 0) {
@@ -4120,7 +4100,7 @@ static int rop_leaf_315(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_316(const uint64_t *in, uint64_t *out)
+static int rop_leaf_314(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_JoinText((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]);
     if ((r).bits != 0) {
@@ -4134,7 +4114,7 @@ static int rop_leaf_316(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_317(const uint64_t *in, uint64_t *out)
+static int rop_leaf_315(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_BuildInterpolation((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]}, (uint8_t)in[2]);
     if ((r).bits != 0) {
@@ -4148,7 +4128,7 @@ static int rop_leaf_317(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_318(const uint64_t *in, uint64_t *out)
+static int rop_leaf_316(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_BuildInterpolationFormat((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]}, (uint8_t)in[3]);
     if ((r).bits != 0) {
@@ -4162,7 +4142,7 @@ static int rop_leaf_318(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_319(const uint64_t *in, uint64_t *out)
+static int rop_leaf_317(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_BuildTemplate((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if ((r).bits != 0) {
@@ -4176,7 +4156,7 @@ static int rop_leaf_319(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_320(const uint64_t *in, uint64_t *out)
+static int rop_leaf_318(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_ConvertValue((uint32_t)in[0], (PyValueBorrow){.bits = in[1]});
     if ((r).bits != 0) {
@@ -4190,7 +4170,7 @@ static int rop_leaf_320(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_321(const uint64_t *in, uint64_t *out)
+static int rop_leaf_319(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_FormatPlain((PyValueBorrow){.bits = in[0]});
     if ((r).bits != 0) {
@@ -4204,7 +4184,7 @@ static int rop_leaf_321(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_322(const uint64_t *in, uint64_t *out)
+static int rop_leaf_320(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_FormatValue((PyValueBorrow){.bits = in[0]}, (PyValueBorrow){.bits = in[1]});
     if ((r).bits != 0) {
@@ -4218,7 +4198,7 @@ static int rop_leaf_322(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_323(const uint64_t *in, uint64_t *out)
+static int rop_leaf_321(const uint64_t *in, uint64_t *out)
 {
     bool r = PyValue_BoolCheck((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -4228,7 +4208,7 @@ static int rop_leaf_323(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_324(const uint64_t *in, uint64_t *out)
+static int rop_leaf_322(const uint64_t *in, uint64_t *out)
 {
     bool r = PyValue_IsTrue((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -4238,7 +4218,7 @@ static int rop_leaf_324(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_325(const uint64_t *in, uint64_t *out)
+static int rop_leaf_323(const uint64_t *in, uint64_t *out)
 {
     bool r = PyValue_IsNone((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -4248,7 +4228,7 @@ static int rop_leaf_325(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_326(const uint64_t *in, uint64_t *out)
+static int rop_leaf_324(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_NotNone((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -4258,7 +4238,7 @@ static int rop_leaf_326(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_327(const uint64_t *in, uint64_t *out)
+static int rop_leaf_325(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ExactInt((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -4268,7 +4248,7 @@ static int rop_leaf_327(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_328(const uint64_t *in, uint64_t *out)
+static int rop_leaf_326(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_IntNonzero((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -4278,7 +4258,7 @@ static int rop_leaf_328(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_329(const uint64_t *in, uint64_t *out)
+static int rop_leaf_327(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_StrNonempty((PyValueBorrow){.bits = in[0]});
     if (1) {
@@ -4288,7 +4268,7 @@ static int rop_leaf_329(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_330(const uint64_t *in, uint64_t *out)
+static int rop_leaf_328(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_ValueTruth((PyValueBorrow){.bits = in[0]});
     if (r > 0) {
@@ -4304,7 +4284,7 @@ static int rop_leaf_330(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_331(const uint64_t *in, uint64_t *out)
+static int rop_leaf_329(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_SlotTruth((PyValueBorrow){.bits = in[0]});
     if (r > 0) {
@@ -4320,7 +4300,7 @@ static int rop_leaf_331(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_332(const uint64_t *in, uint64_t *out)
+static int rop_leaf_330(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_BranchKeeps((uint32_t)in[0]);
     if (1) {
@@ -4330,7 +4310,7 @@ static int rop_leaf_332(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_333(const uint64_t *in, uint64_t *out)
+static int rop_leaf_331(const uint64_t *in, uint64_t *out)
 {
     _PyRop_BeginTruth((_PyFbUnary *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]});
     if (1) {
@@ -4339,7 +4319,7 @@ static int rop_leaf_333(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_334(const uint64_t *in, uint64_t *out)
+static int rop_leaf_332(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ValidatePlain((_PyFbUnary *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]});
     if (r) {
@@ -4351,7 +4331,7 @@ static int rop_leaf_334(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_335(const uint64_t *in, uint64_t *out)
+static int rop_leaf_333(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_ValidateSlot((_PyFbUnary *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]});
     if (r) {
@@ -4363,7 +4343,7 @@ static int rop_leaf_335(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_336(const uint64_t *in, uint64_t *out)
+static int rop_leaf_334(const uint64_t *in, uint64_t *out)
 {
     int r = _PyRop_JumpEvent((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (_PyInstr *)(uintptr_t)in[2]);
     if (r == 0) {
@@ -4380,7 +4360,7 @@ static int rop_leaf_336(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_337(const uint64_t *in, uint64_t *out)
+static int rop_leaf_335(const uint64_t *in, uint64_t *out)
 {
     bool r = _PyRop_GoesBack((_PyInstr *)(uintptr_t)in[0], (_PyInstr *)(uintptr_t)in[1]);
     if (1) {
@@ -4390,7 +4370,7 @@ static int rop_leaf_337(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_338(const uint64_t *in, uint64_t *out)
+static int rop_leaf_336(const uint64_t *in, uint64_t *out)
 {
     _PyRop_UnboundLocal((_PyInterpreterFrame *)(uintptr_t)in[0], (uint16_t)in[1]);
     if (1) {
@@ -4400,7 +4380,7 @@ static int rop_leaf_338(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_339(const uint64_t *in, uint64_t *out)
+static int rop_leaf_337(const uint64_t *in, uint64_t *out)
 {
     _PyRop_RotateHomes((_PyInterpreterFrame *)(uintptr_t)in[0], (void *)(uintptr_t)in[1]);
     if (1) {
@@ -4409,7 +4389,7 @@ static int rop_leaf_339(const uint64_t *in, uint64_t *out)
     return -1;
 }
 
-static int rop_leaf_340(const uint64_t *in, uint64_t *out)
+static int rop_leaf_338(const uint64_t *in, uint64_t *out)
 {
     PyValue r = _PyRop_TupleAlloc((size_t)in[0]);
     if ((r).bits != 0) {
@@ -4493,278 +4473,276 @@ static const _RopLeaf rop_leaves[] = {
     {"call_descriptor_o", rop_leaf_66, 4},
     {"call_descriptor_noargs", rop_leaf_67, 4},
     {"init_result_error", rop_leaf_68, 1},
-    {"previous_frame", rop_leaf_69, 1},
-    {"depart", rop_leaf_70, 2},
-    {"retire_frame", rop_leaf_71, 2},
-    {"frame.Unobserved", rop_leaf_72, 2},
-    {"drain_finalizers", rop_leaf_73, 1},
-    {"retire_frame_empty", rop_leaf_74, 2},
-    {"leave_activation", rop_leaf_75, 2},
-    {"python_target_held", rop_leaf_76, 4},
-    {"push_python_held", rop_leaf_77, 5},
-    {"call_native_observed_held", rop_leaf_78, 5},
-    {"retire_failed_held", rop_leaf_79, 4},
-    {"hold_kwargs", rop_leaf_80, 2},
-    {"retire_failed_held_ex", rop_leaf_81, 5},
-    {"star_tuple", rop_leaf_82, 4},
-    {"push_python_ex", rop_leaf_83, 8},
-    {"call_native_ex", rop_leaf_84, 6},
-    {"call_event_ex", rop_leaf_85, 6},
-    {"call_native_observed_ex", rop_leaf_86, 7},
-    {"kwargs_pending", rop_leaf_87, 1},
-    {"new_kwargs", rop_leaf_88, 1},
-    {"classify_call_kw", rop_leaf_89, 4},
-    {"plan_fits", rop_leaf_90, 5},
-    {"push_plan", rop_leaf_91, 5},
-    {"not_python_callable", rop_leaf_92, 1},
-    {"plan_generator", rop_leaf_93, 5},
-    {"py_callable_ex", rop_leaf_94, 1},
-    {"not_py_callable_ex", rop_leaf_95, 1},
-    {"classify_call_ex", rop_leaf_96, 4},
-    {"make_cell", rop_leaf_97, 1},
-    {"cell_get", rop_leaf_98, 1},
-    {"cell_swap", rop_leaf_99, 2},
-    {"cell_empty", rop_leaf_100, 1},
-    {"unbound_cell", rop_leaf_101, 2},
-    {"load_from_dict_cell", rop_leaf_102, 4},
-    {"is_stop_iteration", rop_leaf_103, 1},
-    {"stop_iteration_value", rop_leaf_104, 1},
-    {"is_stop_async_iteration", rop_leaf_105, 1},
-    {"end_async_for_event", rop_leaf_106, 3},
-    {"with_exit_call", rop_leaf_107, 3},
-    {"with_exit_bound", rop_leaf_108, 2},
-    {"tuple_track", rop_leaf_109, 1},
-    {"build_list", rop_leaf_110, 1},
-    {"build_set", rop_leaf_111, 1},
-    {"build_map", rop_leaf_112, 1},
-    {"set_add", rop_leaf_113, 2},
-    {"dict_put", rop_leaf_114, 3},
-    {"list_extend", rop_leaf_115, 2},
-    {"set_union", rop_leaf_116, 2},
-    {"dict_overlay", rop_leaf_117, 2},
-    {"merge_unique", rop_leaf_118, 3},
-    {"unpack_iterable", rop_leaf_119, 2},
-    {"tuple_items", rop_leaf_120, 2},
-    {"list_items", rop_leaf_121, 2},
-    {"unpack_star", rop_leaf_122, 2},
-    {"raise_args", rop_leaf_123, 2},
-    {"reraise_pending", rop_leaf_124, 3},
-    {"set_origin", rop_leaf_125, 2},
-    {"retire_failed_operand", rop_leaf_126, 2},
-    {"swap_handled", rop_leaf_127, 2},
-    {"restore_handled", rop_leaf_128, 2},
-    {"check_except_type", rop_leaf_129, 2},
-    {"exception_matches", rop_leaf_130, 2},
-    {"check_except_star_type", rop_leaf_131, 2},
-    {"group_match", rop_leaf_132, 4},
-    {"function_make", rop_leaf_133, 4},
-    {"intrinsic_unary", rop_leaf_134, 3},
-    {"intrinsic_import_star", rop_leaf_135, 2},
-    {"intrinsic_stopiteration", rop_leaf_136, 2},
-    {"intrinsic_binary", rop_leaf_137, 4},
-    {"intrinsic_attr", rop_leaf_138, 4},
-    {"value_getattr", rop_leaf_139, 2},
-    {"classify_getattr", rop_leaf_140, 4},
-    {"poly_shape_ready", rop_leaf_141, 2},
-    {"value_getset_read", rop_leaf_142, 2},
-    {"attr_frame_ready", rop_leaf_143, 2},
-    {"push_property", rop_leaf_144, 4},
-    {"push_getattribute", rop_leaf_145, 5},
-    {"attr_frame_claimable", rop_leaf_146, 3},
-    {"push_attr_frame", rop_leaf_147, 4},
-    {"poly_shape", rop_leaf_148, 3},
-    {"obj.GilBuilt", rop_leaf_149, 0},
-    {"classmethod_function", rop_leaf_150, 1},
-    {"poly_method", rop_leaf_151, 3},
-    {"value_getmethod", rop_leaf_152, 2},
-    {"classify_getmethod", rop_leaf_153, 4},
-    {"poly_method_ready", rop_leaf_154, 2},
-    {"_PyEval_value_subscript", rop_leaf_155, 2},
-    {"value_set_item", rop_leaf_156, 3},
-    {"value_del_item", rop_leaf_157, 2},
-    {"value_binary_slice", rop_leaf_158, 3},
-    {"value_store_slice", rop_leaf_159, 4},
-    {"slice_from_parts", rop_leaf_160, 1},
-    {"push_getitem", rop_leaf_161, 4},
-    {"val.InlineIntKey", rop_leaf_162, 1},
-    {"compact_ascii_str", rop_leaf_163, 1},
-    {"str_in_bounds", rop_leaf_164, 2},
-    {"list_item_ref", rop_leaf_165, 2},
-    {"ascii_char", rop_leaf_166, 2},
-    {"unicode_ascii_char", rop_leaf_167, 2},
-    {"dict_subscript_slot", rop_leaf_168, 1},
-    {"dict_assign_slot", rop_leaf_169, 1},
-    {"dict_first_probe", rop_leaf_170, 2},
-    {"list_slice", rop_leaf_171, 2},
-    {"dict_store", rop_leaf_172, 3},
-    {"classify_getitem", rop_leaf_173, 3},
-    {"classify_setitem", rop_leaf_174, 3},
-    {"open_iter", rop_leaf_175, 3},
-    {"generic_step", rop_leaf_176, 4},
-    {"enter_for_generator", rop_leaf_177, 3},
-    {"claim_for_generator", rop_leaf_178, 2},
-    {"enter_for_claimed", rop_leaf_179, 3},
-    {"stop_iteration_event", rop_leaf_180, 5},
-    {"iter_by_index", rop_leaf_181, 1},
-    {"iter_self", rop_leaf_182, 1},
-    {"exact_list_iter", rop_leaf_183, 1},
-    {"exact_range_iter", rop_leaf_184, 1},
-    {"val.CursorIsVacant", rop_leaf_185, 1},
-    {"exact_generator_iter", rop_leaf_186, 1},
-    {"has_iternext_value", rop_leaf_187, 1},
-    {"list_step_item", rop_leaf_188, 2},
-    {"indexed_step", rop_leaf_189, 2},
-    {"slot_step", rop_leaf_190, 3},
-    {"validate_gen_method", rop_leaf_191, 1},
-    {"new_iter_generator", rop_leaf_192, 3},
-    {"close_completed_receiver", rop_leaf_193, 1},
-    {"arith.SameBool", rop_leaf_194, 2},
-    {"arith.FoldFromEnd", rop_leaf_195, 2},
-    {"arith.SubChecked", rop_leaf_196, 2},
-    {"arith.MulChecked", rop_leaf_197, 2},
-    {"arith.NegChecked", rop_leaf_198, 1},
-    {"arith.LshiftChecked", rop_leaf_199, 2},
-    {"arith.RshiftScaled", rop_leaf_200, 2},
-    {"arith.FloorDivChecked", rop_leaf_201, 2},
-    {"arith.ModScaled", rop_leaf_202, 2},
-    {"arith.IntToDouble", rop_leaf_203, 1},
-    {"arith.SubDoubles", rop_leaf_204, 2},
-    {"arith.MulDoubles", rop_leaf_205, 2},
-    {"arith.DivDoubles", rop_leaf_206, 2},
-    {"arith.NegDouble", rop_leaf_207, 1},
-    {"arith.EqDoubles", rop_leaf_208, 2},
-    {"arith.LtDoubles", rop_leaf_209, 2},
-    {"arith.LeDoubles", rop_leaf_210, 2},
-    {"arith.DoubleNonzero", rop_leaf_211, 1},
-    {"concat_text", rop_leaf_212, 2},
-    {"extension_applies", rop_leaf_213, 3},
-    {"find_extension", rop_leaf_214, 4},
-    {"is_none", rop_leaf_215, 1},
-    {"tick", rop_leaf_216, 1},
-    {"backoff", rop_leaf_217, 1},
-    {"install", rop_leaf_218, 3},
-    {"retire_failed_call", rop_leaf_219, 1},
-    {"retire_failed_call.srcs", rop_leaf_220, 1},
-    {"list_append", rop_leaf_221, 2},
-    {"restore_exception", rop_leaf_222, 4},
-    {"box_float", rop_leaf_223, 1},
-    {"branch_event", rop_leaf_224, 4},
-    {"poll", rop_leaf_225, 3},
-    {"frame.HasSelf", rop_leaf_226, 1},
-    {"frame.SelfOperand", rop_leaf_227, 2},
-    {"dict_readable_unlocked", rop_leaf_228, 1},
-    {"obj.HeapTypeFlag", rop_leaf_229, 0},
-    {"obj.TypeSubclassFlag", rop_leaf_230, 0},
-    {"obj.BaseExceptionFlag", rop_leaf_231, 0},
-    {"obj.DictKeysGeneral", rop_leaf_232, 0},
-    {"obj.DictKeysUnicode", rop_leaf_233, 0},
-    {"obj.DictWatcherMask", rop_leaf_234, 0},
-    {"obj.FrameCreated", rop_leaf_235, 0},
-    {"obj.FrameSuspendedYieldFrom", rop_leaf_236, 0},
-    {"obj.FrameSuspendedYieldFromLocked", rop_leaf_237, 0},
-    {"obj.GenClaimBound", rop_leaf_238, 0},
-    {"obj.ShapesBuilt", rop_leaf_239, 0},
-    {"frame.HeaderWords", rop_leaf_240, 0},
-    {"val.BothInlineInt", rop_leaf_241, 2},
-    {"val.BothInlineFloat", rop_leaf_242, 2},
-    {"val.FloatOperands", rop_leaf_243, 2},
-    {"val.IsTaggedIndex", rop_leaf_244, 1},
-    {"val.IntScaled", rop_leaf_245, 1},
-    {"val.FromIntScaled", rop_leaf_246, 1},
-    {"val.IntIndex", rop_leaf_247, 1},
-    {"val.AsDouble", rop_leaf_248, 1},
-    {"val.IsObject", rop_leaf_249, 1},
-    {"val.AsObject", rop_leaf_250, 1},
-    {"val.FromObject", rop_leaf_251, 1},
-    {"val.Present", rop_leaf_252, 1},
-    {"val.FloatWord", rop_leaf_253, 1},
-    {"val.DoubleWord", rop_leaf_254, 1},
-    {"val.TruthObject", rop_leaf_255, 2},
-    {"val.UntagIndex", rop_leaf_256, 1},
-    {"val.TagIndex", rop_leaf_257, 1},
-    {"val.None", rop_leaf_258, 0},
-    {"val.IntOutsideInline", rop_leaf_259, 1},
-    {"val.FromInlineInt", rop_leaf_260, 1},
-    {"val.OwnerPresent", rop_leaf_261, 1},
-    {"load_global", rop_leaf_262, 2},
-    {"classify_global", rop_leaf_263, 4},
-    {"load_name", rop_leaf_264, 3},
-    {"no_locals", rop_leaf_265, 1},
-    {"load_build_class", rop_leaf_266, 2},
-    {"load_from_dict", rop_leaf_267, 4},
-    {"global_or_builtin_value", rop_leaf_268, 2},
-    {"store_name", rop_leaf_269, 4},
-    {"store_global", rop_leaf_270, 4},
-    {"delete_name", rop_leaf_271, 3},
-    {"delete_global", rop_leaf_272, 3},
-    {"setup_annotations", rop_leaf_273, 2},
-    {"import_name", rop_leaf_274, 6},
-    {"import_from", rop_leaf_275, 4},
-    {"multiply_wide", rop_leaf_276, 2},
-    {"lshift_wide", rop_leaf_277, 2},
-    {"float_power", rop_leaf_278, 2},
-    {"record_operands", rop_leaf_279, 3},
-    {"unary_op", rop_leaf_280, 2},
-    {"append_text", rop_leaf_281, 2},
-    {"value_length", rop_leaf_282, 1},
-    {"type_has_flag", rop_leaf_283, 2},
-    {"match_class", rop_leaf_284, 4},
-    {"retire_sources", rop_leaf_285, 1},
-    {"match_keys", rop_leaf_286, 2},
-    {"frame.InstrumentationCurrent", rop_leaf_287, 2},
-    {"frame.ObservingCurrent", rop_leaf_288, 2},
-    {"resume_polls", rop_leaf_289, 1},
-    {"instrument_if_stale", rop_leaf_290, 3},
-    {"observe_if_stale", rop_leaf_291, 3},
-    {"resume_event", rop_leaf_292, 4},
-    {"get_awaitable", rop_leaf_293, 2},
-    {"get_aiter", rop_leaf_294, 2},
-    {"get_anext", rop_leaf_295, 1},
-    {"yield_event", rop_leaf_296, 4},
-    {"enter_generator", rop_leaf_297, 4},
-    {"claim_generator", rop_leaf_298, 3},
-    {"enter_claimed", rop_leaf_299, 4},
-    {"generator_receiver", rop_leaf_300, 1},
-    {"send_virtual", rop_leaf_301, 2},
-    {"send_step", rop_leaf_302, 5},
-    {"send_stop_event", rop_leaf_303, 5},
-    {"send_exit_event", rop_leaf_304, 3},
-    {"val.Same", rop_leaf_305, 2},
-    {"equal_strings", rop_leaf_306, 3},
-    {"value_compare", rop_leaf_307, 3},
-    {"value_compare_truth", rop_leaf_308, 3},
-    {"exact_any_set", rop_leaf_309, 1},
-    {"exact_any_dict", rop_leaf_310, 1},
-    {"exact_sequence", rop_leaf_311, 1},
-    {"set_contains", rop_leaf_312, 2},
-    {"dict_contains", rop_leaf_313, 2},
-    {"sequence_contains", rop_leaf_314, 2},
-    {"value_contains", rop_leaf_315, 2},
-    {"join_text", rop_leaf_316, 1},
-    {"build_interpolation", rop_leaf_317, 3},
-    {"build_interpolation_format", rop_leaf_318, 4},
-    {"build_template", rop_leaf_319, 2},
-    {"convert_value", rop_leaf_320, 2},
-    {"format_plain", rop_leaf_321, 1},
-    {"format_value", rop_leaf_322, 2},
-    {"val.ExactBool", rop_leaf_323, 1},
-    {"val.BoolIsTrue", rop_leaf_324, 1},
-    {"val.ExactNone", rop_leaf_325, 1},
-    {"val.NotNone", rop_leaf_326, 1},
-    {"exact_int", rop_leaf_327, 1},
-    {"int_nonzero", rop_leaf_328, 1},
-    {"str_nonempty", rop_leaf_329, 1},
-    {"value_truth", rop_leaf_330, 1},
-    {"slot_truth", rop_leaf_331, 1},
-    {"branch_keeps", rop_leaf_332, 1},
-    {"begin_truth", rop_leaf_333, 2},
-    {"validate_plain", rop_leaf_334, 2},
-    {"validate_slot", rop_leaf_335, 2},
-    {"jump_event", rop_leaf_336, 3},
-    {"goes_back", rop_leaf_337, 2},
-    {"unbound_local", rop_leaf_338, 2},
-    {"rotate_homes", rop_leaf_339, 2},
-    {"alloc_Tuple", rop_leaf_340, 1},
+    {"retire_frame", rop_leaf_69, 2},
+    {"frame.Unobserved", rop_leaf_70, 2},
+    {"drain_finalizers", rop_leaf_71, 1},
+    {"retire_frame_empty", rop_leaf_72, 2},
+    {"leave_activation", rop_leaf_73, 2},
+    {"python_target_held", rop_leaf_74, 4},
+    {"push_python_held", rop_leaf_75, 5},
+    {"call_native_observed_held", rop_leaf_76, 5},
+    {"retire_failed_held", rop_leaf_77, 4},
+    {"hold_kwargs", rop_leaf_78, 2},
+    {"retire_failed_held_ex", rop_leaf_79, 5},
+    {"star_tuple", rop_leaf_80, 4},
+    {"push_python_ex", rop_leaf_81, 8},
+    {"call_native_ex", rop_leaf_82, 6},
+    {"call_event_ex", rop_leaf_83, 6},
+    {"call_native_observed_ex", rop_leaf_84, 7},
+    {"kwargs_pending", rop_leaf_85, 1},
+    {"new_kwargs", rop_leaf_86, 1},
+    {"classify_call_kw", rop_leaf_87, 4},
+    {"plan_fits", rop_leaf_88, 5},
+    {"push_plan", rop_leaf_89, 5},
+    {"not_python_callable", rop_leaf_90, 1},
+    {"plan_generator", rop_leaf_91, 5},
+    {"py_callable_ex", rop_leaf_92, 1},
+    {"not_py_callable_ex", rop_leaf_93, 1},
+    {"classify_call_ex", rop_leaf_94, 4},
+    {"make_cell", rop_leaf_95, 1},
+    {"cell_get", rop_leaf_96, 1},
+    {"cell_swap", rop_leaf_97, 2},
+    {"cell_empty", rop_leaf_98, 1},
+    {"unbound_cell", rop_leaf_99, 2},
+    {"load_from_dict_cell", rop_leaf_100, 4},
+    {"is_stop_iteration", rop_leaf_101, 1},
+    {"stop_iteration_value", rop_leaf_102, 1},
+    {"is_stop_async_iteration", rop_leaf_103, 1},
+    {"end_async_for_event", rop_leaf_104, 3},
+    {"with_exit_call", rop_leaf_105, 3},
+    {"with_exit_bound", rop_leaf_106, 2},
+    {"tuple_track", rop_leaf_107, 1},
+    {"build_list", rop_leaf_108, 1},
+    {"build_set", rop_leaf_109, 1},
+    {"build_map", rop_leaf_110, 1},
+    {"set_add", rop_leaf_111, 2},
+    {"dict_put", rop_leaf_112, 3},
+    {"list_extend", rop_leaf_113, 2},
+    {"set_union", rop_leaf_114, 2},
+    {"dict_overlay", rop_leaf_115, 2},
+    {"merge_unique", rop_leaf_116, 3},
+    {"unpack_iterable", rop_leaf_117, 2},
+    {"tuple_items", rop_leaf_118, 2},
+    {"list_items", rop_leaf_119, 2},
+    {"unpack_star", rop_leaf_120, 2},
+    {"raise_args", rop_leaf_121, 2},
+    {"reraise_pending", rop_leaf_122, 3},
+    {"set_origin", rop_leaf_123, 2},
+    {"retire_failed_operand", rop_leaf_124, 2},
+    {"swap_handled", rop_leaf_125, 2},
+    {"restore_handled", rop_leaf_126, 2},
+    {"check_except_type", rop_leaf_127, 2},
+    {"exception_matches", rop_leaf_128, 2},
+    {"check_except_star_type", rop_leaf_129, 2},
+    {"group_match", rop_leaf_130, 4},
+    {"function_make", rop_leaf_131, 4},
+    {"intrinsic_unary", rop_leaf_132, 3},
+    {"intrinsic_import_star", rop_leaf_133, 2},
+    {"intrinsic_stopiteration", rop_leaf_134, 2},
+    {"intrinsic_binary", rop_leaf_135, 4},
+    {"intrinsic_attr", rop_leaf_136, 4},
+    {"value_getattr", rop_leaf_137, 2},
+    {"classify_getattr", rop_leaf_138, 4},
+    {"poly_shape_ready", rop_leaf_139, 2},
+    {"value_getset_read", rop_leaf_140, 2},
+    {"attr_frame_ready", rop_leaf_141, 2},
+    {"push_property", rop_leaf_142, 4},
+    {"push_getattribute", rop_leaf_143, 5},
+    {"attr_frame_claimable", rop_leaf_144, 3},
+    {"push_attr_frame", rop_leaf_145, 4},
+    {"poly_shape", rop_leaf_146, 3},
+    {"obj.GilBuilt", rop_leaf_147, 0},
+    {"classmethod_function", rop_leaf_148, 1},
+    {"poly_method", rop_leaf_149, 3},
+    {"value_getmethod", rop_leaf_150, 2},
+    {"classify_getmethod", rop_leaf_151, 4},
+    {"poly_method_ready", rop_leaf_152, 2},
+    {"_PyEval_value_subscript", rop_leaf_153, 2},
+    {"value_set_item", rop_leaf_154, 3},
+    {"value_del_item", rop_leaf_155, 2},
+    {"value_binary_slice", rop_leaf_156, 3},
+    {"value_store_slice", rop_leaf_157, 4},
+    {"slice_from_parts", rop_leaf_158, 1},
+    {"push_getitem", rop_leaf_159, 4},
+    {"val.InlineIntKey", rop_leaf_160, 1},
+    {"compact_ascii_str", rop_leaf_161, 1},
+    {"str_in_bounds", rop_leaf_162, 2},
+    {"list_item_ref", rop_leaf_163, 2},
+    {"ascii_char", rop_leaf_164, 2},
+    {"unicode_ascii_char", rop_leaf_165, 2},
+    {"dict_subscript_slot", rop_leaf_166, 1},
+    {"dict_assign_slot", rop_leaf_167, 1},
+    {"dict_first_probe", rop_leaf_168, 2},
+    {"list_slice", rop_leaf_169, 2},
+    {"dict_store", rop_leaf_170, 3},
+    {"classify_getitem", rop_leaf_171, 3},
+    {"classify_setitem", rop_leaf_172, 3},
+    {"open_iter", rop_leaf_173, 3},
+    {"generic_step", rop_leaf_174, 4},
+    {"enter_for_generator", rop_leaf_175, 3},
+    {"claim_for_generator", rop_leaf_176, 2},
+    {"enter_for_claimed", rop_leaf_177, 3},
+    {"stop_iteration_event", rop_leaf_178, 5},
+    {"iter_by_index", rop_leaf_179, 1},
+    {"iter_self", rop_leaf_180, 1},
+    {"exact_list_iter", rop_leaf_181, 1},
+    {"exact_range_iter", rop_leaf_182, 1},
+    {"val.CursorIsVacant", rop_leaf_183, 1},
+    {"exact_generator_iter", rop_leaf_184, 1},
+    {"has_iternext_value", rop_leaf_185, 1},
+    {"list_step_item", rop_leaf_186, 2},
+    {"indexed_step", rop_leaf_187, 2},
+    {"slot_step", rop_leaf_188, 3},
+    {"validate_gen_method", rop_leaf_189, 1},
+    {"new_iter_generator", rop_leaf_190, 3},
+    {"close_completed_receiver", rop_leaf_191, 1},
+    {"arith.SameBool", rop_leaf_192, 2},
+    {"arith.FoldFromEnd", rop_leaf_193, 2},
+    {"arith.SubChecked", rop_leaf_194, 2},
+    {"arith.MulChecked", rop_leaf_195, 2},
+    {"arith.NegChecked", rop_leaf_196, 1},
+    {"arith.LshiftChecked", rop_leaf_197, 2},
+    {"arith.RshiftScaled", rop_leaf_198, 2},
+    {"arith.FloorDivChecked", rop_leaf_199, 2},
+    {"arith.ModScaled", rop_leaf_200, 2},
+    {"arith.IntToDouble", rop_leaf_201, 1},
+    {"arith.SubDoubles", rop_leaf_202, 2},
+    {"arith.MulDoubles", rop_leaf_203, 2},
+    {"arith.DivDoubles", rop_leaf_204, 2},
+    {"arith.NegDouble", rop_leaf_205, 1},
+    {"arith.EqDoubles", rop_leaf_206, 2},
+    {"arith.LtDoubles", rop_leaf_207, 2},
+    {"arith.LeDoubles", rop_leaf_208, 2},
+    {"arith.DoubleNonzero", rop_leaf_209, 1},
+    {"concat_text", rop_leaf_210, 2},
+    {"extension_applies", rop_leaf_211, 3},
+    {"find_extension", rop_leaf_212, 4},
+    {"is_none", rop_leaf_213, 1},
+    {"tick", rop_leaf_214, 1},
+    {"backoff", rop_leaf_215, 1},
+    {"install", rop_leaf_216, 3},
+    {"retire_failed_call", rop_leaf_217, 1},
+    {"retire_failed_call.srcs", rop_leaf_218, 1},
+    {"list_append", rop_leaf_219, 2},
+    {"restore_exception", rop_leaf_220, 4},
+    {"box_float", rop_leaf_221, 1},
+    {"branch_event", rop_leaf_222, 4},
+    {"poll", rop_leaf_223, 3},
+    {"frame.HasSelf", rop_leaf_224, 1},
+    {"frame.SelfOperand", rop_leaf_225, 2},
+    {"dict_readable_unlocked", rop_leaf_226, 1},
+    {"obj.HeapTypeFlag", rop_leaf_227, 0},
+    {"obj.TypeSubclassFlag", rop_leaf_228, 0},
+    {"obj.BaseExceptionFlag", rop_leaf_229, 0},
+    {"obj.DictKeysGeneral", rop_leaf_230, 0},
+    {"obj.DictKeysUnicode", rop_leaf_231, 0},
+    {"obj.DictWatcherMask", rop_leaf_232, 0},
+    {"obj.FrameCreated", rop_leaf_233, 0},
+    {"obj.FrameSuspendedYieldFrom", rop_leaf_234, 0},
+    {"obj.FrameSuspendedYieldFromLocked", rop_leaf_235, 0},
+    {"obj.GenClaimBound", rop_leaf_236, 0},
+    {"obj.ShapesBuilt", rop_leaf_237, 0},
+    {"frame.HeaderWords", rop_leaf_238, 0},
+    {"val.BothInlineInt", rop_leaf_239, 2},
+    {"val.BothInlineFloat", rop_leaf_240, 2},
+    {"val.FloatOperands", rop_leaf_241, 2},
+    {"val.IsTaggedIndex", rop_leaf_242, 1},
+    {"val.IntScaled", rop_leaf_243, 1},
+    {"val.FromIntScaled", rop_leaf_244, 1},
+    {"val.IntIndex", rop_leaf_245, 1},
+    {"val.AsDouble", rop_leaf_246, 1},
+    {"val.IsObject", rop_leaf_247, 1},
+    {"val.AsObject", rop_leaf_248, 1},
+    {"val.FromObject", rop_leaf_249, 1},
+    {"val.Present", rop_leaf_250, 1},
+    {"val.FloatWord", rop_leaf_251, 1},
+    {"val.DoubleWord", rop_leaf_252, 1},
+    {"val.TruthObject", rop_leaf_253, 2},
+    {"val.UntagIndex", rop_leaf_254, 1},
+    {"val.TagIndex", rop_leaf_255, 1},
+    {"val.None", rop_leaf_256, 0},
+    {"val.IntOutsideInline", rop_leaf_257, 1},
+    {"val.FromInlineInt", rop_leaf_258, 1},
+    {"val.OwnerPresent", rop_leaf_259, 1},
+    {"load_global", rop_leaf_260, 2},
+    {"classify_global", rop_leaf_261, 4},
+    {"load_name", rop_leaf_262, 3},
+    {"no_locals", rop_leaf_263, 1},
+    {"load_build_class", rop_leaf_264, 2},
+    {"load_from_dict", rop_leaf_265, 4},
+    {"global_or_builtin_value", rop_leaf_266, 2},
+    {"store_name", rop_leaf_267, 4},
+    {"store_global", rop_leaf_268, 4},
+    {"delete_name", rop_leaf_269, 3},
+    {"delete_global", rop_leaf_270, 3},
+    {"setup_annotations", rop_leaf_271, 2},
+    {"import_name", rop_leaf_272, 6},
+    {"import_from", rop_leaf_273, 4},
+    {"multiply_wide", rop_leaf_274, 2},
+    {"lshift_wide", rop_leaf_275, 2},
+    {"float_power", rop_leaf_276, 2},
+    {"record_operands", rop_leaf_277, 3},
+    {"unary_op", rop_leaf_278, 2},
+    {"append_text", rop_leaf_279, 2},
+    {"value_length", rop_leaf_280, 1},
+    {"type_has_flag", rop_leaf_281, 2},
+    {"match_class", rop_leaf_282, 4},
+    {"retire_sources", rop_leaf_283, 1},
+    {"match_keys", rop_leaf_284, 2},
+    {"frame.InstrumentationCurrent", rop_leaf_285, 2},
+    {"frame.ObservingCurrent", rop_leaf_286, 2},
+    {"resume_polls", rop_leaf_287, 1},
+    {"instrument_if_stale", rop_leaf_288, 3},
+    {"observe_if_stale", rop_leaf_289, 3},
+    {"resume_event", rop_leaf_290, 4},
+    {"get_awaitable", rop_leaf_291, 2},
+    {"get_aiter", rop_leaf_292, 2},
+    {"get_anext", rop_leaf_293, 1},
+    {"yield_event", rop_leaf_294, 4},
+    {"enter_generator", rop_leaf_295, 4},
+    {"claim_generator", rop_leaf_296, 3},
+    {"enter_claimed", rop_leaf_297, 4},
+    {"generator_receiver", rop_leaf_298, 1},
+    {"send_virtual", rop_leaf_299, 2},
+    {"send_step", rop_leaf_300, 5},
+    {"send_stop_event", rop_leaf_301, 5},
+    {"send_exit_event", rop_leaf_302, 3},
+    {"val.Same", rop_leaf_303, 2},
+    {"equal_strings", rop_leaf_304, 3},
+    {"value_compare", rop_leaf_305, 3},
+    {"value_compare_truth", rop_leaf_306, 3},
+    {"exact_any_set", rop_leaf_307, 1},
+    {"exact_any_dict", rop_leaf_308, 1},
+    {"exact_sequence", rop_leaf_309, 1},
+    {"set_contains", rop_leaf_310, 2},
+    {"dict_contains", rop_leaf_311, 2},
+    {"sequence_contains", rop_leaf_312, 2},
+    {"value_contains", rop_leaf_313, 2},
+    {"join_text", rop_leaf_314, 1},
+    {"build_interpolation", rop_leaf_315, 3},
+    {"build_interpolation_format", rop_leaf_316, 4},
+    {"build_template", rop_leaf_317, 2},
+    {"convert_value", rop_leaf_318, 2},
+    {"format_plain", rop_leaf_319, 1},
+    {"format_value", rop_leaf_320, 2},
+    {"val.ExactBool", rop_leaf_321, 1},
+    {"val.BoolIsTrue", rop_leaf_322, 1},
+    {"val.ExactNone", rop_leaf_323, 1},
+    {"val.NotNone", rop_leaf_324, 1},
+    {"exact_int", rop_leaf_325, 1},
+    {"int_nonzero", rop_leaf_326, 1},
+    {"str_nonempty", rop_leaf_327, 1},
+    {"value_truth", rop_leaf_328, 1},
+    {"slot_truth", rop_leaf_329, 1},
+    {"branch_keeps", rop_leaf_330, 1},
+    {"begin_truth", rop_leaf_331, 2},
+    {"validate_plain", rop_leaf_332, 2},
+    {"validate_slot", rop_leaf_333, 2},
+    {"jump_event", rop_leaf_334, 3},
+    {"goes_back", rop_leaf_335, 2},
+    {"unbound_local", rop_leaf_336, 2},
+    {"rotate_homes", rop_leaf_337, 2},
+    {"alloc_Tuple", rop_leaf_338, 1},
 };
 
 /* Rows with no wrapper:

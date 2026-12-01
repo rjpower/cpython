@@ -634,6 +634,9 @@ class Entry:
     # does not borrow: the frame it retires, closing every owner in its
     # slots; 0 if none
     dead_frame: int = 0
+    # It releases with no drain (`releases(nodrain)`): the finalizers its
+    # closes queue wait for a later drain point
+    nodrain: bool = False
     # An allocator row: the init field ("Layout.field") that it sets from
     # its size operand, its layout's `alloc(SYM sets(f))`
     sets: str | None = None
@@ -937,7 +940,9 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
                         and (x.kind is not RowKind.leaf or x.pure),
                         frame_args=any(is_args(p.type) for p in wired_params(x)),
                         new_frame=row_new_frame(x),
-                        dead_frame=row_dead_frame(x))
+                        dead_frame=row_dead_frame(x),
+                        nodrain=any(d.effect is Effect.releases and d.nodrain
+                                    for d in x.contract.effects))
         # A row lowered to machine code keeps its copy: the log compiler
         # folds constant operands and evaluates templates through it
         lowering = Lowering.MACHINE if name in MACHINE else Lowering.CALL
@@ -1305,7 +1310,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
                   f'{call}, {eval_}, {len(e.tests)}, {tests_text(e.tests)}, {int(e.tests_decide)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
-                  f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {e.dead_frame}, '
+                  f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {e.dead_frame}, {int(e.nodrain)}, '
                   f'{sets_text(e.sets)}, '
                   f'{len(e.requires)}, {requires_text(e.requires)}, '
                   f'{len(e.ensures)}, {ensures_text(e.ensures)}, '

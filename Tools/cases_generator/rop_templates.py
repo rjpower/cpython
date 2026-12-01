@@ -81,6 +81,7 @@ class Code(enum.IntEnum):
     # (retire_failed_call over a list of operands)
     RETIRE = 25
     EVICT = 26      # dst = the owner of home aux (own.Evict), which is left vacant: a local too
+    SLOT = 27       # dst = the frame index of home operand aux (frame.Slot), a constant of the word
     # Terminators
     CHECK = 16      # cf.Check args[0]: continue, else restart (a guard before the word)
     BRANCH = 17     # cf.Branch args[0]: edges aux (true), aux + 1 (false)
@@ -554,6 +555,11 @@ class Builder:
             if not self.low.is_span_operand(name):
                 return [self.unsupported(f"val.Count of {name}, which is not a span operand")]
             return [Op(Code.COUNT, dst=dst, aux=self.operand(name), rep="SIZE")]
+        if callee == "frame.Slot":
+            return [Op(Code.SLOT, dst=dst, aux=self.operand(args[0].name), rep=rep)]
+        if callee == rop_check.FRAME_DEPARTED:
+            # The departing frame's own value: the trace's frame of the level
+            return [Op(Code.VIEW, dst=dst, args=[self.arg(args[0])], rep=rep)]
         if callee == rop_check.FRAME_ALLOCATE:
             # The new frame of an inlined call (rop_trace_ops.BUILTIN_COPIES)
             return [Op(Code.OP, rop_trace_ops.op_id(callee), dst,
@@ -1155,7 +1161,8 @@ def static_values(tpl: Template, inp: ContractInput) -> set[int]:
                 if op.dst == NO_VALUE or op.dst in static:
                     continue
                 ok = False
-                if op.code in (Code.CONST, Code.VIEW, Code.RECIPE, Code.FB_LOAD, Code.COUNT):
+                if op.code in (Code.CONST, Code.VIEW, Code.RECIPE, Code.FB_LOAD, Code.COUNT,
+                               Code.SLOT):
                     ok = all(is_static(a) for a in op.args)
                 elif op.code is Code.OP and op.op in inp.pure:
                     ok = all(is_static(a) for a in op.args)

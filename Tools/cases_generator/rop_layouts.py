@@ -361,7 +361,10 @@ def access_type(kind: FieldType, indexed: bool) -> Type | None:
         to = kind.to if isinstance(kind, PtrKind) else kind.of
         if isinstance(to, ArrayKind):
             return element_type(to.element) if indexed else None
-        return None if indexed else LayoutType(to.name)
+        if indexed:
+            return None
+        # A link to a frame (Frame.previous, Thread.current_frame) is a frame
+        return HandleType(Handle.Frame) if frame_link(kind) else LayoutType(to.name)
     if indexed:
         return None
     if isinstance(kind, WordKind):
@@ -399,7 +402,16 @@ def store_types(kind: FieldType) -> tuple[Type, Type] | None:
         return o, WrapType(Wrap.Maybe, o) if kind.optional else o
     if isinstance(kind, (ScalarType, HandleType)):
         return kind, ScalarType(Scalar.Unit)
+    if frame_link(kind):
+        return HandleType(Handle.Frame), ScalarType(Scalar.Unit)
     return None
+
+
+def frame_link(kind: FieldType) -> bool:
+    """A borrowed pointer to a frame: the frame transitions
+    (lib/thread.rop) read and write it as a Frame"""
+    return (isinstance(kind, PtrKind) and not kind.own and isinstance(kind.to, LayoutRef)
+            and kind.to.name == HANDLE_LAYOUTS[Handle.Frame])
 
 
 def init_type(kind: FieldType) -> Type | None:

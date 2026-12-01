@@ -323,10 +323,9 @@ check_committed(const flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap 
 }
 
 /* The push that defines frame value v: v, the result of a push (an op
- * whose declared result is a NewFrame), or for __init__'s cleanup shim,
- * which push_init pushes under the initializer's frame it returns, the
- * push_init whose frame's previous v loads; _PyTRACE_NO_REF for another
- * value */
+ * whose declared result is a NewFrame), or for a frame that a binder
+ * pushed under the one it returns (__init__'s cleanup shim), the push
+ * whose frame's previous v loads; _PyTRACE_NO_REF for another value */
 static _PyTraceRef
 push_of(const _PyTraceIR *ir, _PyTraceRef v)
 {
@@ -336,7 +335,7 @@ push_of(const _PyTraceIR *ir, _PyTraceRef v)
     }
     if (ins->op == _PyTRACE_OP_obj_LoadField && ins->field == _PyTRACE_FIELD_Frame_previous) {
         _PyTraceRef child = _PyTraceV_obj_LoadField_of(ir, v).obj;
-        if (ir->ins[child].op == _PyTRACE_OP_leaf_push_init) {
+        if (_PyTrace_Ops[ir->ins[child].op].new_frame) {
             return child;
         }
     }

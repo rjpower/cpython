@@ -210,7 +210,14 @@ COUNT = "val.Count"
 # frame.Allocate %t, %n: a frame of n slots on thread t's arena, whose
 # space a dominating frame.Space proved (rop_verify)
 FRAME_ALLOCATE = "frame.Allocate"
-SPECIAL_PRIMITIVES = frozenset((UNWRAP, CANDIDATE, COUNT, FRAME_ALLOCATE))
+# frame.Departed %f: the frame, which has left the thread's chain, as the
+# DeadFrame its retirement spends (frame.Depart's result); its C binding
+# marks a baseline unit's departure (IR_DEPARTED)
+FRAME_DEPARTED = "frame.Departed"
+# The macro of an enter's links, which rop_expand.flatten expands before
+# every `frame.Enter` (lib/thread.rop)
+ENTER_LINKS = "frame.EnterLinks"
+SPECIAL_PRIMITIVES = frozenset((UNWRAP, CANDIDATE, COUNT, FRAME_ALLOCATE, FRAME_DEPARTED))
 
 
 @dataclass(frozen=True, slots=True)
@@ -3115,6 +3122,13 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int,
             c.report(e.args[1].span, scope.definition, f"{e.callee}: "
                      f"{expr_text(e.args[1])} is {type_text(n)}, not an integer")
         return T(Handle.NewFrame)
+    if e.callee == FRAME_DEPARTED:
+        if len(e.args) != 1:
+            c.report(e.span, scope.definition, f"{e.callee} takes 1 operand, not "
+                     f"{len(e.args)}")
+        else:
+            expect(c, scope, e.args[0], T(Handle.Frame), block, i)
+        return T(Handle.DeadFrame)
     prim = PRIMITIVES.get(e.callee)
     if prim is not None:
         if len(e.args) != len(prim.params):

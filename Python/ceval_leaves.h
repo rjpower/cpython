@@ -290,24 +290,6 @@ _PyRop_GeneratorFrame(_PyInterpreterFrame *frame)
     return frame->owner == FRAME_OWNED_BY_GENERATOR;
 }
 
-static inline _PyInterpreterFrame *
-_PyRop_PreviousFrame(_PyInterpreterFrame *frame)
-{
-    return frame->previous;
-}
-
-static inline _PyInterpreterFrame *
-_PyRop_Depart(PyThreadState *tstate, _PyInterpreterFrame *frame)
-{
-    assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
-    assert(tstate->current_frame == frame);
-    DTRACE_FUNCTION_RETURN();
-    _Py_LeaveRecursiveCallPy(tstate);
-    // GH-99729: the frame is unlinked before it is cleared
-    tstate->current_frame = frame->previous;
-    return frame;
-}
-
 static inline void
 _PyRop_LeaveActivation(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {

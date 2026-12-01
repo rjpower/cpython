@@ -1655,11 +1655,6 @@ extern primitive val.CallerOf(%f: Frame)
   effects(reads)
   pending;
 
-leaf @unlink(%t: Thread, %f: Frame)
-  -> DeadFrame
-  effects(writes(*))
-  pending;
-
 leaf @retire_frame(%t: Thread, %d: DeadFrame)
   -> Unit
   effects(releases)
@@ -1684,10 +1679,9 @@ arm py.R.Ordinary split select(thread_frame)
   exits(return)
 {
 ^entry:
-  call.Leaf @mark_departure() : Unit
   %v = own.Take value : O
   %caller = val.CallerOf %frame : Frame
-  %d = call.Leaf @unlink(%thread, %frame) : DeadFrame
+  %d = frame.Depart %thread, %frame : DeadFrame
   call.Leaf @retire_frame(%thread, %d) : Unit
   %h = call.Leaf @deliver(%caller, %v) : Head
   frame.Publish {} retire [] at py.R.Delivered
@@ -1739,14 +1733,14 @@ TRANSFER_CASES = [
     ('resume on another exit',
      '  cf.Exit exit(%v)',
      '  cf.Exit exit(%v) resume py.K.Returned', [
-         (110, 3, 'R.External', "an arm's exit enter or yield names its resume point (exit enter(c) resume P, exit yield(v) resume P), and no other exit does"),
-         (110, 3, 'R.External', 'point K.Returned is not a point of R'),
+         (104, 3, 'R.External', "an arm's exit enter or yield names its resume point (exit enter(c) resume P, exit yield(v) resume P), and no other exit does"),
+         (104, 3, 'R.External', 'point K.Returned is not a point of R'),
      ]),
     ('select twice in a dimension',
      'arm py.R.External split select(entry_frame)',
      'arm py.R.External split select(entry_frame, thread_frame)', [
          (32, 1, 'R', 'selection (entry_frame) is admitted by 0 arms; exactly one admits it'),
-         (103, 1, 'R.External', 'select names two members of dimension frame; one holds'),
+         (97, 1, 'R.External', 'select names two members of dimension frame; one holds'),
      ]),
     ('select gap',
      'arm py.R.External split select(entry_frame)',
@@ -1757,29 +1751,29 @@ TRANSFER_CASES = [
     ('transfer case that is no exit',
      'cases(return(%f: Frame, %h: Head), raise(%e: Err))',
      'cases(back(%f: Frame, %h: Head), raise(%e: Err))', [
-         (65, 9, 'gen_return', 'case back of a transfer row names the exit its callee performs (one of: jump, branch, return, redirect, exit, raise)'),
-         (96, 3, 'R.Generator', 'call.Leaf @gen_return at t.rop:96 has no edge for back'),
-         (96, 41, 'R.Generator', 'call.Leaf @gen_return at t.rop:96: gen_return has no case return (cases: back, raise)'),
+         (60, 9, 'gen_return', 'case back of a transfer row names the exit its callee performs (one of: jump, branch, return, redirect, exit, raise)'),
+         (90, 3, 'R.Generator', 'call.Leaf @gen_return at t.rop:90 has no edge for back'),
+         (90, 41, 'R.Generator', 'call.Leaf @gen_return at t.rop:90: gen_return has no case return (cases: back, raise)'),
      ]),
     ('transfer case payload',
      'cases(return(%f: Frame, %h: Head), raise(%e: Err))',
      'cases(return(%f: Frame), raise(%e: Err))', [
-         (65, 9, 'gen_return', 'case return: cf.Exit return carries (Frame, Head)'),
-         (96, 49, 'R.Generator', 'edge return -> Returned takes 2 arguments, not 1 (payload 1 + 0 given)'),
+         (60, 9, 'gen_return', 'case return: cf.Exit return carries (Frame, Head)'),
+         (90, 49, 'R.Generator', 'edge return -> Returned takes 2 arguments, not 1 (payload 1 + 0 given)'),
      ]),
     ('transfer edge with a statement',
      '^Returned(%f: Frame, %h: Head):\n  cf.Exit return(%f, %h)',
      '^Returned(%f: Frame, %h: Head):\n  call.Leaf @mark_departure() : Unit\n  cf.Exit return(%f, %h)', [
-         (96, 41, 'R.Generator', "call.Leaf @gen_return at t.rop:96: edge return: the callee performs exit return, so Returned is entered by this edge only and is exactly `cf.Exit return(...)` of the case's payload"),
+         (90, 41, 'R.Generator', "call.Leaf @gen_return at t.rop:90: edge return: the callee performs exit return, so Returned is entered by this edge only and is exactly `cf.Exit return(...)` of the case's payload"),
      ]),
     ('transfer edge to another exit',
      ', raise ^Failed\n^Returned(',
      ', raise ^Returned\n^Returned(', [
-         (89, 3, 'R.Generator', 'declared exit raise is not reached'),
-         (96, 41, 'R.Generator', "call.Leaf @gen_return at t.rop:96: edge return: the callee performs exit return, so Returned is entered by this edge only and is exactly `cf.Exit return(...)` of the case's payload"),
-         (96, 59, 'R.Generator', "call.Leaf @gen_return at t.rop:96: edge raise: the callee performs exit raise, so Returned is entered by this edge only and is exactly `cf.Exit raise(...)` of the case's payload"),
-         (96, 66, 'R.Generator', 'edge raise -> Returned takes 2 arguments, not 1 (payload 1 + 0 given)'),
-         (99, 2, 'R.Generator', 'block Failed is unreachable'),
+         (83, 3, 'R.Generator', 'declared exit raise is not reached'),
+         (90, 41, 'R.Generator', "call.Leaf @gen_return at t.rop:90: edge return: the callee performs exit return, so Returned is entered by this edge only and is exactly `cf.Exit return(...)` of the case's payload"),
+         (90, 59, 'R.Generator', "call.Leaf @gen_return at t.rop:90: edge raise: the callee performs exit raise, so Returned is entered by this edge only and is exactly `cf.Exit raise(...)` of the case's payload"),
+         (90, 66, 'R.Generator', 'edge raise -> Returned takes 2 arguments, not 1 (payload 1 + 0 given)'),
+         (93, 2, 'R.Generator', 'block Failed is unreachable'),
      ]),
     ('defined before the child returns',
      '  %c = call.Leaf @push_python(%thread, fn, a) : NewFrame\n',
@@ -1792,21 +1786,16 @@ TRANSFER_CASES = [
      '  -> NewFrame\n  effects(writes(*), releases)\n  spends(fn)', [
          (29, 3, 'K.Exact', 'points: exit enter resume K.Returned: K.Returned lists a in spent, but a is intact'),
      ]),
-    ('return unpinned',
-     '  call.Leaf @mark_departure() : Unit\n  %v = own.Take value : O\n  %caller',
-     '  %v = own.Take value : O\n  %caller', [
-         (84, 3, 'R.Ordinary', 'control: cf.Exit return releases the departing frame, whose departure is not marked on this path: call mark_departure() first'),
-     ]),
     ('transfer unpinned',
      '  call.Leaf @mark_departure() : Unit\n  %v = own.Take value : O\n  call.Leaf @gen_return',
      '  %v = own.Take value : O\n  call.Leaf @gen_return', [
-         (97, 3, 'R.Generator', 'control: cf.Exit return releases the departing frame, whose departure is not marked on this path: call mark_departure() first'),
+         (91, 3, 'R.Generator', 'control: cf.Exit return releases the departing frame, whose departure is not marked on this path: call mark_departure() first'),
      ]),
     ('transfer leaves an owner',
      '  call.Leaf @gen_return(%thread, %v) -> return',
      '  %fv = frame.Use value : B\n  %w = own.Dup %fv : O\n  call.Leaf @gen_return(%thread, %v) -> return', [
-         (100, 3, 'R.Generator', 'ownership: cf.Exit return leaves w (made by own.Dup fv at t.rop:97) unaccounted'),
-         (102, 3, 'R.Generator', 'ownership: cf.Raise leaves w (made by own.Dup fv at t.rop:97) unaccounted'),
+         (94, 3, 'R.Generator', 'ownership: cf.Exit return leaves w (made by own.Dup fv at t.rop:91) unaccounted'),
+         (96, 3, 'R.Generator', 'ownership: cf.Raise leaves w (made by own.Dup fv at t.rop:91) unaccounted'),
      ]),
 ]
 

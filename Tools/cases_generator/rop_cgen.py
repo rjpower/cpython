@@ -23,7 +23,7 @@ from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CRe
                          PcRole, Slot, Wrap)
 from rop_check import (ElementRef, arm_elements, operand_tests, refined_lists,
                        is_span_of_sources)
-from rop_check import COLD_EXITS, FRAME_ALLOCATE, TAKE_RANGE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
+from rop_check import COLD_EXITS, FRAME_ALLOCATE, FRAME_DEPARTED, TAKE_RANGE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
 from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        flat_stmts, reachable, successors,
                        Cases, Debt, Each, Edge, Encoding, Exit, Family, Operand, Extern, Goto, Guard,
@@ -897,6 +897,8 @@ class ArmLowerer:
                 return have.arg
             if e.callee == FRAME_ALLOCATE:
                 return HandleType(Handle.NewFrame)
+            if e.callee == FRAME_DEPARTED:
+                return HandleType(Handle.DeadFrame)
             if e.callee in rop_layouts.FIELD_OPS:
                 return self.field_op_type(e)
             x = self.program.externs.get(e.callee)
@@ -1369,6 +1371,10 @@ class ArmLowerer:
         if e.callee == FRAME_ALLOCATE:
             t, n = (self.expr_text(a) for a in e.args)
             return f"_PyThreadState_PushFrameUnchecked({t}, (int)({n}))"
+        if e.callee == FRAME_DEPARTED:
+            # Its DTrace probe reads the departing frame's pc
+            self.escape()
+            return f"IR_DEPARTED({self.expr_text(e.args[0])})"
         if e.callee == "frame.Use":
             (arg,) = e.args
             assert isinstance(arg, Name)
@@ -2142,7 +2148,8 @@ class ArmLowerer:
                       else "this_instr")
             self.emit(f"PROCESS_ERROR_AT({ingress}, {self.points[point.name]}, {origin});")
         elif t.kind == "enter":
-            self.emit(f"ROP_ENTER({self.expr(t.args[0])}, {self.resume_slot(t)});")
+            # The links are frame.EnterLinks's, which the flat graph ran
+            self.emit(f"ROP_ENTER({self.expr(t.args[0])});")
         elif t.kind == "yield":
             macro = "ROP_YIELD_FROM" if self.arm.family in DELEGATING_FAMILIES else "ROP_YIELD"
             self.emit(f"{macro}({self.expr(t.args[0])}, {self.resume_slot(t)});")

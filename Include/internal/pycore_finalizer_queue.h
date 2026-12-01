@@ -42,18 +42,23 @@ extern "C" {
  * consume its arguments; the entry releases them after the call. */
 typedef void (*_PyFinalizerCall)(PyObject *a, PyObject *b);
 
+/* A push from a release never runs its entry: Python never runs inside a
+ * release, even when the queue's array cannot grow.  An entry that does not
+ * fit goes to the spill, which links it through its own object and needs no
+ * memory: a dying GC object's finalize entry, a weakref callback.  Another
+ * entry goes to the thread's reserve, a fixed array allocated with the
+ * thread state; when that is full too, the entry is lost: it keeps its
+ * references for good and never runs, and the next drain reports the count
+ * as an unraisable MemoryError.  That needs memory exhaustion and a burst
+ * beyond the reserve.  With no thread state, an entry runs where
+ * it is made, as upstream: none of the thread's frames runs. */
+
 /* Queue a finalize entry for op, a dying object whose count is zero and
  * whose type has tp_finalize: op is resurrected, and the entry holds the
  * count.  The caller returns from its deallocator at once, as after a
  * resurrection; the drain runs the finalizer and drops the count, and the
- * deallocator that runs then goes on without queueing again.  -1 if the
- * queue cannot grow: op is unchanged, and the caller finalizes it the
- * upstream way. */
-extern int _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op);
-
-/* Queue a finalize entry for op, which is alive: the entry takes a new
- * reference.  The cyclic collector's path for unreachable objects. */
-extern void _PyFinalizerQueue_PushFinalize(PyThreadState *tstate, PyObject *op);
+ * deallocator that runs then goes on without queueing again. */
+extern void _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op);
 
 /* Queue a weakref callback: callback(ref).  Steals both references. */
 extern void _PyFinalizerQueue_PushCallback(PyThreadState *tstate,
@@ -64,6 +69,15 @@ extern void _PyFinalizerQueue_PushCallback(PyThreadState *tstate,
 PyAPI_FUNC(void) _PyFinalizerQueue_PushCall(PyThreadState *tstate,
                                             _PyFinalizerCall fn,
                                             PyObject *a, PyObject *b);
+
+/* The cyclic collector's pushes, at a safe point: an entry that the array
+ * has no room for runs in place.  A finalize entry for op, which is alive
+ * and unreachable: the entry takes a new reference.  A weakref callback,
+ * stealing both references. */
+extern void _PyFinalizerQueue_PushFinalize(PyThreadState *tstate, PyObject *op);
+extern void _PyFinalizerQueue_PushCollectedCallback(PyThreadState *tstate,
+                                                    PyObject *ref,
+                                                    PyObject *callback);
 
 /* Whether op is the object whose finalize entry the drain is releasing:
  * its deallocator goes on without queueing again.  Needed for an object
@@ -79,7 +93,8 @@ _PyFinalizerQueue_IsReleasing(PyThreadState *tstate, PyObject *op)
  * points call it only when something is queued. */
 PyAPI_FUNC(void) _PyFinalizerQueue_Drain(PyThreadState *tstate) _Py_COLD_FUNCTION;
 
-/* Whether tstate's queue has entries to run */
+/* Whether tstate's queue has entries to run, spilled entries, or lost ones
+ * to report */
 static inline bool
 _PyFinalizerQueue_Pending(PyThreadState *tstate)
 {
@@ -167,6 +182,12 @@ extern int _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit,
  * to the end of tstate's queue. */
 extern void _PyFinalizerQueue_Adopt(PyThreadState *tstate,
                                     PyThreadState *other);
+
+/* The entries the reserve holds */
+#define _PyFinalizerQueue_RESERVE_SIZE 64
+
+/* Set up tstate's queue, with its reserve when memory allows */
+extern void _PyFinalizerQueue_Init(PyThreadState *tstate);
 
 /* Free the queue's storage when tstate is freed.  PyThreadState_Clear()
  * and interpreter_clear() drained it last; an entry queued after that goes

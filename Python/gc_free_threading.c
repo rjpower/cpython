@@ -1624,7 +1624,7 @@ queue_weakref_callbacks(struct collection_state *state)
         PyWeakReference *wr = (PyWeakReference *)op;
         PyObject *callback = wr->wr_callback;
         _PyObject_ASSERT(op, callback != NULL);
-        _PyFinalizerQueue_PushCallback(tstate, op, Py_NewRef(callback));
+        _PyFinalizerQueue_PushCollectedCallback(tstate, op, Py_NewRef(callback));
     }
 }
 

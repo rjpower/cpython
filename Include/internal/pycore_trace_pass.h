@@ -421,9 +421,8 @@ _PyTraceEmit_Facts(const _PyTraceEmitter *em)
 /* The builtin arithmetic on constants, as the backend computes it: 1 with
  * *out, or 0 for another op */
 PyAPI_FUNC(int) _PyTraceFold_Builtin(int op, uint8_t rep, int64_t a, int64_t b, int64_t *out);
-/* A row's out-of-line copy on args: 0 with *ret, or -1 if it has none or
- * its operands do not fit the registers */
-PyAPI_FUNC(int) _PyTraceFold_CallRow(int op, const uint64_t *args, int nargs, _PyTraceRet *ret);
+/* A row's evaluation adapter on args: 0 with *ret, or -1 if it has no copy */
+PyAPI_FUNC(int) _PyTraceFold_CallRow(int op, const uint64_t *args, _PyTraceRet *ret);
 
 /* trace_mem.c: the load rules, and what the emitter notes of each
  * instruction it appends */

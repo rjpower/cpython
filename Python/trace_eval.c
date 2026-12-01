@@ -215,7 +215,7 @@ eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int
         return 0;
     }
     _PyTraceRet ret;
-    if (_PyTraceFold_CallRow(op->op, args, n, &ret) < 0) {
+    if (_PyTraceFold_CallRow(op->op, args, &ret) < 0) {
         return eval_refuse(e, "%s has no out-of-line copy", _PyTrace_Ops[op->op].name);
     }
     *index = ret.index;

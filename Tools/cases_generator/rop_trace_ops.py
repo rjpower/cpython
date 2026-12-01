@@ -56,6 +56,23 @@ How a copy passes what is more than a word:
   after the call (`out_size` 8, no struct).  Only a followed case reads
   it: a case not followed whose second word is an owner leaves the trace
   through a path the compiler refuses.
+
+The log compiler's fold and evaluation mode never call a copy through a
+function-pointer cast.  Each row with a copy has an evaluation adapter,
+`_PyTraceRet _PyTraceEval_N(const uint64_t *args)`, which the op table names
+(`_PyTraceOpInfo.eval`) and which converts operand k, a word `args[k]`, to the
+copy's parameter k and calls the copy with its real signature
+(adapter_lines).  Its operand k has the rep of the table's `args[k]`:
+
+- an integer: a cast of the word to the parameter's C type;
+- a pointer: the word as an address, cast to the parameter's pointer type;
+- a double: the word's bits as a double (`_PyTrace_BitsDouble`);
+- a PyValue or PyValueBorrow: the word as `bits`;
+- a struct: the word is the address of its slot, passed as the copy's
+  `const T *`;
+- the out slot, the last operand: the word is the slot's address, passed as
+  the copy's `T *out_slot`;
+- a span is a result only: its adapter returns what the copy returns.
 """
 
 import enum
@@ -256,10 +273,38 @@ def builtin_copy_lines(copy: BuiltinCopy, index: int) -> list[str]:
     """The C of a built-in op's out-of-line copy: case 0, the result"""
     params = [f"{c} a{k}" for k, c in enumerate(copy.ctypes)]
     args = [f"a{k}" if c.endswith("*") else f"(int)a{k}" for k, c in enumerate(copy.ctypes)]
-    return [f"static _PyTraceRet",
+    return ["Py_NO_INLINE static _PyTraceRet",
             f"_PyTraceRow_{index}({', '.join(params)})", "{",
             f"    {copy.ret} r = {copy.symbol}({', '.join(args)});",
             f"    return (_PyTraceRet){{0, {payload_c(copy.ret, 'r')}}};", "}"]
+
+
+def adapter_operand(ctype: str, k: int, is_struct: bool) -> str:
+    """The C of the copy's parameter k, from the word args[k]"""
+    word = f"args[{k}]"
+    if is_struct:
+        return f"(const {ctype} *)(uintptr_t){word}"
+    if ctype in ("PyValue", "PyValueBorrow"):
+        return f"({ctype}){{{word}}}"
+    if ctype == "double":
+        return f"_PyTrace_BitsDouble({word})"
+    if ctype.endswith("*"):
+        return f"({ctype})(uintptr_t){word}"
+    return f"({ctype}){word}"
+
+
+def adapter_lines(copy: RowCopy | BuiltinCopy, index: int) -> list[str]:
+    """The C of the evaluation adapter of copy `index` (the module docstring)"""
+    if isinstance(copy, BuiltinCopy):
+        operands = [adapter_operand(c, k, False) for k, c in enumerate(copy.ctypes)]
+    else:
+        operands = [adapter_operand(c, k, bool(copy.structs & (1 << k)))
+                    for k, c in enumerate(copy.ctypes)]
+        if copy.slot is not None:
+            operands.append(f"({copy.slot} *)(uintptr_t)args[{len(copy.ctypes)}]")
+    body = ", ".join(operands)
+    return ["static _PyTraceRet", f"_PyTraceEval_{index}(const uint64_t *args)", "{",
+            f"    return _PyTraceRow_{index}({body});", "}"]
 
 
 @dataclass(frozen=True)
@@ -455,7 +500,7 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
         # The payload of a case, which the row writes through its last parameter
         payload = next((c.params[0].type for c in cases if c.params), None)
         out_ctype = c_type(payload, program.layouts) if payload is not None else None
-    lines = [f"static _PyTraceRet",
+    lines = ["Py_NO_INLINE static _PyTraceRet",
              f"_PyTraceRow_{index}({', '.join(params) or 'void'})", "{"]
     # The out parameter: the slot for a struct or a second payload word,
     # else a local
@@ -1186,14 +1231,16 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         lines = (builtin_copy_lines(copy, i) if isinstance(copy, BuiltinCopy)
                  else copy_lines(copy, program, i))
         out.write("\n".join(lines) + "\n\n")
+        out.write("\n".join(adapter_lines(copy, i)) + "\n\n")
     out.write("const _PyTraceOpInfo _PyTrace_Ops[_PyTRACE_OP_COUNT] = {\n")
     nwords = field_words(program)
     for e in entries:
         call = f"(const void *)_PyTraceRow_{e.copy}" if e.copy is not None else "NULL"
+        eval_ = f"_PyTraceEval_{e.copy}" if e.copy is not None else "NULL"
         out.write(f'    [{op_id(e.name)}] = {{"{e.name}", _PyTRACE_LOWER_{e.lowering.name}, '
                   f'{int(e.test_only)}, {len(e.args)}, {len(e.cases)}, {reps_text(e.args)}, '
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
-                  f'{call}, {len(e.tests)}, {tests_text(e.tests)}, {int(e.tests_decide)}, '
+                  f'{call}, {eval_}, {len(e.tests)}, {tests_text(e.tests)}, {int(e.tests_decide)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
                   f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {e.dead_frame}, '
                   f'{sets_text(e.sets)}, '

@@ -882,6 +882,27 @@ class TestFoldTests(unittest.TestCase):
 
 
 @unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
+class FoldRowTests(unittest.TestCase):
+    """A pure row on constants folds through its evaluation adapter, whatever
+    order its integer and double operands come in"""
+
+    def test_a_row_of_an_integer_and_doubles_folds(self):
+        # leaf.float_value(op, x, y): an integer operand, then two doubles
+        NB_MULTIPLY, NB_SUBTRACT = 5, 10
+        for op, x, y, want in ((NB_MULTIPLY, 1.5, 2.0, 3.0), (NB_SUBTRACT, 1.25, 1.75, -0.5)):
+            with self.subTest(op=op):
+                out = optimize([I("trace.Const", imm=op, rep="i64"),
+                                I("trace.Const", imm=x, rep="f64"),
+                                I("trace.Const", imm=y, rep="f64"),
+                                I("leaf.float_value", 0, 1, 2),
+                                I("trace.Result", 3, imm=0), I("trace.Return")])
+                self.assertIsNone(out["verify_after"], out)
+                self.assertEqual(out["stats"]["folds"], 1)
+                const = out["instructions"][0]
+                self.assertEqual(const["op"], "trace.Const")
+                self.assertEqual(backend.f64(const["imm"]), want)
+
+
 class PartialTestTests(unittest.TestCase):
     """compact_ascii_str tests more than its facts state (an exact str):
     the facts that its operand has do not fold it to true"""

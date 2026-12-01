@@ -59,39 +59,16 @@ _PyTraceFold_Builtin(int op, uint8_t rep, int64_t a, int64_t b, int64_t *out)
     return 0;
 }
 
-/* A row's out-of-line copy called with its operands: integers in order in
- * the integer registers and doubles in order in the vector registers, as
- * the SysV ABI passes the row's C parameters, whatever their order */
-typedef _PyTraceRet (*row_thunk)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
-                                 double, double, double, double,
-                                 double, double, double, double);
-
+/* A row called through its evaluation adapter, which converts each operand
+ * word to the copy's C parameter (rop_trace_ops.adapter_lines) */
 int
-_PyTraceFold_CallRow(int op, const uint64_t *args, int nargs, _PyTraceRet *ret)
+_PyTraceFold_CallRow(int op, const uint64_t *args, _PyTraceRet *ret)
 {
     const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
-    if (info->call == NULL) {
+    if (info->eval == NULL) {
         return -1;
     }
-    uint64_t g[6] = {0};
-    double x[8] = {0};
-    int ng = 0, nx = 0;
-    for (int i = 0; i < nargs; i++) {
-        if (info->args[i] == _PyTRACE_REP_F64) {
-            if (nx == 8) {
-                return -1;
-            }
-            memcpy(&x[nx++], &args[i], sizeof(double));
-        }
-        else {
-            if (ng == 6) {
-                return -1;
-            }
-            g[ng++] = args[i];
-        }
-    }
-    *ret = ((row_thunk)info->call)(g[0], g[1], g[2], g[3], g[4], g[5],
-                                   x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]);
+    *ret = info->eval(args);
     return 0;
 }
 
@@ -122,7 +99,7 @@ fold_const(const _PyTraceIR *ir, int op, const _PyTraceRef *args, int nargs,
         return 1;
     }
     _PyTraceRet ret;
-    if (_PyTraceFold_CallRow(op, v, nargs, &ret) < 0) {
+    if (_PyTraceFold_CallRow(op, v, &ret) < 0) {
         return 0;
     }
     *index = ret.index;

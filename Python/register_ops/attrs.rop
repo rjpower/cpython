@@ -85,6 +85,7 @@ macro fb.AdaptBeforeUseSetattr(%f: Fb<Attr>, o: Src, %n: Name)
   cases(run(), cold changed(%t: Ticket<Attr>))
   effects(reads, writes(AttrEntry.*, Code.*, DictKeys.version, Function.version, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
@@ -716,6 +717,7 @@ macro fb.AdaptBeforeUseSuper(%f: Fb<Super>, %sup: B, %cls: B)
   cases(run(), cold changed(%t: Ticket<Super>))
   effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
@@ -737,6 +739,7 @@ macro fb.AdaptBeforeUseSuperExplicit(%f: Fb<Super>, %sup: B, %cls: B)
   cases(run(), cold changed(%t: Ticket<Super>))
   effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
@@ -968,6 +971,7 @@ macro fb.AdaptBeforeUseSuperMethod(%f: Fb<Super>, %sup: B, %cls: B)
   cases(run(), cold changed(%t: Ticket<Super>))
   effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
@@ -1057,6 +1061,7 @@ macro fb.AdaptBeforeUseSuperMethodExplicit(%f: Fb<Super>, %sup: B, %cls: B)
   cases(run(), cold changed(%t: Ticket<Super>))
   effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample

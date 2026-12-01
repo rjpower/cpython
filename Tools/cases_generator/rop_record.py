@@ -28,7 +28,7 @@ from rop_catalog import AccessMode, FieldKind, Handle, RowKind, Wrap
 from rop_check import CANDIDATE, Program, group_parts
 from rop_expand import flatten
 from rop_facts import SHAPE_IS
-from rop_model import (Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq,
+from rop_model import (ADAPTS_COUNTER, Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq,
                        HandleType, Let, Name, ScalarType, WrapType, flat_stmts, reachable,
                        successors, term_edges)
 
@@ -64,15 +64,12 @@ def read_operand(param_type: object) -> bool:
 
 
 def is_adaptation(macro) -> str | None:
-    """The case an adaptation macro leaves by when it changes nothing: a
-    macro that writes the word's feedback, with one case that is not cold
-    and has no payload.  Adaptation is never compiled (jit.md §6.3)."""
-    if macro is None or not isinstance(macro.result, Cases):
+    """The case an adaptation macro leaves by when it changes nothing, its
+    declared `adapts(quiet: case)`, which the checker holds to the body.
+    Adaptation is never compiled (jit.md §6.3)."""
+    if macro is None or macro.contract.adapts in (None, ADAPTS_COUNTER):
         return None
-    if not any(a.mode is AccessMode.write for a in macro.contract.feedback):
-        return None
-    quiet = [c for c in macro.result.cases if c.freq is not Freq.cold and not c.params]
-    return quiet[0].name if len(quiet) == 1 else None
+    return macro.contract.adapts
 
 
 def candidates(program: Program, arm: Arm) -> list[str]:

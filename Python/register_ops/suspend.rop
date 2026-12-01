@@ -441,6 +441,7 @@ macro fb.AdaptBeforeUseSend(%f: Fb<Iter>, %g: B, %v: B, %c: B)
   cases(run(), cold changed(%tk: Ticket<Iter>))
   effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample

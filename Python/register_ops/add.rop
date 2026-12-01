@@ -80,6 +80,7 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cases(run(), cold changed(%t: Ticket<Binary>))
   effects(reads, writes(BinaryEntry.descr, Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample

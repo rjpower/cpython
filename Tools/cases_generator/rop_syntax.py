@@ -21,7 +21,7 @@ from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, TestKind, Wrap)
-from rop_model import (Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (ADAPTS_COUNTER, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
@@ -863,6 +863,7 @@ class Parser:
             self.expect("feedback")
             self.expect("(")
             feedback = self.comma_list(")", self.access)
+        adapts = self.adapts() if exits is not True and feedback else None
         exit_names: tuple[str, ...] = ()
         if exits:
             self.expect("exits")
@@ -889,7 +890,21 @@ class Parser:
             self.expect("(")
             ensures = self.comma_list(")", self.edge_fact)
         return Contract(effects, feedback, exit_names, requires, ensures, borrows, spends,
-                        start.span, inits)
+                        start.span, inits, adapts)
+
+    def adapts(self) -> str | None:
+        """`adapts(quiet: case)` or `adapts(counter)`, after the feedback"""
+        if not self.accept("adapts"):
+            return None
+        self.expect("(")
+        if self.accept(ADAPTS_COUNTER):
+            role = ADAPTS_COUNTER
+        else:
+            self.expect("quiet")
+            self.expect(":")
+            role = self.ident("the quiet case").text
+        self.expect(")")
+        return role
 
     def effect(self) -> EffectDecl:
         effect, tok = self.enum_word(Effect, "an effect")

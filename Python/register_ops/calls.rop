@@ -753,6 +753,7 @@ macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
   effects(reads, writes(CallEntry.*, Code.*, Function.version, HeapType.*, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
@@ -1625,6 +1626,7 @@ macro fb.AdaptBeforeUseCallKw(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
   effects(reads, writes(CallEntry.*, Code.*, Function.version, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
@@ -2396,6 +2398,7 @@ macro fb.AdaptBeforeUseCallEx(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
   effects(reads, writes(CallEntry.*, Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample

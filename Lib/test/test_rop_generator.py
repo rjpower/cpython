@@ -1666,6 +1666,64 @@ def edited_products(filename: str, edits) -> "rop_generator.Products":
     return rop_generator.lower_all(program, rop_generator.number_arms(program))
 
 
+def edited_diagnostics(filename: str, old: str, new: str) -> list[str]:
+    """The checker's messages for the definitions with old replaced by new
+    once in filename"""
+    files = []
+    for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
+        text = path.read_text()
+        if path.name == filename:
+            assert old in text, old
+            text = text.replace(old, new, 1)
+        files.append(rop_syntax.parse(text, path.name))
+    return [f"{d.definition}: {d.message}" for d in rop_check.check(files).diagnostics]
+
+
+class AdaptationRoleTests(unittest.TestCase):
+    """The adaptation role is declared (`adapts(...)`), the checker holds it
+    to the body, and the record and the templates read it (jit.md §6.3)"""
+
+    ADD = "  feedback(read(entry), write(entry), write(handler))\n  adapts(quiet: run)\n"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = products().program
+
+    def test_the_record_and_templates_read_the_declaration(self):
+        adapting = {n for n, m in self.program.macros.items()
+                    if rop_record.is_adaptation(m) is not None}
+        self.assertIn("fb.AdaptBeforeUseAdd", adapting)
+        self.assertTrue(all(n.startswith("fb.AdaptBeforeUse") for n in adapting), adapting)
+        self.assertEqual({rop_record.is_adaptation(self.program.macros[n]) for n in adapting},
+                         {"run"})
+        self.assertEqual({n for n in self.program.externs
+                          if rop_templates.counter_only(self.program, n)}, {"tick", "backoff"})
+
+    def test_an_undeclared_adaptation_is_refused(self):
+        msgs = edited_diagnostics("add.rop", self.ADD,
+                                  "  feedback(read(entry), write(entry), write(handler))\n")
+        self.assertIn("fb.AdaptBeforeUseAdd: a macro that writes the word's feedback and "
+                      "leaves quietly by run adapts: declare adapts(quiet: run)", msgs)
+
+    def test_a_declaration_the_body_contradicts_is_refused(self):
+        msgs = edited_diagnostics("add.rop", self.ADD, self.ADD.replace("run)", "changed)"))
+        self.assertTrue(any(m.startswith("fb.AdaptBeforeUseAdd: adapts(quiet: changed)")
+                            for m in msgs), msgs)
+        msgs = edited_diagnostics("add.rop", self.ADD, self.ADD.replace(
+            "write(entry), write(handler)", "read(handler)"))
+        self.assertTrue(any(m.startswith("fb.AdaptBeforeUseAdd: adapts(quiet: run)")
+                            for m in msgs), msgs)
+
+    def test_a_counter_leaf_declares_it(self):
+        tick = "  feedback(read(counter), write(counter))\n  adapts(counter)\n"
+        msgs = edited_diagnostics("call.rop", tick, "  feedback(read(counter), write(counter))\n")
+        self.assertIn("tick: a leaf whose feedback is the word's counter alone schedules "
+                      "adaptation: declare adapts(counter)", msgs)
+        msgs = edited_diagnostics("call.rop", tick, tick.replace(
+            "read(counter), write(counter)", "read(counter), write(entry)"))
+        self.assertTrue(any(m.startswith("tick: adapts(counter) is a leaf's") for m in msgs), msgs)
+
+
 class TraceContractTests(unittest.TestCase):
     """Contracts the generator checks for the trace compiler (jit.md §3.2,
     §6.3): each requirement no value's facts state has a witness, each hot

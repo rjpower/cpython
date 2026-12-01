@@ -427,6 +427,7 @@ macro fb.AdaptBeforeUseIter(%f: Fb<Iter>, v: Src)
   cases(run(), cold changed(%tk: Ticket<Iter>))
   effects(reads, writes(Code.*, HeapType.*, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   cf.Goto ^Tick
@@ -469,6 +470,7 @@ macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
   cases(run(), cold changed(%tk: Ticket<Iter>))
   effects(reads, writes(Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   cf.Goto ^Tick

@@ -98,6 +98,7 @@ leaf @tick<K>(%f: Fb<K>)
   cases(quiet(), cold due())
   effects(reads, writes(Raw.*))
   feedback(read(counter), write(counter))
+  adapts(counter)
   c _PyFb_TickQuiet as bool_cases
   evidence(
     review: "Reviewed P2. ceval_macros.h: the old _SPECIALIZE_* ops' test and advance of the"
@@ -111,6 +112,7 @@ leaf @backoff<K>(%f: Fb<K>)
   -> Unit
   effects(writes(Raw.*))
   feedback(write(counter))
+  adapts(counter)
   c _PyRop_Backoff as unit
   evidence(
     review: "Reviewed P2. specialize.c unspecialize(): the counter takes"

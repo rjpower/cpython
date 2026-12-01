@@ -308,7 +308,7 @@ leaf @box(%v: Scaled51)
 leaf @tick<K>(%f: Fb<K>)
   cases(quiet(), due(%t: Ticket<K>))
   effects(reads, writes(*))
-  feedback(read(counter))
+  feedback(read(counter)) adapts(counter)
   pending;
 
 leaf @rotate_homes(%o: Enum<Op>, s: Span<Src>)

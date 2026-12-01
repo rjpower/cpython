@@ -659,6 +659,7 @@ macro fb.AdaptBeforeUseGetitem(%f: Fb<Item>, o: Src, k: Src)
   cases(run(), cold changed(%t: Ticket<Item>))
   effects(reads, writes(Code.*, Function.version, HeapType.*, ItemEntry.*, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
@@ -708,6 +709,7 @@ macro fb.AdaptBeforeUseSetitem(%f: Fb<Item>, o: Src, k: Src)
   cases(run(), cold changed(%t: Ticket<Item>))
   effects(reads, writes(Code.*, ItemEntry.*, Raw.*, Type.version))
   feedback(read(entry), write(entry), write(handler))
+  adapts(quiet: run)
 {
 ^entry:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample

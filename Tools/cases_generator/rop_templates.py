@@ -40,7 +40,7 @@ from rop_check import Program, expand_debts, expand_group
 from rop_expand import FlatGraph, c_name
 from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBER, IS_OBJECT,
                        IS_TAGGED_INDEX, PRESENT, EXACT_ANY_SET, FactT)
-from rop_model import (ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Block, BoolLit, Branch, Call, CallTerm,
+from rop_model import (ADAPTS_COUNTER, ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Block, BoolLit, Branch, Call, CallTerm,
                        Cases, Each, Edge, Exit, FieldRef, Freq, GuardedKind, Goto, Guard,
                        HandleType, InlineKind, Let, Macro, Name, Nat, Null, Operand, Publish,
                        Resume, ScalarType, SchemaType, SpanLit, Target, Type, WrapType, successors,
@@ -303,11 +303,10 @@ def result_kinds(x) -> dict[str, int]:
 
 
 def counter_only(program: Program, callee: str) -> bool:
-    """Whether a leaf's feedback is the word's counter alone (@tick): it
-    schedules adaptation and adapts nothing"""
+    """Whether a leaf declares `adapts(counter)` (@tick): it schedules
+    adaptation and adapts nothing"""
     x = program.externs.get(callee)
-    return (x is not None and x.kind is RowKind.leaf and bool(x.contract.feedback)
-            and all(a.field == "counter" for a in x.contract.feedback))
+    return x is not None and x.contract.adapts == ADAPTS_COUNTER
 
 
 def adaptation_ticks(program: Program, fg: FlatGraph) -> set[str]:

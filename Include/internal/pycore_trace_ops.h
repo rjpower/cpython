@@ -44,7 +44,6 @@ typedef enum {
     _PyTRACE_OP_trace_Arg,
     _PyTRACE_OP_trace_Result,
     _PyTRACE_OP_trace_Return,
-    _PyTRACE_OP_val_FromIntScaled,
     _PyTRACE_OP_arith_AddChecked,
     _PyTRACE_OP_leaf_box_i64,
     _PyTRACE_OP_leaf_binary_op_value,
@@ -281,6 +280,7 @@ typedef enum {
     _PyTRACE_OP_val_FloatOperands,
     _PyTRACE_OP_val_IsTaggedIndex,
     _PyTRACE_OP_val_IntScaled,
+    _PyTRACE_OP_val_FromIntScaled,
     _PyTRACE_OP_val_IntIndex,
     _PyTRACE_OP_val_AsDouble,
     _PyTRACE_OP_val_IsObject,
@@ -508,6 +508,7 @@ enum {
 #define _PyTRACE_MAX_TESTS 2
 #define _PyTRACE_MAX_REQUIRES 2
 #define _PyTRACE_MAX_ENSURES 3
+#define _PyTRACE_MAX_INVERSES 2
 #define _PyTRACE_FIELD_WORDS 2
 #define _PyTRACE_EXACT_TYPES 4
 

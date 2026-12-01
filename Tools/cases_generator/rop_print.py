@@ -519,6 +519,10 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
     lines += _contract(d.contract, False, False)
     if d.test:
         lines.append(_test_line(d.test, d.test_decides))
+    if d.inverses:
+        lines.append("  inverse(" + ", ".join(
+            i.of + (f".{i.case}" if i.case else "") + (f" -> {i.via}" if i.via else "")
+            for i in d.inverses) + ")")
     if d.c is None:
         return lines + ["  pending;"]
     lines.append(f"  c {d.c.symbol} as {d.c.convention}" + (" inline" if d.c.inline else ""))

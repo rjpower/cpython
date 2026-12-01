@@ -1444,6 +1444,87 @@ class MatchTests(unittest.TestCase):
                           ("other", None, True)])
 
 
+INVERSE = """\
+extern primitive val.Box(%s: Scaled51)
+  -> O
+  effects()
+  c box_c as value
+  evidence(review: "r", contract: "c");
+extern primitive val.Pick(%z: F64)
+  cases(hit(%v: O), cold absent())
+  effects()
+  c pick_c as bool_out_hit
+  evidence(review: "r", contract: "c");
+extern primitive arith.Widen(%a: Scaled51)
+  -> F64
+  effects()
+  c widen_c as scalar
+  evidence(review: "r", contract: "c");
+extern primitive val.Unbox(%v: B)
+  -> Scaled51
+  effects()
+  UNBOX
+  c unbox_c as scalar
+  evidence(review: "r", contract: "c");
+extern primitive val.Double(%v: B)
+  -> F64
+  effects()
+  inverse(val.Pick.hit, val.Box -> arith.Widen)
+  c double_c as scalar
+  evidence(review: "r", contract: "c");
+"""
+
+
+class InverseTests(unittest.TestCase):
+    """`inverse(...)`: a row of one operand that undoes its operand's
+    producer, which the trace compiler folds (jit.md §6.10)"""
+
+    def program(self, unbox):
+        return rop_check.check([rop_syntax.parse(INVERSE.replace("UNBOX", unbox), "i.rop"),
+                                LAYOUTS, *FACTS])
+
+    def test_the_table_carries_the_declared_inverses(self):
+        program = self.program("inverse(val.Box)")
+        self.assertEqual(program.diagnostics, ())
+        entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
+        self.assertEqual(entries["val.Unbox"].inverses, (("val.Box", None, None),))
+        self.assertEqual(entries["val.Double"].inverses,
+                         (("val.Pick", 0, None), ("val.Box", None, "arith.Widen")))
+        self.assertEqual(entries["val.Box"].inverses, ())
+
+    def test_the_numeric_rows_declare_their_inverses(self):
+        program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
+        self.assertEqual(entries["val.IntScaled"].inverses, (("val.FromIntScaled", None, None),))
+        self.assertEqual(entries["val.AsDouble"].inverses,
+                         (("val.FloatWord", 0, None),
+                          ("val.FromIntScaled", None, "arith.IntToDouble")))
+        self.assertEqual(entries["val.UntagIndex"].inverses, (("val.TagIndex", None, None),))
+
+    def test_the_clause_prints_as_parsed(self):
+        parsed = rop_syntax.parse(INVERSE.replace("UNBOX", ""), "i.rop")
+        row = [d for d in parsed.decls if getattr(d, "name", None) == "val.Double"][0]
+        text = printed(parsed, row)
+        self.assertIn("inverse(val.Pick.hit, val.Box -> arith.Widen)", text)
+        again = rop_syntax.parse(text, "i.rop").decls[0]
+        self.assertEqual(again.inverses, row.inverses)
+
+    def test_refusals(self):
+        cases = [
+            ("inverse(val.Nope)", "inverse: val.Nope is no extern row"),
+            ("inverse(val.Pick)", "inverse: val.Pick has cases; name the one that gives "
+             "the value"),
+            ("inverse(val.Pick.absent)", "inverse: val.Pick has no case absent with one "
+             "payload value"),
+            ("inverse(val.Pick.hit)", "inverse: val.Unbox gives Scaled51; the fold gives F64"),
+            ("inverse(val.Box -> val.Box)", "inverse: val.Box gives no scalar"),
+        ]
+        for clause, message in cases:
+            with self.subTest(clause=clause):
+                program = self.program(clause)
+                self.assertIn(message, [d.message for d in program.diagnostics])
+
+
 def locals_program(overs: str) -> "rop_check.Program":
     return rop_check.check([rop_syntax.parse(LOCALS.replace("OVERS", overs), "m.rop"), LAYOUTS, *FACTS])
 

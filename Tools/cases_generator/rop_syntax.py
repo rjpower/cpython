@@ -25,7 +25,7 @@ from rop_model import (Element, OperandTest, Refinement, GuardedKind, LOCALS, RE
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
-                       Goto, Graph, Guard, HandleType, Implication, Let, Locked, Macro, Match, Name,
+                       Goto, Graph, Guard, HandleType, Implication, Inverse, Let, Locked, Macro, Match, Name,
                        Nat, Null,
                        Param, PairType, Point, Publish, Result, Returns, RopError,
                        ScalarType, SchemaType, SchemaVar, SourceFile, SpanLit,
@@ -760,6 +760,10 @@ class Parser:
         result = self.result(schemas)
         contract = self.contract(exits=None, schemas=schemas)
         test, test_decides = self.test_clause()
+        inverses: tuple[Inverse, ...] = ()
+        if self.accept("inverse"):
+            self.expect("(")
+            inverses = self.nonempty(")", self.inverse)
         binding: CBinding | None = None
         if not self.accept("pending"):
             c = self.expect("c")
@@ -774,7 +778,18 @@ class Parser:
             binding = CBinding(symbol.text, convention.text, evidence, c.span, inline)
         self.expect(";")
         return Extern(kind, name.text, schemas, params, result, contract, test,
-                      binding, start.span, pure, test_decides)
+                      binding, start.span, pure, test_decides, inverses)
+
+    def inverse(self) -> Inverse:
+        """`dialect.Row`, `dialect.Row.case`, either `-> dialect.Row`"""
+        tok = self.qname()
+        parts = tok.text.split(".")
+        if len(parts) not in (2, 3):
+            raise self.error(f"inverse: '{tok.text}' is not a row or a row's case "
+                             "(dialect.Row or dialect.Row.case)", tok)
+        via = self.qname().text if self.accept("->") else None
+        return Inverse(".".join(parts[:2]), parts[2] if len(parts) == 3 else None, via,
+                       tok.span)
 
     def op_name(self, what: str) -> Tok:
         """`dialect.Name` of an operation row or macro"""

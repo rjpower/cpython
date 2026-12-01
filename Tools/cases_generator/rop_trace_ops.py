@@ -565,6 +565,9 @@ class Entry:
     fresh: bool = False         # case 0's payload is a new object (obj.Allocate)
     tests: tuple = ()           # its declared test facts (test_facts)
     tests_decide: bool = False  # the facts decide it: `test(...) decides`
+    # Its declared `inverse(...)` (row_inverses): (the producer's op, the
+    # case it follows or None, the op the fold applies or None)
+    inverses: tuple[tuple[str, int | None, str | None], ...] = ()
     requires: tuple = ()        # its required facts (row_requires)
     ensures: tuple = ()         # its result and case facts (row_ensures)
     # Its declared facts that the trace's facts cannot state (fact texts)
@@ -801,6 +804,27 @@ def test_facts(x: Extern) -> tuple[tuple[Fact, int, str | None], ...]:
     return tuple(facts)
 
 
+def row_inverses(x: Extern, program: Program) -> tuple[tuple[str, int | None, str | None], ...]:
+    """Row x's `inverse(...)` as (the producer's op, the index of the case
+    it follows or None, the op that x(P(v)) is of v or None: v itself)"""
+    out = []
+    for inv in x.inverses:
+        of = program.externs[inv.of]
+        ncase = case_names(of).index(inv.case) if inv.case is not None else None
+        via = row_op_name(program.externs[inv.via]) if inv.via is not None else None
+        out.append((row_op_name(of), ncase, via))
+    return tuple(out)
+
+
+def inverses_text(inverses) -> str:
+    if not inverses:
+        return "{{0}}"
+    return "{" + ", ".join(
+        f"{{{op_id(of)}, {0xFF if ncase is None else ncase:#x}, "
+        f"{op_id(via) if via is not None else '_PyTRACE_OP_COUNT'}}}"
+        for of, ncase, via in inverses) + "}"
+
+
 def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], list[str]]:
     """The ops, the out-of-line copies, and the rows that have no lowering"""
     entries: list[Entry] = []
@@ -839,7 +863,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         requires, unchecked_r = row_requires(x)
         ensures, unchecked_e = row_ensures(x)
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
-                        tests_decide=x.test_decides,
+                        tests_decide=x.test_decides, inverses=row_inverses(x, program),
                         requires=requires, ensures=ensures, unchecked=unchecked_r + unchecked_e,
                         sets=allocator_set(program, allocators.get(x.name)),
                         pure=not effects and not x.contract.feedback
@@ -999,6 +1023,7 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               f"#define _PyTRACE_MAX_TESTS {max(1, *(len(e.tests) for e in entries))}\n"
               f"#define _PyTRACE_MAX_REQUIRES {max(1, *(len(e.requires) for e in entries))}\n"
               f"#define _PyTRACE_MAX_ENSURES {max(1, *(len(e.ensures) for e in entries))}\n"
+              f"#define _PyTRACE_MAX_INVERSES {max(1, *(len(e.inverses) for e in entries))}\n"
               f"#define _PyTRACE_FIELD_WORDS {field_words(program)}\n"
               f"#define _PyTRACE_EXACT_TYPES {len(exact_types(program))}\n\n"
               "#endif  /* !Py_INTERNAL_TRACE_OPS_H */\n")
@@ -1209,7 +1234,8 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{len(e.requires)}, {requires_text(e.requires)}, '
                   f'{len(e.ensures)}, {ensures_text(e.ensures)}, '
                   f'{e.structs:#x}, {size_text(e.struct)}, {size_text(e.out)}, '
-                  f'{e.held[0]}, {e.held[1]}}},\n')
+                  f'{e.held[0]}, {e.held[1]}, '
+                  f'{len(e.inverses)}, {inverses_text(e.inverses)}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
               "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")

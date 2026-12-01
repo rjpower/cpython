@@ -710,29 +710,6 @@ _PyTraceB_trace_Return(void)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_Return, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
 }
 
-typedef struct { _PyTraceRef s; } _PyTraceV_val_FromIntScaled;
-static inline _PyTraceV_val_FromIntScaled
-_PyTraceV_val_FromIntScaled_from(const _PyTraceIns *ins, const _PyTraceRef *x)
-{
-    _PyTraceView_Check(ins, _PyTRACE_OP_val_FromIntScaled, 1, 1);
-    return (_PyTraceV_val_FromIntScaled){x[0]};
-}
-static inline _PyTraceV_val_FromIntScaled
-_PyTraceV_val_FromIntScaled_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
-{
-    return _PyTraceV_val_FromIntScaled_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyTraceV_val_FromIntScaled
-_PyTraceV_val_FromIntScaled_of(const _PyTraceIR *ir, uint32_t k)
-{
-    return _PyTraceV_val_FromIntScaled_in(ir, &ir->ins[k]);
-}
-static inline _PyTraceNode
-_PyTraceB_val_FromIntScaled(_PyTraceRef s)
-{
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_val_FromIntScaled, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {s}};
-}
-
 typedef struct { _PyTraceRef a; _PyTraceRef b; int64_t ncase; } _PyTraceV_arith_AddChecked;
 static inline _PyTraceV_arith_AddChecked
 _PyTraceV_arith_AddChecked_from(const _PyTraceIns *ins, const _PyTraceRef *x)
@@ -5972,6 +5949,29 @@ static inline _PyTraceNode
 _PyTraceB_val_IntScaled(_PyTraceRef v)
 {
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_val_IntScaled, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {v}};
+}
+
+typedef struct { _PyTraceRef s; } _PyTraceV_val_FromIntScaled;
+static inline _PyTraceV_val_FromIntScaled
+_PyTraceV_val_FromIntScaled_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_val_FromIntScaled, 1, 1);
+    return (_PyTraceV_val_FromIntScaled){x[0]};
+}
+static inline _PyTraceV_val_FromIntScaled
+_PyTraceV_val_FromIntScaled_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_val_FromIntScaled_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_val_FromIntScaled
+_PyTraceV_val_FromIntScaled_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_val_FromIntScaled_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_val_FromIntScaled(_PyTraceRef s)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_val_FromIntScaled, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {s}};
 }
 
 typedef struct { _PyTraceRef k; } _PyTraceV_val_IntIndex;

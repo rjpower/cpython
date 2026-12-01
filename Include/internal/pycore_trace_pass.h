@@ -377,6 +377,7 @@ enum {
     _PyTRACE_RULE_ANY = _PyTRACE_OP_COUNT,      // every op
     _PyTRACE_RULE_ANY_PURE,                     // the op table's pure rows
     _PyTRACE_RULE_ANY_TEST,                     // the rows with test facts
+    _PyTRACE_RULE_ANY_INVERSE,                  // the rows with inverse(...)
 };
 
 typedef struct {

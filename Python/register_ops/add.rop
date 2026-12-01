@@ -7,16 +7,6 @@ point py.Add.OpFailed(current, site, pending) keep() spent(y, x) defs();
 
 point py.Add.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
 
-extern primitive val.FromIntScaled(%s: Scaled51)
-  -> O
-  effects()
-  ensures(result.val.IsInlineInt(result))
-  c _PyValue_FromIntScaled as value
-  evidence(
-    review: "Reviewed G0c2. pycore_value.h: ((uint64_t)s >> Py_INT_SHIFT) | Py_INT_BASE.",
-    contract: "s is a multiple of 2**Py_INT_SHIFT (asserted). Never NULL, owns no count, no"
-              "memory.");
-
 // The scaled sum: fits(s) when a + b does not overflow 64 bits; else
 // overflow(w) with w the unscaled sum of the two int51s, which fits in 64
 // bits and lies outside the int51 range.  The case carries the value its

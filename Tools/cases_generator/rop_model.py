@@ -926,6 +926,17 @@ class CBinding:
 
 
 @dataclass(frozen=True, slots=True)
+class Inverse:
+    """`inverse(P)` on a row R of one operand: R(P(x)) is x, so the trace
+    compiler folds the pair (unboxing).  `P.case`: P's case `case` gave the
+    value, its payload.  `P -> Q`: R(P(x)) is Q(x), Q a row of one operand."""
+    of: str
+    case: str | None = None
+    via: str | None = None
+    span: SrcSpan = _span()
+
+
+@dataclass(frozen=True, slots=True)
 class Extern:
     """A component row: the one declaration of its logical signature.
     `test` lists the facts a `-> Bool` row establishes when true: each is
@@ -946,6 +957,8 @@ class Extern:
     pure: bool = False
     # `test(...) decides`: its facts are sufficient as well as necessary
     test_decides: bool = False
+    # `inverse(...)`: the rows whose results it undoes
+    inverses: tuple[Inverse, ...] = ()
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)

@@ -35,7 +35,7 @@ from rop_model import (Element, OperandTest, Refinement, GuardedKind, LOCALS, RE
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
                        EnumType, Exit, Operand, Extern, FactUse, Family, Goto, Graph,
-                       Guard, HandleType, Let, Macro, Match, MATCH_OTHER, Name, Nat, Null, PairType, Param,
+                       Guard, HandleType, Inverse, Let, Macro, Match, MATCH_OTHER, Name, Nat, Null, PairType, Param,
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
                        Stmt, Target, Term, Type, WordKind, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
@@ -1360,6 +1360,67 @@ def check_constant(c: Checker, x: Extern) -> None:
         c.report(x.c.span, x.name, f"const {x.name}: {v} does not fit {type_text(t)}")
 
 
+def same_kind(a: Type, b: Type) -> bool:
+    """Whether a value of type a stands for one of type b: equal types, or
+    two handles (an owner passes where a borrow is wanted)"""
+    return a == b or isinstance(a, HandleType) and isinstance(b, HandleType)
+
+
+def check_inverse(c: Checker, x: Extern, inv: Inverse) -> None:
+    """`inverse(P)`, `inverse(P.case)`, `inverse(P -> Q)` on x: x(P(v)) is v,
+    or Q(v).  Each row is pure and of one operand, so the trace compiler
+    folds the pair (jit.md 6.10)."""
+    def unary(name: str) -> Extern | None:
+        d = c.externs.get(name)
+        if d is None:
+            c.report(inv.span, x.name, f"inverse: {name} is no extern row")
+        elif len(d.params) != 1 or d.contract.effect_set:
+            c.report(inv.span, x.name, f"inverse: {name} is not a row of one operand "
+                     "without effects")
+        else:
+            return d
+        return None
+    if len(x.params) != 1 or not isinstance(x.result, Returns) or x.contract.effect_set:
+        c.report(inv.span, x.name, "inverse(...) is on a row of one operand and one "
+                 "result, without effects")
+        return
+    of = unary(inv.of)
+    if of is None:
+        return
+    if inv.case is None:
+        if not isinstance(of.result, Returns):
+            c.report(inv.span, x.name, f"inverse: {inv.of} has cases; name the one "
+                     "that gives the value")
+            return
+        made = of.result.type
+    else:
+        case = (next((k for k in of.result.cases if k.name == inv.case), None)
+                if isinstance(of.result, Cases) else None)
+        if case is None or len(case.params) != 1:
+            c.report(inv.span, x.name, f"inverse: {inv.of} has no case {inv.case} "
+                     "with one payload value")
+            return
+        made = case.params[0].type
+    if not same_kind(made, x.params[0].type):
+        c.report(inv.span, x.name, f"inverse: {inv.of} gives {type_text(made)}; "
+                 f"{x.name} takes {type_text(x.params[0].type)}")
+    want = of.params[0].type
+    if inv.via is not None:
+        via = unary(inv.via)
+        if via is None:
+            return
+        if not same_kind(want, via.params[0].type):
+            c.report(inv.span, x.name, f"inverse: {inv.via} takes "
+                     f"{type_text(via.params[0].type)}; {inv.of} takes {type_text(want)}")
+        if not (isinstance(via.result, Returns) and isinstance(via.result.type, ScalarType)):
+            c.report(inv.span, x.name, f"inverse: {inv.via} gives no scalar")
+            return
+        want = via.result.type
+    if not same_kind(want, x.result.type):
+        c.report(inv.span, x.name, f"inverse: {x.name} gives {type_text(x.result.type)}; "
+                 f"the fold gives {type_text(want)}")
+
+
 def check_extern(c: Checker, x: Extern) -> None:
     if x.kind is RowKind.constant:
         check_constant(c, x)
@@ -1384,6 +1445,8 @@ def check_extern(c: Checker, x: Extern) -> None:
             c.report(x.span, x.name, "test(...) is the true edge of a -> Bool row")
         for f in x.test:
             check_fact(c, f, x.name, {p.name for p in x.params})
+    for inv in x.inverses:
+        check_inverse(c, x, inv)
     if x.c is None:
         return
     conv = CONVENTIONS.get(x.c.convention)

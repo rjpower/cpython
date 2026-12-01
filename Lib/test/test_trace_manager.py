@@ -470,7 +470,7 @@ class TestEndToEnd(unittest.TestCase):
         # The counter fires at a backedge, and the loop's header may take its
         # exit: the recording then runs through the enclosing iteration to
         # the header, which it reaches by a word that is no backedge.  It
-        # ends at the first word outside the loop (cause "leaves"), and the
+        # ends at the first word before the loop (cause "leaves"), and the
         # loop's later recordings, which stay in it, compile.
         got = run("""
             def nested(n, k):

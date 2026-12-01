@@ -460,11 +460,12 @@ _PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return end_recording(tstate, rec, _PyTrace_CLOSED);
     }
     /* A loop's recording that leaves the loop (its trigger met the exit
-     * iteration, or a break) goes on through the enclosing code to the
-     * header, and closes at a word that is no backedge.  The loop's trace
-     * is the iteration that stays in it: the manager tries again */
-    if (log->nentries > 0 && rec->depth == 0 && !log->side &&
-        (word < log->header || word > log->backedge)) {
+     * iteration, or a break) goes on through the enclosing code until
+     * control returns to the header, which it reaches by a word that is no
+     * backedge: the log compiler refuses it after up to 2000 entries.  A
+     * word before the header is outside the loop: the loop's own trace is
+     * an iteration that stays in it, which the manager tries again */
+    if (log->nentries > 0 && rec->depth == 0 && !log->side && word < log->header) {
         return end_recording(tstate, rec, _PyTrace_ABORT_LEAVES);
     }
     if (log->nentries == _PyTrace_MAX_ENTRIES) {

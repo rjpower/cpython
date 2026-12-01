@@ -3487,7 +3487,7 @@ expand_residual(compiler *c, int block)
 }
 
 /* The guards an inlined call's words need before them: the call's
- * recursion budget (IR_START_FRAME's _Py_EnterRecursivePy), and the
+ * recursion budget (which frame.EnterLinks takes and IR_ENTER_FRAME tests), and the
  * return's head of a caller that waited while a row ran Python */
 static int
 prepare_word(compiler *c)

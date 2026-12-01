@@ -358,7 +358,7 @@ rewrite_heads(_PyCodeExec *exec, int from, int to)
  * Resume.Poll: the code has nothing left to warm up, so a frame start and a
  * delegation chain skip them as they skip any Resume.Poll that would do
  * nothing (_PyRop_StartSkips()), and the start goes on through the entries
- * (IR_JIT_SWITCH() in IR_START_FRAME(), or the unit's own switch). */
+ * (IR_JIT_SWITCH() in IR_RUN_FRAME(), or the unit's own switch). */
 static void
 publish(_PyCodeExec *exec, _PyJitUnit *unit)
 {

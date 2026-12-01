@@ -103,7 +103,7 @@ class TableTests(unittest.TestCase):
                 self.assertEqual(tests, tuple((f, i) for f, i, _ in e.tests))
                 requires, ensures, decides = info[10:]
                 self.assertEqual(requires, tuple((f, i, type_named(ty))
-                                                 for f, i, ty in e.requires))
+                                                 for f, i, ty in e.requires + e.home_requires))
                 self.assertEqual(ensures, tuple((c, f, s, type_named(ty))
                                                 for c, f, s, ty in e.ensures))
                 self.assertEqual(decides, int(e.tests_decide))
@@ -121,7 +121,7 @@ class TableTests(unittest.TestCase):
         entries, _, _ = rop_trace_ops.table(program)
         return next(e for e in entries if e.name in ("val.Probe", "leaf.probe"))
 
-    @support.subTests("row,requires,ensures,unchecked", [
+    @support.subTests("row,requires,ensures,witnessed", [
         # A precondition on an operand
         ("""extern primitive val.Probe(%v: B) -> Scaled51 effects()
               requires(val.IsInlineInt(v)) c probe as scalar
@@ -137,17 +137,40 @@ class TableTests(unittest.TestCase):
               effects() ensures(hit.val.IsInlineFloat(v), hit.val.NotNaN(z))
               c probe as bool_out_hit evidence(review: "r", contract: "c");""",
          (), ((0, F.INLINE_FLOAT, RESULT, None), (0, F.NOT_NAN, 0, None)), ()),
-        # A fact the trace's facts do not state is listed, not dropped
+        # A fact the trace's facts do not state is carried by a witness
         ("""leaf @probe(%k: B, %v: B) -> B effects()
               requires(obj.InBounds(k, v)) c probe as borrow
               evidence(review: "r", contract: "c");""",
-         (), (), ("requires obj.InBounds(k, v)",)),
+         (), (), ("obj.InBounds(k, v)",)),
     ])
-    def test_facts_from_declarations(self, row, requires, ensures, unchecked):
+    def test_facts_from_declarations(self, row, requires, ensures, witnessed):
         e = self.fact_table(row)
         self.assertEqual(e.requires, requires)
         self.assertEqual(e.ensures, ensures)
-        self.assertEqual(e.unchecked, unchecked)
+        self.assertEqual(e.witnessed, witnessed)
+
+    def test_a_home_requirement_is_of_the_slot_value(self):
+        # push_plan takes its callable's home by address: its exact-function
+        # requirement is of the value the slot holds, which pass 7 proves
+        e = next(e for e in self.entries if e.name == "leaf.push_plan")
+        self.assertEqual(e.requires, ())
+        self.assertEqual([(f, ty) for f, _, ty in e.home_requires],
+                         [(F.EXACT, "PyFunction_Type")])
+
+    def test_the_ascii_char_requires_compact_ascii(self):
+        e = next(e for e in self.entries if e.name == "leaf.ascii_char")
+        self.assertIn(F.COMPACT_ASCII, [f for f, _, _ in e.requires])
+        self.assertEqual(e.witnessed, ("obj.InBounds(k, v)",))
+        test = next(e for e in self.entries if e.name == "leaf.compact_ascii_str")
+        self.assertTrue(test.tests_decide)
+        self.assertEqual([f for f, _, _ in test.tests], [F.COMPACT_ASCII])
+
+    def test_no_lowered_row_has_an_unstated_fact(self):
+        # Every declared fact of a lowered row is a fact of a value, of a
+        # home's value, or a witnessed requirement; nothing is left unchecked
+        out = io.StringIO()
+        rop_trace_ops.write_table(out, self.program, [])
+        self.assertNotIn("does not check", out.getvalue())
 
     def test_implications_from_facts_rop(self):
         implies, exact = rop_trace_ops.fact_implies(self.program, F.INLINE_INT)

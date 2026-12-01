@@ -172,9 +172,11 @@ leaf @value_compare_truth(%r: Enum<Relation>, %a: B, %b: B)
 leaf @exact_any_set(%c: B)
   -> Bool
   effects(reads)
+  test(obj.ExactAnySet(c)) decides
   c _PyRop_ExactAnySet as bool
   evidence(
-    review: "Reviewed CP. bytecodes.c _GUARD_TOS_ANY_SET: PyAnySet_CheckExact.",
+    review: "Reviewed CP. bytecodes.c _GUARD_TOS_ANY_SET: PyAnySet_CheckExact. Decides"
+            "obj.ExactAnySet(c): an object whose type is exactly set or frozenset.",
     contract: "Reads the word and the type: no memory, no failure.");
 
 leaf @exact_any_dict(%c: B)

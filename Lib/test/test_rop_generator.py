@@ -1817,11 +1817,14 @@ class TestDecidesTests(unittest.TestCase):
 
     def test_rows_that_test_more_stay_undecided(self):
         undecided = {n for n, e in self.entries.items() if e.tests and not e.tests_decide}
-        self.assertEqual(undecided, {"leaf.compact_ascii_str", "leaf.float_operands",
+        self.assertEqual(undecided, {"leaf.float_operands",
                                      "leaf.int_binary_applies",
                                      "leaf.float_binary_applies"})
+        # A row whose tests the trace's facts cannot state (a bound) has no
+        # test facts in the table, whether or not it decides them
+        relational = {"leaf.str_in_bounds"}
         for name, e in self.entries.items():
-            if not e.tests:
+            if not e.tests and name not in relational:
                 with self.subTest(op=name):
                     self.assertFalse(e.tests_decide)
 

@@ -234,6 +234,20 @@ _PyTraceIR_Elide(_PyTraceIR *ir, _PyTraceRef cond, int want)
     return 0;
 }
 
+int
+_PyTraceIR_Depend(_PyTraceIR *ir, uint32_t at, _PyTraceRef by, int want)
+{
+    if (ir->error ||
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->deps, &ir->deps_cap, ir->ndeps, 1,
+             sizeof(_PyTraceDep)) < 0)
+    {
+        ir->error = 1;
+        return -1;
+    }
+    ir->deps[ir->ndeps++] = (_PyTraceDep){at, by, (uint8_t)(want != 0)};
+    return 0;
+}
+
 void
 _PyTraceIR_Count(const _PyTraceIR *ir, _PyTraceCounts *counts)
 {

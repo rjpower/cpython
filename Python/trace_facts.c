@@ -396,6 +396,14 @@ _PyTraceFacts_Decide(const _PyTraceFacts *f, int fact, const void *type, _PyTrac
     if (s & want) {
         return 1;
     }
+    /* A fact that implies an exact type fails of a value of another one
+     * (obj.CompactAscii of a list); obj.ExactAnySet is of two types */
+    if (have != NULL && fact == _PyTRACE_FACT_EXACT_ANY_SET) {
+        return have == &PySet_Type || have == &PyFrozenSet_Type;
+    }
+    if (have != NULL && _PyTrace_Facts[fact].type != NULL && _PyTrace_Facts[fact].type != have) {
+        return 0;
+    }
     _PyTraceFactSet classes = s & CLASSES;
     if (classes == 0) {
         return -1;
@@ -473,6 +481,10 @@ verify_requires(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
     /* A required fact names its operand by position, whatever the row */
     const _PyTraceRef *args = _PyTraceIR_Operands(f->ir, ins);
     for (int i = 0; i < info->nrequires; i++) {
+        if (info->requires[i].home) {
+            /* A fact of a home's value: pass 7 knows what the slot holds */
+            continue;
+        }
         int fact = info->requires[i].fact;
         _PyTraceRef v = args[info->requires[i].arg];
         int proved = fact == _PyTRACE_FACT_EXACT

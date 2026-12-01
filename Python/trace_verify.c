@@ -1092,6 +1092,76 @@ check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
     return holds ? 0 : elided_reads(pc, cond, k);
 }
 
+/* The witnesses of row k (_PyTraceDep, from deps[*d] on): one for each of
+ * its witnessed requirements, each a check before it that still holds
+ * there, which check_elided proves.  Advances *d past them. */
+static int
+check_witnesses(pass_check *pc, uint32_t k, uint32_t *d)
+{
+    const _PyTraceIR *ir = pc->ir;
+    int have = 0;
+    for (; *d < ir->ndeps && ir->deps[*d].at == k; (*d)++) {
+        const _PyTraceDep *dep = &ir->deps[*d];
+        if (dep->by == _PyTRACE_NO_REF) {
+            return fail(pc->msg, pc->size, "%%%u: %s lost the check that witnesses its "
+                        "requirement", k, _PyTrace_Ops[ir->ins[k].op].name);
+        }
+        _PyTraceElided e = {k, dep->by, dep->want};
+        if (check_elided(pc, &e, k) < 0) {
+            return -1;
+        }
+        have++;
+    }
+    int want = ir->kernel ? 0 : _PyTrace_Ops[ir->ins[k].op].nwitness;
+    if (have < want) {
+        return fail(pc->msg, pc->size, "%%%u: %s has %d witnesses of its %d witnessed "
+                    "requirements", k, _PyTrace_Ops[ir->ins[k].op].name, have, want);
+    }
+    return 0;
+}
+
+/* A required fact of a home that row k takes by address (push_plan's
+ * callable): the fact holds of what the slot holds there.  The address is
+ * obj.AddressAt of the frame's Frame.slots and a constant offset. */
+static int
+check_home_requires(pass_check *pc, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    const _PyTraceIns *ins = &ir->ins[k];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
+    for (int i = 0; i < info->nrequires; i++) {
+        if (!info->requires[i].home || ir->kernel) {
+            continue;
+        }
+        _PyTraceRef a = args[info->requires[i].arg];
+        _PyTraceRef v = _PyTRACE_NO_REF;
+        if (a < k && ir->ins[a].op == _PyTRACE_OP_obj_AddressAt) {
+            _PyTraceV_obj_AddressAt at = _PyTraceV_obj_AddressAt_of(ir, a);
+            const _PyTraceIns *base = &ir->ins[at.obj];
+            const _PyTraceIns *off = &ir->ins[at.offset];
+            if (base->op == _PyTRACE_OP_obj_LoadField && base->field == _PyTRACE_FIELD_Frame_slots &&
+                off->op == _PyTRACE_OP_trace_Const) {
+                int64_t key = frame_key(&pc->fk, ir, _PyTraceV_obj_LoadField_of(ir, at.obj).obj,
+                                        _PyTraceV_trace_Const_in(ir, off).value /
+                                        (int64_t)sizeof(PyValue));
+                v = key < 0 ? _PyTRACE_NO_REF : pc->slot_value[key];
+            }
+        }
+        int fact = info->requires[i].fact;
+        int proved = v != _PyTRACE_NO_REF &&
+                     (fact == _PyTRACE_FACT_EXACT
+                      ? _PyTraceFacts_Type(&pc->facts, v, k) == info->requires[i].type
+                      : _PyTraceFacts_Has(&pc->facts, v, _PyTRACE_FACT_BIT(fact), k));
+        if (!proved) {
+            return fail(pc->msg, pc->size, "%%%u: %s needs %s of the home it takes by "
+                        "address, which nothing before it proves", k, info->name,
+                        _PyTrace_Facts[fact].name);
+        }
+    }
+    return 0;
+}
+
 /* What instruction k puts in the slots of the frames: a trace.Flush its
  * snapshot's dirty homes, a store of a frame slot its value, an owned load
  * of one its own count, which stays there */
@@ -1381,13 +1451,19 @@ _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size)
     }
     memset(pc.slot_owner, 0xFF, (pc.fk.total + 1) * sizeof(_PyTraceRef));
     memset(pc.slot_value, 0xFF, (pc.fk.total + 1) * sizeof(_PyTraceRef));
-    uint32_t e = 0;
+    uint32_t e = 0, d = 0;
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
         for (; e < ir->nelided && ir->elided[e].at <= k; e++) {
             if (check_elided(&pc, &ir->elided[e], k) < 0) {
                 return -1;
             }
+        }
+        if (d < ir->ndeps && ir->deps[d].at < k) {
+            return fail(msg, size, "%%%u: a witness out of order", ir->deps[d].at);
+        }
+        if (check_witnesses(&pc, k, &d) < 0 || check_home_requires(&pc, k) < 0) {
+            return -1;
         }
         if (check_pass_ins(&pc, k) < 0) {
             return -1;

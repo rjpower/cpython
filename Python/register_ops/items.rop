@@ -416,15 +416,15 @@ macro obj.ExactSlice(%v: B)
   cf.Exit false
 }
 
-// An exact str that is compact ASCII (claims the type; the row that reads it
-// relies on the layout)
+// An exact str that is compact ASCII
 leaf @compact_ascii_str(%v: B)
   -> Bool
   effects(reads)
-  test(obj.IsExact(v, str))
+  test(obj.CompactAscii(v)) decides
   c _PyRop_CompactAsciiStr as bool
   evidence(
-    review: "Reviewed IT. The old _GUARD_NOS_COMPACT_ASCII. Establishes obj.IsExact(v, str).",
+    review: "Reviewed IT. The old _GUARD_NOS_COMPACT_ASCII. Decides obj.CompactAscii(v): an"
+            "object, exactly str, PyUnicode_IS_COMPACT_ASCII.",
     contract: "Reads the type and the string's state: no memory, no failure.");
 
 // Index tests: the fact is obj.InBounds(k, v).  A list index folds from the
@@ -474,7 +474,7 @@ leaf @str_in_bounds(%v: B, %k: B)
   -> Bool
   effects(reads)
   requires(obj.IsExact(v, str), val.IsInlineInt(k))
-  test(obj.InBounds(k, v))
+  test(obj.InBounds(k, v)) decides
   c _PyRop_StrInBounds as bool
   evidence(
     review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT bounds test. Establishes"
@@ -512,11 +512,11 @@ macro obj.TupleItem(%v: B, %k: B)
 leaf @ascii_char(%v: B, %k: B)
   -> B
   effects(reads)
-  requires(obj.IsExact(v, str), obj.InBounds(k, v))
+  requires(obj.CompactAscii(v), obj.InBounds(k, v))
   c _PyRop_AsciiChar as borrow
   evidence(
-    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT: the singleton for the byte, which the"
-            "compact ASCII guard proved below 128.",
+    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT: the singleton for the byte, which"
+            "obj.CompactAscii(v) puts below 128; it reads the one-byte data unchecked.",
     contract: "An immortal singleton, a borrow with no count.");
 
 leaf @unicode_ascii_char(%v: B, %k: B)
@@ -526,7 +526,7 @@ leaf @unicode_ascii_char(%v: B, %k: B)
   c _PyRop_UnicodeAsciiChar as borrow
   evidence(
     review: "Reviewed IT. The old _BINARY_OP_SUBSCR_USTR_INT: absent for a character that is not"
-            "ASCII.",
+            "ASCII. PyUnicode_READ_CHAR reads every kind, so it needs no layout fact.",
     contract: "An immortal singleton or NULL: no memory, no failure.");
 
 leaf @dict_subscript_slot(%v: B)

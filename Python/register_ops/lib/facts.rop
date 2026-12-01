@@ -118,6 +118,18 @@ fact obj.IsExact<T>(%v: B)
   cf.Exit false
 }
 
+// v is an object whose type is exactly set or frozenset.  Its type is
+// static, so nothing kills it; one fact for the two types, which the
+// set operations share, so it has no body; @exact_any_set decides it.
+fact obj.ExactAnySet(%v: B)
+  implies(val.IsObject(v));
+
+// v is an exact str whose data is compact ASCII: one byte per character,
+// each below 128.  A str's kind and data never change, so nothing kills it.
+// No field states the kind, so it has no body; @compact_ascii_str decides it.
+fact obj.CompactAscii(%v: B)
+  implies(obj.IsExact(v, str));
+
 // o's type has the version that recipe r names
 fact obj.TypeIs(%o: Obj, %r: Recipe<Attr>)
   implies(val.IsObject(o)) {

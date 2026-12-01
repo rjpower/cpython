@@ -379,6 +379,23 @@ _PyTraceRw_Commit(_PyTracePass *p)
         out->elided[out->nelided++] = (_PyTraceElided){
             next[e->at < n ? e->at : n], c.to[cond], e->want};
     }
+    /* A witness follows its row; a row the pass removed needs none */
+    for (uint32_t i = 0; i < ir->ndeps; i++) {
+        const _PyTraceDep *d = &ir->deps[i];
+        _PyTraceRef by = d->by < total ? _PyTraceRw_Resolve(p, d->by) : _PyTRACE_NO_REF;
+        if (d->at >= n || c.to[d->at] == _PyTRACE_NO_REF) {
+            continue;
+        }
+        if (by >= total || c.to[by] == _PyTRACE_NO_REF) {
+            /* The check left with nothing in its place: the verifier
+             * refuses the row that needs it */
+            by = _PyTRACE_NO_REF;
+        }
+        if (_PyTraceIR_Depend(out, c.to[d->at], by == _PyTRACE_NO_REF ? by : c.to[by],
+                              d->want) < 0) {
+            return NULL;
+        }
+    }
     if (out->error) {
         return NULL;
     }

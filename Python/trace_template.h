@@ -26,6 +26,7 @@ template_of(int handler)
 #define TPL_PARAM(t, b, i) (_PyTrace_TplParams[(t)->params + (b)->params + (i)])
 #define TPL_VALUE(t, v) (_PyTrace_TplValues[(t)->values + (v)])
 #define TPL_OPERAND(t, i) (&_PyTrace_TplOperands[(t)->operands + (i)])
+#define TPL_WITNESS(t, i) (&_PyTrace_TplWitnesses[(t)->witnesses + (i)])
 
 /* Bits [offset, offset + bits) of an instruction's words */
 static inline uint64_t

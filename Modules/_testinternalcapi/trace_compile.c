@@ -207,7 +207,7 @@ saved_cases(PyObject *op, PyObject *Py_UNUSED(ignored))
 /* log.with_fact(entry, fact, tag=None, type=None) -> a copy with the fact's
    tag class or exact type replaced.  A non-object tag drops the type; an
    object tag needs a type, the fact's or the given one.  The type's version
-   is its current one and the shape is dropped. */
+   is its current one; the shape and the versioned facts are dropped. */
 static PyObject *
 saved_with_fact(PyObject *op, PyObject *args, PyObject *kwargs)
 {
@@ -239,6 +239,8 @@ saved_with_fact(PyObject *op, PyObject *args, PyObject *kwargs)
         f->type = (uintptr_t)type;
         f->type_version = ((PyTypeObject *)type)->tp_version_tag;
         f->shape = 0;
+        /* The recorder decided them of the old type's instance */
+        f->versioned = 0;
     }
     if (is_object_tag(tag)) {
         if (f->type == 0) {
@@ -250,6 +252,7 @@ saved_with_fact(PyObject *op, PyObject *args, PyObject *kwargs)
         f->type = 0;
         f->type_version = 0;
         f->shape = 0;
+        f->versioned = 0;
     }
     f->tag = tag;
     return copy;

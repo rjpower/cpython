@@ -374,7 +374,7 @@ macro obj.TupleHasLength(%v: B, %n: Size)
   -> Bool
   effects(reads(Object.type, Tuple.size))
   feedback()
-  test(obj.IsExact(v, tuple))
+  test(obj.IsExact(v, tuple), obj.HasLength(v, n)) decides
 {
 ^entry:
   %exact_tuple = obj.ExactTuple %v : Bool
@@ -393,7 +393,7 @@ macro obj.ListHasLength(%v: B, %n: Size)
   -> Bool
   effects(reads(Object.type, List.size))
   feedback()
-  test(obj.IsExact(v, list))
+  test(obj.IsExact(v, list), obj.HasLength(v, n)) decides
 {
 ^entry:
   %exact_list = obj.ExactList %v : Bool

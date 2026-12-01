@@ -89,7 +89,8 @@ from rop_model import (RESULT_CASE, ArrayKind, Cases, Extern, FactUse, GuardedKi
                        InlineKind, Layout, LayoutField, LayoutRef, LayoutType, PtrKind, ScalarType,
                        SchemaType, Type, WordKind, WrapType)
 import rop_layouts
-from rop_facts import (COMPACT_ASCII, EXACT_ANY_SET, INT_OUTSIDE_INLINE, IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT,
+from rop_facts import (COMPACT_ASCII, EXACT_ANY_DICT, EXACT_ANY_SET, HAS_ITERNEXT_VALUE,
+                       ITER_BY_INDEX, ITER_SELF, INT_OUTSIDE_INLINE, IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT,
                        IS_INLINE_NUMBER, IS_OBJECT, IS_TAGGED_INDEX, NOT_NAN, PRESENT,
                        UNCOUNTED, FactT, implied)
 
@@ -614,6 +615,8 @@ class Entry:
     # Its `sufficient(...)` sets (sufficient_facts): (the set's index, the
     # operand's index, the facts of that operand)
     sufficient: tuple[tuple[int, int, frozenset[Fact]], ...] = ()
+    # `decides` after its last set: the row is true exactly when one holds
+    sufficient_decides: bool = False
     # Its declared `inverse(...)` (row_inverses): (the producer's op, the
     # case it follows or None, the op the fold applies or None)
     inverses: tuple[tuple[str, int | None, str | None], ...] = ()
@@ -719,7 +722,10 @@ class Fact(enum.IntEnum):
     """The facts of a value that a trace states (_PyTRACE_FACT_*): facts of
     the value itself, never of memory, so none is killed once it holds.
     IMMORTAL is no declared fact: a word that owns no count and is no
-    number, what an exact type in rop_facts.UNCOUNTED implies, and NULL."""
+    number, what an exact type in rop_facts.UNCOUNTED implies, and NULL.
+    The versioned facts (versioned_facts: a fact of the type at its
+    version, which declares `reads(...)`) are the exception: a log records
+    them, and no trace carries them (trace_facts.c establish)."""
     INLINE_INT = 1
     INLINE_FLOAT = 2
     INLINE_NUMBER = 3
@@ -732,13 +738,19 @@ class Fact(enum.IntEnum):
     IMMORTAL = 10
     COMPACT_ASCII = 11
     EXACT_ANY_SET = 12
+    EXACT_ANY_DICT = 13
+    ITER_SELF = 14
+    ITER_BY_INDEX = 15
+    HAS_ITERNEXT_VALUE = 16
 
 
 FACTS = {IS_INLINE_INT: Fact.INLINE_INT, IS_INLINE_FLOAT: Fact.INLINE_FLOAT,
          IS_INLINE_NUMBER: Fact.INLINE_NUMBER, IS_OBJECT: Fact.OBJECT,
          IS_TAGGED_INDEX: Fact.TAGGED_INDEX, PRESENT: Fact.PRESENT, IS_EXACT: Fact.EXACT,
          INT_OUTSIDE_INLINE: Fact.INT_OUTSIDE, NOT_NAN: Fact.NOT_NAN,
-         COMPACT_ASCII: Fact.COMPACT_ASCII, EXACT_ANY_SET: Fact.EXACT_ANY_SET}
+         COMPACT_ASCII: Fact.COMPACT_ASCII, EXACT_ANY_SET: Fact.EXACT_ANY_SET,
+         EXACT_ANY_DICT: Fact.EXACT_ANY_DICT, ITER_SELF: Fact.ITER_SELF,
+         ITER_BY_INDEX: Fact.ITER_BY_INDEX, HAS_ITERNEXT_VALUE: Fact.HAS_ITERNEXT_VALUE}
 NAMES = {f: n for n, f in FACTS.items()}
 
 # The subject of a case's fact that is the case's payload
@@ -847,6 +859,24 @@ def fact_implies(program: Program, fact: Fact) -> tuple[frozenset[Fact], Builtin
         else:
             out.add(FACTS[g.fact])
     return frozenset(out), exact
+
+
+def versioned_deciders(program: Program) -> dict[Fact, str]:
+    """For each versioned fact (one with no body that declares `reads(...)`:
+    a fact of an object's type at its version), the row whose one deciding
+    test is it, by op name: what the recorder runs to log it"""
+    out = {}
+    for f in Fact:
+        decls = program.layouts.facts.get(NAMES.get(f, ""), ())
+        if not any(d.reads for d in decls):
+            continue
+        rows = [row_op_name(x) for x in program.externs.values()
+                if x.test_decides and len(x.test) == 1 and x.test[0].fact == NAMES[f]]
+        if len(rows) != 1:
+            raise ContractError(f"versioned fact {NAMES[f]} is decided by {len(rows)} rows; "
+                                "the log needs exactly one")
+        out[f] = rows[0]
+    return out
 
 
 def exact_implies(program: Program, t: BuiltinType) -> frozenset[Fact]:
@@ -962,6 +992,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         ensures, provides = row_ensures(x)
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
                         tests_decide=x.test_decides, sufficient=sufficient_facts(x),
+                        sufficient_decides=x.sufficient_decides,
                         inverses=row_inverses(x, program),
                         requires=requires, home_requires=home_requires,
                         witnessed=witnessed, ensures=ensures, provides=provides,
@@ -1005,6 +1036,8 @@ class ContractTest:
     one that `ensures` facts.  tests: (fact, operand, type) whose
     conjunction its true result implies, and when decides, is implied by;
     ensures: (case, fact, subject, type), subject an operand or RESULT.
+    sufficient: its `sufficient(...)` sets, each a tuple of (fact, operand,
+    type), each of which implies true; sufficient_decides, true implies one.
     maybe: bit i, operand i is a Maybe word, which may be NULL (any other
     word holds a value).  excluded: why the test cannot run it on borrowed
     operands, or None."""
@@ -1018,6 +1051,8 @@ class ContractTest:
     requires: tuple
     ensures: tuple
     excluded: str | None
+    sufficient: tuple = ()
+    sufficient_decides: bool = False
 
 
 def contract_tests(program: Program) -> list[ContractTest]:
@@ -1028,7 +1063,7 @@ def contract_tests(program: Program) -> list[ContractTest]:
         if x.kind not in (RowKind.leaf, RowKind.primitive):
             continue
         e = entries.get(row_op_name(x))
-        if e is None or e.copy is None or not ((e.tests and e.tests_decide) or e.ensures):
+        if e is None or e.copy is None or not ((e.tests and e.tests_decide) or e.sufficient or e.ensures):
             continue
         excluded = None
         if e.spends:
@@ -1044,8 +1079,17 @@ def contract_tests(program: Program) -> list[ContractTest]:
         maybe = sum(1 << i for i, p in enumerate(wired_params(x))
                     if isinstance(p.type, WrapType) and p.type.wrap is Wrap.Maybe)
         rows.append(ContractTest(e.name, e.args, maybe, e.cases, e.owned, e.tests, e.tests_decide,
-                                 e.requires, e.ensures, excluded))
+                                 e.requires, e.ensures, excluded, contract_sets(e),
+                                 e.sufficient_decides))
     return rows
+
+
+def contract_sets(e: Entry) -> tuple:
+    """Entry e's sufficient(...) sets as tuples of (fact, operand, None)"""
+    sets: dict[int, list] = {}
+    for k, i, facts in e.sufficient:
+        sets.setdefault(k, []).extend((f, i, None) for f in sorted(facts))
+    return tuple(tuple(v) for _, v in sorted(sets.items()))
 
 
 class OpNamesError(Exception):
@@ -1401,15 +1445,19 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{e.structs:#x}, {size_text(e.struct)}, {size_text(e.out)}, '
                   f'{e.held[0]}, {e.held[1]}, '
                   f'{len(e.inverses)}, {inverses_text(e.inverses)}, '
-                  f'{len(e.sufficient)}, {sufficient_text(e.sufficient)}}},\n')
+                  f'{len(e.sufficient)}, {sufficient_text(e.sufficient)}, '
+                  f'{int(e.sufficient_decides)}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
               "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")
+    deciders = versioned_deciders(program)
     for f in Fact:
         facts, exact = fact_implies(program, f)
         ty = f"(const void *)&{exact.value}" if exact is not None else "NULL"
         name = NAMES.get(f, f.name.lower())
-        out.write(f'    [_PyTRACE_FACT_{f.name}] = {{"{name}", {facts_mask(facts)}, {ty}}},\n')
+        decider = f"1, {op_id(deciders[f])}" if f in deciders else "0, 0"
+        out.write(f'    [_PyTRACE_FACT_{f.name}] = {{"{name}", {facts_mask(facts)}, {ty}, '
+                  f'{decider}}},\n')
     out.write("};\n\n/* What obj.IsExact(v, T) implies of the types where it is more than\n"
               " * an object (rop_trace_ops.exact_implies); every other type: an object */\n"
               "const _PyTraceExactInfo _PyTrace_ExactTypes[_PyTRACE_EXACT_TYPES] = {\n")

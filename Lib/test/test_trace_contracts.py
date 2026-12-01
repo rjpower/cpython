@@ -23,6 +23,7 @@ import math
 import struct
 import sys
 import textwrap
+import types
 import unittest
 from pathlib import Path
 
@@ -105,6 +106,20 @@ class Equal:
         return 0
 
 
+class SelfIterator:
+    """Its own iterator through Python methods: tp_iter is slot_tp_iter, not
+    PyObject_SelfIter"""
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        raise StopIteration
+
+
+def generator():
+    yield 1
+
+
 WORDS = [
     0, 1, -1, 7, INT_MAX, INT_MIN, INT_MAX + 1, INT_MIN - 1, 2**63 - 1, -2**63, 2**100,
     True, False,
@@ -114,6 +129,7 @@ WORDS = [
     (), (1, 2), [], [1], {}, {1: 2}, set(), {1}, frozenset(), frozenset({1}),
     None, Ellipsis, NotImplemented, Equal(), object(), int, len,
     iter([]), iter([1]), iter(()), iter(range(3)), iter(range(2**70, 2**70 + 1)),
+    iter("ab"), iter(b"x"), iter({}), generator(), SelfIterator(), frozendict({1: 2}),
     range(2), slice(1), 1j,
     Sub.Int(1), Sub.Int(2**60), Sub.Float(1.5), Sub.Str("a"), Sub.Bytes(b"x"),
     Sub.Tuple(), Sub.List(), Sub.Dict(), Sub.Set(), Sub.FrozenSet(),
@@ -144,6 +160,24 @@ def inline_float(v):
     return type(v) is float and not math.isnan(v)
 
 
+# Iterator types whose iternext is not yet a value slot (their tp_iternext
+# only): obj.HasIternextValue fails of them though they define __next__
+NO_ITERNEXT_VALUE = {type(iter("a"))}
+# A heap type's iternext value slot is the slot dispatcher, whether or not
+# it defines __next__ (typeobject.c slot_tp_iternext_value)
+Py_TPFLAGS_HEAPTYPE = 1 << 9
+
+# The types that iterate their instances by index (_tp_iteritem), which a
+# subtype inherits with their __iter__
+BY_INDEX = (bytes, list, tuple, str)
+
+
+def iter_self(v):
+    """tp_iter is PyObject_SelfIter: a C slot's __iter__ that gives v back"""
+    method = getattr(type(v), "__iter__", None)
+    return isinstance(method, types.WrapperDescriptorType) and iter(v) is v
+
+
 def fact_holds(fact, v, ty):
     """The fact of v, a Python value, evaluated without the runtime"""
     if fact is F.PRESENT:
@@ -171,6 +205,15 @@ def fact_holds(fact, v, ty):
             return type(v) is str and v.isascii()
         case F.EXACT_ANY_SET:
             return type(v) in (set, frozenset)
+        case F.EXACT_ANY_DICT:
+            return type(v) in (dict, frozendict)
+        case F.ITER_SELF:
+            return iter_self(v)
+        case F.ITER_BY_INDEX:
+            return any(isinstance(v, b) and type(v).__iter__ is b.__iter__ for b in BY_INDEX)
+        case F.HAS_ITERNEXT_VALUE:
+            return (type(v).__flags__ & Py_TPFLAGS_HEAPTYPE != 0
+                    or hasattr(type(v), "__next__") and type(v) not in NO_ITERNEXT_VALUE)
     raise AssertionError(f"no Python test of {fact!r}")
 
 
@@ -249,6 +292,12 @@ def check_row(row):
                 errors.append(f"{where}: true, but its test facts do not hold")
             if row.decides and facts and not value:
                 errors.append(f"{where}: false, but its deciding facts hold")
+        if row.sufficient:
+            sets = [all(fact_holds(f, args[i], ty) for f, i, ty in s) for s in row.sufficient]
+            if any(sets) and not value:
+                errors.append(f"{where}: false, but sufficient set {sets.index(True)} holds")
+            if row.sufficient_decides and value and not any(sets):
+                errors.append(f"{where}: true, but none of its deciding sets holds")
         for n, f, subject, ty in row.ensures:
             if n == case and not fact_holds(f, value if subject == RESULT else args[subject], ty):
                 errors.append(f"{where}: case {n} ensures {f.name}, which does not hold")
@@ -287,7 +336,9 @@ class ContractTableTests(unittest.TestCase):
 
     def test_the_table_names_the_trusted_rows(self):
         names = {row.name for row in self.table}
-        for name in ("leaf.compact_ascii_str", "leaf.exact_any_set", "val.InlineIntKey",
+        for name in ("leaf.compact_ascii_str", "leaf.exact_any_set", "leaf.exact_any_dict",
+                     "leaf.iter_self", "leaf.iter_by_index", "leaf.has_iternext_value",
+                     "val.FloatOperands", "val.InlineIntKey",
                      "val.AsDouble", "leaf.box_float", "val.FloatWord"):
             self.assertIn(name, names)
         # Each row the test leaves out says why
@@ -309,6 +360,55 @@ class ContractTableTests(unittest.TestCase):
         row = next(r for r in contract_rows(program) if r.name == "leaf.exact_any_set")
         errors = check_row(row)
         self.assertTrue(any("frozenset" in e and "test facts do not hold" in e
+                            for e in errors), errors)
+
+    def test_a_wrong_deciding_dict_test_fails(self):
+        # exact_any_dict declared to decide exact dict: true on a frozendict
+        program = edited_program(
+            "tests.rop", "test(obj.ExactAnyDict(c)) decides", "test(obj.IsExact(c, dict)) decides")
+        row = next(r for r in contract_rows(program) if r.name == "leaf.exact_any_dict")
+        errors = check_row(row)
+        self.assertTrue(any("frozendict" in e and "test facts do not hold" in e
+                            for e in errors), errors)
+
+    def test_a_wrong_type_slot_fact_fails(self):
+        # iter_self declared to decide iteration by index: a list iterator
+        # is its own iterator and indexes nothing
+        program = edited_program(
+            "iteration.rop",
+            "test(obj.IterSelf(v)) decides\n  c _PyRop_IterSelf as bool\n  evidence(\n"
+            "    review: \"FI. _GUARD_ITERATOR: tp_iter == PyObject_SelfIter. Decides obj.IterSelf(v).",
+            "test(obj.IterByIndex(v)) decides\n  c _PyRop_IterSelf as bool\n  evidence(\n"
+            "    review: \"FI. _GUARD_ITERATOR: tp_iter == PyObject_SelfIter. Decides obj.IterByIndex(v).")
+        row = next(r for r in contract_rows(program) if r.name == "leaf.iter_self")
+        errors = check_row(row)
+        self.assertTrue(any("list_iterator" in e and "test facts do not hold" in e
+                            for e in errors), errors)
+
+    def test_the_sets_of_a_deciding_disjunction_are_checked(self):
+        row = next(r for r in contract_rows(self.program) if r.name == "val.FloatOperands")
+        self.assertTrue(row.sufficient_decides)
+        self.assertEqual(len(row.sufficient), 2)
+
+    def test_a_missing_deciding_set_fails(self):
+        # With the int-float set dropped, an int and a float are true and
+        # no set states it
+        program = edited_program(
+            "val.rop",
+            "  sufficient(val.IsInlineNumber(a), val.IsInlineFloat(b)) decides\n",
+            " decides\n")
+        row = next(r for r in contract_rows(program) if r.name == "val.FloatOperands")
+        errors = check_row(row)
+        self.assertTrue(any("none of its deciding sets holds" in e for e in errors), errors)
+
+    def test_a_wrong_sufficient_set_fails(self):
+        # Two inline ints are not float operands
+        program = edited_program(
+            "val.rop", "sufficient(val.IsInlineNumber(a), val.IsInlineFloat(b)) decides",
+            "sufficient(val.IsInlineNumber(a), val.IsInlineNumber(b)) decides")
+        row = next(r for r in contract_rows(program) if r.name == "val.FloatOperands")
+        errors = check_row(row)
+        self.assertTrue(any("false, but sufficient set 1 holds" in e and "int 0" in e
                             for e in errors), errors)
 
     def test_a_wrong_ensured_fact_fails(self):

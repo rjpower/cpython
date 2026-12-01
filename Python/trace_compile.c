@@ -2555,8 +2555,9 @@ settle(compiler *c, int first, int n)
 /* A test row's result on the logged operands (jit.md 3.2): 0 when a
  * logged fact fails one of its test facts, which are necessary for true; 1
  * when every one holds and the row is declared `decides`, so they are
- * sufficient too; else -1, which the log's own case settles or nothing
- * does */
+ * sufficient too; 1 when every fact of one of its sufficient(...) sets
+ * holds, and 0 when the sets decide it and each has a fact that fails;
+ * else -1, which the log's own case settles or nothing does */
 static int fact_holds(const _PyTraceFact *f, int fact, uintptr_t type);
 
 static int
@@ -2578,7 +2579,28 @@ logged_test(compiler *c, _PyTraceRef cond)
         }
         all &= holds == 1;
     }
-    return all && test->tests_decide ? 1 : -1;
+    if (all && test->tests_decide) {
+        return 1;
+    }
+    int none = test->nsufficient > 0;
+    for (int i = 0; i < test->nsufficient;) {
+        int set = test->sufficient[i].set, holds = 1, fails = 0;
+        for (; i < test->nsufficient && test->sufficient[i].set == set; i++) {
+            const _PyTraceFact *f = logged_fact_of(c, args[test->sufficient[i].arg]);
+            for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+                if (test->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
+                    int v = f == NULL ? -1 : fact_holds(f, b, 0);
+                    holds &= v == 1;
+                    fails |= v == 0;
+                }
+            }
+        }
+        if (holds) {
+            return 1;
+        }
+        none &= fails;
+    }
+    return none && test->sufficient_decides ? 0 : -1;
 }
 
 /* Whether an edge not followed is post-action: its guard cannot resume
@@ -3251,7 +3273,10 @@ expand_backedge(compiler *c, int last)
 }
 
 /* The facts of a logged operand: whether fact holds of it, 1 or 0, or -1
- * for a fact the log does not record (a double's NaN, a str's layout) */
+ * for a fact the log does not record (a double's NaN, a str's layout).  A
+ * versioned fact is of the type at the logged version: a trace that relies
+ * on one still runs the leaf that tests it, which fails once the type
+ * changes */
 static int
 fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
 {
@@ -3269,11 +3294,19 @@ fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
         case _PyTRACE_FACT_EXACT_ANY_SET:
             return object && (f->type == (uintptr_t)&PySet_Type ||
                               f->type == (uintptr_t)&PyFrozenSet_Type);
+        case _PyTRACE_FACT_EXACT_ANY_DICT:
+            return object && (f->type == (uintptr_t)&PyDict_Type ||
+                              f->type == (uintptr_t)&PyFrozenDict_Type);
         case _PyTRACE_FACT_EXACT:
             return object ? f->type == type
                    : tag == _PyTrace_TAG_INT ? type == (uintptr_t)&PyLong_Type
                    : tag == _PyTrace_TAG_FLOAT ? type == (uintptr_t)&PyFloat_Type
                    : 0;
+    }
+    if (_PyTrace_Facts[fact].versioned) {
+        /* A fact of the type at the logged version, which the recorder
+         * decided */
+        return object && ((f->versioned >> fact) & 1);
     }
     return -1;
 }
@@ -3309,8 +3342,24 @@ admits(compiler *c, const _PyTraceTpl *t)
             return 0;
         }
     }
+    /* The required admits (group 0), then each group of alternatives,
+     * which the generator writes in order: a group holds when every admit
+     * of one of its alternatives does */
+    int group = 0, alt = 0, alt_holds = 1, group_holds = 0;
     for (int i = 0; i < t->nadmits; i++) {
         const _PyTraceTplAdmit *a = &_PyTrace_TplAdmits[t->admits + i];
+        if (a->group != group || a->alt != alt) {
+            group_holds |= alt_holds;
+            if (a->group != group) {
+                if (group != 0 && !group_holds) {
+                    return 0;
+                }
+                group_holds = 0;
+            }
+            group = a->group;
+            alt = a->alt;
+            alt_holds = 1;
+        }
         int holds = -1;
         for (int m = 0; m < c->entry->nfacts && holds < 0; m++) {
             const _PyTraceFact *f = &c->entry->facts[m];
@@ -3318,11 +3367,12 @@ admits(compiler *c, const _PyTraceTpl *t)
                 holds = fact_holds(f, a->fact, (uintptr_t)a->type);
             }
         }
-        if (holds != 1) {
+        if (holds != 1 && group == 0) {
             return 0;
         }
+        alt_holds &= holds == 1;
     }
-    return 1;
+    return group == 0 || group_holds || alt_holds;
 }
 
 /* Whether the logged facts do not contradict t's admission facts: a word
@@ -3332,6 +3382,10 @@ facts_admit(compiler *c, const _PyTraceTpl *t)
 {
     for (int i = 0; i < t->nadmits; i++) {
         const _PyTraceTplAdmit *a = &_PyTrace_TplAdmits[t->admits + i];
+        if (a->group != 0) {
+            /* An alternative is sufficient, not necessary */
+            continue;
+        }
         for (int m = 0; m < c->entry->nfacts; m++) {
             const _PyTraceFact *f = &c->entry->facts[m];
             if (f->operand == a->position && !fact_holds(f, a->fact, (uintptr_t)a->type)) {

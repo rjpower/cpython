@@ -715,6 +715,13 @@ class Parser:
         if self.accept("implies"):
             self.expect("(")
             implies = self.nonempty(")", self.implication)
+        reads: tuple[str, ...] = ()
+        if self.accept("reads"):
+            self.expect("(")
+            reads = self.nonempty(")", lambda: self.qname().text)
+            self.expect(";")
+            return FactDecl(tok.text, type_params, params, None, implies, start.span,
+                            reads=reads)
         if self.accept(";"):
             graph = None
         else:
@@ -764,6 +771,8 @@ class Parser:
         while self.accept("sufficient"):
             self.expect("(")
             sufficient.append(self.nonempty(")", self.fact))
+        # `decides` after the last set: the sets are jointly necessary too
+        sufficient_decides = bool(sufficient) and self.accept("decides") is not None
         inverses: tuple[Inverse, ...] = ()
         if self.accept("inverse"):
             self.expect("(")
@@ -782,7 +791,8 @@ class Parser:
             binding = CBinding(symbol.text, convention.text, evidence, c.span, inline)
         self.expect(";")
         return Extern(kind, name.text, schemas, params, result, contract, test,
-                      binding, start.span, pure, test_decides, inverses, tuple(sufficient))
+                      binding, start.span, pure, test_decides, inverses, tuple(sufficient),
+                      sufficient_decides)
 
     def inverse(self) -> Inverse:
         """`dialect.Row`, `dialect.Row.case`, either `-> dialect.Row`"""

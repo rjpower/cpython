@@ -234,9 +234,11 @@ leaf @exact_any_set(%c: B)
 leaf @exact_any_dict(%c: B)
   -> Bool
   effects(reads)
+  test(obj.ExactAnyDict(c)) decides
   c _PyRop_ExactAnyDict as bool
   evidence(
-    review: "Reviewed CP. bytecodes.c _GUARD_TOS_ANY_DICT: PyAnyDict_CheckExact.",
+    review: "Reviewed CP. bytecodes.c _GUARD_TOS_ANY_DICT: PyAnyDict_CheckExact. Decides"
+            "obj.ExactAnyDict(c): an object whose type is exactly dict or frozendict.",
     contract: "Reads the word and the type: no memory, no failure.");
 
 leaf @exact_sequence(%c: B)

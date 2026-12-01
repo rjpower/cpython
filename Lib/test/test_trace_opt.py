@@ -879,9 +879,16 @@ class TestFoldTests(unittest.TestCase):
         self.assertEqual(capi.trace_op("leaf.exact_int")[12], 1)
         self.assertTrue(self.folded("val.BothInlineInt", "leaf.exact_int", 0))
 
+    @support.subTests("guard", ["val.BothInlineInt", "val.BothInlineFloat"])
+    def test_sufficient_sets_that_decide_fold(self, guard):
+        # val.FloatOperands is true exactly when one of its sufficient sets
+        # holds: two inline ints fail both, two inline floats hold the first
+        self.assertTrue(self.folded(guard, "val.FloatOperands", 0, 1))
+
     @support.subTests("guard,row,args", [
-        # Two inline ints are inline numbers, and not a float operand pair
-        ("val.BothInlineInt", "val.FloatOperands", (0, 1)),
+        # FloatOperands(x, y) gives inline numbers: whether y is a float,
+        # which each set of FloatOperands(y, x) needs, stays unknown
+        ("val.FloatOperands", "val.FloatOperands", (1, 0)),
     ])
     def test_a_row_that_tests_more_stays(self, guard, row, args):
         self.assertFalse(self.folded(guard, row, *args))

@@ -22,6 +22,19 @@
                  _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX) |    \
                  _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT))
 
+/* The versioned facts (_PyTraceFactInfo.versioned) */
+static _PyTraceFactSet
+versioned_facts(void)
+{
+    _PyTraceFactSet out = 0;
+    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+        if (_PyTrace_Facts[b].versioned) {
+            out |= _PyTRACE_FACT_BIT(b);
+        }
+    }
+    return out;
+}
+
 static int
 grow(_PyTraceFacts *f, uint32_t n)
 {
@@ -90,7 +103,10 @@ static void
 establish(_PyTraceFacts *f, _PyTraceRef v, int fact, const void *type, uint32_t k)
 {
     _PyTraceFactRoot *r = &f->of[f->root[v]];
-    _PyTraceFactSet add = _PyTrace_Facts[fact].implies;
+    /* A versioned fact is of the type at a version, which a write may
+     * change: the lattice, which never kills, does not hold it, so each
+     * test of it runs (what it implies, an object, still holds) */
+    _PyTraceFactSet add = _PyTrace_Facts[fact].implies & ~versioned_facts();
     if (fact != _PyTRACE_FACT_EXACT) {
         type = _PyTrace_Facts[fact].type;
     }
@@ -404,9 +420,13 @@ _PyTraceFacts_Decide(const _PyTraceFacts *f, int fact, const void *type, _PyTrac
         return 1;
     }
     /* A fact that implies an exact type fails of a value of another one
-     * (obj.CompactAscii of a list); obj.ExactAnySet is of two types */
+     * (obj.CompactAscii of a list); obj.ExactAnySet and obj.ExactAnyDict
+     * are of two types each */
     if (have != NULL && fact == _PyTRACE_FACT_EXACT_ANY_SET) {
         return have == &PySet_Type || have == &PyFrozenSet_Type;
+    }
+    if (have != NULL && fact == _PyTRACE_FACT_EXACT_ANY_DICT) {
+        return have == &PyDict_Type || have == &PyFrozenDict_Type;
     }
     if (have != NULL && _PyTrace_Facts[fact].type != NULL && _PyTrace_Facts[fact].type != have) {
         return 0;
@@ -453,7 +473,29 @@ _PyTraceFacts_Test(const _PyTraceFacts *f, _PyTraceRef cond, uint32_t at)
         }
         all &= v == 1;
     }
-    return all && info->tests_decide ? 1 : -1;
+    if (all && info->tests_decide) {
+        return 1;
+    }
+    /* The sufficient(...) sets: one that holds makes the row true; when
+     * they decide it, every one failing makes it false */
+    int none = info->nsufficient > 0;
+    for (int i = 0; i < info->nsufficient;) {
+        int set = info->sufficient[i].set, holds = 1, fails = 0;
+        for (; i < info->nsufficient && info->sufficient[i].set == set; i++) {
+            for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+                if (info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
+                    int v = _PyTraceFacts_Decide(f, b, NULL, args[info->sufficient[i].arg], at);
+                    holds &= v == 1;
+                    fails |= v == 0;
+                }
+            }
+        }
+        if (holds) {
+            return 1;
+        }
+        none &= fails;
+    }
+    return none && info->sufficient_decides ? 0 : -1;
 }
 
 /* ---- The verifier's proofs -------------------------------------------- */

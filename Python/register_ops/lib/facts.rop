@@ -124,6 +124,36 @@ fact obj.IsExact<T>(%v: B)
 fact obj.ExactAnySet(%v: B)
   implies(val.IsObject(v));
 
+// v is an object whose type is exactly dict or frozendict.  Both types are
+// static, so nothing kills it; one fact for the two types, which the dict
+// tests share, so it has no body; @exact_any_dict decides it.
+fact obj.ExactAnyDict(%v: B)
+  implies(val.IsObject(v));
+
+// Facts of an object's type's slots.  A heap type's slots change when
+// __iter__ or __next__ is assigned on it or on a base, and every such
+// change goes with a new Type.version (PyType_Modified).  So each is a fact
+// of the type at its version: it reads Object.type and Type.version, and
+// dies at a write of either.  No field states the slots, so they have no
+// body; the leaf named decides each.  A log records them beside the type's
+// version (the recorder runs the deciding leaf); a trace does not carry
+// them, and runs the leaf wherever an arm tests one.
+
+// v's type is its own iterator: tp_iter is PyObject_SelfIter (@iter_self)
+fact obj.IterSelf(%v: B)
+  implies(val.IsObject(v))
+  reads(Object.type, Type.version);
+
+// v's type iterates its instances by index (@iter_by_index)
+fact obj.IterByIndex(%v: B)
+  implies(val.IsObject(v))
+  reads(Object.type, Type.version);
+
+// v's type has the iternext value slot (@has_iternext_value)
+fact obj.HasIternextValue(%v: B)
+  implies(val.IsObject(v))
+  reads(Object.type, Type.version);
+
 // v is an exact str whose data is compact ASCII: one byte per character,
 // each below 128.  A str's kind and data never change, so nothing kills it.
 // No field states the kind, so it has no body; @compact_ascii_str decides it.
@@ -238,6 +268,25 @@ fact obj.InBounds(%k: B, %v: B) {
   cf.Exit %in
 ^Out:
   cf.Exit false
+}
+
+// The tuple v holds n items.  A relation of two values and the size, which
+// a log does not record: the length a candidate checks stays its guard.
+fact obj.HasLength(%v: B, %n: Size) {
+^entry:
+  %t = obj.As %v, Tuple : Obj<Tuple>
+  %size = obj.LoadField %t, Tuple.size : Size
+  %same = arith.Eq %size, %n : Bool
+  cf.Exit %same
+}
+
+// The list v holds n items; a store to the list's size kills it
+fact obj.HasLength(%v: B, %n: Size) {
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %same = arith.Eq %size, %n : Bool
+  cf.Exit %same
 }
 
 // The arena of t holds a frame of fb's callee: its slots and the header

@@ -507,6 +507,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         lines = [f"fact {d.fact}{_schemas(d.type_params)}{_params(d.params)}"]
         if d.implies:
             lines.append(f"  implies({', '.join(_implication(i) for i in d.implies)})")
+        if d.reads:
+            lines.append(f"  reads({', '.join(d.reads)})")
         if d.graph is None:
             lines[-1] += ";"
             return lines
@@ -525,6 +527,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         lines.append(_test_line(d.test, d.test_decides))
     for facts in d.sufficient:
         lines.append(f"  sufficient({', '.join(_fact(f) for f in facts)})")
+    if d.sufficient_decides:
+        lines[-1] += " decides"
     if d.inverses:
         lines.append("  inverse(" + ", ".join(
             i.of + (f".{i.case}" if i.case else "") + (f" -> {i.via}" if i.via else "")

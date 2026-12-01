@@ -2700,7 +2700,11 @@ opaque operator calls, until the operator arms enter frames in place
   - it exits too often.
 
   Its memory is reclaimed by the baseline's departure-window protocol: no
-  thread may be inside it.
+  thread may be inside it.  The manager drains its dead list where a root
+  or side recording starts, as well as where a thread leaves its
+  outermost activation, which a main thread never does.  A dead trace
+  survives the drain while any thread's frame chain holds its root or
+  inlined words, or while a thread is in a departure window.
 
 ### 6.12 Integration
 

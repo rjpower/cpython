@@ -75,6 +75,7 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_MONITORING] = "monitoring",
     [_PyTrace_ABORT_PENDING] = "pending",
     [_PyTrace_ABORT_CASES] = "cases",
+    [_PyTrace_ABORT_LEAVES] = "leaves",
     [_PyTrace_ABORT_DECLINED] = "declined",
     [_PyTrace_ABORT_REFUSED] = "refused",
     [_PyTrace_ABORT_BACKEND] = "backend",
@@ -457,6 +458,14 @@ _PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (log->nentries > 0 && rec->depth == 0 && next_instr == rec->header) {
         log->entries[log->nentries - 1].next = word;
         return end_recording(tstate, rec, _PyTrace_CLOSED);
+    }
+    /* A loop's recording that leaves the loop (its trigger met the exit
+     * iteration, or a break) goes on through the enclosing code to the
+     * header, and closes at a word that is no backedge.  The loop's trace
+     * is the iteration that stays in it: the manager tries again */
+    if (log->nentries > 0 && rec->depth == 0 && !log->side &&
+        (word < log->header || word > log->backedge)) {
+        return end_recording(tstate, rec, _PyTrace_ABORT_LEAVES);
     }
     if (log->nentries == _PyTrace_MAX_ENTRIES) {
         return end_recording(tstate, rec, _PyTrace_ABORT_LENGTH);

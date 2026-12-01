@@ -358,6 +358,27 @@ class AllocationTests(unittest.TestCase):
         with self.assertRaisesRegex(OverflowError, "the frame is .* bytes"):
             kernel(self.live_sum(700))
 
+    def test_shift_of_spilled_operands(self):
+        """Both operands of a shift by a variable count are spilled: 30
+        values that end sooner take the registers, then out[0] = in[0] <<
+        in[1] (and >>), with the count through cl"""
+        for op, want in (("arith.Shl", lambda a, b: a << b),
+                         ("arith.Shr", lambda a, b: a >> b)):
+            with self.subTest(op=op):
+                ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Arg", imm=1, rep="i64"),
+                       I("trace.Const", imm=1, rep="i64")]
+                ins += [I("arith.Add", 0, 2) for _ in range(30)]
+                acc = 3
+                for v in range(4, 33):
+                    ins.append(I("arith.Add", acc, v))
+                    acc = len(ins) - 1
+                ins += [I(op, 0, 1), I("trace.Result", len(ins), imm=0),
+                        I("trace.Result", acc, imm=1), I("trace.Return")]
+                t = kernel(ins)
+                for a, b in ((3, 5), (0x1234, 7), (1 << 40, 9)):
+                    out = run_kernel(t, a, b)[1]
+                    self.assertEqual((out[0], out[1]), (want(a, b), 30 * (a + 1)))
+
     def test_gpr_rotation(self):
         "14 integers rotate each iteration: a cycle of moves through spills"
         m = 14
@@ -1654,6 +1675,51 @@ class UnwindTests(unittest.TestCase):
         self.assertTrue(trace, err)
         self.assertTrue(any("Py_BytesMain" in line for line in lines[trace[0] + 1:]),
                         err)
+
+
+class GlobalReadTests(unittest.TestCase):
+    """A traced module-global read in nested loops, in a trace with enough
+    live values that the keys' index width spills: the read computes
+    1 << index_bytes, and the shift once read a neighbouring entry"""
+
+    def test_global_read_in_nested_loops(self):
+        code = textwrap.dedent("""
+            import enum, types
+
+            class Code(enum.IntEnum):
+                A = 1
+                CASES = 3
+
+            ns = types.ModuleType("ns")
+            ns.Code = Code
+
+            class Op:
+                def __init__(self, code):
+                    self.code = code
+
+            class Block:
+                def __init__(self, ops):
+                    self.ops = ops
+
+            for i in range(20):
+                globals()["Extra%d" % i] = type("Extra%d" % i, (), {})
+
+            def run(blocks):
+                cases = 0
+                for b in blocks:
+                    for op in b.ops:
+                        if op.code is ns.Code.CASES:
+                            cases += 1
+                return cases
+
+            blocks = [Block([Op(Code.A), Op(Code.CASES)] * 12) for _ in range(6)]
+            for _ in range(5):
+                assert run(blocks) == 6 * 12
+        """)
+        for jit in ("on", "always"):
+            with self.subTest(jit=jit):
+                script_helper.assert_python_ok(
+                    "-c", code, PYTHON_JIT=jit, PYTHON_TRACE="always")
 
 
 class ModeTests(unittest.TestCase):

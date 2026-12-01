@@ -18,13 +18,15 @@ family py.Function(dst: Dst, code: Src, fields: Span<Src>, present: U8)
 
 point py.Function.Done(current, next_head, clear) keep() spent(code, fields) defs(dst);
 
+point py.Function.Failed(current, site, pending) keep() spent(code, fields) defs();
+
 // A new function over the code, with the frame's globals, and the attributes
 // of `present` installed in order.  The row closes the code and every
 // attribute on both outcomes; on failure the pending exception is set aside
-// around the closes.  Watchers can run Python.
+// around the closes.  A function watcher's CREATE event runs Python.
 leaf @function_make(%f: Frame, %code: O, %fields: Span<O>, %present: U8)
-  -> O
-  effects(allocates, writes(*), releases(nodrain))
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, raises, allocates, writes(*), releases)
   c _PyRop_FunctionMake as value_or_null
   evidence(
     review: "Reviewed 1I. bytecodes.c _MAKE_FUNCTION: PyFunction_New of the code and the frame's"
@@ -33,22 +35,25 @@ leaf @function_make(%f: Frame, %code: O, %fields: Span<O>, %present: U8)
     contract: "The code is a code object. Each attribute moves into the function (a local's"
               "binding gets a count of its own). The result is a new owner; a function watcher may"
               "run Python and raise."
-              "Drains nothing: its closes queue finalizers for a later drain point."
-              "writes(*): a function watcher may run Python (PyFunction_New, handle_func_event) and write any field; without watchers it writes the items' homes, the GC links and the interpreter's function version cache.");
+              "runs_python: PyFunction_New fires the function watchers' CREATE event"
+              "(handle_func_event), whose callbacks may run Python; a callback's error is"
+              "reported as unraisable, through sys.unraisablehook."
+              "writes(*): that Python may write any field; without watchers it writes the items' homes, the GC links and the interpreter's function version cache.");
 
 arm py.Function.Make(code: Src<code>) split
-  effects(allocates, writes(*), releases on (dst))
+  effects(runs_python, raises, allocates, writes(*), releases on (dst))
   feedback()
-  exits(next)
+  exits(next, raise)
 {
 ^entry:
   %held = own.Take code : O
   %owned = own.Take fields : Span<O>
-  %function_make = call.Leaf @function_make(%frame, %held, %owned, %present) : O
-  cf.Goto ^Made(%function_make)
+  call.Leaf @function_make(%frame, %held, %owned, %present) -> ok ^Made, cold err ^Failed
 ^Made(%fn: O):
   frame.Publish {dst = %fn} retire [old dst] at py.Function.Done
   cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.Function.Failed, %e
 }
 
 // Intrinsic: one typed signature per class of intrinsic ids.  The translator

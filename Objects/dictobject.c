@@ -7909,14 +7909,14 @@ detach_escaped_dict(PyDictObject *dict, PyObject *obj)
 {
     /* The detach can fail (out of memory), and that failure is reported as
      * unraisable; a deallocator must leave the current exception as it found
-     * it (gh-89373), so set the caller's exception aside first. The report can
-     * run Python, which may drop the other holders of the dict. */
+     * it (gh-89373), so set the caller's exception aside first.  The report
+     * is queued: a deallocator calls this, and Python never runs inside a
+     * release (pycore_finalizer_queue.h). */
     PyObject *entry_error = PyErr_GetRaisedException();
     Py_INCREF(dict);
     if (detach_dict_from_object(dict, obj) < 0) {
-        PyErr_FormatUnraisable("Exception ignored while clearing an object managed dict");
+        _PyErr_FormatUnraisableDeferred("Exception ignored while clearing an object managed dict");
         PyDictValues *values = _PyObject_InlineValues(obj);
-        /* The reporting hook may already detach/replace the association. */
         if (_PyObject_GetManagedDict(obj) == dict && dict->ma_values == values) {
             unlink_dict_from_inline_values(dict);
             clear_inline_values(values);

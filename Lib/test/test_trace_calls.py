@@ -223,6 +223,33 @@ class CallTests(unittest.TestCase):
             print(loop(x, 500), x.calls)
         """)
 
+    def test_function_watcher_runs_python_at_creation(self):
+        # Function.Make runs Python: a function watcher's CREATE event calls
+        # back into Python, which reads the loop's frame and must see its
+        # homes as the words before the creation left them
+        self.check("""
+            import _testcapi
+            seen = []
+            def watcher(event, func, new_value):
+                if event == _testcapi.PYFUNC_EVENT_CREATE:
+                    loc = sys._getframe(1).f_locals
+                    if "i" in loc:
+                        seen.append(loc["s"] == loc["i"] * (loc["i"] + 1) // 2)
+            def loop(n):
+                s = 0
+                i = 0
+                while i < n:
+                    i += 1
+                    s += i
+                    f = lambda: i
+                return s, f()
+            wid = _testcapi.add_func_watcher(watcher)
+            try:
+                print(loop(300), len(seen), all(seen))
+            finally:
+                _testcapi.clear_func_watcher(wid)
+        """, compiles=False)
+
     def test_raise_in_the_call_caught_in_the_loop(self):
         self.check("""
             def fail(x):

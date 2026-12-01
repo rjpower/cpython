@@ -20042,18 +20042,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             PyValue ret2;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue function_make;
             PyValue fn;
             assert(PyValue_IsObject(PyValue_Borrow(IR_SLOT(IR_B(ir_word)))) && Py_IS_TYPE(PyValue_AsKnownObjectBorrow(PyValue_Borrow(IR_SLOT(IR_B(ir_word)))), &PyCode_Type));
             held = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_code, B, 0)) : IR_HOME_TAKE(home_code, B, 0));
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 0};
             IR_PUBLISH_IP();
             ret2 = _PyRopSpan_function_make(frame, held, &span1, (uint32_t)IR_D(ir_word));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
-                goto rop_Function_Make_AllocFailed1;
+                goto rop_Function_Make_Failed;
             }
-            function_make = ret2;
-            fn = function_make;
+            fn = ret2;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, fn);
             _PyValue_CheckHome(*home_dst);
@@ -20062,8 +20061,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             rop_Function_Make_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
-            rop_Function_Make_AllocFailed1:
-            PROCESS_ERROR_AT(RAISE, 98, this_instr);
+            rop_Function_Make_Failed:
+            PROCESS_ERROR_AT(RAISE, 99, this_instr);
         }
 
         TARGET(Intrinsic_Unary) {

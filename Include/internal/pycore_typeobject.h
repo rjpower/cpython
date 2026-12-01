@@ -196,6 +196,11 @@ extern int _PyType_HasSlotTpIternext(PyTypeObject *type);
 
 extern PyTypeObject _PyBufferWrapper_Type;
 
+/* Whether releasing a buffer of obj runs Python: its class defines
+ * __release_buffer__, or it wraps a buffer that __buffer__ returned.  A
+ * deallocation queues such a release (pycore_finalizer_queue.h). */
+extern int _PyBuffer_ReleaseRunsPython(PyObject *obj);
+
 PyAPI_FUNC(PyObject*) _PySuper_Lookup(PyTypeObject *su_type, PyObject *su_obj,
                                  PyObject *name, int *meth_found);
 

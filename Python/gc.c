@@ -920,7 +920,7 @@ handle_weakref_callbacks(PyGC_Head *unreachable, PyGC_Head *old,
         _PyObject_ASSERT(op, PyWeakref_Check(op));
         PyWeakReference *wr = (PyWeakReference *)op;
         _PyObject_ASSERT(op, wr->wr_callback != NULL);
-        _PyFinalizerQueue_PushCallback(tstate, op, Py_NewRef(wr->wr_callback));
+        _PyFinalizerQueue_PushCollectedCallback(tstate, op, Py_NewRef(wr->wr_callback));
         num_queued++;
     }
     _PyFinalizerQueue_Drain(tstate);

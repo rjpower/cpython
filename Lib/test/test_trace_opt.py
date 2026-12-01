@@ -863,8 +863,8 @@ class TestFoldTests(unittest.TestCase):
         ("val.BothInlineFloat", "leaf.float_binary_applies", ("NB_TRUE_DIVIDE", 0, 1)),
     ])
     def test_a_row_that_tests_more_stays(self, guard, row, args):
-        self.assertEqual(capi.trace_op(row)[12], 0)
         self.assertFalse(self.folded(guard, row, *args))
+        self.assertEqual(capi.trace_op(row)[12], 0)
 
     def test_an_exact_str_constant(self):
         # An exact str need not be compact ASCII: a failed fact folds the

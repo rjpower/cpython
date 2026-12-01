@@ -723,6 +723,10 @@ class Fact(enum.IntEnum):
     the value itself, never of memory, so none is killed once it holds.
     IMMORTAL is no declared fact: a word that owns no count and is no
     number, what an exact type in rop_facts.UNCOUNTED implies, and NULL.
+    COUNTED is none either: an object word whose tag bits are clear, so
+    that it owns a count where it is an owner, which a constant's bits and
+    the word of a new object (case 0 of an allocator) prove; own.Dup and
+    own.Close of it are a bare increment and decrement.
     The versioned facts (versioned_facts: a fact of the type at its
     version, which declares `reads(...)`) are the exception: a log records
     them, and no trace carries them (trace_facts.c establish)."""
@@ -742,6 +746,7 @@ class Fact(enum.IntEnum):
     ITER_SELF = 14
     ITER_BY_INDEX = 15
     HAS_ITERNEXT_VALUE = 16
+    COUNTED = 17
 
 
 FACTS = {IS_INLINE_INT: Fact.INLINE_INT, IS_INLINE_FLOAT: Fact.INLINE_FLOAT,
@@ -847,6 +852,8 @@ def fact_implies(program: Program, fact: Fact) -> tuple[frozenset[Fact], Builtin
     one in UNCOUNTED implies IMMORTAL unless it is an inline number's."""
     if fact is Fact.IMMORTAL:
         return frozenset({Fact.IMMORTAL}), None
+    if fact is Fact.COUNTED:
+        return frozenset({Fact.COUNTED, Fact.OBJECT, Fact.PRESENT}), None
     if fact is Fact.EXACT:
         return frozenset({Fact.EXACT, Fact.PRESENT}), None
     out, exact = {fact}, None

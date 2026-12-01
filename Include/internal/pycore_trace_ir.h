@@ -378,13 +378,43 @@ typedef struct {
     _PyTraceRef value;
 } _PyTraceHome;
 
+typedef enum {
+    _PyTRACE_LFRAME_ROOT,   // the trace's frame
+    _PyTRACE_LFRAME_CALL,   // a callee that the trace entered
+    _PyTRACE_LFRAME_SHIM,   // __init__'s cleanup frame, which a binder pushed
+                            // under the initializer: it holds the instance and
+                            // takes the initializer's result at its first word
+} _PyTraceLFrameKind;
+
+typedef enum {
+    _PyTRACE_EXC_THREAD,    // the frame shares the thread's exc_info
+} _PyTraceExcState;
+
+#define _PyTRACE_NO_LFRAME UINT16_MAX
+
+/* A logical frame: an activation the trace runs, apart from the pointer
+ * that materializes it (a snapshot frame's).  Lowering appends one at
+ * each enter (two for __init__'s); 0 is the root's. */
+typedef struct {
+    uint16_t code;          // its code: an index in _PyTraceIR.codes
+    uint16_t caller;        // the logical frame it returns to (root: _PyTRACE_NO_LFRAME)
+    uint8_t kind;           // _PyTraceLFrameKind
+    uint8_t budget;         // the recursion units it holds: 0 for the root, 1 else
+    uint8_t exc;            // _PyTraceExcState
+    /* Its continuation in its caller */
+    uint16_t return_slot;   // the caller's home that takes its result
+    uint32_t call_word;     // the caller's word that waits for it
+    uint32_t ret_word;      // the caller's word that goes on after it
+    uint16_t nlocals;       // the slots that f_locals and tracebacks see
+} _PyTraceLFrame;
+
 /* A frame of a snapshot's stack */
 typedef struct {
     _PyTraceRef frame;      // its pointer: trace.Frame for the root, else the
                             // frame.Allocate result of the push
-    uint16_t code;          // its code: an index in _PyTraceIR.codes
+    uint16_t lframe;        // its activation: an index in _PyTraceIR.lframes
     uint32_t word;          // where it resumes: the innermost frame at the
-                            // snapshot's word, a caller at its call word
+                            // snapshot's word, a caller at its callee's call word
 } _PyTraceSnapFrame;
 
 typedef struct {
@@ -441,6 +471,8 @@ typedef struct _PyTraceIR {
     uint32_t nsnaps, snaps_cap;
     _PyTraceSnapFrame *frames;
     uint32_t nframes, frames_cap;
+    _PyTraceLFrame *lframes;
+    uint32_t nlframes, lframes_cap;
     _PyTraceHome *homes;
     uint32_t nhomes, homes_cap;
     _PyTraceRef *releases;
@@ -451,7 +483,7 @@ typedef struct _PyTraceIR {
     uint32_t ncont_values, cont_values_cap;
     _PyTraceElided *elided;
     uint32_t nelided, elided_cap;
-    /* The codes of the frames its snapshots name, the root's first
+    /* The codes of its logical frames, the root's first
      * (PyCodeObject *, borrowed: the log holds them while it compiles; a
      * compiled trace holds the others, the codes it inlines) */
     void **codes;
@@ -500,6 +532,13 @@ PyAPI_FUNC(uint16_t) _PyTraceIR_Snapshot(_PyTraceIR *ir, _PyTraceSnapKind kind,
 /* The index of code in ir->codes, appended if new; -1 with ir->error set
  * on failure */
 PyAPI_FUNC(int) _PyTraceIR_Code(_PyTraceIR *ir, void *code);
+
+/* Append logical frame lf; returns its index, or -1 with ir->error set */
+PyAPI_FUNC(int) _PyTraceIR_LFrame(_PyTraceIR *ir, const _PyTraceLFrame *lf);
+
+/* Copy ir's codes and logical frames into out, which has none, at the same
+ * indices; -1 with out->error set on failure */
+PyAPI_FUNC(int) _PyTraceIR_CopyFrames(_PyTraceIR *out, const _PyTraceIR *ir);
 
 /* The action that makes a dirty home's slot word of value v, from its rep
  * and ownership (_PyTRACE_RESTORE_STORE .. DOUBLE) */

@@ -397,10 +397,35 @@ write_dump(FILE *out, void *arg)
     return _PyTrace_WriteTrace(out, a->log, a->ir, a->full);
 }
 
+/* The trace's logical frames: (code name, caller or -1, kind, budget,
+   return slot, call word, return word, locals) each */
+static PyObject *
+lframes_of(const _PyTraceIR *ir)
+{
+    static const char *const kinds[] = {"root", "call", "shim"};
+    PyObject *list = PyList_New(0);
+    for (uint32_t i = 0; list != NULL && i < ir->nlframes; i++) {
+        const _PyTraceLFrame *lf = &ir->lframes[i];
+        PyCodeObject *code = (PyCodeObject *)ir->codes[lf->code];
+        PyObject *item = Py_BuildValue(
+            "(OisIIIII)", code->co_qualname,
+            lf->caller == _PyTRACE_NO_LFRAME ? -1 : (int)lf->caller, kinds[lf->kind],
+            (unsigned)lf->budget, (unsigned)lf->return_slot, (unsigned)lf->call_word,
+            (unsigned)lf->ret_word, (unsigned)lf->nlocals);
+        if (item == NULL || PyList_Append(list, item) < 0) {
+            Py_XDECREF(item);
+            Py_CLEAR(list);
+            break;
+        }
+        Py_DECREF(item);
+    }
+    return list;
+}
+
 /* trace_compile_last(full=False, log=None) -> {"trace": the dump or None, "why": the
    cause of a refusal, "instructions": the count, and for a trace "counts"
-   (_PyTraceIR_Count) and "opt" (_PyTraceOptStats)}: compile the thread's
-   last log, or the saved log */
+   (_PyTraceIR_Count), "opt" (_PyTraceOptStats) and "lframes" (lframes_of)}:
+   compile the thread's last log, or the saved log */
 static PyObject *
 trace_compile_last_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
 {
@@ -430,14 +455,17 @@ trace_compile_last_in(_PyTraceZone *zone, PyObject *module, PyObject *args)
         "{s:I,s:I,s:I,s:I,s:I}", "instructions", n.instructions, "guards", n.guards,
         "loads", n.loads, "refcounts", n.refcounts, "snapshots", n.snapshots);
     PyObject *opt = _PyTestCapi_TraceOptStats(o);
-    if (text == NULL || counts == NULL || opt == NULL) {
+    PyObject *lframes = lframes_of(ir);
+    if (text == NULL || counts == NULL || opt == NULL || lframes == NULL) {
         Py_XDECREF(text);
         Py_XDECREF(counts);
         Py_XDECREF(opt);
+        Py_XDECREF(lframes);
         return NULL;
     }
-    return Py_BuildValue("{s:N,s:s,s:I,s:N,s:N}", "trace", text, "why", "", "instructions",
-                         nins, "counts", counts, "opt", opt);
+    return Py_BuildValue("{s:N,s:s,s:I,s:N,s:N,s:N}", "trace", text, "why", "",
+                         "instructions", nins, "counts", counts, "opt", opt,
+                         "lframes", lframes);
 }
 
 static PyObject *

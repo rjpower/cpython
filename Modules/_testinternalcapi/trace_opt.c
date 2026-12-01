@@ -32,10 +32,8 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
         goto fail;
     }
     memset(snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
-    for (uint32_t i = 0; i < ir->ncodes; i++) {
-        if (_PyTraceIR_Code(out, ir->codes[i]) < 0) {
-            goto fail;
-        }
+    if (_PyTraceIR_CopyFrames(out, ir) < 0) {
+        goto fail;
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyTraceIns proto = ir->ins[k];

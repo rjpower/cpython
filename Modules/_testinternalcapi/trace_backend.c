@@ -15,6 +15,8 @@
 
    A snapshot without "frames" in a trace of frames has one, the root's,
    whose pointer is the trace's trace.Frame (none if it has no trace.Frame).
+   A frame's logical frame is its code's under the frame before it, which
+   waits for it at its word (the root's has none).
    A home's restore action ("keep", "store", "dup", "int", "index", "bool",
    "double") is its value's (_PyTraceIR_RestoreOf) unless it names one.
 
@@ -144,6 +146,25 @@ refs_of(PyObject *seq, _PyTraceRef *refs, Py_ssize_t cap)
     return n;
 }
 
+/* The logical frame of code under caller (_PyTRACE_NO_LFRAME: the root's),
+ * which waits for it at call_word: an equal one the trace has, else a new
+ * one */
+static int
+lframe_of(_PyTraceIR *ir, uint16_t code, uint16_t caller, uint32_t call_word)
+{
+    for (uint32_t i = 0; i < ir->nlframes; i++) {
+        const _PyTraceLFrame *lf = &ir->lframes[i];
+        if (lf->code == code && lf->caller == caller && lf->call_word == call_word) {
+            return (int)i;
+        }
+    }
+    int root = caller == _PyTRACE_NO_LFRAME;
+    return _PyTraceIR_LFrame(ir, &(_PyTraceLFrame){
+        .code = code, .caller = caller,
+        .kind = root ? _PyTRACE_LFRAME_ROOT : _PyTRACE_LFRAME_CALL, .budget = !root,
+        .exc = _PyTRACE_EXC_THREAD, .call_word = call_word});
+}
+
 static int
 add_snapshot(_PyTraceIR *ir, PyObject *d)
 {
@@ -181,13 +202,25 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
                 return -1;
             }
             Py_DECREF(f);
-            frames[i] = (_PyTraceSnapFrame){(_PyTraceRef)pointer, (uint16_t)code, fword};
+            int lframe = lframe_of(ir, (uint16_t)code,
+                                   i ? frames[i - 1].lframe : _PyTRACE_NO_LFRAME,
+                                   i ? frames[i - 1].word : 0);
+            if (lframe < 0) {
+                Py_DECREF(v);
+                return -1;
+            }
+            frames[i] = (_PyTraceSnapFrame){(_PyTraceRef)pointer, (uint16_t)lframe, fword};
         }
         Py_DECREF(v);
     }
     else if (!ir->kernel) {
         /* The root's, whose pointer the build sets */
-        frames[nframes++] = (_PyTraceSnapFrame){_PyTRACE_NO_REF, 0, (uint32_t)word};
+        int lframe = lframe_of(ir, 0, _PyTRACE_NO_LFRAME, 0);
+        if (lframe < 0) {
+            return -1;
+        }
+        frames[nframes++] = (_PyTraceSnapFrame){_PyTRACE_NO_REF, (uint16_t)lframe,
+                                                (uint32_t)word};
     }
     if (PyDict_GetItemStringRef(d, "homes", &v) < 0) {
         return -1;

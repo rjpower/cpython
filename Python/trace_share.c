@@ -32,7 +32,7 @@ same_snapshot(const _PyTracePass *p, uint16_t x, uint16_t y)
     for (uint32_t i = 0; i < s->nframes; i++) {
         _PyTrace_Work.visits++;
         const _PyTraceSnapFrame *a = &ir->frames[s->frames + i], *b = &ir->frames[t->frames + i];
-        if (a->code != b->code || a->word != b->word ||
+        if (a->lframe != b->lframe || a->word != b->word ||
             _PyTraceRw_Resolve(p, a->frame) != _PyTraceRw_Resolve(p, b->frame)) {
             return 0;
         }

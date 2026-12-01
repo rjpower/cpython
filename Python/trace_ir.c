@@ -182,6 +182,36 @@ _PyTraceIR_Code(_PyTraceIR *ir, void *code)
     return (int)ir->ncodes++;
 }
 
+int
+_PyTraceIR_LFrame(_PyTraceIR *ir, const _PyTraceLFrame *lf)
+{
+    if (ir->error || ir->nlframes >= _PyTRACE_NO_LFRAME ||
+        _PyTraceZone_Reserve(ir->zone, (void **)&ir->lframes, &ir->lframes_cap,
+                             ir->nlframes, 1, sizeof(_PyTraceLFrame)) < 0) {
+        ir->error = 1;
+        return -1;
+    }
+    ir->lframes[ir->nlframes] = *lf;
+    return (int)ir->nlframes++;
+}
+
+int
+_PyTraceIR_CopyFrames(_PyTraceIR *out, const _PyTraceIR *ir)
+{
+    assert(out->ncodes == 0 && out->nlframes == 0);
+    for (uint32_t i = 0; i < ir->ncodes; i++) {
+        if (_PyTraceIR_Code(out, ir->codes[i]) < 0) {
+            return -1;
+        }
+    }
+    for (uint32_t i = 0; i < ir->nlframes; i++) {
+        if (_PyTraceIR_LFrame(out, &ir->lframes[i]) < 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 uint8_t
 _PyTraceIR_RestoreOf(const _PyTraceIR *ir, _PyTraceRef v)
 {

@@ -627,5 +627,52 @@ class InlineTests(unittest.TestCase):
         self.assertEqual(got, ["True False True"])
 
 
+class LogicalFrameTests(unittest.TestCase):
+    """A trace records each activation it runs as a logical frame
+    (_PyTraceLFrame): its code, its caller, its kind, the recursion unit
+    it holds and its continuation, apart from the frame pointer that a
+    snapshot materializes"""
+
+    def test_each_enter_records_its_activation(self):
+        out = run("""
+            def f(a, b):
+                return a + b
+            class C:
+                def m(self, x):
+                    return x + 1
+            class P:
+                def __init__(self, x):
+                    self.x = x
+            def loop(n):
+                s = 0
+                c = C()
+                for i in range(n):
+                    s = (s + f(i, 1) + c.m(i) + P(i).x) & 0xffff
+                return s
+            first(loop, 500)
+            last = t.trace_compile_last()
+            print(last["why"] or repr(last["lframes"]))
+            print(f.__code__.co_nlocals, C.m.__code__.co_nlocals,
+                  P.__init__.__code__.co_nlocals, loop.__code__.co_nlocals)
+        """, "always")
+        lframes = ast.literal_eval(out[-2])
+        nf, nm, ninit, nloop = map(int, out[-1].split())
+        names = [lf[0] for lf in lframes]
+        self.assertEqual(names, ["loop", "f", "C.m", "__init__", "P.__init__"])
+        root, fl, ml, shim, init = lframes
+        self.assertEqual(root, ("loop", -1, "root", 0, 0, 0, 0, nloop))
+        # Each call waits at its own word and goes on after it, in order
+        for lf, kind in ((fl, "call"), (ml, "call"), (shim, "shim")):
+            _, caller, got, budget, _, call, ret, _ = lf
+            self.assertEqual((caller, got, budget), (0, kind, 1))
+            self.assertLess(call, ret)
+        self.assertLessEqual(fl[6], ml[5])
+        self.assertLessEqual(ml[6], shim[5])
+        self.assertEqual((fl[7], ml[7]), (nf, nm))
+        # The initializer returns to __init__'s shim, which takes its result
+        # in slot 1 at its first word; the binder took the shim's unit
+        self.assertEqual(init, ("P.__init__", 3, "call", 1, 1, 0, 0, ninit))
+
+
 if __name__ == "__main__":
     unittest.main()

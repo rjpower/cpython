@@ -6,7 +6,6 @@
    Tracing is compiled out where the JIT is not supported. */
 
 #include "Python.h"
-#include "pycore_code.h"            // _Py_InitCleanup
 #include "pycore_ir.h"              // _PyCode_IR()
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_trace.h"           // _PyTrace_MAX_DEPTH
@@ -42,15 +41,15 @@ typedef struct {
     uint32_t total;
 } frame_keys;
 
-/* The slots of code index code of the trace, or 0 if the trace lists no
- * code (a hand-built trace) */
+/* The slots of logical frame lframe's code, or 0 if the trace lists no
+ * such frame or code (a hand-built trace) */
 static uint32_t
-code_slots(const _PyTraceIR *ir, uint16_t code)
+lframe_slots(const _PyTraceIR *ir, uint16_t lframe)
 {
-    if (code >= ir->ncodes) {
+    if (lframe >= ir->nlframes || ir->lframes[lframe].code >= ir->ncodes) {
         return 0;
     }
-    return _PyCode_IR((PyCodeObject *)ir->codes[code])->nslots;
+    return _PyCode_IR((PyCodeObject *)ir->codes[ir->lframes[lframe].code])->nslots;
 }
 
 static void
@@ -115,7 +114,7 @@ frame_keys_build(frame_keys *fk, const _PyTraceIR *ir)
             const _PyTraceSnapFrame *frame = &ir->frames[s->frames + f];
             if (frame->frame < n) {
                 fk->base[frame->frame] = 0;
-                grow_frame(fk, frame->frame, code_slots(ir, frame->code));
+                grow_frame(fk, frame->frame, lframe_slots(ir, frame->lframe));
             }
         }
         for (uint32_t h = 0; h < s->nhomes; h++) {
@@ -344,14 +343,16 @@ push_of(const _PyTraceIR *ir, _PyTraceRef v)
 
 /* Snapshot s's frame stack, at instruction at: a kernel's has no frame,
  * a frame trace's has the root's first, at most _PyTrace_MAX_DEPTH callers
- * above the innermost.  Frame 0 is the trace's trace.Frame, a frame i > 0
- * defined before it by a push after its caller's (push_of(): a push's
- * result, or __init__'s shim); each frame is of a code of the trace,
- * and a caller waits at a call word of its code (an arm that calls a row
- * that runs Python or switches frames; __init__'s shim at its first
- * word).  Each home names a frame of the snapshot and a slot of that
- * frame's code, once, and its restore action is its value's (a committed
- * home's, KEEP, check_committed proves). */
+ * above the innermost.  Each frame names a logical frame, the root's for
+ * frame 0 and for a frame i > 0 a callee of frame i - 1's.  Frame 0's
+ * pointer is the trace's trace.Frame, a frame i > 0's is defined before it
+ * by a push after its caller's (push_of(): a push's result, or, for
+ * __init__'s shim, the frame under it).  Each logical frame is of a code of
+ * the trace, and a caller waits at its callee's call word, a call word of
+ * its code (an arm that calls a row that runs Python or switches frames;
+ * __init__'s shim at its first word).  Each home names a frame of the
+ * snapshot and a slot of that frame's code, once, and its restore action
+ * is its value's (a committed home's, KEEP, check_committed proves). */
 static int
 verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint32_t at,
               char *msg, size_t size)
@@ -362,6 +363,13 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
     }
     for (uint32_t i = 0; i < s->nframes; i++) {
         const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
+        const _PyTraceLFrame *lf = f->lframe < ir->nlframes ? &ir->lframes[f->lframe] : NULL;
+        if (lf == NULL ||
+            (i == 0 ? lf->kind != _PyTRACE_LFRAME_ROOT
+                    : lf->kind == _PyTRACE_LFRAME_ROOT || lf->caller != f[-1].lframe)) {
+            return fail(msg, size, "%%%u: frame %u of its snapshot is not %s", at, i,
+                        i == 0 ? "the root's activation" : "a callee of the frame before it");
+        }
         if (f->frame >= at || ir->ins[f->frame].rep != _PyTRACE_REP_PTR ||
             (i == 0 ? ir->ins[f->frame].op != _PyTRACE_OP_trace_Frame
                     : push_of(ir, f->frame) == _PyTRACE_NO_REF ||
@@ -370,25 +378,37 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
             return fail(msg, size, "%%%u: frame %u of its snapshot is not %s defined before "
                         "it", at, i, i == 0 ? "the trace's frame" : "a pushed frame");
         }
+        int shim = lf->kind == _PyTRACE_LFRAME_SHIM;
+        if (i > 0 && shim != (ir->ins[f->frame].op == _PyTRACE_OP_obj_LoadField)) {
+            return fail(msg, size, "%%%u: frame %u of its snapshot is %s__init__'s shim, "
+                        "but its pointer is %s", at, i, shim ? "" : "not ",
+                        shim ? "a push's" : "the frame under a push");
+        }
         if (fs->retired[f->frame]) {
             return fail(msg, size, "%%%u: frame %u of its snapshot is %%%u, which %%%u "
                         "retired", at, i, f->frame, fs->retired[f->frame] - 1);
         }
-        if (ir->ncodes ? f->code >= ir->ncodes : f->code != 0) {
+        if (ir->ncodes ? lf->code >= ir->ncodes : lf->code != 0) {
             return fail(msg, size, "%%%u: frame %u of its snapshot has no code", at, i);
         }
         if (i == s->nframes - 1 && f->word != s->word) {
             return fail(msg, size, "%%%u: the innermost frame of its snapshot does not "
                         "resume at the snapshot's word", at);
         }
+        if (i == s->nframes - 1) {
+            continue;
+        }
+        uint32_t call = ir->lframes[f[1].lframe].call_word;
+        if (f->word != call) {
+            return fail(msg, size, "%%%u: frame %u of its snapshot waits at w%u, not its "
+                        "callee's call word w%u", at, i, (unsigned)f->word, (unsigned)call);
+        }
         /* __init__'s shim waits at its first word, which takes the
          * initializer's result */
-        if (i < s->nframes - 1 && ir->ncodes &&
-            !(ir->codes[f->code] == (void *)&_Py_InitCleanup && f->word == 0)) {
-            if (!_PyTrace_IsCallWord((PyCodeObject *)ir->codes[f->code], f->word)) {
-                return fail(msg, size, "%%%u: frame %u of its snapshot waits at w%u, not a "
-                            "call word", at, i, (unsigned)f->word);
-            }
+        if (ir->ncodes && !(shim && f->word == 0) &&
+            !_PyTrace_IsCallWord((PyCodeObject *)ir->codes[lf->code], f->word)) {
+            return fail(msg, size, "%%%u: frame %u of its snapshot waits at w%u, not a "
+                        "call word", at, i, (unsigned)f->word);
         }
     }
     for (uint32_t h = 0; h < s->nhomes; h++) {
@@ -399,7 +419,7 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
                         (unsigned)home->slot);
         }
         if (s->nframes && ir->ncodes &&
-            home->slot >= code_slots(ir, ir->frames[s->frames + home->frame].code)) {
+            home->slot >= lframe_slots(ir, ir->frames[s->frames + home->frame].lframe)) {
             return fail(msg, size, "%%%u: home f%u.s%u is past its frame's slots", at,
                         (unsigned)home->frame, (unsigned)home->slot);
         }
@@ -1187,11 +1207,15 @@ binder_owners(pass_check *pc, uint32_t k)
         return;
     }
     const _PyTraceSnap *s = &ir->snaps[ins->snap];
-    if (s->nframes == 0 || ir->frames[s->frames + s->nframes - 1].code >= ir->ncodes) {
+    if (s->nframes == 0) {
         return;
     }
     const _PyTraceSnapFrame *f = &ir->frames[s->frames + s->nframes - 1];
-    const _PyIRWord *head = &((PyCodeObject *)ir->codes[f->code])->_co_exec->words[f->word];
+    uint16_t code = ir->lframes[f->lframe].code;
+    if (code >= ir->ncodes) {
+        return;
+    }
+    const _PyIRWord *head = &((PyCodeObject *)ir->codes[code])->_co_exec->words[f->word];
     int n = _PyIR_CallSlotOperands(head[0]);
     for (int i = -1; i < n; i++) {
         if (i < 0 ? (head[0] & IR_F_LOCAL_B) != 0 : _PyIR_CallOperandIsLocal(head, i)) {

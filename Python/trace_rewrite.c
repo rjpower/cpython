@@ -313,10 +313,8 @@ _PyTraceRw_Commit(_PyTracePass *p)
         return NULL;
     }
     memset(c.snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
-    for (uint32_t i = 0; i < ir->ncodes; i++) {
-        if (_PyTraceIR_Code(c.out, ir->codes[i]) < 0) {
-            return NULL;
-        }
+    if (_PyTraceIR_CopyFrames(c.out, ir) < 0) {
+        return NULL;
     }
     for (uint32_t v = 0; v < total; v++) {
         c.to[v] = _PyTRACE_NO_REF;

@@ -159,7 +159,7 @@ the operation that allocates.
 | loads, stores, guards, moves, tag tests | never |
 | inline integer and float arithmetic, compares, branches | never; overflow and NaN take a cold edge to boxing |
 | allocation (boxing, tuples, cells, frames on a failed `frame.Space` guard) | `MemoryError` only, through the implicit edge |
-| leaves with semantic errors (`@int_binary`'s division, dict lookup of an unhashable key) | the declared exceptions |
+| leaves with semantic errors (dict lookup of an unhashable key) | the declared exceptions |
 | calls into unknown code (`runs_python`) | anything |
 
 `py.Add.Int` therefore declares `effects(writes(Frame.slots), allocates,
@@ -169,7 +169,7 @@ edge and raise point the generator supplies.
 **How much this removes from the sources.**  Of 242 raise edges (each
 raise exit traced back to the row whose error edge feeds it):
 - 14 exist only because of allocation failure (`@box_i64`, `@box_float`,
-  `@float_result`, `@int_binary`, `@build_tuple`, `@build_list`,
+  `@float_result`, `@build_tuple`, `@build_list`,
   `@make_cell`, `@new_kwargs`, `@new_generator`, `@slice_from_parts`,
   `@list_append`, `@concat_text`);
 - 5 of the 103 declared raise points exist only for allocation
@@ -767,7 +767,7 @@ and a read of any other field are refused (`check_pure_leaf`).  So a pure
 leaf is a function of its operands and of fields that never change after
 the object escapes.
 
-The tree has 157 macros, 289 leaves (16 of them pure) and 35 `extern
+The tree has 165 macros, 278 leaves (7 of them pure) and 52 `extern
 primitive` rows.
 
 **The primitives.**  A primitive that binds an opaque C function is
@@ -783,13 +783,10 @@ classified by what its C does.  Of 85:
   one enum: `obj.TupleItem`, `obj.TextBinaryApplies`, `arith.Polls`,
   `arith.TestIsIdentity`, `arith.TestIsContains`, `arith.ResultIsTruth` and
   `arith.EqualityRelation`.
-- 14 are pure leaves: `@int_binary_applies` (its `(a & b)` test
-  establishes both inline-int facts in one compare, which a macro would
-  split), `@float_binary_applies`, `@binary_inline_kind`,
-  `@int_op_admits`, `@float_op_admits`, `@float_value`, `@relation_of`,
-  `@branch_taken`, `@branch_keeps`, `@resume_polls`, `@compare_scaled`,
-  `@compare_floats`, `@goes_back` and `@shapes_built`.  With `@box_i64`
-  and `@int_binary` they are the 16.
+- the pure leaves are `@box_i64`, `@multiply_wide`, `@lshift_wide`,
+  `@float_power`, `@branch_keeps`, `@resume_polls` and `@goes_back`.  The
+  arithmetic classifiers and selectors are not among them: they are
+  macros and primitives over declared domains (below).
 - 29 are plain leaves, among them `obj.ListItemRef` and
   `obj.ListStepItem`, because a field operation cannot express their
   try-incref protocol, the cell rows, and the string and type-slot rows.
@@ -797,6 +794,68 @@ classified by what its C does.  Of 85:
 `obj.DictReadableUnlocked` reads the thread id and the shared bit, which no
 layout field names, and declares `effects()`; naming those fields waits for
 a free-threaded build.
+
+**Exposing arithmetic.**  The rule: expose an operation when the
+surrounding computation can profitably simplify its values, checks, memory
+accesses or allocation.  Keep complicated machinery behind a call with a
+precise contract.  Instruction selection, a CPU instruction or a C call, is
+a separate decision.
+
+- **Domains.**  Every integer and float operation declares one domain.  The
+  folder, the C lowering and `x64` implement exactly that, and the checker
+  refuses every other use.
+  - `arith.And`, `Or`, `Xor`: one integer scalar type.
+  - `arith.Add`, `Sub`, `Mul`: a 64-bit integer type, wrapping modulo
+    2^64.  The C lowering computes a signed type through `uint64_t`.
+  - `arith.Shl`: a 64-bit type and a constant count in 0..63.
+    `arith.Shr`: `I64` and a constant count in 0..63, an arithmetic shift.
+    A variable count is refused, because masking is never Python's
+    semantics.
+  - `arith.Eq`, `Ne`: the identity of the bits; not `F64`.
+    `arith.Lt`, `Le`: signed order; `LtU`: unsigned order.
+  - `Scaled51` primitives follow Python's int semantics on inline ints.
+    A result outside int51 is a cold case.
+  - `F64` primitives follow IEEE doubles: compares are false when
+    unordered, and signed zero is kept.
+- **The primitive table.**  Ints take and give `Scaled51`.
+
+| Primitive | Cases | Lowering |
+|---|---|---|
+| `arith.SubChecked`, `MulChecked`, `NegChecked` | `fits`, cold `overflow` | machine: `sub`, `imul`, `neg` and `jo` to a guard |
+| `arith.Xor` (builtin) | none | machine: `xor` |
+| `arith.SubDoubles`, `MulDoubles`, `NegDouble` | none | machine: `subsd`, `mulsd`, a sign-bit `xorpd` |
+| `arith.DivDoubles` | `value`, cold `zero` | machine: a zero test, then `divsd` |
+| `arith.EqDoubles`, `LtDoubles`, `LeDoubles`, `DoubleNonzero` | none | machine: `ucomisd`, false when unordered |
+| `arith.IntToDouble`, `val.FloatOperands` | none | machine |
+| `arith.LshiftChecked` | `fits`, cold `overflow`, cold `negative` | visible, called: the C lowering |
+| `arith.RshiftScaled` | `fits`, cold `negative` | visible, called |
+| `arith.FloorDivChecked` | `fits`, cold `overflow`, cold `zero` | visible, called |
+| `arith.ModScaled` | `fits`, cold `zero` | visible, called |
+
+  A visible, called primitive appears in the trace, so the folder and CSE
+  see it.  The backend calls its C lowering, because `idiv` and a shift by a
+  variable count need fixed registers that the allocator does not give.
+  Each row has a differential test against its C lowering.
+- **Derived compares.**  Integer NE, GT and GE are `Ne`, and `Lt` and `Le`
+  with the operands swapped.  Double NE is `EqDoubles` negated, true on NaN;
+  GT and GE are `LtDoubles` and `LeDoubles` swapped.
+- **Admission, once.**  `arith.IntAdmits` is the one statement of which
+  operators `Binary` computes on inline ints (a nonzero divisor, a count of
+  0 or more), and `arith.FloatAdmits` the one for floats.  `arith.IntBinary`
+  asks `IntAdmits` first.  The adaptations ask both to choose a candidate.
+  No C classifier remains.
+- **One statement per operator.**  `arith.IntBinary` and `arith.FloatBinary`
+  match the operator with `cf.Match` (§4.3) and compute in place.  They
+  compute and do not box: the arm boxes the cold cases.  A member arm folds
+  the match on its constant operator, and the rest arm and the generic arms
+  match on the word's immediate.  `arith.CompareInts`, `CompareDoubles`,
+  `RelationOf` and `BranchTaken` do the same for compares.  `Truth.Int`
+  tests an inline int with `arith.Ne %s, 0`, and `Truth.Float` tests a
+  float with `arith.DoubleNonzero`.
+- **Leaves that stay leaves.**  `@box_i64` and `@box_float` allocate.
+  `@multiply_wide` and `@lshift_wide` make the long-int results, cold.
+  `@float_power` calls `pow`.  `@exact_int` and `@int_nonzero` read boxed
+  ints.  `@equal_strings` and `@unary_op` (objects, `+`, `~`) stay opaque.
 
 The survey of A.7 classifies the 300 helper rows it read as follows
 (141 macros, 18 of them single loads that become `obj.LoadField`; 159
@@ -1225,10 +1284,12 @@ opaque call is visible at its site.
 
 | Op | C lowering | Trace and machine |
 |---|---|---|
-| `arith.AddChecked %a, %b -> fits ^A(%s), cold overflow ^B(%w)`, and `SubChecked`, `MulChecked` | `_PyValue_AddCheckedScaled` (`__builtin_add_overflow`) | identity; `add`, `jo` to a guard |
-| `arith.Add`, `Sub`, `Mul`, `And`, `Or`, `Shl` | C operators | identity; one instruction |
+| `arith.AddChecked %a, %b -> fits ^A(%s), cold overflow ^B(%w)`, and `SubChecked`, `MulChecked`, `NegChecked` | `_PyValue_AddCheckedScaled` (`__builtin_add_overflow`) | identity; `add`, `jo` to a guard |
+| `arith.Add`, `Sub`, `Mul`, `And`, `Or`, `Xor`, `Shl`, `Shr` | C operators | identity; one instruction |
 | `arith.AddF`, `SubF`, `MulF`, `DivF` | C operators on `double` | identity; `addsd` and its kind |
-| `arith.Eq`, `Ne`, `Lt`, `LtU`, `CmpF` | C compares; `Lt` is signed, `LtU` unsigned | identity; `cmp` or `ucomisd`, fused into the guard or branch |
+| `arith.SubDoubles`, `MulDoubles`, `DivDoubles`, `NegDouble`, `EqDoubles`, `LtDoubles`, `LeDoubles`, `DoubleNonzero`, `IntToDouble` | C operators on `double` | identity; one instruction or two, with the zero case of `DivDoubles` a guard |
+| `arith.LshiftChecked`, `RshiftScaled`, `FloorDivChecked`, `ModScaled` | the checked C expressions of §3.7 | identity; a call of the C lowering |
+| `arith.Eq`, `Ne`, `Lt`, `Le`, `LtU`, `CmpF` | C compares; `Lt` and `Le` are signed, `LtU` unsigned | identity; `cmp` or `ucomisd`, fused into the guard or branch |
 
 `obj`: layouts, fields and allocation (§3.1-§3.3).
 
@@ -1238,6 +1299,7 @@ opaque call is visible at its site.
 | `obj.StoreField %o, L.f[%i], %v : O` | a member write; for a `V` field it yields the old owner | identity; `mov`s |
 | `obj.As %v, L : Obj<L>` (requires a fact that maps to `L`) | nothing: a typed view | nothing |
 | `obj.AddressAt %o, %n : Obj<L>` | `(char *)o + n` | identity; `lea`, or folded into the users' addressing |
+| `obj.ManagedDict %o : Obj<Dict>` | `_PyObject_GetManagedDict` | the `ManagedDictPointer` word before the object: `lea` and a load |
 | `obj.InlineValues %o : Obj<InlineValues>` (a macro) | `obj.LoadField %o, Object.type`, `obj.LoadField Type.basicsize`, `obj.AddressAt`: what `_PyObject_InlineValues` computes | expanded.  Under `obj.TypeIs(o, v)` both loads fold: a valid version tag names one type, and `Type.basicsize` is an `init` field, so the result is `obj.AddressAt %o, k` with that type's constant `k` |
 | `obj.Allocate L, %n : O` | the layout's allocator, with the implicit cold failure edge (§2.4) | identity; an out-of-line call and a null test; removable by sinking |
 | `obj.InitField %o, L.f[%i], %v` | a member write before the object escapes | identity; `mov` |
@@ -1251,6 +1313,7 @@ opaque call is visible at its site.
 | `own.Dup %v : O` | `PyValue_Dup`: increment if counted | identity; a tag test and an increment, removed for uncounted kinds |
 | `own.Close %v` | a primitive statement that consumes the owner and declares `releases`: decrement, and at zero the deallocator, with the drain of the finalizer queue (`_PyValue_XCloseDraining`) | identity; decrement, and at zero a cold call to the C deallocator and the finalizer-queue test (§6.5) |
 | `own.Take %h : O` | nothing: it moves the owner out of a home | nothing; the slot map records the move |
+| `own.Evict %h : O` | moves the owner out of a home, a local too, and leaves the home vacant | the `EVICT` template op: the slot map records the move and the vacant home |
 | `own.TakeRange %o, L.f[%d], a[%first], %n` | `_PyRop_TakeRange` for an `Args` operand, `_PyEval_rop_take_items` for a span (§3.4) | a loop of `own.Take` and `obj.InitField`, unrolled for a constant count |
 
 `frame`: homes, publishing, frames.
@@ -1287,6 +1350,7 @@ terminators whose successors carry a frequency (`likely`, normal or
 |---|---|---|
 | `cf.Check %t` | `if (!t) goto miss`, marked unlikely | `trace.Guard %t` resuming before the word |
 | `cf.Branch %t -> ^A(...), ^B(...)` and case successors on any op | `if` or `switch`, cold blocks out of line | the logged edge is followed; each edge not taken becomes `trace.Guard` (§6.4).  On a primitive the guard is fused: `arith.AddChecked %a, %b #s0` |
+| `cf.Match %e -> M1 ^A, cold M2 ^B, ..., other ^C` | an `if` chain, or a `switch` for two or more member tests of one value | the same chain of `arith.Eq` and `cf.Branch`, folded when `%e` is constant |
 | `cf.Goto ^B(%x)` | a C `goto`, block arguments as locals | nothing: block arguments are substituted |
 | `cf.Each %k = %lo to %hi { ... }` | a C `for` loop | unrolled when the bound is a constant up to 16, else an out-of-line copy called with `call.Leaf` |
 | `cf.Exit next`, `cf.Exit branch(done)` in an arm | a tail call to the next word | the word ends; compilation goes on with the next word's template |
@@ -1305,6 +1369,43 @@ terminators whose successors carry a frequency (`likely`, normal or
 | `trace.Flush #s` | store dirty homes and set `instr_ptr` before a call into Python |
 | `trace.CStackOk : Bool` | the C-stack margin test before a residual call (`leaf.call_native`, §6.6) |
 | `trace.Link`, `trace.Exit #s` | jump to another trace; leave through the generic exit |
+
+**`cf.Match`.**  `cf.Match %e -> M1 ^A, M2 ^A, M3 ^B, ..., other ^C` is a
+terminator on an enum value.
+- The checker requires an enum operand, members of that enum, each at
+  most once, and `other` unless the list is exhaustive.  A member may be
+  marked `cold`.
+- The checker lowers it to a chain of `arith.Eq` and `cf.Branch`, so the
+  verifier, the C lowering, the templates and the reference evaluator see
+  only ops they already know.
+- `rop_expand.flatten` folds a branch whose condition compares two enum
+  constants, and passes a constant block argument into a block with one
+  predecessor.  A match on a constant, or on a macro's constant result
+  (`arith.RelationOf TEST_LT`), leaves only its member's statements.
+- The C lowering emits a chain of two or more member tests of one value as
+  a C `switch`, which the C compiler makes a jump table or a bit test.  An
+  `if` chain is threaded into the tests around it and stays a chain of
+  compares.
+
+**`inverse(...)`.**  A row of one operand declares the producers whose
+results it undoes, after its `test(...)`:
+- `inverse(P)`: R(P(v)) is v.
+- `inverse(P.case)`: P's case `case` gave the value.
+- `inverse(P -> Q)`: R(P(v)) is Q(v).
+
+The checker requires R, P and Q to be rows of one operand without effects,
+P's result (or the case's one payload) to be R's operand, and v's type (or
+Q's scalar result) to be R's result.  The generator writes the clauses into
+`_PyTraceOpInfo.inverses`, and the fold pass applies them (§6.8).  Declared:
+- `val.IntScaled inverse(val.FromIntScaled)`;
+- `val.AsDouble inverse(val.FloatWord.hit, val.FromIntScaled ->
+  arith.IntToDouble)`;
+- `val.UntagIndex inverse(val.TagIndex)`.
+
+`val.BoolIsTrue` of `val.TruthObject` is not declared: it is the picked
+Bool only when the inversion flag is the constant false, which the clause
+cannot state.  `val.FloatOperands` of a `val.FloatWord` result does not
+fold: the facts of `FloatOperands` are necessary, not sufficient.
 
 A body may use every op except the `trace` ops.  A trace contains no
 `cf` op, `frame.Use` or `frame.Publish`: they lower as the tables state.
@@ -1515,21 +1616,17 @@ convention `Py_IR_TAIL_CC` has three forms:
 - **Modes.**  `PYTHON_TRACE=off|on|always`, honoured only with the
   baseline on.  `always` sets thresholds to 1.  Two stress modes check
   exits: `exits` (every guard fails on a seeded pseudo-random schedule)
-  and `deopt` (every snapshot point exits).  Four rules keep tracing from
+  and `deopt` (every snapshot point exits).  Three rules keep tracing from
   costing more than the baseline, and apply in `on` mode only:
   - a recording ends at a call into Python code that the compiler cannot
     inline (§6.6);
-  - a trace that calls a binary arithmetic leaf out of line
-    (`leaf.int_binary`, `int_op_admits`, `float_value`, `float_op_admits`,
-    `float_operands`) is dropped, and its loop or exit blacklisted, at the
-    first attempt (cause `dear`).  The interpreter inlines those bodies,
-    and the call with its spills costs more than the trace saves: tracing
-    on over off ran 1.15 to 1.53 times the instructions per loop;
   - a generator abort blacklists the loop at its first abort;
   - a thrashing tree is retired.
 
-  The test modes trace every call and generator, install dear traces, and
-  never retire a tree.
+  Arithmetic compiles in line: a trace holds the visible primitives of
+  §3.7, which are machine code or a call of their C lowering, so `on` mode
+  installs traces of arithmetic loops.  The test modes trace every call
+  and generator and never retire a tree.
 
 ### 6.2 Recording: the path log
 
@@ -1578,6 +1675,7 @@ convention `Py_IR_TAIL_CC` has three forms:
 |---|---|
 | The root frame reaches the header again at depth 0 | close: a loop trace |
 | The root frame returns or unwinds; a raise; a generator switch; an arm with no template | abort |
+| A root recording reaches a word before its loop header: the recording left the loop | abort (cause `leaves`); the manager tries the loop again |
 | More than 2,000 entries | abort; the trace manager marks the deepest callee residual if one dominates the log |
 | In `on` mode, a frame of Python code is entered | abort (cause `call`) |
 | The backend's spill frame would exceed one page (§6.10) | abort (cause `frame`) |
@@ -1856,8 +1954,9 @@ with real frames, as LuaJIT keeps callee slots in its own stack.
   `instr_ptr` and `return_pc`, the destination, the thread's current
   frame and the recursion budget.  It switches the compiler to the
   callee's level, which has its own home map.  The pushed arguments are
-  dirty homes of the callee.  A binder's slots are already in memory, and
-  each is loaded at its first read.  Snapshots inside the callee list
+  dirty homes of the callee.  A binder-pushed frame (the `__init__` shim, a keyword plan)
+  has only its parameters and free variables in memory, and every other
+  slot is NULL.  Each slot in memory is loaded at its first read.  Snapshots inside the callee list
   every frame (§6.5).
 - **Returns.**  An inlined return is `py.Return.Empty`, the arm for a
   frame whose scratch is vacant.  It tests `frame.Unobserved`, flushes
@@ -1954,7 +2053,7 @@ The generator checks, for traces:
 
 | # | Pass | Notes |
 |---|---|---|
-| 1 | Log to SSA, with folding | LuaJIT-style folding and CSE as it emits, through rules keyed by row id (`fold`, `cse`) |
+| 1 | Log to SSA, with folding | LuaJIT-style folding and CSE as it emits, through rules keyed by row id (`fold`, `cse`).  The `inverse` rule answers a row that undoes its operand's producer, from the row's declared `inverse(...)` clauses (§4.3): with the producer's operand, or with the clause's `Q` of it.  So `x = x * a + b` has no tag or untag between the two words |
 | 2 | Slot forwarding | the log compiler's home map: an `obj.LoadField` of a home only for the first read; an `obj.StoreField` of a home only at `trace.Flush` and exits |
 | 3 | Load CSE and guard elimination | rules at emission (`load_cse`, `guards`); a guard goes when the trace repeats it or its facts prove it |
 | 4 | Store-to-load forwarding | a rule at emission (`forward`): a load after a store to the same field and object, with no `runs_python` in between, takes the stored value.  A fresh object (from `obj.Allocate`) never aliases an object the trace held before it was made |
@@ -2208,10 +2307,11 @@ opaque operator calls, until the operator arms enter frames in place
   - The spill frame, with the saved registers, is bounded to one page
     (4,096 bytes).  A trace that needs more is refused, and its recording
     aborts with cause `frame`.
-- **Lowerings.**  The op table marks 51 ops for lowering to `x64`
-  code: the `val` ops, the `arith` ops, `obj.LoadField`,
+- **Lowerings.**  The op table marks 71 ops for lowering to `x64`
+  code: the `val` ops, the `arith` ops (the machine-lowered primitives
+  of §3.7), `obj.LoadField`,
   `obj.StoreField`, `obj.InitField`, `obj.AddressAt`, `own.Dup`,
-  `own.Close` and the `trace` ops.  291 other rows and primitives are
+  `own.Close` and the `trace` ops.  281 other rows and primitives are
   called out of line through a generated copy of their C lowering.  13
   rows have no copy, and the compiler refuses a loop that needs one:
   - 7 take a value span, which the compiler does not gather;
@@ -2376,27 +2476,26 @@ leaves the interpreter and the baseline passing.
 
 The recorder, the trace manager, the backend, compilation from the log,
 the optimizer with its pass framework, one fact authority, side traces,
-residual calls and inlining are in place.  The next steps follow.
+residual calls, inlining and visible arithmetic are in place.  The next steps follow.
 
 | # | Item | Goal | Size | Depends on | Unblocks |
 |---|---|---|---|---|---|
-| 1 | **Visible arithmetic leaves** | The binary arithmetic leaves (`int_binary`, `int_op_admits`, `float_value`, `float_op_admits`, `float_operands`) become `.rop` fast paths over declared layouts, with the slow path left as a leaf, so a trace computes in line as the interpreter does.  The default mode's `dear` rule (§6.1) then goes.  Then the other hot leaves that run no Python; the rest stay opaque with exact contracts.  A census counts the leaf calls that compiled traces execute. | L (Opus design, Sonnet rows) | — | gains on arithmetic loops, which `on` mode does not trace today |
-| 2 | **The remaining refusals** | The loops the compiler refuses on the 29 kernels, by cause: a loop that closes at a word that is not a backedge (`IterOpen.Indexed`); a generic arm with no admitted candidate; the next entry's tag class not the kind the trace writes (`Compare.Int_*`, `Truth.Bool`); an enter of a frame the word did not push (`GetItem.Getitem`); an unfollowed case with a second payload word; value spans; a publish that spends a span; `obj.ManagedDict`. | M (Opus) | — | the call-carrying loops still refused (deltablue, richards, logging) |
+| 1 | **Representation selection** | A trace keeps ints, doubles and bools unboxed.  Phis carry the unboxed form where their facts prove the tag class, with loop peeling (§6.8); the home map, the snapshots and the flushes hold unboxed values (the restore actions `INT`, `DOUBLE` and `BOOL` exist); dead code elimination removes a tag whose only users are snapshots.  The `inverse` rule already folds an unbox of a box within a word sequence. | M-L (Opus) | — | loop-carried ints and floats stay in registers |
+| 2 | **The remaining refusals** | The loops the compiler refuses, by cause: `Binary.Generic` with object operands (no candidate admits); case trails for the heap-dependent branches that the log and the contract do not settle (`val.Present`, `val.OwnerPresent`, `ManagedDict == 0` in `py.AttrWrite.Instance`); the log keeping the installed arm when `JUMP_TO_PREDICTED` ran the generic arm (`Call.Exact` misses); continuations with a second payload word (`ForIter.Indexed`); a candidate with no declared admission facts (`GetItem.Getitem`); value spans; loops inside inlined callees. | M (Opus) | — | the call-carrying loops still refused (deltablue, richards, logging) |
 | 3 | **More frame entries** | The other `frame.Enter` sites inline (`py.GetAttr.Property`, `py.GetItem.Getitem`, `py.ForIter.Generic`, `py.CallEx`), the general retirement (`py.Return.Ordinary`) is compiled, and exits inside inlined frames grow side traces. | M-L (Opus) | 2 for `GetItem.Getitem` | calls through properties, `__getitem__` and iterators |
 | 4 | **Compiled side-trace transfer** | A compiled transfer from a parent exit to its side trace replaces `link_step` and the trip through memory.  A linked transition costs about as many instructions as an exit to the baseline copy. | M (Opus) | — | gains on branchy loops |
 | 5 | **Keyword-call names** | The names of a `py.CallKw` site become a constant of the word, so a trace sees them.  The generator places a trailing constant, and the readers of the call word's length follow.  Plan sites inline without it, since `@push_plan` binds the names. | M (Sonnet) | — | keyword calls at non-plan sites |
 | 6 | **Pass 7's slow path** | The verifier's fallback over held owners and homes is quadratic.  It becomes an analysis query. | S (Opus) | — | the cost rule holds for every path |
-| 7 | **Rules generated from the `.rop`** | The classes of pure and test rows that the rules read, and the default mode's `dear` list while it lasts, come from the facts declared in `.rop`, in place of hand-written classes over the op table. | M (Sonnet, Opus review) | — | new rows get rules without edits |
+| 7 | **Rules generated from the `.rop`** | The classes of pure and test rows that the rules read come from the facts declared in `.rop`, in place of hand-written classes over the op table. | M (Sonnet, Opus review) | — | new rows get rules without edits |
 | 8 | **Heap dead-store elimination and narrowing** | Elimination of stores that no exit, call or finalizer can observe, which §6.7 keeps; then range analysis and overflow-check removal.  Each is a pass in the registry (§6.8). | M each (Opus) | — | gains on integer and object-writing loops |
 | 9 | **Closing at another loop's trace** | A recording that reaches the header of another loop with a trace closes with a link to it.  A side recording from the exit of a module-level loop ends where its code leaves the loop's region, not at the length cap. | S-M (Sonnet) | — | traces that cross loops; no long recordings after a loop ends |
-| 10 | **Unboxed values across words and iterations** | A declared inverse in `.rop` lets one rule fold every unbox of a box (`val.IntScaled` of `val.FromIntScaled`, the float pair); phis carry the unboxed form where their facts prove the tag class, with loop peeling (§6.8). | M-L (Opus) | a working end-to-end JIT | loop-carried ints and floats stay in registers |
 
 ### 8.2 Remaining helpers
 
 About 45 helpers still run as C leaves, because they wait for constructs
 that the DSL lacks.  Each becomes a macro over layouts when its construct
 lands, with its C removed and the dynamic-instruction delta recorded.
-The visible leaves of item 2 and the inlining of item 1 consume them.
+They leave the C one by one as their constructs land.
 
 ### 8.3 Extensions after the first tracing JIT
 

@@ -521,6 +521,201 @@ class ReleaseTests(TestCase):
                 self.assertEqual(sys.getrefcount(cls), before)
 
 
+def run_child(source, **env):
+    """Run source in a child process; returns its output lines"""
+    res = script_helper.assert_python_ok(
+        "-c", textwrap.dedent(source), __isolated=False, **env)
+    return res.out.decode().splitlines()
+
+
+# A loop whose rebinding of box closes the previous box, whose finalizer and
+# weakref callback read the loop's frame.  Run with the queue's array capped
+# at LIMIT entries (-1: no cap), so that the entries spill.
+REBIND_LOOP = """
+    import sys, weakref
+    import _testinternalcapi as t
+
+    log = []
+
+    def callback(ref):
+        loc = sys._getframe(1).f_locals
+        if "i" in loc:
+            log.append(("cb", loc["i"], loc["box"].k))
+
+    class Fin:
+        def __init__(self, k):
+            self.k = k
+            self.ref = weakref.ref(self, callback)
+        def __del__(self):
+            loc = sys._getframe(1).f_locals
+            if "i" in loc:
+                log.append(("del", self.k, loc["i"], loc["box"].k))
+
+    class Buffer:
+        # An exporter whose release runs Python
+        def __init__(self, k):
+            self.k = k
+        def __buffer__(self, flags):
+            return memoryview(b"x")
+        def __release_buffer__(self, view):
+            loc = sys._getframe(1).f_locals
+            if "i" in loc:
+                log.append(("rel", self.k, loc["i"], loc["cur"].k))
+
+    def loop(n):
+        box = Fin(0)
+        i = 0
+        s = 0
+        while i < n:
+            i += 1
+            s += i
+            box = Fin(i)
+        return s
+
+    def views(n):
+        cur = Buffer(0)
+        mv = memoryview(cur)
+        i = 0
+        while i < n:
+            i += 1
+            cur = Buffer(i)
+            mv = memoryview(cur)
+        return i
+
+    prev = t.finalizer_queue_limit(LIMIT)
+    s = loop(300)
+    v = views(300)
+    t.finalizer_queue_limit(prev)
+    # Each box's finalizer and callback ran once, at the store that replaced
+    # it, and saw the frame as the store left it
+    dels = [e for e in log if e[0] == "del"]
+    print(s, v, sorted(e[1] for e in dels) == list(range(300)))
+    print([e for e in dels if e[2] != e[1] + 1 or e[3] != e[2]])
+    print(sum(e[0] == "cb" for e in log), [e for e in log if e[0] == "cb" and e[1] != e[2]])
+    rels = [e for e in log if e[0] == "rel"]
+    print(sorted(e[1] for e in rels) == list(range(300)),
+          [e for e in rels if e[2] != e[1] + 1 or e[3] != e[2]])
+    print("traced", any(e[5] for e in t.trace_entries(loop.__code__))
+          if hasattr(t, "trace_entries") else None)
+"""
+
+
+class SpillTests(TestCase):
+    """The queue never runs an entry inside a release, even when its array
+    cannot grow (_testinternalcapi.finalizer_queue_limit caps it): a dying
+    GC object's finalize entry and a weakref callback spill through their
+    own objects, other entries go to a fixed reserve, and beyond it are lost
+    and reported at the next drain."""
+
+    def setUp(self):
+        super().setUp()
+        self.prev = _testinternalcapi.finalizer_queue_limit(-1)
+
+    def tearDown(self):
+        _testinternalcapi.finalizer_queue_limit(self.prev)
+        super().tearDown()
+
+    def test_finalizers_and_callbacks_spill(self):
+        log = []
+
+        class Marker:
+            pass
+
+        class Fin:
+            def __init__(self, k, marker):
+                self.k = k
+                self.marker = marker
+                self.ref = weakref.ref(self, lambda r, k=k: log.append(("cb", k)))
+
+            def __del__(self):
+                # Run after the release, never inside it: the marker, which
+                # the list releases last, is gone
+                log.append(("del", self.k, self.marker() is None))
+
+        marker = Marker()
+        items = [marker] + [Fin(k, weakref.ref(marker)) for k in range(50)]
+        del marker
+        _testinternalcapi.finalizer_queue_limit(0)
+        del items
+        _testinternalcapi.finalizer_queue_limit(-1)
+        dels = [e for e in log if e[0] == "del"]
+        self.assertEqual(sorted(e[1] for e in dels), list(range(50)))
+        self.assertTrue(all(e[2] for e in dels))
+        self.assertEqual(sorted(e[1] for e in log if e[0] == "cb"), list(range(50)))
+        # An object's finalizer precedes its callback
+        for k in range(50):
+            self.assertLess(log.index(("del", k, True)), log.index(("cb", k)))
+
+    def test_spilled_finalizer_resurrects(self):
+        kept = []
+
+        class Fin:
+            def __del__(self):
+                kept.append(self)
+
+        _testinternalcapi.finalizer_queue_limit(0)
+        obj = Fin()
+        del obj
+        _testinternalcapi.finalizer_queue_limit(-1)
+        self.assertEqual(len(kept), 1)
+        self.assertTrue(gc.is_tracked(kept[0]))
+        kept.clear()
+
+    def test_reserve_and_loss(self):
+        # Entries with no link of their own (here the queued releases of
+        # exporters with __release_buffer__) take the reserve; the rest are
+        # lost: they never run, and the next drain reports their count
+        out = run_child("""
+            import sys, weakref
+            import _testinternalcapi as t
+            N = t.FINALIZER_QUEUE_RESERVE + 3
+            log = []
+            class Marker:
+                pass
+            class Buffer:
+                def __init__(self, marker):
+                    self.marker = marker
+                def __buffer__(self, flags):
+                    return memoryview(b"x")
+                def __release_buffer__(self, view):
+                    log.append(self.marker() is None)
+            marker = Marker()
+            views = [marker] + [memoryview(Buffer(weakref.ref(marker)))
+                                for _ in range(N)]
+            del marker
+            reports = []
+            sys.unraisablehook = lambda u: reports.append(
+                (u.exc_type.__name__, u.err_msg))
+            t.finalizer_queue_limit(0)
+            del views
+            t.finalizer_queue_limit(-1)
+            print(len(log) == t.FINALIZER_QUEUE_RESERVE, all(log))
+            print(reports)
+        """)
+        self.assertEqual(out, [
+            "True True",
+            "[('MemoryError', 'Exception ignored while queueing 3 finalizers "
+            "or deferred calls, which will never run')]",
+        ])
+
+    def test_rebinding_loop(self):
+        # The interpreter and, where tracing is compiled in, a trace that
+        # closes the old value of a home: what the release queues runs once,
+        # after the store, and reads the frame as the store left it
+        modes = ["off"]
+        if hasattr(_testinternalcapi, "trace_compile_last"):
+            modes.append("always")
+        for limit in (-1, 0):
+            for trace in modes:
+                with self.subTest(limit=limit, trace=trace):
+                    out = run_child(REBIND_LOOP.replace("LIMIT", str(limit)),
+                                    PYTHON_JIT="always", PYTHON_TRACE=trace)
+                    self.assertEqual(out[:4], [
+                        "45150 300 True", "[]", "300 []", "True []"])
+                    if trace == "always":
+                        self.assertEqual(out[4], "traced True")
+
+
 class StoreDrainTests(TestCase):
     """A specialized attribute store drains at its word: the finalizer of
     the value it displaced has run before the next statement."""

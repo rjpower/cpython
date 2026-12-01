@@ -1489,6 +1489,8 @@ init_threadstate(_PyThreadStateImpl *_tstate,
     // This is cleared when PyGILState_Ensure() creates the thread state.
     tstate->gilstate_counter = 1;
 
+    _PyFinalizerQueue_Init(tstate);
+
     // Initialize the embedded base frame - sentinel at the bottom of the frame stack
     _tstate->base_frame.previous = NULL;
     _tstate->base_frame.f_executable = NULL;

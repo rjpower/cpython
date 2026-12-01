@@ -13846,6 +13846,15 @@ slot_bf_releasebuffer(PyObject *self, Py_buffer *buffer)
     releasebuffer_maybe_call_super(self, buffer);
 }
 
+int
+_PyBuffer_ReleaseRunsPython(PyObject *obj)
+{
+    PyTypeObject *tp = Py_TYPE(obj);
+    return tp == &_PyBufferWrapper_Type ||
+           (tp->tp_as_buffer != NULL &&
+            tp->tp_as_buffer->bf_releasebuffer == slot_bf_releasebuffer);
+}
+
 static PyObject *
 slot_am_generic(PyObject *self, PyObject *name)
 {

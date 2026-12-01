@@ -220,6 +220,22 @@ finalizer_queue_count(PyObject *self, PyObject *Py_UNUSED(args))
     return PyLong_FromSsize_t(((_PyThreadStateImpl *)tstate)->finalizers.count);
 }
 
+/* Set the most entries that this thread's queue array holds, as if it
+ * could not grow past them; -1 for no limit.  Returns the previous limit,
+ * or -1.  What does not fit is spilled or lost (Python/finalizer_queue.c). */
+static PyObject *
+finalizer_queue_limit(PyObject *self, PyObject *arg)
+{
+    Py_ssize_t limit = PyLong_AsSsize_t(arg);
+    if (limit == -1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    _PyFinalizerQueue *q = &((_PyThreadStateImpl *)_PyThreadState_GET())->finalizers;
+    Py_ssize_t prev = q->limit;
+    q->limit = limit < 0 ? PY_SSIZE_T_MAX : limit;
+    return PyLong_FromSsize_t(prev == PY_SSIZE_T_MAX ? -1 : prev);
+}
+
 static void
 finalizer_queue_call(PyObject *fn, PyObject *Py_UNUSED(b))
 {
@@ -6276,6 +6292,7 @@ static PyMethodDef module_functions[] = {
     {"get_recursion_depth", get_recursion_depth, METH_NOARGS},
     {"finalizer_queue_count", finalizer_queue_count, METH_NOARGS},
     {"finalizer_queue_push", finalizer_queue_push, METH_O},
+    {"finalizer_queue_limit", finalizer_queue_limit, METH_O},
     {"finalizer_queue_adopt", finalizer_queue_adopt, METH_NOARGS},
     {"get_c_recursion_remaining", get_c_recursion_remaining, METH_NOARGS},
     {"get_stack_pointer", get_stack_pointer, METH_NOARGS},
@@ -6534,6 +6551,11 @@ module_exec(PyObject *module)
     }
 
     if (PyModule_AddIntMacro(module, _PY_NSMALLPOSINTS) < 0) {
+        return 1;
+    }
+
+    if (PyModule_AddIntConstant(module, "FINALIZER_QUEUE_RESERVE",
+                                _PyFinalizerQueue_RESERVE_SIZE) < 0) {
         return 1;
     }
 

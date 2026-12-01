@@ -198,7 +198,9 @@ cursor_clear(PyObject *op)
         Py_CLEAR(self->statement);
         if (rc != SQLITE_OK) {
             cursor_cannot_reset_stmt_error(self, 0);
-            PyErr_FormatUnraisable("Exception ignored in cursor_clear()");
+            /* Queued: cursor_dealloc() calls this, and Python never runs
+             * inside a release (pycore_finalizer_queue.h) */
+            _PyErr_FormatUnraisableDeferred("Exception ignored in cursor_clear()");
         }
     }
 

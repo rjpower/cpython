@@ -12,12 +12,14 @@
 
 #include "Python.h"
 #include "pycore_abstract.h"      // _PyIndex_Check()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushCall()
 #include "pycore_long_value.h"    // _PyValue_AsDouble()
 #include "pycore_memoryobject.h"  // _PyManagedBuffer_Type
 #include "pycore_object.h"        // _PyObject_GC_UNTRACK()
 #include "pycore_pyvalue.h"       // PyValue_PrepareOwned()
 #include "pycore_strhex.h"        // _Py_strhex_with_sep()
 #include "pycore_tuple.h"         // PyTuple_GET_VALUE()
+#include "pycore_typeobject.h"    // _PyBuffer_ReleaseRunsPython()
 #include "pycore_value_ops.h"     // _PyValue_Index()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_value_slots.h"   // _Py_VALUE_THUNK_ITEM()
@@ -127,11 +129,43 @@ mbuf_release(_PyManagedBufferObject *self)
     PyBuffer_Release(&self->master);
 }
 
+/* Python never runs inside a release (pycore_finalizer_queue.h): a
+ * deallocation that would release a master whose exporter runs Python
+ * (__release_buffer__) queues the release as a call entry that holds the
+ * managed buffer */
+static int
+mbuf_release_runs_python(_PyManagedBufferObject *self)
+{
+    return !(self->flags & _Py_MANAGED_BUFFER_RELEASED) &&
+           self->master.obj != NULL &&
+           _PyBuffer_ReleaseRunsPython(self->master.obj);
+}
+
+static void
+mbuf_release_queued(PyObject *self, PyObject *Py_UNUSED(unused))
+{
+    mbuf_release((_PyManagedBufferObject *)self);
+}
+
+/* Steals the reference to self */
+static void
+mbuf_queue_release(PyObject *self)
+{
+    _PyFinalizerQueue_PushCall(_PyThreadState_GET(), mbuf_release_queued,
+                               self, NULL);
+}
+
 static void
 mbuf_dealloc(PyObject *_self)
 {
     _PyManagedBufferObject *self = (_PyManagedBufferObject *)_self;
     assert(self->exports == 0);
+    if (mbuf_release_runs_python(self)) {
+        /* The entry's release deallocates self again, released */
+        _PyObject_ResurrectStart(_self);
+        mbuf_queue_release(_self);
+        return;
+    }
     mbuf_release(self);
     if (self->flags&_Py_MANAGED_BUFFER_FREE_FORMAT)
         PyMem_Free(self->master.format);
@@ -1148,7 +1182,7 @@ get_exports(PyMemoryViewObject *buf)
    the managed buffer, the underlying buffer is released instantly and
    marked as inaccessible for both the memoryview and the managed buffer. */
 static void
-_memory_release(PyMemoryViewObject *self)
+_memory_release(PyMemoryViewObject *self, int dying)
 {
     assert(get_exports(self) == 0);
     if (self->flags & _Py_MEMORYVIEW_RELEASED)
@@ -1157,7 +1191,12 @@ _memory_release(PyMemoryViewObject *self)
     self->flags |= _Py_MEMORYVIEW_RELEASED;
     assert(self->mbuf->exports > 0);
     if (--self->mbuf->exports == 0) {
-        mbuf_release(self->mbuf);
+        if (dying && mbuf_release_runs_python(self->mbuf)) {
+            mbuf_queue_release(Py_NewRef(self->mbuf));
+        }
+        else {
+            mbuf_release(self->mbuf);
+        }
     }
 }
 
@@ -1174,7 +1213,7 @@ memoryview_release_impl(PyMemoryViewObject *self)
 {
     Py_ssize_t exports = get_exports(self);
     if (exports == 0) {
-        _memory_release(self);
+        _memory_release(self, 0);
         return PyValue_None;
     }
 
@@ -1196,7 +1235,7 @@ memory_dealloc(PyObject *_self)
     PyMemoryViewObject *self = (PyMemoryViewObject *)_self;
     assert(get_exports(self) == 0);
     _PyObject_GC_UNTRACK(self);
-    _memory_release(self);
+    _memory_release(self, 1);
     Py_CLEAR(self->mbuf);
     if (self->weakreflist != NULL)
         PyObject_ClearWeakRefs((PyObject *) self);
@@ -1216,7 +1255,7 @@ memory_clear(PyObject *_self)
 {
     PyMemoryViewObject *self = (PyMemoryViewObject *)_self;
     if (get_exports(self) == 0) {
-        _memory_release(self);
+        _memory_release(self, 0);
         Py_CLEAR(self->mbuf);
     }
     return 0;

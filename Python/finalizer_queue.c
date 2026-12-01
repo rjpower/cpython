@@ -8,8 +8,10 @@
 #include "pycore_object.h"        // _PyObject_ResurrectStart()
 #include "pycore_pyerrors.h"      // _PyErr_GetRaisedException()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
+#include "pycore_weakref.h"       // PyWeakReference
 
 #define INITIAL_SIZE 16
+#define RESERVE_SIZE _PyFinalizerQueue_RESERVE_SIZE
 
 static inline _PyFinalizerQueue *
 queue_of(PyThreadState *tstate)
@@ -100,10 +102,9 @@ run_entry(PyThreadState *tstate, _PyFinalizerEntry *e)
     Py_UNREACHABLE();
 }
 
-/* Run one entry where it was made: the thread has no thread state, or its
- * queue cannot grow.  This is upstream's timing, inside the release.  No
- * finalize entry is made then: PyObject_CallFinalizerFromDealloc()
- * finalizes the upstream way instead. */
+/* Run one entry where it was made.  Only where Python may run: the thread
+ * has no thread state, so none of its frames runs, or the collector or a
+ * thread state's hand-off, at a safe point, has no room to store it. */
 static void
 run_inline(PyThreadState *tstate, _PyFinalizerEntry *e)
 {
@@ -130,6 +131,197 @@ grow(_PyFinalizerQueue *q)
     return 0;
 }
 
+/* Room in the array for one more entry, or -1 */
+static int
+reserve(_PyFinalizerQueue *q)
+{
+    if (q->length >= q->limit) {
+        return -1;
+    }
+    return q->length < q->size ? 0 : grow(q);
+}
+
+static inline void
+note_pending(PyThreadState *tstate, _PyFinalizerQueue *q)
+{
+    if (q->count++ == 0) {
+        _Py_set_eval_breaker_bit(tstate, _PY_FINALIZERS_PENDING_BIT);
+    }
+}
+
+/* Store e in the array, which has room */
+static void
+store(PyThreadState *tstate, _PyFinalizerQueue *q, _PyFinalizerEntry e)
+{
+    e.state = _PyFinalizer_WAITING;
+    q->items[q->length++] = e;
+    note_pending(tstate, q);
+}
+
+/* An entry that has no link of its own and that the array has no room for
+ * goes to the reserve.  When the reserve is full too, the entry is lost: it
+ * keeps its references for good and never runs, and the next drain reports
+ * the count (report_lost()).  Only under memory exhaustion. */
+static void
+store_reserved_or_lose(PyThreadState *tstate, _PyFinalizerQueue *q,
+                       _PyFinalizerEntry e)
+{
+    if (q->reserve != NULL && q->reserve_tail == RESERVE_SIZE &&
+        q->reserve_head > 0)
+    {
+        Py_ssize_t n = q->reserve_tail - q->reserve_head;
+        memmove(q->reserve, q->reserve + q->reserve_head, n * sizeof(e));
+        q->reserve_head = 0;
+        q->reserve_tail = n;
+    }
+    if (q->reserve != NULL && q->reserve_tail < RESERVE_SIZE) {
+        e.state = _PyFinalizer_WAITING;
+        q->reserve[q->reserve_tail++] = e;
+    }
+    else {
+        q->lost++;
+    }
+    note_pending(tstate, q);
+}
+
+static int
+unreserve(_PyFinalizerQueue *q, _PyFinalizerEntry *e)
+{
+    if (q->reserve_head == q->reserve_tail) {
+        return 0;
+    }
+    *e = q->reserve[q->reserve_head++];
+    if (q->reserve_head == q->reserve_tail) {
+        q->reserve_head = q->reserve_tail = 0;
+    }
+    return 1;
+}
+
+/* The spill: where an entry goes when the array has no room for it and
+ * cannot grow.  No entry runs inside the release that made it, so the
+ * entries that a release makes most (a dying object's finalizer, a weakref
+ * callback) link through their own objects and need no memory:
+ *
+ *   a dying GC object, through the pointer bits of its GC header's prev
+ *   word (_PyGC_PREV_MASK), while it is untracked: the flag bits stay;
+ *
+ *   a cleared weak reference, through wr_next, which clearing emptied; its
+ *   callback waits in wr_callback.
+ *
+ * A drain runs the spill after the array.  The order between the two is
+ * not FIFO; an object's finalize entry still precedes its callbacks, which
+ * only its release, after the finalizer, queues. */
+
+#ifndef Py_GIL_DISABLED
+static inline PyObject *
+dying_next(PyObject *op)
+{
+    return (PyObject *)(_Py_AS_GC(op)->_gc_prev & _PyGC_PREV_MASK);
+}
+
+static inline void
+set_dying_next(PyObject *op, PyObject *next)
+{
+    PyGC_Head *gc = _Py_AS_GC(op);
+    assert(((uintptr_t)next & ~_PyGC_PREV_MASK) == 0);
+    gc->_gc_prev = (gc->_gc_prev & ~_PyGC_PREV_MASK) | (uintptr_t)next;
+}
+
+/* op is resurrected, and the spill holds its count */
+static void
+spill_dying(PyThreadState *tstate, _PyFinalizerQueue *q, PyObject *op)
+{
+    _PyObject_GC_UNTRACK(op);
+    set_dying_next(op, NULL);
+    if (q->dying_tail == NULL) {
+        q->dying_head = op;
+    }
+    else {
+        set_dying_next(q->dying_tail, op);
+    }
+    q->dying_tail = op;
+    note_pending(tstate, q);
+}
+
+static PyObject *
+unspill_dying(_PyFinalizerQueue *q)
+{
+    PyObject *op = q->dying_head;
+    if (op != NULL) {
+        q->dying_head = dying_next(op);
+        if (q->dying_head == NULL) {
+            q->dying_tail = NULL;
+        }
+        set_dying_next(op, NULL);
+        _PyObject_GC_TRACK(op);
+    }
+    return op;
+}
+#endif
+
+static inline PyWeakReference *
+as_ref(PyObject *ref)
+{
+    return (PyWeakReference *)ref;
+}
+
+/* Steals ref and callback */
+static void
+spill_callback(PyThreadState *tstate, _PyFinalizerQueue *q, PyObject *ref,
+               PyObject *callback)
+{
+    PyWeakReference *wr = as_ref(ref);
+    assert(wr->wr_object == Py_None && wr->wr_callback == NULL);
+    assert(wr->wr_next == NULL && wr->wr_prev == NULL);
+    wr->wr_callback = callback;
+    if (q->callbacks_tail == NULL) {
+        q->callbacks_head = ref;
+    }
+    else {
+        as_ref(q->callbacks_tail)->wr_next = wr;
+    }
+    q->callbacks_tail = ref;
+    note_pending(tstate, q);
+}
+
+/* The next entry of the reserve, else of the spill */
+static int
+unspill(_PyFinalizerQueue *q, _PyFinalizerEntry *e)
+{
+    if (unreserve(q, e)) {
+        return 1;
+    }
+#ifndef Py_GIL_DISABLED
+    PyObject *op = unspill_dying(q);
+    if (op != NULL) {
+        *e = (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE, .a = op};
+        return 1;
+    }
+#endif
+    PyObject *ref = q->callbacks_head;
+    if (ref != NULL) {
+        PyWeakReference *wr = as_ref(ref);
+        q->callbacks_head = (PyObject *)wr->wr_next;
+        if (q->callbacks_head == NULL) {
+            q->callbacks_tail = NULL;
+        }
+        wr->wr_next = NULL;
+        *e = (_PyFinalizerEntry){.kind = _PyFinalizer_CALLBACK, .a = ref,
+                                 .b = wr->wr_callback};
+        wr->wr_callback = NULL;
+        return 1;
+    }
+    return 0;
+}
+
+static inline int
+spilled(_PyFinalizerQueue *q)
+{
+    return q->reserve_head != q->reserve_tail ||
+           q->dying_head != NULL || q->callbacks_head != NULL;
+}
+
+/* A push from a release: never runs the entry */
 static void
 push(PyThreadState *tstate, _PyFinalizerEntry e)
 {
@@ -138,44 +330,81 @@ push(PyThreadState *tstate, _PyFinalizerEntry e)
         return;
     }
     _PyFinalizerQueue *q = queue_of(tstate);
-    if (q->length == q->size && grow(q) < 0) {
-        run_inline(tstate, &e);
-        return;
+    if (reserve(q) == 0) {
+        store(tstate, q, e);
     }
-    e.state = _PyFinalizer_WAITING;
-    q->items[q->length++] = e;
-    if (q->count++ == 0) {
-        _Py_set_eval_breaker_bit(tstate, _PY_FINALIZERS_PENDING_BIT);
+    else {
+        store_reserved_or_lose(tstate, q, e);
     }
 }
 
-int
+/* A push at a safe point, where the entry may run in place */
+static void
+push_at_safe_point(PyThreadState *tstate, _PyFinalizerEntry e)
+{
+    _PyFinalizerQueue *q = queue_of(tstate);
+    if (reserve(q) == 0) {
+        store(tstate, q, e);
+    }
+    else {
+        run_inline(tstate, &e);
+    }
+}
+
+void
 _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op)
 {
     assert(Py_REFCNT(op) == 0);
     assert(Py_TYPE(op)->tp_finalize != NULL);
     _PyFinalizerQueue *q = queue_of(tstate);
-    if (q->length == q->size && grow(q) < 0) {
-        return -1;
-    }
     _PyObject_ResurrectStart(op);
-    push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE, .a = op});
-    return 0;
+    if (reserve(q) == 0) {
+        store(tstate, q, (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE,
+                                             .a = op});
+        return;
+    }
+#ifndef Py_GIL_DISABLED
+    if (_PyObject_IS_GC(op) && _PyObject_GC_IS_TRACKED(op)) {
+        spill_dying(tstate, q, op);
+        return;
+    }
+#endif
+    store_reserved_or_lose(tstate, q, (_PyFinalizerEntry){
+        .kind = _PyFinalizer_FINALIZE, .a = op});
 }
 
 void
 _PyFinalizerQueue_PushFinalize(PyThreadState *tstate, PyObject *op)
 {
-    push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE,
-                                     .a = Py_NewRef(op)});
+    push_at_safe_point(tstate, (_PyFinalizerEntry){
+        .kind = _PyFinalizer_FINALIZE, .a = Py_NewRef(op)});
 }
 
 void
 _PyFinalizerQueue_PushCallback(PyThreadState *tstate, PyObject *ref,
                                PyObject *callback)
 {
-    push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_CALLBACK,
-                                     .a = ref, .b = callback});
+    _PyFinalizerEntry e = {.kind = _PyFinalizer_CALLBACK, .a = ref,
+                           .b = callback};
+    if (tstate == NULL) {
+        run_inline(tstate, &e);
+        return;
+    }
+    _PyFinalizerQueue *q = queue_of(tstate);
+    if (reserve(q) == 0) {
+        store(tstate, q, e);
+    }
+    else {
+        spill_callback(tstate, q, ref, callback);
+    }
+}
+
+void
+_PyFinalizerQueue_PushCollectedCallback(PyThreadState *tstate, PyObject *ref,
+                                        PyObject *callback)
+{
+    push_at_safe_point(tstate, (_PyFinalizerEntry){
+        .kind = _PyFinalizer_CALLBACK, .a = ref, .b = callback});
 }
 
 void
@@ -216,13 +445,30 @@ _PyErr_FormatUnraisableDeferred(const char *format, ...)
                                exc, msg);
 }
 
+/* The report of the entries lost since the last drain
+ * (store_reserved_or_lose()) */
+static void
+report_lost(_PyFinalizerQueue *q)
+{
+    Py_ssize_t n = q->lost;
+    if (n != 0) {
+        q->lost = 0;
+        PyErr_NoMemory();
+        PyErr_FormatUnraisable("Exception ignored while queueing %zd "
+                               "finalizers or deferred calls, which will "
+                               "never run", n);
+    }
+}
+
 /* A drain runs the entries from the floor up, in order, and those that they
- * add.  While an entry runs, the floor is the queue's end: a drain point
- * inside the entry (a finalizer's own `del`, or its function's start, which
- * polls) runs only what the entry queued, as upstream would have run it
- * inside the entry, and the older entries wait for this drain.  The inner
- * drain leaves the queue's end where it found it, so the run entries are
- * always the top of the array, which this drain drops when it ends. */
+ * add, then the reserve and the spill.  While an entry runs, the floor is the queue's end: a
+ * drain point inside the entry (a finalizer's own `del`, or its function's
+ * start, which polls) runs only what the entry queued, as upstream would
+ * have run it inside the entry, and the reserve and the spill; the older
+ * entries wait for
+ * this drain.  The inner drain leaves the queue's end where it found it, so
+ * the run entries are always the top of the array, which this drain drops
+ * when it ends. */
 void
 _PyFinalizerQueue_Drain(PyThreadState *tstate)
 {
@@ -230,22 +476,41 @@ _PyFinalizerQueue_Drain(PyThreadState *tstate)
     if (q->count != 0) {
         PyObject *exc = _PyErr_GetRaisedException(tstate);
         Py_ssize_t start = q->floor;
-        for (Py_ssize_t i = start; i < q->length; i++) {
-            /* Copied out: a push may move the array.  The entry stays in
-             * it while it runs, for the tracing verifier, and is emptied
-             * when its references are gone. */
-            _PyFinalizerEntry e = q->items[i];
-            q->items[i].state = _PyFinalizer_RUNNING;
-            q->floor = q->length;
-            q->count = 0;
-            run_entry(tstate, &e);
-            q->items[i].a = NULL;
-            q->items[i].b = NULL;
-            q->items[i].state = _PyFinalizer_DONE;
+        Py_ssize_t i = start;
+        _PyFinalizerRunning running;
+        for (;;) {
+            if (i < q->length) {
+                /* Copied out: a push may move the array.  The entry stays
+                 * in it while it runs, for the tracing verifier, and is
+                 * emptied when its references are gone. */
+                _PyFinalizerEntry e = q->items[i];
+                q->items[i].state = _PyFinalizer_RUNNING;
+                q->floor = q->length;
+                q->count = 0;
+                run_entry(tstate, &e);
+                q->items[i].a = NULL;
+                q->items[i].b = NULL;
+                q->items[i].state = _PyFinalizer_DONE;
+                i++;
+            }
+            else if (unspill(q, &running.entry)) {
+                /* A reserved or spilled entry runs from the C stack, where
+                 * the tracing verifier finds it */
+                running.outer = q->running;
+                q->running = &running;
+                q->floor = q->length;
+                q->count = 0;
+                run_entry(tstate, &running.entry);
+                q->running = running.outer;
+            }
+            else {
+                break;
+            }
         }
         q->length = start;
         q->floor = start;
         q->count = 0;
+        report_lost(q);
         _PyErr_SetRaisedException(tstate, exc);
     }
     _Py_unset_eval_breaker_bit(tstate, _PY_FINALIZERS_PENDING_BIT);
@@ -258,6 +523,14 @@ _PyFinalizerQueue_DeallocDrain(PyObject *op)
     _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
 }
 
+void
+_PyFinalizerQueue_Init(PyThreadState *tstate)
+{
+    _PyFinalizerQueue *q = queue_of(tstate);
+    q->limit = PY_SSIZE_T_MAX;
+    q->reserve = PyMem_RawMalloc(RESERVE_SIZE * sizeof(_PyFinalizerEntry));
+}
+
 int
 _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit, void *arg)
 {
@@ -265,6 +538,24 @@ _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit, void *arg)
     for (Py_ssize_t i = 0; i < q->length; i++) {
         Py_VISIT(q->items[i].a);
         Py_VISIT(q->items[i].b);
+    }
+    for (Py_ssize_t i = q->reserve_head; i < q->reserve_tail; i++) {
+        Py_VISIT(q->reserve[i].a);
+        Py_VISIT(q->reserve[i].b);
+    }
+#ifndef Py_GIL_DISABLED
+    for (PyObject *op = q->dying_head; op != NULL; op = dying_next(op)) {
+        Py_VISIT(op);
+    }
+#endif
+    /* A spilled callback is visited through its reference's wr_callback */
+    for (PyWeakReference *wr = as_ref(q->callbacks_head); wr != NULL;
+         wr = wr->wr_next) {
+        Py_VISIT((PyObject *)wr);
+    }
+    for (_PyFinalizerRunning *r = q->running; r != NULL; r = r->outer) {
+        Py_VISIT(r->entry.a);
+        Py_VISIT(r->entry.b);
     }
     return 0;
 }
@@ -274,11 +565,46 @@ _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit, void *arg)
 static void
 move_waiting(PyThreadState *tstate, _PyFinalizerQueue *from)
 {
+    _PyFinalizerQueue *q = queue_of(tstate);
     for (Py_ssize_t i = 0; i < from->length; i++) {
         if (from->items[i].state == _PyFinalizer_WAITING) {
-            push(tstate, from->items[i]);
+            push_at_safe_point(tstate, from->items[i]);
         }
     }
+    _PyFinalizerEntry e;
+    while (unreserve(from, &e)) {
+        push_at_safe_point(tstate, e);
+    }
+    /* The spill moves by linking its chains on */
+#ifndef Py_GIL_DISABLED
+    if (from->dying_head != NULL) {
+        if (q->dying_tail == NULL) {
+            q->dying_head = from->dying_head;
+        }
+        else {
+            set_dying_next(q->dying_tail, from->dying_head);
+        }
+        q->dying_tail = from->dying_tail;
+        note_pending(tstate, q);
+    }
+#endif
+    if (from->callbacks_head != NULL) {
+        if (q->callbacks_tail == NULL) {
+            q->callbacks_head = from->callbacks_head;
+        }
+        else {
+            as_ref(q->callbacks_tail)->wr_next = as_ref(from->callbacks_head);
+        }
+        q->callbacks_tail = from->callbacks_tail;
+        note_pending(tstate, q);
+    }
+    if (from->lost != 0) {
+        q->lost += from->lost;
+        note_pending(tstate, q);
+    }
+    from->dying_head = from->dying_tail = NULL;
+    from->callbacks_head = from->callbacks_tail = NULL;
+    from->lost = 0;
     from->length = from->floor = from->count = 0;
 }
 
@@ -298,6 +624,7 @@ run_handed_entries(void *arg)
     _PyFinalizerQueue *from = arg;
     move_waiting(_PyThreadState_GET(), from);
     PyMem_RawFree(from->items);
+    PyMem_RawFree(from->reserve);
     PyMem_RawFree(from);
     return 0;
 }
@@ -306,7 +633,7 @@ void
 _PyFinalizerQueue_Free(PyThreadState *tstate)
 {
     _PyFinalizerQueue *q = queue_of(tstate);
-    bool waiting = false;
+    bool waiting = spilled(q);
     for (Py_ssize_t i = 0; i < q->length; i++) {
         waiting |= q->items[i].state == _PyFinalizer_WAITING;
     }
@@ -328,6 +655,7 @@ _PyFinalizerQueue_Free(PyThreadState *tstate)
                                            handed, 0) == _Py_ADD_PENDING_SUCCESS)
                 {
                     q->items = NULL;
+                    q->reserve = NULL;
                 }
                 else {
                     PyMem_RawFree(handed);
@@ -337,6 +665,11 @@ _PyFinalizerQueue_Free(PyThreadState *tstate)
         }
     }
     PyMem_RawFree(q->items);
+    PyMem_RawFree(q->reserve);
     q->items = NULL;
-    q->count = q->length = q->floor = q->size = 0;
+    q->reserve = NULL;
+    q->reserve_head = q->reserve_tail = 0;
+    q->count = q->length = q->floor = q->size = q->lost = 0;
+    q->dying_head = q->dying_tail = NULL;
+    q->callbacks_head = q->callbacks_tail = NULL;
 }

@@ -43,7 +43,8 @@ trace_mode_named(const char *value)
 PyStatus
 _PyTrace_ReadMode(const PyConfig *config, _PyTraceMode *mode)
 {
-    *mode = _PyTRACE_OFF;
+    /* Tracing is on by default; the baseline's off mode turns it off */
+    *mode = _PyTRACE_ON;
     const wchar_t *option = _Py_get_xoption(&config->xoptions, L"trace");
     if (option != NULL) {
         const wchar_t *sep = wcschr(option, L'=');

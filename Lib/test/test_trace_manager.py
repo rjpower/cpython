@@ -809,8 +809,9 @@ class TestMode(unittest.TestCase):
             "import _testinternalcapi as t; print(t.trace_info()[:2])", **env)
         return ast.literal_eval(result.out.decode())
 
-    def test_default_is_off(self):
-        self.assertEqual(self.mode()[0], 0)
+    def test_default_is_on(self):
+        self.assertEqual(self.mode()[0], 1)
+        self.assertEqual(self.mode(jit="off")[0], 0)
 
     def test_values(self):
         self.assertEqual(self.mode(trace="off"), (0, 500))

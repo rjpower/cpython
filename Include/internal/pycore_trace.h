@@ -211,7 +211,7 @@ typedef struct _PyTraceManager {
 } _PyTraceManager;
 
 /* The mode that -X trace, else PYTHON_TRACE, names, whatever the baseline's
- * mode.  An unknown value is an error. */
+ * mode; on when neither is set.  An unknown value is an error. */
 extern PyStatus _PyTrace_ReadMode(const PyConfig *config, _PyTraceMode *mode);
 /* The same, read once per process, for the backend's stress modes; an
  * unknown value, which initialization has refused, is off */

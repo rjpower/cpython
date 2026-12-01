@@ -59,6 +59,9 @@ ASSERTED = {
     "val.FromInlineInt": lambda v: INT_MIN <= v <= INT_MAX,
     # The operator admits the pair (_PyRop_IntOpAdmits)
     "leaf.int_binary": lambda op, a, b: int_op_admits(op, b),
+    # The count is 0 or more, a is not 0, and the result leaves int51
+    "leaf.lshift_wide": lambda a, b: a != 0 and 0 <= b <= 64
+                                     and not INT_MIN <= a << b <= INT_MAX,
 }
 
 # Operands that are an enum's members (the NB_* operator), by row

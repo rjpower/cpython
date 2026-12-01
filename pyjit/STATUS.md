@@ -2,23 +2,27 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `3e5affd9dde`, 2026-11-30** (tag
-`pyjit-golden-20261130-tracing92`).  This is round tj92, the first tracing
-JIT (below), with `PYTHON_TRACE` off by default.  `pyjit/golden` is the one
-running golden branch; earlier goldens are tags, the last `32c618f03d7`
-(`pyjit-golden-20261129-jitprep91`).  Timing (all-29, two rounds, CPU 15,
-at `ed48f9c1853`; the one commit after it changes a test) against the
-previous golden in the same session: the interpreter 1.001, the default
-mode 1.003, the default mode with tracing on 1.001.  unpack_sequence
-(1.13-1.19 in every mode) and logging_silent (1.12 in the default mode)
-are over 5% at the golden's instruction counts, from code placement; the
-user accepted them at promotion.
+**Selected: `pyjit/golden` at `3d6f305aa59`, 2026-11-30** (tag
+`pyjit-golden-20261130-calls93`).  This is round tj93, calls in traces
+(below), with `PYTHON_TRACE` off by default.  `pyjit/golden` is the one
+running golden branch; earlier goldens are tags, the last `3e5affd9dde`
+(`pyjit-golden-20261130-tracing92`).  Against it in the same session
+(all-29, two rounds, CPU 15): the interpreter 0.997, the default mode
+0.980 (0.992 without the previous golden's nbody outlier), the default
+mode with tracing on 1.000 of the previous golden's.  Kernels over 5% are
+within 0.6% by instruction count.  92 loops compile on the 29 kernels
+(36 before).  Full suites at `72ff17ccfde` (176,512 tests: release off,
+on and always; assert always; clang on) fail only a test that named
+renamed arms, which `3d6f305aa59` fixes.  Readout: loom artifact
+`tj93-readout`.
 
-The join's full suites pass on release and clang with the JIT and tracing
-`on` and on release with both off (176,397 tests).  With both `always`,
-release and assert fail only `test_external_inspection`'s popped-frame
-check, which `3e5affd9dde` fixes (the module passes on release and assert
-in every mode).
+**Active: tj94, visible arithmetic, 2026-11-30.**  The numeric, compare
+and truth fast paths become `.rop` over machine primitives that the trace
+compiler sees, so ints and doubles stay unboxed across words and the
+default mode's `dear` rule goes ([JIT design](design/jit.md) §8.1 item 1);
+then the remaining refusals (item 2).  A design review of the golden
+against V8 and LuaJIT runs first and may put cleanups ahead.
+Integration branch `pyjit/tj94`.  Plan, rules and briefs: `E59/tj94`.
 
 **Timing control: golden87, 2026-11-23.** `684a98eb30e` (`pyjit/round87-golden`,
 tag `pyjit-golden-20261123-contract87`, pushed) is
@@ -42,7 +46,7 @@ shared native-call site. Startup is 79.0M instructions for `-I -S -c pass`
 (golden86 37.5M): the cost of first-call lowering, which the user accepts.
 The full suites show known failures only.
 
-**Active: tj93, calls in traces, 2026-11-30.**  Round tj93 cleans the
+**tj93, calls in traces, 2026-11-30 (promoted as `3d6f305aa59`).**  Round tj93 cleans the
 trace IR's representation, then brings calls into traces by inlining
 ([JIT design](design/jit.md) §6.6).  Integration branch `pyjit/tj93`.  The representation review is loom artifact
 `trace-ir-walkthrough`.

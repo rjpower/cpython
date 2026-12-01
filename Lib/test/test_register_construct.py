@@ -79,14 +79,16 @@ def lowered(program: rop_check.Program, arm: str) -> str:
 
 
 # The fields the allocation fixture reads, added to the real layouts
-# The frame layout with three of its fields: the allocation tests set the
-# init field executable and none of the others
+# The frame layout with the fields the allocation tests set (the init field
+# executable) and the links frame.EnterLinks writes
 FRAME_LAYOUTS = re.sub(
     r"layout Frame c _PyInterpreterFrame .*?\n}",
     "layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {\n"
     "  slots: Ptr<Array<V>> mutable c base;\n"
     "  executable: Own<Ptr<Code>> init c f_executable;\n"
     "  previous: Ptr<Frame> mutable c previous;\n"
+    "  return_slot: U16 mutable c return_slot;\n"
+    "  return_pc: Head mutable c return_pc;\n"
     "}", (rop_check.ROP_DIR / "lib" / "layouts.rop").read_text(), count=1, flags=re.S)
 
 ALLOC = """\

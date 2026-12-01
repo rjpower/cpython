@@ -481,6 +481,7 @@ _PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
     e->code = (uint8_t)code;
     e->depth = (uint8_t)rec->depth;
     e->ncases = 0;
+    e->missed = 0;
     log_facts(e, frame, next_instr);
     rec->logging = 1;
     return 0;
@@ -500,6 +501,25 @@ _PyTrace_LogCase(PyThreadState *tstate, int k)
         return;
     }
     e->cases[e->ncases++] = (uint8_t)k;
+}
+
+void
+_PyTrace_RecordMiss(PyThreadState *tstate, _PyInterpreterFrame *frame, const _PyInstr *word,
+                    int arm)
+{
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    _PyTraceRecorder *rec = impl->trace_recorder;
+    if (impl->eval_activation != impl->trace_activation || !rec->logging) {
+        return;
+    }
+    _PyTraceLogEntry *e = &rec->log.entries[rec->log.nentries - 1];
+    assert(e->word == (uint32_t)(word - frame->ir_words));
+    /* The trail and the facts are the generic arm's; the missed arm's
+     * guards ran before any case was logged */
+    e->arm = (uint16_t)arm;
+    e->ncases = 0;
+    e->missed = 1;
+    log_facts(e, frame, word);
 }
 
 void

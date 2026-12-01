@@ -139,11 +139,16 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  const _PyTraceExitInfo *info, _PyTraceExitState *state)
 {
     const _PyTraceExitCont *cont = info->cont;
-    uint64_t index = cont->ncase, payload = 0;
+    uint64_t index = cont->ncase, payload = 0, payload2 = 0;
     if (cont->start == _PyTRACE_CONT_RETURNED) {
-        /* The case and payload that the call returned (_PyTraceRet) */
+        /* The case and payload that the call returned (_PyTraceRet), and the
+         * word it left at its out slot, a trace-owned region of the trace's
+         * frame, which the exit has not left */
         index = state->gpr[0];
         payload = state->gpr[2];
+        if (cont->out.where != _PyTRACE_LOC_NONE) {
+            payload2 = *(const uint64_t *)(uintptr_t)read_loc(state, cont->out);
+        }
     }
     else if (cont->payload.where != _PyTRACE_LOC_NONE) {
         payload = read_loc(state, cont->payload);
@@ -155,8 +160,9 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
     uint32_t next = 0, entry = 0;
     char why[256];
     int r = _PyTrace_EvalContinuation(tstate, frame, info->word, cont->handler, cont->block,
-                                      cont->op, cont->start, index, payload, cont->index,
-                                      values, cont->nvalues, &next, &entry, why, sizeof(why));
+                                      cont->op, cont->start, index, payload, payload2,
+                                      cont->index, values, cont->nvalues, &next, &entry, why,
+                                      sizeof(why));
     switch (r) {
         case 0:
             return resume_at(tstate, frame, next, state);

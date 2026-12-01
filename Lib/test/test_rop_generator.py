@@ -1307,6 +1307,141 @@ arm py.F.Fast shared OVERS effects() feedback() exits(next, miss)
 """
 
 
+MATCH = """\
+enum Op(A, B, C);
+enum Other(C, D);
+family py.F(x: Src, op: Enum<Op>) exits(next, miss);
+extern primitive val.IsA(%v: B)
+  -> Bool
+  effects()
+  c is_a_c as bool
+  evidence(review: "r", contract: "c");
+extern primitive val.IsB(%v: B)
+  -> Bool
+  effects()
+  c is_b_c as bool
+  evidence(review: "r", contract: "c");
+macro arith.Flip(%o: Enum<Op>)
+  -> Enum<Op>
+  effects()
+  feedback()
+{
+^entry:
+  cf.Match %o -> A ^Done(Op.B), B ^Done(Op.A), other ^Done(%o)
+^Done(%r: Enum<Op>):
+  cf.Exit %r
+}
+arm py.F.Fast shared over(op: A, B; rest) effects() feedback() exits(next, miss)
+{
+^entry:
+  %v = frame.Use x : B
+  %f = arith.Flip %op : Enum<Op>
+  MATCH
+^A:
+  %a = val.IsA %v : Bool
+  cf.Check %a
+  cf.Exit next
+^B:
+  %b = val.IsB %v : Bool
+  cf.Check %b
+  cf.Exit next
+}
+"""
+
+
+def match_program(match: str) -> "rop_check.Program":
+    return rop_check.check([rop_syntax.parse(MATCH.replace("MATCH", match), "m.rop"),
+                            LAYOUTS, *FACTS])
+
+
+def flat_ops(program: "rop_check.Program", arm: str) -> list[str]:
+    """The operations and terminators of the arm's flat graph, in order"""
+    flat = rop_expand.flatten(program, program.arms[arm])
+    ops = []
+    for label in flat.order:
+        b = flat.blocks[label]
+        ops += [st.value.callee for st in b.stmts if isinstance(st, rop_model.Let)]
+        ops.append(type(b.term).__name__)
+    return ops
+
+
+class MatchTests(unittest.TestCase):
+    """`cf.Match`, a branch on an enum value by member, and its folding where
+    the value is a constant"""
+
+    def test_a_member_arm_holds_only_its_members_path(self):
+        program = match_program("cf.Match %op -> A ^A, B ^B, other miss")
+        self.assertEqual(program.diagnostics, ())
+        for member, row, other in (("A", "val.IsA", "val.IsB"), ("B", "val.IsB", "val.IsA")):
+            ops = flat_ops(program, f"F.Fast_{member}")
+            self.assertIn(row, ops)
+            self.assertNotIn(other, ops)
+            self.assertNotIn("arith.Eq", ops)
+            self.assertNotIn("Branch", ops)
+
+    def test_the_rest_arm_tests_in_order(self):
+        program = match_program("cf.Match %op -> B ^B, A ^A, other miss")
+        self.assertEqual(program.diagnostics, ())
+        (entry, second) = program.arms["F.Fast"].graph.blocks[:2]
+        tests = [st.value.args[1].name for b in (entry, second) for st in b.stmts
+                 if isinstance(st, rop_model.Let) and st.value.callee == "arith.Eq"]
+        self.assertEqual(tests, ["Op.B", "Op.A"])
+        self.assertIsInstance(second.term, rop_model.Branch)
+        self.assertTrue(second.term.if_false.miss)
+
+    def test_a_constant_result_of_a_macro_settles_a_match(self):
+        # Flip swaps A and B: the arm for A takes B's path
+        program = match_program("cf.Match %f -> A ^A, B ^B, other miss")
+        self.assertEqual(program.diagnostics, ())
+        ops = flat_ops(program, "F.Fast_A")
+        self.assertIn("val.IsB", ops)
+        self.assertNotIn("val.IsA", ops)
+        self.assertNotIn("Branch", ops)
+
+    def test_an_exhaustive_match_needs_no_other(self):
+        program = match_program("cf.Match %op -> A ^A, B ^B, C ^B")
+        self.assertEqual(program.diagnostics, ())
+        blocks = program.arms["F.Fast"].graph.blocks
+        tests = [st for b in blocks for st in b.stmts
+                 if isinstance(st, rop_model.Let) and st.value.callee == "arith.Eq"]
+        self.assertEqual(len(tests), 2)
+
+    def test_refusals(self):
+        cases = [
+            ("cf.Match %op -> A ^A, B ^B", "cf.Match: C of Op have no edge and there is no other"),
+            ("cf.Match %op -> A ^A, A ^B, other miss", "cf.Match: A listed twice"),
+            ("cf.Match %op -> A ^A, E ^B, other miss", "cf.Match: E is no enum's member"),
+            ("cf.Match %op -> A ^A, D ^B, other miss", "cf.Match: the members are of no one enum"),
+            ("cf.Match %op -> A ^A, B ^B, C ^B, other miss",
+             "cf.Match: every member of Op is listed, so other is never taken"),
+            ("cf.Match %op -> other miss, A ^A, B ^B",
+             "cf.Match: other is the last edge, and only one"),
+        ]
+        for match, message in cases:
+            with self.subTest(match=match):
+                program = match_program(match)
+                self.assertIn(message, [d.message for d in program.diagnostics])
+
+    def test_a_qualified_member_settles_the_enum(self):
+        # C alone is a member of Op and Other
+        program = match_program("cf.Match %op -> Op.C ^A, other ^B")
+        self.assertEqual(program.diagnostics, ())
+        program = match_program("cf.Match %op -> C ^A, other ^B")
+        self.assertIn("cf.Match: the members are of enums Op, Other; qualify one",
+                      [d.message for d in program.diagnostics])
+
+    def test_the_match_prints_as_parsed(self):
+        source = MATCH.replace("MATCH", "cf.Match %op -> A ^A, cold B ^B, other miss")
+        parsed = rop_syntax.parse(source, "m.rop")
+        arm = [d for d in parsed.decls if isinstance(d, rop_model.Arm)][0]
+        text = printed(parsed, arm)
+        self.assertIn("cf.Match %op -> A ^A, cold B ^B, other miss", text)
+        match = rop_syntax.parse(text, "m.rop").decls[0].graph.blocks[0].term
+        self.assertEqual([(e.case, e.freq, e.miss) for e in match.edges],
+                         [("A", None, False), ("B", rop_model.Freq.cold, False),
+                          ("other", None, True)])
+
+
 def locals_program(overs: str) -> "rop_check.Program":
     return rop_check.check([rop_syntax.parse(LOCALS.replace("OVERS", overs), "m.rop"), LAYOUTS, *FACTS])
 

@@ -4879,8 +4879,8 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample) {
     get_item_frame_ready3_framesize = ((PyCodeObject *)(get_item_frame_ready3_code))->co_framesize;
     get_item_frame_ready3_top = ((PyThreadState *)(tstate))->datastack_top;
     get_item_frame_ready3_limit = ((PyThreadState *)(tstate))->datastack_limit;
-    get_item_frame_ready3_bytes = ((size_t)((uint64_t)(get_item_frame_ready3_framesize) << (uint64_t)(3)));
-    get_item_frame_ready3_room = ((size_t)((uint64_t)(get_item_frame_ready3_limit) - (uint64_t)(get_item_frame_ready3_top)));
+    get_item_frame_ready3_bytes = ((size_t)(get_item_frame_ready3_framesize) << (size_t)(3));
+    get_item_frame_ready3_room = ((size_t)(get_item_frame_ready3_limit) - (size_t)(get_item_frame_ready3_top));
     get_item_frame_ready3_fits = ((uint64_t)(get_item_frame_ready3_bytes) < (uint64_t)(get_item_frame_ready3_room));
     get_item_frame_claimable2_ready = get_item_frame_ready3_fits;
     rop_GetItem_Generic_get_item_frame_ready3_rest:
@@ -5253,8 +5253,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             get_item_frame_ready3_framesize = ((PyCodeObject *)(get_item_frame_ready3_code))->co_framesize;
             get_item_frame_ready3_top = ((PyThreadState *)(tstate))->datastack_top;
             get_item_frame_ready3_limit = ((PyThreadState *)(tstate))->datastack_limit;
-            get_item_frame_ready3_bytes = ((size_t)((uint64_t)(get_item_frame_ready3_framesize) << (uint64_t)(3)));
-            get_item_frame_ready3_room = ((size_t)((uint64_t)(get_item_frame_ready3_limit) - (uint64_t)(get_item_frame_ready3_top)));
+            get_item_frame_ready3_bytes = ((size_t)(get_item_frame_ready3_framesize) << (size_t)(3));
+            get_item_frame_ready3_room = ((size_t)(get_item_frame_ready3_limit) - (size_t)(get_item_frame_ready3_top));
             get_item_frame_ready3_fits = ((uint64_t)(get_item_frame_ready3_bytes) < (uint64_t)(get_item_frame_ready3_room));
             get_item_frame_claimable2_ready = get_item_frame_ready3_fits;
             rop_GetItem_Generic_get_item_frame_ready3_rest:
@@ -11918,7 +11918,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_Shape_TT_shape_current3_Values:
             shape_current3_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current3_shape = ((PyDictValues *)(shape_current3_iv))->shape;
-            shape_current3_current = ((uint32_t)((uint64_t)(shape_current3_shape) + (uint64_t)(0)));
+            shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
             store_shape_filled2_shape_current = shape_current3_same;
@@ -12048,7 +12048,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_Shape_LL_shape_current3_Values:
             shape_current3_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current3_shape = ((PyDictValues *)(shape_current3_iv))->shape;
-            shape_current3_current = ((uint32_t)((uint64_t)(shape_current3_shape) + (uint64_t)(0)));
+            shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
             store_shape_filled2_shape_current = shape_current3_same;
@@ -12168,7 +12168,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_Shape_shape_current3_Values:
             shape_current3_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current3_shape = ((PyDictValues *)(shape_current3_iv))->shape;
-            shape_current3_current = ((uint32_t)((uint64_t)(shape_current3_shape) + (uint64_t)(0)));
+            shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
             store_shape_filled2_shape_current = shape_current3_same;
@@ -12299,7 +12299,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_ShapeAdd_LL_shape_current3_Values:
             shape_current3_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current3_shape = ((PyDictValues *)(shape_current3_iv))->shape;
-            shape_current3_current = ((uint32_t)((uint64_t)(shape_current3_shape) + (uint64_t)(0)));
+            shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
             store_shape_vacant2_shape_current = shape_current3_same;
@@ -12419,7 +12419,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_ShapeAdd_shape_current3_Values:
             shape_current3_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current3_shape = ((PyDictValues *)(shape_current3_iv))->shape;
-            shape_current3_current = ((uint32_t)((uint64_t)(shape_current3_shape) + (uint64_t)(0)));
+            shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
             store_shape_vacant2_shape_current = shape_current3_same;
@@ -12655,7 +12655,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             hinted_slot4_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(hint_store_ready3_d))->ma_keys);
             hinted_slot4_i = (r).offset;
             has_entry6_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(hinted_slot4_k))->dk_nentries);
-            has_entry6_index = ((size_t)((uint64_t)(hinted_slot4_i) + (uint64_t)(0)));
+            has_entry6_index = ((size_t)(hinted_slot4_i) + (size_t)(0));
             has_entry6_in = ((uint64_t)(has_entry6_index) < (uint64_t)(has_entry6_n));
             hinted_slot4_has_entry = has_entry6_in;
             if (hinted_slot4_has_entry) {
@@ -14176,9 +14176,9 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     space4_ce = (&(((_PyFbCall *)IR_FB(IR_D(ir_word))))->callee);
     space4_n = ((_PyFbCallee *)(space4_ce))->nslots;
     space4_header = ((size_t)(FRAME_SPECIALS_SIZE));
-    space4_words = ((size_t)((uint64_t)(space4_n) + (uint64_t)(space4_header)));
-    space4_bytes = ((size_t)((uint64_t)(space4_words) << (uint64_t)(3)));
-    space4_room = ((size_t)((uint64_t)(space4_limit) - (uint64_t)(space4_top)));
+    space4_words = ((size_t)(space4_n) + (size_t)(space4_header));
+    space4_bytes = ((size_t)(space4_words) << (size_t)(3));
+    space4_room = ((size_t)(space4_limit) - (size_t)(space4_top));
     space4_fits = ((uint64_t)(space4_bytes) < (uint64_t)(space4_room));
     space = space4_fits;
     if (Py_UNLIKELY(!(space))) {
@@ -14416,9 +14416,9 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     space5_ce = (&(((_PyFbCall *)IR_FB(IR_D(ir_word))))->callee);
     space5_n = ((_PyFbCallee *)(space5_ce))->nslots;
     space5_header = ((size_t)(FRAME_SPECIALS_SIZE));
-    space5_words = ((size_t)((uint64_t)(space5_n) + (uint64_t)(space5_header)));
-    space5_bytes = ((size_t)((uint64_t)(space5_words) << (uint64_t)(3)));
-    space5_room = ((size_t)((uint64_t)(space5_limit) - (uint64_t)(space5_top)));
+    space5_words = ((size_t)(space5_n) + (size_t)(space5_header));
+    space5_bytes = ((size_t)(space5_words) << (size_t)(3));
+    space5_room = ((size_t)(space5_limit) - (size_t)(space5_top));
     space5_fits = ((uint64_t)(space5_bytes) < (uint64_t)(space5_room));
     space = space5_fits;
     if (Py_UNLIKELY(!(space))) {
@@ -20828,7 +20828,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             rop_GetAttr_Shape_TL_shape_current2_Values:
             shape_current2_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current2_shape = ((PyDictValues *)(shape_current2_iv))->shape;
-            shape_current2_current = ((uint32_t)((uint64_t)(shape_current2_shape) + (uint64_t)(0)));
+            shape_current2_current = ((uint32_t)(shape_current2_shape) + (uint32_t)(0));
             shape_current2_want = (r).aux;
             shape_current2_same = (shape_current2_current == shape_current2_want);
             shape_current = shape_current2_same;
@@ -20939,7 +20939,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             rop_GetAttr_Shape_shape_current2_Values:
             shape_current2_iv = _PyObject_InlineValues((PyObject *)(o));
             shape_current2_shape = ((PyDictValues *)(shape_current2_iv))->shape;
-            shape_current2_current = ((uint32_t)((uint64_t)(shape_current2_shape) + (uint64_t)(0)));
+            shape_current2_current = ((uint32_t)(shape_current2_shape) + (uint32_t)(0));
             shape_current2_want = (r).aux;
             shape_current2_same = (shape_current2_current == shape_current2_want);
             shape_current = shape_current2_same;
@@ -21161,7 +21161,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
                 goto rop_GetAttr_Module_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
-            has_entry5_index = ((size_t)((uint64_t)(module_entry2_i) + (uint64_t)(0)));
+            has_entry5_index = ((size_t)(module_entry2_i) + (size_t)(0));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
             versioned_value3_has_entry = has_entry5_in;
             if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
@@ -21293,7 +21293,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             hinted_entry2_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(hinted_entry2_d))->ma_keys);
             hinted_entry2_i = (r).offset;
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(hinted_entry2_k))->dk_nentries);
-            has_entry4_index = ((size_t)((uint64_t)(hinted_entry2_i) + (uint64_t)(0)));
+            has_entry4_index = ((size_t)(hinted_entry2_i) + (size_t)(0));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
             hinted_entry2_has_entry = has_entry4_in;
             if (Py_UNLIKELY(!(hinted_entry2_has_entry))) {
@@ -22335,7 +22335,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
                 goto rop_GetMethod_Module_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
-            has_entry5_index = ((size_t)((uint64_t)(module_entry2_i) + (uint64_t)(0)));
+            has_entry5_index = ((size_t)(module_entry2_i) + (size_t)(0));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
             versioned_value3_has_entry = has_entry5_in;
             if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
@@ -23227,8 +23227,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             get_item_frame_ready2_framesize = ((PyCodeObject *)(get_item_frame_ready2_code))->co_framesize;
             get_item_frame_ready2_top = ((PyThreadState *)(tstate))->datastack_top;
             get_item_frame_ready2_limit = ((PyThreadState *)(tstate))->datastack_limit;
-            get_item_frame_ready2_bytes = ((size_t)((uint64_t)(get_item_frame_ready2_framesize) << (uint64_t)(3)));
-            get_item_frame_ready2_room = ((size_t)((uint64_t)(get_item_frame_ready2_limit) - (uint64_t)(get_item_frame_ready2_top)));
+            get_item_frame_ready2_bytes = ((size_t)(get_item_frame_ready2_framesize) << (size_t)(3));
+            get_item_frame_ready2_room = ((size_t)(get_item_frame_ready2_limit) - (size_t)(get_item_frame_ready2_top));
             get_item_frame_ready2_fits = ((uint64_t)(get_item_frame_ready2_bytes) < (uint64_t)(get_item_frame_ready2_room));
             get_item_frame_ready = get_item_frame_ready2_fits;
             rop_GetItem_Getitem_get_item_frame_ready2_rest:
@@ -26347,7 +26347,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
                 goto rop_ForIter_List_list_step1_Raced;
             }
             list_step1_v = out1;
-            list_step1_j = ((size_t)((uint64_t)(list_step1_i) + (uint64_t)(1)));
+            list_step1_j = ((size_t)(list_step1_i) + (size_t)(1));
             list_step1_next = PyValue_TagIndex(list_step1_j);
             arg2 = list_step1_v;
             arg3 = list_step1_next;
@@ -26471,7 +26471,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             rop_ForIter_Tuple_tuple_step2_Item:
             tuple_step2_e = PyValue_Borrow(((PyTupleObject *)(tuple_step2_t))->ob_item[tuple_step2_i]);
             tuple_step2_v = PyValue_DUP(tuple_step2_e);
-            tuple_step2_j = ((size_t)((uint64_t)(tuple_step2_i) + (uint64_t)(1)));
+            tuple_step2_j = ((size_t)(tuple_step2_i) + (size_t)(1));
             tuple_step2_next = PyValue_TagIndex(tuple_step2_j);
             arg1 = tuple_step2_v;
             arg2 = tuple_step2_next;
@@ -27325,7 +27325,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
                 goto rop_GlobalRead_Module_T_versioned_value2_Absent;
             }
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value2_k))->dk_nentries);
-            has_entry4_index = ((size_t)((uint64_t)(global_slot1_i) + (uint64_t)(0)));
+            has_entry4_index = ((size_t)(global_slot1_i) + (size_t)(0));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
             versioned_value2_has_entry = has_entry4_in;
             if (Py_UNLIKELY(!(versioned_value2_has_entry))) {
@@ -27406,7 +27406,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
                 goto rop_GlobalRead_Module_versioned_value2_Absent;
             }
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value2_k))->dk_nentries);
-            has_entry4_index = ((size_t)((uint64_t)(global_slot1_i) + (uint64_t)(0)));
+            has_entry4_index = ((size_t)(global_slot1_i) + (size_t)(0));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
             versioned_value2_has_entry = has_entry4_in;
             if (Py_UNLIKELY(!(versioned_value2_has_entry))) {
@@ -27529,7 +27529,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
                 goto rop_GlobalRead_Builtin_T_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
-            has_entry5_index = ((size_t)((uint64_t)(builtin_slot2_i) + (uint64_t)(0)));
+            has_entry5_index = ((size_t)(builtin_slot2_i) + (size_t)(0));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
             versioned_value3_has_entry = has_entry5_in;
             if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
@@ -27648,7 +27648,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
                 goto rop_GlobalRead_Builtin_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
-            has_entry5_index = ((size_t)((uint64_t)(builtin_slot2_i) + (uint64_t)(0)));
+            has_entry5_index = ((size_t)(builtin_slot2_i) + (size_t)(0));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
             versioned_value3_has_entry = has_entry5_in;
             if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
@@ -38493,7 +38493,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
             assert((ir_word & (IR_F_LOCAL_A)) == (0));
             code_constant1_code = ((_PyInterpreterFrame *)(frame))->f_executable;
             code_constant1_consts = ((PyTupleObject *)(((PyCodeObject *)(code_constant1_code))->co_consts));
-            code_constant1_index = ((size_t)((uint64_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (uint64_t)(0)));
+            code_constant1_index = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (size_t)(0));
             code_constant1_c = PyValue_Borrow(((PyTupleObject *)(code_constant1_consts))->ob_item[code_constant1_index]);
             code_constant1_v = PyValue_DUP(code_constant1_c);
             v = code_constant1_v;
@@ -38522,7 +38522,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
             PyValue v;
             code_constant1_code = ((_PyInterpreterFrame *)(frame))->f_executable;
             code_constant1_consts = ((PyTupleObject *)(((PyCodeObject *)(code_constant1_code))->co_consts));
-            code_constant1_index = ((size_t)((uint64_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (uint64_t)(0)));
+            code_constant1_index = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (size_t)(0));
             code_constant1_c = PyValue_Borrow(((PyTupleObject *)(code_constant1_consts))->ob_item[code_constant1_index]);
             code_constant1_v = PyValue_DUP(code_constant1_c);
             v = code_constant1_v;
@@ -38579,7 +38579,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             assert((ir_word & (IR_F_LOCAL_A)) == (0));
             interp = ((PyThreadState *)(tstate))->interp;
-            i = ((size_t)((uint64_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (uint64_t)(0)));
+            i = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (size_t)(0));
             c = PyValue_Borrow(((PyInterpreterState *)(interp))->common_consts[i]);
             v = PyValue_DUP(c);
             assert(PyValue_IsNull(*home_dst));
@@ -38604,7 +38604,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             interp = ((PyThreadState *)(tstate))->interp;
-            i = ((size_t)((uint64_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (uint64_t)(0)));
+            i = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (size_t)(0));
             c = PyValue_Borrow(((PyInterpreterState *)(interp))->common_consts[i]);
             v = PyValue_DUP(c);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);

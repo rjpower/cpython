@@ -35,10 +35,11 @@ from rop_model import (Element, OperandTest, Refinement, GuardedKind, LOCALS, RE
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
                        EnumType, Exit, Operand, Extern, FactUse, Family, Goto, Graph,
-                       Guard, HandleType, Let, Macro, Name, Nat, Null, PairType, Param,
+                       Guard, HandleType, Let, Macro, Match, MATCH_OTHER, Name, Nat, Null, PairType, Param,
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
                        Stmt, Target, Term, Type, WordKind, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
+                       BRANCH_FALSE, BRANCH_TRUE,
                        rename_stmt, rename_term, successors, term_edges, with_edges, is_linear, FactDecl, FieldRef, Layout,
                        LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
 import rop_facts
@@ -736,7 +737,101 @@ def collect(c: Checker) -> None:
             c.members.setdefault(m, []).append(e.name)
     c.layouts = rop_layouts.layouts_of(d for f in c.files for d in f.decls)
     rop_layouts.check_layouts(c.layouts, c.report)
+    desugar_matches(c)
     expand_member_sets(c)
+
+
+# cf.Match (rop_model.Match) lowers to a chain of `arith.Eq` and cf.Branch
+# here, before member sets substitute their operand, so that every later
+# pass reads ordinary branches.  The chain compares in the written order;
+# rop_expand.flatten folds it where the subject is a constant (a member
+# arm's operand, or a macro's argument), and the C compiler sees a chain of
+# equality tests on one value, which it turns into a switch.
+
+def desugar_matches(c: Checker) -> None:
+    for table in (c.arms, c.completions, c.macros):
+        for name, d in table.items():
+            if d.graph is not None and any(isinstance(b.term, Match) for b in d.graph.blocks):
+                table[name] = replace(d, graph=replace(d.graph, blocks=tuple(
+                    nb for b in d.graph.blocks for nb in desugar_match(c, name, d.graph, b))))
+
+
+def match_enum(c: Checker, definition: str, t: Match) -> tuple[str, list[str]] | None:
+    """The enum of a cf.Match's members, and each member's bare name"""
+    candidates: set[str] | None = None
+    for e in t.edges:
+        if e.case == MATCH_OTHER:
+            continue
+        enum, _, member = e.case.rpartition(".")
+        found = {x for x in c.members.get(member, ()) if enum in ("", x)}
+        if not found:
+            c.report(e.span, definition, f"cf.Match: {e.case} is no enum's member")
+            return None
+        candidates = found if candidates is None else candidates & found
+    if not candidates:
+        c.report(t.span, definition, "cf.Match: the members are of no one enum")
+        return None
+    if len(candidates) > 1:
+        c.report(t.span, definition, "cf.Match: the members are of enums "
+                 f"{', '.join(sorted(candidates))}; qualify one")
+        return None
+    (enum,) = candidates
+    return enum, [e.case.rpartition(".")[2] for e in t.edges if e.case != MATCH_OTHER]
+
+
+def desugar_match(c: Checker, definition: str, g: Graph, b: Block) -> list[Block]:
+    t = b.term
+    if not isinstance(t, Match):
+        return [b]
+    found = match_enum(c, definition, t)
+    if found is None:
+        return [replace(b, term=Exit("miss", (), t.span))]
+    enum, members = found
+    listed = [e for e in t.edges if e.case != MATCH_OTHER]
+    others = [e for e in t.edges if e.case == MATCH_OTHER]
+    dups = sorted({m for m in members if members.count(m) > 1})
+    missing = [m for m in c.enums[enum].members if m not in members]
+    if dups:
+        c.report(t.span, definition, f"cf.Match: {', '.join(dups)} listed twice")
+    if len(others) > 1 or (others and t.edges[-1].case != MATCH_OTHER):
+        c.report(t.span, definition, "cf.Match: other is the last edge, and only one")
+    if not others and missing:
+        c.report(t.span, definition, f"cf.Match: {', '.join(missing)} of {enum} have no "
+                 "edge and there is no other")
+    if others and not missing:
+        c.report(others[0].span, definition, f"cf.Match: every member of {enum} is "
+                 "listed, so other is never taken")
+    if not others:
+        # An exhaustive match tests every member but the last, whose edge is
+        # the last test's false edge
+        *listed, last = listed
+        default = replace(last, case=BRANCH_FALSE)
+    else:
+        default = replace(others[0], case=BRANCH_FALSE)
+    if not listed:
+        term: Term = (Goto(default.target, t.span) if default.target is not None
+                      else Exit("miss", (), t.span))
+        return [replace(b, term=term)]
+    labels = {x.label for x in g.blocks}
+    out: list[Block] = []
+    stmts, label, params = b.stmts, b.label, b.params
+    for i, e in enumerate(listed):
+        nxt = f"{b.label}_match{i + 1}"
+        while nxt in labels:
+            nxt += "_"
+        test = f"match_{b.label}_{i}"
+        member = Name(f"{enum}.{members[i]}", e.span)
+        stmts = stmts + (Let(test, BOOL, Call("arith.Eq", (t.subject, member), e.span),
+                             e.span),)
+        no = (default if i == len(listed) - 1
+              else Edge(BRANCH_FALSE, Target(nxt, (), t.span), t.span))
+        term = Branch(Name(test, e.span), replace(e, case=BRANCH_TRUE), no, t.span, t.comments)
+        if i == 0:
+            out.append(replace(b, stmts=stmts, term=term))
+        else:
+            out.append(Block(label, params, stmts, term, t.span))
+        stmts, label, params = (), nxt, ()
+    return out
 
 
 # `%o = obj.Allocate L[, %n] : O` (jit.md §3.3): a new object of layout L

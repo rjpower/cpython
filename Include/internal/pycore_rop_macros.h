@@ -107,7 +107,7 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     goto L_has_entry3_entry;
     L_has_entry3_entry:
     has_entry3_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(hinted_slot1_k))->dk_nentries);
-    has_entry3_index = ((size_t)((uint64_t)(hinted_slot1_i) + (uint64_t)(0)));
+    has_entry3_index = ((size_t)(hinted_slot1_i) + (size_t)(0));
     has_entry3_in = ((uint64_t)(has_entry3_index) < (uint64_t)(has_entry3_n));
     hinted_slot1_has_entry = has_entry3_in;
     goto L_has_entry3_rest;

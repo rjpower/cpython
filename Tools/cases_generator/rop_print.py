@@ -16,7 +16,7 @@ from rop_model import (OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Bi
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Operand, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
                        Implication,
-                       Let, Macro, NOWHERE, Name, Nat, Null, PairType, Param, Point, Publish,
+                       Let, Macro, Match, NOWHERE, Name, Nat, Null, PairType, Param, Point, Publish,
                        Result, Returns, RopError, ScalarType, SchemaType, SchemaVar,
                        SourceFile, SpanLit, Stmt, Target, Term, Type, WrapType, ArrayKind,
                        FactDecl, FieldRef, FieldType, InlineKind, Layout, LayoutField,
@@ -372,6 +372,10 @@ class GraphPrinter:
                 cases.append((word + e.case,
                               _successor(replace(e, freq=None), sc, default)))
             self.lines.extend(_cases(op_text(c, sc), cases, 2))
+        elif isinstance(t, Match):
+            cases = [(_freq_word(e.freq, Freq.normal) + e.case,
+                      _successor(replace(e, freq=None), sc, Freq.normal)) for e in t.edges]
+            self.lines.extend(_cases(f"cf.Match {operand_text(t.subject, sc)}", cases, 2))
         else:
             assert isinstance(t, Exit)
             self.exit(t)

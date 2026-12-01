@@ -25,7 +25,7 @@ from rop_model import (Element, OperandTest, Refinement, GuardedKind, LOCALS, RE
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
-                       Goto, Graph, Guard, HandleType, Implication, Let, Locked, Macro, Name,
+                       Goto, Graph, Guard, HandleType, Implication, Let, Locked, Macro, Match, Name,
                        Nat, Null,
                        Param, PairType, Point, Publish, Result, Returns, RopError,
                        ScalarType, SchemaType, SchemaVar, SourceFile, SpanLit,
@@ -1152,6 +1152,13 @@ class Parser:
             if_true = self.successor(BRANCH_TRUE)
             self.expect(",")
             return Branch(cond, if_true, self.successor(BRANCH_FALSE), tok.span)
+        if word == "cf.Match":
+            subject = self.expr()
+            self.expect("->")
+            edges = [self.match_edge()]
+            while self.accept(","):
+                edges.append(self.match_edge())
+            return Match(subject, tuple(edges), tok.span)
         if word == "cf.Each":
             self.expect("%")
             index = self.ident("a value name")
@@ -1246,6 +1253,13 @@ class Parser:
         """`[freq] case ^Target(args)` or `[freq] case miss`"""
         freq = self.freq()
         case = self.ident("a case name")
+        return self.successor(case.text, freq, case.span)
+
+    def match_edge(self) -> Edge:
+        """`[freq] Member ^Target(args)`, the member bare or qualified, or
+        `[freq] other ^Target(args)`; either may be `miss`"""
+        freq = self.freq()
+        case = self.qname()
         return self.successor(case.text, freq, case.span)
 
     def successor(self, case: str, freq: Freq | None = None,

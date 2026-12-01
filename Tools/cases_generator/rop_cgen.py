@@ -937,15 +937,17 @@ class ArmLowerer:
         return text
 
     def arith_expr(self, e: Call, want: Type | None) -> str:
-        """An integer operation in the C type of its result; a wrapping one
-        and a left shift through uint64_t, as the backend computes them
-        (rop_layouts.WRAPPING)"""
+        """An integer operation in the C type of its result; a signed
+        wrapping one and a left shift through uint64_t, as the backend
+        computes them (rop_layouts.WRAPPING): C leaves signed overflow
+        undefined"""
         ctype = c_type(want, self.program.layouts) if want is not None else None
         a, b = (self.expr_text(x) for x in e.args)
         op = rop_layouts.ARITH[e.callee]
         if ctype is None:
             return f"(({a}) {op} ({b}))"
-        if e.callee in rop_layouts.WRAPPING or e.callee == "arith.Shl":
+        if ((e.callee in rop_layouts.WRAPPING or e.callee == "arith.Shl")
+                and not ctype.startswith(("uint", "size_t"))):
             return f"(({ctype})((uint64_t)({a}) {op} (uint64_t)({b})))"
         return f"(({ctype})({a}) {op} ({ctype})({b}))"
 

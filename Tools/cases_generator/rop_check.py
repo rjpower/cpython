@@ -16,7 +16,7 @@ import argparse
 import itertools
 import math
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -38,7 +38,7 @@ from rop_model import (ADAPTS_COUNTER, Element, OperandTest, Refinement, Guarded
                        Guard, HandleType, Inverse, Let, Macro, Match, MATCH_OTHER, Name, Nat, Null, PairType, Param,
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
-                       Stmt, Target, Term, Type, WordKind, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
+                       Stmt, Target, Term, Type, WordKind, WrapType, DISCARD, ENTRY, Build, free_threaded_entry, NOWHERE, Freq,
                        BRANCH_FALSE, BRANCH_TRUE,
                        rename_stmt, rename_term, successors, term_edges, with_edges, is_linear, FactDecl, FieldRef, Layout,
                        LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
@@ -627,6 +627,7 @@ def check(files: Iterable[SourceFile]) -> Program:
     for fam in c.families.values():
         check_selection(c, fam)
     check_macro_recursion(c)
+    check_builds(c)
     for m in c.macros.values():
         if m.locked is not None:
             check_locked(c, m)
@@ -743,6 +744,13 @@ def collect(c: Checker) -> None:
                              f"{callables[d.name].span}")
                     continue
                 callables[d.name] = d
+            if isinstance(d, Macro) and d.free_threaded is not None:
+                # Each build's body is a macro of its own for every check;
+                # flatten picks the free-threaded one for that build's C
+                ft = free_threaded_entry(d.name)
+                table[ft] = replace(d, name=ft, graph=d.free_threaded, free_threaded=None,
+                                    build=Build.free_threaded)
+                d = replace(d, free_threaded=None, build=Build.gil)
             table[d.name] = d
     for e in c.enums.values():
         for m in e.members:
@@ -1804,6 +1812,48 @@ def check_locked(c: Checker, m: Macro) -> None:
             check_locked_body(c, m, c.macros[name].graph)
 
 
+def graph_calls(graph: Graph) -> Iterator[tuple[str, SrcSpan]]:
+    """The callee and span of every call of a graph, in a let or a status
+    call"""
+    for b in graph.blocks:
+        for s in flat_stmts(b.stmts):
+            if isinstance(s, Let) and isinstance(s.value, Call):
+                yield s.value.callee, s.span
+        if isinstance(b.term, CallTerm):
+            yield b.term.callee, b.term.span
+
+
+def check_builds(c: Checker) -> None:
+    """A row that exists only in the free-threaded build is called only
+    from a macro's free_threaded body, and no body calls such a body by its
+    table entry: a use names the macro, and flatten picks the body for the
+    build it lowers for (jit.md §3.7)"""
+    for m in c.macros.values():
+        ft = c.macros.get(free_threaded_entry(m.name))
+        if m.build is not Build.gil or ft is None or not isinstance(m.result, Cases):
+            continue
+        used = set()
+        for name in (m.name, ft.name):
+            if name in c.graphs:
+                used |= c.graphs[name].exits_used
+        for n in sorted({k.name for k in m.result.cases} - used):
+            c.report(m.span, m.name, f"declared case {n} is reached by neither build's body")
+    for table in (c.arms, c.completions, c.macros):
+        for name, d in table.items():
+            if d.graph is None:
+                continue
+            ft = isinstance(d, Macro) and d.build is Build.free_threaded
+            for callee, span in graph_calls(d.graph):
+                x = c.externs.get(callee)
+                if x is not None and x.build is Build.free_threaded and not ft:
+                    c.report(span, name, f"{op_label(callee)} exists only in the "
+                             "free-threaded build: only a free_threaded body calls it")
+                m = c.macros.get(callee)
+                if m is not None and m.build is Build.free_threaded:
+                    c.report(span, name, f"{callee} is a free-threaded body: call "
+                             f"{callee.removesuffix('.' + Build.free_threaded.value)}")
+
+
 def check_locked_body(c: Checker, m: Macro, graph: Graph) -> None:
     for b in graph.blocks:
         for s in flat_stmts(b.stmts):
@@ -2382,7 +2432,9 @@ def check_graph(c: Checker, definition: str, graph: Graph, operands: tuple[Param
         define_block(c, scope, b)
     for label in order:
         check_block(c, scope, blocks[label])
-    for n in sorted(exits - scope.used_exits):
+    # A macro with a body for each build reaches each case in one of them
+    # (check_builds)
+    for n in sorted(exits - scope.used_exits) if macro is None or macro.build is None else ():
         c.report(declared, definition, f"declared {'exit' if family else 'case'} {n} "
                  "is not reached")
     c.graphs[definition] = GraphInfo(definition, dict(types), tuple(order),

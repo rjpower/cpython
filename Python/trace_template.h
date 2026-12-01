@@ -7,6 +7,7 @@
 #ifndef Py_TRACE_TEMPLATE_H
 #define Py_TRACE_TEMPLATE_H
 
+#include "pycore_rop_rows.h"        // _PY_ROP_PARK, a constant of the templates
 #include "generated_trace_templates.h"
 
 static inline const _PyTraceTpl *

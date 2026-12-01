@@ -148,6 +148,9 @@ VALUES_FIELD = ("InlineValues", "values")
 MANAGED_DICT_FIELD = ("ManagedDictPointer", "dict")
 
 
+# The rows whose span is a container's own items: (layout, items field)
+SPAN_VIEWS = {"obj.ListSpan": ("List", "items"), "obj.TupleSpan": ("Tuple", "items")}
+
 EXIT_RAISE = 3
 EXIT_REDIRECT = 4
 # frame.Enter %c: the word enters the new frame args[0] (an inlined call);
@@ -646,6 +649,8 @@ class Builder:
                 f"(int64_t)(uintptr_t)&{BuiltinType[args[0].name].value}")], rep=rep)]
         if callee == rop_layouts.INLINE_VALUES:
             return self.inline_values(args[0], dst)
+        if callee in SPAN_VIEWS:
+            return self.span_view(callee, args[0], dst)
         if callee == rop_layouts.MANAGED_DICT:
             return self.managed_dict(args[0], dst, rep)
         if callee == rop_layouts.UNICODE_ENTRY:
@@ -739,6 +744,19 @@ class Builder:
             Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), dst, [k, (Arg.VALUE, off)],
                rep="PTR"),
         ]
+
+    def span_view(self, callee: str, base: Operand, dst: int) -> list[Op]:
+        """obj.ListSpan, obj.TupleSpan: the span is the address of the
+        container's items, which the publish reads word by word
+        (PUBLISH_ITEMS); its count is the word's"""
+        layout, field = SPAN_VIEWS[callee]
+        o = self.arg(base)
+        if layout == "List":
+            return [Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                       [o, (Arg.NOINDEX, 0)], rop_trace_ops.field_id(layout, field),
+                       rep="PTR")]
+        return [Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), dst, [o, self.const(
+            "(int64_t)offsetof(PyTupleObject, ob_item)")], rep="PTR")]
 
     def inline_values(self, base: Operand, dst: int) -> list[Op]:
         """obj.InlineValues %o: the object's address plus its type's basic

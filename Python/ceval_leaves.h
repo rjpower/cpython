@@ -707,7 +707,7 @@ _PyRop_StageIterable(PyValueBorrow source, int before, int after,
                      Py_ssize_t count);
 
 PyObject *
-_PyRop_StageList(PyValueBorrow source, Py_ssize_t n);
+_PyRop_CopyList(PyValueBorrow source, Py_ssize_t n);
 
 /* ---- Python/register_ops/exceptions.rop ---- */
 
@@ -1120,21 +1120,16 @@ _PyRop_ExactRangeIter(PyValueBorrow v)
 #endif
 }
 
-static inline bool
-_PyRop_ExactListIter(PyValueBorrow v)
-{
-    if (!_PyRop_IsObject(v)
-        || !PyList_CheckExact(PyValue_AsKnownObjectBorrow(v))) {
-        return false;
-    }
 #ifdef Py_GIL_DISABLED
-    // A list another thread owns, and that is not shared, is not stepped here
-    PyObject *list_o = PyValue_AsKnownObjectBorrow(v);
+/* obj.StepsHere: a list another thread owns, and that is not shared, is
+ * not stepped here (_ITER_CHECK_LIST) */
+static inline Py_ALWAYS_INLINE bool
+_PyRop_ListStepsHere(PyListObject *list)
+{
+    PyObject *list_o = (PyObject *)list;
     return _Py_IsOwnedByCurrentThread(list_o) || _PyObject_GC_IS_SHARED(list_o);
-#else
-    return true;
-#endif
 }
+#endif
 
 static inline bool
 _PyRop_CursorIsIndex(PyValueBorrow c)
@@ -1415,18 +1410,15 @@ _PyRop_CloseCompletedReceiver(PyValue receiver)
 }
 
 #ifdef Py_GIL_DISABLED
-/* The item at index of a list that another thread may change: a count of
- * it, or false if the index is out of bounds or the item was replaced
- * meanwhile.  Upstream's _PyList_GetItemRefNoLock
- * (Objects/listobject.c); this list keeps no capacity header, so the item
- * array is read within the size just loaded. */
-static inline bool
-_PyRop_ListItemTry(PyObject *list, Py_ssize_t index, PyValue *out)
+/* obj.ListItemTryDup: a count of the item at index, below the size just
+ * read, of a list that another thread may change, or false if its items
+ * are gone or the item was replaced meanwhile.  Upstream's
+ * _PyList_GetItemRefNoLock (Objects/listobject.c) after its bound test,
+ * which obj.ListItemDup states. */
+static inline Py_ALWAYS_INLINE bool
+_PyRop_ListItemTryDup(PyListObject *list, size_t index, PyValue *out)
 {
-    if ((size_t)index >= (size_t)PyList_GET_SIZE(list)) {
-        return false;
-    }
-    PyValue *items = _Py_atomic_load_ptr(&_PyList_CAST(list)->ob_item);
+    PyValue *items = _Py_atomic_load_ptr(&list->ob_item);
     if (items == NULL) {
         return false;
     }
@@ -1435,37 +1427,6 @@ _PyRop_ListItemTry(PyObject *list, Py_ssize_t index, PyValue *out)
            _Py_TryIncrefCompareValue(&items[index], item, out);
 }
 #endif
-
-/* obj.ListItemRef: the item at k, owned (BINARY_OP_SUBSCR_LIST_INT).  The
- * guard proved the bounds; in the free-threaded build another thread may
- * have changed the list since, and a lost race misses, as upstream's
- * EXIT_IF on _PyList_GetItemRef does. */
-static inline Py_ALWAYS_INLINE bool
-_PyRop_ListItemRef(PyValueBorrow v, PyValueBorrow k, PyValue *out)
-{
-    PyObject *list = PyValue_AsKnownObjectBorrow(v);
-#ifdef Py_GIL_DISABLED
-    return _PyRop_ListItemTry(list, _PyRop_ListIndex(list, k), out);
-#else
-    *out = PyValue_DUP(_PyList_ITEMS(list)[_PyRop_ListIndex(list, k)]);
-    return true;
-#endif
-}
-
-/* obj.ListStepItem: the item at i < size of the list being iterated, owned
- * (_ITER_NEXT_LIST); false only when the free-threaded build lost a race
- * (upstream's DEOPT_IF on a negative _PyList_GetItemRefNoLock) */
-static inline Py_ALWAYS_INLINE bool
-_PyRop_ListStepItem(PyValueBorrow v, Py_ssize_t i, PyValue *out)
-{
-    PyObject *list = PyValue_AsKnownObjectBorrow(v);
-#ifdef Py_GIL_DISABLED
-    return _PyRop_ListItemTry(list, i, out);
-#else
-    *out = PyValue_DUP(_PyList_ITEMS(list)[i]);
-    return true;
-#endif
-}
 
 /* ---- Python/register_ops/namespaces.rop ---- */
 

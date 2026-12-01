@@ -3236,25 +3236,44 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_NativeFailed)
             PROCESS_ERROR_AT(RAISE, 49, this_instr);
         }
 
+#ifdef Py_GIL_DISABLED
+
 typedef struct __attribute__((__may_alias__)) {
     size_t count;
-} rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample;
-static_assert(sizeof(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+} rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample;
+static_assert(sizeof(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample);
+IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample);
 #endif
 
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow source_v;
-} rop_in_Cold_Unpack_Generic_unpack_shape1_Other;
-static_assert(sizeof(rop_in_Cold_Unpack_Generic_unpack_shape1_Other) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+} rop_in_Cold_Unpack_Generic_unpack_shape3_Other;
+static_assert(sizeof(rop_in_Cold_Unpack_Generic_unpack_shape3_Other) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape1_Other);
+IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other);
+#endif
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow source_v;
+} rop_in_Cold_Unpack_Generic_list_items_ft1_Changed;
+static_assert(sizeof(rop_in_Cold_Unpack_Generic_list_items_ft1_Changed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_list_items_ft1_Changed);
+#endif
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow source_v;
+    size_t count2;
+} rop_in_Cold_Unpack_Generic_tuple_items2_Held;
+static_assert(sizeof(rop_in_Cold_Unpack_Generic_tuple_items2_Held) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
-    // Unpack.Generic: the cold region from rop_Unpack_Generic_adapt_before_use_unpack6_Sample
+IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample) {
+    // Unpack.Generic: the cold region from rop_Unpack_Generic_adapt_before_use_unpack8_Sample
     int opcode = ROP_HANDLER_Unpack_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -3264,99 +3283,112 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow source_v;
     size_t count1;
-    bool exact_tuple5_is_object;
-    PyObject * exact_tuple5_o;
-    PyTypeObject * exact_tuple5_type;
-    PyTypeObject * exact_tuple5_of;
-    bool exact_tuple5_exact;
-    PyTupleObject * tuple_has_length4_t;
-    size_t tuple_has_length4_size;
-    bool tuple_has_length4_same;
+    bool exact_tuple7_is_object;
+    PyObject * exact_tuple7_o;
+    PyTypeObject * exact_tuple7_type;
+    PyTypeObject * exact_tuple7_of;
+    bool exact_tuple7_exact;
+    PyTupleObject * tuple_has_length6_t;
+    size_t tuple_has_length6_size;
+    bool tuple_has_length6_same;
     size_t count2;
-    _PyRopItems tuple_items;
+    PyTupleObject * tuple_items2_t;
+    size_t tuple_items2_park;
+    bool tuple_items2_long;
+    _PyRopItems tuple_items2_own;
     PyValue own_source = PyValue_NULL;
     _PyRopSpan span1;
-    PyValueBorrow adapt_before_use_unpack6_source_v;
-    bool exact_tuple11_is_object;
-    PyObject * exact_tuple11_o;
-    PyTypeObject * exact_tuple11_type;
-    PyTypeObject * exact_tuple11_of;
-    bool exact_tuple11_exact;
-    PyTupleObject * tuple_has_length10_t;
-    size_t tuple_has_length10_size;
-    bool tuple_has_length10_same;
-    int adapt_before_use_unpack6_ct;
+    PyValueBorrow adapt_before_use_unpack8_source_v;
+    bool exact_tuple13_is_object;
+    PyObject * exact_tuple13_o;
+    PyTypeObject * exact_tuple13_type;
+    PyTypeObject * exact_tuple13_of;
+    bool exact_tuple13_exact;
+    PyTupleObject * tuple_has_length12_t;
+    size_t tuple_has_length12_size;
+    bool tuple_has_length12_same;
+    int adapt_before_use_unpack8_ct;
     int ret2;
-    bool exact_list9_is_object;
-    PyObject * exact_list9_o;
-    PyTypeObject * exact_list9_type;
-    PyTypeObject * exact_list9_of;
-    bool exact_list9_exact;
-    PyListObject * list_has_length8_l;
-    size_t list_has_length8_size;
-    bool list_has_length8_same;
-    int adapt_before_use_unpack6_cl;
+    bool exact_list11_is_object;
+    PyObject * exact_list11_o;
+    PyTypeObject * exact_list11_type;
+    PyTypeObject * exact_list11_of;
+    bool exact_list11_exact;
+    PyListObject * list_has_length10_l;
+    size_t list_has_length10_size;
+    bool list_has_length10_same;
+    int adapt_before_use_unpack8_cl;
     int ret3;
-    bool exact_list3_is_object;
-    PyObject * exact_list3_o;
-    PyTypeObject * exact_list3_type;
-    PyTypeObject * exact_list3_of;
-    bool exact_list3_exact;
-    PyListObject * list_has_length2_l;
-    size_t list_has_length2_size;
-    bool list_has_length2_same;
+    bool exact_list5_is_object;
+    PyObject * exact_list5_o;
+    PyTypeObject * exact_list5_type;
+    PyTypeObject * exact_list5_of;
+    bool exact_list5_exact;
+    PyListObject * list_has_length4_l;
+    size_t list_has_length4_size;
+    bool list_has_length4_same;
     size_t count3;
     _PyRopItems out4;
     int ret5;
     size_t count4;
     _PyRopItems out6;
     int ret7;
+    _PyRopItems tuple_items2_held;
     _PyRopItems vals;
-    bool unpack_shape1_list_has_length;
-    bool list_has_length2_exact_list;
-    bool unpack_shape1_tuple_has_length;
-    bool tuple_has_length4_exact_tuple;
-    bool unpack_shape7_list_has_length;
-    bool list_has_length8_exact_list;
-    bool unpack_shape7_tuple_has_length;
-    bool tuple_has_length10_exact_tuple;
-    { const rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample);
+    _PyRopItems list_items_ft1_vals;
+    _PyRopItems tuple_items;
+    bool unpack_shape3_list_has_length;
+    bool list_has_length4_exact_list;
+    bool unpack_shape3_tuple_has_length;
+    bool tuple_has_length6_exact_tuple;
+    bool unpack_shape9_list_has_length;
+    bool list_has_length10_exact_list;
+    bool unpack_shape9_tuple_has_length;
+    bool tuple_has_length12_exact_tuple;
+    { const rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample);
       count = ir_in->count;
     }
-    goto rop_Unpack_Generic_adapt_before_use_unpack6_Sample;
-    rop_Unpack_Generic_adapt_before_use_unpack6_Run:
+    goto rop_Unpack_Generic_adapt_before_use_unpack8_Sample;
+    rop_Unpack_Generic_adapt_before_use_unpack8_Run:
     rop_Unpack_Generic_Run:
     source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
     count1 = (Py_ssize_t)IR_A(ir_word);
-    exact_tuple5_is_object = PyValue_IsPointerSpace(source_v);
-    if (exact_tuple5_is_object) {
-        goto rop_Unpack_Generic_exact_tuple5_Object;
+    exact_tuple7_is_object = PyValue_IsPointerSpace(source_v);
+    if (exact_tuple7_is_object) {
+        goto rop_Unpack_Generic_exact_tuple7_Object;
     }
-    goto rop_Unpack_Generic_exact_tuple5_No;
-    rop_Unpack_Generic_exact_tuple5_Object:
-    exact_tuple5_o = PyValue_AsKnownObjectBorrow(source_v);
-    exact_tuple5_type = ((PyObject *)(exact_tuple5_o))->ob_type;
-    exact_tuple5_of = (&PyTuple_Type);
-    exact_tuple5_exact = (exact_tuple5_type == exact_tuple5_of);
-    tuple_has_length4_exact_tuple = exact_tuple5_exact;
-    rop_Unpack_Generic_exact_tuple5_rest:
-    if (tuple_has_length4_exact_tuple) {
-        goto rop_Unpack_Generic_tuple_has_length4_Tuple;
+    goto rop_Unpack_Generic_exact_tuple7_No;
+    rop_Unpack_Generic_exact_tuple7_Object:
+    exact_tuple7_o = PyValue_AsKnownObjectBorrow(source_v);
+    exact_tuple7_type = ((PyObject *)(exact_tuple7_o))->ob_type;
+    exact_tuple7_of = (&PyTuple_Type);
+    exact_tuple7_exact = (exact_tuple7_type == exact_tuple7_of);
+    tuple_has_length6_exact_tuple = exact_tuple7_exact;
+    rop_Unpack_Generic_exact_tuple7_rest:
+    if (tuple_has_length6_exact_tuple) {
+        goto rop_Unpack_Generic_tuple_has_length6_Tuple;
     }
-    goto rop_Unpack_Generic_tuple_has_length4_No;
-    rop_Unpack_Generic_tuple_has_length4_Tuple:
-    tuple_has_length4_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
-    tuple_has_length4_size = ((PyTupleObject *)(tuple_has_length4_t))->ob_base.ob_size;
-    tuple_has_length4_same = (tuple_has_length4_size == count1);
-    unpack_shape1_tuple_has_length = tuple_has_length4_same;
-    rop_Unpack_Generic_tuple_has_length4_rest:
-    if (unpack_shape1_tuple_has_length) {
-        goto rop_Unpack_Generic_unpack_shape1_Tuple;
+    goto rop_Unpack_Generic_tuple_has_length6_No;
+    rop_Unpack_Generic_tuple_has_length6_Tuple:
+    tuple_has_length6_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+    tuple_has_length6_size = ((PyTupleObject *)(tuple_has_length6_t))->ob_base.ob_size;
+    tuple_has_length6_same = (tuple_has_length6_size == count1);
+    unpack_shape3_tuple_has_length = tuple_has_length6_same;
+    rop_Unpack_Generic_tuple_has_length6_rest:
+    if (unpack_shape3_tuple_has_length) {
+        goto rop_Unpack_Generic_unpack_shape3_Tuple;
     }
-    goto rop_Unpack_Generic_unpack_shape1_NotTuple;
-    rop_Unpack_Generic_unpack_shape1_Tuple:
+    goto rop_Unpack_Generic_unpack_shape3_NotTuple;
+    rop_Unpack_Generic_unpack_shape3_Tuple:
     count2 = (Py_ssize_t)IR_A(ir_word);
-    tuple_items = _PyRop_UnpackTuple(source_v, count2);
+    tuple_items2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+    tuple_items2_park = ((size_t)(_PY_ROP_PARK));
+    tuple_items2_long = ((uint64_t)(tuple_items2_park) < (uint64_t)(count2));
+    if (Py_UNLIKELY(tuple_items2_long)) {
+        goto rop_Unpack_Generic_tuple_items2_Held;
+    }
+    tuple_items2_own = _PyRop_TupleSpan(tuple_items2_t, count2);
+    tuple_items = tuple_items2_own;
     vals = tuple_items;
     rop_Unpack_Generic_Finish:
     if (!(ir_word & IR_F_LOCAL_B)) {
@@ -3370,155 +3402,173 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     rop_Unpack_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_source);
     ROP_TAIL_DISPATCH();
-    rop_Unpack_Generic_adapt_before_use_unpack6_Sample:
-    adapt_before_use_unpack6_source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-    exact_tuple11_is_object = PyValue_IsPointerSpace(adapt_before_use_unpack6_source_v);
-    if (exact_tuple11_is_object) {
-        goto rop_Unpack_Generic_exact_tuple11_Object;
+    rop_Unpack_Generic_adapt_before_use_unpack8_Sample:
+    adapt_before_use_unpack8_source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+    exact_tuple13_is_object = PyValue_IsPointerSpace(adapt_before_use_unpack8_source_v);
+    if (exact_tuple13_is_object) {
+        goto rop_Unpack_Generic_exact_tuple13_Object;
     }
-    goto rop_Unpack_Generic_exact_tuple11_No;
-    rop_Unpack_Generic_exact_tuple11_Object:
-    exact_tuple11_o = PyValue_AsKnownObjectBorrow(adapt_before_use_unpack6_source_v);
-    exact_tuple11_type = ((PyObject *)(exact_tuple11_o))->ob_type;
-    exact_tuple11_of = (&PyTuple_Type);
-    exact_tuple11_exact = (exact_tuple11_type == exact_tuple11_of);
-    tuple_has_length10_exact_tuple = exact_tuple11_exact;
-    rop_Unpack_Generic_exact_tuple11_rest:
-    if (tuple_has_length10_exact_tuple) {
-        goto rop_Unpack_Generic_tuple_has_length10_Tuple;
+    goto rop_Unpack_Generic_exact_tuple13_No;
+    rop_Unpack_Generic_exact_tuple13_Object:
+    exact_tuple13_o = PyValue_AsKnownObjectBorrow(adapt_before_use_unpack8_source_v);
+    exact_tuple13_type = ((PyObject *)(exact_tuple13_o))->ob_type;
+    exact_tuple13_of = (&PyTuple_Type);
+    exact_tuple13_exact = (exact_tuple13_type == exact_tuple13_of);
+    tuple_has_length12_exact_tuple = exact_tuple13_exact;
+    rop_Unpack_Generic_exact_tuple13_rest:
+    if (tuple_has_length12_exact_tuple) {
+        goto rop_Unpack_Generic_tuple_has_length12_Tuple;
     }
-    goto rop_Unpack_Generic_tuple_has_length10_No;
-    rop_Unpack_Generic_tuple_has_length10_Tuple:
-    tuple_has_length10_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(adapt_before_use_unpack6_source_v)));
-    tuple_has_length10_size = ((PyTupleObject *)(tuple_has_length10_t))->ob_base.ob_size;
-    tuple_has_length10_same = (tuple_has_length10_size == count);
-    unpack_shape7_tuple_has_length = tuple_has_length10_same;
-    rop_Unpack_Generic_tuple_has_length10_rest:
-    if (unpack_shape7_tuple_has_length) {
-        goto rop_Unpack_Generic_unpack_shape7_Tuple;
+    goto rop_Unpack_Generic_tuple_has_length12_No;
+    rop_Unpack_Generic_tuple_has_length12_Tuple:
+    tuple_has_length12_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(adapt_before_use_unpack8_source_v)));
+    tuple_has_length12_size = ((PyTupleObject *)(tuple_has_length12_t))->ob_base.ob_size;
+    tuple_has_length12_same = (tuple_has_length12_size == count);
+    unpack_shape9_tuple_has_length = tuple_has_length12_same;
+    rop_Unpack_Generic_tuple_has_length12_rest:
+    if (unpack_shape9_tuple_has_length) {
+        goto rop_Unpack_Generic_unpack_shape9_Tuple;
     }
-    goto rop_Unpack_Generic_unpack_shape7_NotTuple;
-    rop_Unpack_Generic_unpack_shape7_Tuple:
-    adapt_before_use_unpack6_ct = ROP_HANDLER_Unpack_Tuple;
-    ret2 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_unpack6_ct);
+    goto rop_Unpack_Generic_unpack_shape9_NotTuple;
+    rop_Unpack_Generic_unpack_shape9_Tuple:
+    adapt_before_use_unpack8_ct = ROP_HANDLER_Unpack_Tuple;
+    ret2 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_unpack8_ct);
     if (ret2 == 0) {
-        goto rop_Unpack_Generic_adapt_before_use_unpack6_Run;
+        goto rop_Unpack_Generic_adapt_before_use_unpack8_Run;
     }
     if (ret2 < 0) {
-        goto rop_Unpack_Generic_adapt_before_use_unpack6_Run;
+        goto rop_Unpack_Generic_adapt_before_use_unpack8_Run;
     }
-    rop_Unpack_Generic_adapt_before_use_unpack6_Changed:
+    rop_Unpack_Generic_adapt_before_use_unpack8_Changed:
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
-    rop_Unpack_Generic_exact_tuple11_No:
-    tuple_has_length10_exact_tuple = false;
-    goto rop_Unpack_Generic_exact_tuple11_rest;
-    rop_Unpack_Generic_tuple_has_length10_No:
-    unpack_shape7_tuple_has_length = false;
-    goto rop_Unpack_Generic_tuple_has_length10_rest;
-    rop_Unpack_Generic_unpack_shape7_NotTuple:
-    exact_list9_is_object = PyValue_IsPointerSpace(adapt_before_use_unpack6_source_v);
-    if (exact_list9_is_object) {
-        goto rop_Unpack_Generic_exact_list9_Object;
+    rop_Unpack_Generic_exact_tuple13_No:
+    tuple_has_length12_exact_tuple = false;
+    goto rop_Unpack_Generic_exact_tuple13_rest;
+    rop_Unpack_Generic_tuple_has_length12_No:
+    unpack_shape9_tuple_has_length = false;
+    goto rop_Unpack_Generic_tuple_has_length12_rest;
+    rop_Unpack_Generic_unpack_shape9_NotTuple:
+    exact_list11_is_object = PyValue_IsPointerSpace(adapt_before_use_unpack8_source_v);
+    if (exact_list11_is_object) {
+        goto rop_Unpack_Generic_exact_list11_Object;
     }
-    goto rop_Unpack_Generic_exact_list9_No;
-    rop_Unpack_Generic_exact_list9_Object:
-    exact_list9_o = PyValue_AsKnownObjectBorrow(adapt_before_use_unpack6_source_v);
-    exact_list9_type = ((PyObject *)(exact_list9_o))->ob_type;
-    exact_list9_of = (&PyList_Type);
-    exact_list9_exact = (exact_list9_type == exact_list9_of);
-    list_has_length8_exact_list = exact_list9_exact;
-    rop_Unpack_Generic_exact_list9_rest:
-    if (list_has_length8_exact_list) {
-        goto rop_Unpack_Generic_list_has_length8_List;
+    goto rop_Unpack_Generic_exact_list11_No;
+    rop_Unpack_Generic_exact_list11_Object:
+    exact_list11_o = PyValue_AsKnownObjectBorrow(adapt_before_use_unpack8_source_v);
+    exact_list11_type = ((PyObject *)(exact_list11_o))->ob_type;
+    exact_list11_of = (&PyList_Type);
+    exact_list11_exact = (exact_list11_type == exact_list11_of);
+    list_has_length10_exact_list = exact_list11_exact;
+    rop_Unpack_Generic_exact_list11_rest:
+    if (list_has_length10_exact_list) {
+        goto rop_Unpack_Generic_list_has_length10_List;
     }
-    goto rop_Unpack_Generic_list_has_length8_No;
-    rop_Unpack_Generic_list_has_length8_List:
-    list_has_length8_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(adapt_before_use_unpack6_source_v)));
-    list_has_length8_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length8_l))->ob_base.ob_size);
-    list_has_length8_same = (list_has_length8_size == count);
-    unpack_shape7_list_has_length = list_has_length8_same;
-    rop_Unpack_Generic_list_has_length8_rest:
-    if (Py_UNLIKELY(!(unpack_shape7_list_has_length))) {
-        goto rop_Unpack_Generic_unpack_shape7_Other;
+    goto rop_Unpack_Generic_list_has_length10_No;
+    rop_Unpack_Generic_list_has_length10_List:
+    list_has_length10_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(adapt_before_use_unpack8_source_v)));
+    list_has_length10_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length10_l))->ob_base.ob_size);
+    list_has_length10_same = (list_has_length10_size == count);
+    unpack_shape9_list_has_length = list_has_length10_same;
+    rop_Unpack_Generic_list_has_length10_rest:
+    if (Py_UNLIKELY(!(unpack_shape9_list_has_length))) {
+        goto rop_Unpack_Generic_unpack_shape9_Other;
     }
-    adapt_before_use_unpack6_cl = ROP_HANDLER_Unpack_List;
-    ret3 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_unpack6_cl);
+    adapt_before_use_unpack8_cl = ROP_HANDLER_Unpack_List;
+    ret3 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_unpack8_cl);
     if (Py_UNLIKELY(ret3 > 0)) {
-        goto rop_Unpack_Generic_adapt_before_use_unpack6_Changed;
+        goto rop_Unpack_Generic_adapt_before_use_unpack8_Changed;
     }
     if (ret3 == 0) {
-        goto rop_Unpack_Generic_adapt_before_use_unpack6_Run;
+        goto rop_Unpack_Generic_adapt_before_use_unpack8_Run;
     }
-    goto rop_Unpack_Generic_adapt_before_use_unpack6_Run;
-    rop_Unpack_Generic_exact_list9_No:
-    list_has_length8_exact_list = false;
-    goto rop_Unpack_Generic_exact_list9_rest;
-    rop_Unpack_Generic_list_has_length8_No:
-    unpack_shape7_list_has_length = false;
-    goto rop_Unpack_Generic_list_has_length8_rest;
-    rop_Unpack_Generic_unpack_shape7_Other:
+    goto rop_Unpack_Generic_adapt_before_use_unpack8_Run;
+    rop_Unpack_Generic_exact_list11_No:
+    list_has_length10_exact_list = false;
+    goto rop_Unpack_Generic_exact_list11_rest;
+    rop_Unpack_Generic_list_has_length10_No:
+    unpack_shape9_list_has_length = false;
+    goto rop_Unpack_Generic_list_has_length10_rest;
+    rop_Unpack_Generic_unpack_shape9_Other:
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h);
     goto rop_Unpack_Generic_Run;
-    rop_Unpack_Generic_exact_tuple5_No:
-    tuple_has_length4_exact_tuple = false;
-    goto rop_Unpack_Generic_exact_tuple5_rest;
-    rop_Unpack_Generic_tuple_has_length4_No:
-    unpack_shape1_tuple_has_length = false;
-    goto rop_Unpack_Generic_tuple_has_length4_rest;
-    rop_Unpack_Generic_unpack_shape1_NotTuple:
-    exact_list3_is_object = PyValue_IsPointerSpace(source_v);
-    if (exact_list3_is_object) {
-        goto rop_Unpack_Generic_exact_list3_Object;
+    rop_Unpack_Generic_exact_tuple7_No:
+    tuple_has_length6_exact_tuple = false;
+    goto rop_Unpack_Generic_exact_tuple7_rest;
+    rop_Unpack_Generic_tuple_has_length6_No:
+    unpack_shape3_tuple_has_length = false;
+    goto rop_Unpack_Generic_tuple_has_length6_rest;
+    rop_Unpack_Generic_unpack_shape3_NotTuple:
+    exact_list5_is_object = PyValue_IsPointerSpace(source_v);
+    if (exact_list5_is_object) {
+        goto rop_Unpack_Generic_exact_list5_Object;
     }
-    goto rop_Unpack_Generic_exact_list3_No;
-    rop_Unpack_Generic_exact_list3_Object:
-    exact_list3_o = PyValue_AsKnownObjectBorrow(source_v);
-    exact_list3_type = ((PyObject *)(exact_list3_o))->ob_type;
-    exact_list3_of = (&PyList_Type);
-    exact_list3_exact = (exact_list3_type == exact_list3_of);
-    list_has_length2_exact_list = exact_list3_exact;
-    rop_Unpack_Generic_exact_list3_rest:
-    if (list_has_length2_exact_list) {
-        goto rop_Unpack_Generic_list_has_length2_List;
+    goto rop_Unpack_Generic_exact_list5_No;
+    rop_Unpack_Generic_exact_list5_Object:
+    exact_list5_o = PyValue_AsKnownObjectBorrow(source_v);
+    exact_list5_type = ((PyObject *)(exact_list5_o))->ob_type;
+    exact_list5_of = (&PyList_Type);
+    exact_list5_exact = (exact_list5_type == exact_list5_of);
+    list_has_length4_exact_list = exact_list5_exact;
+    rop_Unpack_Generic_exact_list5_rest:
+    if (list_has_length4_exact_list) {
+        goto rop_Unpack_Generic_list_has_length4_List;
     }
-    goto rop_Unpack_Generic_list_has_length2_No;
-    rop_Unpack_Generic_list_has_length2_List:
-    list_has_length2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(source_v)));
-    list_has_length2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length2_l))->ob_base.ob_size);
-    list_has_length2_same = (list_has_length2_size == count1);
-    unpack_shape1_list_has_length = list_has_length2_same;
-    rop_Unpack_Generic_list_has_length2_rest:
-    if (Py_UNLIKELY(!(unpack_shape1_list_has_length))) {
-        goto rop_Unpack_Generic_unpack_shape1_Other;
+    goto rop_Unpack_Generic_list_has_length4_No;
+    rop_Unpack_Generic_list_has_length4_List:
+    list_has_length4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+    list_has_length4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length4_l))->ob_base.ob_size);
+    list_has_length4_same = (list_has_length4_size == count1);
+    unpack_shape3_list_has_length = list_has_length4_same;
+    rop_Unpack_Generic_list_has_length4_rest:
+    if (Py_UNLIKELY(!(unpack_shape3_list_has_length))) {
+        goto rop_Unpack_Generic_unpack_shape3_Other;
     }
     count3 = (Py_ssize_t)IR_A(ir_word);
     IR_PUBLISH_IP();
-    ret5 = _PyRop_UnpackList(source_v, count3, &out4);
-    ROP_LEAF_DRAIN();
-    if (ret5 == 0) {
-        vals = out4;
-        goto rop_Unpack_Generic_Finish;
+    ret5 = _PyRop_ListCopyItems(source_v, count3, &out4);
+    if (Py_UNLIKELY(ret5 > 0)) {
+        goto rop_Unpack_Generic_list_items_ft1_Changed;
     }
-    PROCESS_ERROR_AT(RAISE, 203, this_instr);
-    rop_Unpack_Generic_exact_list3_No:
-    list_has_length2_exact_list = false;
-    goto rop_Unpack_Generic_exact_list3_rest;
-    rop_Unpack_Generic_list_has_length2_No:
-    unpack_shape1_list_has_length = false;
-    goto rop_Unpack_Generic_list_has_length2_rest;
-    rop_Unpack_Generic_unpack_shape1_Other:
-    { rop_in_Cold_Unpack_Generic_unpack_shape1_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_unpack_shape1_Other);
+    if (Py_UNLIKELY(ret5 < 0)) {
+        goto rop_Unpack_Generic_list_items_ft1_Failed;
+    }
+    list_items_ft1_vals = out4;
+    vals = list_items_ft1_vals;
+    goto rop_Unpack_Generic_Finish;
+    rop_Unpack_Generic_exact_list5_No:
+    list_has_length4_exact_list = false;
+    goto rop_Unpack_Generic_exact_list5_rest;
+    rop_Unpack_Generic_list_has_length4_No:
+    unpack_shape3_list_has_length = false;
+    goto rop_Unpack_Generic_list_has_length4_rest;
+    rop_Unpack_Generic_unpack_shape3_Other:
+    { rop_in_Cold_Unpack_Generic_unpack_shape3_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_unpack_shape3_Other);
       ir_in->source_v = source_v;
     }
-    IR_OUTLINE_GOTO(Cold_Unpack_Generic_unpack_shape1_Other);
+    IR_OUTLINE_GOTO(Cold_Unpack_Generic_unpack_shape3_Other);
+    rop_Unpack_Generic_Failed:
+    PROCESS_ERROR_AT(RAISE, 203, this_instr);
+    rop_Unpack_Generic_list_items_ft1_Failed:
+    goto rop_Unpack_Generic_Failed;
+    rop_Unpack_Generic_list_items_ft1_Changed:
+    { rop_in_Cold_Unpack_Generic_list_items_ft1_Changed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_list_items_ft1_Changed);
+      ir_in->source_v = source_v;
+    }
+    IR_OUTLINE_GOTO(Cold_Unpack_Generic_list_items_ft1_Changed);
+    rop_Unpack_Generic_tuple_items2_Held:
+    { rop_in_Cold_Unpack_Generic_tuple_items2_Held *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_tuple_items2_Held);
+      ir_in->source_v = source_v;
+      ir_in->count2 = count2;
+    }
+    IR_OUTLINE_GOTO(Cold_Unpack_Generic_tuple_items2_Held);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample)
+IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample)
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape1_Other) {
-    // Unpack.Generic: the cold region from rop_Unpack_Generic_unpack_shape1_Other
+IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other) {
+    // Unpack.Generic: the cold region from rop_Unpack_Generic_unpack_shape3_Other
     int opcode = ROP_HANDLER_Unpack_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -3528,66 +3578,72 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape1_Other) {
     PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow source_v;
     size_t count1;
-    bool exact_tuple5_is_object;
-    PyObject * exact_tuple5_o;
-    PyTypeObject * exact_tuple5_type;
-    PyTypeObject * exact_tuple5_of;
-    bool exact_tuple5_exact;
-    PyTupleObject * tuple_has_length4_t;
-    size_t tuple_has_length4_size;
-    bool tuple_has_length4_same;
+    bool exact_tuple7_is_object;
+    PyObject * exact_tuple7_o;
+    PyTypeObject * exact_tuple7_type;
+    PyTypeObject * exact_tuple7_of;
+    bool exact_tuple7_exact;
+    PyTupleObject * tuple_has_length6_t;
+    size_t tuple_has_length6_size;
+    bool tuple_has_length6_same;
     size_t count2;
-    _PyRopItems tuple_items;
+    PyTupleObject * tuple_items2_t;
+    size_t tuple_items2_park;
+    bool tuple_items2_long;
+    _PyRopItems tuple_items2_own;
     PyValue own_source = PyValue_NULL;
     _PyRopSpan span1;
-    PyValueBorrow adapt_before_use_unpack6_source_v;
-    bool exact_tuple11_is_object;
-    PyObject * exact_tuple11_o;
-    PyTypeObject * exact_tuple11_type;
-    PyTypeObject * exact_tuple11_of;
-    bool exact_tuple11_exact;
-    PyTupleObject * tuple_has_length10_t;
-    size_t tuple_has_length10_size;
-    bool tuple_has_length10_same;
-    int adapt_before_use_unpack6_ct;
+    PyValueBorrow adapt_before_use_unpack8_source_v;
+    bool exact_tuple13_is_object;
+    PyObject * exact_tuple13_o;
+    PyTypeObject * exact_tuple13_type;
+    PyTypeObject * exact_tuple13_of;
+    bool exact_tuple13_exact;
+    PyTupleObject * tuple_has_length12_t;
+    size_t tuple_has_length12_size;
+    bool tuple_has_length12_same;
+    int adapt_before_use_unpack8_ct;
     int ret2;
-    bool exact_list9_is_object;
-    PyObject * exact_list9_o;
-    PyTypeObject * exact_list9_type;
-    PyTypeObject * exact_list9_of;
-    bool exact_list9_exact;
-    PyListObject * list_has_length8_l;
-    size_t list_has_length8_size;
-    bool list_has_length8_same;
-    int adapt_before_use_unpack6_cl;
+    bool exact_list11_is_object;
+    PyObject * exact_list11_o;
+    PyTypeObject * exact_list11_type;
+    PyTypeObject * exact_list11_of;
+    bool exact_list11_exact;
+    PyListObject * list_has_length10_l;
+    size_t list_has_length10_size;
+    bool list_has_length10_same;
+    int adapt_before_use_unpack8_cl;
     int ret3;
-    bool exact_list3_is_object;
-    PyObject * exact_list3_o;
-    PyTypeObject * exact_list3_type;
-    PyTypeObject * exact_list3_of;
-    bool exact_list3_exact;
-    PyListObject * list_has_length2_l;
-    size_t list_has_length2_size;
-    bool list_has_length2_same;
+    bool exact_list5_is_object;
+    PyObject * exact_list5_o;
+    PyTypeObject * exact_list5_type;
+    PyTypeObject * exact_list5_of;
+    bool exact_list5_exact;
+    PyListObject * list_has_length4_l;
+    size_t list_has_length4_size;
+    bool list_has_length4_same;
     size_t count3;
     _PyRopItems out4;
     int ret5;
     size_t count4;
     _PyRopItems out6;
     int ret7;
+    _PyRopItems tuple_items2_held;
     _PyRopItems vals;
-    bool unpack_shape1_list_has_length;
-    bool list_has_length2_exact_list;
-    bool unpack_shape1_tuple_has_length;
-    bool tuple_has_length4_exact_tuple;
-    bool unpack_shape7_list_has_length;
-    bool list_has_length8_exact_list;
-    bool unpack_shape7_tuple_has_length;
-    bool tuple_has_length10_exact_tuple;
-    { const rop_in_Cold_Unpack_Generic_unpack_shape1_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_unpack_shape1_Other);
+    _PyRopItems list_items_ft1_vals;
+    _PyRopItems tuple_items;
+    bool unpack_shape3_list_has_length;
+    bool list_has_length4_exact_list;
+    bool unpack_shape3_tuple_has_length;
+    bool tuple_has_length6_exact_tuple;
+    bool unpack_shape9_list_has_length;
+    bool list_has_length10_exact_list;
+    bool unpack_shape9_tuple_has_length;
+    bool tuple_has_length12_exact_tuple;
+    { const rop_in_Cold_Unpack_Generic_unpack_shape3_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_unpack_shape3_Other);
       source_v = ir_in->source_v;
     }
-    goto rop_Unpack_Generic_unpack_shape1_Other;
+    goto rop_Unpack_Generic_unpack_shape3_Other;
     rop_Unpack_Generic_Finish:
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_source = IR_HOME_TAKE(home_source, B, 0);
@@ -3600,20 +3656,224 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape1_Other) {
     rop_Unpack_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_source);
     ROP_TAIL_DISPATCH();
-    rop_Unpack_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 203, this_instr);
-    rop_Unpack_Generic_unpack_shape1_Other:
+    rop_Unpack_Generic_unpack_shape3_Other:
     count4 = (Py_ssize_t)IR_A(ir_word);
     IR_PUBLISH_IP();
     ret7 = _PyRop_UnpackIterable(source_v, count4, &out6);
     ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(ret7 < 0)) {
-        goto rop_Unpack_Generic_Failed;
+    if (ret7 == 0) {
+        vals = out6;
+        goto rop_Unpack_Generic_Finish;
     }
-    vals = out6;
-    goto rop_Unpack_Generic_Finish;
+    PROCESS_ERROR_AT(RAISE, 203, this_instr);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape1_Other)
+IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape3_Other)
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_list_items_ft1_Changed) {
+    // Unpack.Generic: the cold region from rop_Unpack_Generic_list_items_ft1_Changed
+    int opcode = ROP_HANDLER_Unpack_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+    size_t count;
+    PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow source_v;
+    size_t count1;
+    bool exact_tuple7_is_object;
+    PyObject * exact_tuple7_o;
+    PyTypeObject * exact_tuple7_type;
+    PyTypeObject * exact_tuple7_of;
+    bool exact_tuple7_exact;
+    PyTupleObject * tuple_has_length6_t;
+    size_t tuple_has_length6_size;
+    bool tuple_has_length6_same;
+    size_t count2;
+    PyTupleObject * tuple_items2_t;
+    size_t tuple_items2_park;
+    bool tuple_items2_long;
+    _PyRopItems tuple_items2_own;
+    PyValue own_source = PyValue_NULL;
+    _PyRopSpan span1;
+    PyValueBorrow adapt_before_use_unpack8_source_v;
+    bool exact_tuple13_is_object;
+    PyObject * exact_tuple13_o;
+    PyTypeObject * exact_tuple13_type;
+    PyTypeObject * exact_tuple13_of;
+    bool exact_tuple13_exact;
+    PyTupleObject * tuple_has_length12_t;
+    size_t tuple_has_length12_size;
+    bool tuple_has_length12_same;
+    int adapt_before_use_unpack8_ct;
+    int ret2;
+    bool exact_list11_is_object;
+    PyObject * exact_list11_o;
+    PyTypeObject * exact_list11_type;
+    PyTypeObject * exact_list11_of;
+    bool exact_list11_exact;
+    PyListObject * list_has_length10_l;
+    size_t list_has_length10_size;
+    bool list_has_length10_same;
+    int adapt_before_use_unpack8_cl;
+    int ret3;
+    bool exact_list5_is_object;
+    PyObject * exact_list5_o;
+    PyTypeObject * exact_list5_type;
+    PyTypeObject * exact_list5_of;
+    bool exact_list5_exact;
+    PyListObject * list_has_length4_l;
+    size_t list_has_length4_size;
+    bool list_has_length4_same;
+    size_t count3;
+    _PyRopItems out4;
+    int ret5;
+    size_t count4;
+    _PyRopItems out6;
+    int ret7;
+    _PyRopItems tuple_items2_held;
+    _PyRopItems vals;
+    _PyRopItems list_items_ft1_vals;
+    _PyRopItems tuple_items;
+    bool unpack_shape3_list_has_length;
+    bool list_has_length4_exact_list;
+    bool unpack_shape3_tuple_has_length;
+    bool tuple_has_length6_exact_tuple;
+    bool unpack_shape9_list_has_length;
+    bool list_has_length10_exact_list;
+    bool unpack_shape9_tuple_has_length;
+    bool tuple_has_length12_exact_tuple;
+    { const rop_in_Cold_Unpack_Generic_list_items_ft1_Changed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_list_items_ft1_Changed);
+      source_v = ir_in->source_v;
+    }
+    goto rop_Unpack_Generic_list_items_ft1_Changed;
+    rop_Unpack_Generic_Finish:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_source = IR_HOME_TAKE(home_source, B, 0);
+    }
+    IR_PUBLISH_IP();
+    span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span1, &vals);
+    ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_Generic_Tail0_0:
+    ROP_TAIL_PARK_FIRST(own_source);
+    ROP_TAIL_DISPATCH();
+    rop_Unpack_Generic_Iterable:
+    count4 = (Py_ssize_t)IR_A(ir_word);
+    IR_PUBLISH_IP();
+    ret7 = _PyRop_UnpackIterable(source_v, count4, &out6);
+    ROP_LEAF_DRAIN();
+    if (ret7 == 0) {
+        vals = out6;
+        goto rop_Unpack_Generic_Finish;
+    }
+    PROCESS_ERROR_AT(RAISE, 203, this_instr);
+    rop_Unpack_Generic_list_items_ft1_Changed:
+    goto rop_Unpack_Generic_Iterable;
+}
+IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_list_items_ft1_Changed)
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
+    // Unpack.Generic: the cold region from rop_Unpack_Generic_tuple_items2_Held
+    int opcode = ROP_HANDLER_Unpack_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+    size_t count;
+    PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow source_v;
+    size_t count1;
+    bool exact_tuple7_is_object;
+    PyObject * exact_tuple7_o;
+    PyTypeObject * exact_tuple7_type;
+    PyTypeObject * exact_tuple7_of;
+    bool exact_tuple7_exact;
+    PyTupleObject * tuple_has_length6_t;
+    size_t tuple_has_length6_size;
+    bool tuple_has_length6_same;
+    size_t count2;
+    PyTupleObject * tuple_items2_t;
+    size_t tuple_items2_park;
+    bool tuple_items2_long;
+    _PyRopItems tuple_items2_own;
+    PyValue own_source = PyValue_NULL;
+    _PyRopSpan span1;
+    PyValueBorrow adapt_before_use_unpack8_source_v;
+    bool exact_tuple13_is_object;
+    PyObject * exact_tuple13_o;
+    PyTypeObject * exact_tuple13_type;
+    PyTypeObject * exact_tuple13_of;
+    bool exact_tuple13_exact;
+    PyTupleObject * tuple_has_length12_t;
+    size_t tuple_has_length12_size;
+    bool tuple_has_length12_same;
+    int adapt_before_use_unpack8_ct;
+    int ret2;
+    bool exact_list11_is_object;
+    PyObject * exact_list11_o;
+    PyTypeObject * exact_list11_type;
+    PyTypeObject * exact_list11_of;
+    bool exact_list11_exact;
+    PyListObject * list_has_length10_l;
+    size_t list_has_length10_size;
+    bool list_has_length10_same;
+    int adapt_before_use_unpack8_cl;
+    int ret3;
+    bool exact_list5_is_object;
+    PyObject * exact_list5_o;
+    PyTypeObject * exact_list5_type;
+    PyTypeObject * exact_list5_of;
+    bool exact_list5_exact;
+    PyListObject * list_has_length4_l;
+    size_t list_has_length4_size;
+    bool list_has_length4_same;
+    size_t count3;
+    _PyRopItems out4;
+    int ret5;
+    size_t count4;
+    _PyRopItems out6;
+    int ret7;
+    _PyRopItems tuple_items2_held;
+    _PyRopItems vals;
+    _PyRopItems list_items_ft1_vals;
+    _PyRopItems tuple_items;
+    bool unpack_shape3_list_has_length;
+    bool list_has_length4_exact_list;
+    bool unpack_shape3_tuple_has_length;
+    bool tuple_has_length6_exact_tuple;
+    bool unpack_shape9_list_has_length;
+    bool list_has_length10_exact_list;
+    bool unpack_shape9_tuple_has_length;
+    bool tuple_has_length12_exact_tuple;
+    { const rop_in_Cold_Unpack_Generic_tuple_items2_Held *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_tuple_items2_Held);
+      source_v = ir_in->source_v;
+      count2 = ir_in->count2;
+    }
+    goto rop_Unpack_Generic_tuple_items2_Held;
+    rop_Unpack_Generic_tuple_items2_rest:
+    vals = tuple_items;
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_source = IR_HOME_TAKE(home_source, B, 0);
+    }
+    IR_PUBLISH_IP();
+    span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span1, &vals);
+    ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_Generic_Tail0_0:
+    ROP_TAIL_PARK_FIRST(own_source);
+    ROP_TAIL_DISPATCH();
+    rop_Unpack_Generic_tuple_items2_Held:
+    tuple_items2_held = _PyRop_TupleItemsHeld(source_v, count2);
+    tuple_items = tuple_items2_held;
+    goto rop_Unpack_Generic_tuple_items2_rest;
+}
+IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_tuple_items2_Held)
 #endif
 
         TARGET(Unpack_Generic) {
@@ -3629,97 +3889,110 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape1_Other)
             PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow source_v;
             size_t count1;
-            bool exact_tuple5_is_object;
-            PyObject * exact_tuple5_o;
-            PyTypeObject * exact_tuple5_type;
-            PyTypeObject * exact_tuple5_of;
-            bool exact_tuple5_exact;
-            PyTupleObject * tuple_has_length4_t;
-            size_t tuple_has_length4_size;
-            bool tuple_has_length4_same;
+            bool exact_tuple7_is_object;
+            PyObject * exact_tuple7_o;
+            PyTypeObject * exact_tuple7_type;
+            PyTypeObject * exact_tuple7_of;
+            bool exact_tuple7_exact;
+            PyTupleObject * tuple_has_length6_t;
+            size_t tuple_has_length6_size;
+            bool tuple_has_length6_same;
             size_t count2;
-            _PyRopItems tuple_items;
+            PyTupleObject * tuple_items2_t;
+            size_t tuple_items2_park;
+            bool tuple_items2_long;
+            _PyRopItems tuple_items2_own;
             PyValue own_source = PyValue_NULL;
             _PyRopSpan span1;
-            PyValueBorrow adapt_before_use_unpack6_source_v;
-            bool exact_tuple11_is_object;
-            PyObject * exact_tuple11_o;
-            PyTypeObject * exact_tuple11_type;
-            PyTypeObject * exact_tuple11_of;
-            bool exact_tuple11_exact;
-            PyTupleObject * tuple_has_length10_t;
-            size_t tuple_has_length10_size;
-            bool tuple_has_length10_same;
-            int adapt_before_use_unpack6_ct;
+            PyValueBorrow adapt_before_use_unpack8_source_v;
+            bool exact_tuple13_is_object;
+            PyObject * exact_tuple13_o;
+            PyTypeObject * exact_tuple13_type;
+            PyTypeObject * exact_tuple13_of;
+            bool exact_tuple13_exact;
+            PyTupleObject * tuple_has_length12_t;
+            size_t tuple_has_length12_size;
+            bool tuple_has_length12_same;
+            int adapt_before_use_unpack8_ct;
             int ret2;
-            bool exact_list9_is_object;
-            PyObject * exact_list9_o;
-            PyTypeObject * exact_list9_type;
-            PyTypeObject * exact_list9_of;
-            bool exact_list9_exact;
-            PyListObject * list_has_length8_l;
-            size_t list_has_length8_size;
-            bool list_has_length8_same;
-            int adapt_before_use_unpack6_cl;
+            bool exact_list11_is_object;
+            PyObject * exact_list11_o;
+            PyTypeObject * exact_list11_type;
+            PyTypeObject * exact_list11_of;
+            bool exact_list11_exact;
+            PyListObject * list_has_length10_l;
+            size_t list_has_length10_size;
+            bool list_has_length10_same;
+            int adapt_before_use_unpack8_cl;
             int ret3;
-            bool exact_list3_is_object;
-            PyObject * exact_list3_o;
-            PyTypeObject * exact_list3_type;
-            PyTypeObject * exact_list3_of;
-            bool exact_list3_exact;
-            PyListObject * list_has_length2_l;
-            size_t list_has_length2_size;
-            bool list_has_length2_same;
+            bool exact_list5_is_object;
+            PyObject * exact_list5_o;
+            PyTypeObject * exact_list5_type;
+            PyTypeObject * exact_list5_of;
+            bool exact_list5_exact;
+            PyListObject * list_has_length4_l;
+            size_t list_has_length4_size;
+            bool list_has_length4_same;
             size_t count3;
             _PyRopItems out4;
             int ret5;
             size_t count4;
             _PyRopItems out6;
             int ret7;
+            _PyRopItems tuple_items2_held;
             _PyRopItems vals;
-            bool unpack_shape1_list_has_length;
-            bool list_has_length2_exact_list;
-            bool unpack_shape1_tuple_has_length;
-            bool tuple_has_length4_exact_tuple;
-            bool unpack_shape7_list_has_length;
-            bool list_has_length8_exact_list;
-            bool unpack_shape7_tuple_has_length;
-            bool tuple_has_length10_exact_tuple;
+            _PyRopItems list_items_ft1_vals;
+            _PyRopItems tuple_items;
+            bool unpack_shape3_list_has_length;
+            bool list_has_length4_exact_list;
+            bool unpack_shape3_tuple_has_length;
+            bool tuple_has_length6_exact_tuple;
+            bool unpack_shape9_list_has_length;
+            bool list_has_length10_exact_list;
+            bool unpack_shape9_tuple_has_length;
+            bool tuple_has_length12_exact_tuple;
             count = (Py_ssize_t)IR_A(ir_word);
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h))) {
-                goto rop_Unpack_Generic_adapt_before_use_unpack6_Sample;
+                goto rop_Unpack_Generic_adapt_before_use_unpack8_Sample;
             }
             source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
             count1 = (Py_ssize_t)IR_A(ir_word);
-            exact_tuple5_is_object = PyValue_IsPointerSpace(source_v);
-            if (exact_tuple5_is_object) {
-                goto rop_Unpack_Generic_exact_tuple5_Object;
+            exact_tuple7_is_object = PyValue_IsPointerSpace(source_v);
+            if (exact_tuple7_is_object) {
+                goto rop_Unpack_Generic_exact_tuple7_Object;
             }
-            goto rop_Unpack_Generic_exact_tuple5_No;
-            rop_Unpack_Generic_exact_tuple5_Object:
-            exact_tuple5_o = PyValue_AsKnownObjectBorrow(source_v);
-            exact_tuple5_type = ((PyObject *)(exact_tuple5_o))->ob_type;
-            exact_tuple5_of = (&PyTuple_Type);
-            exact_tuple5_exact = (exact_tuple5_type == exact_tuple5_of);
-            tuple_has_length4_exact_tuple = exact_tuple5_exact;
-            rop_Unpack_Generic_exact_tuple5_rest:
-            if (tuple_has_length4_exact_tuple) {
-                goto rop_Unpack_Generic_tuple_has_length4_Tuple;
+            goto rop_Unpack_Generic_exact_tuple7_No;
+            rop_Unpack_Generic_exact_tuple7_Object:
+            exact_tuple7_o = PyValue_AsKnownObjectBorrow(source_v);
+            exact_tuple7_type = ((PyObject *)(exact_tuple7_o))->ob_type;
+            exact_tuple7_of = (&PyTuple_Type);
+            exact_tuple7_exact = (exact_tuple7_type == exact_tuple7_of);
+            tuple_has_length6_exact_tuple = exact_tuple7_exact;
+            rop_Unpack_Generic_exact_tuple7_rest:
+            if (tuple_has_length6_exact_tuple) {
+                goto rop_Unpack_Generic_tuple_has_length6_Tuple;
             }
-            goto rop_Unpack_Generic_tuple_has_length4_No;
-            rop_Unpack_Generic_tuple_has_length4_Tuple:
-            tuple_has_length4_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
-            tuple_has_length4_size = ((PyTupleObject *)(tuple_has_length4_t))->ob_base.ob_size;
-            tuple_has_length4_same = (tuple_has_length4_size == count1);
-            unpack_shape1_tuple_has_length = tuple_has_length4_same;
-            rop_Unpack_Generic_tuple_has_length4_rest:
-            if (unpack_shape1_tuple_has_length) {
-                goto rop_Unpack_Generic_unpack_shape1_Tuple;
+            goto rop_Unpack_Generic_tuple_has_length6_No;
+            rop_Unpack_Generic_tuple_has_length6_Tuple:
+            tuple_has_length6_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+            tuple_has_length6_size = ((PyTupleObject *)(tuple_has_length6_t))->ob_base.ob_size;
+            tuple_has_length6_same = (tuple_has_length6_size == count1);
+            unpack_shape3_tuple_has_length = tuple_has_length6_same;
+            rop_Unpack_Generic_tuple_has_length6_rest:
+            if (unpack_shape3_tuple_has_length) {
+                goto rop_Unpack_Generic_unpack_shape3_Tuple;
             }
-            goto rop_Unpack_Generic_unpack_shape1_NotTuple;
-            rop_Unpack_Generic_unpack_shape1_Tuple:
+            goto rop_Unpack_Generic_unpack_shape3_NotTuple;
+            rop_Unpack_Generic_unpack_shape3_Tuple:
             count2 = (Py_ssize_t)IR_A(ir_word);
-            tuple_items = _PyRop_UnpackTuple(source_v, count2);
+            tuple_items2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+            tuple_items2_park = ((size_t)(_PY_ROP_PARK));
+            tuple_items2_long = ((uint64_t)(tuple_items2_park) < (uint64_t)(count2));
+            if (Py_UNLIKELY(tuple_items2_long)) {
+                goto rop_Unpack_Generic_tuple_items2_Held;
+            }
+            tuple_items2_own = _PyRop_TupleSpan(tuple_items2_t, count2);
+            tuple_items = tuple_items2_own;
             vals = tuple_items;
             rop_Unpack_Generic_Finish:
             if (!(ir_word & IR_F_LOCAL_B)) {
@@ -3733,64 +4006,958 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape1_Other)
             rop_Unpack_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
             ROP_TAIL_DISPATCH();
-            rop_Unpack_Generic_adapt_before_use_unpack6_Sample:
-            { rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample);
+            rop_Unpack_Generic_adapt_before_use_unpack8_Sample:
+            { rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample);
               ir_in->count = count;
             }
-            IR_OUTLINE_GOTO(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample);
-            rop_Unpack_Generic_exact_tuple5_No:
-            tuple_has_length4_exact_tuple = false;
-            goto rop_Unpack_Generic_exact_tuple5_rest;
-            rop_Unpack_Generic_tuple_has_length4_No:
-            unpack_shape1_tuple_has_length = false;
-            goto rop_Unpack_Generic_tuple_has_length4_rest;
-            rop_Unpack_Generic_unpack_shape1_NotTuple:
-            exact_list3_is_object = PyValue_IsPointerSpace(source_v);
-            if (exact_list3_is_object) {
-                goto rop_Unpack_Generic_exact_list3_Object;
+            IR_OUTLINE_GOTO(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample);
+            rop_Unpack_Generic_exact_tuple7_No:
+            tuple_has_length6_exact_tuple = false;
+            goto rop_Unpack_Generic_exact_tuple7_rest;
+            rop_Unpack_Generic_tuple_has_length6_No:
+            unpack_shape3_tuple_has_length = false;
+            goto rop_Unpack_Generic_tuple_has_length6_rest;
+            rop_Unpack_Generic_unpack_shape3_NotTuple:
+            exact_list5_is_object = PyValue_IsPointerSpace(source_v);
+            if (exact_list5_is_object) {
+                goto rop_Unpack_Generic_exact_list5_Object;
             }
-            goto rop_Unpack_Generic_exact_list3_No;
-            rop_Unpack_Generic_exact_list3_Object:
-            exact_list3_o = PyValue_AsKnownObjectBorrow(source_v);
-            exact_list3_type = ((PyObject *)(exact_list3_o))->ob_type;
-            exact_list3_of = (&PyList_Type);
-            exact_list3_exact = (exact_list3_type == exact_list3_of);
-            list_has_length2_exact_list = exact_list3_exact;
-            rop_Unpack_Generic_exact_list3_rest:
-            if (list_has_length2_exact_list) {
-                goto rop_Unpack_Generic_list_has_length2_List;
+            goto rop_Unpack_Generic_exact_list5_No;
+            rop_Unpack_Generic_exact_list5_Object:
+            exact_list5_o = PyValue_AsKnownObjectBorrow(source_v);
+            exact_list5_type = ((PyObject *)(exact_list5_o))->ob_type;
+            exact_list5_of = (&PyList_Type);
+            exact_list5_exact = (exact_list5_type == exact_list5_of);
+            list_has_length4_exact_list = exact_list5_exact;
+            rop_Unpack_Generic_exact_list5_rest:
+            if (list_has_length4_exact_list) {
+                goto rop_Unpack_Generic_list_has_length4_List;
             }
-            goto rop_Unpack_Generic_list_has_length2_No;
-            rop_Unpack_Generic_list_has_length2_List:
-            list_has_length2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(source_v)));
-            list_has_length2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length2_l))->ob_base.ob_size);
-            list_has_length2_same = (list_has_length2_size == count1);
-            unpack_shape1_list_has_length = list_has_length2_same;
-            rop_Unpack_Generic_list_has_length2_rest:
-            if (Py_UNLIKELY(!(unpack_shape1_list_has_length))) {
-                goto rop_Unpack_Generic_unpack_shape1_Other;
+            goto rop_Unpack_Generic_list_has_length4_No;
+            rop_Unpack_Generic_list_has_length4_List:
+            list_has_length4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+            list_has_length4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length4_l))->ob_base.ob_size);
+            list_has_length4_same = (list_has_length4_size == count1);
+            unpack_shape3_list_has_length = list_has_length4_same;
+            rop_Unpack_Generic_list_has_length4_rest:
+            if (Py_UNLIKELY(!(unpack_shape3_list_has_length))) {
+                goto rop_Unpack_Generic_unpack_shape3_Other;
             }
             count3 = (Py_ssize_t)IR_A(ir_word);
             IR_PUBLISH_IP();
-            ret5 = _PyRop_UnpackList(source_v, count3, &out4);
-            ROP_LEAF_DRAIN();
-            if (ret5 == 0) {
-                vals = out4;
-                goto rop_Unpack_Generic_Finish;
+            ret5 = _PyRop_ListCopyItems(source_v, count3, &out4);
+            if (Py_UNLIKELY(ret5 > 0)) {
+                goto rop_Unpack_Generic_list_items_ft1_Changed;
             }
-            PROCESS_ERROR_AT(RAISE, 203, this_instr);
-            rop_Unpack_Generic_exact_list3_No:
-            list_has_length2_exact_list = false;
-            goto rop_Unpack_Generic_exact_list3_rest;
-            rop_Unpack_Generic_list_has_length2_No:
-            unpack_shape1_list_has_length = false;
-            goto rop_Unpack_Generic_list_has_length2_rest;
-            rop_Unpack_Generic_unpack_shape1_Other:
-            { rop_in_Cold_Unpack_Generic_unpack_shape1_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_unpack_shape1_Other);
+            if (Py_UNLIKELY(ret5 < 0)) {
+                goto rop_Unpack_Generic_list_items_ft1_Failed;
+            }
+            list_items_ft1_vals = out4;
+            vals = list_items_ft1_vals;
+            goto rop_Unpack_Generic_Finish;
+            rop_Unpack_Generic_exact_list5_No:
+            list_has_length4_exact_list = false;
+            goto rop_Unpack_Generic_exact_list5_rest;
+            rop_Unpack_Generic_list_has_length4_No:
+            unpack_shape3_list_has_length = false;
+            goto rop_Unpack_Generic_list_has_length4_rest;
+            rop_Unpack_Generic_unpack_shape3_Other:
+            { rop_in_Cold_Unpack_Generic_unpack_shape3_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_unpack_shape3_Other);
               ir_in->source_v = source_v;
             }
-            IR_OUTLINE_GOTO(Cold_Unpack_Generic_unpack_shape1_Other);
+            IR_OUTLINE_GOTO(Cold_Unpack_Generic_unpack_shape3_Other);
+            rop_Unpack_Generic_Failed:
+            PROCESS_ERROR_AT(RAISE, 203, this_instr);
+            rop_Unpack_Generic_list_items_ft1_Failed:
+            goto rop_Unpack_Generic_Failed;
+            rop_Unpack_Generic_list_items_ft1_Changed:
+            { rop_in_Cold_Unpack_Generic_list_items_ft1_Changed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_list_items_ft1_Changed);
+              ir_in->source_v = source_v;
+            }
+            IR_OUTLINE_GOTO(Cold_Unpack_Generic_list_items_ft1_Changed);
+            rop_Unpack_Generic_tuple_items2_Held:
+            { rop_in_Cold_Unpack_Generic_tuple_items2_Held *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_tuple_items2_Held);
+              ir_in->source_v = source_v;
+              ir_in->count2 = count2;
+            }
+            IR_OUTLINE_GOTO(Cold_Unpack_Generic_tuple_items2_Held);
         }
+
+#else
+
+typedef struct __attribute__((__may_alias__)) {
+    size_t count;
+} rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample;
+static_assert(sizeof(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample);
+#endif
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow source_v;
+} rop_in_Cold_Unpack_Generic_unpack_shape3_Other;
+static_assert(sizeof(rop_in_Cold_Unpack_Generic_unpack_shape3_Other) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other);
+#endif
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow source_v;
+    size_t count3;
+} rop_in_Cold_Unpack_Generic_list_items1_Copy;
+static_assert(sizeof(rop_in_Cold_Unpack_Generic_list_items1_Copy) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_list_items1_Copy);
+#endif
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow source_v;
+    size_t count2;
+} rop_in_Cold_Unpack_Generic_tuple_items2_Held;
+static_assert(sizeof(rop_in_Cold_Unpack_Generic_tuple_items2_Held) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample) {
+    // Unpack.Generic: the cold region from rop_Unpack_Generic_adapt_before_use_unpack8_Sample
+    int opcode = ROP_HANDLER_Unpack_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+    size_t count;
+    PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow source_v;
+    size_t count1;
+    bool exact_tuple7_is_object;
+    PyObject * exact_tuple7_o;
+    PyTypeObject * exact_tuple7_type;
+    PyTypeObject * exact_tuple7_of;
+    bool exact_tuple7_exact;
+    PyTupleObject * tuple_has_length6_t;
+    size_t tuple_has_length6_size;
+    bool tuple_has_length6_same;
+    size_t count2;
+    PyTupleObject * tuple_items2_t;
+    size_t tuple_items2_park;
+    bool tuple_items2_long;
+    _PyRopItems tuple_items2_own;
+    PyValue own_source = PyValue_NULL;
+    _PyRopSpan span1;
+    PyValueBorrow adapt_before_use_unpack8_source_v;
+    bool exact_tuple13_is_object;
+    PyObject * exact_tuple13_o;
+    PyTypeObject * exact_tuple13_type;
+    PyTypeObject * exact_tuple13_of;
+    bool exact_tuple13_exact;
+    PyTupleObject * tuple_has_length12_t;
+    size_t tuple_has_length12_size;
+    bool tuple_has_length12_same;
+    int adapt_before_use_unpack8_ct;
+    int ret2;
+    bool exact_list11_is_object;
+    PyObject * exact_list11_o;
+    PyTypeObject * exact_list11_type;
+    PyTypeObject * exact_list11_of;
+    bool exact_list11_exact;
+    PyListObject * list_has_length10_l;
+    size_t list_has_length10_size;
+    bool list_has_length10_same;
+    int adapt_before_use_unpack8_cl;
+    int ret3;
+    bool exact_list5_is_object;
+    PyObject * exact_list5_o;
+    PyTypeObject * exact_list5_type;
+    PyTypeObject * exact_list5_of;
+    bool exact_list5_exact;
+    PyListObject * list_has_length4_l;
+    size_t list_has_length4_size;
+    bool list_has_length4_same;
+    size_t count3;
+    PyListObject * list_items1_l;
+    size_t list_items1_park;
+    bool list_items1_long;
+    _PyRopItems list_items1_own;
+    size_t count4;
+    _PyRopItems out4;
+    int ret5;
+    _PyRopItems out6;
+    int ret7;
+    _PyRopItems tuple_items2_held;
+    _PyRopItems vals;
+    _PyRopItems list_items1_vals;
+    _PyRopItems tuple_items;
+    bool unpack_shape3_list_has_length;
+    bool list_has_length4_exact_list;
+    bool unpack_shape3_tuple_has_length;
+    bool tuple_has_length6_exact_tuple;
+    bool unpack_shape9_list_has_length;
+    bool list_has_length10_exact_list;
+    bool unpack_shape9_tuple_has_length;
+    bool tuple_has_length12_exact_tuple;
+    { const rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample);
+      count = ir_in->count;
+    }
+    goto rop_Unpack_Generic_adapt_before_use_unpack8_Sample;
+    rop_Unpack_Generic_adapt_before_use_unpack8_Run:
+    rop_Unpack_Generic_Run:
+    source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+    count1 = (Py_ssize_t)IR_A(ir_word);
+    exact_tuple7_is_object = PyValue_IsPointerSpace(source_v);
+    if (exact_tuple7_is_object) {
+        goto rop_Unpack_Generic_exact_tuple7_Object;
+    }
+    goto rop_Unpack_Generic_exact_tuple7_No;
+    rop_Unpack_Generic_exact_tuple7_Object:
+    exact_tuple7_o = PyValue_AsKnownObjectBorrow(source_v);
+    exact_tuple7_type = ((PyObject *)(exact_tuple7_o))->ob_type;
+    exact_tuple7_of = (&PyTuple_Type);
+    exact_tuple7_exact = (exact_tuple7_type == exact_tuple7_of);
+    tuple_has_length6_exact_tuple = exact_tuple7_exact;
+    rop_Unpack_Generic_exact_tuple7_rest:
+    if (tuple_has_length6_exact_tuple) {
+        goto rop_Unpack_Generic_tuple_has_length6_Tuple;
+    }
+    goto rop_Unpack_Generic_tuple_has_length6_No;
+    rop_Unpack_Generic_tuple_has_length6_Tuple:
+    tuple_has_length6_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+    tuple_has_length6_size = ((PyTupleObject *)(tuple_has_length6_t))->ob_base.ob_size;
+    tuple_has_length6_same = (tuple_has_length6_size == count1);
+    unpack_shape3_tuple_has_length = tuple_has_length6_same;
+    rop_Unpack_Generic_tuple_has_length6_rest:
+    if (unpack_shape3_tuple_has_length) {
+        goto rop_Unpack_Generic_unpack_shape3_Tuple;
+    }
+    goto rop_Unpack_Generic_unpack_shape3_NotTuple;
+    rop_Unpack_Generic_unpack_shape3_Tuple:
+    count2 = (Py_ssize_t)IR_A(ir_word);
+    tuple_items2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+    tuple_items2_park = ((size_t)(_PY_ROP_PARK));
+    tuple_items2_long = ((uint64_t)(tuple_items2_park) < (uint64_t)(count2));
+    if (Py_UNLIKELY(tuple_items2_long)) {
+        goto rop_Unpack_Generic_tuple_items2_Held;
+    }
+    tuple_items2_own = _PyRop_TupleSpan(tuple_items2_t, count2);
+    tuple_items = tuple_items2_own;
+    vals = tuple_items;
+    rop_Unpack_Generic_Finish:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_source = IR_HOME_TAKE(home_source, B, 0);
+    }
+    IR_PUBLISH_IP();
+    span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span1, &vals);
+    ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_Generic_Tail0_0:
+    ROP_TAIL_PARK_FIRST(own_source);
+    ROP_TAIL_DISPATCH();
+    rop_Unpack_Generic_adapt_before_use_unpack8_Sample:
+    adapt_before_use_unpack8_source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+    exact_tuple13_is_object = PyValue_IsPointerSpace(adapt_before_use_unpack8_source_v);
+    if (exact_tuple13_is_object) {
+        goto rop_Unpack_Generic_exact_tuple13_Object;
+    }
+    goto rop_Unpack_Generic_exact_tuple13_No;
+    rop_Unpack_Generic_exact_tuple13_Object:
+    exact_tuple13_o = PyValue_AsKnownObjectBorrow(adapt_before_use_unpack8_source_v);
+    exact_tuple13_type = ((PyObject *)(exact_tuple13_o))->ob_type;
+    exact_tuple13_of = (&PyTuple_Type);
+    exact_tuple13_exact = (exact_tuple13_type == exact_tuple13_of);
+    tuple_has_length12_exact_tuple = exact_tuple13_exact;
+    rop_Unpack_Generic_exact_tuple13_rest:
+    if (tuple_has_length12_exact_tuple) {
+        goto rop_Unpack_Generic_tuple_has_length12_Tuple;
+    }
+    goto rop_Unpack_Generic_tuple_has_length12_No;
+    rop_Unpack_Generic_tuple_has_length12_Tuple:
+    tuple_has_length12_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(adapt_before_use_unpack8_source_v)));
+    tuple_has_length12_size = ((PyTupleObject *)(tuple_has_length12_t))->ob_base.ob_size;
+    tuple_has_length12_same = (tuple_has_length12_size == count);
+    unpack_shape9_tuple_has_length = tuple_has_length12_same;
+    rop_Unpack_Generic_tuple_has_length12_rest:
+    if (unpack_shape9_tuple_has_length) {
+        goto rop_Unpack_Generic_unpack_shape9_Tuple;
+    }
+    goto rop_Unpack_Generic_unpack_shape9_NotTuple;
+    rop_Unpack_Generic_unpack_shape9_Tuple:
+    adapt_before_use_unpack8_ct = ROP_HANDLER_Unpack_Tuple;
+    ret2 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_unpack8_ct);
+    if (ret2 == 0) {
+        goto rop_Unpack_Generic_adapt_before_use_unpack8_Run;
+    }
+    if (ret2 < 0) {
+        goto rop_Unpack_Generic_adapt_before_use_unpack8_Run;
+    }
+    rop_Unpack_Generic_adapt_before_use_unpack8_Changed:
+    next_instr = this_instr;
+    DISPATCH_SAME_OPARG();
+    rop_Unpack_Generic_exact_tuple13_No:
+    tuple_has_length12_exact_tuple = false;
+    goto rop_Unpack_Generic_exact_tuple13_rest;
+    rop_Unpack_Generic_tuple_has_length12_No:
+    unpack_shape9_tuple_has_length = false;
+    goto rop_Unpack_Generic_tuple_has_length12_rest;
+    rop_Unpack_Generic_unpack_shape9_NotTuple:
+    exact_list11_is_object = PyValue_IsPointerSpace(adapt_before_use_unpack8_source_v);
+    if (exact_list11_is_object) {
+        goto rop_Unpack_Generic_exact_list11_Object;
+    }
+    goto rop_Unpack_Generic_exact_list11_No;
+    rop_Unpack_Generic_exact_list11_Object:
+    exact_list11_o = PyValue_AsKnownObjectBorrow(adapt_before_use_unpack8_source_v);
+    exact_list11_type = ((PyObject *)(exact_list11_o))->ob_type;
+    exact_list11_of = (&PyList_Type);
+    exact_list11_exact = (exact_list11_type == exact_list11_of);
+    list_has_length10_exact_list = exact_list11_exact;
+    rop_Unpack_Generic_exact_list11_rest:
+    if (list_has_length10_exact_list) {
+        goto rop_Unpack_Generic_list_has_length10_List;
+    }
+    goto rop_Unpack_Generic_list_has_length10_No;
+    rop_Unpack_Generic_list_has_length10_List:
+    list_has_length10_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(adapt_before_use_unpack8_source_v)));
+    list_has_length10_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length10_l))->ob_base.ob_size);
+    list_has_length10_same = (list_has_length10_size == count);
+    unpack_shape9_list_has_length = list_has_length10_same;
+    rop_Unpack_Generic_list_has_length10_rest:
+    if (Py_UNLIKELY(!(unpack_shape9_list_has_length))) {
+        goto rop_Unpack_Generic_unpack_shape9_Other;
+    }
+    adapt_before_use_unpack8_cl = ROP_HANDLER_Unpack_List;
+    ret3 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_unpack8_cl);
+    if (Py_UNLIKELY(ret3 > 0)) {
+        goto rop_Unpack_Generic_adapt_before_use_unpack8_Changed;
+    }
+    if (ret3 == 0) {
+        goto rop_Unpack_Generic_adapt_before_use_unpack8_Run;
+    }
+    goto rop_Unpack_Generic_adapt_before_use_unpack8_Run;
+    rop_Unpack_Generic_exact_list11_No:
+    list_has_length10_exact_list = false;
+    goto rop_Unpack_Generic_exact_list11_rest;
+    rop_Unpack_Generic_list_has_length10_No:
+    unpack_shape9_list_has_length = false;
+    goto rop_Unpack_Generic_list_has_length10_rest;
+    rop_Unpack_Generic_unpack_shape9_Other:
+    _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h);
+    goto rop_Unpack_Generic_Run;
+    rop_Unpack_Generic_exact_tuple7_No:
+    tuple_has_length6_exact_tuple = false;
+    goto rop_Unpack_Generic_exact_tuple7_rest;
+    rop_Unpack_Generic_tuple_has_length6_No:
+    unpack_shape3_tuple_has_length = false;
+    goto rop_Unpack_Generic_tuple_has_length6_rest;
+    rop_Unpack_Generic_unpack_shape3_NotTuple:
+    exact_list5_is_object = PyValue_IsPointerSpace(source_v);
+    if (exact_list5_is_object) {
+        goto rop_Unpack_Generic_exact_list5_Object;
+    }
+    goto rop_Unpack_Generic_exact_list5_No;
+    rop_Unpack_Generic_exact_list5_Object:
+    exact_list5_o = PyValue_AsKnownObjectBorrow(source_v);
+    exact_list5_type = ((PyObject *)(exact_list5_o))->ob_type;
+    exact_list5_of = (&PyList_Type);
+    exact_list5_exact = (exact_list5_type == exact_list5_of);
+    list_has_length4_exact_list = exact_list5_exact;
+    rop_Unpack_Generic_exact_list5_rest:
+    if (list_has_length4_exact_list) {
+        goto rop_Unpack_Generic_list_has_length4_List;
+    }
+    goto rop_Unpack_Generic_list_has_length4_No;
+    rop_Unpack_Generic_list_has_length4_List:
+    list_has_length4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+    list_has_length4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length4_l))->ob_base.ob_size);
+    list_has_length4_same = (list_has_length4_size == count1);
+    unpack_shape3_list_has_length = list_has_length4_same;
+    rop_Unpack_Generic_list_has_length4_rest:
+    if (Py_UNLIKELY(!(unpack_shape3_list_has_length))) {
+        goto rop_Unpack_Generic_unpack_shape3_Other;
+    }
+    count3 = (Py_ssize_t)IR_A(ir_word);
+    list_items1_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+    list_items1_park = ((size_t)(_PY_ROP_PARK));
+    list_items1_long = ((uint64_t)(list_items1_park) < (uint64_t)(count3));
+    if (Py_UNLIKELY(list_items1_long)) {
+        goto rop_Unpack_Generic_list_items1_Copy;
+    }
+    list_items1_own = _PyRop_ListSpan(list_items1_l, count3);
+    vals = list_items1_own;
+    goto rop_Unpack_Generic_Finish;
+    rop_Unpack_Generic_exact_list5_No:
+    list_has_length4_exact_list = false;
+    goto rop_Unpack_Generic_exact_list5_rest;
+    rop_Unpack_Generic_list_has_length4_No:
+    unpack_shape3_list_has_length = false;
+    goto rop_Unpack_Generic_list_has_length4_rest;
+    rop_Unpack_Generic_unpack_shape3_Other:
+    { rop_in_Cold_Unpack_Generic_unpack_shape3_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_unpack_shape3_Other);
+      ir_in->source_v = source_v;
+    }
+    IR_OUTLINE_GOTO(Cold_Unpack_Generic_unpack_shape3_Other);
+    rop_Unpack_Generic_list_items1_Copy:
+    { rop_in_Cold_Unpack_Generic_list_items1_Copy *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_list_items1_Copy);
+      ir_in->source_v = source_v;
+      ir_in->count3 = count3;
+    }
+    IR_OUTLINE_GOTO(Cold_Unpack_Generic_list_items1_Copy);
+    rop_Unpack_Generic_tuple_items2_Held:
+    { rop_in_Cold_Unpack_Generic_tuple_items2_Held *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_tuple_items2_Held);
+      ir_in->source_v = source_v;
+      ir_in->count2 = count2;
+    }
+    IR_OUTLINE_GOTO(Cold_Unpack_Generic_tuple_items2_Held);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample)
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other) {
+    // Unpack.Generic: the cold region from rop_Unpack_Generic_unpack_shape3_Other
+    int opcode = ROP_HANDLER_Unpack_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+    size_t count;
+    PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow source_v;
+    size_t count1;
+    bool exact_tuple7_is_object;
+    PyObject * exact_tuple7_o;
+    PyTypeObject * exact_tuple7_type;
+    PyTypeObject * exact_tuple7_of;
+    bool exact_tuple7_exact;
+    PyTupleObject * tuple_has_length6_t;
+    size_t tuple_has_length6_size;
+    bool tuple_has_length6_same;
+    size_t count2;
+    PyTupleObject * tuple_items2_t;
+    size_t tuple_items2_park;
+    bool tuple_items2_long;
+    _PyRopItems tuple_items2_own;
+    PyValue own_source = PyValue_NULL;
+    _PyRopSpan span1;
+    PyValueBorrow adapt_before_use_unpack8_source_v;
+    bool exact_tuple13_is_object;
+    PyObject * exact_tuple13_o;
+    PyTypeObject * exact_tuple13_type;
+    PyTypeObject * exact_tuple13_of;
+    bool exact_tuple13_exact;
+    PyTupleObject * tuple_has_length12_t;
+    size_t tuple_has_length12_size;
+    bool tuple_has_length12_same;
+    int adapt_before_use_unpack8_ct;
+    int ret2;
+    bool exact_list11_is_object;
+    PyObject * exact_list11_o;
+    PyTypeObject * exact_list11_type;
+    PyTypeObject * exact_list11_of;
+    bool exact_list11_exact;
+    PyListObject * list_has_length10_l;
+    size_t list_has_length10_size;
+    bool list_has_length10_same;
+    int adapt_before_use_unpack8_cl;
+    int ret3;
+    bool exact_list5_is_object;
+    PyObject * exact_list5_o;
+    PyTypeObject * exact_list5_type;
+    PyTypeObject * exact_list5_of;
+    bool exact_list5_exact;
+    PyListObject * list_has_length4_l;
+    size_t list_has_length4_size;
+    bool list_has_length4_same;
+    size_t count3;
+    PyListObject * list_items1_l;
+    size_t list_items1_park;
+    bool list_items1_long;
+    _PyRopItems list_items1_own;
+    size_t count4;
+    _PyRopItems out4;
+    int ret5;
+    _PyRopItems out6;
+    int ret7;
+    _PyRopItems tuple_items2_held;
+    _PyRopItems vals;
+    _PyRopItems list_items1_vals;
+    _PyRopItems tuple_items;
+    bool unpack_shape3_list_has_length;
+    bool list_has_length4_exact_list;
+    bool unpack_shape3_tuple_has_length;
+    bool tuple_has_length6_exact_tuple;
+    bool unpack_shape9_list_has_length;
+    bool list_has_length10_exact_list;
+    bool unpack_shape9_tuple_has_length;
+    bool tuple_has_length12_exact_tuple;
+    { const rop_in_Cold_Unpack_Generic_unpack_shape3_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_unpack_shape3_Other);
+      source_v = ir_in->source_v;
+    }
+    goto rop_Unpack_Generic_unpack_shape3_Other;
+    rop_Unpack_Generic_Finish:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_source = IR_HOME_TAKE(home_source, B, 0);
+    }
+    IR_PUBLISH_IP();
+    span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span1, &vals);
+    ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_Generic_Tail0_0:
+    ROP_TAIL_PARK_FIRST(own_source);
+    ROP_TAIL_DISPATCH();
+    rop_Unpack_Generic_unpack_shape3_Other:
+    count4 = (Py_ssize_t)IR_A(ir_word);
+    IR_PUBLISH_IP();
+    ret5 = _PyRop_UnpackIterable(source_v, count4, &out4);
+    ROP_LEAF_DRAIN();
+    if (ret5 == 0) {
+        vals = out4;
+        goto rop_Unpack_Generic_Finish;
+    }
+    PROCESS_ERROR_AT(RAISE, 203, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape3_Other)
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_list_items1_Copy) {
+    // Unpack.Generic: the cold region from rop_Unpack_Generic_list_items1_Copy
+    int opcode = ROP_HANDLER_Unpack_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+    size_t count;
+    PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow source_v;
+    size_t count1;
+    bool exact_tuple7_is_object;
+    PyObject * exact_tuple7_o;
+    PyTypeObject * exact_tuple7_type;
+    PyTypeObject * exact_tuple7_of;
+    bool exact_tuple7_exact;
+    PyTupleObject * tuple_has_length6_t;
+    size_t tuple_has_length6_size;
+    bool tuple_has_length6_same;
+    size_t count2;
+    PyTupleObject * tuple_items2_t;
+    size_t tuple_items2_park;
+    bool tuple_items2_long;
+    _PyRopItems tuple_items2_own;
+    PyValue own_source = PyValue_NULL;
+    _PyRopSpan span1;
+    PyValueBorrow adapt_before_use_unpack8_source_v;
+    bool exact_tuple13_is_object;
+    PyObject * exact_tuple13_o;
+    PyTypeObject * exact_tuple13_type;
+    PyTypeObject * exact_tuple13_of;
+    bool exact_tuple13_exact;
+    PyTupleObject * tuple_has_length12_t;
+    size_t tuple_has_length12_size;
+    bool tuple_has_length12_same;
+    int adapt_before_use_unpack8_ct;
+    int ret2;
+    bool exact_list11_is_object;
+    PyObject * exact_list11_o;
+    PyTypeObject * exact_list11_type;
+    PyTypeObject * exact_list11_of;
+    bool exact_list11_exact;
+    PyListObject * list_has_length10_l;
+    size_t list_has_length10_size;
+    bool list_has_length10_same;
+    int adapt_before_use_unpack8_cl;
+    int ret3;
+    bool exact_list5_is_object;
+    PyObject * exact_list5_o;
+    PyTypeObject * exact_list5_type;
+    PyTypeObject * exact_list5_of;
+    bool exact_list5_exact;
+    PyListObject * list_has_length4_l;
+    size_t list_has_length4_size;
+    bool list_has_length4_same;
+    size_t count3;
+    PyListObject * list_items1_l;
+    size_t list_items1_park;
+    bool list_items1_long;
+    _PyRopItems list_items1_own;
+    size_t count4;
+    _PyRopItems out4;
+    int ret5;
+    _PyRopItems out6;
+    int ret7;
+    _PyRopItems tuple_items2_held;
+    _PyRopItems vals;
+    _PyRopItems list_items1_vals;
+    _PyRopItems tuple_items;
+    bool unpack_shape3_list_has_length;
+    bool list_has_length4_exact_list;
+    bool unpack_shape3_tuple_has_length;
+    bool tuple_has_length6_exact_tuple;
+    bool unpack_shape9_list_has_length;
+    bool list_has_length10_exact_list;
+    bool unpack_shape9_tuple_has_length;
+    bool tuple_has_length12_exact_tuple;
+    { const rop_in_Cold_Unpack_Generic_list_items1_Copy *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_list_items1_Copy);
+      source_v = ir_in->source_v;
+      count3 = ir_in->count3;
+    }
+    goto rop_Unpack_Generic_list_items1_Copy;
+    rop_Unpack_Generic_Finish:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_source = IR_HOME_TAKE(home_source, B, 0);
+    }
+    IR_PUBLISH_IP();
+    span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span1, &vals);
+    ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_Generic_Tail0_0:
+    ROP_TAIL_PARK_FIRST(own_source);
+    ROP_TAIL_DISPATCH();
+    rop_Unpack_Generic_Iterable:
+    count4 = (Py_ssize_t)IR_A(ir_word);
+    IR_PUBLISH_IP();
+    ret5 = _PyRop_UnpackIterable(source_v, count4, &out4);
+    ROP_LEAF_DRAIN();
+    if (ret5 == 0) {
+        vals = out4;
+        goto rop_Unpack_Generic_Finish;
+    }
+    rop_Unpack_Generic_Failed:
+    PROCESS_ERROR_AT(RAISE, 203, this_instr);
+    rop_Unpack_Generic_list_items1_Copy:
+    IR_PUBLISH_IP();
+    ret7 = _PyRop_ListCopyItems(source_v, count3, &out6);
+    if (Py_UNLIKELY(ret7 > 0)) {
+        goto rop_Unpack_Generic_list_items1_Changed;
+    }
+    if (Py_UNLIKELY(ret7 < 0)) {
+        goto rop_Unpack_Generic_list_items1_Failed;
+    }
+    list_items1_vals = out6;
+    vals = list_items1_vals;
+    goto rop_Unpack_Generic_Finish;
+    rop_Unpack_Generic_list_items1_Failed:
+    goto rop_Unpack_Generic_Failed;
+    rop_Unpack_Generic_list_items1_Changed:
+    goto rop_Unpack_Generic_Iterable;
+}
+IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_list_items1_Copy)
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
+    // Unpack.Generic: the cold region from rop_Unpack_Generic_tuple_items2_Held
+    int opcode = ROP_HANDLER_Unpack_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+    size_t count;
+    PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow source_v;
+    size_t count1;
+    bool exact_tuple7_is_object;
+    PyObject * exact_tuple7_o;
+    PyTypeObject * exact_tuple7_type;
+    PyTypeObject * exact_tuple7_of;
+    bool exact_tuple7_exact;
+    PyTupleObject * tuple_has_length6_t;
+    size_t tuple_has_length6_size;
+    bool tuple_has_length6_same;
+    size_t count2;
+    PyTupleObject * tuple_items2_t;
+    size_t tuple_items2_park;
+    bool tuple_items2_long;
+    _PyRopItems tuple_items2_own;
+    PyValue own_source = PyValue_NULL;
+    _PyRopSpan span1;
+    PyValueBorrow adapt_before_use_unpack8_source_v;
+    bool exact_tuple13_is_object;
+    PyObject * exact_tuple13_o;
+    PyTypeObject * exact_tuple13_type;
+    PyTypeObject * exact_tuple13_of;
+    bool exact_tuple13_exact;
+    PyTupleObject * tuple_has_length12_t;
+    size_t tuple_has_length12_size;
+    bool tuple_has_length12_same;
+    int adapt_before_use_unpack8_ct;
+    int ret2;
+    bool exact_list11_is_object;
+    PyObject * exact_list11_o;
+    PyTypeObject * exact_list11_type;
+    PyTypeObject * exact_list11_of;
+    bool exact_list11_exact;
+    PyListObject * list_has_length10_l;
+    size_t list_has_length10_size;
+    bool list_has_length10_same;
+    int adapt_before_use_unpack8_cl;
+    int ret3;
+    bool exact_list5_is_object;
+    PyObject * exact_list5_o;
+    PyTypeObject * exact_list5_type;
+    PyTypeObject * exact_list5_of;
+    bool exact_list5_exact;
+    PyListObject * list_has_length4_l;
+    size_t list_has_length4_size;
+    bool list_has_length4_same;
+    size_t count3;
+    PyListObject * list_items1_l;
+    size_t list_items1_park;
+    bool list_items1_long;
+    _PyRopItems list_items1_own;
+    size_t count4;
+    _PyRopItems out4;
+    int ret5;
+    _PyRopItems out6;
+    int ret7;
+    _PyRopItems tuple_items2_held;
+    _PyRopItems vals;
+    _PyRopItems list_items1_vals;
+    _PyRopItems tuple_items;
+    bool unpack_shape3_list_has_length;
+    bool list_has_length4_exact_list;
+    bool unpack_shape3_tuple_has_length;
+    bool tuple_has_length6_exact_tuple;
+    bool unpack_shape9_list_has_length;
+    bool list_has_length10_exact_list;
+    bool unpack_shape9_tuple_has_length;
+    bool tuple_has_length12_exact_tuple;
+    { const rop_in_Cold_Unpack_Generic_tuple_items2_Held *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_tuple_items2_Held);
+      source_v = ir_in->source_v;
+      count2 = ir_in->count2;
+    }
+    goto rop_Unpack_Generic_tuple_items2_Held;
+    rop_Unpack_Generic_tuple_items2_rest:
+    vals = tuple_items;
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_source = IR_HOME_TAKE(home_source, B, 0);
+    }
+    IR_PUBLISH_IP();
+    span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span1, &vals);
+    ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_Generic_Tail0_0:
+    ROP_TAIL_PARK_FIRST(own_source);
+    ROP_TAIL_DISPATCH();
+    rop_Unpack_Generic_tuple_items2_Held:
+    tuple_items2_held = _PyRop_TupleItemsHeld(source_v, count2);
+    tuple_items = tuple_items2_held;
+    goto rop_Unpack_Generic_tuple_items2_rest;
+}
+IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_tuple_items2_Held)
+#endif
+
+        TARGET(Unpack_Generic) {
+            // Unpack.Generic (shared)
+            int opcode = ROP_HANDLER_Unpack_Generic;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+            INSTRUCTION_STATS(ROP_HANDLER_Unpack_Generic);
+            size_t count;
+            PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow source_v;
+            size_t count1;
+            bool exact_tuple7_is_object;
+            PyObject * exact_tuple7_o;
+            PyTypeObject * exact_tuple7_type;
+            PyTypeObject * exact_tuple7_of;
+            bool exact_tuple7_exact;
+            PyTupleObject * tuple_has_length6_t;
+            size_t tuple_has_length6_size;
+            bool tuple_has_length6_same;
+            size_t count2;
+            PyTupleObject * tuple_items2_t;
+            size_t tuple_items2_park;
+            bool tuple_items2_long;
+            _PyRopItems tuple_items2_own;
+            PyValue own_source = PyValue_NULL;
+            _PyRopSpan span1;
+            PyValueBorrow adapt_before_use_unpack8_source_v;
+            bool exact_tuple13_is_object;
+            PyObject * exact_tuple13_o;
+            PyTypeObject * exact_tuple13_type;
+            PyTypeObject * exact_tuple13_of;
+            bool exact_tuple13_exact;
+            PyTupleObject * tuple_has_length12_t;
+            size_t tuple_has_length12_size;
+            bool tuple_has_length12_same;
+            int adapt_before_use_unpack8_ct;
+            int ret2;
+            bool exact_list11_is_object;
+            PyObject * exact_list11_o;
+            PyTypeObject * exact_list11_type;
+            PyTypeObject * exact_list11_of;
+            bool exact_list11_exact;
+            PyListObject * list_has_length10_l;
+            size_t list_has_length10_size;
+            bool list_has_length10_same;
+            int adapt_before_use_unpack8_cl;
+            int ret3;
+            bool exact_list5_is_object;
+            PyObject * exact_list5_o;
+            PyTypeObject * exact_list5_type;
+            PyTypeObject * exact_list5_of;
+            bool exact_list5_exact;
+            PyListObject * list_has_length4_l;
+            size_t list_has_length4_size;
+            bool list_has_length4_same;
+            size_t count3;
+            PyListObject * list_items1_l;
+            size_t list_items1_park;
+            bool list_items1_long;
+            _PyRopItems list_items1_own;
+            size_t count4;
+            _PyRopItems out4;
+            int ret5;
+            _PyRopItems out6;
+            int ret7;
+            _PyRopItems tuple_items2_held;
+            _PyRopItems vals;
+            _PyRopItems list_items1_vals;
+            _PyRopItems tuple_items;
+            bool unpack_shape3_list_has_length;
+            bool list_has_length4_exact_list;
+            bool unpack_shape3_tuple_has_length;
+            bool tuple_has_length6_exact_tuple;
+            bool unpack_shape9_list_has_length;
+            bool list_has_length10_exact_list;
+            bool unpack_shape9_tuple_has_length;
+            bool tuple_has_length12_exact_tuple;
+            count = (Py_ssize_t)IR_A(ir_word);
+            if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h))) {
+                goto rop_Unpack_Generic_adapt_before_use_unpack8_Sample;
+            }
+            source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+            count1 = (Py_ssize_t)IR_A(ir_word);
+            exact_tuple7_is_object = PyValue_IsPointerSpace(source_v);
+            if (exact_tuple7_is_object) {
+                goto rop_Unpack_Generic_exact_tuple7_Object;
+            }
+            goto rop_Unpack_Generic_exact_tuple7_No;
+            rop_Unpack_Generic_exact_tuple7_Object:
+            exact_tuple7_o = PyValue_AsKnownObjectBorrow(source_v);
+            exact_tuple7_type = ((PyObject *)(exact_tuple7_o))->ob_type;
+            exact_tuple7_of = (&PyTuple_Type);
+            exact_tuple7_exact = (exact_tuple7_type == exact_tuple7_of);
+            tuple_has_length6_exact_tuple = exact_tuple7_exact;
+            rop_Unpack_Generic_exact_tuple7_rest:
+            if (tuple_has_length6_exact_tuple) {
+                goto rop_Unpack_Generic_tuple_has_length6_Tuple;
+            }
+            goto rop_Unpack_Generic_tuple_has_length6_No;
+            rop_Unpack_Generic_tuple_has_length6_Tuple:
+            tuple_has_length6_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+            tuple_has_length6_size = ((PyTupleObject *)(tuple_has_length6_t))->ob_base.ob_size;
+            tuple_has_length6_same = (tuple_has_length6_size == count1);
+            unpack_shape3_tuple_has_length = tuple_has_length6_same;
+            rop_Unpack_Generic_tuple_has_length6_rest:
+            if (unpack_shape3_tuple_has_length) {
+                goto rop_Unpack_Generic_unpack_shape3_Tuple;
+            }
+            goto rop_Unpack_Generic_unpack_shape3_NotTuple;
+            rop_Unpack_Generic_unpack_shape3_Tuple:
+            count2 = (Py_ssize_t)IR_A(ir_word);
+            tuple_items2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+            tuple_items2_park = ((size_t)(_PY_ROP_PARK));
+            tuple_items2_long = ((uint64_t)(tuple_items2_park) < (uint64_t)(count2));
+            if (Py_UNLIKELY(tuple_items2_long)) {
+                goto rop_Unpack_Generic_tuple_items2_Held;
+            }
+            tuple_items2_own = _PyRop_TupleSpan(tuple_items2_t, count2);
+            tuple_items = tuple_items2_own;
+            vals = tuple_items;
+            rop_Unpack_Generic_Finish:
+            if (!(ir_word & IR_F_LOCAL_B)) {
+                own_source = IR_HOME_TAKE(home_source, B, 0);
+            }
+            IR_PUBLISH_IP();
+            span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+            _PyRop_PublishItems(&span1, &vals);
+            ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
+            DISPATCH();
+            rop_Unpack_Generic_Tail0_0:
+            ROP_TAIL_PARK_FIRST(own_source);
+            ROP_TAIL_DISPATCH();
+            rop_Unpack_Generic_adapt_before_use_unpack8_Sample:
+            { rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample);
+              ir_in->count = count;
+            }
+            IR_OUTLINE_GOTO(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample);
+            rop_Unpack_Generic_exact_tuple7_No:
+            tuple_has_length6_exact_tuple = false;
+            goto rop_Unpack_Generic_exact_tuple7_rest;
+            rop_Unpack_Generic_tuple_has_length6_No:
+            unpack_shape3_tuple_has_length = false;
+            goto rop_Unpack_Generic_tuple_has_length6_rest;
+            rop_Unpack_Generic_unpack_shape3_NotTuple:
+            exact_list5_is_object = PyValue_IsPointerSpace(source_v);
+            if (exact_list5_is_object) {
+                goto rop_Unpack_Generic_exact_list5_Object;
+            }
+            goto rop_Unpack_Generic_exact_list5_No;
+            rop_Unpack_Generic_exact_list5_Object:
+            exact_list5_o = PyValue_AsKnownObjectBorrow(source_v);
+            exact_list5_type = ((PyObject *)(exact_list5_o))->ob_type;
+            exact_list5_of = (&PyList_Type);
+            exact_list5_exact = (exact_list5_type == exact_list5_of);
+            list_has_length4_exact_list = exact_list5_exact;
+            rop_Unpack_Generic_exact_list5_rest:
+            if (list_has_length4_exact_list) {
+                goto rop_Unpack_Generic_list_has_length4_List;
+            }
+            goto rop_Unpack_Generic_list_has_length4_No;
+            rop_Unpack_Generic_list_has_length4_List:
+            list_has_length4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+            list_has_length4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length4_l))->ob_base.ob_size);
+            list_has_length4_same = (list_has_length4_size == count1);
+            unpack_shape3_list_has_length = list_has_length4_same;
+            rop_Unpack_Generic_list_has_length4_rest:
+            if (Py_UNLIKELY(!(unpack_shape3_list_has_length))) {
+                goto rop_Unpack_Generic_unpack_shape3_Other;
+            }
+            count3 = (Py_ssize_t)IR_A(ir_word);
+            list_items1_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(source_v)));
+            list_items1_park = ((size_t)(_PY_ROP_PARK));
+            list_items1_long = ((uint64_t)(list_items1_park) < (uint64_t)(count3));
+            if (Py_UNLIKELY(list_items1_long)) {
+                goto rop_Unpack_Generic_list_items1_Copy;
+            }
+            list_items1_own = _PyRop_ListSpan(list_items1_l, count3);
+            vals = list_items1_own;
+            goto rop_Unpack_Generic_Finish;
+            rop_Unpack_Generic_exact_list5_No:
+            list_has_length4_exact_list = false;
+            goto rop_Unpack_Generic_exact_list5_rest;
+            rop_Unpack_Generic_list_has_length4_No:
+            unpack_shape3_list_has_length = false;
+            goto rop_Unpack_Generic_list_has_length4_rest;
+            rop_Unpack_Generic_unpack_shape3_Other:
+            { rop_in_Cold_Unpack_Generic_unpack_shape3_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_unpack_shape3_Other);
+              ir_in->source_v = source_v;
+            }
+            IR_OUTLINE_GOTO(Cold_Unpack_Generic_unpack_shape3_Other);
+            rop_Unpack_Generic_list_items1_Copy:
+            { rop_in_Cold_Unpack_Generic_list_items1_Copy *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_list_items1_Copy);
+              ir_in->source_v = source_v;
+              ir_in->count3 = count3;
+            }
+            IR_OUTLINE_GOTO(Cold_Unpack_Generic_list_items1_Copy);
+            rop_Unpack_Generic_tuple_items2_Held:
+            { rop_in_Cold_Unpack_Generic_tuple_items2_Held *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_tuple_items2_Held);
+              ir_in->source_v = source_v;
+              ir_in->count2 = count2;
+            }
+            IR_OUTLINE_GOTO(Cold_Unpack_Generic_tuple_items2_Held);
+        }
+
+#endif
 
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Out_GetAttr_Generic_Framed);
@@ -6022,6 +7189,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
             ROP_TAIL_DISPATCH();
         }
 
+#ifdef Py_GIL_DISABLED
+
 typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow pair_receiver_v;
     PyValueBorrow pair_cursor_v;
@@ -6052,7 +7221,13 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) {
     int64_t enter_links1_wide;
     int32_t enter_links1_less;
     bool adapt_before_use_for_iter2_is_tagged_index;
-    bool adapt_before_use_for_iter2_exact_list_iter;
+    bool exact_list5_is_object;
+    PyObject * exact_list5_o;
+    PyTypeObject * exact_list5_type;
+    PyTypeObject * exact_list5_of;
+    bool exact_list5_exact;
+    PyListObject * exact_list_iter_ft4_l;
+    bool exact_list_iter_ft4_here;
     int adapt_before_use_for_iter2_c_list;
     int ret1;
     bool adapt_before_use_for_iter2_exact_range_iter;
@@ -6089,6 +7264,8 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) {
     PyValue ev;
     int32_t enter_left;
     bool adapt_before_use_for_iter2_exact_tuple;
+    bool adapt_before_use_for_iter2_exact_list_iter;
+    bool exact_list_iter_ft4_exact;
     { const rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample);
       pair_receiver_v = ir_in->pair_receiver_v;
       pair_cursor_v = ir_in->pair_cursor_v;
@@ -6123,7 +7300,27 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) {
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter2_TryRange;
     rop_ForIter_Generic_adapt_before_use_for_iter2_TryList:
-    adapt_before_use_for_iter2_exact_list_iter = _PyRop_ExactListIter(pair_receiver_v);
+    exact_list5_is_object = PyValue_IsPointerSpace(pair_receiver_v);
+    if (exact_list5_is_object) {
+        goto rop_ForIter_Generic_exact_list5_Object;
+    }
+    goto rop_ForIter_Generic_exact_list5_No;
+    rop_ForIter_Generic_exact_list5_Object:
+    exact_list5_o = PyValue_AsKnownObjectBorrow(pair_receiver_v);
+    exact_list5_type = ((PyObject *)(exact_list5_o))->ob_type;
+    exact_list5_of = (&PyList_Type);
+    exact_list5_exact = (exact_list5_type == exact_list5_of);
+    exact_list_iter_ft4_exact = exact_list5_exact;
+    rop_ForIter_Generic_exact_list5_rest:
+    if (exact_list_iter_ft4_exact) {
+        goto rop_ForIter_Generic_exact_list_iter_ft4_List;
+    }
+    goto rop_ForIter_Generic_exact_list_iter_ft4_No;
+    rop_ForIter_Generic_exact_list_iter_ft4_List:
+    exact_list_iter_ft4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(pair_receiver_v)));
+    exact_list_iter_ft4_here = _PyRop_ListStepsHere(exact_list_iter_ft4_l);
+    adapt_before_use_for_iter2_exact_list_iter = exact_list_iter_ft4_here;
+    rop_ForIter_Generic_exact_list_iter_ft4_rest:
     if (adapt_before_use_for_iter2_exact_list_iter) {
         goto rop_ForIter_Generic_adapt_before_use_for_iter2_PickList;
     }
@@ -6191,6 +7388,12 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) {
     rop_ForIter_Generic_adapt_before_use_for_iter2_Backoff:
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h);
     goto rop_ForIter_Generic_Run;
+    rop_ForIter_Generic_exact_list5_No:
+    exact_list_iter_ft4_exact = false;
+    goto rop_ForIter_Generic_exact_list5_rest;
+    rop_ForIter_Generic_exact_list_iter_ft4_No:
+    adapt_before_use_for_iter2_exact_list_iter = false;
+    goto rop_ForIter_Generic_exact_list_iter_ft4_rest;
     rop_ForIter_Generic_adapt_before_use_for_iter2_TryTuple:
     exact_tuple3_is_object = PyValue_IsPointerSpace(pair_receiver_v);
     if (exact_tuple3_is_object) {
@@ -6317,7 +7520,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample)
             int64_t enter_links1_wide;
             int32_t enter_links1_less;
             bool adapt_before_use_for_iter2_is_tagged_index;
-            bool adapt_before_use_for_iter2_exact_list_iter;
+            bool exact_list5_is_object;
+            PyObject * exact_list5_o;
+            PyTypeObject * exact_list5_type;
+            PyTypeObject * exact_list5_of;
+            bool exact_list5_exact;
+            PyListObject * exact_list_iter_ft4_l;
+            bool exact_list_iter_ft4_here;
             int adapt_before_use_for_iter2_c_list;
             int ret1;
             bool adapt_before_use_for_iter2_exact_range_iter;
@@ -6354,6 +7563,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample)
             PyValue ev;
             int32_t enter_left;
             bool adapt_before_use_for_iter2_exact_tuple;
+            bool adapt_before_use_for_iter2_exact_list_iter;
+            bool exact_list_iter_ft4_exact;
             pair_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
             pair_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h))) {
@@ -6446,6 +7657,462 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample)
             rop_ForIter_Generic_Tail1_Rest3:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
+
+#else
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow pair_receiver_v;
+    PyValueBorrow pair_cursor_v;
+} rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample;
+static_assert(sizeof(rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) {
+    // ForIter.Generic: the cold region from rop_ForIter_Generic_adapt_before_use_for_iter2_Sample
+    int opcode = ROP_HANDLER_ForIter_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow pair_receiver_v;
+    PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+    PyValueBorrow pair_cursor_v;
+    PyValueBorrow pair_receiver_v1;
+    bool won;
+    PyValueBorrow g;
+    _PyInterpreterFrame * c;
+    uint16_t enter_slot;
+    int32_t enter_links1_left;
+    int64_t enter_links1_wide;
+    int32_t enter_links1_less;
+    bool adapt_before_use_for_iter2_is_tagged_index;
+    bool exact_list5_is_object;
+    PyObject * exact_list5_o;
+    PyTypeObject * exact_list5_type;
+    PyTypeObject * exact_list5_of;
+    bool exact_list5_exact;
+    int adapt_before_use_for_iter2_c_list;
+    int ret1;
+    bool adapt_before_use_for_iter2_exact_range_iter;
+    int adapt_before_use_for_iter2_c_range;
+    int ret2;
+    bool adapt_before_use_for_iter2_exact_generator_iter;
+    int adapt_before_use_for_iter2_c_gen;
+    int ret3;
+    bool adapt_before_use_for_iter2_has_iternext_value;
+    int adapt_before_use_for_iter2_c_slot;
+    int ret4;
+    bool exact_tuple3_is_object;
+    PyObject * exact_tuple3_o;
+    PyTypeObject * exact_tuple3_type;
+    PyTypeObject * exact_tuple3_of;
+    bool exact_tuple3_exact;
+    int adapt_before_use_for_iter2_c_tuple;
+    int ret5;
+    int adapt_before_use_for_iter2_c_indexed;
+    int ret6;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
+    PyValue out7;
+    _PyStatusValue ret8;
+    PyValue arg9;
+    PyValue arg10;
+    PyValue old_item;
+    PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+    PyValue old_pair_cursor;
+    PyValue own_pair_receiver = PyValue_NULL;
+    PyValue own_pair_cursor = PyValue_NULL;
+    PyValue iv;
+    PyValue nc;
+    PyValue ev;
+    int32_t enter_left;
+    bool adapt_before_use_for_iter2_exact_tuple;
+    bool adapt_before_use_for_iter2_exact_list_iter;
+    bool exact_list_iter4_exact;
+    { const rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample);
+      pair_receiver_v = ir_in->pair_receiver_v;
+      pair_cursor_v = ir_in->pair_cursor_v;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_Sample;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_Run:
+    rop_ForIter_Generic_Run:
+    pair_receiver_v1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+    won = _PyRop_ClaimForGenerator(tstate, pair_receiver_v1);
+    if (won) {
+        goto rop_ForIter_Generic_Claim;
+    }
+    goto rop_ForIter_Generic_Step;
+    rop_ForIter_Generic_Claim:
+    g = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+    IR_PUBLISH_IP();
+    c = _PyRop_EnterForClaimed(tstate, frame, g);
+    enter_slot = (uint16_t)IR_A(ir_word);
+    ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
+    ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
+    ((PyThreadState *)(tstate))->current_frame = c;
+    enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+    enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
+    enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
+    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
+    enter_left = enter_links1_less;
+    ROP_ENTER(c);
+    rop_ForIter_Generic_adapt_before_use_for_iter2_Sample:
+    adapt_before_use_for_iter2_is_tagged_index = _PyRop_CursorIsIndex(pair_cursor_v);
+    if (adapt_before_use_for_iter2_is_tagged_index) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_TryList;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_TryRange;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_TryList:
+    exact_list5_is_object = PyValue_IsPointerSpace(pair_receiver_v);
+    if (exact_list5_is_object) {
+        goto rop_ForIter_Generic_exact_list5_Object;
+    }
+    goto rop_ForIter_Generic_exact_list5_No;
+    rop_ForIter_Generic_exact_list5_Object:
+    exact_list5_o = PyValue_AsKnownObjectBorrow(pair_receiver_v);
+    exact_list5_type = ((PyObject *)(exact_list5_o))->ob_type;
+    exact_list5_of = (&PyList_Type);
+    exact_list5_exact = (exact_list5_type == exact_list5_of);
+    exact_list_iter4_exact = exact_list5_exact;
+    rop_ForIter_Generic_exact_list5_rest:
+    adapt_before_use_for_iter2_exact_list_iter = exact_list_iter4_exact;
+    if (adapt_before_use_for_iter2_exact_list_iter) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_PickList;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_TryTuple;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_PickList:
+    adapt_before_use_for_iter2_c_list = ROP_HANDLER_ForIter_List;
+    ret1 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter2_c_list);
+    if (ret1 == 0) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    }
+    if (ret1 < 0) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    }
+    rop_ForIter_Generic_adapt_before_use_for_iter2_Changed:
+    next_instr = this_instr;
+    DISPATCH_SAME_OPARG();
+    rop_ForIter_Generic_adapt_before_use_for_iter2_TryRange:
+    adapt_before_use_for_iter2_exact_range_iter = _PyRop_ExactRangeIter(pair_receiver_v);
+    if (adapt_before_use_for_iter2_exact_range_iter) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_PickRange;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_TryGen;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_PickRange:
+    adapt_before_use_for_iter2_c_range = ROP_HANDLER_ForIter_Range;
+    ret2 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter2_c_range);
+    if (Py_UNLIKELY(ret2 > 0)) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Changed;
+    }
+    if (ret2 == 0) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_TryGen:
+    adapt_before_use_for_iter2_exact_generator_iter = _PyRop_ExactGeneratorIter(pair_receiver_v);
+    if (adapt_before_use_for_iter2_exact_generator_iter) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_PickGen;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_TrySlot;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_PickGen:
+    adapt_before_use_for_iter2_c_gen = ROP_HANDLER_ForIter_Gen;
+    ret3 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter2_c_gen);
+    if (Py_UNLIKELY(ret3 > 0)) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Changed;
+    }
+    if (ret3 == 0) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_TrySlot:
+    adapt_before_use_for_iter2_has_iternext_value = _PyRop_HasIternextValue(pair_receiver_v);
+    if (adapt_before_use_for_iter2_has_iternext_value) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_PickSlot;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_Backoff;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_PickSlot:
+    adapt_before_use_for_iter2_c_slot = ROP_HANDLER_ForIter_Slot;
+    ret4 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter2_c_slot);
+    if (Py_UNLIKELY(ret4 > 0)) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Changed;
+    }
+    if (ret4 == 0) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_Backoff:
+    _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h);
+    goto rop_ForIter_Generic_Run;
+    rop_ForIter_Generic_exact_list5_No:
+    exact_list_iter4_exact = false;
+    goto rop_ForIter_Generic_exact_list5_rest;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_TryTuple:
+    exact_tuple3_is_object = PyValue_IsPointerSpace(pair_receiver_v);
+    if (exact_tuple3_is_object) {
+        goto rop_ForIter_Generic_exact_tuple3_Object;
+    }
+    goto rop_ForIter_Generic_exact_tuple3_No;
+    rop_ForIter_Generic_exact_tuple3_Object:
+    exact_tuple3_o = PyValue_AsKnownObjectBorrow(pair_receiver_v);
+    exact_tuple3_type = ((PyObject *)(exact_tuple3_o))->ob_type;
+    exact_tuple3_of = (&PyTuple_Type);
+    exact_tuple3_exact = (exact_tuple3_type == exact_tuple3_of);
+    adapt_before_use_for_iter2_exact_tuple = exact_tuple3_exact;
+    rop_ForIter_Generic_exact_tuple3_rest:
+    if (adapt_before_use_for_iter2_exact_tuple) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_PickTuple;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_PickIndexed;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_PickTuple:
+    adapt_before_use_for_iter2_c_tuple = ROP_HANDLER_ForIter_Tuple;
+    ret5 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter2_c_tuple);
+    if (Py_UNLIKELY(ret5 > 0)) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Changed;
+    }
+    if (ret5 == 0) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    rop_ForIter_Generic_exact_tuple3_No:
+    adapt_before_use_for_iter2_exact_tuple = false;
+    goto rop_ForIter_Generic_exact_tuple3_rest;
+    rop_ForIter_Generic_adapt_before_use_for_iter2_PickIndexed:
+    adapt_before_use_for_iter2_c_indexed = ROP_HANDLER_ForIter_Indexed;
+    ret6 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter2_c_indexed);
+    if (Py_UNLIKELY(ret6 > 0)) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Changed;
+    }
+    if (ret6 == 0) {
+        goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    }
+    goto rop_ForIter_Generic_adapt_before_use_for_iter2_Run;
+    rop_ForIter_Generic_Step:
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
+    IR_PUBLISH_IP();
+    ret8 = _PyRop_ForIterStep(tstate, frame, a0, a1, &out7);
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(ret8.status < 0)) {
+        goto rop_ForIter_Generic_Failed;
+    }
+    if (ret8.status == 0) {
+        ev = ret8.value;
+        goto rop_ForIter_Generic_Exhausted;
+    }
+    arg9 = ret8.value;
+    arg10 = out7;
+    iv = arg9;
+    nc = arg10;
+    old_item = IR_HOME_LOAD(home_item, A, 0);
+    old_pair_cursor = IR_HOME_LOAD(home_pair_cursor, B, 1);
+    IR_HOME_WRITE(home_item, A, 0, iv);
+    _PyValue_CheckHome(*home_item);
+    IR_HOME_WRITE(home_pair_cursor, B, 1, nc);
+    _PyValue_CheckTemp(*home_pair_cursor);
+    ROP_TAIL_CLOSE(old_item, rop_ForIter_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Generic_Tail0_1);
+    IR_OUTLINE_DISPATCH();
+    rop_ForIter_Generic_Tail0_0:
+    ROP_TAIL_PARK_FIRST(old_item);
+    goto rop_ForIter_Generic_Tail0_Rest1;
+    rop_ForIter_Generic_Tail0_1:
+    ROP_TAIL_PARK_FIRST(old_pair_cursor);
+    goto rop_ForIter_Generic_Tail0_Rest2;
+    rop_ForIter_Generic_Tail0_Rest1:
+    ROP_TAIL_PARK(old_pair_cursor);
+    rop_ForIter_Generic_Tail0_Rest2:
+    ROP_TAIL_DISPATCH();
+    rop_ForIter_Generic_Failed:
+    PROCESS_ERROR_AT(RAISE, 91, this_instr);
+    rop_ForIter_Generic_Exhausted:
+    own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
+    own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
+    ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Generic_Tail1_0);
+    ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Generic_Tail1_1);
+    ROP_TAIL_CLOSE(ev, rop_ForIter_Generic_Tail1_2);
+    IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+    rop_ForIter_Generic_Tail1_0:
+    ROP_TAIL_PARK_FIRST(own_pair_receiver);
+    goto rop_ForIter_Generic_Tail1_Rest1;
+    rop_ForIter_Generic_Tail1_1:
+    ROP_TAIL_PARK_FIRST(own_pair_cursor);
+    goto rop_ForIter_Generic_Tail1_Rest2;
+    rop_ForIter_Generic_Tail1_2:
+    ROP_TAIL_PARK_FIRST(ev);
+    goto rop_ForIter_Generic_Tail1_Rest3;
+    rop_ForIter_Generic_Tail1_Rest1:
+    ROP_TAIL_PARK(own_pair_cursor);
+    rop_ForIter_Generic_Tail1_Rest2:
+    ROP_TAIL_PARK(ev);
+    rop_ForIter_Generic_Tail1_Rest3:
+    ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+}
+IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample)
+#endif
+
+        TARGET(ForIter_Generic) {
+            // ForIter.Generic (split)
+            int opcode = ROP_HANDLER_ForIter_Generic;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_ForIter_Generic);
+            PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow pair_receiver_v;
+            PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+            PyValueBorrow pair_cursor_v;
+            PyValueBorrow pair_receiver_v1;
+            bool won;
+            PyValueBorrow g;
+            _PyInterpreterFrame * c;
+            uint16_t enter_slot;
+            int32_t enter_links1_left;
+            int64_t enter_links1_wide;
+            int32_t enter_links1_less;
+            bool adapt_before_use_for_iter2_is_tagged_index;
+            bool exact_list5_is_object;
+            PyObject * exact_list5_o;
+            PyTypeObject * exact_list5_type;
+            PyTypeObject * exact_list5_of;
+            bool exact_list5_exact;
+            int adapt_before_use_for_iter2_c_list;
+            int ret1;
+            bool adapt_before_use_for_iter2_exact_range_iter;
+            int adapt_before_use_for_iter2_c_range;
+            int ret2;
+            bool adapt_before_use_for_iter2_exact_generator_iter;
+            int adapt_before_use_for_iter2_c_gen;
+            int ret3;
+            bool adapt_before_use_for_iter2_has_iternext_value;
+            int adapt_before_use_for_iter2_c_slot;
+            int ret4;
+            bool exact_tuple3_is_object;
+            PyObject * exact_tuple3_o;
+            PyTypeObject * exact_tuple3_type;
+            PyTypeObject * exact_tuple3_of;
+            bool exact_tuple3_exact;
+            int adapt_before_use_for_iter2_c_tuple;
+            int ret5;
+            int adapt_before_use_for_iter2_c_indexed;
+            int ret6;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
+            PyValue out7;
+            _PyStatusValue ret8;
+            PyValue arg9;
+            PyValue arg10;
+            PyValue old_item;
+            PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+            PyValue old_pair_cursor;
+            PyValue own_pair_receiver = PyValue_NULL;
+            PyValue own_pair_cursor = PyValue_NULL;
+            PyValue iv;
+            PyValue nc;
+            PyValue ev;
+            int32_t enter_left;
+            bool adapt_before_use_for_iter2_exact_tuple;
+            bool adapt_before_use_for_iter2_exact_list_iter;
+            bool exact_list_iter4_exact;
+            pair_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            pair_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
+            if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h))) {
+                goto rop_ForIter_Generic_adapt_before_use_for_iter2_Sample;
+            }
+            pair_receiver_v1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            won = _PyRop_ClaimForGenerator(tstate, pair_receiver_v1);
+            if (won) {
+                goto rop_ForIter_Generic_Claim;
+            }
+            goto rop_ForIter_Generic_Step;
+            rop_ForIter_Generic_Claim:
+            g = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            IR_PUBLISH_IP();
+            c = _PyRop_EnterForClaimed(tstate, frame, g);
+            enter_slot = (uint16_t)IR_A(ir_word);
+            ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
+            ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
+            ((PyThreadState *)(tstate))->current_frame = c;
+            enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+            enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
+            enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
+            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
+            enter_left = enter_links1_less;
+            ROP_ENTER(c);
+            rop_ForIter_Generic_adapt_before_use_for_iter2_Sample:
+            { rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample);
+              ir_in->pair_receiver_v = pair_receiver_v;
+              ir_in->pair_cursor_v = pair_cursor_v;
+            }
+            IR_OUTLINE_GOTO(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample);
+            rop_ForIter_Generic_Step:
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
+            IR_PUBLISH_IP();
+            ret8 = _PyRop_ForIterStep(tstate, frame, a0, a1, &out7);
+            ROP_LEAF_DRAIN();
+            if (Py_UNLIKELY(ret8.status < 0)) {
+                goto rop_ForIter_Generic_Failed;
+            }
+            if (ret8.status == 0) {
+                ev = ret8.value;
+                goto rop_ForIter_Generic_Exhausted;
+            }
+            arg9 = ret8.value;
+            arg10 = out7;
+            iv = arg9;
+            nc = arg10;
+            old_item = IR_HOME_LOAD(home_item, A, 0);
+            old_pair_cursor = IR_HOME_LOAD(home_pair_cursor, B, 1);
+            IR_HOME_WRITE(home_item, A, 0, iv);
+            _PyValue_CheckHome(*home_item);
+            IR_HOME_WRITE(home_pair_cursor, B, 1, nc);
+            _PyValue_CheckTemp(*home_pair_cursor);
+            ROP_TAIL_CLOSE(old_item, rop_ForIter_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Generic_Tail0_1);
+            DISPATCH();
+            rop_ForIter_Generic_Tail0_0:
+            ROP_TAIL_PARK_FIRST(old_item);
+            goto rop_ForIter_Generic_Tail0_Rest1;
+            rop_ForIter_Generic_Tail0_1:
+            ROP_TAIL_PARK_FIRST(old_pair_cursor);
+            goto rop_ForIter_Generic_Tail0_Rest2;
+            rop_ForIter_Generic_Tail0_Rest1:
+            ROP_TAIL_PARK(old_pair_cursor);
+            rop_ForIter_Generic_Tail0_Rest2:
+            ROP_TAIL_DISPATCH();
+            rop_ForIter_Generic_Failed:
+            PROCESS_ERROR_AT(RAISE, 91, this_instr);
+            rop_ForIter_Generic_Exhausted:
+            own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
+            own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
+            ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Generic_Tail1_0);
+            ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Generic_Tail1_1);
+            ROP_TAIL_CLOSE(ev, rop_ForIter_Generic_Tail1_2);
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_ForIter_Generic_Tail1_0:
+            ROP_TAIL_PARK_FIRST(own_pair_receiver);
+            goto rop_ForIter_Generic_Tail1_Rest1;
+            rop_ForIter_Generic_Tail1_1:
+            ROP_TAIL_PARK_FIRST(own_pair_cursor);
+            goto rop_ForIter_Generic_Tail1_Rest2;
+            rop_ForIter_Generic_Tail1_2:
+            ROP_TAIL_PARK_FIRST(ev);
+            goto rop_ForIter_Generic_Tail1_Rest3;
+            rop_ForIter_Generic_Tail1_Rest1:
+            ROP_TAIL_PARK(own_pair_cursor);
+            rop_ForIter_Generic_Tail1_Rest2:
+            ROP_TAIL_PARK(ev);
+            rop_ForIter_Generic_Tail1_Rest3:
+            ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+        }
+
+#endif
 
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GlobalRead_Generic_adapt_before_use_global2_Sample);
@@ -21474,6 +23141,70 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PROCESS_ERROR_AT(RAISE, 139, this_instr);
         }
 
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow v;
+    size_t count1;
+} rop_in_Cold_Unpack_Tuple_tuple_items2_Held;
+static_assert(sizeof(rop_in_Cold_Unpack_Tuple_tuple_items2_Held) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Tuple_tuple_items2_Held);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_Tuple_tuple_items2_Held) {
+    // Unpack.Tuple: the cold region from rop_Unpack_Tuple_tuple_items2_Held
+    int opcode = ROP_HANDLER_Unpack_Tuple;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow v;
+    size_t count;
+    bool exact_tuple3_is_object;
+    PyObject * exact_tuple3_o;
+    PyTypeObject * exact_tuple3_type;
+    PyTypeObject * exact_tuple3_of;
+    bool exact_tuple3_exact;
+    PyTupleObject * tuple_has_length1_t;
+    size_t tuple_has_length1_size;
+    bool tuple_has_length1_same;
+    size_t count1;
+    PyTupleObject * tuple_items2_t;
+    size_t tuple_items2_park;
+    bool tuple_items2_long;
+    _PyRopItems tuple_items2_own;
+    PyValue own_source = PyValue_NULL;
+    _PyRopSpan span1;
+    _PyRopItems tuple_items2_held;
+    bool tuple_has_length;
+    _PyRopItems vals;
+    bool tuple_has_length1_exact_tuple;
+    { const rop_in_Cold_Unpack_Tuple_tuple_items2_Held *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Tuple_tuple_items2_Held);
+      v = ir_in->v;
+      count1 = ir_in->count1;
+    }
+    goto rop_Unpack_Tuple_tuple_items2_Held;
+    rop_Unpack_Tuple_tuple_items2_rest:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_source = IR_HOME_TAKE(home_source, B, 0);
+    }
+    IR_PUBLISH_IP();
+    span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span1, &vals);
+    ROP_TAIL_CLOSE(own_source, rop_Unpack_Tuple_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_Tuple_Tail0_0:
+    ROP_TAIL_PARK_FIRST(own_source);
+    ROP_TAIL_DISPATCH();
+    rop_Unpack_Tuple_tuple_items2_Held:
+    tuple_items2_held = _PyRop_TupleItemsHeld(v, count1);
+    vals = tuple_items2_held;
+    goto rop_Unpack_Tuple_tuple_items2_rest;
+}
+IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Tuple_tuple_items2_Held)
+#endif
+
         TARGET(Unpack_Tuple) {
             // Unpack.Tuple (shared)
             int opcode = ROP_HANDLER_Unpack_Tuple;
@@ -21486,34 +23217,39 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
             size_t count;
-            bool exact_tuple2_is_object;
-            PyObject * exact_tuple2_o;
-            PyTypeObject * exact_tuple2_type;
-            PyTypeObject * exact_tuple2_of;
-            bool exact_tuple2_exact;
+            bool exact_tuple3_is_object;
+            PyObject * exact_tuple3_o;
+            PyTypeObject * exact_tuple3_type;
+            PyTypeObject * exact_tuple3_of;
+            bool exact_tuple3_exact;
             PyTupleObject * tuple_has_length1_t;
             size_t tuple_has_length1_size;
             bool tuple_has_length1_same;
             size_t count1;
-            _PyRopItems vals;
+            PyTupleObject * tuple_items2_t;
+            size_t tuple_items2_park;
+            bool tuple_items2_long;
+            _PyRopItems tuple_items2_own;
             PyValue own_source = PyValue_NULL;
             _PyRopSpan span1;
+            _PyRopItems tuple_items2_held;
             bool tuple_has_length;
+            _PyRopItems vals;
             bool tuple_has_length1_exact_tuple;
             v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
             count = (Py_ssize_t)IR_A(ir_word);
-            exact_tuple2_is_object = PyValue_IsPointerSpace(v);
-            if (exact_tuple2_is_object) {
-                goto rop_Unpack_Tuple_exact_tuple2_Object;
+            exact_tuple3_is_object = PyValue_IsPointerSpace(v);
+            if (exact_tuple3_is_object) {
+                goto rop_Unpack_Tuple_exact_tuple3_Object;
             }
-            goto rop_Unpack_Tuple_exact_tuple2_No;
-            rop_Unpack_Tuple_exact_tuple2_Object:
-            exact_tuple2_o = PyValue_AsKnownObjectBorrow(v);
-            exact_tuple2_type = ((PyObject *)(exact_tuple2_o))->ob_type;
-            exact_tuple2_of = (&PyTuple_Type);
-            exact_tuple2_exact = (exact_tuple2_type == exact_tuple2_of);
-            tuple_has_length1_exact_tuple = exact_tuple2_exact;
-            rop_Unpack_Tuple_exact_tuple2_rest:
+            goto rop_Unpack_Tuple_exact_tuple3_No;
+            rop_Unpack_Tuple_exact_tuple3_Object:
+            exact_tuple3_o = PyValue_AsKnownObjectBorrow(v);
+            exact_tuple3_type = ((PyObject *)(exact_tuple3_o))->ob_type;
+            exact_tuple3_of = (&PyTuple_Type);
+            exact_tuple3_exact = (exact_tuple3_type == exact_tuple3_of);
+            tuple_has_length1_exact_tuple = exact_tuple3_exact;
+            rop_Unpack_Tuple_exact_tuple3_rest:
             if (tuple_has_length1_exact_tuple) {
                 goto rop_Unpack_Tuple_tuple_has_length1_Tuple;
             }
@@ -21528,7 +23264,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
                 JUMP_TO_PREDICTED(Unpack_Generic);
             }
             count1 = (Py_ssize_t)IR_A(ir_word);
-            vals = _PyRop_UnpackTuple(v, count1);
+            tuple_items2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(v)));
+            tuple_items2_park = ((size_t)(_PY_ROP_PARK));
+            tuple_items2_long = ((uint64_t)(tuple_items2_park) < (uint64_t)(count1));
+            if (Py_UNLIKELY(tuple_items2_long)) {
+                goto rop_Unpack_Tuple_tuple_items2_Held;
+            }
+            tuple_items2_own = _PyRop_TupleSpan(tuple_items2_t, count1);
+            vals = tuple_items2_own;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_source = IR_HOME_TAKE(home_source, B, 0);
             }
@@ -21540,13 +23283,90 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             rop_Unpack_Tuple_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
             ROP_TAIL_DISPATCH();
-            rop_Unpack_Tuple_exact_tuple2_No:
+            rop_Unpack_Tuple_exact_tuple3_No:
             tuple_has_length1_exact_tuple = false;
-            goto rop_Unpack_Tuple_exact_tuple2_rest;
+            goto rop_Unpack_Tuple_exact_tuple3_rest;
             rop_Unpack_Tuple_tuple_has_length1_No:
             tuple_has_length = false;
             goto rop_Unpack_Tuple_tuple_has_length1_rest;
+            rop_Unpack_Tuple_tuple_items2_Held:
+            { rop_in_Cold_Unpack_Tuple_tuple_items2_Held *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Tuple_tuple_items2_Held);
+              ir_in->v = v;
+              ir_in->count1 = count1;
+            }
+            IR_OUTLINE_GOTO(Cold_Unpack_Tuple_tuple_items2_Held);
         }
+
+#ifdef Py_GIL_DISABLED
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow v;
+} rop_in_Cold_Unpack_List_list_items_ft2_Changed;
+static_assert(sizeof(rop_in_Cold_Unpack_List_list_items_ft2_Changed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_List_list_items_ft2_Changed);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_List_list_items_ft2_Changed) {
+    // Unpack.List: the cold region from rop_Unpack_List_list_items_ft2_Changed
+    int opcode = ROP_HANDLER_Unpack_List;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow v;
+    size_t count;
+    bool exact_list3_is_object;
+    PyObject * exact_list3_o;
+    PyTypeObject * exact_list3_type;
+    PyTypeObject * exact_list3_of;
+    bool exact_list3_exact;
+    PyListObject * list_has_length1_l;
+    size_t list_has_length1_size;
+    bool list_has_length1_same;
+    size_t count1;
+    _PyRopItems out1;
+    int ret2;
+    PyValue own_source = PyValue_NULL;
+    _PyRopSpan span3;
+    size_t count2;
+    _PyRopItems out4;
+    int ret5;
+    _PyRopItems vals;
+    bool list_has_length;
+    _PyRopItems list_items_ft2_vals;
+    bool list_has_length1_exact_list;
+    { const rop_in_Cold_Unpack_List_list_items_ft2_Changed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_List_list_items_ft2_Changed);
+      v = ir_in->v;
+    }
+    goto rop_Unpack_List_list_items_ft2_Changed;
+    rop_Unpack_List_Finish:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_source = IR_HOME_TAKE(home_source, B, 0);
+    }
+    span3 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span3, &vals);
+    ROP_TAIL_CLOSE(own_source, rop_Unpack_List_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_List_Tail0_0:
+    ROP_TAIL_PARK_FIRST(own_source);
+    ROP_TAIL_DISPATCH();
+    rop_Unpack_List_Failed:
+    PROCESS_ERROR_AT(RAISE, 203, this_instr);
+    rop_Unpack_List_list_items_ft2_Changed:
+    count2 = (Py_ssize_t)IR_A(ir_word);
+    ret5 = _PyRop_UnpackIterable(v, count2, &out4);
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(ret5 < 0)) {
+        goto rop_Unpack_List_Failed;
+    }
+    vals = out4;
+    goto rop_Unpack_List_Finish;
+}
+IR_OUTLINED_JIT_ENTRY(Cold_Unpack_List_list_items_ft2_Changed)
+#endif
 
         TARGET(Unpack_List) {
             // Unpack.List (shared)
@@ -21560,11 +23380,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
             size_t count;
-            bool exact_list2_is_object;
-            PyObject * exact_list2_o;
-            PyTypeObject * exact_list2_type;
-            PyTypeObject * exact_list2_of;
-            bool exact_list2_exact;
+            bool exact_list3_is_object;
+            PyObject * exact_list3_o;
+            PyTypeObject * exact_list3_type;
+            PyTypeObject * exact_list3_of;
+            bool exact_list3_exact;
             PyListObject * list_has_length1_l;
             size_t list_has_length1_size;
             bool list_has_length1_same;
@@ -21573,23 +23393,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             int ret2;
             PyValue own_source = PyValue_NULL;
             _PyRopSpan span3;
+            size_t count2;
+            _PyRopItems out4;
+            int ret5;
             _PyRopItems vals;
             bool list_has_length;
+            _PyRopItems list_items_ft2_vals;
             bool list_has_length1_exact_list;
             v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
             count = (Py_ssize_t)IR_A(ir_word);
-            exact_list2_is_object = PyValue_IsPointerSpace(v);
-            if (exact_list2_is_object) {
-                goto rop_Unpack_List_exact_list2_Object;
+            exact_list3_is_object = PyValue_IsPointerSpace(v);
+            if (exact_list3_is_object) {
+                goto rop_Unpack_List_exact_list3_Object;
             }
-            goto rop_Unpack_List_exact_list2_No;
-            rop_Unpack_List_exact_list2_Object:
-            exact_list2_o = PyValue_AsKnownObjectBorrow(v);
-            exact_list2_type = ((PyObject *)(exact_list2_o))->ob_type;
-            exact_list2_of = (&PyList_Type);
-            exact_list2_exact = (exact_list2_type == exact_list2_of);
-            list_has_length1_exact_list = exact_list2_exact;
-            rop_Unpack_List_exact_list2_rest:
+            goto rop_Unpack_List_exact_list3_No;
+            rop_Unpack_List_exact_list3_Object:
+            exact_list3_o = PyValue_AsKnownObjectBorrow(v);
+            exact_list3_type = ((PyObject *)(exact_list3_o))->ob_type;
+            exact_list3_of = (&PyList_Type);
+            exact_list3_exact = (exact_list3_type == exact_list3_of);
+            list_has_length1_exact_list = exact_list3_exact;
+            rop_Unpack_List_exact_list3_rest:
             if (list_has_length1_exact_list) {
                 goto rop_Unpack_List_list_has_length1_List;
             }
@@ -21605,12 +23429,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             }
             count1 = (Py_ssize_t)IR_A(ir_word);
             IR_PUBLISH_IP();
-            ret2 = _PyRop_UnpackList(v, count1, &out1);
-            ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(ret2 < 0)) {
-                goto rop_Unpack_List_Failed;
+            ret2 = _PyRop_ListCopyItems(v, count1, &out1);
+            if (Py_UNLIKELY(ret2 > 0)) {
+                goto rop_Unpack_List_list_items_ft2_Changed;
             }
-            vals = out1;
+            if (Py_UNLIKELY(ret2 < 0)) {
+                goto rop_Unpack_List_list_items_ft2_Failed;
+            }
+            list_items_ft2_vals = out1;
+            vals = list_items_ft2_vals;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_source = IR_HOME_TAKE(home_source, B, 0);
             }
@@ -21621,15 +23448,210 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             rop_Unpack_List_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
             ROP_TAIL_DISPATCH();
-            rop_Unpack_List_exact_list2_No:
+            rop_Unpack_List_exact_list3_No:
             list_has_length1_exact_list = false;
-            goto rop_Unpack_List_exact_list2_rest;
+            goto rop_Unpack_List_exact_list3_rest;
             rop_Unpack_List_list_has_length1_No:
             list_has_length = false;
             goto rop_Unpack_List_list_has_length1_rest;
-            rop_Unpack_List_Failed:
+            rop_Unpack_List_list_items_ft2_Failed:
             PROCESS_ERROR_AT(RAISE, 203, this_instr);
+            rop_Unpack_List_list_items_ft2_Changed:
+            { rop_in_Cold_Unpack_List_list_items_ft2_Changed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_List_list_items_ft2_Changed);
+              ir_in->v = v;
+            }
+            IR_OUTLINE_GOTO(Cold_Unpack_List_list_items_ft2_Changed);
         }
+
+#else
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValueBorrow v;
+    size_t count1;
+} rop_in_Cold_Unpack_List_list_items2_Copy;
+static_assert(sizeof(rop_in_Cold_Unpack_List_list_items2_Copy) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
+    // Unpack.List: the cold region from rop_Unpack_List_list_items2_Copy
+    int opcode = ROP_HANDLER_Unpack_List;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+    PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow v;
+    size_t count;
+    bool exact_list3_is_object;
+    PyObject * exact_list3_o;
+    PyTypeObject * exact_list3_type;
+    PyTypeObject * exact_list3_of;
+    bool exact_list3_exact;
+    PyListObject * list_has_length1_l;
+    size_t list_has_length1_size;
+    bool list_has_length1_same;
+    size_t count1;
+    PyListObject * list_items2_l;
+    size_t list_items2_park;
+    bool list_items2_long;
+    _PyRopItems list_items2_own;
+    PyValue own_source = PyValue_NULL;
+    _PyRopSpan span1;
+    _PyRopItems out2;
+    int ret3;
+    size_t count2;
+    _PyRopItems out4;
+    int ret5;
+    _PyRopItems vals;
+    bool list_has_length;
+    _PyRopItems list_items2_vals;
+    bool list_has_length1_exact_list;
+    { const rop_in_Cold_Unpack_List_list_items2_Copy *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_List_list_items2_Copy);
+      v = ir_in->v;
+      count1 = ir_in->count1;
+    }
+    goto rop_Unpack_List_list_items2_Copy;
+    rop_Unpack_List_Finish:
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        own_source = IR_HOME_TAKE(home_source, B, 0);
+    }
+    IR_PUBLISH_IP();
+    span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span1, &vals);
+    ROP_TAIL_CLOSE(own_source, rop_Unpack_List_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_List_Tail0_0:
+    ROP_TAIL_PARK_FIRST(own_source);
+    ROP_TAIL_DISPATCH();
+    rop_Unpack_List_list_items2_Copy:
+    IR_PUBLISH_IP();
+    ret3 = _PyRop_ListCopyItems(v, count1, &out2);
+    if (Py_UNLIKELY(ret3 > 0)) {
+        goto rop_Unpack_List_list_items2_Changed;
+    }
+    if (Py_UNLIKELY(ret3 < 0)) {
+        goto rop_Unpack_List_list_items2_Failed;
+    }
+    list_items2_vals = out2;
+    vals = list_items2_vals;
+    goto rop_Unpack_List_Finish;
+    rop_Unpack_List_list_items2_Failed:
+    rop_Unpack_List_Failed:
+    PROCESS_ERROR_AT(RAISE, 203, this_instr);
+    rop_Unpack_List_list_items2_Changed:
+    count2 = (Py_ssize_t)IR_A(ir_word);
+    ret5 = _PyRop_UnpackIterable(v, count2, &out4);
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(ret5 < 0)) {
+        goto rop_Unpack_List_Failed;
+    }
+    vals = out4;
+    goto rop_Unpack_List_Finish;
+}
+IR_OUTLINED_JIT_ENTRY(Cold_Unpack_List_list_items2_Copy)
+#endif
+
+        TARGET(Unpack_List) {
+            // Unpack.List (shared)
+            int opcode = ROP_HANDLER_Unpack_List;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+            INSTRUCTION_STATS(ROP_HANDLER_Unpack_List);
+            PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow v;
+            size_t count;
+            bool exact_list3_is_object;
+            PyObject * exact_list3_o;
+            PyTypeObject * exact_list3_type;
+            PyTypeObject * exact_list3_of;
+            bool exact_list3_exact;
+            PyListObject * list_has_length1_l;
+            size_t list_has_length1_size;
+            bool list_has_length1_same;
+            size_t count1;
+            PyListObject * list_items2_l;
+            size_t list_items2_park;
+            bool list_items2_long;
+            _PyRopItems list_items2_own;
+            PyValue own_source = PyValue_NULL;
+            _PyRopSpan span1;
+            _PyRopItems out2;
+            int ret3;
+            size_t count2;
+            _PyRopItems out4;
+            int ret5;
+            _PyRopItems vals;
+            bool list_has_length;
+            _PyRopItems list_items2_vals;
+            bool list_has_length1_exact_list;
+            v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+            count = (Py_ssize_t)IR_A(ir_word);
+            exact_list3_is_object = PyValue_IsPointerSpace(v);
+            if (exact_list3_is_object) {
+                goto rop_Unpack_List_exact_list3_Object;
+            }
+            goto rop_Unpack_List_exact_list3_No;
+            rop_Unpack_List_exact_list3_Object:
+            exact_list3_o = PyValue_AsKnownObjectBorrow(v);
+            exact_list3_type = ((PyObject *)(exact_list3_o))->ob_type;
+            exact_list3_of = (&PyList_Type);
+            exact_list3_exact = (exact_list3_type == exact_list3_of);
+            list_has_length1_exact_list = exact_list3_exact;
+            rop_Unpack_List_exact_list3_rest:
+            if (list_has_length1_exact_list) {
+                goto rop_Unpack_List_list_has_length1_List;
+            }
+            goto rop_Unpack_List_list_has_length1_No;
+            rop_Unpack_List_list_has_length1_List:
+            list_has_length1_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(v)));
+            list_has_length1_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length1_l))->ob_base.ob_size);
+            list_has_length1_same = (list_has_length1_size == count);
+            list_has_length = list_has_length1_same;
+            rop_Unpack_List_list_has_length1_rest:
+            if (Py_UNLIKELY(!(list_has_length))) {
+                JUMP_TO_PREDICTED(Unpack_Generic);
+            }
+            count1 = (Py_ssize_t)IR_A(ir_word);
+            list_items2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(v)));
+            list_items2_park = ((size_t)(_PY_ROP_PARK));
+            list_items2_long = ((uint64_t)(list_items2_park) < (uint64_t)(count1));
+            if (Py_UNLIKELY(list_items2_long)) {
+                goto rop_Unpack_List_list_items2_Copy;
+            }
+            list_items2_own = _PyRop_ListSpan(list_items2_l, count1);
+            vals = list_items2_own;
+            if (!(ir_word & IR_F_LOCAL_B)) {
+                own_source = IR_HOME_TAKE(home_source, B, 0);
+            }
+            IR_PUBLISH_IP();
+            span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+            _PyRop_PublishItems(&span1, &vals);
+            ROP_TAIL_CLOSE(own_source, rop_Unpack_List_Tail0_0);
+            DISPATCH();
+            rop_Unpack_List_Tail0_0:
+            ROP_TAIL_PARK_FIRST(own_source);
+            ROP_TAIL_DISPATCH();
+            rop_Unpack_List_exact_list3_No:
+            list_has_length1_exact_list = false;
+            goto rop_Unpack_List_exact_list3_rest;
+            rop_Unpack_List_list_has_length1_No:
+            list_has_length = false;
+            goto rop_Unpack_List_list_has_length1_rest;
+            rop_Unpack_List_list_items2_Copy:
+            { rop_in_Cold_Unpack_List_list_items2_Copy *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_List_list_items2_Copy);
+              ir_in->v = v;
+              ir_in->count1 = count1;
+            }
+            IR_OUTLINE_GOTO(Cold_Unpack_List_list_items2_Copy);
+        }
+
+#endif
 
         TARGET(UnpackStar_Iterable) {
             // UnpackStar.Iterable (shared)
@@ -25577,6 +27599,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PROCESS_ERROR_AT(RAISE, 38, this_instr);
         }
 
+#ifdef Py_GIL_DISABLED
+
         TARGET(GetItem_ListIndex_TLL) {
             // GetItem.ListIndex_TLL (inline)
             int opcode = ROP_HANDLER_GetItem_ListIndex_TLL;
@@ -25601,12 +27625,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             size_t list_in_bounds2_index;
             size_t list_in_bounds2_folded;
             bool list_in_bounds2_negative;
+            PyListObject * list_item_ref3_l;
+            size_t list_item_ref3_size;
+            size_t list_item_ref3_index;
+            size_t list_item_ref3_folded;
+            PyListObject * list_item_dup_ft4_l;
+            size_t list_item_dup_ft4_size;
+            bool list_item_dup_ft4_in;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool list_in_bounds2_in;
             PyValue result;
             bool exact_list;
             bool list_in_bounds;
+            PyValue list_item_ref3_z;
+            PyValue list_item_dup_ft4_z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
@@ -25644,10 +27677,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_ListItemRef(l, i, &out1))) {
-                goto rop_GetItem_ListIndex_TLL_Raced;
+            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
+            list_item_ref3_index = _PyRop_IntIndex(i);
+            list_item_ref3_folded = _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size);
+            list_item_dup_ft4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup_ft4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_dup_ft4_l))->ob_base.ob_size);
+            list_item_dup_ft4_in = ((uint64_t)(list_item_ref3_folded) < (uint64_t)(list_item_dup_ft4_size));
+            if (Py_UNLIKELY(!(list_item_dup_ft4_in))) {
+                goto rop_GetItem_ListIndex_TLL_list_item_dup_ft4_Absent;
             }
-            result = out1;
+            if (Py_UNLIKELY(!_PyRop_ListItemTryDup(list_item_dup_ft4_l, list_item_ref3_folded, &out1))) {
+                goto rop_GetItem_ListIndex_TLL_list_item_dup_ft4_Absent;
+            }
+            list_item_dup_ft4_z = out1;
+            list_item_ref3_z = list_item_dup_ft4_z;
+            result = list_item_ref3_z;
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -25659,9 +27704,111 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
             list_in_bounds = list_in_bounds2_in;
             goto rop_GetItem_ListIndex_TLL_list_in_bounds2_rest;
-            rop_GetItem_ListIndex_TLL_Raced:
+            rop_GetItem_ListIndex_TLL_list_item_dup_ft4_Absent:
             JUMP_TO_PREDICTED(GetItem_Generic);
         }
+
+#else
+
+        TARGET(GetItem_ListIndex_TLL) {
+            // GetItem.ListIndex_TLL (inline)
+            int opcode = ROP_HANDLER_GetItem_ListIndex_TLL;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_GetItem_ListIndex_TLL);
+            PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow l;
+            PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow i;
+            bool exact_list1_is_object;
+            PyObject * exact_list1_o;
+            PyTypeObject * exact_list1_type;
+            PyTypeObject * exact_list1_of;
+            bool exact_list1_exact;
+            bool inline_int_key;
+            PyListObject * list_in_bounds2_l;
+            size_t list_in_bounds2_size;
+            size_t list_in_bounds2_index;
+            size_t list_in_bounds2_folded;
+            bool list_in_bounds2_negative;
+            PyListObject * list_item_ref3_l;
+            size_t list_item_ref3_size;
+            size_t list_item_ref3_index;
+            size_t list_item_ref3_folded;
+            PyListObject * list_item_dup4_l;
+            PyValueBorrow list_item_dup4_e;
+            PyValue list_item_dup4_z;
+            PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool list_in_bounds2_in;
+            PyValue result;
+            bool exact_list;
+            bool list_in_bounds;
+            PyValue list_item_ref3_z;
+            assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
+            l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
+            exact_list1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_list1_is_object) {
+                goto rop_GetItem_ListIndex_TLL_exact_list1_Object;
+            }
+            goto rop_GetItem_ListIndex_TLL_exact_list1_No;
+            rop_GetItem_ListIndex_TLL_exact_list1_Object:
+            exact_list1_o = PyValue_AsKnownObjectBorrow(l);
+            exact_list1_type = ((PyObject *)(exact_list1_o))->ob_type;
+            exact_list1_of = (&PyList_Type);
+            exact_list1_exact = (exact_list1_type == exact_list1_of);
+            exact_list = exact_list1_exact;
+            rop_GetItem_ListIndex_TLL_exact_list1_rest:
+            if (Py_UNLIKELY(!(exact_list))) {
+                JUMP_TO_PREDICTED(GetItem_Generic);
+            }
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
+                JUMP_TO_PREDICTED(GetItem_Generic);
+            }
+            list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds2_l))->ob_base.ob_size);
+            list_in_bounds2_index = _PyRop_IntIndex(i);
+            list_in_bounds2_folded = _PyRop_FoldFromEnd(list_in_bounds2_index, list_in_bounds2_size);
+            list_in_bounds2_negative = ((int64_t)(list_in_bounds2_folded) < (int64_t)(0));
+            if (list_in_bounds2_negative) {
+                goto rop_GetItem_ListIndex_TLL_list_in_bounds2_Out;
+            }
+            goto rop_GetItem_ListIndex_TLL_list_in_bounds2_Front;
+            rop_GetItem_ListIndex_TLL_list_in_bounds2_Out:
+            list_in_bounds = false;
+            rop_GetItem_ListIndex_TLL_list_in_bounds2_rest:
+            if (Py_UNLIKELY(!(list_in_bounds))) {
+                JUMP_TO_PREDICTED(GetItem_Generic);
+            }
+            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
+            list_item_ref3_index = _PyRop_IntIndex(i);
+            list_item_ref3_folded = _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size);
+            list_item_dup4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup4_e = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_item_dup4_l))->ob_item)[list_item_ref3_folded]);
+            list_item_dup4_z = PyValue_DUP(list_item_dup4_e);
+            list_item_ref3_z = list_item_dup4_z;
+            result = list_item_ref3_z;
+            assert(PyValue_IsNull(*home_dst));
+            IR_HOME_WRITE(home_dst, A, 0, result);
+            _PyValue_CheckHome(*home_dst);
+            DISPATCH();
+            rop_GetItem_ListIndex_TLL_exact_list1_No:
+            exact_list = false;
+            goto rop_GetItem_ListIndex_TLL_exact_list1_rest;
+            rop_GetItem_ListIndex_TLL_list_in_bounds2_Front:
+            list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
+            list_in_bounds = list_in_bounds2_in;
+            goto rop_GetItem_ListIndex_TLL_list_in_bounds2_rest;
+        }
+
+#endif
+
+#ifdef Py_GIL_DISABLED
 
         TARGET(GetItem_ListIndex_LLL) {
             // GetItem.ListIndex_LLL (inline)
@@ -25687,6 +27834,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             size_t list_in_bounds2_index;
             size_t list_in_bounds2_folded;
             bool list_in_bounds2_negative;
+            PyListObject * list_item_ref3_l;
+            size_t list_item_ref3_size;
+            size_t list_item_ref3_index;
+            size_t list_item_ref3_folded;
+            PyListObject * list_item_dup_ft4_l;
+            size_t list_item_dup_ft4_size;
+            bool list_item_dup_ft4_in;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -25694,6 +27848,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValue result;
             bool exact_list;
             bool list_in_bounds;
+            PyValue list_item_ref3_z;
+            PyValue list_item_dup_ft4_z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
@@ -25731,10 +27887,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_ListItemRef(l, i, &out1))) {
-                goto rop_GetItem_ListIndex_LLL_Raced;
+            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
+            list_item_ref3_index = _PyRop_IntIndex(i);
+            list_item_ref3_folded = _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size);
+            list_item_dup_ft4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup_ft4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_dup_ft4_l))->ob_base.ob_size);
+            list_item_dup_ft4_in = ((uint64_t)(list_item_ref3_folded) < (uint64_t)(list_item_dup_ft4_size));
+            if (Py_UNLIKELY(!(list_item_dup_ft4_in))) {
+                goto rop_GetItem_ListIndex_LLL_list_item_dup_ft4_Absent;
             }
-            result = out1;
+            if (Py_UNLIKELY(!_PyRop_ListItemTryDup(list_item_dup_ft4_l, list_item_ref3_folded, &out1))) {
+                goto rop_GetItem_ListIndex_LLL_list_item_dup_ft4_Absent;
+            }
+            list_item_dup_ft4_z = out1;
+            list_item_ref3_z = list_item_dup_ft4_z;
+            result = list_item_ref3_z;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -25751,9 +27919,117 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
             list_in_bounds = list_in_bounds2_in;
             goto rop_GetItem_ListIndex_LLL_list_in_bounds2_rest;
-            rop_GetItem_ListIndex_LLL_Raced:
+            rop_GetItem_ListIndex_LLL_list_item_dup_ft4_Absent:
             JUMP_TO_PREDICTED(GetItem_Generic);
         }
+
+#else
+
+        TARGET(GetItem_ListIndex_LLL) {
+            // GetItem.ListIndex_LLL (inline)
+            int opcode = ROP_HANDLER_GetItem_ListIndex_LLL;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_GetItem_ListIndex_LLL);
+            PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow l;
+            PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow i;
+            bool exact_list1_is_object;
+            PyObject * exact_list1_o;
+            PyTypeObject * exact_list1_type;
+            PyTypeObject * exact_list1_of;
+            bool exact_list1_exact;
+            bool inline_int_key;
+            PyListObject * list_in_bounds2_l;
+            size_t list_in_bounds2_size;
+            size_t list_in_bounds2_index;
+            size_t list_in_bounds2_folded;
+            bool list_in_bounds2_negative;
+            PyListObject * list_item_ref3_l;
+            size_t list_item_ref3_size;
+            size_t list_item_ref3_index;
+            size_t list_item_ref3_folded;
+            PyListObject * list_item_dup4_l;
+            PyValueBorrow list_item_dup4_e;
+            PyValue list_item_dup4_z;
+            PyValue old_dst;
+            PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool list_in_bounds2_in;
+            PyValue result;
+            bool exact_list;
+            bool list_in_bounds;
+            PyValue list_item_ref3_z;
+            assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C));
+            l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
+            exact_list1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_list1_is_object) {
+                goto rop_GetItem_ListIndex_LLL_exact_list1_Object;
+            }
+            goto rop_GetItem_ListIndex_LLL_exact_list1_No;
+            rop_GetItem_ListIndex_LLL_exact_list1_Object:
+            exact_list1_o = PyValue_AsKnownObjectBorrow(l);
+            exact_list1_type = ((PyObject *)(exact_list1_o))->ob_type;
+            exact_list1_of = (&PyList_Type);
+            exact_list1_exact = (exact_list1_type == exact_list1_of);
+            exact_list = exact_list1_exact;
+            rop_GetItem_ListIndex_LLL_exact_list1_rest:
+            if (Py_UNLIKELY(!(exact_list))) {
+                JUMP_TO_PREDICTED(GetItem_Generic);
+            }
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
+                JUMP_TO_PREDICTED(GetItem_Generic);
+            }
+            list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds2_l))->ob_base.ob_size);
+            list_in_bounds2_index = _PyRop_IntIndex(i);
+            list_in_bounds2_folded = _PyRop_FoldFromEnd(list_in_bounds2_index, list_in_bounds2_size);
+            list_in_bounds2_negative = ((int64_t)(list_in_bounds2_folded) < (int64_t)(0));
+            if (list_in_bounds2_negative) {
+                goto rop_GetItem_ListIndex_LLL_list_in_bounds2_Out;
+            }
+            goto rop_GetItem_ListIndex_LLL_list_in_bounds2_Front;
+            rop_GetItem_ListIndex_LLL_list_in_bounds2_Out:
+            list_in_bounds = false;
+            rop_GetItem_ListIndex_LLL_list_in_bounds2_rest:
+            if (Py_UNLIKELY(!(list_in_bounds))) {
+                JUMP_TO_PREDICTED(GetItem_Generic);
+            }
+            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
+            list_item_ref3_index = _PyRop_IntIndex(i);
+            list_item_ref3_folded = _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size);
+            list_item_dup4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup4_e = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_item_dup4_l))->ob_item)[list_item_ref3_folded]);
+            list_item_dup4_z = PyValue_DUP(list_item_dup4_e);
+            list_item_ref3_z = list_item_dup4_z;
+            result = list_item_ref3_z;
+            old_dst = IR_HOME_LOAD(home_dst, A, 0);
+            IR_HOME_WRITE(home_dst, A, 0, result);
+            _PyValue_CheckHome(*home_dst);
+            ROP_TAIL_CLOSE(old_dst, rop_GetItem_ListIndex_LLL_Tail0_0);
+            DISPATCH();
+            rop_GetItem_ListIndex_LLL_Tail0_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(old_dst);
+            ROP_TAIL_DISPATCH();
+            rop_GetItem_ListIndex_LLL_exact_list1_No:
+            exact_list = false;
+            goto rop_GetItem_ListIndex_LLL_exact_list1_rest;
+            rop_GetItem_ListIndex_LLL_list_in_bounds2_Front:
+            list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
+            list_in_bounds = list_in_bounds2_in;
+            goto rop_GetItem_ListIndex_LLL_list_in_bounds2_rest;
+        }
+
+#endif
+
+#ifdef Py_GIL_DISABLED
 
         TARGET(GetItem_ListIndex) {
             // GetItem.ListIndex (inline)
@@ -25779,6 +28055,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             size_t list_in_bounds2_index;
             size_t list_in_bounds2_folded;
             bool list_in_bounds2_negative;
+            PyListObject * list_item_ref3_l;
+            size_t list_item_ref3_size;
+            size_t list_item_ref3_index;
+            size_t list_item_ref3_folded;
+            PyListObject * list_item_dup_ft4_l;
+            size_t list_item_dup_ft4_size;
+            bool list_item_dup_ft4_in;
             PyValue out1;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
@@ -25787,6 +28070,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValue result;
             bool exact_list;
             bool list_in_bounds;
+            PyValue list_item_ref3_z;
+            PyValue list_item_dup_ft4_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             exact_list1_is_object = PyValue_IsPointerSpace(l);
@@ -25823,10 +28108,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_ListItemRef(l, i, &out1))) {
-                goto rop_GetItem_ListIndex_Raced;
+            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
+            list_item_ref3_index = _PyRop_IntIndex(i);
+            list_item_ref3_folded = _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size);
+            list_item_dup_ft4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup_ft4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_dup_ft4_l))->ob_base.ob_size);
+            list_item_dup_ft4_in = ((uint64_t)(list_item_ref3_folded) < (uint64_t)(list_item_dup_ft4_size));
+            if (Py_UNLIKELY(!(list_item_dup_ft4_in))) {
+                goto rop_GetItem_ListIndex_list_item_dup_ft4_Absent;
             }
-            result = out1;
+            if (Py_UNLIKELY(!_PyRop_ListItemTryDup(list_item_dup_ft4_l, list_item_ref3_folded, &out1))) {
+                goto rop_GetItem_ListIndex_list_item_dup_ft4_Absent;
+            }
+            list_item_dup_ft4_z = out1;
+            list_item_ref3_z = list_item_dup_ft4_z;
+            result = list_item_ref3_z;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
             }
@@ -25858,9 +28155,130 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
             list_in_bounds = list_in_bounds2_in;
             goto rop_GetItem_ListIndex_list_in_bounds2_rest;
-            rop_GetItem_ListIndex_Raced:
+            rop_GetItem_ListIndex_list_item_dup_ft4_Absent:
             JUMP_TO_PREDICTED(GetItem_Generic);
         }
+
+#else
+
+        TARGET(GetItem_ListIndex) {
+            // GetItem.ListIndex (inline)
+            int opcode = ROP_HANDLER_GetItem_ListIndex;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_GetItem_ListIndex);
+            PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow l;
+            PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow i;
+            bool exact_list1_is_object;
+            PyObject * exact_list1_o;
+            PyTypeObject * exact_list1_type;
+            PyTypeObject * exact_list1_of;
+            bool exact_list1_exact;
+            bool inline_int_key;
+            PyListObject * list_in_bounds2_l;
+            size_t list_in_bounds2_size;
+            size_t list_in_bounds2_index;
+            size_t list_in_bounds2_folded;
+            bool list_in_bounds2_negative;
+            PyListObject * list_item_ref3_l;
+            size_t list_item_ref3_size;
+            size_t list_item_ref3_index;
+            size_t list_item_ref3_folded;
+            PyListObject * list_item_dup4_l;
+            PyValueBorrow list_item_dup4_e;
+            PyValue list_item_dup4_z;
+            PyValue own_obj = PyValue_NULL;
+            PyValue old_dst;
+            PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool list_in_bounds2_in;
+            PyValue result;
+            bool exact_list;
+            bool list_in_bounds;
+            PyValue list_item_ref3_z;
+            l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
+            exact_list1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_list1_is_object) {
+                goto rop_GetItem_ListIndex_exact_list1_Object;
+            }
+            goto rop_GetItem_ListIndex_exact_list1_No;
+            rop_GetItem_ListIndex_exact_list1_Object:
+            exact_list1_o = PyValue_AsKnownObjectBorrow(l);
+            exact_list1_type = ((PyObject *)(exact_list1_o))->ob_type;
+            exact_list1_of = (&PyList_Type);
+            exact_list1_exact = (exact_list1_type == exact_list1_of);
+            exact_list = exact_list1_exact;
+            rop_GetItem_ListIndex_exact_list1_rest:
+            if (Py_UNLIKELY(!(exact_list))) {
+                JUMP_TO_PREDICTED(GetItem_Generic);
+            }
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
+                JUMP_TO_PREDICTED(GetItem_Generic);
+            }
+            list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_in_bounds2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_in_bounds2_l))->ob_base.ob_size);
+            list_in_bounds2_index = _PyRop_IntIndex(i);
+            list_in_bounds2_folded = _PyRop_FoldFromEnd(list_in_bounds2_index, list_in_bounds2_size);
+            list_in_bounds2_negative = ((int64_t)(list_in_bounds2_folded) < (int64_t)(0));
+            if (list_in_bounds2_negative) {
+                goto rop_GetItem_ListIndex_list_in_bounds2_Out;
+            }
+            goto rop_GetItem_ListIndex_list_in_bounds2_Front;
+            rop_GetItem_ListIndex_list_in_bounds2_Out:
+            list_in_bounds = false;
+            rop_GetItem_ListIndex_list_in_bounds2_rest:
+            if (Py_UNLIKELY(!(list_in_bounds))) {
+                JUMP_TO_PREDICTED(GetItem_Generic);
+            }
+            list_item_ref3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_ref3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_ref3_l))->ob_base.ob_size);
+            list_item_ref3_index = _PyRop_IntIndex(i);
+            list_item_ref3_folded = _PyRop_FoldFromEnd(list_item_ref3_index, list_item_ref3_size);
+            list_item_dup4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_item_dup4_e = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_item_dup4_l))->ob_item)[list_item_ref3_folded]);
+            list_item_dup4_z = PyValue_DUP(list_item_dup4_e);
+            list_item_ref3_z = list_item_dup4_z;
+            result = list_item_ref3_z;
+            if (!(ir_word & IR_F_LOCAL_B)) {
+                own_obj = IR_HOME_TAKE(home_obj, B, 0);
+            }
+            if (!(ir_word & IR_F_LOCAL_C)) {
+                IR_HOME_WRITE(home_key, C, 0, PyValue_NULL);
+            }
+            old_dst = IR_HOME_LOAD(home_dst, A, 0);
+            IR_HOME_WRITE(home_dst, A, 0, result);
+            _PyValue_CheckHome(*home_dst);
+            ROP_TAIL_CLOSE(own_obj, rop_GetItem_ListIndex_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_GetItem_ListIndex_Tail0_1);
+            DISPATCH();
+            rop_GetItem_ListIndex_Tail0_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_obj);
+            goto rop_GetItem_ListIndex_Tail0_Rest1;
+            rop_GetItem_ListIndex_Tail0_1:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(old_dst);
+            goto rop_GetItem_ListIndex_Tail0_Rest2;
+            rop_GetItem_ListIndex_Tail0_Rest1:
+            ROP_TAIL_PARK(old_dst);
+            rop_GetItem_ListIndex_Tail0_Rest2:
+            ROP_TAIL_DISPATCH();
+            rop_GetItem_ListIndex_exact_list1_No:
+            exact_list = false;
+            goto rop_GetItem_ListIndex_exact_list1_rest;
+            rop_GetItem_ListIndex_list_in_bounds2_Front:
+            list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
+            list_in_bounds = list_in_bounds2_in;
+            goto rop_GetItem_ListIndex_list_in_bounds2_rest;
+        }
+
+#endif
 
         TARGET(GetItem_TupleIndex_TTL) {
             // GetItem.TupleIndex_TTL (inline)
@@ -28294,6 +30712,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             IR_OUTLINE_GOTO(Cold_IterOpen_GenMethod_Failed);
         }
 
+#ifdef Py_GIL_DISABLED
+
         TARGET(ForIter_List) {
             // ForIter.List (inline)
             int opcode = ROP_HANDLER_ForIter_List;
@@ -28305,51 +30725,90 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_List);
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
-            bool exact_list_iter;
+            bool exact_list4_is_object;
+            PyObject * exact_list4_o;
+            PyTypeObject * exact_list4_type;
+            PyTypeObject * exact_list4_of;
+            bool exact_list4_exact;
+            PyListObject * exact_list_iter_ft1_l;
+            bool exact_list_iter_ft1_here;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
             PyValueBorrow pair_cursor_v;
-            PyListObject * list_step1_l;
-            size_t list_step1_i;
-            size_t list_step1_size;
-            bool list_step1_in;
+            PyListObject * list_step2_l;
+            size_t list_step2_i;
+            size_t list_step2_size;
+            bool list_step2_in;
+            PyListObject * list_item_dup_ft3_l;
+            size_t list_item_dup_ft3_size;
+            bool list_item_dup_ft3_in;
             PyValue out1;
-            size_t list_step1_j;
-            PyValue list_step1_next;
+            size_t list_step2_j;
+            PyValue list_step2_next;
             PyValue arg2;
             PyValue arg3;
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
-            PyValue list_step1_none;
+            PyValue list_step2_none;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue iv;
             PyValue nc;
             PyValue ev;
-            PyValue list_step1_v;
+            bool exact_list_iter;
+            PyValue list_step2_v;
+            PyValue list_item_dup_ft3_z;
+            bool exact_list_iter_ft1_exact;
             r = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-            exact_list_iter = _PyRop_ExactListIter(r);
+            exact_list4_is_object = PyValue_IsPointerSpace(r);
+            if (exact_list4_is_object) {
+                goto rop_ForIter_List_exact_list4_Object;
+            }
+            goto rop_ForIter_List_exact_list4_No;
+            rop_ForIter_List_exact_list4_Object:
+            exact_list4_o = PyValue_AsKnownObjectBorrow(r);
+            exact_list4_type = ((PyObject *)(exact_list4_o))->ob_type;
+            exact_list4_of = (&PyList_Type);
+            exact_list4_exact = (exact_list4_type == exact_list4_of);
+            exact_list_iter_ft1_exact = exact_list4_exact;
+            rop_ForIter_List_exact_list4_rest:
+            if (exact_list_iter_ft1_exact) {
+                goto rop_ForIter_List_exact_list_iter_ft1_List;
+            }
+            goto rop_ForIter_List_exact_list_iter_ft1_No;
+            rop_ForIter_List_exact_list_iter_ft1_List:
+            exact_list_iter_ft1_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(r)));
+            exact_list_iter_ft1_here = _PyRop_ListStepsHere(exact_list_iter_ft1_l);
+            exact_list_iter = exact_list_iter_ft1_here;
+            rop_ForIter_List_exact_list_iter_ft1_rest:
             if (Py_UNLIKELY(!(exact_list_iter))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
             pair_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
-            list_step1_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(r)));
-            list_step1_i = PyValue_UntagIndex(pair_cursor_v);
-            list_step1_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_step1_l))->ob_base.ob_size);
-            list_step1_in = ((uint64_t)(list_step1_i) < (uint64_t)(list_step1_size));
-            if (list_step1_in) {
-                goto rop_ForIter_List_list_step1_Item;
+            list_step2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(r)));
+            list_step2_i = PyValue_UntagIndex(pair_cursor_v);
+            list_step2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_step2_l))->ob_base.ob_size);
+            list_step2_in = ((uint64_t)(list_step2_i) < (uint64_t)(list_step2_size));
+            if (list_step2_in) {
+                goto rop_ForIter_List_list_step2_Item;
             }
-            goto rop_ForIter_List_list_step1_End;
-            rop_ForIter_List_list_step1_Item:
-            if (Py_UNLIKELY(!_PyRop_ListStepItem(r, list_step1_i, &out1))) {
-                goto rop_ForIter_List_list_step1_Raced;
+            goto rop_ForIter_List_list_step2_End;
+            rop_ForIter_List_list_step2_Item:
+            list_item_dup_ft3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(r)));
+            list_item_dup_ft3_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_item_dup_ft3_l))->ob_base.ob_size);
+            list_item_dup_ft3_in = ((uint64_t)(list_step2_i) < (uint64_t)(list_item_dup_ft3_size));
+            if (Py_UNLIKELY(!(list_item_dup_ft3_in))) {
+                goto rop_ForIter_List_list_item_dup_ft3_Absent;
             }
-            list_step1_v = out1;
-            list_step1_j = ((size_t)(list_step1_i) + (size_t)(1));
-            list_step1_next = PyValue_TagIndex(list_step1_j);
-            arg2 = list_step1_v;
-            arg3 = list_step1_next;
+            if (Py_UNLIKELY(!_PyRop_ListItemTryDup(list_item_dup_ft3_l, list_step2_i, &out1))) {
+                goto rop_ForIter_List_list_item_dup_ft3_Absent;
+            }
+            list_item_dup_ft3_z = out1;
+            list_step2_v = list_item_dup_ft3_z;
+            list_step2_j = ((size_t)(list_step2_i) + (size_t)(1));
+            list_step2_next = PyValue_TagIndex(list_step2_j);
+            arg2 = list_step2_v;
+            arg3 = list_step2_next;
             iv = arg2;
             nc = arg3;
             old_item = IR_HOME_LOAD(home_item, A, 0);
@@ -28373,9 +30832,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             ROP_TAIL_PARK(old_pair_cursor);
             rop_ForIter_List_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
-            rop_ForIter_List_list_step1_End:
-            list_step1_none = _PyRop_None();
-            ev = list_step1_none;
+            rop_ForIter_List_exact_list4_No:
+            exact_list_iter_ft1_exact = false;
+            goto rop_ForIter_List_exact_list4_rest;
+            rop_ForIter_List_exact_list_iter_ft1_No:
+            exact_list_iter = false;
+            goto rop_ForIter_List_exact_list_iter_ft1_rest;
+            rop_ForIter_List_list_step2_End:
+            list_step2_none = _PyRop_None();
+            ev = list_step2_none;
             own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
             own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
             ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_List_Tail1_0);
@@ -28400,9 +30865,144 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             ROP_TAIL_PARK(ev);
             rop_ForIter_List_Tail1_Rest3:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_ForIter_List_list_step1_Raced:
+            rop_ForIter_List_list_item_dup_ft3_Absent:
             JUMP_TO_PREDICTED(ForIter_Generic);
         }
+
+#else
+
+        TARGET(ForIter_List) {
+            // ForIter.List (inline)
+            int opcode = ROP_HANDLER_ForIter_List;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_ForIter_List);
+            PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow r;
+            bool exact_list4_is_object;
+            PyObject * exact_list4_o;
+            PyTypeObject * exact_list4_type;
+            PyTypeObject * exact_list4_of;
+            bool exact_list4_exact;
+            PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+            PyValueBorrow pair_cursor_v;
+            PyListObject * list_step2_l;
+            size_t list_step2_i;
+            size_t list_step2_size;
+            bool list_step2_in;
+            PyListObject * list_item_dup3_l;
+            PyValueBorrow list_item_dup3_e;
+            PyValue list_item_dup3_z;
+            size_t list_step2_j;
+            PyValue list_step2_next;
+            PyValue arg1;
+            PyValue arg2;
+            PyValue old_item;
+            PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+            PyValue old_pair_cursor;
+            PyValue list_step2_none;
+            PyValue own_pair_receiver = PyValue_NULL;
+            PyValue own_pair_cursor = PyValue_NULL;
+            PyValue iv;
+            PyValue nc;
+            PyValue ev;
+            bool exact_list_iter;
+            PyValue list_step2_v;
+            bool exact_list_iter1_exact;
+            r = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            exact_list4_is_object = PyValue_IsPointerSpace(r);
+            if (exact_list4_is_object) {
+                goto rop_ForIter_List_exact_list4_Object;
+            }
+            goto rop_ForIter_List_exact_list4_No;
+            rop_ForIter_List_exact_list4_Object:
+            exact_list4_o = PyValue_AsKnownObjectBorrow(r);
+            exact_list4_type = ((PyObject *)(exact_list4_o))->ob_type;
+            exact_list4_of = (&PyList_Type);
+            exact_list4_exact = (exact_list4_type == exact_list4_of);
+            exact_list_iter1_exact = exact_list4_exact;
+            rop_ForIter_List_exact_list4_rest:
+            exact_list_iter = exact_list_iter1_exact;
+            if (Py_UNLIKELY(!(exact_list_iter))) {
+                JUMP_TO_PREDICTED(ForIter_Generic);
+            }
+            pair_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
+            list_step2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(r)));
+            list_step2_i = PyValue_UntagIndex(pair_cursor_v);
+            list_step2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_step2_l))->ob_base.ob_size);
+            list_step2_in = ((uint64_t)(list_step2_i) < (uint64_t)(list_step2_size));
+            if (list_step2_in) {
+                goto rop_ForIter_List_list_step2_Item;
+            }
+            goto rop_ForIter_List_list_step2_End;
+            rop_ForIter_List_list_step2_Item:
+            list_item_dup3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(r)));
+            list_item_dup3_e = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_item_dup3_l))->ob_item)[list_step2_i]);
+            list_item_dup3_z = PyValue_DUP(list_item_dup3_e);
+            list_step2_v = list_item_dup3_z;
+            list_step2_j = ((size_t)(list_step2_i) + (size_t)(1));
+            list_step2_next = PyValue_TagIndex(list_step2_j);
+            arg1 = list_step2_v;
+            arg2 = list_step2_next;
+            iv = arg1;
+            nc = arg2;
+            old_item = IR_HOME_LOAD(home_item, A, 0);
+            old_pair_cursor = IR_HOME_LOAD(home_pair_cursor, B, 1);
+            IR_HOME_WRITE(home_item, A, 0, iv);
+            _PyValue_CheckHome(*home_item);
+            IR_HOME_WRITE(home_pair_cursor, B, 1, nc);
+            _PyValue_CheckTemp(*home_pair_cursor);
+            ROP_TAIL_CLOSE(old_item, rop_ForIter_List_Tail0_0);
+            ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_List_Tail0_1);
+            DISPATCH();
+            rop_ForIter_List_Tail0_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(old_item);
+            goto rop_ForIter_List_Tail0_Rest1;
+            rop_ForIter_List_Tail0_1:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(old_pair_cursor);
+            goto rop_ForIter_List_Tail0_Rest2;
+            rop_ForIter_List_Tail0_Rest1:
+            ROP_TAIL_PARK(old_pair_cursor);
+            rop_ForIter_List_Tail0_Rest2:
+            ROP_TAIL_DISPATCH();
+            rop_ForIter_List_exact_list4_No:
+            exact_list_iter1_exact = false;
+            goto rop_ForIter_List_exact_list4_rest;
+            rop_ForIter_List_list_step2_End:
+            list_step2_none = _PyRop_None();
+            ev = list_step2_none;
+            own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
+            own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
+            ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_List_Tail1_0);
+            ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_List_Tail1_1);
+            ROP_TAIL_CLOSE(ev, rop_ForIter_List_Tail1_2);
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_ForIter_List_Tail1_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_pair_receiver);
+            goto rop_ForIter_List_Tail1_Rest1;
+            rop_ForIter_List_Tail1_1:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_pair_cursor);
+            goto rop_ForIter_List_Tail1_Rest2;
+            rop_ForIter_List_Tail1_2:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(ev);
+            goto rop_ForIter_List_Tail1_Rest3;
+            rop_ForIter_List_Tail1_Rest1:
+            ROP_TAIL_PARK(own_pair_cursor);
+            rop_ForIter_List_Tail1_Rest2:
+            ROP_TAIL_PARK(ev);
+            rop_ForIter_List_Tail1_Rest3:
+            ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+        }
+
+#endif
 
         TARGET(ForIter_Tuple) {
             // ForIter.Tuple (inline)

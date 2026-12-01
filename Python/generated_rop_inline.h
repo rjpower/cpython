@@ -416,6 +416,8 @@ static_assert(_Generic(((_PyGlobalRecipe *)0)->index, uint32_t: 1, default: 0),
               "layout GlobalRecipe.index: _PyGlobalRecipe.index is not uint32_t");
 
 /* The constants with one value in every build (`const ... = N`) */
+static_assert((_PY_ROP_PARK) == 16,
+              "const obj.SpanPark: _PY_ROP_PARK is not 16");
 static_assert((Py_TPFLAGS_HEAPTYPE) == 512,
               "const obj.HeapTypeFlag: Py_TPFLAGS_HEAPTYPE is not 512");
 static_assert((Py_TPFLAGS_TYPE_SUBCLASS) == 2147483648,
@@ -452,8 +454,8 @@ static Py_ALWAYS_INLINE bool _PyRop_NotPythonCallable(PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_PyCallableEx(PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_NotPyCallableEx(PyValueBorrow);
 static Py_ALWAYS_INLINE int _PyRop_UnpackIterable(PyValueBorrow, size_t, _PyRopItems *);
-static Py_ALWAYS_INLINE _PyRopItems _PyRop_UnpackTuple(PyValueBorrow, size_t);
-static Py_ALWAYS_INLINE int _PyRop_UnpackList(PyValueBorrow, size_t, _PyRopItems *);
+static Py_ALWAYS_INLINE _PyRopItems _PyRop_TupleItemsHeld(PyValueBorrow, size_t);
+static Py_ALWAYS_INLINE int _PyRop_ListCopyItems(PyValueBorrow, size_t, _PyRopItems *);
 static Py_ALWAYS_INLINE int _PyRop_UnpackStar(PyValueBorrow, uint16_t, _PyRopItems *);
 static Py_ALWAYS_INLINE PyValue PyValue_FromDouble(double);
 #ifdef __clang__

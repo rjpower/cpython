@@ -85,7 +85,7 @@ from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, Effect, Han
 from rop_cgen import TOKENS, Unsupported, c_type, row_signature, value_span
 from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
 from rop_eval_table import INTEGERS, result_c_type, test_c
-from rop_model import (RESULT_CASE, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
+from rop_model import (RESULT_CASE, Build, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
                        InlineKind, Layout, LayoutField, LayoutRef, LayoutType, PtrKind, ScalarType,
                        SchemaType, Type, WordKind, WrapType)
 import rop_layouts
@@ -976,7 +976,8 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
                              pure=op.name in PURE_BUILTINS,
                              new_frame=op.name == FRAME_ALLOCATE))
     for x in program.externs.values():
-        if x.kind is RowKind.constant:
+        # The free-threaded build compiles tracing out
+        if x.kind is RowKind.constant or x.build is Build.free_threaded:
             continue
         name = row_op_name(x)
         effects = x.contract.effect_set

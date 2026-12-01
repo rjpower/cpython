@@ -11,7 +11,8 @@
    body changes a field for the next iteration.
 
    A store that gives the field's old owner, where the trace knows the
-   borrowed load the field still holds, names that load as its keeper: its
+   load (borrowed or uncounted) the field still holds, names it as its
+   keeper: its
    result is the load's word with the field's count (FACTS, ROOTS), which
    pass 7 checks.
 

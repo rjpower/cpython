@@ -75,13 +75,13 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, _PyTraceRef v, uint3
 }
 
 /* A pair d = own.Dup s ... own.Close d whose s holds in between: both go
- * and d becomes s.  A borrowed s holds while its keeper chain does; an
- * owned s while nothing takes it, no retirement or binder may close or
- * move it from a frame's slot, and no flush has stored d, and a
- * snapshot home of d becomes a counted home of s (the commit's DUP), since
- * s keeps its one count where it is.  d has one consumer, the close, nothing names it after the close,
- * no continuation before it disposes of it, and the pair lies on one side
- * of the loop header. */
+ * and d becomes s.  A borrowed s holds while its keeper chain does.  An
+ * owned s holds while nothing takes it and no retirement or binder may
+ * close or move it from a frame's slot; no flush may have stored d, and a
+ * snapshot home of d becomes a counted home of s (the commit's DUP),
+ * since s keeps its one count where it is.  d has one consumer, the
+ * close, nothing names it after the close, no continuation before it
+ * disposes of it, and the pair lies on one side of the loop header. */
 static int
 cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves,
             uint32_t dup)

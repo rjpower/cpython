@@ -389,10 +389,14 @@ word_of(compiler *c, _PyTraceRef r)
     return emit_pure(c, ri->box, _PyTRACE_REP_NONE, _PyTRACE_OWN_UNCOUNTED, 0, 0, &r, 1);
 }
 
-/* The kind of the word that home value r is or stands for */
+/* The kind of the word that home value r is or stands for (a home with no
+ * value, a temporary a binder moved, is kind_of's) */
 static uint8_t
 home_kind(compiler *c, _PyTraceRef r)
 {
+    if (r >= c->ir->nins) {
+        return kind_of(c, r);
+    }
     const _PyTraceRepInfo *ri = _PyTraceIR_RepInfo(c->ir->ins[r].rep);
     return ri != NULL ? ri->kind : kind_of(c, r);
 }

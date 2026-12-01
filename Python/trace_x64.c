@@ -1787,6 +1787,193 @@ cmp_word(compiler *c, int r, uint64_t w)
     rr(c, 0x39, R11, r);
 }
 
+/* r10 = a and r11 = b, each loaded into its own scratch (shift()) */
+static void
+scratch_pair(compiler *c, _PyTraceRef a, _PyTraceRef b)
+{
+    mov_rr(c, R10, use_gpr(c, a, R10));
+    mov_rr(c, R11, use_gpr(c, b, R11));
+}
+
+/* The int51s of r10 and r11, unscaled and divided as C does: r10 the
+ * truncated quotient, rdx the remainder, r11 the divisor.  idiv needs rax
+ * and rdx: rax is swapped with r10 around it and rdx pushed, so the caller
+ * pops rdx before it leaves or exits.  int51 division does not trap. */
+static void
+divide_scratch(compiler *c)
+{
+    shift_imm(c, 7, R10, Py_INT_SHIFT);
+    shift_imm(c, 7, R11, Py_INT_SHIFT);
+    push(c, RDX);
+    rr(c, 0x87, R10, RAX);          // xchg rax, r10
+    byte(c, 0x48);                  // cqo
+    byte(c, 0x99);
+    rex(c, 1, 0, 0, R11, 0);        // idiv r11
+    byte(c, 0xF7);
+    modrm_rr(c, 7, R11);
+    rr(c, 0x87, R10, RAX);
+}
+
+/* The rows of lib/arith.rop whose C needs idiv or a variable-count shift,
+ * arith.FoldFromEnd and val.CursorIsVacant: the instructions of their C
+ * definitions, which test_trace_backend compares them with.  Every
+ * unfollowed case leaves through the one exit, taken with nothing pushed. */
+static void
+lower_scaled(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    const _PyTraceIR *ir = c->ir;
+    switch (ins->op) {
+        case _PyTRACE_OP_arith_FoldFromEnd: {
+            _PyTraceV_arith_FoldFromEnd v = _PyTraceV_arith_FoldFromEnd_of(ir, k);
+            scratch_pair(c, v.i, v.n);
+            rr(c, 0x01, R10, R11);          // add r11, r10
+            rr(c, 0x85, R10, R10);          // test r10, r10
+            cmov(c, CC_S, R10, R11);
+            int dst = def_reg(c, k);
+            mov_rr(c, dst, R10);
+            def_done(c, k, dst);
+            return;
+        }
+        case _PyTRACE_OP_val_CursorIsVacant: {
+            _PyTraceV_val_CursorIsVacant v = _PyTraceV_val_CursorIsVacant_of(ir, k);
+            int r = use_gpr(c, v.c, R10);
+            rr(c, 0x85, r, r);              // PyValue_NULL_BITS is 0
+            test_done(c, k, CC_E);
+            return;
+        }
+        case _PyTRACE_OP_arith_FloorDivChecked: {
+            /* The quotient less one when the remainder is nonzero and its
+             * sign (the dividend's) differs from the divisor's; a zero
+             * divisor and the one quotient outside int51 exit */
+            _PyTraceV_arith_FloorDivChecked v = _PyTraceV_arith_FloorDivChecked_of(ir, k);
+            int exit = case_exit(c, k, v.ncase);
+            if (exit < 0) {
+                return;
+            }
+            scratch_pair(c, v.a, v.b);
+            rr(c, 0x85, R11, R11);
+            jcc(c, CC_E, exit);
+            divide_scratch(c);
+            int exact = new_label(c);
+            rr(c, 0x85, RDX, RDX);
+            jcc(c, CC_E, exact);
+            rr(c, 0x31, R11, RDX);          // xor rdx, r11
+            jcc(c, CC_NS, exact);
+            alu_imm(c, 5, R10, 1);
+            bind(c, exact);
+            pop(c, RDX);
+            mov_rr(c, R11, R10);
+            shift_imm(c, 4, R11, Py_INT_SHIFT);
+            shift_imm(c, 7, R11, Py_INT_SHIFT);
+            rr(c, 0x39, R10, R11);          // cmp r11, r10
+            jcc(c, CC_NE, exit);
+            break;
+        }
+        case _PyTRACE_OP_arith_ModScaled: {
+            /* The remainder plus the divisor when it is nonzero and the
+             * signs differ; a zero divisor exits */
+            _PyTraceV_arith_ModScaled v = _PyTraceV_arith_ModScaled_of(ir, k);
+            int exit = case_exit(c, k, v.ncase);
+            if (exit < 0) {
+                return;
+            }
+            scratch_pair(c, v.a, v.b);
+            rr(c, 0x85, R11, R11);
+            jcc(c, CC_E, exit);
+            divide_scratch(c);
+            int done = new_label(c);
+            rr(c, 0x85, RDX, RDX);
+            jcc(c, CC_E, done);
+            mov_rr(c, R10, RDX);
+            rr(c, 0x31, R11, R10);          // xor r10, r11
+            jcc(c, CC_NS, done);
+            rr(c, 0x01, R11, RDX);          // add rdx, r11
+            bind(c, done);
+            mov_rr(c, R10, RDX);
+            pop(c, RDX);
+            break;
+        }
+        case _PyTRACE_OP_arith_LshiftChecked: {
+            /* A negative count, a count of 64 or more of a nonzero operand,
+             * and a shift that loses bits exit.  The scaled operand shifts
+             * as the unscaled one would. */
+            _PyTraceV_arith_LshiftChecked v = _PyTraceV_arith_LshiftChecked_of(ir, k);
+            int exit = case_exit(c, k, v.ncase);
+            if (exit < 0) {
+                return;
+            }
+            scratch_pair(c, v.a, v.b);
+            rr(c, 0x85, R11, R11);
+            jcc(c, CC_S, exit);
+            shift_imm(c, 7, R11, Py_INT_SHIFT);
+            int zero = new_label(c);
+            rr(c, 0x85, R10, R10);
+            jcc(c, CC_E, zero);
+            alu_imm(c, 7, R11, 63);
+            jcc(c, CC_G, exit);
+            /* r10 = (a << count) >> count - a, which is 0 when the shift
+             * fits; r11 = a << count */
+            push(c, RCX);
+            mov_rr(c, RCX, R11);
+            mov_rr(c, R11, R10);
+            rex(c, 1, 0, 0, R10, 0);        // shl r10, cl
+            byte(c, 0xD3);
+            modrm_rr(c, 4, R10);
+            rex(c, 1, 0, 0, R10, 0);        // sar r10, cl
+            byte(c, 0xD3);
+            modrm_rr(c, 7, R10);
+            rr(c, 0x29, R11, R10);          // sub r10, r11
+            rex(c, 1, 0, 0, R11, 0);        // shl r11, cl
+            byte(c, 0xD3);
+            modrm_rr(c, 4, R11);
+            pop(c, RCX);
+            rr(c, 0x85, R10, R10);
+            jcc(c, CC_NE, exit);
+            mov_rr(c, R10, R11);
+            bind(c, zero);
+            int dst = def_reg(c, k);
+            mov_rr(c, dst, R10);
+            def_done(c, k, dst);
+            return;
+        }
+        case _PyTRACE_OP_arith_RshiftScaled: {
+            /* The arithmetic shift by min(count, 63), floored to a scaled
+             * int; a negative count exits */
+            _PyTraceV_arith_RshiftScaled v = _PyTraceV_arith_RshiftScaled_of(ir, k);
+            int exit = case_exit(c, k, v.ncase);
+            if (exit < 0) {
+                return;
+            }
+            scratch_pair(c, v.a, v.b);
+            rr(c, 0x85, R11, R11);
+            jcc(c, CC_S, exit);
+            shift_imm(c, 7, R11, Py_INT_SHIFT);
+            int counted = new_label(c);
+            alu_imm(c, 7, R11, 63);
+            jcc(c, CC_LE, counted);
+            mov_imm(c, R11, 63);
+            bind(c, counted);
+            rr(c, 0x87, R11, RCX);          // xchg rcx, r11
+            rex(c, 1, 0, 0, R10, 0);        // sar r10, cl
+            byte(c, 0xD3);
+            modrm_rr(c, 7, R10);
+            rr(c, 0x87, R11, RCX);
+            alu_imm(c, 4, R10, -((int32_t)1 << Py_INT_SHIFT));
+            int dst = def_reg(c, k);
+            mov_rr(c, dst, R10);
+            def_done(c, k, dst);
+            return;
+        }
+        default:
+            Py_UNREACHABLE();
+    }
+    /* FloorDivChecked and ModScaled: r10 is the unscaled result */
+    int dst = def_reg(c, k);
+    mov_rr(c, dst, R10);
+    shift_imm(c, 4, dst, Py_INT_SHIFT);
+    def_done(c, k, dst);
+}
+
 /* The numeric primitives of lib/arith.rop and the truth tests of truth.rop
  * on words and Bools */
 static void
@@ -2258,6 +2445,14 @@ lower(compiler *c, _PyTraceRef k)
         case _PyTRACE_OP_val_NotNone:
         case _PyTRACE_OP_val_TruthObject:
             lower_numeric(c, k, ins);
+            return;
+        case _PyTRACE_OP_arith_FoldFromEnd:
+        case _PyTRACE_OP_val_CursorIsVacant:
+        case _PyTRACE_OP_arith_FloorDivChecked:
+        case _PyTRACE_OP_arith_ModScaled:
+        case _PyTRACE_OP_arith_LshiftChecked:
+        case _PyTRACE_OP_arith_RshiftScaled:
+            lower_scaled(c, k, ins);
             return;
         default:
             lower_val(c, k, ins);

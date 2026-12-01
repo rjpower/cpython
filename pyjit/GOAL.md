@@ -6,21 +6,24 @@ extensions. Preserve Python behavior, explicit ownership and useful
 observation APIs.
 
 Selected runtime: `pyjit/golden`, the one running golden branch, at
-`3e5affd9dde` (tag `pyjit-golden-20261130-tracing92`), selected on
-2026-11-30.  It is the first tracing JIT (round tj92) on the ir91 runtime:
-recording into a path log in the observing evaluator, compilation from the
-arms' own templates to an SSA trace IR, a pass framework with one fact
-authority that the verifier proves, snapshots and exits through the
-frame's homes, side traces and residual calls, on register families that
-generate a tail-calling interpreter and a copy-and-patch baseline JIT.
-`PYTHON_TRACE` is off by default.  Against the previous golden
-(`32c618f03d7`, tag `pyjit-golden-20261129-jitprep91`), timed in the same
-session on the all-29 geomean, its interpreter runs 1.001, its default
-mode 1.003 and its default mode with tracing on 1.001: tracing is at
-parity, because the default mode does not trace a loop that calls Python
-until calls inline.  golden87 (`684a98eb30e`, tag
+`4a4b68f335d` (tag `pyjit-golden-20261201-arith94`), selected on
+2026-12-01.  It is round tj94, visible arithmetic: the numeric, compare
+and truth fast paths are `.rop` over declared machine primitives, one
+statement per operator, so traces keep ints and doubles unboxed; trace
+contracts are checked; frame transitions are stated once in the `.rop`.
+97 loops compile on the 29 kernels.  `PYTHON_TRACE` is off by default.
+Against the previous golden (`3d6f305aa59`, tag
+`pyjit-golden-20261130-calls93`), timed in the same session on the
+all-29 geomean, its interpreter runs 1.007, its default mode 1.001 and
+its default mode with tracing on 0.978 of the previous golden's default
+mode; within tj94 tracing on runs 0.978 of tracing off (summary: loom
+artifact `tj94-readout`).  golden87 (`684a98eb30e`, tag
 `pyjit-golden-20261123-contract87`) ran 0.876 of upstream's time and stays
 the timing control.  Earlier goldens are tags (`pyjit-golden-*`).
+
+Next: whether `PYTHON_TRACE` defaults to on (the user's call, gated by a
+full suite with default-mode tracing on), then the remaining refused
+loops by cause ([JIT design](design/jit.md) §8.1 item 2).
 
 ## Next steps
 

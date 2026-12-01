@@ -751,6 +751,47 @@ class TestUnlinking(unittest.TestCase):
         self.assertGreater(first, 0)
         self.assertLessEqual(last, 2 * first)
 
+    def test_a_running_frames_dead_trace_survives_a_recording_in_a_callee(self):
+        # f's loop is linked.  A finalizer that f's loop runs rebinds a
+        # global, unlinks f's trace and then starts a recording of a fresh
+        # loop, which drains the dead list while f's frame is still an
+        # activation's running frame.  The trace stays on the list until f
+        # returns.
+        for jit in ("on", "always"):
+            with self.subTest(jit=jit):
+                got = run("""
+                    G = 0
+                    seen = []
+
+                    class D:
+                        def __del__(self):
+                            global G
+                            G += 1
+                            entries = t.trace_entries(f.__code__)
+                            if len(entries) == 1 and not seen:
+                                e = entries[0]
+                                if e[1] == COMPILED and e[4]:
+                                    t.trace_unlink(f.__code__, e[0], SUPERSEDED)
+                                    seen.append(t.trace_info()[2])
+                                    exec(compile("for i in range(5): pass", "<fresh>", "exec"))
+                                    seen.append(t.trace_info()[2])
+
+                    def f(n):
+                        s = 0
+                        for i in range(n):
+                            x = D()
+                            s += i + G
+                        return s
+
+                    result = f(2000)
+                    t.trace_reclaim()
+                    print((result, seen, t.trace_info()[2]))
+                """.replace("COMPILED", str(COMPILED)).replace("SUPERSEDED", str(SUPERSEDED)),
+                    trace="always", jit=jit)
+                result, seen, dead = got
+                self.assertEqual(seen, [1, 1])
+                self.assertEqual(dead, 0)
+
 
 @unittest.skipUnless(AVAILABLE, "the JIT is not available")
 class TestMode(unittest.TestCase):

@@ -57,9 +57,9 @@ measured. Counts of rows and conventions come from
   builtin's C wrapper forwards to the bound body. `math` and extension
   modules have a described place and are not built.
 - **Migration.** Eight steps, all in stage 3, the register manager included.
-  Every step is checked by the suites and trace tests for correctness, and by
-  instruction counts on the 29 kernels and the census for significant
-  performance deltas. Minor code differences are acceptable.
+  Every step is checked by a sample that runs in about half an hour (§7);
+  the full suites run once, at the stage's join. Minor code differences are
+  acceptable.
 
 ## 1. The backend today
 
@@ -911,10 +911,25 @@ call sequence and the generator; 5 merges first. Step 8 comes last. Stage 3
 lands all eight. `math` and module files, residual Python calls in `on`
 mode, and other targets come after it.
 
-**Checks.** Every step is checked the same way. The suites and the trace
-tests decide correctness. Instruction counts on the 29 kernels
-(`int/instr-loop.sh`) and the census flag significant performance deltas.
-Minor code differences from the base are acceptable.
+**Checks.** Every step is checked by the same sample, chosen from the
+failures past joins found, and by its own tests below. The sample runs in
+about half an hour:
+- the smoke set (`rir90/smoke.sh`: the register, `rop`, `ir`, JIT, frame,
+  tracing-hook, generator, exception, class, call and builtin modules, about
+  185 files) on release with `PYTHON_JIT` `off` and `always`, and on assert
+  `off`, plus `test_set`, `test_list`, `test_float`, `test_math`,
+  `test_unittest` and `test_traceback`, which have caught wrong-result
+  folds before;
+- every `test_trace_*` module with `PYTHON_TRACE` `on`, `always`, `exits`
+  and `deopt`, and under `PYTHON_JIT=always PYTHON_TRACE=always`;
+- `lower_all` on assert under the verifier, with 0 errors;
+- instructions per loop (`int/instr-loop.sh`) for eight kernels: nbody,
+  spectral_norm, float, richards, raytrace, go, deltablue and chaos. Only a
+  significant delta is flagged;
+- the census, for steps that change what compiles (2, 3, 5, 8).
+
+The full suites run once, at the stage's join, before promotion. Minor
+code differences from the base are acceptable.
 
 | # | Tests |
 |---|---|
@@ -969,8 +984,8 @@ Minor code differences from the base are acceptable.
 
 1. **Correctness is the gate, not identity.** Perturbation is acceptable
    when it causes no correctness delta and no significant performance delta.
-   No digest hook exists. Every step is checked by the suites and trace
-   tests, and by instruction counts on the 29 kernels and the census.
+   No digest hook exists. Every step is checked by the sample of §7 in
+   about half an hour; the full suites run at the stage's join.
 2. **The register manager (step 6) lands in stage 3.**
 3. **No copies remain.** The backend lowers every called row. Structs by
    value travel in the outgoing area per the classifier; a span's hold is a

@@ -555,7 +555,7 @@ class Entry:
     spends: int = 0             # bit i: it takes the owner of operand i
     fresh: bool = False         # case 0's payload is a new object (obj.Allocate)
     tests: tuple = ()           # its declared test facts (test_facts)
-    tests_decide: bool = True   # the facts decide it (not `test(...) partial`)
+    tests_decide: bool = False  # the facts decide it: `test(...) decides`
     requires: tuple = ()        # its required facts (row_requires)
     ensures: tuple = ()         # its result and case facts (row_ensures)
     # Its declared facts that the trace's facts cannot state (fact texts)
@@ -830,7 +830,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         requires, unchecked_r = row_requires(x)
         ensures, unchecked_e = row_ensures(x)
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
-                        tests_decide=not x.test_partial,
+                        tests_decide=x.test_decides,
                         requires=requires, ensures=ensures, unchecked=unchecked_r + unchecked_e,
                         sets=allocator_set(program, allocators.get(x.name)),
                         pure=not effects and not x.contract.feedback

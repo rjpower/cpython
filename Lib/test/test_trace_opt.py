@@ -14,6 +14,7 @@ process, as that module does, with the passes and without them
 """
 
 import ast
+import opcode
 import os
 import sys
 import sysconfig
@@ -99,11 +100,12 @@ class TableTests(unittest.TestCase):
                 self.assertEqual(fresh, int(e.fresh))
                 self.assertEqual(pure, int(e.pure))
                 self.assertEqual(tests, tuple((f, i) for f, i, _ in e.tests))
-                requires, ensures = info[10:]
+                requires, ensures, decides = info[10:]
                 self.assertEqual(requires, tuple((f, i, type_named(ty))
                                                  for f, i, ty in e.requires))
                 self.assertEqual(ensures, tuple((c, f, s, type_named(ty))
                                                 for c, f, s, ty in e.ensures))
+                self.assertEqual(decides, int(e.tests_decide))
 
     def fact_table(self, source):
         """The op table entry of the row probe that source declares, beside
@@ -824,10 +826,65 @@ class DifferentialTests(unittest.TestCase):
         self.run_loops("exits")
 
 
+def nb_op(name):
+    return [n for n, _ in opcode._nb_ops].index(name)
+
+
+class TestFoldTests(unittest.TestCase):
+    """A test row's facts are necessary for true: one that fails folds it to
+    false.  Only a row declared `test(...) decides` folds to true when they
+    all hold; each kind of row that tests more stays a test"""
+
+    def folded(self, guard, row, *args):
+        """Whether row(x, y, ...) folds after a guard of guard(x, y)"""
+        ins = [I("trace.Arg", imm=0, rep="word", own="borrowed"),           # 0: x
+               I("trace.Arg", imm=1, rep="word", own="borrowed"),           # 1: y
+               I(guard, 0, 1),                                              # 2
+               I("trace.Guard", 2, snap=0)]                                 # 3
+        for a in args:
+            if isinstance(a, int):
+                continue
+            ins.append(I("trace.Const", imm=nb_op(a), rep="i64"))
+        operands = [a if isinstance(a, int) else len(ins) - 1 for a in args]
+        ins += [I(row, *operands), I("trace.Result", len(ins), imm=0), I("trace.Return")]
+        out = optimize(ins, [dict(word=0)])
+        self.assertIsNone(out["verify_after"], out)
+        return row not in ops(out)
+
+    def test_a_deciding_row_folds(self):
+        self.assertEqual(capi.trace_op("leaf.exact_int")[12], 1)
+        self.assertTrue(self.folded("val.BothInlineInt", "leaf.exact_int", 0))
+
+    @support.subTests("guard,row,args", [
+        # Two inline ints are inline numbers, and not a float operand pair
+        ("val.BothInlineInt", "leaf.float_operands", (0, 1)),
+        # The operator admits the pair: y may be 0
+        ("val.BothInlineInt", "leaf.int_binary_applies", ("NB_FLOOR_DIVIDE", 0, 1)),
+        ("val.BothInlineFloat", "leaf.float_binary_applies", ("NB_TRUE_DIVIDE", 0, 1)),
+    ])
+    def test_a_row_that_tests_more_stays(self, guard, row, args):
+        self.assertEqual(capi.trace_op(row)[12], 0)
+        self.assertFalse(self.folded(guard, row, *args))
+
+    def test_an_exact_str_constant(self):
+        # An exact str need not be compact ASCII: a failed fact folds the
+        # row to false, holding facts do not fold it to true
+        latin1, listed = "\xe9", ["a"]
+        for value, folds in ((latin1, False), (listed, True)):
+            with self.subTest(value=value):
+                ins = [I("trace.Const", imm=backend.HARNESS.object_word(value),
+                         rep="word", own="uncounted"),                       # 0
+                       I("leaf.compact_ascii_str", 0),                       # 1
+                       I("trace.Result", 1, imm=0), I("trace.Return")]
+                out = optimize(ins)
+                self.assertIsNone(out["verify_after"], out)
+                self.assertEqual("leaf.compact_ascii_str" not in ops(out), folds)
+
+
 @unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
 class PartialTestTests(unittest.TestCase):
-    """A row declared `test(...) partial` tests more than its facts state:
-    the facts that its operands have do not fold it to true"""
+    """compact_ascii_str tests more than its facts state (an exact str):
+    the facts that its operand has do not fold it to true"""
 
     # x == "]" proves x an exact str; x[0] (GetItem.Ascii) must still test
     # that x is compact ASCII.  Folded by the exact-str fact, the trace read

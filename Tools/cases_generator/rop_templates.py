@@ -1389,13 +1389,15 @@ def pure_ops(program: Program, table) -> frozenset[str]:
 
 
 def kind_guards(program: Program, table) -> dict[str, tuple[str, int]]:
-    """The row a kind guard uses for each tag class, and its arity"""
+    """The row a kind guard uses for each tag class, and its arity: a row
+    whose facts decide it, so that the guard passes on every word of the
+    class"""
     out = {}
     for tag, fact in KIND_GUARD_FACTS:
         best = None
         for x in program.externs.values():
             name = rop_trace_ops.row_op_name(x)
-            if (not x.test or name not in table
+            if (not x.test_decides or name not in table
                     or table[name].lowering is not rop_trace_ops.Lowering.MACHINE):
                 continue
             wired = [p.name for p in rop_trace_ops.wired_params(x)]

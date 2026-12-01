@@ -3,7 +3,7 @@
 extern primitive val.BothInlineInt(%a: B, %b: B)
   -> Bool
   effects()
-  test(val.IsInlineInt(a), val.IsInlineInt(b))
+  test(val.IsInlineInt(a), val.IsInlineInt(b)) decides
   c PyValue_BothInlineInt as bool
   evidence(
     review: "Reviewed G0c2. pycore_value.h: (a & b) >= Py_INT_BASE on the two words.",
@@ -13,7 +13,7 @@ extern primitive val.BothInlineInt(%a: B, %b: B)
 extern primitive val.BothInlineFloat(%a: B, %b: B)
   -> Bool
   effects()
-  test(val.IsInlineFloat(a), val.IsInlineFloat(b))
+  test(val.IsInlineFloat(a), val.IsInlineFloat(b)) decides
   c _PyRop_BothInlineFloat as bool
   evidence(
     review: "Reviewed CP. bytecodes.c _GUARD_TOS_FLOAT and _GUARD_NOS_FLOAT: inline floats; a"
@@ -24,7 +24,7 @@ extern primitive val.BothInlineFloat(%a: B, %b: B)
 extern primitive val.IsTaggedIndex(%c: B)
   -> Bool
   effects()
-  test(val.IsTaggedIndex(c))
+  test(val.IsTaggedIndex(c)) decides
   c _PyRop_CursorIsIndex as bool
   evidence(
     review: "FI. _FOR_ITER_VIRTUAL: PyValue_IsTaggedIndex(index).",
@@ -66,7 +66,7 @@ extern primitive val.AsDouble(%v: B)
 extern primitive val.IsObject(%v: B)
   -> Bool
   effects()
-  test(val.IsObject(v))
+  test(val.IsObject(v)) decides
   c PyValue_IsPointerSpace as bool
   evidence(
     review: "pycore_value.h: bits < Py_PTR_LIMIT. Of PyValue_IsObject's other tests, bits > 2"
@@ -96,7 +96,7 @@ extern primitive val.FromObject(%o: Obj<Object>)
 extern primitive val.Present(%m: Maybe<B>)
   -> Bool
   effects()
-  test(val.Present(m))
+  test(val.Present(m)) decides
   c _PyValue_BorrowPresent as bool
   evidence(
     review: "pycore_attr_recipe.h: not NULL.",
@@ -157,7 +157,7 @@ extern primitive val.None()
 extern primitive val.IntOutsideInline(%v: I64)
   -> Bool
   effects()
-  test(val.IntOutsideInline(v))
+  test(val.IntOutsideInline(v)) decides
   c _PyRop_IntOutsideInline as bool
   evidence(
     review: "pycore_value.h: !_PyValue_IntFitsInline(v), the test of PyValue_FromInt64.",
@@ -177,7 +177,7 @@ extern primitive val.OwnerPresent(%m: Maybe<O>)
   -> Bool
   effects()
   borrows(m)
-  test(val.Present(m))
+  test(val.Present(m)) decides
   c _PyRop_OwnerPresent as bool
   evidence(
     review: "pycore_rop_rows.h _PyRop_OwnerPresent: not NULL.",

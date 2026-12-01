@@ -30,7 +30,7 @@ point py.Unary.Done(current, next_head, clear) keep() spent(value) defs(dst);
 pure leaf @int_binary_applies(%op: Enum<Numeric>, %a: B, %b: B)
   -> Bool
   effects()
-  test(val.IsInlineInt(a), val.IsInlineInt(b)) partial
+  test(val.IsInlineInt(a), val.IsInlineInt(b))
   c _PyRop_IntBinaryApplies as bool
   evidence(
     review: "Reviewed BN. pycore_rop_rows.h: both words inline ints, and the operator defined for"
@@ -63,7 +63,7 @@ pure leaf @int_binary(%op: Enum<Numeric>, %a: Scaled51, %b: Scaled51)
 pure leaf @float_binary_applies(%op: Enum<Numeric>, %a: B, %b: B)
   -> Bool
   effects()
-  test(val.IsInlineNumber(a), val.IsInlineNumber(b)) partial
+  test(val.IsInlineNumber(a), val.IsInlineNumber(b))
   c _PyRop_FloatBinaryApplies as bool
   evidence(
     review: "Reviewed BN; AR adds power. pycore_rop_rows.h: the float operand pair, and an"

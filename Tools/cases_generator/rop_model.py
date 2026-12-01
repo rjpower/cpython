@@ -863,6 +863,9 @@ class Macro:
     # A `-> Bool` macro declared `test(...)`: the facts its true result
     # establishes, whose definitions its body must compute (rop_layouts)
     test: tuple["FactUse", ...] = ()
+    # `test(...) decides`: its body computes those definitions and nothing
+    # more (rop_verify checks it)
+    test_decides: bool = False
     # `c SYMBOL`: runtime C calls the macro too, as the C function SYMBOL
     # that the generator emits (pycore_rop_macros.h); arms still expand it
     c_symbol: str | None = None
@@ -903,12 +906,11 @@ class CBinding:
 @dataclass(frozen=True, slots=True)
 class Extern:
     """A component row: the one declaration of its logical signature.
-    `test` lists the facts a `-> Bool` row establishes when true; a row
-    whose facts also decide it (false when one fails, true when all hold)
-    is a test the optimizer folds, and `test(...) partial` declares one
-    that tests more than its facts state (compact ASCII, an operator that
-    admits its operands).  `c` None is a pending row whose C body F2
-    supplies."""
+    `test` lists the facts a `-> Bool` row establishes when true: each is
+    necessary for true.  `test(...) decides` states that they are also
+    sufficient (the row is true exactly when every one holds), and only
+    such a row folds to true on its facts.  `c` None is a pending row whose
+    C body F2 supplies."""
     kind: RowKind
     name: str
     schema_params: tuple[str, ...]
@@ -920,9 +922,8 @@ class Extern:
     span: SrcSpan = _span()
     # `pure leaf`: foldable on constants (jit.md 3.7)
     pure: bool = False
-    # `test(...) partial`: its true result proves its facts, which do not
-    # decide it
-    test_partial: bool = False
+    # `test(...) decides`: its facts are sufficient as well as necessary
+    test_decides: bool = False
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)

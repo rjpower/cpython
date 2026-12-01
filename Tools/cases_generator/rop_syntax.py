@@ -537,7 +537,7 @@ class Parser:
         params = self.params(schemas)
         result = self.result(schemas)
         contract = self.contract(exits=False, schemas=schemas)
-        test = self.test_clause()
+        test, test_decides = self.test_clause()
         locked = None
         if self.peek("locked"):
             tok = self.take()
@@ -553,13 +553,16 @@ class Parser:
         else:
             graph = self.graph(schemas)
         return Macro(name.text, schemas, params, result, contract, graph, start.span,
-                     test=test, c_symbol=c_symbol, locked=locked)
+                     test=test, test_decides=test_decides, c_symbol=c_symbol,
+                     locked=locked)
 
-    def test_clause(self) -> tuple[FactUse, ...]:
+    def test_clause(self) -> tuple[tuple[FactUse, ...], bool]:
+        """`test(facts)`, then `decides` if the facts are sufficient too"""
         if not self.accept("test"):
-            return ()
+            return (), False
         self.expect("(")
-        return self.nonempty(")", self.fact)
+        facts = self.nonempty(")", self.fact)
+        return facts, self.accept("decides") is not None
 
     # Layouts and fact definitions
 
@@ -756,12 +759,7 @@ class Parser:
         params = self.params(schemas)
         result = self.result(schemas)
         contract = self.contract(exits=None, schemas=schemas)
-        test: tuple[FactUse, ...] = ()
-        test_partial = False
-        if self.accept("test"):
-            self.expect("(")
-            test = self.nonempty(")", self.fact)
-            test_partial = self.accept("partial") is not None
+        test, test_decides = self.test_clause()
         binding: CBinding | None = None
         if not self.accept("pending"):
             c = self.expect("c")
@@ -776,7 +774,7 @@ class Parser:
             binding = CBinding(symbol.text, convention.text, evidence, c.span, inline)
         self.expect(";")
         return Extern(kind, name.text, schemas, params, result, contract, test,
-                      binding, start.span, pure, test_partial)
+                      binding, start.span, pure, test_decides)
 
     def op_name(self, what: str) -> Tok:
         """`dialect.Name` of an operation row or macro"""

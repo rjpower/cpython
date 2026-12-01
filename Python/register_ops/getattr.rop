@@ -507,7 +507,7 @@ macro obj.IsModule(%o: Obj)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(obj.IsExact(o, module))
+  test(obj.IsExact(o, module)) decides
 {
 ^entry:
   %type = obj.LoadField %o, Object.type : Obj<Type>

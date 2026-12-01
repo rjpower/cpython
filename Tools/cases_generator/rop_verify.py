@@ -495,6 +495,10 @@ def check_tests(program: Program, broken: set[str]) -> list[Diagnostic]:
                 out.append(Diagnostic(f.span, m.name, f"{Rule.facts.value}: the body of "
                                       f"{m.name} does not compute {text} as a fact "
                                       f"{f.fact} definition states it"))
+        if m.test_decides and not rop_layouts.test_decides(lays, program.macros, m):
+            out.append(Diagnostic(m.span, m.name, f"{Rule.facts.value}: {m.name} is "
+                                  "declared test(...) decides, and its body tests more "
+                                  "than its facts' definitions"))
     for x in program.externs.values():
         if x.c is None:
             continue

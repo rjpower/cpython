@@ -197,7 +197,7 @@ leaf @iter_self(%v: B)
 leaf @exact_list_iter(%v: B)
   -> Bool
   effects(reads)
-  test(obj.IsExact(v, list))
+  test(obj.IsExact(v, list)) decides
   c _PyRop_ExactListIter as bool
   evidence(
     review: "FI. _ITER_CHECK_LIST (6027eeaedf4): PyList_CheckExact, and under Py_GIL_DISABLED"
@@ -208,7 +208,7 @@ leaf @exact_list_iter(%v: B)
 leaf @exact_range_iter(%v: B)
   -> Bool
   effects(reads)
-  test(obj.IsExact(v, range_iterator))
+  test(obj.IsExact(v, range_iterator)) decides
   c _PyRop_ExactRangeIter as bool
   evidence(
     review: "FI. _ITER_CHECK_RANGE: the type is range_iterator, and under Py_GIL_DISABLED"

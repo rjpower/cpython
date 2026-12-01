@@ -440,6 +440,10 @@ def decl_lines(d: Decl, sigs: Signatures) -> list[str]:
     return _comments(d.comments, 0) + _decl_body(d, sigs)
 
 
+def _test_line(test, decides: bool) -> str:
+    return f"  test({', '.join(_fact(f) for f in test)})" + (" decides" if decides else "")
+
+
 def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
     if isinstance(d, EnumDecl):
         return [f"enum {d.name}{_names(d.members)};"]
@@ -481,7 +485,7 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         head = [f"macro {d.name}{_schemas(d.schema_params)}{_params(d.params)}",
                 f"  {_result(d.result)}"] + _contract(d.contract, True, False)
         if d.test:
-            head.append(f"  test({', '.join(_fact(f) for f in d.test)})")
+            head.append(_test_line(d.test, d.test_decides))
         if d.locked is not None:
             head.append(f"  locked({d.locked.param}) else {d.locked.busy}")
         if d.c_symbol is not None:
@@ -510,8 +514,7 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
              f"{_params(d.params)}", f"  {_result(d.result)}"]
     lines += _contract(d.contract, False, False)
     if d.test:
-        lines.append(f"  test({', '.join(_fact(f) for f in d.test)})"
-                     + (" partial" if d.test_partial else ""))
+        lines.append(_test_line(d.test, d.test_decides))
     if d.c is None:
         return lines + ["  pending;"]
     lines.append(f"  c {d.c.symbol} as {d.c.convention}" + (" inline" if d.c.inline else ""))

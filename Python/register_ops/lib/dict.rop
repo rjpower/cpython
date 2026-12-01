@@ -6,7 +6,7 @@ macro obj.IsUnicodeKeys(%k: Obj<DictKeys>)
   -> Bool
   effects(reads(DictKeys.kind))
   feedback()
-  test(obj.UnicodeKeys(k))
+  test(obj.UnicodeKeys(k)) decides
 {
 ^entry:
   %kind = obj.LoadField %k, DictKeys.kind : U8
@@ -19,7 +19,7 @@ macro obj.IsCombinedKeys(%k: Obj<DictKeys>)
   -> Bool
   effects(reads(DictKeys.kind))
   feedback()
-  test(obj.CombinedKeys(k))
+  test(obj.CombinedKeys(k)) decides
 {
 ^entry:
   %kind = obj.LoadField %k, DictKeys.kind : U8
@@ -33,7 +33,7 @@ macro obj.KeysCurrent(%k: Obj<DictKeys>, %v: U32)
   -> Bool
   effects(reads(DictKeys.version))
   feedback()
-  test(obj.KeysAre(k, v))
+  test(obj.KeysAre(k, v)) decides
 {
 ^entry:
   %version = obj.LoadField %k, DictKeys.version : U32
@@ -45,7 +45,7 @@ macro obj.HasEntry(%k: Obj<DictKeys>, %i: U32)
   -> Bool
   effects(reads(DictKeys.nentries))
   feedback()
-  test(obj.EntryIn(k, i))
+  test(obj.EntryIn(k, i)) decides
 {
 ^entry:
   %n = obj.LoadField %k, DictKeys.nentries : Size

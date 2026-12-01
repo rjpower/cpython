@@ -162,10 +162,9 @@ typedef struct {
         uint8_t arg;        // the operand it is of
         const void *type;   // EXACT: the type object
     } tests[_PyTRACE_MAX_TESTS];
-    /* The facts decide the row: false when one fails, true when all hold.
-     * 0 for `test(...) partial`, a row that tests more than its facts state
-     * (compact ASCII, an operator that admits its operands): only a failed
-     * fact decides it */
+    /* tests are necessary for true: a failed fact makes the row false.
+     * tests_decide, from `test(...) decides`: they are sufficient too, and
+     * the row is true when every one holds */
     uint8_t tests_decide;
     /* What the optimizer and the verifier read of the contract (jit.md 3.6,
      * 6.7).  writes: the fields it writes, bit i for field i, every field

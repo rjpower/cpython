@@ -12,7 +12,7 @@ macro fb.IsValuesRecipe(%r: Recipe<Attr>)
   -> Bool
   effects()
   feedback()
-  test(fb.ValuesRecipe(r))
+  test(fb.ValuesRecipe(r)) decides
 {
 ^entry:
   %values = fb.Load %r, values_layout : Bool
@@ -24,7 +24,7 @@ macro fb.IsShapeRead(%r: Recipe<Attr>)
   -> Bool
   effects()
   feedback()
-  test(fb.ShapeRead(r))
+  test(fb.ShapeRead(r)) decides
 {
 ^entry:
   %read = fb.Load %r, read_kind : U32
@@ -38,7 +38,7 @@ macro fb.IsManagedDictRecipe(%r: Recipe<Attr>)
   -> Bool
   effects()
   feedback()
-  test(fb.ManagedDictRecipe(r))
+  test(fb.ManagedDictRecipe(r)) decides
 {
 ^entry:
   %managed = fb.Load %r, managed_dict : Bool

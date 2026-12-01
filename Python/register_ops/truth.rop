@@ -38,7 +38,7 @@ point py.BranchNone.Fell(current, next_head, clear) keep() spent(value) defs();
 extern primitive val.ExactBool(%v: B)
   -> Bool
   effects(reads(Object.type))
-  test(obj.IsExact(v, bool))
+  test(obj.IsExact(v, bool)) decides
   c PyValue_BoolCheck as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _GUARD_TOS_BOOL: PyValue_BoolCheck. Establishes"
@@ -57,7 +57,7 @@ extern primitive val.BoolIsTrue(%v: B)
 extern primitive val.ExactNone(%v: B)
   -> Bool
   effects()
-  test(obj.IsExact(v, NoneType))
+  test(obj.IsExact(v, NoneType)) decides
   c PyValue_IsNone as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _TO_BOOL_NONE and _IS_NONE: PyValue_IsNone. Establishes"
@@ -75,7 +75,7 @@ extern primitive val.NotNone(%v: B)
 leaf @exact_int(%v: B)
   -> Bool
   effects(reads(Object.type))
-  test(obj.IsExact(v, int))
+  test(obj.IsExact(v, int)) decides
   c _PyRop_ExactInt as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _GUARD_TOS_EXACT_INT: an inline int, or an object of exact"

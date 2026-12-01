@@ -390,7 +390,7 @@ arm py.BuildSlice.Generic shared
 extern primitive val.InlineIntKey(%k: B)
   -> Bool
   effects()
-  test(val.IsInlineInt(k))
+  test(val.IsInlineInt(k)) decides
   c PyValue_IsInlineInt as bool
   evidence(
     review: "Reviewed IT. pycore_value.h: the word is an inline int.",
@@ -401,7 +401,7 @@ macro obj.ExactSlice(%v: B)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(obj.IsExact(v, slice))
+  test(obj.IsExact(v, slice)) decides
 {
 ^entry:
   %is_object = val.IsObject %v : Bool
@@ -421,7 +421,7 @@ macro obj.ExactSlice(%v: B)
 leaf @compact_ascii_str(%v: B)
   -> Bool
   effects(reads)
-  test(obj.IsExact(v, str)) partial
+  test(obj.IsExact(v, str))
   c _PyRop_CompactAsciiStr as bool
   evidence(
     review: "Reviewed IT. The old _GUARD_NOS_COMPACT_ASCII. Establishes obj.IsExact(v, str).",
@@ -434,7 +434,7 @@ macro obj.ListInBounds(%v: B, %k: B)
   effects(reads(List.size))
   feedback()
   requires(obj.IsExact(v, list), val.IsInlineInt(k))
-  test(obj.InBounds(k, v))
+  test(obj.InBounds(k, v)) decides
 {
 ^entry:
   %l = obj.As %v, List : Obj<List>
@@ -455,7 +455,7 @@ macro obj.TupleInBounds(%v: B, %k: B)
   effects(reads(Tuple.size))
   feedback()
   requires(obj.IsExact(v, tuple), val.IsInlineInt(k))
-  test(obj.InBounds(k, v))
+  test(obj.InBounds(k, v)) decides
 {
 ^entry:
   %t = obj.As %v, Tuple : Obj<Tuple>

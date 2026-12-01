@@ -683,9 +683,27 @@ def body_conjuncts(macros: Mapping[str, Macro], m: Macro) -> frozenset:
     each `Obj` or `Obj<L>` parameter passes by its type"""
     assert m.graph is not None
     env = {p.name: ("arg", p.name) for p in m.params}
-    typed = {("prim", rop_facts.IS_OBJECT, ("arg", p.name)) for p in m.params
-             if p.type == HandleType(Handle.Obj) or isinstance(p.type, LayoutType)}
-    return conjuncts(Evaluator(macros).graph(m.graph, env)) | typed
+    return conjuncts(Evaluator(macros).graph(m.graph, env)) | typed_conjuncts(m)
+
+
+def typed_conjuncts(m: Macro) -> frozenset:
+    """The tag tests that m's `Obj` and `Obj<L>` parameters pass by their
+    types"""
+    return frozenset(("prim", rop_facts.IS_OBJECT, ("arg", p.name)) for p in m.params
+                     if p.type == HandleType(Handle.Obj) or isinstance(p.type, LayoutType))
+
+
+def test_decides(layouts: Layouts, macros: Mapping[str, Macro], m: Macro) -> bool:
+    """Whether a test macro's body computes its facts' definitions and
+    nothing more, less what its parameters' types state: true exactly when
+    every fact holds"""
+    body = body_conjuncts(macros, m)
+    stated = set(typed_conjuncts(m))
+    for f in m.test:
+        for _, cs in definition_terms(layouts, macros, f.fact, f.subjects, f.type_arg):
+            if cs <= body:
+                stated |= cs
+    return body <= stated
 
 
 def term_fields(layouts: Layouts, t: object) -> frozenset[str]:

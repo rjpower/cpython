@@ -825,7 +825,8 @@ trace_code_info(PyObject *module, PyObject *capsule)
 /* trace_op(name) -> (lowering, test_only, args reps, case reps, effects,
    written field names or None for every field, spends, fresh, pure, test
    facts as (fact, operand), required facts as (fact, operand, type), ensured
-   facts as (case, fact, subject, type)), or None for no such op */
+   facts as (case, fact, subject, type), whether the test facts decide it),
+   or None for no such op */
 static PyObject *
 trace_op(PyObject *module, PyObject *arg)
 {
@@ -905,9 +906,10 @@ trace_op(PyObject *module, PyObject *arg)
                                                    info->ensures[i].fact,
                                                    info->ensures[i].subject, type));
     }
-    return Py_BuildValue("(siNNiNiiiNNN)", LOWERINGS[info->lowering], (int)info->test_only,
+    return Py_BuildValue("(siNNiNiiiNNNi)", LOWERINGS[info->lowering], (int)info->test_only,
                          reps, cases, (int)info->effects, writes, (int)info->spends,
-                         (int)info->fresh, (int)info->pure, tests, requires, ensures);
+                         (int)info->fresh, (int)info->pure, tests, requires, ensures,
+                         (int)info->tests_decide);
 }
 
 /* trace_field(name) -> (offset, size, shape, rep, signed, owned), or None */

@@ -1774,6 +1774,60 @@ class SyntaxFormTests(unittest.TestCase):
                 self.assertEqual(comments(text), comments(again))
 
 
+class TestDecidesTests(unittest.TestCase):
+    """`test(...)` states facts necessary for a row's true result;
+    `test(...) decides` states that they are sufficient too, and only such a
+    row folds to true on them (jit.md §3.2)"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        assert not cls.program.diagnostics
+        cls.entries = {e.name: e for e in rop_trace_ops.table(cls.program)[0]}
+
+    def entry(self, text):
+        program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACTS])
+        self.assertEqual(program.diagnostics, ())
+        return {e.name: e for e in rop_trace_ops.table(program)[0]}["val.IsInt"]
+
+    def test_the_keyword_sets_tests_decide(self):
+        self.assertFalse(self.entry(SHARED).tests_decide)
+        decides = SHARED.replace("test(val.IsInlineInt(v))\n",
+                                 "test(val.IsInlineInt(v)) decides\n")
+        e = self.entry(decides)
+        self.assertTrue(e.tests_decide)
+        self.assertEqual(e.tests, self.entry(SHARED).tests)
+
+    def test_rows_that_test_more_stay_undecided(self):
+        undecided = {n for n, e in self.entries.items() if e.tests and not e.tests_decide}
+        self.assertEqual(undecided, {"leaf.compact_ascii_str", "leaf.float_operands",
+                                     "leaf.int_binary_applies",
+                                     "leaf.float_binary_applies"})
+        for name, e in self.entries.items():
+            if not e.tests:
+                with self.subTest(op=name):
+                    self.assertFalse(e.tests_decide)
+
+    def test_a_kind_guard_decides(self):
+        guards = rop_templates.kind_guards(self.program, self.entries)
+        by_id = {rop_trace_ops.op_id(n): e for n, e in self.entries.items()}
+        for tag, (op, n) in guards.items():
+            with self.subTest(tag=tag):
+                self.assertTrue(by_id[op].tests_decide)
+        program = mutated_program("val.rop", "test(val.IsObject(v)) decides",
+                                  "test(val.IsObject(v))")
+        entries = rop_trace_ops.table(program)[0]
+        mutated = rop_templates.kind_guards(program, {e.name: e for e in entries})
+        self.assertNotEqual(mutated, guards)
+
+    def test_a_macro_that_tests_more_does_not_decide(self):
+        program = rop_verify.verified(mutated_program(
+            "calls.rop", "test(obj.IsExact(fn, function))",
+            "test(obj.IsExact(fn, function)) decides"))
+        self.assertEqual([d.definition for d in program.diagnostics if "decides" in d.message],
+                         ["obj.FunctionVersion"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

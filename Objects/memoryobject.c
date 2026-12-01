@@ -155,6 +155,27 @@ mbuf_queue_release(PyObject *self)
                                self, NULL);
 }
 
+void
+_PyBuffer_ReleaseInDealloc(Py_buffer *view)
+{
+    if (view->obj == NULL || !_PyBuffer_ReleaseRunsPython(view->obj)) {
+        PyBuffer_Release(view);
+        return;
+    }
+    PyObject *exc = PyErr_GetRaisedException();
+    _PyManagedBufferObject *mbuf = mbuf_alloc();
+    if (mbuf == NULL) {
+        _PyErr_FormatUnraisableDeferred(
+            "Exception ignored while releasing a buffer of %T", view->obj);
+    }
+    else {
+        mbuf->master = *view;
+        mbuf_queue_release((PyObject *)mbuf);
+    }
+    view->obj = NULL;
+    PyErr_SetRaisedException(exc);
+}
+
 static void
 mbuf_dealloc(PyObject *_self)
 {

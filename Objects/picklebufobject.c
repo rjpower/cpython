@@ -1,6 +1,7 @@
 /* PickleBuffer object implementation */
 
 #include "Python.h"
+#include "pycore_memoryobject.h" // _PyBuffer_ReleaseInDealloc()
 #include "pycore_weakref.h"     // FT_CLEAR_WEAKREFS()
 #include <stddef.h>
 
@@ -113,7 +114,7 @@ picklebuf_dealloc(PyObject *op)
     PyPickleBufferObject *self = (PyPickleBufferObject*)op;
     PyObject_GC_UnTrack(self);
     FT_CLEAR_WEAKREFS(op, self->weakreflist);
-    PyBuffer_Release(&self->view);
+    _PyBuffer_ReleaseInDealloc(&self->view);
     Py_TYPE(self)->tp_free((PyObject *) self);
 }
 

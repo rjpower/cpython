@@ -509,6 +509,40 @@ class ReleaseTests(TestCase):
         kept.clear()
         self.assertEqual(kept, [])
 
+    def test_python_buffer_release_is_queued(self):
+        # Releasing a buffer whose exporter defines __release_buffer__ runs
+        # Python: the deallocations that hold such a buffer queue it, so it
+        # runs after the whole release
+        import pickle
+        import struct
+        log = []
+
+        class Marker:
+            pass
+
+        class Buffer:
+            def __init__(self, name, marker):
+                self.name = name
+                self.marker = marker
+
+            def __buffer__(self, flags):
+                return memoryview(b"xy")
+
+            def __release_buffer__(self, view):
+                log.append((self.name, self.marker() is None))
+
+        marker = Marker()
+        ref = weakref.ref(marker)
+        items = [marker,
+                 memoryview(Buffer("memoryview", ref)),
+                 struct.iter_unpack("b", Buffer("iter_unpack", ref)),
+                 pickle.PickleBuffer(Buffer("PickleBuffer", ref))]
+        del marker
+        del items
+        self.assertEqual(sorted(log), [("PickleBuffer", True),
+                                       ("iter_unpack", True),
+                                       ("memoryview", True)])
+
     def test_io_base_dealloc_keeps_the_type_count(self):
         import _io
         for cls in (_io._IOBase, _io._RawIOBase, _io._BufferedIOBase,

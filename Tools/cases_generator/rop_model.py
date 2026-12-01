@@ -513,7 +513,26 @@ class Exit:
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
-Term = Union[Goto, Branch, CallTerm, Exit]
+# The case of a cf.Match edge that no listed member takes
+MATCH_OTHER = "other"
+
+
+@dataclass(frozen=True, slots=True)
+class Match:
+    """`cf.Match %e -> M1 ^A, M2 ^B, ..., other ^C`: the edge of the enum
+    member that e holds, each edge's case a member (bare or qualified), or
+    `other` for the members not listed.  rop_check.desugar_matches lowers it
+    to a chain of `arith.Eq` and `cf.Branch` before anything else reads the
+    graph, and rop_expand.flatten folds that chain when e is a constant."""
+    subject: Operand
+    edges: tuple[Edge, ...]
+    span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+
+Term = Union[Goto, Branch, CallTerm, Exit, Match]
 
 
 def term_edges(t: Term) -> tuple[Edge, ...]:
@@ -521,7 +540,7 @@ def term_edges(t: Term) -> tuple[Edge, ...]:
     terminator's edges; none for any other terminator"""
     if isinstance(t, Branch):
         return (t.if_true, t.if_false)
-    if isinstance(t, CallTerm):
+    if isinstance(t, (CallTerm, Match)):
         return t.edges
     return ()
 
@@ -554,7 +573,7 @@ def with_edges(t: Term, edges: tuple[Edge, ...]) -> Term:
     """t with its edges (term_edges) replaced, in order"""
     if isinstance(t, Branch):
         return replace(t, if_true=edges[0], if_false=edges[1])
-    if isinstance(t, CallTerm):
+    if isinstance(t, (CallTerm, Match)):
         return replace(t, edges=edges)
     assert not edges
     return t
@@ -627,6 +646,9 @@ def rename_term(t: "Term", names: Mapping[str, Operand]) -> "Term":
                         lambda x: rename_target(x, names))
     if isinstance(t, CallTerm):
         return retarget(replace(t, args=tuple(rename_operand(a, names) for a in t.args)),
+                        lambda x: rename_target(x, names))
+    if isinstance(t, Match):
+        return retarget(replace(t, subject=rename_operand(t.subject, names)),
                         lambda x: rename_target(x, names))
     return replace(t, args=tuple(rename_operand(a, names) for a in t.args))
 
@@ -912,6 +934,17 @@ class CBinding:
 
 
 @dataclass(frozen=True, slots=True)
+class Inverse:
+    """`inverse(P)` on a row R of one operand: R(P(x)) is x, so the trace
+    compiler folds the pair (unboxing).  `P.case`: P's case `case` gave the
+    value, its payload.  `P -> Q`: R(P(x)) is Q(x), Q a row of one operand."""
+    of: str
+    case: str | None = None
+    via: str | None = None
+    span: SrcSpan = _span()
+
+
+@dataclass(frozen=True, slots=True)
 class Extern:
     """A component row: the one declaration of its logical signature.
     `test` lists the facts a `-> Bool` row establishes when true: each is
@@ -932,6 +965,8 @@ class Extern:
     pure: bool = False
     # `test(...) decides`: its facts are sufficient as well as necessary
     test_decides: bool = False
+    # `inverse(...)`: the rows whose results it undoes
+    inverses: tuple[Inverse, ...] = ()
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)

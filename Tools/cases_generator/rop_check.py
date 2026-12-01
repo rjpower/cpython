@@ -35,10 +35,11 @@ from rop_model import (ADAPTS_COUNTER, Element, OperandTest, Refinement, Guarded
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
                        EnumType, Exit, Operand, Extern, FactUse, Family, Goto, Graph,
-                       Guard, HandleType, Let, Macro, Name, Nat, Null, PairType, Param,
+                       Guard, HandleType, Inverse, Let, Macro, Match, MATCH_OTHER, Name, Nat, Null, PairType, Param,
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
                        Stmt, Target, Term, Type, WordKind, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
+                       BRANCH_FALSE, BRANCH_TRUE,
                        rename_stmt, rename_term, successors, term_edges, with_edges, is_linear, FactDecl, FieldRef, Layout,
                        LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
 import rop_facts
@@ -736,7 +737,101 @@ def collect(c: Checker) -> None:
             c.members.setdefault(m, []).append(e.name)
     c.layouts = rop_layouts.layouts_of(d for f in c.files for d in f.decls)
     rop_layouts.check_layouts(c.layouts, c.report)
+    desugar_matches(c)
     expand_member_sets(c)
+
+
+# cf.Match (rop_model.Match) lowers to a chain of `arith.Eq` and cf.Branch
+# here, before member sets substitute their operand, so that every later
+# pass reads ordinary branches.  The chain compares in the written order;
+# rop_expand.flatten folds it where the subject is a constant (a member
+# arm's operand, or a macro's argument), and the C compiler sees a chain of
+# equality tests on one value, which it turns into a switch.
+
+def desugar_matches(c: Checker) -> None:
+    for table in (c.arms, c.completions, c.macros):
+        for name, d in table.items():
+            if d.graph is not None and any(isinstance(b.term, Match) for b in d.graph.blocks):
+                table[name] = replace(d, graph=replace(d.graph, blocks=tuple(
+                    nb for b in d.graph.blocks for nb in desugar_match(c, name, d.graph, b))))
+
+
+def match_enum(c: Checker, definition: str, t: Match) -> tuple[str, list[str]] | None:
+    """The enum of a cf.Match's members, and each member's bare name"""
+    candidates: set[str] | None = None
+    for e in t.edges:
+        if e.case == MATCH_OTHER:
+            continue
+        enum, _, member = e.case.rpartition(".")
+        found = {x for x in c.members.get(member, ()) if enum in ("", x)}
+        if not found:
+            c.report(e.span, definition, f"cf.Match: {e.case} is no enum's member")
+            return None
+        candidates = found if candidates is None else candidates & found
+    if not candidates:
+        c.report(t.span, definition, "cf.Match: the members are of no one enum")
+        return None
+    if len(candidates) > 1:
+        c.report(t.span, definition, "cf.Match: the members are of enums "
+                 f"{', '.join(sorted(candidates))}; qualify one")
+        return None
+    (enum,) = candidates
+    return enum, [e.case.rpartition(".")[2] for e in t.edges if e.case != MATCH_OTHER]
+
+
+def desugar_match(c: Checker, definition: str, g: Graph, b: Block) -> list[Block]:
+    t = b.term
+    if not isinstance(t, Match):
+        return [b]
+    found = match_enum(c, definition, t)
+    if found is None:
+        return [replace(b, term=Exit("miss", (), t.span))]
+    enum, members = found
+    listed = [e for e in t.edges if e.case != MATCH_OTHER]
+    others = [e for e in t.edges if e.case == MATCH_OTHER]
+    dups = sorted({m for m in members if members.count(m) > 1})
+    missing = [m for m in c.enums[enum].members if m not in members]
+    if dups:
+        c.report(t.span, definition, f"cf.Match: {', '.join(dups)} listed twice")
+    if len(others) > 1 or (others and t.edges[-1].case != MATCH_OTHER):
+        c.report(t.span, definition, "cf.Match: other is the last edge, and only one")
+    if not others and missing:
+        c.report(t.span, definition, f"cf.Match: {', '.join(missing)} of {enum} have no "
+                 "edge and there is no other")
+    if others and not missing:
+        c.report(others[0].span, definition, f"cf.Match: every member of {enum} is "
+                 "listed, so other is never taken")
+    if not others:
+        # An exhaustive match tests every member but the last, whose edge is
+        # the last test's false edge
+        *listed, last = listed
+        default = replace(last, case=BRANCH_FALSE)
+    else:
+        default = replace(others[0], case=BRANCH_FALSE)
+    if not listed:
+        term: Term = (Goto(default.target, t.span) if default.target is not None
+                      else Exit("miss", (), t.span))
+        return [replace(b, term=term)]
+    labels = {x.label for x in g.blocks}
+    out: list[Block] = []
+    stmts, label, params = b.stmts, b.label, b.params
+    for i, e in enumerate(listed):
+        nxt = f"{b.label}_match{i + 1}"
+        while nxt in labels:
+            nxt += "_"
+        test = f"match_{b.label}_{i}"
+        member = Name(f"{enum}.{members[i]}", e.span)
+        stmts = stmts + (Let(test, BOOL, Call("arith.Eq", (t.subject, member), e.span),
+                             e.span),)
+        no = (default if i == len(listed) - 1
+              else Edge(BRANCH_FALSE, Target(nxt, (), t.span), t.span))
+        term = Branch(Name(test, e.span), replace(e, case=BRANCH_TRUE), no, t.span, t.comments)
+        if i == 0:
+            out.append(replace(b, stmts=stmts, term=term))
+        else:
+            out.append(Block(label, params, stmts, term, t.span))
+        stmts, label, params = (), nxt, ()
+    return out
 
 
 # `%o = obj.Allocate L[, %n] : O` (jit.md §3.3): a new object of layout L
@@ -1309,6 +1404,67 @@ def check_adapts(c: Checker, definition: str, result: Result, contract: Contract
                  f"leaves quietly by {shape} adapts: declare adapts(quiet: {shape})")
 
 
+def same_kind(a: Type, b: Type) -> bool:
+    """Whether a value of type a stands for one of type b: equal types, or
+    two handles (an owner passes where a borrow is wanted)"""
+    return a == b or isinstance(a, HandleType) and isinstance(b, HandleType)
+
+
+def check_inverse(c: Checker, x: Extern, inv: Inverse) -> None:
+    """`inverse(P)`, `inverse(P.case)`, `inverse(P -> Q)` on x: x(P(v)) is v,
+    or Q(v).  Each row is pure and of one operand, so the trace compiler
+    folds the pair (jit.md 6.10)."""
+    def unary(name: str) -> Extern | None:
+        d = c.externs.get(name)
+        if d is None:
+            c.report(inv.span, x.name, f"inverse: {name} is no extern row")
+        elif len(d.params) != 1 or d.contract.effect_set:
+            c.report(inv.span, x.name, f"inverse: {name} is not a row of one operand "
+                     "without effects")
+        else:
+            return d
+        return None
+    if len(x.params) != 1 or not isinstance(x.result, Returns) or x.contract.effect_set:
+        c.report(inv.span, x.name, "inverse(...) is on a row of one operand and one "
+                 "result, without effects")
+        return
+    of = unary(inv.of)
+    if of is None:
+        return
+    if inv.case is None:
+        if not isinstance(of.result, Returns):
+            c.report(inv.span, x.name, f"inverse: {inv.of} has cases; name the one "
+                     "that gives the value")
+            return
+        made = of.result.type
+    else:
+        case = (next((k for k in of.result.cases if k.name == inv.case), None)
+                if isinstance(of.result, Cases) else None)
+        if case is None or len(case.params) != 1:
+            c.report(inv.span, x.name, f"inverse: {inv.of} has no case {inv.case} "
+                     "with one payload value")
+            return
+        made = case.params[0].type
+    if not same_kind(made, x.params[0].type):
+        c.report(inv.span, x.name, f"inverse: {inv.of} gives {type_text(made)}; "
+                 f"{x.name} takes {type_text(x.params[0].type)}")
+    want = of.params[0].type
+    if inv.via is not None:
+        via = unary(inv.via)
+        if via is None:
+            return
+        if not same_kind(want, via.params[0].type):
+            c.report(inv.span, x.name, f"inverse: {inv.via} takes "
+                     f"{type_text(via.params[0].type)}; {inv.of} takes {type_text(want)}")
+        if not (isinstance(via.result, Returns) and isinstance(via.result.type, ScalarType)):
+            c.report(inv.span, x.name, f"inverse: {inv.via} gives no scalar")
+            return
+        want = via.result.type
+    if not same_kind(want, x.result.type):
+        c.report(inv.span, x.name, f"inverse: {x.name} gives {type_text(x.result.type)}; "
+                 f"the fold gives {type_text(want)}")
+
+
 def check_extern(c: Checker, x: Extern) -> None:
     if x.kind is RowKind.constant:
         check_constant(c, x)
@@ -1334,6 +1490,8 @@ def check_extern(c: Checker, x: Extern) -> None:
             c.report(x.span, x.name, "test(...) is the true edge of a -> Bool row")
         for f in x.test:
             check_fact(c, f, x.name, {p.name for p in x.params})
+    for inv in x.inverses:
+        check_inverse(c, x, inv)
     if x.c is None:
         return
     conv = CONVENTIONS.get(x.c.convention)
@@ -2910,15 +3068,43 @@ def type_of_arith(c: Checker, scope: Scope, e: Call, want: Type | None, block: s
         for a in e.args:
             type_of(c, scope, a, None, block, i)
         return want if isinstance(want, ScalarType) and want.scalar in INTEGERS else SIZE
-    result = want if isinstance(want, ScalarType) and want.scalar in INTEGERS else None
+    # Scaled51 is an integer for the bitwise operations, which keep its scale
+    kinds = INTEGERS | {Scalar.Scaled51} if e.callee in rop_layouts.BITWISE else INTEGERS
+    result = want if isinstance(want, ScalarType) and want.scalar in kinds else None
     for a in e.args:
         t = type_of(c, scope, a, result or SIZE, block, i)
-        if t is not None and not (isinstance(t, ScalarType) and t.scalar in INTEGERS):
+        if t is not None and not (isinstance(t, ScalarType) and t.scalar in kinds):
             c.report(a.span, scope.definition, f"{e.callee}: {expr_text(a)} is "
                      f"{type_text(t)}, not an integer")
         elif result is None and t is not None and not isinstance(a, Nat):
             result = t
-    return result or SIZE
+    result = result or SIZE
+    check_arith_domain(c, scope, e, result)
+    return result
+
+
+def check_arith_domain(c: Checker, scope: Scope, e: Call, result: ScalarType) -> None:
+    """The result type and operands that the operation's domain admits
+    (rop_layouts.ARITH): the C lowering, the trace folder and the backend
+    agree on these, and only on these"""
+    wide = result.scalar in WIDE_INTEGERS
+    if e.callee in rop_layouts.WRAPPING and not wide and not (
+            e.callee != "arith.Mul" and any(isinstance(a, Nat) and a.value == 0
+                                            for a in e.args[1:])):
+        c.report(e.span, scope.definition, f"{e.callee} on {type_text(result)} can leave its "
+                 "width: compute in I64, U64 or Size")
+    if e.callee in rop_layouts.SHIFTS:
+        count = e.args[1]
+        if not (isinstance(count, Nat) and 0 <= count.value < 64):
+            c.report(e.span, scope.definition, f"{e.callee}: the count is a constant in "
+                     "0..63")
+        if not wide or (e.callee == "arith.Shr" and result.scalar not in SIGNED_WIDE):
+            c.report(e.span, scope.definition, f"{e.callee} on {type_text(result)}: a shift "
+                     "is on I64, U64 or Size, and Shr on I64 (it is arithmetic)")
+
+
+WIDE_INTEGERS = frozenset((Scalar.I64, Scalar.U64, Scalar.Size))
+SIGNED_WIDE = frozenset((Scalar.I64,))
 
 
 def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int,
@@ -3252,7 +3438,26 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int
                  "are not two scalars of one type or two pointers")
     if pointers and e.callee in rop_layouts.ORDERED:
         c.report(e.span, d, f"{e.callee} compares scalars")
+    check_compare_domain(c, d, e, first, second)
     return BOOL
+
+
+def check_compare_domain(c: Checker, d: str, e: Call, first: Type | None,
+                         second: Type | None) -> None:
+    """A builtin compare is of integers, Bools or enum members (the backend's
+    `cmp`): doubles compare with arith.EqDoubles and its kind, and Lt and Le
+    are signed, so not of U64 (arith.LtU is)"""
+    for t in (first, second):
+        if not isinstance(t, ScalarType):
+            continue
+        if t.scalar is Scalar.F64:
+            c.report(e.span, d, f"{e.callee} compares integers: doubles compare with "
+                     "arith.EqDoubles, arith.LtDoubles and arith.LeDoubles")
+        elif e.callee in rop_layouts.ORDERED and t.scalar not in INTEGERS | {Scalar.Scaled51}:
+            c.report(e.span, d, f"{e.callee} orders integers, not {type_text(t)}")
+        elif e.callee in ("arith.Lt", "arith.Le") and t.scalar is Scalar.U64:
+            c.report(e.span, d, f"{e.callee} is signed: an unsigned 64-bit order is "
+                     "arith.LtU")
 
 
 def type_of_candidate(c: Checker, scope: Scope, e: Call, block: str, i: int

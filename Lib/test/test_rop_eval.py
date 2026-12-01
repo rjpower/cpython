@@ -103,7 +103,9 @@ class ModelTests(unittest.TestCase):
         return {
             Scalar.Bool: [False, True],
             Scalar.F64: [0.0, -0.0, 1.5, -2.5, 1e300, math.inf, math.nan],
-            Scalar.Scaled51: [i << shift for i in (0, 1, -1, 5, 2**49, -2**50)],
+            # Overflow, a zero divisor, negative counts and counts past the width
+            Scalar.Scaled51: [i << shift for i in (0, 1, -1, -7, 5, 13, 51, 63, 64, 2**49,
+                                                   2**50 - 1, -2**50)],
             Scalar.Size: [-3, -1, 0, 1, 5],
         }[t.scalar]
 

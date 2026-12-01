@@ -1069,9 +1069,11 @@ shift(compiler *c, _PyTraceRef k, _PyTraceRef a, _PyTraceRef b, int digit)
         def_done(c, k, dst);
         return;
     }
-    /* The count goes through cl: r10 = a, r11 = count, swapped with rcx */
-    move_loc(c, (_PyTraceLoc){_PyTRACE_LOC_GPR, R10, 0}, c->loc[a], 0);
-    move_loc(c, (_PyTraceLoc){_PyTRACE_LOC_GPR, R11, 0}, c->loc[b], 0);
+    /* The count goes through cl: r10 = a, r11 = count, swapped with rcx.
+     * Each operand loads into its own scratch: move_loc() stages a spilled
+     * source through r10, which would overwrite a */
+    mov_rr(c, R10, use_gpr(c, a, R10));
+    mov_rr(c, R11, use_gpr(c, b, R11));
     rr(c, 0x87, R11, RCX);  // xchg rcx, r11
     rex(c, 1, 0, 0, R10, 0);
     byte(c, 0xD3);
@@ -1700,16 +1702,263 @@ lower_val(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
     def_done(c, k, dst);
 }
 
+/* x = a OP b on doubles (opcode: addsd 58, mulsd 59, subsd 5C, divsd 5E) */
 static void
-lower_doubles(compiler *c, _PyTraceRef k, uint8_t opcode)
+lower_doubles(compiler *c, _PyTraceRef k, _PyTraceRef va, _PyTraceRef vb, uint8_t opcode)
 {
-    _PyTraceV_arith_AddDoubles v = _PyTraceV_arith_AddDoubles_of(c->ir, k);
-    int a = use_xmm(c, v.a, XMM_SCRATCH_A);
-    int b = use_xmm(c, v.b, XMM_SCRATCH_B);
+    int a = use_xmm(c, va, XMM_SCRATCH_A);
+    int b = use_xmm(c, vb, XMM_SCRATCH_B);
     int x = def_reg(c, k);
     movsd_rr(c, x, a);
     sse_rr(c, 0xF2, 0, opcode, x, b);
     def_done(c, k, x);
+}
+
+/* The exit that a primitive's unfollowed cases take (a fused guard, jit.md
+ * 6.4): its label, or -1 after a failure */
+static int
+case_exit(compiler *c, _PyTraceRef k, int64_t ncase)
+{
+    if (ncase != 0) {
+        compile_error(c, "%%%u: %s follows a cold case", k,
+                      _PyTrace_Ops[c->ir->ins[k].op].name);
+        return -1;
+    }
+    int e = new_exit(c, c->ir->ins[k].snap);
+    if (c->failed) {
+        return -1;
+    }
+    stress_check(c, e);
+    return c->exits[e].label;
+}
+
+/* dst = a OP b, leaving through the exit on signed overflow (the fits case
+ * of arith.AddChecked and arith.SubChecked) */
+static void
+checked_alu(compiler *c, _PyTraceRef k, _PyTraceRef a, _PyTraceRef b, int64_t ncase,
+            uint8_t opcode, int digit)
+{
+    int exit = case_exit(c, k, ncase);
+    if (exit < 0) {
+        return;
+    }
+    int ra = use_gpr(c, a, R10);
+    int dst = def_reg(c, k);
+    int32_t imm;
+    mov_rr(c, dst, ra);
+    if (const_imm32(c, b, &imm)) {
+        alu_imm(c, digit, dst, imm);
+    }
+    else {
+        rr(c, opcode, use_gpr(c, b, R11), dst);
+    }
+    jcc(c, CC_O, exit);
+    def_done(c, k, dst);
+}
+
+/* cmovcc dst, src */
+static void
+cmov(compiler *c, int cc, int dst, int src)
+{
+    rex(c, 1, dst, 0, src, 0);
+    byte(c, 0x0F);
+    byte(c, (uint8_t)(0x40 | cc));
+    modrm_rr(c, dst, src);
+}
+
+/* cmp word r, the 64-bit constant w (through r11) */
+static void
+cmp_word(compiler *c, int r, uint64_t w)
+{
+    mov_imm(c, R11, (int64_t)w);
+    rr(c, 0x39, R11, r);
+}
+
+/* The numeric primitives of lib/arith.rop and the truth tests of truth.rop
+ * on words and Bools */
+static void
+lower_numeric(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    const _PyTraceIR *ir = c->ir;
+    switch (ins->op) {
+        case _PyTRACE_OP_arith_MulChecked: {
+            /* The scaled a times the unscaled b, in r11 */
+            _PyTraceV_arith_MulChecked v = _PyTraceV_arith_MulChecked_of(ir, k);
+            int exit = case_exit(c, k, v.ncase);
+            if (exit < 0) {
+                return;
+            }
+            mov_rr(c, R11, use_gpr(c, v.b, R11));
+            shift_imm(c, 7, R11, Py_INT_SHIFT);
+            int ra = use_gpr(c, v.a, R10);
+            rex(c, 1, R11, 0, ra, 0);       // imul r11, ra
+            byte(c, 0x0F);
+            byte(c, 0xAF);
+            modrm_rr(c, R11, ra);
+            jcc(c, CC_O, exit);
+            int dst = def_reg(c, k);
+            mov_rr(c, dst, R11);
+            def_done(c, k, dst);
+            return;
+        }
+        case _PyTRACE_OP_arith_NegChecked: {
+            _PyTraceV_arith_NegChecked v = _PyTraceV_arith_NegChecked_of(ir, k);
+            int exit = case_exit(c, k, v.ncase);
+            if (exit < 0) {
+                return;
+            }
+            int dst = def_reg(c, k);
+            mov_rr(c, dst, use_gpr(c, v.a, R10));
+            rex(c, 1, 0, 0, dst, 0);        // neg dst
+            byte(c, 0xF7);
+            modrm_rr(c, 3, dst);
+            jcc(c, CC_O, exit);
+            def_done(c, k, dst);
+            return;
+        }
+        case _PyTRACE_OP_arith_IntToDouble: {
+            _PyTraceV_arith_IntToDouble v = _PyTraceV_arith_IntToDouble_of(ir, k);
+            mov_rr(c, R10, use_gpr(c, v.a, R10));
+            shift_imm(c, 7, R10, Py_INT_SHIFT);
+            int x = def_reg(c, k);
+            sse_rr(c, 0xF2, 1, 0x2A, x, R10);   // cvtsi2sd x, r10
+            def_done(c, k, x);
+            return;
+        }
+        case _PyTRACE_OP_arith_DivDoubles: {
+            /* A divisor of +-0.0 (its bits but the sign zero) exits */
+            _PyTraceV_arith_DivDoubles v = _PyTraceV_arith_DivDoubles_of(ir, k);
+            int exit = case_exit(c, k, v.ncase);
+            if (exit < 0) {
+                return;
+            }
+            movq_from_xmm(c, R10, use_xmm(c, v.b, XMM_SCRATCH_B));
+            shift_imm(c, 4, R10, 1);
+            jcc(c, CC_E, exit);
+            lower_doubles(c, k, v.a, v.b, 0x5E);
+            return;
+        }
+        case _PyTRACE_OP_arith_NegDouble: {
+            /* The sign bit flipped: -0.0 for 0.0 */
+            _PyTraceV_arith_NegDouble v = _PyTraceV_arith_NegDouble_of(ir, k);
+            movq_from_xmm(c, R10, use_xmm(c, v.a, XMM_SCRATCH_A));
+            mov_imm(c, R11, INT64_MIN);
+            rr(c, 0x31, R11, R10);
+            int x = def_reg(c, k);
+            movq_to_xmm(c, x, R10);
+            def_done(c, k, x);
+            return;
+        }
+        case _PyTRACE_OP_arith_EqDoubles: {
+            /* Equal and ordered: ZF set, PF clear */
+            _PyTraceV_arith_EqDoubles v = _PyTraceV_arith_EqDoubles_of(ir, k);
+            int a = use_xmm(c, v.a, XMM_SCRATCH_A);
+            int b = use_xmm(c, v.b, XMM_SCRATCH_B);
+            int no = new_label(c);
+            sse_rr(c, 0x66, 0, 0x2E, a, b);    // ucomisd a, b
+            jcc(c, CC_P, no);
+            jcc(c, CC_NE, no);
+            bool_join(c, k, no);
+            return;
+        }
+        case _PyTRACE_OP_arith_LtDoubles: {
+            /* a < b as b above a: false when unordered (CF set) */
+            _PyTraceV_arith_LtDoubles v = _PyTraceV_arith_LtDoubles_of(ir, k);
+            int a = use_xmm(c, v.a, XMM_SCRATCH_A);
+            int b = use_xmm(c, v.b, XMM_SCRATCH_B);
+            sse_rr(c, 0x66, 0, 0x2E, b, a);    // ucomisd b, a
+            test_done(c, k, CC_A);
+            return;
+        }
+        case _PyTRACE_OP_arith_LeDoubles: {
+            _PyTraceV_arith_LeDoubles v = _PyTraceV_arith_LeDoubles_of(ir, k);
+            int a = use_xmm(c, v.a, XMM_SCRATCH_A);
+            int b = use_xmm(c, v.b, XMM_SCRATCH_B);
+            sse_rr(c, 0x66, 0, 0x2E, b, a);
+            test_done(c, k, CC_AE);
+            return;
+        }
+        case _PyTRACE_OP_arith_DoubleNonzero: {
+            /* Any bit but the sign: NaN is true */
+            _PyTraceV_arith_DoubleNonzero v = _PyTraceV_arith_DoubleNonzero_of(ir, k);
+            movq_from_xmm(c, R10, use_xmm(c, v.a, XMM_SCRATCH_A));
+            shift_imm(c, 4, R10, 1);
+            test_done(c, k, CC_NE);
+            return;
+        }
+        case _PyTRACE_OP_val_FloatOperands: {
+            /* Two inline numbers (bits >= Py_DOUBLE_OFFSET) that are not two
+             * inline ints ((a & b) >= Py_INT_BASE) */
+            _PyTraceV_val_FloatOperands v = _PyTraceV_val_FloatOperands_of(ir, k);
+            int no = new_label(c);
+            int ra = use_gpr(c, v.a, R10);
+            cmp_word(c, ra, Py_DOUBLE_OFFSET);
+            jcc(c, CC_B, no);
+            int rb = use_gpr(c, v.b, R10);
+            cmp_word(c, rb, Py_DOUBLE_OFFSET);
+            jcc(c, CC_B, no);
+            move_loc(c, (_PyTraceLoc){_PyTRACE_LOC_GPR, R10, 0}, c->loc[v.a], 0);
+            rr(c, 0x21, use_gpr(c, v.b, R11), R10);
+            cmp_word(c, R10, Py_INT_BASE);
+            jcc(c, CC_AE, no);
+            bool_join(c, k, no);
+            return;
+        }
+        case _PyTRACE_OP_val_ExactBool: {
+            _PyTraceV_val_ExactBool v = _PyTraceV_val_ExactBool_of(ir, k);
+            int yes = new_label(c), no = new_label(c);
+            int r = use_gpr(c, v.v, R10);
+            cmp_word(c, r, PyValue_True.bits);
+            jcc(c, CC_E, yes);
+            cmp_word(c, r, PyValue_False.bits);
+            jcc(c, CC_NE, no);
+            bind(c, yes);
+            bool_join(c, k, no);
+            return;
+        }
+        case _PyTRACE_OP_val_BoolIsTrue: {
+            _PyTraceV_val_BoolIsTrue v = _PyTraceV_val_BoolIsTrue_of(ir, k);
+            cmp_word(c, use_gpr(c, v.v, R10), PyValue_True.bits);
+            test_done(c, k, CC_E);
+            return;
+        }
+        case _PyTRACE_OP_val_ExactNone: {
+            _PyTraceV_val_ExactNone v = _PyTraceV_val_ExactNone_of(ir, k);
+            cmp_word(c, use_gpr(c, v.v, R10), PyValue_None.bits);
+            test_done(c, k, CC_E);
+            return;
+        }
+        case _PyTRACE_OP_val_NotNone: {
+            _PyTraceV_val_NotNone v = _PyTraceV_val_NotNone_of(ir, k);
+            cmp_word(c, use_gpr(c, v.v, R10), PyValue_None.bits);
+            test_done(c, k, CC_NE);
+            return;
+        }
+        case _PyTRACE_OP_val_TruthObject: {
+            /* True when t differs from invert, else False: the flags first,
+             * then the two words, which do not change them */
+            _PyTraceV_val_TruthObject v = _PyTraceV_val_TruthObject_of(ir, k);
+            int rt = use_gpr(c, v.t, R10);
+            int cc = CC_NE;
+            int32_t invert;
+            if (const_imm32(c, v.invert, &invert)) {
+                rr(c, 0x85, rt, rt);
+                cc = invert ? CC_E : CC_NE;
+            }
+            else {
+                mov_rr(c, R10, rt);
+                rr(c, 0x31, use_gpr(c, v.invert, R11), R10);
+            }
+            int dst = def_reg(c, k);
+            mov_imm(c, dst, (int64_t)PyValue_False.bits);
+            mov_imm(c, R11, (int64_t)PyValue_True.bits);
+            cmov(c, cc, dst, R11);
+            def_done(c, k, dst);
+            return;
+        }
+        default:
+            FAIL(c, "%%%u: %s has no machine lowering", k, _PyTrace_Ops[ins->op].name);
+    }
 }
 
 static void
@@ -1919,12 +2168,15 @@ lower(compiler *c, _PyTraceRef k)
             shift(c, k, v.a, v.b, 4);
             return;
         }
+        case _PyTRACE_OP_arith_Xor: {
+            _PyTraceV_arith_Xor v = _PyTraceV_arith_Xor_of(ir, k);
+            alu(c, k, v.a, v.b, 0x31, 6);
+            return;
+        }
         case _PyTRACE_OP_arith_Shr: {
-            /* C's >> on the let's type: arithmetic for a signed one */
+            /* Arithmetic: the checker admits Shr only on a signed type */
             _PyTraceV_arith_Shr v = _PyTraceV_arith_Shr_of(ir, k);
-            uint8_t rep = ins->rep;
-            int sar = rep == _PyTRACE_REP_I64 || rep == _PyTRACE_REP_SCALED;
-            shift(c, k, v.a, v.b, sar ? 7 : 5);
+            shift(c, k, v.a, v.b, 7);
             return;
         }
         case _PyTRACE_OP_arith_Eq: {
@@ -1942,6 +2194,11 @@ lower(compiler *c, _PyTraceRef k)
             compare(c, k, v.a, v.b, CC_L);
             return;
         }
+        case _PyTRACE_OP_arith_Le: {
+            _PyTraceV_arith_Le v = _PyTraceV_arith_Le_of(ir, k);
+            compare(c, k, v.a, v.b, CC_LE);
+            return;
+        }
         case _PyTRACE_OP_arith_LtU: {
             _PyTraceV_arith_LtU v = _PyTraceV_arith_LtU_of(ir, k);
             compare(c, k, v.a, v.b, CC_B);
@@ -1949,30 +2206,45 @@ lower(compiler *c, _PyTraceRef k)
         }
         case _PyTRACE_OP_arith_AddChecked: {
             _PyTraceV_arith_AddChecked v = _PyTraceV_arith_AddChecked_of(ir, k);
-            if (v.ncase != 0) {
-                FAIL(c, "%%%u: arith.AddChecked follows its cold case", k);
-            }
-            int e = new_exit(c, ins->snap);
-            if (c->failed) {
-                return;
-            }
-            stress_check(c, e);
-            int ra = use_gpr(c, v.a, R10);
-            int dst = def_reg(c, k);
-            int32_t imm;
-            mov_rr(c, dst, ra);
-            if (const_imm32(c, v.b, &imm)) {
-                alu_imm(c, 0, dst, imm);
-            }
-            else {
-                rr(c, 0x01, use_gpr(c, v.b, R11), dst);
-            }
-            jcc(c, CC_O, c->exits[e].label);
-            def_done(c, k, dst);
+            checked_alu(c, k, v.a, v.b, v.ncase, 0x01, 0);
             return;
         }
-        case _PyTRACE_OP_arith_AddDoubles:
-            lower_doubles(c, k, 0x58);
+        case _PyTRACE_OP_arith_SubChecked: {
+            _PyTraceV_arith_SubChecked v = _PyTraceV_arith_SubChecked_of(ir, k);
+            checked_alu(c, k, v.a, v.b, v.ncase, 0x29, 5);
+            return;
+        }
+        case _PyTRACE_OP_arith_AddDoubles: {
+            _PyTraceV_arith_AddDoubles v = _PyTraceV_arith_AddDoubles_of(ir, k);
+            lower_doubles(c, k, v.a, v.b, 0x58);
+            return;
+        }
+        case _PyTRACE_OP_arith_SubDoubles: {
+            _PyTraceV_arith_SubDoubles v = _PyTraceV_arith_SubDoubles_of(ir, k);
+            lower_doubles(c, k, v.a, v.b, 0x5C);
+            return;
+        }
+        case _PyTRACE_OP_arith_MulDoubles: {
+            _PyTraceV_arith_MulDoubles v = _PyTraceV_arith_MulDoubles_of(ir, k);
+            lower_doubles(c, k, v.a, v.b, 0x59);
+            return;
+        }
+        case _PyTRACE_OP_arith_MulChecked:
+        case _PyTRACE_OP_arith_NegChecked:
+        case _PyTRACE_OP_arith_IntToDouble:
+        case _PyTRACE_OP_arith_DivDoubles:
+        case _PyTRACE_OP_arith_NegDouble:
+        case _PyTRACE_OP_arith_EqDoubles:
+        case _PyTRACE_OP_arith_LtDoubles:
+        case _PyTRACE_OP_arith_LeDoubles:
+        case _PyTRACE_OP_arith_DoubleNonzero:
+        case _PyTRACE_OP_val_FloatOperands:
+        case _PyTRACE_OP_val_ExactBool:
+        case _PyTRACE_OP_val_BoolIsTrue:
+        case _PyTRACE_OP_val_ExactNone:
+        case _PyTRACE_OP_val_NotNone:
+        case _PyTRACE_OP_val_TruthObject:
+            lower_numeric(c, k, ins);
             return;
         default:
             lower_val(c, k, ins);

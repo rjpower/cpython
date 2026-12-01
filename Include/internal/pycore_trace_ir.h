@@ -242,6 +242,17 @@ typedef struct {
     uint16_t out_size;
     uint8_t held;
     uint8_t held_of;
+    /* Its declared inverse(...) (jit.md 6.10), each a producer `of` whose
+     * result this op undoes: op(of(v)) is v, or via(v) when via is not
+     * _PyTRACE_OP_COUNT.  ncase: the case of `of` that gave the value, or
+     * 0xFF for a producer with one result.  The fold rule `inverse`
+     * applies them (Python/trace_fold.c). */
+    uint8_t ninverses;
+    struct {
+        uint16_t of;
+        uint8_t ncase;
+        uint16_t via;
+    } inverses[_PyTRACE_MAX_INVERSES];
 } _PyTraceOpInfo;
 
 /* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts

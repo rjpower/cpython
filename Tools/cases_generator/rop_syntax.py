@@ -25,7 +25,7 @@ from rop_model import (ADAPTS_COUNTER, Element, OperandTest, Refinement, Guarded
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
-                       Goto, Graph, Guard, HandleType, Implication, Let, Locked, Macro, Name,
+                       Goto, Graph, Guard, HandleType, Implication, Inverse, Let, Locked, Macro, Match, Name,
                        Nat, Null,
                        Param, PairType, Point, Publish, Result, Returns, RopError,
                        ScalarType, SchemaType, SchemaVar, SourceFile, SpanLit,
@@ -760,6 +760,10 @@ class Parser:
         result = self.result(schemas)
         contract = self.contract(exits=None, schemas=schemas)
         test, test_decides = self.test_clause()
+        inverses: tuple[Inverse, ...] = ()
+        if self.accept("inverse"):
+            self.expect("(")
+            inverses = self.nonempty(")", self.inverse)
         binding: CBinding | None = None
         if not self.accept("pending"):
             c = self.expect("c")
@@ -774,7 +778,18 @@ class Parser:
             binding = CBinding(symbol.text, convention.text, evidence, c.span, inline)
         self.expect(";")
         return Extern(kind, name.text, schemas, params, result, contract, test,
-                      binding, start.span, pure, test_decides)
+                      binding, start.span, pure, test_decides, inverses)
+
+    def inverse(self) -> Inverse:
+        """`dialect.Row`, `dialect.Row.case`, either `-> dialect.Row`"""
+        tok = self.qname()
+        parts = tok.text.split(".")
+        if len(parts) not in (2, 3):
+            raise self.error(f"inverse: '{tok.text}' is not a row or a row's case "
+                             "(dialect.Row or dialect.Row.case)", tok)
+        via = self.qname().text if self.accept("->") else None
+        return Inverse(".".join(parts[:2]), parts[2] if len(parts) == 3 else None, via,
+                       tok.span)
 
     def op_name(self, what: str) -> Tok:
         """`dialect.Name` of an operation row or macro"""
@@ -1167,6 +1182,13 @@ class Parser:
             if_true = self.successor(BRANCH_TRUE)
             self.expect(",")
             return Branch(cond, if_true, self.successor(BRANCH_FALSE), tok.span)
+        if word == "cf.Match":
+            subject = self.expr()
+            self.expect("->")
+            edges = [self.match_edge()]
+            while self.accept(","):
+                edges.append(self.match_edge())
+            return Match(subject, tuple(edges), tok.span)
         if word == "cf.Each":
             self.expect("%")
             index = self.ident("a value name")
@@ -1261,6 +1283,13 @@ class Parser:
         """`[freq] case ^Target(args)` or `[freq] case miss`"""
         freq = self.freq()
         case = self.ident("a case name")
+        return self.successor(case.text, freq, case.span)
+
+    def match_edge(self) -> Edge:
+        """`[freq] Member ^Target(args)`, the member bare or qualified, or
+        `[freq] other ^Target(args)`; either may be `miss`"""
+        freq = self.freq()
+        case = self.qname()
         return self.successor(case.text, freq, case.span)
 
     def successor(self, case: str, freq: Freq | None = None,

@@ -334,6 +334,102 @@ def _add_checked(cx, a, b):
     return "overflow", ((a >> shift) + (b >> shift),)
 
 
+# Python's int operators on int51s (lib/arith.rop), from Python's own
+# arithmetic: the scaled result when it is an int51, else the cold case
+
+def _scaled(cx, a: int) -> int:
+    return s64(a) >> cx.k("Py_INT_SHIFT")
+
+
+def _int51(cx, v: int) -> bool:
+    bound = 1 << (63 - cx.k("Py_INT_SHIFT"))
+    return -bound <= v < bound
+
+
+def _fits(cx, v: int) -> tuple[str, tuple]:
+    return "fits", (v << cx.k("Py_INT_SHIFT"),)
+
+
+@model("arith.SubChecked")
+def _sub_checked(cx, a, b):
+    v = _scaled(cx, a) - _scaled(cx, b)
+    return _fits(cx, v) if _int51(cx, v) else ("overflow", (v,))
+
+
+@model("arith.MulChecked")
+def _mul_checked(cx, a, b):
+    v = _scaled(cx, a) * _scaled(cx, b)
+    return _fits(cx, v) if _int51(cx, v) else ("overflow", ())
+
+
+@model("arith.NegChecked")
+def _neg_checked(cx, a):
+    v = -_scaled(cx, a)
+    return _fits(cx, v) if _int51(cx, v) else ("overflow", (v,))
+
+
+@model("arith.LshiftChecked")
+def _lshift_checked(cx, a, b):
+    x, n = _scaled(cx, a), _scaled(cx, b)
+    if n < 0:
+        return "negative", ()
+    if x == 0:
+        return _fits(cx, 0)
+    if n >= 64:
+        return "overflow", ()
+    v = x << n
+    return _fits(cx, v) if _int51(cx, v) else ("overflow", ())
+
+
+@model("arith.RshiftScaled")
+def _rshift_scaled(cx, a, b):
+    x, n = _scaled(cx, a), _scaled(cx, b)
+    if n < 0:
+        return "negative", ()
+    return _fits(cx, x >> n)
+
+
+@model("arith.FloorDivChecked")
+def _floor_div_checked(cx, a, b):
+    x, y = _scaled(cx, a), _scaled(cx, b)
+    if y == 0:
+        return "zero", ()
+    v = x // y
+    return _fits(cx, v) if _int51(cx, v) else ("overflow", (v,))
+
+
+@model("arith.ModScaled")
+def _mod_scaled(cx, a, b):
+    x, y = _scaled(cx, a), _scaled(cx, b)
+    if y == 0:
+        return "zero", ()
+    return _fits(cx, x % y)
+
+
+@model("arith.DivDoubles")
+def _div_doubles(cx, a, b):
+    "Python's / of two floats, which raises only for a zero divisor"
+    if b == 0.0:
+        return "zero", ()
+    return "value", (a / b,)
+
+
+MODELS.update({
+    "arith.IntToDouble": lambda cx, a: float(_scaled(cx, a)),
+    "arith.SubDoubles": lambda cx, a, b: a - b,
+    "arith.MulDoubles": lambda cx, a, b: a * b,
+    "arith.NegDouble": lambda cx, a: -a,
+    "arith.EqDoubles": lambda cx, a, b: a == b,
+    "arith.LtDoubles": lambda cx, a, b: a < b,
+    "arith.LeDoubles": lambda cx, a, b: a <= b,
+    "arith.DoubleNonzero": lambda cx, a: a != 0.0,
+    "val.FloatOperands":
+        lambda cx, a, b: (is_inline_float(cx, a) and (is_inline_float(cx, b)
+                                                      or is_inline_int(cx, b)))
+        or (is_inline_int(cx, a) and is_inline_float(cx, b)),
+})
+
+
 # The graph interpreter
 
 class Leaves(Protocol):
@@ -726,11 +822,14 @@ class Interpreter:
             return a != b
         if c == "arith.Lt":
             return s64(a) < s64(b)
+        if c == "arith.Le":
+            return s64(a) <= s64(b)
         if c == "arith.LtU":
             return u64(a) < u64(b)
         ops = {"arith.Add": lambda: a + b, "arith.Sub": lambda: a - b,
                "arith.Mul": lambda: a * b, "arith.And": lambda: a & b,
-               "arith.Or": lambda: a | b, "arith.Shl": lambda: a << b,
+               "arith.Or": lambda: a | b, "arith.Xor": lambda: a ^ b,
+               "arith.Shl": lambda: a << b,
                "arith.Shr": lambda: s64(a) >> b}
         if c in ops:
             return s64(ops[c]())

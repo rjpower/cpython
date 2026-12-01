@@ -407,6 +407,170 @@ _PyRop_AddDoubles(double x, double y)
     return x + y;
 }
 
+/* The numeric primitives (Python/register_ops/lib/arith.rop).  Ints are
+ * Scaled51: an int51 scaled to fill 64 bits, so a result fits int51 exactly
+ * when the scaled operation fits 64 bits.  Python's // rounds towards minus
+ * infinity and % takes the sign of the divisor, where C truncates; int51
+ * operands do not trap in int64 division.  A shift by a count of 64 or more
+ * is Python's, not the hardware's masked count. */
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_SubScaled(int64_t a, int64_t b, int64_t *out)
+{
+    int64_t difference;
+    if (__builtin_sub_overflow(a, b, &difference)) {
+        *out = _PyValue_UnscaleInt(a) - _PyValue_UnscaleInt(b);
+        return true;
+    }
+    *out = difference;
+    return false;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_MulScaled(int64_t a, int64_t b, int64_t *out)
+{
+    return __builtin_mul_overflow(a, _PyValue_UnscaleInt(b), out) ? 1 : 0;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_NegScaled(int64_t a, int64_t *out)
+{
+    int64_t negation;
+    if (__builtin_sub_overflow((int64_t)0, a, &negation)) {
+        *out = -_PyValue_UnscaleInt(a);
+        return true;
+    }
+    *out = negation;
+    return false;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_LshiftScaled(int64_t a, int64_t b, int64_t *out)
+{
+    if (b < 0) {
+        return 2;
+    }
+    int64_t count = _PyValue_UnscaleInt(b);
+    if (a == 0) {
+        *out = 0;
+        return 0;
+    }
+    if (count >= 64) {
+        return 1;
+    }
+    int64_t shifted = (int64_t)((uint64_t)a << count);
+    if (Py_ARITHMETIC_RIGHT_SHIFT(int64_t, shifted, count) != a) {
+        return 1;
+    }
+    *out = shifted;
+    return 0;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_RshiftScaled(int64_t a, int64_t b, int64_t *out)
+{
+    if (b < 0) {
+        return 1;
+    }
+    int64_t count = _PyValue_UnscaleInt(b);
+    *out = _PyValue_FloorScaled(Py_ARITHMETIC_RIGHT_SHIFT(int64_t, a, count < 63 ? count : 63));
+    return 0;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_FloorDivScaled(int64_t a, int64_t b, int64_t *out)
+{
+    if (b == 0) {
+        return 2;
+    }
+    int64_t x = _PyValue_UnscaleInt(a);
+    int64_t y = _PyValue_UnscaleInt(b);
+    int64_t quotient = x / y;
+    if (quotient * y != x && (x ^ y) < 0) {
+        quotient--;
+    }
+    if (!_PyValue_IntFitsInline(quotient)) {
+        *out = quotient;
+        return 1;
+    }
+    *out = _PyValue_ScaleInt(quotient);
+    return 0;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_ModScaled(int64_t a, int64_t b, int64_t *out)
+{
+    if (b == 0) {
+        return 1;
+    }
+    int64_t x = _PyValue_UnscaleInt(a);
+    int64_t y = _PyValue_UnscaleInt(b);
+    int64_t remainder = x % y;
+    if (remainder != 0 && (remainder ^ y) < 0) {
+        remainder += y;
+    }
+    *out = _PyValue_ScaleInt(remainder);
+    return 0;
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_IntToDouble(int64_t a)
+{
+    return (double)_PyValue_UnscaleInt(a);
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_SubDoubles(double x, double y)
+{
+    return x - y;
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_MulDoubles(double x, double y)
+{
+    return x * y;
+}
+
+static inline Py_ALWAYS_INLINE int
+_PyRop_DivDoubles(double x, double y, double *out)
+{
+    if (y == 0.0) {
+        return 1;
+    }
+    *out = x / y;
+    return 0;
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_NegDouble(double x)
+{
+    return -x;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_EqDoubles(double x, double y)
+{
+    return x == y;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_LtDoubles(double x, double y)
+{
+    return x < y;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_LeDoubles(double x, double y)
+{
+    return x <= y;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_DoubleNonzero(double x)
+{
+    return x != 0.0;
+}
+
 static inline bool
 _PyRop_BothExactStr(PyValueBorrow a, PyValueBorrow b)
 {
@@ -450,236 +614,50 @@ _PyRop_RunExtension(_PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b)
     return PyValue_FromObjectSteal(res);
 }
 
-/* Binary: the operations other than ordinary addition (numeric.rop).  An
- * arm tests the operand kinds, decodes the operands once, and tests that
- * the operator admits them (`op_admits`); the compute takes the decoded
- * values.  The adaptation macro samples with `applies`, the same two tests,
- * so a site never installs an arm it would miss at once. */
+/* Binary: the leaves of the int and float operations (numeric.rop); the
+ * operations themselves are the arith primitives above, one statement per
+ * operator in arith.IntBinary and arith.FloatBinary. */
 
-/* b is the scaled right operand: zero or negative exactly when its int is */
-static inline bool
-_PyRop_IntOpAdmits(uint32_t op, int64_t b)
+/* The product of two int51s outside int51 */
+static inline PyValue
+_PyRop_MultiplyWide(int64_t a, int64_t b)
 {
-    switch (op) {
-        case NB_INPLACE_ADD:
-        case NB_MULTIPLY:
-        case NB_INPLACE_MULTIPLY:
-        case NB_SUBTRACT:
-        case NB_INPLACE_SUBTRACT:
-        case NB_AND:
-        case NB_INPLACE_AND:
-        case NB_OR:
-        case NB_INPLACE_OR:
-        case NB_XOR:
-        case NB_INPLACE_XOR:
-            return true;
-        case NB_FLOOR_DIVIDE:
-        case NB_INPLACE_FLOOR_DIVIDE:
-        case NB_REMAINDER:
-        case NB_INPLACE_REMAINDER:
-            return b != 0;
-        case NB_LSHIFT:
-        case NB_INPLACE_LSHIFT:
-        case NB_RSHIFT:
-        case NB_INPLACE_RSHIFT:
-            return b >= 0;
-        default:
-            return false;
-    }
+    return _PyValue_MultiplyInt64(_PyValue_UnscaleInt(a), _PyValue_UnscaleInt(b));
 }
 
-static inline bool
-_PyRop_IntBinaryApplies(uint32_t op, PyValueBorrow a, PyValueBorrow b)
+/* a << b outside int51, for a count of 0 or more: made in int64 when the
+ * shift fits there, else a long int */
+static inline PyValue
+_PyRop_LshiftWide(int64_t a, int64_t b)
 {
-    return PyValue_BothInlineInt(a, b) && _PyRop_IntOpAdmits(op, _PyValue_IntScaled(b));
-}
-
-/* An operator row's dispatch is shared code.  An arm whose operator is a
- * constant (`over(op: ...)`) computes inline, where the switch folds to its
- * one case; an arm that reads the operator from the word (Binary.Generic,
- * the rest member) calls the row's one out-of-line copy in libpython
- * (Python/ceval.c), as V8's generic builtins are shared, so that neither the
- * interpreter's arm nor each compiled copy of it carries the switch and its
- * jump table.  The arm's kind guards stay inline. */
-PyAPI_FUNC(PyValue) _PyRop_IntBinaryAny(uint32_t op, int64_t a, int64_t b);
-PyAPI_FUNC(double) _PyRop_FloatValueAny(uint32_t op, double x, double y);
-
-/* The result of an admitted pair: inline unless it leaves the int51 range,
- * where it is boxed.  Python's // rounds towards minus infinity and % takes
- * the sign of the divisor, where C truncates; int51 operands do not trap in
- * int64 division. */
-static inline Py_ALWAYS_INLINE PyValue
-_PyRop_IntBinaryInline(uint32_t op, int64_t a, int64_t b)
-{
-    assert(_PyRop_IntOpAdmits(op, b));
     int64_t x = _PyValue_UnscaleInt(a);
     int64_t y = _PyValue_UnscaleInt(b);
-    switch (op) {
-        case NB_INPLACE_ADD: {
-            int64_t sum;
-            if (__builtin_add_overflow(a, b, &sum)) {
-                return _PyValue_BoxInt64(x + y);
-            }
-            return _PyValue_FromIntScaled(sum);
+    assert(y >= 0 && x != 0);
+    if (y < 63) {
+        int64_t shifted = (int64_t)((uint64_t)x << y);
+        if (Py_ARITHMETIC_RIGHT_SHIFT(int64_t, shifted, y) == x) {
+            return PyValue_FromInt64(shifted);
         }
-        case NB_SUBTRACT:
-        case NB_INPLACE_SUBTRACT: {
-            int64_t difference;
-            if (__builtin_sub_overflow(a, b, &difference)) {
-                return _PyValue_BoxInt64(x - y);
-            }
-            return _PyValue_FromIntScaled(difference);
-        }
-        case NB_MULTIPLY:
-        case NB_INPLACE_MULTIPLY: {
-            int64_t product;
-            if (__builtin_mul_overflow(a, y, &product)) {
-                return _PyValue_MultiplyInt64(x, y);
-            }
-            return _PyValue_FromIntScaled(product);
-        }
-        case NB_FLOOR_DIVIDE:
-        case NB_INPLACE_FLOOR_DIVIDE: {
-            int64_t quotient = x / y;
-            if (quotient * y != x && (x ^ y) < 0) {
-                quotient--;
-            }
-            return PyValue_FromInt64(quotient);
-        }
-        case NB_REMAINDER:
-        case NB_INPLACE_REMAINDER: {
-            int64_t remainder = x % y;
-            if (remainder != 0 && (remainder ^ y) < 0) {
-                remainder += y;
-            }
-            return PyValue_FromInlineInt(remainder);
-        }
-        /* Ints behave as infinite two's complement under &, | and ^, so the
-         * result for int51 operands is the int51 result. */
-        case NB_AND:
-        case NB_INPLACE_AND:
-            return PyValue_FromInlineInt(x & y);
-        case NB_OR:
-        case NB_INPLACE_OR:
-            return PyValue_FromInlineInt(x | y);
-        case NB_XOR:
-        case NB_INPLACE_XOR:
-            return PyValue_FromInlineInt(x ^ y);
-        case NB_LSHIFT:
-        case NB_INPLACE_LSHIFT: {
-            /* A shift whose result fits in int64 is made there; a longer
-             * shift of anything but 0 makes a long int. */
-            int64_t shifted = y < 63 ? (int64_t)((uint64_t)x << y) : 0;
-            if (x == 0) {
-                return PyValue_FromInlineInt(0);
-            }
-            if (y < 63 && Py_ARITHMETIC_RIGHT_SHIFT(int64_t, shifted, y) == x) {
-                return PyValue_FromInt64(shifted);
-            }
-            return _PyValue_LshiftInt64(x, y);
-        }
-        case NB_RSHIFT:
-        case NB_INPLACE_RSHIFT:
-            /* An int51 shifted by 63 places or more keeps its sign. */
-            return PyValue_FromInlineInt(
-                Py_ARITHMETIC_RIGHT_SHIFT(int64_t, x, y < 63 ? y : 63));
-        default:
-            Py_UNREACHABLE();
     }
-}
-
-static inline Py_ALWAYS_INLINE PyValue
-_PyRop_IntBinary(uint32_t op, int64_t a, int64_t b)
-{
-    if (__builtin_constant_p(op)) {
-        return _PyRop_IntBinaryInline(op, a, b);
-    }
-    return _PyRop_IntBinaryAny(op, a, b);
-}
-
-static inline Py_ALWAYS_INLINE double
-_PyRop_FloatValueInline(uint32_t op, double x, double y)
-{
-    switch (op) {
-        case NB_INPLACE_ADD:
-            return x + y;
-        case NB_MULTIPLY:
-        case NB_INPLACE_MULTIPLY:
-            return x * y;
-        case NB_SUBTRACT:
-        case NB_INPLACE_SUBTRACT:
-            return x - y;
-        case NB_TRUE_DIVIDE:
-        case NB_INPLACE_TRUE_DIVIDE:
-            return x / y;
-        case NB_POWER:
-        case NB_INPLACE_POWER:
-            return pow(x, y);
-        default:
-            return 0.0;
-    }
-}
-
-static inline Py_ALWAYS_INLINE double
-_PyRop_FloatValue(uint32_t op, double x, double y)
-{
-    if (__builtin_constant_p(op)) {
-        return _PyRop_FloatValueInline(op, x, y);
-    }
-    return _PyRop_FloatValueAny(op, x, y);
+    return _PyValue_LshiftInt64(x, y);
 }
 
 /* float_pow returns pow(x, y) itself for a positive finite base and a finite
  * exponent unless the result overflows (OverflowError) or underflows to a
  * nonzero subnormal, where errno decides; every other case is special-cased
- * there or raises, and is the generic arm's. */
-static inline bool
-_PyRop_FloatOpAdmits(uint32_t op, double x, double y, double z)
-{
-    switch (op) {
-        case NB_INPLACE_ADD:
-        case NB_MULTIPLY:
-        case NB_INPLACE_MULTIPLY:
-        case NB_SUBTRACT:
-        case NB_INPLACE_SUBTRACT:
-            return true;
-        case NB_TRUE_DIVIDE:
-        case NB_INPLACE_TRUE_DIVIDE:
-            return y != 0.0;
-        case NB_POWER:
-        case NB_INPLACE_POWER:
-            return x > 0.0 && isfinite(x) && isfinite(y)
-                   && (z == 0.0 || isnormal(z));
-        default:
-            return false;
-    }
-}
-
-static inline bool
-_PyRop_FloatBinaryApplies(uint32_t op, PyValueBorrow a, PyValueBorrow b)
-{
-    double x, y;
-    return PyValue_FloatOperandValues(a, b, &x, &y)
-           && _PyRop_FloatOpAdmits(op, x, y, _PyRop_FloatValue(op, x, y));
-}
-
-/* The pairs that Binary.Generic computes inline (binary_inline_kind,
- * Python/register_ops/numeric.rop): 0, two inline ints that the operator
- * admits; 1, a float pair whose operator admits it before the result is
- * known (every float operator but power); 2, any other pair */
+ * there or raises: 1, the generic arm's. */
 static inline int
-_PyRop_BinaryInlineKind(uint32_t op, PyValueBorrow a, PyValueBorrow b)
+_PyRop_FloatPower(double x, double y, double *out)
 {
-    if (_PyRop_IntBinaryApplies(op, a, b)) {
-        return 0;
-    }
-    double x, y;
-    if (op != NB_POWER && op != NB_INPLACE_POWER &&
-        PyValue_FloatOperandValues(a, b, &x, &y) &&
-        _PyRop_FloatOpAdmits(op, x, y, 0.0)) {
+    if (!(x > 0.0 && isfinite(x) && isfinite(y))) {
         return 1;
     }
-    return 2;
+    double z = pow(x, y);
+    if (!(z == 0.0 || isnormal(z))) {
+        return 1;
+    }
+    *out = z;
+    return 0;
 }
 
 /* Text: only the in-place add of two exact strings reaches Binary; the

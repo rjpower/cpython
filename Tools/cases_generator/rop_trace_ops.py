@@ -207,6 +207,15 @@ MACHINE = frozenset((
     "val.Present", "val.OwnerPresent", "val.Same", "val.AsObject",
     "val.IntScaled", "val.FromIntScaled", "val.IntIndex", "val.AsDouble", "val.FloatWord",
     "val.UntagIndex", "val.TagIndex", "val.None",
+    # Python's numeric fast paths (lib/arith.rop).  arith.FloorDivChecked,
+    # arith.ModScaled and the shifts are calls of their C lowering: idiv's
+    # latency dwarfs the call, and a shift by a variable count needs cl
+    "arith.SubChecked", "arith.MulChecked", "arith.NegChecked", "arith.IntToDouble",
+    "arith.SubDoubles", "arith.MulDoubles", "arith.DivDoubles", "arith.NegDouble",
+    "arith.EqDoubles", "arith.LtDoubles", "arith.LeDoubles", "arith.DoubleNonzero",
+    "val.FloatOperands",
+    # The truth tests and the bool a test makes (truth.rop, lib/val.rop)
+    "val.ExactBool", "val.BoolIsTrue", "val.ExactNone", "val.NotNone", "val.TruthObject",
 ))
 
 
@@ -601,6 +610,9 @@ class Entry:
     fresh: bool = False         # case 0's payload is a new object (obj.Allocate)
     tests: tuple = ()           # its declared test facts (test_facts)
     tests_decide: bool = False  # the facts decide it: `test(...) decides`
+    # Its declared `inverse(...)` (row_inverses): (the producer's op, the
+    # case it follows or None, the op the fold applies or None)
+    inverses: tuple[tuple[str, int | None, str | None], ...] = ()
     requires: tuple = ()        # its required facts of operands (row_requires)
     # Its required facts of the values in homes it takes by address
     # (row_requires), which pass 7 proves of what the slot holds
@@ -866,6 +878,27 @@ def test_facts(x: Extern) -> tuple[tuple[Fact, int, str | None], ...]:
     return tuple(facts)
 
 
+def row_inverses(x: Extern, program: Program) -> tuple[tuple[str, int | None, str | None], ...]:
+    """Row x's `inverse(...)` as (the producer's op, the index of the case
+    it follows or None, the op that x(P(v)) is of v or None: v itself)"""
+    out = []
+    for inv in x.inverses:
+        of = program.externs[inv.of]
+        ncase = case_names(of).index(inv.case) if inv.case is not None else None
+        via = row_op_name(program.externs[inv.via]) if inv.via is not None else None
+        out.append((row_op_name(of), ncase, via))
+    return tuple(out)
+
+
+def inverses_text(inverses) -> str:
+    if not inverses:
+        return "{{0}}"
+    return "{" + ", ".join(
+        f"{{{op_id(of)}, {0xFF if ncase is None else ncase:#x}, "
+        f"{op_id(via) if via is not None else '_PyTRACE_OP_COUNT'}}}"
+        for of, ncase, via in inverses) + "}"
+
+
 def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], list[str]]:
     """The ops, the out-of-line copies, and the rows that have no lowering"""
     entries: list[Entry] = []
@@ -904,7 +937,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         requires, home_requires, witnessed = row_requires(x)
         ensures, provides = row_ensures(x)
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
-                        tests_decide=x.test_decides,
+                        tests_decide=x.test_decides, inverses=row_inverses(x, program),
                         requires=requires, home_requires=home_requires,
                         witnessed=witnessed, ensures=ensures, provides=provides,
                         sets=allocator_set(program, allocators.get(x.name)),
@@ -1116,6 +1149,7 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               f"#define _PyTRACE_MAX_REQUIRES "
               f"{max(1, *(len(e.requires) + len(e.home_requires) for e in entries))}\n"
               f"#define _PyTRACE_MAX_ENSURES {max(1, *(len(e.ensures) for e in entries))}\n"
+              f"#define _PyTRACE_MAX_INVERSES {max(1, *(len(e.inverses) for e in entries))}\n"
               f"#define _PyTRACE_FIELD_WORDS {field_words(program)}\n"
               f"#define _PyTRACE_EXACT_TYPES {len(exact_types(program))}\n\n"
               "#endif  /* !Py_INTERNAL_TRACE_OPS_H */\n")
@@ -1331,7 +1365,8 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{requires_text(e.requires, e.home_requires)}, {len(e.witnessed)}, '
                   f'{len(e.ensures)}, {ensures_text(e.ensures)}, '
                   f'{e.structs:#x}, {size_text(e.struct)}, {size_text(e.out)}, '
-                  f'{e.held[0]}, {e.held[1]}}},\n')
+                  f'{e.held[0]}, {e.held[1]}, '
+                  f'{len(e.inverses)}, {inverses_text(e.inverses)}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
               "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")

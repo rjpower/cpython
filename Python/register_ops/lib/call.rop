@@ -1,15 +1,3 @@
-// Float rows (the admitted pair is two inline floats, or an inline float and
-// an inline int)
-
-leaf @float_operands(%a: B, %b: B)
-  -> Bool
-  effects()
-  test(val.IsInlineNumber(a), val.IsInlineNumber(b))
-  c _PyRop_FloatOperands as bool inline
-  evidence(
-    review: "Reviewed P2. pycore_value.h PyValue_FloatOperandsCheck.",
-    contract: "A comparison of the two words: no memory, no failure, no callback.");
-
 leaf @concat_text(%a: B, %b: B)
   -> O
   effects(allocates)

@@ -108,7 +108,6 @@ typedef enum {
     _PyTrace_ABORT_FRAME,       /* the trace's frame is over a page (OverflowError) */
     _PyTrace_ABORT_CALL,        /* default mode: a call into Python code (§6.10) */
     _PyTrace_ABORT_THRASH,      /* default mode: the loop's tree exits more than it iterates */
-    _PyTrace_ABORT_DEAR,        /* default mode: the trace calls arithmetic out of line */
     _PyTrace_STATUS_COUNT,
 } _PyTraceStatus;
 

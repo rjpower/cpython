@@ -81,7 +81,6 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_FRAME] = "frame",
     [_PyTrace_ABORT_CALL] = "call",
     [_PyTrace_ABORT_THRASH] = "thrash",
-    [_PyTrace_ABORT_DEAR] = "dear",
 };
 
 static const char *const event_names[] = {
@@ -766,33 +765,6 @@ dominating_callee(const _PyTraceLog *log)
     return NULL;
 }
 
-/* The default mode's rule against dear traces: the backend calls the
- * binary arithmetic leaves out of line, where the interpreter inlines their
- * bodies, and the call with the spills around it costs more than the trace
- * saves (instructions per loop, tracing on over off: spectral_norm 1.154,
- * whose loop inlines eval_A; a float loop 1.33; an int & loop 1.27).  The
- * loop or exit is not recorded again. */
-static int
-dear(PyInterpreterState *interp, const _PyTraceIR *ir)
-{
-    if (interp->ceval.trace->mode != _PyTRACE_ON) {
-        return 0;
-    }
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        switch (ir->ins[k].op) {
-        case _PyTRACE_OP_leaf_int_binary:
-        case _PyTRACE_OP_leaf_int_op_admits:
-        case _PyTRACE_OP_leaf_float_value:
-        case _PyTRACE_OP_leaf_float_op_admits:
-        case _PyTRACE_OP_leaf_float_operands:
-            return 1;
-        default:
-            break;
-        }
-    }
-    return 0;
-}
-
 /* Tell the manager how the recording of the loop at the log's header ended.
  * The entry is found by the root code's exec, which the log's code table
  * keeps alive, and the backedge word that started the recording; one that
@@ -814,10 +786,6 @@ report_side_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTra
     }
     if (ir == NULL) {
         _PyTrace_SideAbort(interp, parent, log->side_exit, _PyTrace_ABORT_REFUSED);
-        return;
-    }
-    if (dear(interp, ir)) {
-        _PyTrace_SideAbort(interp, parent, log->side_exit, _PyTrace_ABORT_DEAR);
         return;
     }
     _PyCompiledTrace *side = _PyTrace_Compile(ir, log->codes[0].code, log->entries[0].word);
@@ -850,10 +818,6 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTraceIR 
     if (log->status == _PyTrace_CLOSED) {
         if (ir == NULL) {
             _PyTrace_Abort(interp, entry, _PyTrace_ABORT_REFUSED, NULL);
-            return;
-        }
-        if (dear(interp, ir)) {
-            _PyTrace_Abort(interp, entry, _PyTrace_ABORT_DEAR, NULL);
             return;
         }
         _PyCompiledTrace *trace = _PyTrace_Compile(ir, log->codes[0].code, log->header);

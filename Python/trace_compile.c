@@ -1389,7 +1389,7 @@ runnable_row(const _PyTraceTplOp *op)
         case _PyTRACE_OP_own_Close:
             return 1;
     }
-    if (op->nargs == 2 && _PyTraceFold_Builtin(op->op, op->rep, 0, 0, &out)) {
+    if (op->nargs == 2 && _PyTraceFold_Builtin(op->op, 0, 0, &out)) {
         return 1;
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
@@ -1461,7 +1461,7 @@ word_consts(cont_walk *w)
                     op->dst == _PyTRACE_TPL_NO_VALUE || w->known[op->dst] ||
                     !static_arg(w, TPL_ARG(t, op, 0), &x) ||
                     !static_arg(w, TPL_ARG(t, op, 1), &y) ||
-                    !_PyTraceFold_Builtin(op->op, op->rep, x, y, &out)) {
+                    !_PyTraceFold_Builtin(op->op, x, y, &out)) {
                     continue;
                 }
                 w->known[op->dst] = 1;

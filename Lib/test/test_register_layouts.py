@@ -1177,5 +1177,66 @@ class PureLeafTests(unittest.TestCase):
                             for m in self.pure("", "  feedback(write(counter))\n")))
 
 
+# One builtin operation of two operands of type t, its result of type r
+ARITH_MACRO = """\
+macro arith.Probe(%a: {t}, %b: {t})
+  -> {r}
+  effects()
+  feedback()
+  c _PyTest_Probe
+{{
+^entry:
+  %z = {op} %a, {b} : {r}
+  cf.Exit %z
+}}
+"""
+
+
+def arith_messages(op, t, r, b="%b"):
+    return messages(ARITH_MACRO.format(op=op, t=t, r=r, b=b))
+
+
+class ArithDomainTests(unittest.TestCase):
+    """The domains of the builtin operations (rop_layouts.ARITH): what the C
+    lowering, the trace folder and the backend agree on"""
+
+    def test_admitted(self):
+        for op, t, r, b in (
+                ("arith.Add", "I64", "I64", "%b"), ("arith.Mul", "Size", "Size", "%b"),
+                ("arith.Sub", "U64", "U64", "%b"), ("arith.Add", "U32", "U32", "0"),
+                ("arith.Or", "U32", "U32", "%b"), ("arith.Xor", "Scaled51", "Scaled51", "%b"),
+                ("arith.And", "U8", "U8", "%b"), ("arith.Shl", "Size", "Size", "3"),
+                ("arith.Shr", "I64", "I64", "63"), ("arith.Le", "I64", "Bool", "%b"),
+                ("arith.Lt", "Scaled51", "Bool", "%b"), ("arith.LtU", "U64", "Bool", "%b"),
+                ("arith.Eq", "Bool", "Bool", "%b")):
+            with self.subTest(op=op, t=t, b=b):
+                self.assertEqual(arith_messages(op, t, r, b), [])
+
+    def test_refused(self):
+        for op, t, r, b, message in (
+                ("arith.Add", "U32", "U32", "%b", "arith.Add on U32 can leave its width"),
+                ("arith.Mul", "I32", "I32", "0", "arith.Mul on I32 can leave its width"),
+                ("arith.Add", "Scaled51", "Scaled51", "%b", "b is Scaled51, not an integer"),
+                ("arith.Shl", "I64", "I64", "%b", "arith.Shl: the count is a constant"),
+                ("arith.Shl", "I64", "I64", "64", "arith.Shl: the count is a constant"),
+                ("arith.Shr", "Size", "Size", "1", "arith.Shr on Size: a shift"),
+                ("arith.Shl", "U32", "U32", "1", "arith.Shl on U32: a shift"),
+                ("arith.Lt", "F64", "Bool", "%b", "arith.Lt compares integers"),
+                ("arith.Eq", "F64", "Bool", "%b", "arith.Eq compares integers"),
+                ("arith.Le", "U64", "Bool", "%b", "arith.Le is signed"),
+                ("arith.Lt", "Bool", "Bool", "%b", "arith.Lt orders integers")):
+            with self.subTest(op=op, t=t, b=b):
+                got = arith_messages(op, t, r, b)
+                self.assertTrue(any(message in m for m in got), got)
+
+    def test_the_c_of_wrapping_operations(self):
+        program = check(ARITH_MACRO.format(op="arith.Add", t="I64", r="I64", b="%b"))
+        text = "\n".join(rop_cgen.macro_functions(program))
+        self.assertIn("((int64_t)((uint64_t)(a) + (uint64_t)(b)))", text)
+        program = check(ARITH_MACRO.format(op="arith.Le", t="I64", r="Bool", b="%b"))
+        text = "\n".join(rop_cgen.macro_functions(program))
+        self.assertIn("((int64_t)(a) <= (int64_t)(b))", text)
+
+
 if __name__ == "__main__":
     unittest.main()

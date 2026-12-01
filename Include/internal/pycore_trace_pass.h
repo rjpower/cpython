@@ -377,6 +377,7 @@ enum {
     _PyTRACE_RULE_ANY = _PyTRACE_OP_COUNT,      // every op
     _PyTRACE_RULE_ANY_PURE,                     // the op table's pure rows
     _PyTRACE_RULE_ANY_TEST,                     // the rows with test facts
+    _PyTRACE_RULE_ANY_INVERSE,                  // the rows with inverse(...)
 };
 
 typedef struct {
@@ -420,7 +421,7 @@ _PyTraceEmit_Facts(const _PyTraceEmitter *em)
 
 /* The builtin arithmetic on constants, as the backend computes it: 1 with
  * *out, or 0 for another op */
-PyAPI_FUNC(int) _PyTraceFold_Builtin(int op, uint8_t rep, int64_t a, int64_t b, int64_t *out);
+PyAPI_FUNC(int) _PyTraceFold_Builtin(int op, int64_t a, int64_t b, int64_t *out);
 /* A row's evaluation adapter on args: 0 with *ret, or -1 if it has no copy */
 PyAPI_FUNC(int) _PyTraceFold_CallRow(int op, const uint64_t *args, _PyTraceRet *ret);
 

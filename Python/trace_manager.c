@@ -345,13 +345,11 @@ penalised(_PyTraceManager *mgr, int32_t threshold)
 }
 
 /* The default mode's causes that blacklist at the first abort: every
- * attempt would end the same way (a generator; a dear trace, see
- * trace_record.c) */
+ * attempt would end the same way (a generator) */
 static int
 at_first(const _PyTraceManager *mgr, _PyTraceStatus cause)
 {
-    return mgr->mode == _PyTRACE_ON &&
-           (cause == _PyTrace_ABORT_GENERATOR || cause == _PyTrace_ABORT_DEAR);
+    return mgr->mode == _PyTRACE_ON && cause == _PyTrace_ABORT_GENERATOR;
 }
 
 void
@@ -562,8 +560,7 @@ _PyTrace_SideAbort(PyInterpreterState *interp, _PyCompiledTrace *parent, uint32_
     assert(cause > _PyTrace_CLOSED && cause < _PyTrace_STATUS_COUNT);
     mgr->aborts[cause]++;
     _PyTraceExitInfo *info = &parent->exits[exit];
-    /* A generator or a dear trace ends the exit's recordings at the first,
-     * as a loop's */
+    /* A generator ends the exit's recordings at the first, as a loop's */
     info->side_aborts = at_first(mgr, cause) ? _PyTRACE_MAX_ABORTS : info->side_aborts + 1;
     if (info->side_aborts >= _PyTRACE_MAX_ABORTS) {
         /* Blacklisted: the exit goes to the copy from now on */

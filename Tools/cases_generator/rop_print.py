@@ -16,7 +16,7 @@ from rop_model import (ADAPTS_COUNTER, OperandTest, Refinement, RESULT_CASE, Arm
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Operand, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
                        Implication,
-                       Let, Macro, NOWHERE, Name, Nat, Null, PairType, Param, Point, Publish,
+                       Let, Macro, Match, NOWHERE, Name, Nat, Null, PairType, Param, Point, Publish,
                        Result, Returns, RopError, ScalarType, SchemaType, SchemaVar,
                        SourceFile, SpanLit, Stmt, Target, Term, Type, WrapType, ArrayKind,
                        FactDecl, FieldRef, FieldType, InlineKind, Layout, LayoutField,
@@ -376,6 +376,10 @@ class GraphPrinter:
                 cases.append((word + e.case,
                               _successor(replace(e, freq=None), sc, default)))
             self.lines.extend(_cases(op_text(c, sc), cases, 2))
+        elif isinstance(t, Match):
+            cases = [(_freq_word(e.freq, Freq.normal) + e.case,
+                      _successor(replace(e, freq=None), sc, Freq.normal)) for e in t.edges]
+            self.lines.extend(_cases(f"cf.Match {operand_text(t.subject, sc)}", cases, 2))
         else:
             assert isinstance(t, Exit)
             self.exit(t)
@@ -519,6 +523,10 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
     lines += _contract(d.contract, False, False)
     if d.test:
         lines.append(_test_line(d.test, d.test_decides))
+    if d.inverses:
+        lines.append("  inverse(" + ", ".join(
+            i.of + (f".{i.case}" if i.case else "") + (f" -> {i.via}" if i.via else "")
+            for i in d.inverses) + ")")
     if d.c is None:
         return lines + ["  pending;"]
     lines.append(f"  c {d.c.symbol} as {d.c.convention}" + (" inline" if d.c.inline else ""))

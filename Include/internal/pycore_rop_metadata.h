@@ -11,11 +11,11 @@
 
 /* The arms' handler ids follow the word kinds, in definition order */
 #define ROP_FIRST_HANDLER IR_FIRST_ARM
-#define ROP_NUM_HANDLERS 365
+#define ROP_NUM_HANDLERS 368
 static_assert(ROP_FIRST_HANDLER + ROP_NUM_HANDLERS <= 512,
               "the arms' handler ids fit the handler field");
 #define ROP_NUM_FAMILIES 89
-#define ROP_NUM_ARMS 365
+#define ROP_NUM_ARMS 368
 static_assert(ROP_FIRST_HANDLER + ROP_NUM_HANDLERS == IR_NUM_HANDLERS,
               "the handler count is the word kinds and the arms");
 
@@ -430,54 +430,57 @@ enum {
 #define ROP_HANDLER_FormatSpec_Value (ROP_FIRST_HANDLER + 314)
 #define ROP_HANDLER_Truth_Bool (ROP_FIRST_HANDLER + 315)
 #define ROP_HANDLER_Truth_Int (ROP_FIRST_HANDLER + 316)
-#define ROP_HANDLER_Truth_List (ROP_FIRST_HANDLER + 317)
-#define ROP_HANDLER_Truth_None (ROP_FIRST_HANDLER + 318)
-#define ROP_HANDLER_Truth_Str (ROP_FIRST_HANDLER + 319)
-#define ROP_HANDLER_Truth_Plain (ROP_FIRST_HANDLER + 320)
-#define ROP_HANDLER_Truth_Slot (ROP_FIRST_HANDLER + 321)
-#define ROP_HANDLER_Truth_Generic (ROP_FIRST_HANDLER + 322)
-#define ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_FALSE_T (ROP_FIRST_HANDLER + 323)
-#define ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 324)
-#define ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 325)
-#define ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE_L (ROP_FIRST_HANDLER + 326)
-#define ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 327)
-#define ROP_HANDLER_BranchTruth_Int_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 328)
-#define ROP_HANDLER_BranchTruth_List_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 329)
-#define ROP_HANDLER_BranchTruth_List_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 330)
-#define ROP_HANDLER_BranchTruth_None_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 331)
-#define ROP_HANDLER_BranchTruth_None_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 332)
-#define ROP_HANDLER_BranchTruth_Str_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 333)
-#define ROP_HANDLER_BranchTruth_Str_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 334)
-#define ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 335)
-#define ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 336)
-#define ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 337)
-#define ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 338)
-#define ROP_HANDLER_BranchTruth_Generic (ROP_FIRST_HANDLER + 339)
-#define ROP_HANDLER_BranchNone_Test_L (ROP_FIRST_HANDLER + 340)
-#define ROP_HANDLER_BranchNone_Test (ROP_FIRST_HANDLER + 341)
-#define ROP_HANDLER_BranchTruth_Observed (ROP_FIRST_HANDLER + 342)
-#define ROP_HANDLER_BranchNone_Observed (ROP_FIRST_HANDLER + 343)
-#define ROP_HANDLER_Jump_Direct (ROP_FIRST_HANDLER + 344)
-#define ROP_HANDLER_Jump_Trailing (ROP_FIRST_HANDLER + 345)
-#define ROP_HANDLER_Jump_Poll (ROP_FIRST_HANDLER + 346)
-#define ROP_HANDLER_Jump_Warm (ROP_FIRST_HANDLER + 347)
-#define ROP_HANDLER_Jump_Observed (ROP_FIRST_HANDLER + 348)
-#define ROP_HANDLER_Const_Pool_T (ROP_FIRST_HANDLER + 349)
-#define ROP_HANDLER_Const_Pool (ROP_FIRST_HANDLER + 350)
-#define ROP_HANDLER_Const_Small (ROP_FIRST_HANDLER + 351)
-#define ROP_HANDLER_Const_Common_T (ROP_FIRST_HANDLER + 352)
-#define ROP_HANDLER_Const_Common (ROP_FIRST_HANDLER + 353)
-#define ROP_HANDLER_LocalRead_Bound_TL (ROP_FIRST_HANDLER + 354)
-#define ROP_HANDLER_LocalRead_Bound (ROP_FIRST_HANDLER + 355)
-#define ROP_HANDLER_LocalRead_Checked (ROP_FIRST_HANDLER + 356)
-#define ROP_HANDLER_LocalWrite_Store (ROP_FIRST_HANDLER + 357)
-#define ROP_HANDLER_LocalWrite_Restore (ROP_FIRST_HANDLER + 358)
-#define ROP_HANDLER_SaveLocal_Take (ROP_FIRST_HANDLER + 359)
-#define ROP_HANDLER_LocalDelete_Checked (ROP_FIRST_HANDLER + 360)
-#define ROP_HANDLER_Move_Transfer (ROP_FIRST_HANDLER + 361)
-#define ROP_HANDLER_Move_Copy (ROP_FIRST_HANDLER + 362)
-#define ROP_HANDLER_Rotate_Cycle (ROP_FIRST_HANDLER + 363)
-#define ROP_HANDLER_Retire_Close (ROP_FIRST_HANDLER + 364)
+#define ROP_HANDLER_Truth_Float (ROP_FIRST_HANDLER + 317)
+#define ROP_HANDLER_Truth_List (ROP_FIRST_HANDLER + 318)
+#define ROP_HANDLER_Truth_None (ROP_FIRST_HANDLER + 319)
+#define ROP_HANDLER_Truth_Str (ROP_FIRST_HANDLER + 320)
+#define ROP_HANDLER_Truth_Plain (ROP_FIRST_HANDLER + 321)
+#define ROP_HANDLER_Truth_Slot (ROP_FIRST_HANDLER + 322)
+#define ROP_HANDLER_Truth_Generic (ROP_FIRST_HANDLER + 323)
+#define ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_FALSE_T (ROP_FIRST_HANDLER + 324)
+#define ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 325)
+#define ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 326)
+#define ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE_L (ROP_FIRST_HANDLER + 327)
+#define ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 328)
+#define ROP_HANDLER_BranchTruth_Int_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 329)
+#define ROP_HANDLER_BranchTruth_Float_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 330)
+#define ROP_HANDLER_BranchTruth_Float_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 331)
+#define ROP_HANDLER_BranchTruth_List_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 332)
+#define ROP_HANDLER_BranchTruth_List_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 333)
+#define ROP_HANDLER_BranchTruth_None_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 334)
+#define ROP_HANDLER_BranchTruth_None_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 335)
+#define ROP_HANDLER_BranchTruth_Str_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 336)
+#define ROP_HANDLER_BranchTruth_Str_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 337)
+#define ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 338)
+#define ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 339)
+#define ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_FALSE (ROP_FIRST_HANDLER + 340)
+#define ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_TRUE (ROP_FIRST_HANDLER + 341)
+#define ROP_HANDLER_BranchTruth_Generic (ROP_FIRST_HANDLER + 342)
+#define ROP_HANDLER_BranchNone_Test_L (ROP_FIRST_HANDLER + 343)
+#define ROP_HANDLER_BranchNone_Test (ROP_FIRST_HANDLER + 344)
+#define ROP_HANDLER_BranchTruth_Observed (ROP_FIRST_HANDLER + 345)
+#define ROP_HANDLER_BranchNone_Observed (ROP_FIRST_HANDLER + 346)
+#define ROP_HANDLER_Jump_Direct (ROP_FIRST_HANDLER + 347)
+#define ROP_HANDLER_Jump_Trailing (ROP_FIRST_HANDLER + 348)
+#define ROP_HANDLER_Jump_Poll (ROP_FIRST_HANDLER + 349)
+#define ROP_HANDLER_Jump_Warm (ROP_FIRST_HANDLER + 350)
+#define ROP_HANDLER_Jump_Observed (ROP_FIRST_HANDLER + 351)
+#define ROP_HANDLER_Const_Pool_T (ROP_FIRST_HANDLER + 352)
+#define ROP_HANDLER_Const_Pool (ROP_FIRST_HANDLER + 353)
+#define ROP_HANDLER_Const_Small (ROP_FIRST_HANDLER + 354)
+#define ROP_HANDLER_Const_Common_T (ROP_FIRST_HANDLER + 355)
+#define ROP_HANDLER_Const_Common (ROP_FIRST_HANDLER + 356)
+#define ROP_HANDLER_LocalRead_Bound_TL (ROP_FIRST_HANDLER + 357)
+#define ROP_HANDLER_LocalRead_Bound (ROP_FIRST_HANDLER + 358)
+#define ROP_HANDLER_LocalRead_Checked (ROP_FIRST_HANDLER + 359)
+#define ROP_HANDLER_LocalWrite_Store (ROP_FIRST_HANDLER + 360)
+#define ROP_HANDLER_LocalWrite_Restore (ROP_FIRST_HANDLER + 361)
+#define ROP_HANDLER_SaveLocal_Take (ROP_FIRST_HANDLER + 362)
+#define ROP_HANDLER_LocalDelete_Checked (ROP_FIRST_HANDLER + 363)
+#define ROP_HANDLER_Move_Transfer (ROP_FIRST_HANDLER + 364)
+#define ROP_HANDLER_Move_Copy (ROP_FIRST_HANDLER + 365)
+#define ROP_HANDLER_Rotate_Cycle (ROP_FIRST_HANDLER + 366)
+#define ROP_HANDLER_Retire_Close (ROP_FIRST_HANDLER + 367)
 
 /* The translator's CFG holds stack opcodes below 256 in its ops, so an op
  * that names an arm is tagged: ROP_OP_<arm> is ROP_CFG_BASE plus the arm's
@@ -804,54 +807,57 @@ static_assert(ROP_CFG_BASE >= IR_HANDLER_ONLY_BASE(IR_NUM_HANDLERS),
 #define ROP_OP_FormatSpec_Value (ROP_CFG_BASE + 314)
 #define ROP_OP_Truth_Bool (ROP_CFG_BASE + 315)
 #define ROP_OP_Truth_Int (ROP_CFG_BASE + 316)
-#define ROP_OP_Truth_List (ROP_CFG_BASE + 317)
-#define ROP_OP_Truth_None (ROP_CFG_BASE + 318)
-#define ROP_OP_Truth_Str (ROP_CFG_BASE + 319)
-#define ROP_OP_Truth_Plain (ROP_CFG_BASE + 320)
-#define ROP_OP_Truth_Slot (ROP_CFG_BASE + 321)
-#define ROP_OP_Truth_Generic (ROP_CFG_BASE + 322)
-#define ROP_OP_BranchTruth_Bool_BRANCH_IF_FALSE_T (ROP_CFG_BASE + 323)
-#define ROP_OP_BranchTruth_Bool_BRANCH_IF_FALSE (ROP_CFG_BASE + 324)
-#define ROP_OP_BranchTruth_Bool_BRANCH_IF_TRUE (ROP_CFG_BASE + 325)
-#define ROP_OP_BranchTruth_Int_BRANCH_IF_FALSE_L (ROP_CFG_BASE + 326)
-#define ROP_OP_BranchTruth_Int_BRANCH_IF_FALSE (ROP_CFG_BASE + 327)
-#define ROP_OP_BranchTruth_Int_BRANCH_IF_TRUE (ROP_CFG_BASE + 328)
-#define ROP_OP_BranchTruth_List_BRANCH_IF_FALSE (ROP_CFG_BASE + 329)
-#define ROP_OP_BranchTruth_List_BRANCH_IF_TRUE (ROP_CFG_BASE + 330)
-#define ROP_OP_BranchTruth_None_BRANCH_IF_FALSE (ROP_CFG_BASE + 331)
-#define ROP_OP_BranchTruth_None_BRANCH_IF_TRUE (ROP_CFG_BASE + 332)
-#define ROP_OP_BranchTruth_Str_BRANCH_IF_FALSE (ROP_CFG_BASE + 333)
-#define ROP_OP_BranchTruth_Str_BRANCH_IF_TRUE (ROP_CFG_BASE + 334)
-#define ROP_OP_BranchTruth_Plain_BRANCH_IF_FALSE (ROP_CFG_BASE + 335)
-#define ROP_OP_BranchTruth_Plain_BRANCH_IF_TRUE (ROP_CFG_BASE + 336)
-#define ROP_OP_BranchTruth_Slot_BRANCH_IF_FALSE (ROP_CFG_BASE + 337)
-#define ROP_OP_BranchTruth_Slot_BRANCH_IF_TRUE (ROP_CFG_BASE + 338)
-#define ROP_OP_BranchTruth_Generic (ROP_CFG_BASE + 339)
-#define ROP_OP_BranchNone_Test_L (ROP_CFG_BASE + 340)
-#define ROP_OP_BranchNone_Test (ROP_CFG_BASE + 341)
-#define ROP_OP_BranchTruth_Observed (ROP_CFG_BASE + 342)
-#define ROP_OP_BranchNone_Observed (ROP_CFG_BASE + 343)
-#define ROP_OP_Jump_Direct (ROP_CFG_BASE + 344)
-#define ROP_OP_Jump_Trailing (ROP_CFG_BASE + 345)
-#define ROP_OP_Jump_Poll (ROP_CFG_BASE + 346)
-#define ROP_OP_Jump_Warm (ROP_CFG_BASE + 347)
-#define ROP_OP_Jump_Observed (ROP_CFG_BASE + 348)
-#define ROP_OP_Const_Pool_T (ROP_CFG_BASE + 349)
-#define ROP_OP_Const_Pool (ROP_CFG_BASE + 350)
-#define ROP_OP_Const_Small (ROP_CFG_BASE + 351)
-#define ROP_OP_Const_Common_T (ROP_CFG_BASE + 352)
-#define ROP_OP_Const_Common (ROP_CFG_BASE + 353)
-#define ROP_OP_LocalRead_Bound_TL (ROP_CFG_BASE + 354)
-#define ROP_OP_LocalRead_Bound (ROP_CFG_BASE + 355)
-#define ROP_OP_LocalRead_Checked (ROP_CFG_BASE + 356)
-#define ROP_OP_LocalWrite_Store (ROP_CFG_BASE + 357)
-#define ROP_OP_LocalWrite_Restore (ROP_CFG_BASE + 358)
-#define ROP_OP_SaveLocal_Take (ROP_CFG_BASE + 359)
-#define ROP_OP_LocalDelete_Checked (ROP_CFG_BASE + 360)
-#define ROP_OP_Move_Transfer (ROP_CFG_BASE + 361)
-#define ROP_OP_Move_Copy (ROP_CFG_BASE + 362)
-#define ROP_OP_Rotate_Cycle (ROP_CFG_BASE + 363)
-#define ROP_OP_Retire_Close (ROP_CFG_BASE + 364)
+#define ROP_OP_Truth_Float (ROP_CFG_BASE + 317)
+#define ROP_OP_Truth_List (ROP_CFG_BASE + 318)
+#define ROP_OP_Truth_None (ROP_CFG_BASE + 319)
+#define ROP_OP_Truth_Str (ROP_CFG_BASE + 320)
+#define ROP_OP_Truth_Plain (ROP_CFG_BASE + 321)
+#define ROP_OP_Truth_Slot (ROP_CFG_BASE + 322)
+#define ROP_OP_Truth_Generic (ROP_CFG_BASE + 323)
+#define ROP_OP_BranchTruth_Bool_BRANCH_IF_FALSE_T (ROP_CFG_BASE + 324)
+#define ROP_OP_BranchTruth_Bool_BRANCH_IF_FALSE (ROP_CFG_BASE + 325)
+#define ROP_OP_BranchTruth_Bool_BRANCH_IF_TRUE (ROP_CFG_BASE + 326)
+#define ROP_OP_BranchTruth_Int_BRANCH_IF_FALSE_L (ROP_CFG_BASE + 327)
+#define ROP_OP_BranchTruth_Int_BRANCH_IF_FALSE (ROP_CFG_BASE + 328)
+#define ROP_OP_BranchTruth_Int_BRANCH_IF_TRUE (ROP_CFG_BASE + 329)
+#define ROP_OP_BranchTruth_Float_BRANCH_IF_FALSE (ROP_CFG_BASE + 330)
+#define ROP_OP_BranchTruth_Float_BRANCH_IF_TRUE (ROP_CFG_BASE + 331)
+#define ROP_OP_BranchTruth_List_BRANCH_IF_FALSE (ROP_CFG_BASE + 332)
+#define ROP_OP_BranchTruth_List_BRANCH_IF_TRUE (ROP_CFG_BASE + 333)
+#define ROP_OP_BranchTruth_None_BRANCH_IF_FALSE (ROP_CFG_BASE + 334)
+#define ROP_OP_BranchTruth_None_BRANCH_IF_TRUE (ROP_CFG_BASE + 335)
+#define ROP_OP_BranchTruth_Str_BRANCH_IF_FALSE (ROP_CFG_BASE + 336)
+#define ROP_OP_BranchTruth_Str_BRANCH_IF_TRUE (ROP_CFG_BASE + 337)
+#define ROP_OP_BranchTruth_Plain_BRANCH_IF_FALSE (ROP_CFG_BASE + 338)
+#define ROP_OP_BranchTruth_Plain_BRANCH_IF_TRUE (ROP_CFG_BASE + 339)
+#define ROP_OP_BranchTruth_Slot_BRANCH_IF_FALSE (ROP_CFG_BASE + 340)
+#define ROP_OP_BranchTruth_Slot_BRANCH_IF_TRUE (ROP_CFG_BASE + 341)
+#define ROP_OP_BranchTruth_Generic (ROP_CFG_BASE + 342)
+#define ROP_OP_BranchNone_Test_L (ROP_CFG_BASE + 343)
+#define ROP_OP_BranchNone_Test (ROP_CFG_BASE + 344)
+#define ROP_OP_BranchTruth_Observed (ROP_CFG_BASE + 345)
+#define ROP_OP_BranchNone_Observed (ROP_CFG_BASE + 346)
+#define ROP_OP_Jump_Direct (ROP_CFG_BASE + 347)
+#define ROP_OP_Jump_Trailing (ROP_CFG_BASE + 348)
+#define ROP_OP_Jump_Poll (ROP_CFG_BASE + 349)
+#define ROP_OP_Jump_Warm (ROP_CFG_BASE + 350)
+#define ROP_OP_Jump_Observed (ROP_CFG_BASE + 351)
+#define ROP_OP_Const_Pool_T (ROP_CFG_BASE + 352)
+#define ROP_OP_Const_Pool (ROP_CFG_BASE + 353)
+#define ROP_OP_Const_Small (ROP_CFG_BASE + 354)
+#define ROP_OP_Const_Common_T (ROP_CFG_BASE + 355)
+#define ROP_OP_Const_Common (ROP_CFG_BASE + 356)
+#define ROP_OP_LocalRead_Bound_TL (ROP_CFG_BASE + 357)
+#define ROP_OP_LocalRead_Bound (ROP_CFG_BASE + 358)
+#define ROP_OP_LocalRead_Checked (ROP_CFG_BASE + 359)
+#define ROP_OP_LocalWrite_Store (ROP_CFG_BASE + 360)
+#define ROP_OP_LocalWrite_Restore (ROP_CFG_BASE + 361)
+#define ROP_OP_SaveLocal_Take (ROP_CFG_BASE + 362)
+#define ROP_OP_LocalDelete_Checked (ROP_CFG_BASE + 363)
+#define ROP_OP_Move_Transfer (ROP_CFG_BASE + 364)
+#define ROP_OP_Move_Copy (ROP_CFG_BASE + 365)
+#define ROP_OP_Rotate_Cycle (ROP_CFG_BASE + 366)
+#define ROP_OP_Retire_Close (ROP_CFG_BASE + 367)
 
 /* ROP_ARM(name) is the arm's handler id; the translator's CFG files
  * (regcfg*.c, ir_assemble.c) redefine it as the tagged ROP_OP_<name> */
@@ -928,6 +934,7 @@ static const uint16_t _PyRop_Members_TestBranch_Dict[8] = {ROP_ARM(TestBranch_Ge
 static const uint16_t _PyRop_Members_TestBranch_Sequence[8] = {ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Sequence_CONTAINS), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic), ROP_ARM(TestBranch_Generic)};
 static const uint16_t _PyRop_Members_BranchTruth_Bool[4] = {ROP_ARM(BranchTruth_Bool_BRANCH_IF_FALSE), ROP_ARM(BranchTruth_Bool_BRANCH_IF_TRUE), ROP_ARM(BranchTruth_Generic), ROP_ARM(BranchTruth_Generic)};
 static const uint16_t _PyRop_Members_BranchTruth_Int[4] = {ROP_ARM(BranchTruth_Int_BRANCH_IF_FALSE), ROP_ARM(BranchTruth_Int_BRANCH_IF_TRUE), ROP_ARM(BranchTruth_Generic), ROP_ARM(BranchTruth_Generic)};
+static const uint16_t _PyRop_Members_BranchTruth_Float[4] = {ROP_ARM(BranchTruth_Float_BRANCH_IF_FALSE), ROP_ARM(BranchTruth_Float_BRANCH_IF_TRUE), ROP_ARM(BranchTruth_Generic), ROP_ARM(BranchTruth_Generic)};
 static const uint16_t _PyRop_Members_BranchTruth_List[4] = {ROP_ARM(BranchTruth_List_BRANCH_IF_FALSE), ROP_ARM(BranchTruth_List_BRANCH_IF_TRUE), ROP_ARM(BranchTruth_Generic), ROP_ARM(BranchTruth_Generic)};
 static const uint16_t _PyRop_Members_BranchTruth_None[4] = {ROP_ARM(BranchTruth_None_BRANCH_IF_FALSE), ROP_ARM(BranchTruth_None_BRANCH_IF_TRUE), ROP_ARM(BranchTruth_Generic), ROP_ARM(BranchTruth_Generic)};
 static const uint16_t _PyRop_Members_BranchTruth_Str[4] = {ROP_ARM(BranchTruth_Str_BRANCH_IF_FALSE), ROP_ARM(BranchTruth_Str_BRANCH_IF_TRUE), ROP_ARM(BranchTruth_Generic), ROP_ARM(BranchTruth_Generic)};
@@ -1172,20 +1179,21 @@ _PyRop_ArmAdmits(int handler, _PyIRWord word)
 #define ROP_POINT_TestBranch_Jumped 196
 #define ROP_POINT_Truth_Done 197
 #define ROP_POINT_Truth_Failed 198
-#define ROP_POINT_Unary_Done 199
-#define ROP_POINT_Unary_Failed 200
-#define ROP_POINT_Unpack_Done 201
-#define ROP_POINT_Unpack_Failed 202
-#define ROP_POINT_UnpackStar_Done 203
-#define ROP_POINT_UnpackStar_Failed 204
-#define ROP_POINT_UpdateContainer_Done 205
-#define ROP_POINT_UpdateContainer_Failed 206
-#define ROP_POINT_WithExit_Done 207
-#define ROP_POINT_WithExit_Failed 208
-#define ROP_POINT_Yield_EventFailed 209
-#define ROP_POINT_Yield_Resumed 210
-#define ROP_POINT_YieldFrom_EventFailed 211
-#define ROP_POINT_YieldFrom_Resumed 212
+#define ROP_POINT_Unary_AllocFailed 199
+#define ROP_POINT_Unary_Done 200
+#define ROP_POINT_Unary_Failed 201
+#define ROP_POINT_Unpack_Done 202
+#define ROP_POINT_Unpack_Failed 203
+#define ROP_POINT_UnpackStar_Done 204
+#define ROP_POINT_UnpackStar_Failed 205
+#define ROP_POINT_UpdateContainer_Done 206
+#define ROP_POINT_UpdateContainer_Failed 207
+#define ROP_POINT_WithExit_Done 208
+#define ROP_POINT_WithExit_Failed 209
+#define ROP_POINT_Yield_EventFailed 210
+#define ROP_POINT_Yield_Resumed 211
+#define ROP_POINT_YieldFrom_EventFailed 212
+#define ROP_POINT_YieldFrom_Resumed 213
 
 /* How a family's operands sit in its words (Program.encodings): the field
  * kind, the role of a home, the bit offset in the 64-bit-per-word image of
@@ -2149,6 +2157,7 @@ static const _PyRopArm _PyRop_Arms[ROP_NUM_ARMS] = {
     {"FormatSpec.Value", ROP_HANDLER_FormatSpec_Value, ROP_FAMILY_FormatSpec, 1},
     {"Truth.Bool", ROP_HANDLER_Truth_Bool, ROP_FAMILY_Truth, 1},
     {"Truth.Int", ROP_HANDLER_Truth_Int, ROP_FAMILY_Truth, 1},
+    {"Truth.Float", ROP_HANDLER_Truth_Float, ROP_FAMILY_Truth, 1},
     {"Truth.List", ROP_HANDLER_Truth_List, ROP_FAMILY_Truth, 1},
     {"Truth.None", ROP_HANDLER_Truth_None, ROP_FAMILY_Truth, 1},
     {"Truth.Str", ROP_HANDLER_Truth_Str, ROP_FAMILY_Truth, 1},
@@ -2161,6 +2170,8 @@ static const _PyRopArm _PyRop_Arms[ROP_NUM_ARMS] = {
     {"BranchTruth.Int_BRANCH_IF_FALSE_L", ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE_L, ROP_FAMILY_BranchTruth, 1},
     {"BranchTruth.Int_BRANCH_IF_FALSE", ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE, ROP_FAMILY_BranchTruth, 1},
     {"BranchTruth.Int_BRANCH_IF_TRUE", ROP_HANDLER_BranchTruth_Int_BRANCH_IF_TRUE, ROP_FAMILY_BranchTruth, 1},
+    {"BranchTruth.Float_BRANCH_IF_FALSE", ROP_HANDLER_BranchTruth_Float_BRANCH_IF_FALSE, ROP_FAMILY_BranchTruth, 1},
+    {"BranchTruth.Float_BRANCH_IF_TRUE", ROP_HANDLER_BranchTruth_Float_BRANCH_IF_TRUE, ROP_FAMILY_BranchTruth, 1},
     {"BranchTruth.List_BRANCH_IF_FALSE", ROP_HANDLER_BranchTruth_List_BRANCH_IF_FALSE, ROP_FAMILY_BranchTruth, 1},
     {"BranchTruth.List_BRANCH_IF_TRUE", ROP_HANDLER_BranchTruth_List_BRANCH_IF_TRUE, ROP_FAMILY_BranchTruth, 1},
     {"BranchTruth.None_BRANCH_IF_FALSE", ROP_HANDLER_BranchTruth_None_BRANCH_IF_FALSE, ROP_FAMILY_BranchTruth, 1},
@@ -2453,7 +2464,7 @@ static const _PyRopArmLog _PyRop_ArmLog[ROP_NUM_ARMS] = {
     [ROP_HANDLER_Binary_Float_NB_INPLACE_POWER - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* Binary.Float_NB_INPLACE_POWER */
     [ROP_HANDLER_Binary_Text - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* Binary.Text */
     [ROP_HANDLER_Binary_Extended - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* Binary.Extended */
-    [ROP_HANDLER_Binary_Generic - ROP_FIRST_HANDLER] = {2, 2, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* Binary.Generic */
+    [ROP_HANDLER_Binary_Generic - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* Binary.Generic */
     [ROP_HANDLER_Unary_Generic - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* Unary.Generic */
     [ROP_HANDLER_AppendText_Text_NB_INPLACE_ADD - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* AppendText.Text_NB_INPLACE_ADD */
     [ROP_HANDLER_AppendText_Generic - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* AppendText.Generic */
@@ -2533,6 +2544,7 @@ static const _PyRopArmLog _PyRop_ArmLog[ROP_NUM_ARMS] = {
     [ROP_HANDLER_FormatSpec_Value - ROP_FIRST_HANDLER] = {2, 0, {{1, 28, 12, 0}, {2, 40, 12, 0}}},  /* FormatSpec.Value */
     [ROP_HANDLER_Truth_Bool - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* Truth.Bool */
     [ROP_HANDLER_Truth_Int - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* Truth.Int */
+    [ROP_HANDLER_Truth_Float - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* Truth.Float */
     [ROP_HANDLER_Truth_List - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* Truth.List */
     [ROP_HANDLER_Truth_None - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* Truth.None */
     [ROP_HANDLER_Truth_Str - ROP_FIRST_HANDLER] = {1, 0, {{1, 28, 12, 0}}},  /* Truth.Str */
@@ -2545,6 +2557,8 @@ static const _PyRopArmLog _PyRop_ArmLog[ROP_NUM_ARMS] = {
     [ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE_L - ROP_FIRST_HANDLER] = {1, 0, {{0, 16, 12, 0}}},  /* BranchTruth.Int_BRANCH_IF_FALSE_L */
     [ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE - ROP_FIRST_HANDLER] = {1, 0, {{0, 16, 12, 0}}},  /* BranchTruth.Int_BRANCH_IF_FALSE */
     [ROP_HANDLER_BranchTruth_Int_BRANCH_IF_TRUE - ROP_FIRST_HANDLER] = {1, 0, {{0, 16, 12, 0}}},  /* BranchTruth.Int_BRANCH_IF_TRUE */
+    [ROP_HANDLER_BranchTruth_Float_BRANCH_IF_FALSE - ROP_FIRST_HANDLER] = {1, 0, {{0, 16, 12, 0}}},  /* BranchTruth.Float_BRANCH_IF_FALSE */
+    [ROP_HANDLER_BranchTruth_Float_BRANCH_IF_TRUE - ROP_FIRST_HANDLER] = {1, 0, {{0, 16, 12, 0}}},  /* BranchTruth.Float_BRANCH_IF_TRUE */
     [ROP_HANDLER_BranchTruth_List_BRANCH_IF_FALSE - ROP_FIRST_HANDLER] = {1, 0, {{0, 16, 12, 0}}},  /* BranchTruth.List_BRANCH_IF_FALSE */
     [ROP_HANDLER_BranchTruth_List_BRANCH_IF_TRUE - ROP_FIRST_HANDLER] = {1, 0, {{0, 16, 12, 0}}},  /* BranchTruth.List_BRANCH_IF_TRUE */
     [ROP_HANDLER_BranchTruth_None_BRANCH_IF_FALSE - ROP_FIRST_HANDLER] = {1, 0, {{0, 16, 12, 0}}},  /* BranchTruth.None_BRANCH_IF_FALSE */
@@ -2583,7 +2597,7 @@ static const _PyRopArmLog _PyRop_ArmLog[ROP_NUM_ARMS] = {
     [ROP_HANDLER_Retire_Close - ROP_FIRST_HANDLER] = {0, 0},  /* Retire.Close */
 };
 
-static const _PyRopPoint _PyRop_Points[212] = {
+static const _PyRopPoint _PyRop_Points[213] = {
     {"Add.AllocFailed", ROP_FAMILY_Add, 1, 0, 0, 1, (1 << 1) | (1 << 2), 0, 0},
     {"Add.Done", ROP_FAMILY_Add, 2, 0, 1, 0, 0, (1 << 2) | (1 << 1), (1 << 0)},
     {"Add.OpFailed", ROP_FAMILY_Add, 3, 0, 0, 1, 0, (1 << 2) | (1 << 1), 0},
@@ -2782,20 +2796,21 @@ static const _PyRopPoint _PyRop_Points[212] = {
     {"TestBranch.Jumped", ROP_FAMILY_TestBranch, 196, 0, 2, 0, 0, (1 << 1) | (1 << 0), 0},
     {"Truth.Done", ROP_FAMILY_Truth, 197, 0, 1, 0, 0, (1 << 1), (1 << 0)},
     {"Truth.Failed", ROP_FAMILY_Truth, 198, 0, 0, 1, 0, (1 << 1), 0},
-    {"Unary.Done", ROP_FAMILY_Unary, 199, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"Unary.Failed", ROP_FAMILY_Unary, 200, 0, 0, 1, 0, (1 << 1), 0},
-    {"Unpack.Done", ROP_FAMILY_Unpack, 201, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"Unpack.Failed", ROP_FAMILY_Unpack, 202, 0, 0, 1, (1 << 1), 0, 0},
-    {"UnpackStar.Done", ROP_FAMILY_UnpackStar, 203, 0, 1, 0, 0, (1 << 1), (1 << 0)},
-    {"UnpackStar.Failed", ROP_FAMILY_UnpackStar, 204, 0, 0, 1, (1 << 1), 0, 0},
-    {"UpdateContainer.Done", ROP_FAMILY_UpdateContainer, 205, 0, 1, 0, (1 << 0), (1 << 1), 0},
-    {"UpdateContainer.Failed", ROP_FAMILY_UpdateContainer, 206, 0, 0, 1, (1 << 0) | (1 << 1), 0, 0},
-    {"WithExit.Done", ROP_FAMILY_WithExit, 207, 0, 1, 2, (1 << 1) | (1 << 2) | (1 << 3), 0, (1 << 0)},
-    {"WithExit.Failed", ROP_FAMILY_WithExit, 208, 0, 0, 1, (1 << 1) | (1 << 2) | (1 << 3), 0, 0},
-    {"Yield.EventFailed", ROP_FAMILY_Yield, 209, 0, 0, 1, (1 << 0), 0, 0},
-    {"Yield.Resumed", ROP_FAMILY_Yield, 210, 0, 1, 0, 0, (1 << 0), (1 << 1)},
-    {"YieldFrom.EventFailed", ROP_FAMILY_YieldFrom, 211, 0, 0, 1, (1 << 0), 0, 0},
-    {"YieldFrom.Resumed", ROP_FAMILY_YieldFrom, 212, 0, 1, 0, 0, (1 << 0), (1 << 1)},
+    {"Unary.AllocFailed", ROP_FAMILY_Unary, 199, 0, 0, 1, (1 << 1), 0, 0},
+    {"Unary.Done", ROP_FAMILY_Unary, 200, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"Unary.Failed", ROP_FAMILY_Unary, 201, 0, 0, 1, 0, (1 << 1), 0},
+    {"Unpack.Done", ROP_FAMILY_Unpack, 202, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"Unpack.Failed", ROP_FAMILY_Unpack, 203, 0, 0, 1, (1 << 1), 0, 0},
+    {"UnpackStar.Done", ROP_FAMILY_UnpackStar, 204, 0, 1, 0, 0, (1 << 1), (1 << 0)},
+    {"UnpackStar.Failed", ROP_FAMILY_UnpackStar, 205, 0, 0, 1, (1 << 1), 0, 0},
+    {"UpdateContainer.Done", ROP_FAMILY_UpdateContainer, 206, 0, 1, 0, (1 << 0), (1 << 1), 0},
+    {"UpdateContainer.Failed", ROP_FAMILY_UpdateContainer, 207, 0, 0, 1, (1 << 0) | (1 << 1), 0, 0},
+    {"WithExit.Done", ROP_FAMILY_WithExit, 208, 0, 1, 2, (1 << 1) | (1 << 2) | (1 << 3), 0, (1 << 0)},
+    {"WithExit.Failed", ROP_FAMILY_WithExit, 209, 0, 0, 1, (1 << 1) | (1 << 2) | (1 << 3), 0, 0},
+    {"Yield.EventFailed", ROP_FAMILY_Yield, 210, 0, 0, 1, (1 << 0), 0, 0},
+    {"Yield.Resumed", ROP_FAMILY_Yield, 211, 0, 1, 0, 0, (1 << 0), (1 << 1)},
+    {"YieldFrom.EventFailed", ROP_FAMILY_YieldFrom, 212, 0, 0, 1, (1 << 0), 0, 0},
+    {"YieldFrom.Resumed", ROP_FAMILY_YieldFrom, 213, 0, 1, 0, 0, (1 << 0), (1 << 1)},
 };
 
 /* Static selection (rop_catalog.Select): the members of each dimension */

@@ -881,10 +881,7 @@ class TestFoldTests(unittest.TestCase):
 
     @support.subTests("guard,row,args", [
         # Two inline ints are inline numbers, and not a float operand pair
-        ("val.BothInlineInt", "leaf.float_operands", (0, 1)),
-        # The operator admits the pair: y may be 0
-        ("val.BothInlineInt", "leaf.int_binary_applies", ("NB_FLOOR_DIVIDE", 0, 1)),
-        ("val.BothInlineFloat", "leaf.float_binary_applies", ("NB_TRUE_DIVIDE", 0, 1)),
+        ("val.BothInlineInt", "val.FloatOperands", (0, 1)),
     ])
     def test_a_row_that_tests_more_stays(self, guard, row, args):
         self.assertFalse(self.folded(guard, row, *args))
@@ -969,19 +966,17 @@ class EvaluationAdapterTests(unittest.TestCase):
 
 
 class FoldRowTests(unittest.TestCase):
-    """A pure row on constants folds through its evaluation adapter, whatever
-    order its integer and double operands come in"""
+    """A pure row on constants folds through its evaluation adapter, which
+    passes its double operands in the double registers"""
 
-    def test_a_row_of_an_integer_and_doubles_folds(self):
-        # leaf.float_value(op, x, y): an integer operand, then two doubles
-        NB_MULTIPLY, NB_SUBTRACT = 5, 10
-        for op, x, y, want in ((NB_MULTIPLY, 1.5, 2.0, 3.0), (NB_SUBTRACT, 1.25, 1.75, -0.5)):
+    def test_a_row_of_doubles_folds(self):
+        for op, x, y, want in (("arith.MulDoubles", 1.5, 2.0, 3.0),
+                               ("arith.SubDoubles", 1.25, 1.75, -0.5)):
             with self.subTest(op=op):
-                out = optimize([I("trace.Const", imm=op, rep="i64"),
-                                I("trace.Const", imm=x, rep="f64"),
+                out = optimize([I("trace.Const", imm=x, rep="f64"),
                                 I("trace.Const", imm=y, rep="f64"),
-                                I("leaf.float_value", 0, 1, 2),
-                                I("trace.Result", 3, imm=0), I("trace.Return")])
+                                I(op, 0, 1),
+                                I("trace.Result", 2, imm=0), I("trace.Return")])
                 self.assertIsNone(out["verify_after"], out)
                 self.assertEqual(out["stats"]["folds"], 1)
                 const = out["instructions"][0]

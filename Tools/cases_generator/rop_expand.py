@@ -16,11 +16,11 @@ from dataclasses import dataclass, field, replace
 from rop_catalog import Scalar
 from rop_check import Program
 from rop_facts import NO_FACTS, GraphFacts, Point, PointFacts
-from rop_model import (BRANCH_FALSE, BRANCH_TRUE, Arm, Block, Branch, Call, CallTerm, DISCARD,
+from rop_model import (BRANCH_FALSE, BRANCH_TRUE, Arm, Block, BoolLit, Branch, Call, CallTerm, DISCARD,
                        Each, Edge, Exit, Operand, Freq, Goto, Let, MISS, Macro, Name, Param,
                        Publish, RESULT_CASE, Returns, ScalarType, Stmt, Target, Term, Type,
                        flat_stmts, rename_operand, rename_stmt, rename_term, retarget,
-                       successors)
+                       successors, term_edges)
 
 
 # The critical section of a locked macro's use (`locked(p) else CASE`):
@@ -222,6 +222,15 @@ def flatten(program: Program, arm: Arm | Macro) -> FlatGraph:
             work.append(start)
         blocks[label] = Block(label, block.params, block.stmts,
                               Goto(Target(start, ())), block.span, block.outline)
+    fold_constant_tests(program, blocks, types)
+    post = postorder(blocks)
+    for label in set(blocks) - set(post):
+        del blocks[label]
+    return FlatGraph(blocks, types, tuple(reversed(post)), frozenset(cold_gotos), origin)
+
+
+def postorder(blocks: Mapping[str, Block]) -> list[str]:
+    """The blocks reached from the entry, each after its successors"""
     seen: set[str] = set()
     post: list[str] = []
 
@@ -234,7 +243,146 @@ def flatten(program: Program, arm: Arm | Macro) -> FlatGraph:
         post.append(label)
 
     visit("entry")
-    return FlatGraph(blocks, types, tuple(reversed(post)), frozenset(cold_gotos), origin)
+    return post
+
+
+# Folding on constants.  An arm of a member set has its operand replaced by
+# the member, and a macro's parameters are its call's arguments, so a
+# cf.Match on an operator (rop_check.desugar_matches) is a chain of
+# `arith.Eq` on two enum members.  Each such test settles its branch, and a
+# block parameter that every edge reaching it passes the same member becomes
+# that member (a `-> T` macro's result, as arith.RelationOf's), until
+# nothing changes.  A specialized arm then holds only its member's path.
+
+class _Uses(dict):
+    """A renaming that records the names it is asked for: the uses"""
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen: set[str] = set()
+
+    def get(self, key, default=None):
+        self.seen.add(key)
+        return default
+
+
+def member_constant(program: Program, types: Mapping[str, Type], e: Operand) -> str | None:
+    """The bare member that e names, when it is an enum member, not a value"""
+    if not isinstance(e, Name) or e.name in types:
+        return None
+    enum, _, member = e.name.rpartition(".")
+    if any(member in d.members and enum in ("", d.name) for d in program.enums.values()):
+        return member
+    return None
+
+
+def settled(program: Program, types: Mapping[str, Type], tests: Mapping[str, Call],
+            cond: Operand) -> bool | None:
+    """The value of a branch's condition, when constants settle it"""
+    if isinstance(cond, BoolLit):
+        return cond.value
+    test = tests.get(cond.name) if isinstance(cond, Name) else None
+    if test is None or test.callee not in ("arith.Eq", "arith.Ne"):
+        return None
+    a, b = (member_constant(program, types, x) for x in test.args)
+    if a is None or b is None:
+        return None
+    # rop_check typed both operands as one enum: equal members are equal names
+    return (a == b) == (test.callee == "arith.Eq")
+
+
+def uses_of(blocks: Mapping[str, Block]) -> set[str]:
+    uses = _Uses()
+    for b in blocks.values():
+        for st in b.stmts:
+            rename_stmt(st, uses)
+        rename_term(b.term, uses)
+    return uses.seen
+
+
+def fold_constant_tests(program: Program, blocks: dict[str, Block],
+                        types: Mapping[str, Type]) -> None:
+    while True:
+        changed = False
+        tests = {st.name: st.value for b in blocks.values() for st in b.stmts
+                 if isinstance(st, Let)}
+        for label, b in list(blocks.items()):
+            t = b.term
+            if not isinstance(t, Branch):
+                continue
+            value = settled(program, types, tests, t.cond)
+            if value is None:
+                continue
+            edge = t.if_true if value else t.if_false
+            new: Term = (Goto(edge.target, t.span, t.comments) if edge.target is not None
+                         else Exit(MISS, (), t.span))
+            blocks[label] = replace(b, term=new)
+            changed = True
+        # The settled test, when it is the block's last statement and has no
+        # other use, goes (a statement's facts are by its index: the last
+        # one's going moves no other's)
+        uses = uses_of(blocks)
+        for label, b in list(blocks.items()):
+            last = b.stmts[-1] if b.stmts else None
+            if (isinstance(last, Let) and last.name not in uses
+                    and last.value.callee in ("arith.Eq", "arith.Ne")
+                    and all(member_constant(program, types, x) is not None
+                            for x in last.value.args)):
+                blocks[label] = replace(b, stmts=b.stmts[:-1])
+        if propagate_constant_params(program, blocks, types):
+            changed = True
+        if not changed:
+            return
+
+
+def propagate_constant_params(program: Program, blocks: dict[str, Block],
+                              types: Mapping[str, Type]) -> bool:
+    """Replace each block parameter that every reachable edge into its block
+    passes one enum member by that member; the parameter and its arguments
+    go"""
+    live = set(postorder(blocks))
+    incoming: dict[str, list[Target]] = {}
+    for label in live:
+        t = blocks[label].term
+        targets = ([t.target] if isinstance(t, Goto)
+                   else [e.target for e in term_edges(t) if e.target is not None])
+        for x in targets:
+            incoming.setdefault(x.label, []).append(x)
+    names: dict[str, Operand] = {}
+    drop: dict[str, set[int]] = {}
+    for label in live:
+        b = blocks[label]
+        ins = incoming.get(label, [])
+        if label == "entry" or not ins:
+            continue
+        # A case edge's payload comes before its target's arguments: the
+        # parameters past the payload are the arguments
+        for i, p in enumerate(b.params):
+            at = [i - (len(b.params) - len(x.args)) for x in ins]
+            if min(at) < 0:
+                continue
+            values = {member_constant(program, types, x.args[j]) for x, j in zip(ins, at)}
+            if len(values) != 1 or None in values:
+                continue
+            names[p.name] = ins[0].args[at[0]]
+            drop.setdefault(label, set()).add(i)
+    if not names:
+        return False
+
+    def cut(x: Target) -> Target:
+        gone = drop.get(x.label)
+        if not gone:
+            return x
+        skip = len(blocks[x.label].params) - len(x.args)
+        return replace(x, args=tuple(a for i, a in enumerate(x.args) if i + skip not in gone))
+
+    for label, b in list(blocks.items()):
+        t = rename_term(b.term, names)
+        t = replace(t, target=cut(t.target)) if isinstance(t, Goto) else retarget(t, cut)
+        gone = drop.get(label, set())
+        blocks[label] = replace(
+            b, params=tuple(p for i, p in enumerate(b.params) if i not in gone),
+            stmts=tuple(rename_stmt(st, names) for st in b.stmts), term=t)
+    return True
 
 
 def expand_value_macro(program: Program, blocks: dict[str, Block], types: dict[str, Type],

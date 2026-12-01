@@ -358,6 +358,27 @@ class AllocationTests(unittest.TestCase):
         with self.assertRaisesRegex(OverflowError, "the frame is .* bytes"):
             kernel(self.live_sum(700))
 
+    def test_shift_of_spilled_operands(self):
+        """Both operands of a shift by a variable count are spilled: 30
+        values that end sooner take the registers, then out[0] = in[0] <<
+        in[1] (and >>), with the count through cl"""
+        for op, want in (("arith.Shl", lambda a, b: a << b),
+                         ("arith.Shr", lambda a, b: a >> b)):
+            with self.subTest(op=op):
+                ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Arg", imm=1, rep="i64"),
+                       I("trace.Const", imm=1, rep="i64")]
+                ins += [I("arith.Add", 0, 2) for _ in range(30)]
+                acc = 3
+                for v in range(4, 33):
+                    ins.append(I("arith.Add", acc, v))
+                    acc = len(ins) - 1
+                ins += [I(op, 0, 1), I("trace.Result", len(ins), imm=0),
+                        I("trace.Result", acc, imm=1), I("trace.Return")]
+                t = kernel(ins)
+                for a, b in ((3, 5), (0x1234, 7), (1 << 40, 9)):
+                    out = run_kernel(t, a, b)[1]
+                    self.assertEqual((out[0], out[1]), (want(a, b), 30 * (a + 1)))
+
     def test_gpr_rotation(self):
         "14 integers rotate each iteration: a cycle of moves through spills"
         m = 14
@@ -386,12 +407,11 @@ class AllocationTests(unittest.TestCase):
         """15 doubles rotate while each iteration calls a row's C function:
         every double crosses the call, so none keeps a register"""
         m = 15
-        op = HARNESS.cx.enum("Numeric", "NB_MULTIPLY")
         ins = [I("trace.Arg", imm=k, rep="f64") for k in range(m)]   # 0..14
         ins += [I("trace.Const", imm=0.5, rep="f64"),                 # 15 acc0
                 I("trace.Const", imm=0, rep="i64"),                   # 16
                 I("trace.Const", imm=1, rep="i64"),                   # 17
-                I("trace.Const", imm=op, rep="i64"),                  # 18
+                I("trace.Const", imm=0, rep="i64"),                   # 18
                 I("trace.Const", imm=3, rep="i64"),                   # 19 n
                 I("trace.Loop")]                                      # 20
         phis = list(range(21, 21 + m))
@@ -403,19 +423,19 @@ class AllocationTests(unittest.TestCase):
         ins += [I("trace.Result", acc, imm=m),
                 I("arith.Lt", counter, 19),
                 I("trace.Guard", counter + 1 + m + 1, snap=0),
-                I("leaf.float_value", 18, acc, phis[0]),
+                I("leaf.float_power", acc, phis[0], imm=0, snap=0),
                 I("arith.Add", counter, 17)]
-        self.assertEqual(ins[call]["op"], "leaf.float_value")
+        self.assertEqual(ins[call]["op"], "leaf.float_power")
         t = kernel(ins, [dict(word=0)])
         args = [1.5 * k - 4 for k in range(m)]
         status, out, _ = run_kernel(t, *args)
         self.assertEqual(status, 1)
         n = 3
         self.assertEqual([f64(w) for w in out[:m]], [args[(k + n) % m] for k in range(m)])
-        x = PROGRAM.externs["float_value"]
+        x = PROGRAM.externs["float_power"]
         want = 0.5
         for k in range(n):
-            want = HARNESS.leaves.call(x, [op, want, args[k]])[1][0]
+            want = HARNESS.leaves.call(x, [want, args[k]])[1][0]
         self.assertNotEqual(want, 0.5)
         self.assertEqual(f64(out[m]), want)
 
@@ -568,8 +588,9 @@ class LoweringTests(unittest.TestCase):
         return {
             Scalar.Bool: [False, True],
             Scalar.F64: [0.0, -0.0, 1.5, -2.5, 1e300, math.inf, math.nan],
-            Scalar.Scaled51: [i << SHIFT for i in (0, 1, -1, 5, 2**49, -2**50,
-                                                   INT51 - 1, -INT51)],
+            # Overflow, a zero divisor, negative counts and counts past the width
+            Scalar.Scaled51: [i << SHIFT for i in (0, 1, -1, -7, 5, 13, 51, 63, 64, 2**49,
+                                                   -2**50, INT51 - 1, -INT51)],
             Scalar.Size: [-1, 0, 1, 5, 2**40],
             Scalar.I64: [0, 1, -1, 5, 2**62, -2**63],
         }.get(t.scalar)
@@ -645,20 +666,22 @@ class LoweringTests(unittest.TestCase):
                 self.assertTrue(self.check_row(name, x, [0]), name)
             checked.append(name)
         # Every val and arith row the backend lowers in machine code
-        self.assertGreaterEqual(len(checked), 18, checked)
+        self.assertGreaterEqual(len(checked), 37, checked)
 
     def test_out_of_line_rows(self):
         "The out-of-line path, following each case of rows with cases"
         checked = []
-        for row in ("box_i64", "box_float", "is_none", "float_operands",
-                    "val.IntOutsideInline"):
+        for row in ("box_i64", "box_float", "is_none", "val.IntOutsideInline",
+                    # Python's // and %, and the shifts, are calls of their C
+                    "arith.FloorDivChecked", "arith.ModScaled", "arith.LshiftChecked",
+                    "arith.RshiftScaled"):
             x = PROGRAM.externs[row]
             ncases = len(x.result.cases) if isinstance(x.result, Cases) else 1
             name = row if "." in row else f"leaf.{row}"
             with self.subTest(row=row):
                 if self.check_row(name, x, range(ncases)):
                     checked.append(row)
-        self.assertEqual(len(checked), 5, checked)
+        self.assertEqual(len(checked), 8, checked)
 
     def test_unfollowed_owner_is_dropped(self):
         """A row that takes a case the trace does not follow leaves through
@@ -672,6 +695,20 @@ class LoweringTests(unittest.TestCase):
         for _ in range(1000):
             self.assertEqual(run_kernel(t, 2**62)[0], 1)
         self.assertLess(abs(sys.getallocatedblocks() - blocks), 20)
+
+    def test_truth_object_of_a_constant_invert(self):
+        true, false = HARNESS.object_word(True), HARNESS.object_word(False)
+        for invert in (0, 1):
+            ins = [I("trace.Arg", imm=0, rep="bool"),
+                   I("trace.Const", imm=invert, rep="bool"),
+                   I("val.TruthObject", 0, 1), I("trace.Result", 2, imm=0),
+                   I("trace.Return")]
+            t = kernel(ins)
+            for test in (0, 1):
+                with self.subTest(test=test, invert=invert):
+                    status, out, _ = run_kernel(t, test)
+                    self.assertEqual(status, 0)
+                    self.assertEqual(out[0], true if test != invert else false)
 
     def binary(self, op, a, b, const):
         ins = [I("trace.Arg", imm=0, rep="i64")]
@@ -691,11 +728,13 @@ class LoweringTests(unittest.TestCase):
             "arith.Mul": lambda a, b: a * b,
             "arith.And": lambda a, b: a & b,
             "arith.Or": lambda a, b: a | b,
-            "arith.Shl": lambda a, b: a << (b & 63),
-            "arith.Shr": lambda a, b: a >> (b & 63),
+            "arith.Xor": lambda a, b: a ^ b,
+            "arith.Shl": lambda a, b: a << b,
+            "arith.Shr": lambda a, b: a >> b,
             "arith.Eq": lambda a, b: int(a == b),
             "arith.Ne": lambda a, b: int(a != b),
             "arith.Lt": lambda a, b: int(a < b),
+            "arith.Le": lambda a, b: int(a <= b),
             "arith.LtU": lambda a, b: int((a & MASK) < (b & MASK)),
         }
         values = [0, 1, -1, 3, 13, 63, 2**31 - 1, -2**31, 2**40 + 5, -2**63, 2**63 - 1]
@@ -1654,6 +1693,51 @@ class UnwindTests(unittest.TestCase):
         self.assertTrue(trace, err)
         self.assertTrue(any("Py_BytesMain" in line for line in lines[trace[0] + 1:]),
                         err)
+
+
+class GlobalReadTests(unittest.TestCase):
+    """A traced module-global read in nested loops, in a trace with enough
+    live values that the keys' index width spills: the read computes
+    1 << index_bytes, and the shift once read a neighbouring entry"""
+
+    def test_global_read_in_nested_loops(self):
+        code = textwrap.dedent("""
+            import enum, types
+
+            class Code(enum.IntEnum):
+                A = 1
+                CASES = 3
+
+            ns = types.ModuleType("ns")
+            ns.Code = Code
+
+            class Op:
+                def __init__(self, code):
+                    self.code = code
+
+            class Block:
+                def __init__(self, ops):
+                    self.ops = ops
+
+            for i in range(20):
+                globals()["Extra%d" % i] = type("Extra%d" % i, (), {})
+
+            def run(blocks):
+                cases = 0
+                for b in blocks:
+                    for op in b.ops:
+                        if op.code is ns.Code.CASES:
+                            cases += 1
+                return cases
+
+            blocks = [Block([Op(Code.A), Op(Code.CASES)] * 12) for _ in range(6)]
+            for _ in range(5):
+                assert run(blocks) == 6 * 12
+        """)
+        for jit in ("on", "always"):
+            with self.subTest(jit=jit):
+                script_helper.assert_python_ok(
+                    "-c", code, PYTHON_JIT=jit, PYTHON_TRACE="always")
 
 
 class ModeTests(unittest.TestCase):

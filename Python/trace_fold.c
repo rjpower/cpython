@@ -33,7 +33,7 @@
 /* ---- Constant arithmetic ---------------------------------------------- */
 
 int
-_PyTraceFold_Builtin(int op, uint8_t rep, int64_t a, int64_t b, int64_t *out)
+_PyTraceFold_Builtin(int op, int64_t a, int64_t b, int64_t *out)
 {
     uint64_t ua = (uint64_t)a, ub = (uint64_t)b;
     switch (op) {
@@ -42,18 +42,25 @@ _PyTraceFold_Builtin(int op, uint8_t rep, int64_t a, int64_t b, int64_t *out)
         case _PyTRACE_OP_arith_Mul: *out = (int64_t)(ua * ub); return 1;
         case _PyTRACE_OP_arith_And: *out = (int64_t)(ua & ub); return 1;
         case _PyTRACE_OP_arith_Or: *out = (int64_t)(ua | ub); return 1;
-        case _PyTRACE_OP_arith_Shl: *out = (int64_t)(ua << (ub & 63)); return 1;
+        case _PyTRACE_OP_arith_Xor: *out = (int64_t)(ua ^ ub); return 1;
+        /* The checker admits only a constant count in 0..63 (rop_layouts.SHIFTS),
+         * and Shr only on a signed type */
+        case _PyTRACE_OP_arith_Shl:
+            if (ub > 63) {
+                return 0;
+            }
+            *out = (int64_t)(ua << ub);
+            return 1;
         case _PyTRACE_OP_arith_Shr:
-            if (rep == _PyTRACE_REP_I64 || rep == _PyTRACE_REP_SCALED) {
-                *out = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, a, (int)(ub & 63));
+            if (ub > 63) {
+                return 0;
             }
-            else {
-                *out = (int64_t)(ua >> (ub & 63));
-            }
+            *out = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, a, (int)ub);
             return 1;
         case _PyTRACE_OP_arith_Eq: *out = a == b; return 1;
         case _PyTRACE_OP_arith_Ne: *out = a != b; return 1;
         case _PyTRACE_OP_arith_Lt: *out = a < b; return 1;
+        case _PyTRACE_OP_arith_Le: *out = a <= b; return 1;
         case _PyTRACE_OP_arith_LtU: *out = ua < ub; return 1;
     }
     return 0;
@@ -94,8 +101,7 @@ fold_const(const _PyTraceIR *ir, int op, const _PyTraceRef *args, int nargs,
         v[i] = (uint64_t)_PyTraceV_trace_Const_of(ir, args[i]).value;
     }
     *index = 0;
-    uint8_t rep = nargs ? ir->ins[args[0]].rep : _PyTRACE_REP_I64;
-    if (nargs == 2 && _PyTraceFold_Builtin(op, rep, (int64_t)v[0], (int64_t)v[1], value)) {
+    if (nargs == 2 && _PyTraceFold_Builtin(op, (int64_t)v[0], (int64_t)v[1], value)) {
         return 1;
     }
     _PyTraceRet ret;
@@ -317,11 +323,42 @@ rule_guard(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
     return _PyTRACE_DROPPED;
 }
 
+/* inverse: a row of one operand that undoes its operand's producer, as the
+ * row declares (`inverse(...)`, jit.md 6.10): val.IntScaled of
+ * val.FromIntScaled is the scaled int, val.AsDouble of val.FloatWord's hit
+ * the double.  Within the trace's instructions only: a value that a phi or
+ * a home carries across iterations keeps its word (representation
+ * selection is later work). */
+static _PyTraceRef
+rule_inverse(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+{
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[proto->op];
+    const _PyTraceIns *made = &em->ir->ins[args[0]];
+    for (int i = 0; i < info->ninverses; i++) {
+        if (made->op != info->inverses[i].of ||
+            (info->inverses[i].ncase != 0xFF && made->imm != info->inverses[i].ncase)) {
+            continue;
+        }
+        _PyTraceRef v = _PyTraceIR_Operands(em->ir, made)[0];
+        em->stats.folds++;
+        uint16_t via = info->inverses[i].via;
+        if (via == _PyTRACE_OP_COUNT) {
+            return v;
+        }
+        _PyTraceIns p = {.op = via, .rep = _PyTrace_Ops[via].cases[0],
+                         .own = _PyTRACE_OWN_NONE, .nargs = 1, .snap = _PyTRACE_NO_SNAP,
+                         .keeper = _PyTRACE_NO_REF};
+        return _PyTraceEmit(em, &p, &v);
+    }
+    return _PyTRACE_RULE_NEXT;
+}
+
 /* In order: mandatory lowering, then the passes as jit.md 6.8 numbers them */
 const _PyTraceRule _PyTrace_Rules[] = {
     {_PyTRACE_RULE_ANY_PURE, 0, 1, rule_evaluate, "evaluate"},
     {_PyTRACE_RULE_ANY_PURE, _PyTRACE_PASS_FOLD, 1, rule_fold_const, "fold_const"},
     {_PyTRACE_RULE_ANY_TEST, _PyTRACE_PASS_FOLD, 1, rule_fold_test, "fold_test"},
+    {_PyTRACE_RULE_ANY_INVERSE, _PyTRACE_PASS_FOLD, 1, rule_inverse, "inverse"},
     {_PyTRACE_RULE_ANY, _PyTRACE_PASS_CSE, 1, rule_cse, "cse"},
     {_PyTRACE_OP_trace_Guard, _PyTRACE_PASS_GUARDS, 0, rule_guard, "guard"},
     {_PyTRACE_OP_obj_LoadField, _PyTRACE_PASS_FORWARD, 1, _PyTraceRule_InitField,
@@ -364,6 +401,8 @@ rule_applies(const _PyTraceRule *rule, unsigned passes, const _PyTraceIns *proto
             return _PyTrace_Ops[proto->op].pure;
         case _PyTRACE_RULE_ANY_TEST:
             return _PyTrace_Ops[proto->op].ntests != 0;
+        case _PyTRACE_RULE_ANY_INVERSE:
+            return _PyTrace_Ops[proto->op].ninverses != 0;
     }
     return rule->op == proto->op;
 }

@@ -173,23 +173,16 @@ class TableTests(unittest.TestCase):
         self.assertNotIn(Kind.CONTINUE, {h.kind for h in poll.holes})
 
     def test_operator_dispatch_is_shared(self):
-        # An arm that reads its operator from the word calls the operator
-        # row's one copy in libpython (pycore_rop_rows.h): no copy carries
-        # the switch or its jump table
-        for name in ("Binary_Generic", "Binary_Int"):
-            with self.subTest(arm=name):
-                s = self.by_name[name]
-                self.assertIsNone(s.parts[2])
-                externs = {h.symbol for h in s.holes
-                           if h.kind is Kind.EXTERN}
-                self.assertLessEqual({"_PyRop_IntBinaryAny", "_PyRop_FloatValueAny"}
-                                     if name == "Binary_Generic"
-                                     else {"_PyRop_IntBinaryAny"}, externs)
-        # A constant operator computes inline
+        # The generic arm's operation is one function in libpython
+        # (`^Run outline`) that every copy tail-calls: no copy carries the
+        # operator's switch or its jump table
+        s = self.by_name["Binary_Generic"]
+        self.assertIsNone(s.parts[2])
+        self.assertIn("_PyEval_JitOut_Out_Binary_Generic_Run",
+                      {h.symbol for h in s.holes if h.kind is Kind.EXTERN})
+        # A constant operator computes inline, with no switch
         s = self.by_name["Binary_Int_NB_MULTIPLY"]
-        self.assertNotIn("_PyRop_IntBinaryAny",
-                         {h.symbol for h in s.holes
-                          if h.kind is Kind.EXTERN})
+        self.assertIsNone(s.parts[2])
 
     def test_generic_slow_paths_are_shared(self):
         # A generic arm's frame push or test (an outlined region) and its
@@ -205,8 +198,7 @@ class TableTests(unittest.TestCase):
             "TestBranch_Generic": {"_PyEval_JitOut_Out_TestBranch_Generic_Run"},
             "AttrWrite_Generic": {"_PyEval_JitOut_Out_AttrWrite_Generic_Store",
                                   "_PyEval_JitOut_Out_AttrWrite_Generic_Delete"},
-            # The slots' call is a cold case's region (binary_inline_kind)
-            "Binary_Generic": {"_PyEval_JitOut_Cold_Binary_Generic_Slots"},
+            "Binary_Generic": {"_PyEval_JitOut_Out_Binary_Generic_Run"},
         }
         for name, shared in cases.items():
             with self.subTest(arm=name):
@@ -233,10 +225,12 @@ class TableTests(unittest.TestCase):
 
     @unittest.skipIf(CLANG, "clang makes no cold parts")
     def test_jump_table_spans_hot_and_cold(self):
-        # GCC keeps Binary_Int's cases hot; point one entry at the cold part,
-        # as it may when it splits a case off
+        # Point an entry of Binary_Int's table that reaches the hot part at
+        # the cold part, as GCC does when it splits a case off
         if self.by_name["Binary_Int"].parts[2] is None:
             self.skipTest("Binary_Int has no jump table")
+        before = {(h.offset, h.target) for h in self.by_name["Binary_Int"].holes
+                  if h.part == 2}
         data = bytearray(object_bytes())
         elf = stencils.Elf(bytes(data))
         cold = elf.by_name[".text.unlikely." + stencils.STENCIL + "Binary_Int"]
@@ -250,17 +244,19 @@ class TableTests(unittest.TestCase):
         rela = section_offsets(data)[rela_name]
         for i in range(rela, rela + elf.by_name[rela_name].size, 24):
             r_offset, r_info = struct.unpack_from("<QQ", data, i)
-            if r_offset == start:
+            place = r_offset - start
+            if place >= 0 and (place, 0) in before:
                 struct.pack_into("<Qq", data, i + 8,
                                  (cold_symbol << 32) | (r_info & 0xFFFFFFFF), 8)
                 break
         else:
-            self.fail("no relocation of the table's first entry")
+            self.fail("no relocation of a hot entry of the table")
         s = {s.name: s for s in stencils.read_stencils(bytes(data)).stencils}["Binary_Int"]
         entries = [h for h in s.holes if h.part == 2]
         self.assertEqual({h.target for h in entries}, {0, 1})
-        moved = [h for h in entries if h.target == 1]
+        moved = [h for h in entries if (h.offset, h.target) not in before]
         self.assertEqual(len(moved), 1)
+        self.assertEqual(moved[0].target, 1)
         # The entry is the cold target less the entry's place in the table
         self.assertEqual(moved[0].addend, 8)
 

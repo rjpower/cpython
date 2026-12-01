@@ -67,10 +67,45 @@ its exit runs the rest of the word's template in the evaluation mode
 captured template values.
 
 **The loop.**  `trace.Loop` marks the loop header.  The `trace.Phi`
-instructions after it name each carried value's entry value (operand 0)
-and its backedge value (operand 1, defined after the phi).  A question
+instructions after it name each carried value's entry value (`entry`)
+and its backedge value (`back`, defined after the phi).  A question
 about the writes between two positions counts the whole body when the
 range crosses the header, since the body runs again before the next use.
+
+## The IR in memory
+
+**Instructions.**  `_PyTraceIns` is 24 bytes: the op, the result's rep
+and ownership state, the operand count and the index of the first
+operand in the trace's operand pool (`ir->operands`, of 16-bit refs), a
+snapshot, a keeper, a field id and one 64-bit immediate.
+
+**Views and builders.**  Every op names its operands and its immediate:
+a `.rop` row by its signature, a built-in or `trace` op by its row in
+`Tools/cases_generator/rop_trace_ops.py`.  The generator writes
+`Include/internal/pycore_trace_views.h` from those names:
+- a view, read with `_PyTraceV_<op>_of(ir, k)`, a struct of the
+  instruction's named operands and immediate (`v.a`, `v.b`, a constant's
+  `value`, a field op's `at`, an op with cases' `ncase`).  A build with
+  assertions checks that instruction `k` is that op;
+- a builder, `_PyTraceB_<op>(...)`, with one parameter per name, which
+  the compiler and the rules pass to the emitter.
+
+Code that handles one op uses its view and its builder, never
+`ins->imm` or an operand's position.  Only the walker, the rewriter,
+compaction and the dumps treat every op alike, through
+`_PyTraceIR_Operands`.
+
+**The compile zone.**  A compilation allocates from one `_PyTraceZone`
+(`pycore_trace_zone.h`), held by the thread's recorder: the trace's
+arrays, every analysis and pass, the rewriter's tables, and the
+verifier's and the backend's scratch.  It is a bump allocator over
+64 KiB chunks.  Nothing is freed one by one; `_PyTraceZone_Reset` gives
+everything back after the trace is installed or refused.  A growing
+vector uses `_PyTraceZone_Grow`, which extends in place when the vector
+is the zone's latest allocation.  What outlives the compilation is one
+block outside the zone, sized before code generation: the compiled trace
+with its exits, frames, homes, releases, continuations and inlined
+codes.
 
 ## The framework
 
@@ -311,3 +346,33 @@ operands and what is known before it is a rule instead: a function in
 8. **Check.**  Run the `test_trace_*` modules on a build with assertions,
    with `PYTHON_JIT=always` and `PYTHON_TRACE` set to `always`, `exits`
    and `deopt`, and read one kernel's `-X trace_dump=passes`.
+
+## Adding an op
+
+Most ops are `.rop` rows.  An `extern primitive` or `leaf` row becomes a
+trace op when `make regen-cases` runs, with its id, view, builder,
+descriptor (reps, effects, cases and facts) and out-of-line copy.  The
+trace compiler needs no hand-written code for it: the passes read its
+contract.
+
+- **The copy.**  The generator writes the row's copy by the conventions
+  in the docstring of `Tools/cases_generator/rop_trace_ops.py`: a struct
+  by pointer to a `trace.Slot`, a second payload word through an out
+  slot, a span that holds its container as one more case.  A row whose
+  copy cannot be written is listed at the end of
+  `Python/generated_trace_ops.c.h`, and the compiler refuses a loop that
+  needs it.  Fix such a row by extending the convention for its class,
+  not by writing the row's copy by hand.
+- **A machine lowering.**  Add the op to `MACHINE` and a case to
+  `Python/trace_x64.c`.  `test_trace_backend` checks that `MACHINE` names
+  only defined ops and runs each lowered `val` and `arith` row against
+  its C lowering on generated values.
+- **A `trace` op.**  Add a `TraceOp` row to `TRACE_OPS`, giving the
+  operands' reps and names, the result's rep, the effects and the
+  immediate's name, and add what the op writes or spends to
+  `TRACE_WRITES` or `TRACE_SPENDS`.  Every `trace` op is in `MACHINE`, so
+  it needs a case in `Python/trace_x64.c` too.  Emit it through its
+  builder.
+
+Then check that `git status` is clean after `make regen-cases`, and run
+`test_rop_generator`, `test_trace_backend` and the checklist's step 8.

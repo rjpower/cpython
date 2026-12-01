@@ -1650,6 +1650,136 @@ def mutated_program(filename: str, old: str, new: str) -> "rop_model.Program":
     return rop_check.check(files)
 
 
+def edited_products(filename: str, edits) -> "rop_generator.Products":
+    """The lowered products of the definitions with each (old, new) of
+    edits applied once to filename"""
+    files = []
+    for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
+        text = path.read_text()
+        if path.name == filename:
+            for old, new in edits:
+                assert old in text, old
+                text = text.replace(old, new, 1)
+        files.append(rop_syntax.parse(text, path.name))
+    program = rop_verify.verified(rop_check.check(files))
+    assert not program.diagnostics, program.diagnostics
+    return rop_generator.lower_all(program, rop_generator.number_arms(program))
+
+
+class TraceContractTests(unittest.TestCase):
+    """Contracts the generator checks for the trace compiler (jit.md §3.2,
+    §6.3): each requirement no value's facts state has a witness, each hot
+    edge declares what settles it, and a candidate's admission is decided"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.products = products()
+        tpls, _, _ = rop_templates.build_all(cls.products)
+        cls.tpls = {t.arm: t for t in tpls}
+        cls.entries = {rop_trace_ops.op_id(e.name): e
+                       for e in rop_trace_ops.table(cls.products.program)[0]}
+
+    def ops_of(self, tpl):
+        return [op for b in tpl.blocks for op in b.ops]
+
+    def test_each_witnessed_requirement_names_its_check(self):
+        for arm in ("GetItem.ListIndex", "GetItem.Ascii", "GetItem.UnicodeAsciiChar"):
+            with self.subTest(arm=arm):
+                tpl = self.tpls[arm]
+                ops = self.ops_of(tpl)
+                (op, by, want), = tpl.witnesses
+                self.assertEqual(self.entries[ops[op].op].witnessed, ("obj.InBounds(k, v)",))
+                self.assertEqual(want, 1)
+                # The witness is the Bool a cf.Check of the arm tested
+                checks = [o.args[0] for o in ops if o.code is rop_templates.Code.CHECK]
+                self.assertIn(by, checks)
+
+    def test_every_traceable_row_has_its_witnesses(self):
+        for tpl in self.tpls.values():
+            if not tpl.traceable:
+                continue
+            ops = self.ops_of(tpl)
+            for i, op in enumerate(ops):
+                e = self.entries.get(op.op)
+                if e is None or not e.witnessed:
+                    continue
+                with self.subTest(arm=tpl.arm, op=e.name):
+                    self.assertEqual(sum(w[0] == i for w in tpl.witnesses), len(e.witnessed))
+
+    def test_a_requirement_no_check_establishes_is_refused(self):
+        # The bound comes from a leaf's case: the verifier proves it, but no
+        # check the trace can carry establishes it
+        products = edited_products("items.rop", [
+            ("""  %list_in_bounds = obj.ListInBounds %l, %i : Bool
+  cf.Check %list_in_bounds
+  call.Leaf @list_item_ref(%l, %i) -> hit ^Item, cold absent ^Raced""",
+             """  call.Leaf @list_in_bounds_probe(%l, %i) -> yes ^Within, cold no ^Raced
+^Within:
+  call.Leaf @list_item_ref(%l, %i) -> hit ^Item, cold absent ^Raced"""),
+            ("// The cached one-character string of an ASCII character", """\
+leaf @list_in_bounds_probe(%v: B, %k: B)
+  cases(yes(), no())
+  effects(reads)
+  requires(obj.IsExact(v, list), val.IsInlineInt(k))
+  ensures(yes.obj.InBounds(k, v))
+  c _PyRop_ListInBoundsProbe as bool_cases
+  evidence(review: "r", contract: "c");
+
+// The cached one-character string of an ASCII character"""),
+        ])
+        with self.assertRaisesRegex(rop_trace_ops.ContractError,
+                                    "list_item_ref: requires obj.InBounds"):
+            rop_templates.build_all(products)
+
+    def test_every_hot_edge_declares_its_settlement(self):
+        for tpl in self.tpls.values():
+            # A backedge's template is never expanded: its poll is the loop's
+            if not tpl.traceable or tpl.backedge:
+                continue
+            defs = rop_templates.definitions(tpl)
+            for b in rop_templates.hot_blocks(tpl):
+                term = tpl.blocks[b].ops[-1]
+                edges = rop_templates.term_edges_of(tpl, term)
+                if term.code not in (rop_templates.Code.BRANCH, rop_templates.Code.CASES):
+                    continue
+                with self.subTest(arm=tpl.arm, block=tpl.blocks[b].label):
+                    self.assertTrue(all(e.settle is not rop_templates.Settle.NONE
+                                        for e in edges))
+                    if edges[0].settle is rop_templates.Settle.FACTS:
+                        cond = (defs[term.args[0][1]]
+                                if term.code is rop_templates.Code.BRANCH else term)
+                        self.assertTrue(self.entries[cond.op].tests_decide)
+
+    def test_an_edge_with_no_settlement_is_refused(self):
+        # obj.ExactStr branches on val.IsObject, which the logged facts
+        # settle because it decides; facts only necessary settle nothing
+        before = self.tpls["Add.Text"]
+        self.assertTrue(before.traceable)
+        products = edited_products("val.rop", [("test(val.IsObject(v)) decides",
+                                                "test(val.IsObject(v))")])
+        tpls, _, _ = rop_templates.build_all(products)
+        after = next(t for t in tpls if t.arm == "Add.Text")
+        self.assertFalse(after.traceable)
+        self.assertIn("is not settled by the log", after.reason)
+
+    def test_admission_is_decided_by_declared_facts(self):
+        F = rop_trace_ops.Fact
+        program = self.products.program
+        decided = {arm: rop_templates.admission_decided(program, program.arms[arm])
+                   for arm in ("TestBranch.Set_CONTAINS", "TestBranch.Dict_CONTAINS",
+                               "Binary.Int", "Add.Int", "GetItem.ListIndex")}
+        self.assertEqual(decided, {"TestBranch.Set_CONTAINS": True,
+                                   "TestBranch.Dict_CONTAINS": False,
+                                   "Binary.Int": True, "Add.Int": True,
+                                   "GetItem.ListIndex": True})
+        self.assertIn(F.EXACT_ANY_SET,
+                      [f for f, _, _ in self.tpls["TestBranch.Set_CONTAINS"].admits])
+        # Only facts the log records admit: a bound stays a runtime guard
+        for tpl in self.tpls.values():
+            with self.subTest(arm=tpl.arm):
+                self.assertNotIn(F.COMPACT_ASCII, [f for f, _, _ in tpl.admits])
+
+
 class ArmSignatureTests(unittest.TestCase):
     """An arm's signature (`arm F.A(args: [obj: Src])`): the elements of a
     list it reads, admitted only at that length, and the declared types of

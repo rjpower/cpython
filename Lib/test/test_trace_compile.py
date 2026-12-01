@@ -845,6 +845,39 @@ class LeafCaseTests(unittest.TestCase):
 
 
 @JIT
+class SelectionTests(unittest.TestCase):
+    """A generic word's candidate is selected only when the logged facts
+    satisfy facts that decide its admission (jit.md §6.3): a fact the log
+    lacks, or a leaf type test that declares none, does not admit"""
+
+    def test_a_dict_container_does_not_admit_set_membership(self):
+        # The membership word's log, replayed as if the word held its
+        # generic arm: a dict container fails obj.ExactAnySet, which
+        # @exact_any_set decides, so TestBranch.Set_CONTAINS is not chosen
+        # (it would exit at its guard every iteration); a set container
+        # satisfies it
+        got = child(textwrap.dedent(COPIES) + textwrap.dedent("""
+            out = probe(member, 100, {1: 2}, 1)
+            log = t.trace_log_save()
+            entries = t.trace_last_log()["entries"]
+            k = next(k for k, e in enumerate(entries)
+                     if e["arm"].startswith("TestBranch."))
+            container = next(i for e, i, operand, _, _ in log.facts()
+                             if e == k and operand == "y")
+            generic = log.with_arm(k, "TestBranch.Generic")
+            as_dict = t.trace_compile_last(True, generic)
+            as_set = t.trace_compile_last(True, generic.with_fact(k, container, type=set))
+            print(repr((entries[k]["arm"], as_dict["trace"] or "", as_dict["why"],
+                        as_set["trace"] or "")))
+        """))
+        arm, as_dict, why, as_set = got
+        self.assertEqual(arm, "TestBranch.Dict_CONTAINS")
+        self.assertNotIn("Set_CONTAINS", as_dict)
+        self.assertNotIn("Set_CONTAINS", why)
+        self.assertIn("TestBranch.Set_CONTAINS", as_set)
+
+
+@JIT
 class AdaptationTests(unittest.TestCase):
     """A trace that runs a generic arm keeps its word's adaptation schedule:
     it ticks the counter, and leaves before the word when the counter is

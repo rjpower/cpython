@@ -2646,8 +2646,16 @@ opaque operator calls, until the operator arms enter frames in place
   The evaluation mode refuses rows with more than 6 integer or 8 double
   operands (`super_lookup*`, `super_method*`, `push_python_ex`,
   `call_native_observed_ex`): it has not run them.
-- **Calls.**  `call.Leaf` uses the SysV convention, through the
-  baseline's support image and PLT when out of rel32 reach.
+- **Calls.**  `call.Leaf` uses the SysV convention with a direct rel32
+  call.  Code memory is placed within rel32 reach of libpython's text,
+  where every call target is; placement refuses a trace whose call does
+  not reach (`place()`).  There is no PLT path.
+- **Unwind rows** name callee-saved registers by hardware number, which
+  equals the DWARF column for rbx and r12-r15 only.  The `push` inside the
+  `idiv` and variable-shift lowerings has no CFI row, so an unwinder is 8
+  bytes off for those few instructions.  The call-backend split
+  ([externs and the call backend](externs-and-call-backend.md)) takes DWARF columns from the register file and gives
+  every stack adjustment a row.
 - **Entry and exit.**  A trace is entered by a tail call from a baseline
   backedge copy.  Its prologue reserves a spill area, recorded in its
   FDE.  It leaves only through exit stubs, links and side traces, each
@@ -2788,6 +2796,7 @@ place.  The next steps follow.
 | 7 | **Rules generated from the `.rop`** | The classes of pure and test rows that the rules read come from the facts declared in `.rop`, in place of hand-written classes over the op table. | M (Sonnet, Opus review) | — | new rows get rules without edits |
 | 8 | **Heap dead-store elimination and narrowing** | Elimination of stores that no exit, call or finalizer can observe, which §6.7 keeps; then range analysis and overflow-check removal.  Each is a pass in the registry (§6.8). | M each (Opus) | — | gains on integer and object-writing loops |
 | 9 | **Closing at another loop's trace** | A recording that reaches the header of another loop with a trace closes with a link to it.  A side recording from the exit of a module-level loop ends where its code leaves the loop's region, not at the length cap. | S-M (Sonnet) | — | traces that cross loops; no long recordings after a loop ends |
+| 10 | **Externs and the call backend** | One `extern` form for native functions with typed C signatures; effects decide what a call materializes; direct typed calls; the backend split into target-neutral allocation, an ABI layer and the x86-64 target; a register manager that keeps doubles in registers across calls; bindings for builtins.  Design: [externs and the call backend](externs-and-call-backend.md). | L (8 steps) | — | cheap native calls; `len`, `isinstance`, `abs`, `min`, `max` in traces; later `math` and extension modules |
 
 ### 8.2 Remaining helpers
 

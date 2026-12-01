@@ -56,6 +56,10 @@ static_assert(_Generic(((PyDictValues *)0)->shape, uint8_t: 1, default: 0),
               "layout InlineValues.shape: PyDictValues.shape is not uint8_t");
 static_assert(sizeof(((PyDictValues *)0)->values[0]) == sizeof(PyValue),
               "layout InlineValues.values: PyDictValues.values holds PyValue elements");
+static_assert(sizeof(((PyManagedDictPointer *)0)->dict) == sizeof(PyDictObject *),
+              "layout ManagedDictPointer.dict: PyManagedDictPointer.dict is not the size of PyDictObject *");
+static_assert(_Generic(((PyManagedDictPointer *)0)->dict, PyDictObject *: 1, const PyDictObject *: 1, default: 0),
+              "layout ManagedDictPointer.dict: PyManagedDictPointer.dict is not PyDictObject *");
 static_assert(sizeof(((PyDictObject *)0)->ma_keys) == sizeof(PyDictKeysObject *),
               "layout Dict.keys: PyDictObject.ma_keys is not the size of PyDictKeysObject *");
 static_assert(_Generic(((PyDictObject *)0)->ma_keys, PyDictKeysObject *: 1, const PyDictKeysObject *: 1, default: 0),

@@ -436,6 +436,9 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                         out = _PyTrace_TakeHomeWord(frame, eval_home(e, op->aux));
                     }
                     break;
+                case _PyTRACE_TPL_EVICT:
+                    out = _PyTrace_TakeHomeWord(frame, eval_home(e, op->aux));
+                    break;
                 case _PyTRACE_TPL_FB_LOAD: {
                     const _PyTraceTplArg *a = TPL_ARG(t, op, 0);
                     uint64_t base = eval_arg(e, a);

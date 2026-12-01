@@ -1007,6 +1007,17 @@ class TemplateTests(unittest.TestCase):
         # Global reads view the keys' entries
         self.assertEqual(template_info("GlobalRead.Module")["reason"], "")
 
+    def test_a_saved_local_is_vacated_by_the_template(self):
+        # SaveLocal.Take's own.Evict takes the local's owner and leaves it
+        # vacant, a local too (a comprehension's shadowed binding)
+        self.assertEqual(template_info("SaveLocal.Take"), {"calls": False, "reason": ""})
+
+    def test_the_managed_dictionary_pointer_has_a_lowering(self):
+        # AttrWrite.Instance reads obj.ManagedDict; its template stops at a
+        # case that the log does not settle, not at the view
+        reason = template_info("AttrWrite.Instance")["reason"]
+        self.assertNotIn("no trace lowering", reason)
+
     def test_untraceable_word_is_refused_with_its_reason(self):
         out = probe("building(20)")
         self.assertEqual(out["status"], "closed")

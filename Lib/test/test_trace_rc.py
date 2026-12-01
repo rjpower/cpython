@@ -320,6 +320,31 @@ class OldItemTests(unittest.TestCase):
         self.assertIsNotNone(msg)
         self.assertIn("no load of its access", msg)
 
+    def test_visible_list_store_closes_no_float(self):
+        # v1[0] -= x: obj.ListItemRef loads the item, and the store's old
+        # item is that load, an inline float, so the store closes nothing
+        script = textwrap.dedent("""
+            import _testinternalcapi as t
+            t.trace_configure(-1, 0)
+            def advance(pairs, n, dt):
+                for i in range(n):
+                    for (v1, m1) in pairs:
+                        v1[0] -= dt * m1
+            pairs = [([1.0, 2.0], 0.5), ([4.0, 5.0], 0.25)]
+            advance(pairs, 2000, 0.001)
+            print(t.trace_compile_last()["trace"])
+            print(pairs[0][0][0] < 1.0, pairs[1][0][0] < 4.0)
+        """)
+        res = script_helper.assert_python_ok("-c", script, __isolated=False,
+                                             PYTHON_JIT="always", PYTHON_TRACE="always")
+        lines = res.out.decode().splitlines()
+        self.assertEqual(lines[-1], "True True")
+        stores = [line for line in lines if "SetItem.ListIndex" in line]
+        self.assertTrue(stores, res.out)
+        for line in stores:
+            self.assertIn("obj.StoreField List.items", line)
+            self.assertNotIn("own.Close", line)
+
 
 KERNELS = """
     import sys

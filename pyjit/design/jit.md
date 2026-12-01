@@ -168,18 +168,21 @@ edge and raise point the generator supplies.
 
 **How much this removes from the sources.**  Of 242 raise edges (each
 raise exit traced back to the row whose error edge feeds it):
-- 15 exist only because of allocation failure (`@box_i64`, `@box_float`,
+- 14 exist only because of allocation failure (`@box_i64`, `@box_float`,
   `@float_result`, `@int_binary`, `@build_tuple`, `@build_list`,
-  `@make_cell`, `@function_make`, `@new_kwargs`, `@new_generator`,
-  `@slice_from_parts`, `@list_append`, `@concat_text`);
-- 6 of the 103 declared raise points exist only for allocation
+  `@make_cell`, `@new_kwargs`, `@new_generator`, `@slice_from_parts`,
+  `@list_append`, `@concat_text`);
+- 5 of the 103 declared raise points exist only for allocation
   (`py.Add.BoxFailed`, `py.Binary.BoxFailed`, `py.CellMake.Failed`,
-  `py.Function.Failed`, `py.MaterializeKwargs.Failed`, `py.BuildSlice.Failed`);
-- 14 of the 173 arms with a raise exit raise only because they allocate
+  `py.MaterializeKwargs.Failed`, `py.BuildSlice.Failed`);
+- 13 of the 173 arms with a raise exit raise only because they allocate
   (`py.Add.Int`, `py.Add.Float`, `py.Add.Text`, `py.Binary.Int`, `py.Binary.Float`,
   `py.Binary.Text`, `py.Build.Tuple`, `py.Build.List`, `py.CellMake.Wrap`,
-  `py.Function.Make`, `py.BuildSlice.Generic`, `py.AddElement.Append`,
+  `py.BuildSlice.Generic`, `py.AddElement.Append`,
   `py.MaterializeKwargs.Pending`, `py.Call.Generator`).
+
+`@function_make` is not among them: creating a function fires the
+function watchers, which can run Python, so it declares `runs_python`.
 
 Frame pushes that grow the arena and builders that hash (`@build_set`,
 `@build_map`) mix allocation failure with semantic errors.  They keep
@@ -226,25 +229,56 @@ either:
   `(ref, callback)` pairs; it pushes them as *callback* entries instead
   of calling them.
 - The few C deallocators that call Python directly push *call*:
-  - the `PyErr_FormatUnraisable` calls in `unicode_dealloc`, curses and
-    sqlite statements;
+  - the `PyErr_FormatUnraisable` calls in `unicode_dealloc`, curses,
+    sqlite statements and cursors, and a managed dict detached without
+    memory;
   - `_tkinter`'s warning;
   - the dict, function, code and type watchers that run Python;
-  - legacy `tp_del`, through a call entry that holds the object.
+  - legacy `tp_del`, through a call entry that holds the object;
+  - the release of a buffer whose exporter defines `__release_buffer__`,
+    from the deallocation of a `memoryview`, a `PickleBuffer`,
+    `struct.iter_unpack`'s iterator or an `Unpickler`
+    (`_PyBuffer_ReleaseInDealloc`).
 
   Watchers written in C that run no Python keep running inline.
-- **Without memory for the queue**, the push fails and the object
-  finalizes the upstream way: it is resurrected, `tp_finalize` runs
-  inside the release, and the dealloc goes on.  Nothing is freed inside
-  the push.  This path is reachable only when an allocation fails.
+  Capsule destructors and a module's `m_free` are extension C, outside
+  this rule.
+- **A push from a release never runs its entry.**  When the queue's
+  array cannot grow, the entry goes to the first of these that can hold
+  it:
+  1. *Spill*, which needs no memory.  A dying GC object's *finalize*
+     entry chains through the pointer bits of its GC header's `prev`
+     word; the object is untracked while it waits, and the flag bits
+     stay.  A *callback* entry chains through the cleared weak
+     reference's `wr_next`, the callable held in `wr_callback`.
+  2. *Reserve*: a fixed array of 64 entries per thread, allocated when
+     the thread state is set up, for *call* entries and the *finalize*
+     entries of other objects.
+  3. *Loss*, when the reserve is full too.  The entry's objects stay
+     alive for good and the entry never runs, which is legal because they
+     are never destroyed.  The next drain reports one unraisable
+     `MemoryError` with the count ("Exception ignored while queueing N
+     finalizers or deferred calls, which will never run").
+
+  So a GC object's finalizer and a weakref callback are never lost.  A
+  *call* entry or a non-GC object's finalizer can be lost only after a
+  failed growth and more than 64 such entries at once.
+- A thread with no thread state runs an entry in place: none of its
+  frames runs.  The collector's pushes and the thread-state hand-off run
+  an entry in place when the queue cannot store it, because both run at
+  safe points (§2.8).
 
 **Ordering.**
-- Entries run in FIFO order, which is the order in which counts reached
-  zero.
+- Entries in the queue's array run in FIFO order, which is the order in
+  which counts reached zero.
 - An object's *finalize* entry precedes its *callback* entries.  When
   the finalizer resurrects the object, its weak references are not
   cleared and no callback runs.  Otherwise the dealloc that follows
   clears them and queues the callbacks.
+- A drain runs the array, then the reserve, then the spilled finalizers,
+  then the spilled callbacks, each in FIFO order.  Across the four the
+  order is not FIFO; the spill and the reserve fill only when memory
+  runs out.
 - A drain runs entries until the queue is empty, including entries that
   the drain itself adds.
 
@@ -310,7 +344,10 @@ the finalizer stored the object somewhere, the object lives on.
   published values live until the exit that follows.
 - **A release that drains nothing** says `releases(nodrain)`, and its
   evidence names why: a transitive reading of its C shows that no
-  deallocation it can reach holds a finalizer or a callback.  An interior
+  deallocation it can reach holds a finalizer or a callback.  The
+  declaration is sound by construction, because no release runs Python
+  even without memory; wrong evidence only delays a finalizer to a later
+  drain.  An interior
   borrow or a computed control value crosses it, and heap facts survive,
   because a deallocator writes only unreachable objects and weakref
   objects, whose fields no fact names.  A `nodrain` macro over an
@@ -424,7 +461,8 @@ Allocation only schedules a collection (`_Py_ScheduleGC` sets an
 eval-breaker bit, `Python/gc.c:2006`).  Collection runs at polls and at
 `gc.collect()`.  So allocation is not reentry, and the collector never
 sees a frame in the middle of a word.  Its finalizers go through the
-queue (§2.5).
+queue (§2.5); when the queue cannot store one, the collector runs it in
+place, since it runs only at safe points.
 
 ## 3. The DSL
 
@@ -1787,7 +1825,9 @@ That is an extension (§8.3).
 the C deallocator, then tests the finalizer queue.  If something was
 queued, the trace exits at the word's point, where the interpreter
 drains in `close_dispatch` (§2.5).
-- No `trace.Flush` is needed: a deallocator neither reads homes nor runs Python.
+- No `trace.Flush` is needed: a deallocator neither reads homes nor runs
+  Python, even without memory (§2.5), so testing the queue after the
+  deallocation is enough.
 - Heap facts survive a release.
 
 ### 6.6 Calls
@@ -2195,6 +2235,24 @@ opaque operator calls, until the operator arms enter frames in place
     and the hold is closed after the publish;
   - a `Name` is a `PyObject *` read from the code's names, and a `Site`
     is a `_PyInstr *`.
+
+  The copies are `Py_NO_INLINE`.  Machine code calls a copy directly.
+  The folder and the evaluation mode, which run a row from C, call it
+  through the row's **evaluation adapter**, named by the op table's
+  `eval` field.  An adapter has one signature,
+  `_PyTraceRet (const uint64_t *args)`.  It converts operand k to the
+  copy's parameter type and calls the copy with its real signature:
+  - an integer by cast;
+  - a pointer through `uintptr_t`;
+  - a double from its bits;
+  - a PyValue or borrow by its word;
+  - a struct as the slot's address;
+  - an out slot as the last operand.
+
+  So no C code calls a function through an incompatible function type.
+  The evaluation mode refuses rows with more than 6 integer or 8 double
+  operands (`super_lookup*`, `super_method*`, `push_python_ex`,
+  `call_native_observed_ex`): it has not run them.
 - **Calls.**  `call.Leaf` uses the SysV convention, through the
   baseline's support image and PLT when out of rel32 reach.
 - **Entry and exit.**  A trace is entered by a tail call from a baseline

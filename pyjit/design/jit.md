@@ -112,6 +112,28 @@ an allocation (§2.4).
 - **Frames are allocations.**  A frame is a `frame.Allocate`
   (§3.3), and the dominating `frame.Space` guard makes it infallible.
 - **Generator frames** live in the generator object, not the arena.
+- **Frame transitions are stated once**, in `.rop`, as macros with
+  declared effects.  The generator expands them for the interpreter, the
+  baseline and the trace templates.
+  - **Enter.**  `frame.EnterLinks(%t, %f, %c, %slot, %next)`
+    (`lib/thread.rop`) stores the caller's `return_slot` and `return_pc`
+    and the thread's `current_frame`, and takes a unit of
+    `recursion_remaining`.  `rop_expand.flatten` inserts it before every
+    `frame.Enter`, with `%slot` the primitive `frame.Slot` of the
+    destination home.  No arm can enter without it.
+  - **Depart.**  `frame.Depart(%t, %f) -> DeadFrame` makes the caller the
+    thread's frame, returns the budget unit and yields the frame as a
+    `DeadFrame`, through the primitive `frame.Departed`.  The `DeadFrame`
+    is the token that retirement or a generator return spends (§6.6).
+  - **Only these macros store frame links.**  `rop_check` refuses a store
+    of `return_slot`, `return_pc`, `current_frame` or the budget anywhere
+    else.  The C bindings of the transfers (`ROP_ENTER`, `ROP_RETURN`) are
+    control only: which frame runs, which word.  A callee's
+    `RecursionError` is raised by the start of its frame, after the debit.
+  - **Binders.**  A binder that releases the method operand before the
+    enter (`call_commit`, `create_init_frame*`) links its child early,
+    because the release may run Python.  `frame.EnterLinks` then rewrites
+    the same values.
 
 ### 2.3 Object layouts and ownership
 
@@ -599,6 +621,59 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
   what its parameters' types state.  On a leaf or primitive, `decides` is
   the author's audit of the C body, and the leaf's review evidence names
   the facts.
+- **Sufficient sets.**  A row whose true result has several independent
+  reasons states each as `sufficient(f1, …, fn)`, after `test(…)`, and
+  `decides` follows the last set.  The row is then true exactly when one
+  set holds, and false when a necessary fact fails.  `val.FloatOperands`
+  is necessary on two inline numbers, and sufficient when one is an inline
+  float.  Folding, fact analysis, logged tests and admission (§6.3) read
+  the sets both ways.
+- **Every fact a row requires or ensures is of one of three kinds.**  The
+  generator refuses any other, so no requirement is unchecked:
+
+  | Kind | Facts | How it is proved |
+  |---|---|---|
+  | lattice | facts of a value's word or of an immutable object: `obj.IsExact`, `str.CompactAscii` (an exact str of compact ASCII data, decided by `@compact_ascii_str`, required by `@ascii_char`), `obj.ExactAnySet`, `obj.ExactAnyDict` | the guard on a test's result; never killed |
+  | home | a lattice fact of a by-address operand (`push_plan`, `new_generator`, `plan_generator` require `obj.IsExact(fn, function)`) | pass 7 proves it of the value the slot holds (`slot_value`) |
+  | witnessed | relational, heap and context facts: `obj.InBounds`, `obj.TypeIs`, `obj.ShapeIs`, recipes, `instrumented`, `entry_frame`, `generator_frame` | the template names the check that establishes it; the IR records `_PyTraceDep {at, by, want}`; pass 7 proves that `by` dominates `at` and still holds there, as for an elided guard |
+
+  A template names a witness by walking the dominating points back from
+  the row to the statement after which the fact first holds: a
+  `cf.Check`, a branch edge or a fused case.  A requirement stated by a
+  `select` or by nothing has no witness, and the generator refuses a
+  traceable arm that needs one.  Relational facts are witnessed, not
+  lattice facts, because the lattice is per value and never killed:
+  `InBounds` relates two values and dies at a write of the size, and a
+  context fact belongs to the frame.
+- **Versioned facts.**  A type-slot fact that holds for one type version
+  (`obj.IterSelf`, `obj.IterByIndex`, `obj.HasIternextValue`) has no body and
+  declares `reads(Object.type, Type.version)` as its kill set.  The
+  recorder logs it by running its one deciding row (§6.2).  A trace never
+  carries it: each use runs the leaf again, and a type modified during the
+  run exits.
+- **`obj.HasLength(%v, %n)`** relates a tuple or list and its size.  The
+  log records no length, so the fact is not an admission fact
+  (§6.3): `obj.TupleHasLength` and `obj.ListHasLength` are macros with
+  `test(obj.IsExact, obj.HasLength) decides`, checked in the body, and the
+  length stays a guard at run time.
+- **The contract table.**  The generator writes a row for every leaf or
+  primitive with `test(…) decides` and every leaf `ensures`: the facts as
+  (fact, subjects, type) and the case.  `trace_eval_row` in
+  `_testinternalcapi` runs a row's evaluator on borrowed words.
+  `test_trace_contracts` runs each row over a corpus (ints at and beyond
+  the inline edges, floats with NaN, `-0.0` and infinities, str of each
+  kind, bytes, containers and their subclasses, `None`, bools, objects with
+  `__eq__` and `__hash__`) and checks, against facts computed in Python:
+  - a true result implies every fact;
+  - for `decides`, every fact implies a true result;
+  - an `ensures` fact holds of the case's payload;
+  - borrowed operands keep their counts.
+
+  A mutated declaration fails the check.  Rows that cannot run on a corpus
+  are excluded with a stated reason.  A second test runs each candidate
+  arm of a generic word against the generic arm on the same operand pairs,
+  including operands that miss and cold cases, and compares the result,
+  the exception type and the reference counts.
 - **Implications are declared** on the fact: `implies(val.Present(v),
   val.IsObject(v) unless inline(T))`.  The one conditional form is
   `unless inline(T)`, which drops the implied fact where the type argument
@@ -1276,6 +1351,7 @@ opaque call is visible at its site.
 | `val.AsObject %v : Obj` (requires `val.IsObject`) | `PyValue_AsKnownObjectBorrow` | identity; nothing |
 | `val.IntScaled %v : Scaled51`, `val.FromIntScaled %s : O` | `_PyValue_IntScaled`, `_PyValue_FromIntScaled` | identity; `shl`, and `shr` with `or` |
 | `val.AsDouble %v : F64` | `PyValue_NumberAsDouble` | identity; a subtraction and a move to XMM |
+| `val.DoubleWord %z : O` (requires `val.NotNaN(z)`) | `PyValue_FromDoubleNotNaN` | identity; `movq` and an offset |
 | `val.FloatWord %d -> fits ^A(%w), cold nan ^B` | `_PyValue_FloatWord` | identity; an add and a compare, the cold edge a guard |
 | `val.UntagIndex %c : Size`, `val.TagIndex %i : O` | the index tag macros | identity; `and`, `or` |
 | `val.Same %a, %b : Bool` | `PyValue_Is` | identity; `cmp` |
@@ -1323,10 +1399,13 @@ opaque call is visible at its site.
 | `frame.Use x : B` | a read of the home `x` | the slot map's value for `x`; on the first read, `obj.LoadField %f, Frame.slots[x]` and a kind guard |
 | `frame.Publish {dst = %z} retire [spent x, old dst] at P` | the home stores, then the closes in order; a close that reaches zero leaves through `close_dispatch` | slot-map writes marked dirty, then `own.Close` of each retired owner; P is the state a snapshot after the word names |
 | `frame.Allocate %t, %n : NewFrame` | a bump of the thread's arena pointer, made infallible by a dominating `frame.Space` check | identity; removable by sinking (virtual frames) |
+| `frame.Slot <def>` | the constant slot index of the home `<def>` | the constant |
+| `frame.EnterLinks %t, %f, %c, %slot, %next` (a macro, §2.2) | the link stores and the budget debit | expanded |
 | `frame.Enter %c resume P` | a tail call to the callee's first word | identity: an inlined entry, or a residual call through the family's generic arm (`leaf.call_native`, §6.6) |
+| `frame.Departed %f : DeadFrame` | the same pointer as a `DeadFrame`; `IR_DEPARTED` fires the DTrace return probe and the unit's departure mark | a view: the value is the frame's.  The creation of a `DeadFrame` is the departure mark |
 | `frame.Leave` | the return path of `py.Return.*` | identity |
 | `frame.Disturbed %f : Bool` | a read of the frame's `disturbed` bit | identity |
-| macros: `frame.PushExact` and every `frame.Push*`, `frame.Space`, `frame.ExactPositional`, `frame.DefaultEvalFrame`, `frame.RetireEmpty`, `frame.Deliver` | expanded | expanded |
+| macros: `frame.PushExact` and every `frame.Push*`, `frame.Space`, `frame.ExactPositional`, `frame.DefaultEvalFrame`, `frame.RetireEmpty`, `frame.Deliver`, `frame.Depart` | expanded | expanded |
 
 `fb`: feedback.
 
@@ -1398,14 +1477,39 @@ P's result (or the case's one payload) to be R's operand, and v's type (or
 Q's scalar result) to be R's result.  The generator writes the clauses into
 `_PyTraceOpInfo.inverses`, and the fold pass applies them (§6.8).  Declared:
 - `val.IntScaled inverse(val.FromIntScaled)`;
-- `val.AsDouble inverse(val.FloatWord.hit, val.FromIntScaled ->
-  arith.IntToDouble)`;
+- `val.AsDouble inverse(val.FloatWord.hit, val.DoubleWord,
+  val.FromIntScaled -> arith.IntToDouble)`;
 - `val.UntagIndex inverse(val.TagIndex)`.
 
 `val.BoolIsTrue` of `val.TruthObject` is not declared: it is the picked
 Bool only when the inversion flag is the constant false, which the clause
-cannot state.  `val.FloatOperands` of a `val.FloatWord` result does not
-fold: the facts of `FloatOperands` are necessary, not sufficient.
+cannot state.
+
+**`sufficient(...)`.**  After `test(...)`, a row lists the fact sets that
+make it true, one `sufficient(f1, …, fn)` clause per set (§3.2).  The last
+set carries `decides`:
+
+```
+extern primitive val.FloatOperands(%a: B, %b: B) -> Bool
+  test(val.IsInlineNumber(a), val.IsInlineNumber(b))
+  sufficient(val.IsInlineFloat(a), val.IsInlineNumber(b))
+  sufficient(val.IsInlineNumber(a), val.IsInlineFloat(b)) decides
+```
+
+`val.FloatOperands` of a `val.FloatWord` result folds to true when the
+other operand is an inline number.  The generator writes the sets into the
+op table.
+
+**`adapts(...)`.**  A macro or leaf that only adapts feedback declares its
+role (§6.3):
+- `adapts(quiet: <case>)` on an adaptation macro: the case that leaves
+  the feedback alone, which must be a case with no payload and not
+  `cold`;
+- `adapts(counter)` on a leaf that touches only a counter (`@tick`,
+  `@backoff`).
+
+The checker refuses a declaration the body contradicts, and a macro that
+writes feedback in the shape of an adaptation without one.
 
 A body may use every op except the `trace` ops.  A trace contains no
 `cf` op, `frame.Use` or `frame.Publish`: they lower as the tables state.
@@ -1509,11 +1613,46 @@ hand-written assembly with no shared statement.
 | object, exact builtin type T | GPR | `obj.IsExact(T)`, layout `L(T)` |
 | object, heap type | GPR | `obj.TypeIs(o, version)` |
 
-Inline numbers need no boxing pass.  A compiled loop keeps doubles in
-XMM registers and converts only at exits and leaf calls.  A double
-reaches a snapshot only when it is known not to be NaN; otherwise it first
-becomes a word.  The exit then restores it with `_PyValue_FloatWord`, which
-cannot fail.
+**Reps are declared.**  Every trace value has one rep: `WORD`, `PTR`,
+`I64`, `SCALED` (an int51 shifted by 13), `SIZE`, `F64` or `BOOL`.  An
+op's operand and result reps are the types of its `.rop` signature,
+written into the op table.  An instruction's rep is its op's declared
+result rep: the followed case's payload, or a field op's field rep.  Ops
+of rep `ANY` (the builtins, `own.Dup`, `trace.Phi`) take their operand's
+rep, and `trace.Const` states its rep.
+
+**The rep table** (`_PyTraceIR_RepInfo`, `trace_ir.c`) has one row per
+unboxed rep: the restore action of a snapshot home, the box that makes
+the word, the unbox that reads it, and the word kind:
+
+| Rep | Restore | Box | Unbox | Word kind |
+|---|---|---|---|---|
+| `SCALED` | `INT` | `val.FromIntScaled` | `val.IntScaled` | inline int |
+| `F64` | `DOUBLE` | `val.DoubleWord` (requires `val.NotNaN`) | `val.AsDouble` | inline float |
+| `SIZE` | `INDEX` | `val.TagIndex` | `val.UntagIndex` | tagged index |
+
+Each unbox declares `inverse(box)` (§4.3).  `val.DoubleWord` is
+`PyValue_FromDoubleNotNaN`, the primitive the exit's `DOUBLE` restore
+runs.  It is a change of representation, not arithmetic.  `val.FloatWord`
+stays the checked conversion of a double that may be NaN.  A test checks
+each row against the op table: the box's operand and the unbox's result
+are the rep, the unbox declares the inverse, and the restore is the C that
+the exit runs.  There is no `BOOL` row: the tags log no bool kind (§8.1).
+
+**The verifier checks the reps** (pass 7, and each pass in an assert
+build):
+- an operand's rep is its op's declared operand rep;
+- an instruction's rep is its op's declared result rep (`trace.Const`,
+  args and phis excepted);
+- a phi's entry and back values have the phi's rep, and a double phi's
+  entry and back values are `NotNaN`;
+- a snapshot home's restore action is its value's rep's;
+- `trace.Flush` stores words only.
+
+Inline numbers need no boxing pass.  A compiled loop keeps ints, doubles
+and indexes unboxed, in registers, across the backedge (§6.8), and boxes
+only at exits and leaf calls.  A double reaches a home only when it is
+known not to be NaN, which `FloatWord`'s hit guard proves (§6.5).
 
 ### 4.7 Ownership states in compiled code
 
@@ -1528,9 +1667,9 @@ Elision works on the explicit `own` ops.  The verifier proves every
 claim of the uncounted state: at each `own.Dup` and `own.Close`, at each
 spend, at snapshot homes and releases, and at a phi's head and back.
 
-A fact outside the fact lattice is not checked, whether a row requires it
-(`obj.InBounds`, `entry_frame`) or ensures it (`generator_frame`).  The
-generator lists these in the op table.
+A fact outside the fact lattice is proved by its witness (§3.2): the op
+table gives each row that requires one its `home` requirements and its
+`nwitness` count, and the IR's deps record the witnesses (§6.10).
 
 **Alternatives considered.**  *Late refcount insertion* from borrow and
 steal declarations, as Cinder's HIR does *(memory)*.  It would discard
@@ -1560,6 +1699,13 @@ tiers only at words:
 | Baseline | tracing | the baseline's `py.Jump.Warm` copy counts backedges; at the threshold it calls the trace manager; once a trace exists, the copy's backedge jumps to the trace |
 | Tracing | baseline or interpreter | an exit writes the homes and tail-calls `exec->jit_entries[X]` if the code's unit is published, else the evaluator at X |
 | Baseline | observing evaluator, recording | the trace manager sets the thread's recording bit and resumes the frame there (§6.2) |
+
+Every tier enters and leaves a frame through the transitions of §2.2: the
+generator expands `frame.EnterLinks` before each `frame.Enter` in the
+interpreter, the baseline copies and the trace templates alike.  In a
+template, `frame.Slot` is a constant and `frame.Departed` a view, and the
+creation of a `DeadFrame` is the departure mark.  The C bindings of the
+hand-offs are control only.
 
 ### 5.3 The tail-call convention
 
@@ -1651,10 +1797,10 @@ convention `Py_IR_TAIL_CC` has three forms:
 
 | Field | Source | Used for |
 |---|---|---|
-| word index, arm id | `next_instr`, the installed handler | which template to expand; compilation refuses an entry whose word holds a different arm |
+| word index, arm id | `next_instr`, the arm that ran | which template to expand; compilation refuses an entry whose word holds a different arm |
 | edge | the next entry's word | branch directions, `obj.ListStep`'s item or end, other cases |
 | frame event | the frame pointer against the previous entry's | enter (with the callee's code and function version), return, residual, or none |
-| operand facts | for each operand the arm's guards test: the tag class; for an object, `ob_type`, the type version and, where the arm has a shape guard, the shape | settling guards; kind guards on loads |
+| operand facts | for each operand the arm's guards test: the tag class; for an object, `ob_type`, the type version and, where the arm has a shape guard, the shape; for a versioned fact (§3.2), the result of its deciding row, in the entry's `versioned` bits | settling guards; kind guards on loads |
 | case trail | written by the arm, in the observing compilation only | leaf cases that nothing else recovers |
 
 - **Case trails.**  For a leaf with several non-raise cases whose outcome
@@ -1664,6 +1810,16 @@ convention `Py_IR_TAIL_CC` has three forms:
   one.  A `cf.Branch` on a field of a leaf case's payload (a recipe's
   `values_layout`, for example) logs its edge the same way, and a branch
   dominated by a branch on the same condition counts as settled.
+- **Misses.**  A specialized arm that misses jumps to its family's generic
+  arm (`JUMP_TO_PREDICTED`).  In the observing evaluator only, that jump
+  calls `_PyTrace_RecordMiss` while recording: it rewrites the last entry
+  to the generic arm, clears the entry's case trail, logs the operand
+  facts again and sets the entry's `missed` bit.  So the log names the arm
+  that ran.  The normal evaluator pays nothing.  Compilation does not
+  refuse a `missed` entry as adapted after the log (§6.3).  In `on` mode,
+  a miss at a polymorphic call site ends the recording with cause `call`.
+- **Adaptation.**  An adaptation edge writes no case trail: adaptation is
+  never compiled (§6.3), and a trail on it would only fill the log.
 - **Size.**  The log holds at most 2,000 entries of a few tens of bytes,
   in the thread state.
 - **Residual sites.**  At a residual site (§6.6) the recorder logs the
@@ -1724,15 +1880,56 @@ serves the differential tests (§7) and the continuation exits of §6.5.
 | `cf.Each` with a constant bound | unrolled, up to 16 |
 
 Every edge not taken becomes a `trace.Guard`.  The generator checks the **log
-contract**: every case edge in a traceable arm is recoverable from
-{logged facts, edge, feedback}, or carries a case trail, or is `cold`.
+contract**: every hot terminator with two or more live edges declares the
+source that settles its edges (`settle` in the template), and refuses the
+arm when it has none:
+
+| Source | The edges are settled by |
+|---|---|
+| `LIVE` | nothing: one edge is neither cold nor a miss |
+| `FOLD` | constants, immediates and feedback |
+| `CHECKED` | a check before the terminator that made its condition true |
+| `TRAIL` | the case trail the word logged |
+| `EXIT` | the arm exits the edges reach, by the following word |
+| `FACTS` | a test declared `decides`, of logged operands |
+
+The compiler reads the logged facts only for a `FACTS` edge and the trail
+only for a `TRAIL` edge.  Selection by facts is by deciding predicates
+only (§3.2):
+- a fact the log does not record does not hold, and does not fail;
+- a failed necessary fact makes any test row false;
+- all facts holding makes a test true only for a `decides` row;
+- otherwise the case comes from the log, or the arm is refused.
 
 **Trace-local specialization.**  When a word holds its family's generic
 arm, compilation expands the candidate arm whose guards the logged facts
 satisfy, in the admission order the family's adaptation macro states
-(`py.Add.Int`, `py.Add.Float`, `py.Add.Text`).  This applies to families whose
-admission tests are tag tests: numeric, comparison, truth and branch.
-Adaptation itself is never compiled.  A candidate stands in for the
+(`py.Add.Int`, `py.Add.Float`, `py.Add.Text`).  A `missed` log entry
+(§6.2) holds the generic arm, so it expands the generic word, or a
+candidate the facts admit.
+- **Decided admission.**  A candidate is admitted only when every check of
+  its entry block calls a `decides` row or macro whose facts are lattice
+  facts of logged operands, and each of those facts is positively logged.
+  A candidate whose admission is not decided (a test that decides nothing,
+  or a fact the log does not record, such as a length) is not admissible by
+  facts, and the generic word stays.  A specialized word that missed
+  (`facts_admit`) keeps its contradiction rule: the log saw its guard fail.
+- **Groups.**  A row with `sufficient(...)` sets (§3.2) admits through
+  groups of facts (`_PyTraceTplAdmit.group` and `alt`): group 0 is the
+  necessary facts, all of which must hold, and each other group is one
+  full alternative, of which one must hold.
+- **The read point.**  Admission facts are read after the entry block's
+  last guard, so a candidate is admitted by the facts that hold when its
+  body runs.
+- **The trail rule.**  A candidate that settles an edge from the case
+  trail is not selected by facts: the trail belongs to the arm that ran.
+  A generic `in` keeps its arm, and the facts do not swap in a
+  dict-membership candidate.
+
+Adaptation itself is never compiled.  Its role is declared on the macro
+(`adapts(quiet: …)`, `adapts(counter)`, §4.3), and the recorder
+(`rop_record`) and the templates (`rop_templates`) read the declaration.
+A candidate stands in for the
 generic word whenever the word's member and the logged facts admit it,
 and it reads no feedback.  So it must be right for every value of each
 immediate its adaptation chooses it by: it fixes that immediate by an
@@ -1806,22 +2003,21 @@ That is an extension (§8.3).
 
 ```
 #s = trace.Snapshot (before wN py.F.A | at point py.F.P | raise py.F.P, exception pending | inside wN, continuation)
-       frames:   [(%frame, code, word)]                    -- root first; frame 0 is trace.Frame
+       frames:   [(%frame, lframe, word)]                  -- root first; frame 0 is trace.Frame
        homes:    [(frame, slot) -> %value, restore]        -- dirty or committed
        releases: [%value]                                   -- owners closed after the homes are written
 ```
 
-- **Frames.**  A snapshot lists its frames from the root to the innermost.
-  Each frame is named by the trace value of its frame pointer: the root's
-  is `trace.Frame`, and an inlined frame's is the result of the op that
-  pushed it (an op whose declared result is a `NewFrame`), defined before
-  the snapshot.  The innermost frame resumes at the snapshot's word.  A
-  caller resumes at its call word, which the op table marks by its arm's
-  declared enter exit (`enters`).  An inlined `__init__` call has two
-  frames: the cleanup shim (`_Py_InitCleanup`), which waits at its first
-  word and holds the instance, and the initializer.  A frame pointer stays live to every
-  snapshot that names it, so allocation keeps it in a register or a spill
-  slot.
+- **Frames.**  A snapshot lists its frames from the root to the innermost,
+  as `_PyTraceSnapFrame {frame, lframe, word}`.  `frame` is the trace
+  value of the frame pointer: the root's is `trace.Frame`, and an inlined
+  frame's is the result of the op that pushed it (an op whose declared
+  result is a `NewFrame`), defined before the snapshot.  `lframe` is the
+  logical frame, the activation the entry names (§6.6).  The innermost
+  frame resumes at the snapshot's word.  A caller resumes at its call
+  word, which the op table marks by its arm's declared enter exit
+  (`enters`).  A frame pointer stays live to every snapshot that names it,
+  so allocation keeps it in a register or a spill slot.
 - **Restore actions.**  Each home names its frame and slot, and says how an
   exit makes the slot's word from the value:
   - `KEEP`: the home is committed, and no exit stores it.
@@ -1831,7 +2027,16 @@ That is an extension (§8.3).
     inline word.
 
   The action must agree with the value's rep and ownership, which the
-  verifier checks.
+  verifier checks.  A home may hold a value of any rep (§6.8).  A snapshot
+  names the unboxed value with its restore action, and never the tag that
+  boxed it.
+- **Unboxed values own nothing.**  The word an unboxed restore builds is
+  inline and uncounted, and it becomes the slot's with no count taken.  A
+  `SCALED` value fits an inline int by its domain.  A `SIZE` value lies in
+  `val.TagIndex`'s range, -1 to 2^47 - 1.  A double reaches a home only
+  with `NotNaN`, which `FloatWord`'s hit guard proves.  When the guard
+  fails, the trace exits before the word, and the interpreter re-runs the
+  word and boxes the NaN: a checked cold path, never a silent wrap.
 - Only homes the trace has written are listed.  LuaJIT likewise records
   only modified slots *(memory)*.
   - A home is **dirty** from the trace's write until a `trace.Flush`
@@ -1856,7 +2061,12 @@ That is an extension (§8.3).
 - No snapshot sits inside an inlined return: the return acts as a whole.
 - A **continuation** snapshot resumes inside a word.  It names the arm's
   template, the block and op to resume at, the case taken and its payload,
-  and the template values that the rest of the word reads.  Its exit writes
+  and the template values that the rest of the word reads.  A continuation
+  after a call that returned (`RETURNED`) carries a second payload word,
+  the call's out slot (`_PyTraceCont.out`, a `trace.Slot` with use role
+  `_PyTRACE_USE_OUT`), when the rest of the word reads it.  It is passed
+  to `_PyTrace_EvalContinuation` as `payload2` and shown as ` out %N` in
+  dumps.  Its exit writes
   the dirty homes, sets the innermost frame's `instr_ptr` to the word, takes
   the `disturbed` bit of every frame, and runs the rest of the word on the
   innermost frame in the template evaluator
@@ -1879,7 +2089,7 @@ That is an extension (§8.3).
   1. It reads each frame pointer from the exit map: frame 0 is the trace's
      frame, and the others come from their registers or spill slots.
   2. It writes each dirty home into its frame's slot from its register or
-     spill slot, by the home's restore action.  It never closes the slot's
+     spill slot, by the home's restore action (`home_word`).  It never closes the slot's
      old content: the trace closed a dirty home's old owner, and a pushed
      frame's slot holds NULL or an owner the trace moved out.
   3. It sets only the innermost frame's `instr_ptr` and the thread's
@@ -1902,6 +2112,10 @@ That is an extension (§8.3).
 **Calls into Python.**  Before an opaque `runs_python` call:
 1. `trace.Flush`: store every frame's dirty homes with their owners,
    through each frame's value, and set the innermost frame's `instr_ptr`.
+   A flush stores words only (`STORE`, `DUP` or `KEEP`): the compiler first
+   boxes each dirty unboxed home with its rep's box, as explicit IR that
+   folds and shares, and the home takes the word.  The verifier refuses a
+   flush that stores anything else.
    Readers of a waiting frame (`f_locals`, tracebacks,
    `inspect`, the monitoring walk) see coherent homes.
 2. `call.Leaf`.  After it, the trace drains the finalizer queue, as the
@@ -1950,25 +2164,65 @@ with real frames, as LuaJIT keeps callee slots in its own stack.
   guards that function's version at the push.  An `__init__` call also
   guards `Frame.executable` at the initializer's first word, because the
   class's version does not cover a replaced `__code__`.
-- **Levels.**  `frame.Enter` stores the links eagerly: the caller's
-  `instr_ptr` and `return_pc`, the destination, the thread's current
-  frame and the recursion budget.  It switches the compiler to the
-  callee's level, which has its own home map.  The pushed arguments are
-  dirty homes of the callee.  A binder-pushed frame (the `__init__` shim, a keyword plan)
-  has only its parameters and free variables in memory, and every other
-  slot is NULL.  Each slot in memory is loaded at its first read.  Snapshots inside the callee list
-  every frame (§6.5).
+- **Levels.**  `frame.EnterLinks` (§2.2) stores the links eagerly, and the
+  caller's `instr_ptr` is published before the enter, as at a flush.
+  `frame.Enter` switches the compiler to the callee's level, which has its
+  own home map.  The pushed arguments are dirty homes of the callee.  A
+  binder-pushed frame (the `__init__` shim, a keyword plan) has only its
+  parameters and free variables in memory, and every other slot is NULL.
+  Each slot in memory is loaded at its first read.  Snapshots inside the
+  callee list every frame (§6.5).
+- **The recursion guard.**  A trace cannot raise inside a frame it is
+  entering, so it guards `0 < remaining` before the call word and exits
+  there when the budget is spent.  The load folds with the transition's
+  load for an exact call, and reloads after a binder.  For `__init__`, the
+  binder takes the shim's unit and `frame.EnterLinks` takes the
+  initializer's.
+- **Logical frames.**  The compiler appends a logical frame at each enter
+  (two for `__init__`) to `_PyTraceIR.lframes`:
+
+  ```
+  _PyTraceLFrame { code, caller, kind, budget, exc, return_slot,
+                   call_word, ret_word, nlocals }
+  ```
+
+  - `kind` is `ROOT`, `CALL` or `SHIM` (`__init__`'s cleanup frame, which
+    waits at its first word and holds the instance);
+  - `budget` is the recursion units the frame holds: 0 for the root, 1 for
+    a callee;
+  - `exc` says that the frame shares the thread's exception state;
+  - `return_slot`, `call_word` and `ret_word` are its continuation: the
+    caller's home the result goes to, the call word where the caller waits,
+    and where it goes on;
+  - `nlocals` counts the observable locals that `f_locals` and tracebacks
+    see.
+
+  A snapshot frame names its logical frame (§6.5).  The verifier checks the
+  chain: each snapshot frame's logical caller is the previous snapshot
+  frame's, and a caller waits at its callee's `call_word`.  It finds
+  `__init__`'s shim by `kind`.  A virtual frame later sets the snapshot
+  frame's `frame` to no value and adds a materialization, and logical
+  frames and snapshots keep their shape (§8.3).
 - **Returns.**  An inlined return is `py.Return.Empty`, the arm for a
   frame whose scratch is vacant.  It tests `frame.Unobserved`, flushes
   the callee's homes, and retires the frame with `@retire_frame_empty`,
   which closes its slots and pops it.  The result goes to the caller's
   destination home, and the compiler returns to the caller's level.  The
   general retirement (`py.Return.Ordinary`, live scratch) is refused.
-  The leaf's `DeadFrame` operand retires that frame value.  The verifier
-  and pass 7 count the frame's committed homes as spent there, refuse a
-  dirty owner home of it, and refuse any later op or snapshot that names
-  it (`dead_frame` in the op table, generated from the declared operand
-  type).
+  Retirement is decided by declared properties, not by a leaf's name.  A
+  row with a `DeadFrame` operand (`dead_frame` in the op table, generated
+  from the declared operand type):
+  - is refused at level 0, a return from the root;
+  - is refused if it releases without draining (`releases(nodrain)`: its
+    finalizers wait for a drain inside the return, where no snapshot may
+    sit), runs Python or switches frames;
+  - otherwise flushes, emits the row and pops the level.
+
+  The verifier and pass 7 count the frame's committed homes as spent there,
+  refuse a dirty owner home of it, and refuse any later op or snapshot
+  that names it.  The creation of a `DeadFrame` (`frame.Departed`) is the
+  departure mark.  `frame_rule`, `enter_callee` and `retire_level` name no
+  leaf and no thread field, and a test checks it.
 - **Not inlined:**
   - a recursive call, or one past depth 8;
   - generator and coroutine callees, and observed code (`py.ForIter.Gen`,
@@ -2058,14 +2312,45 @@ The generator checks, for traces:
 | 3 | Load CSE and guard elimination | rules at emission (`load_cse`, `guards`); a guard goes when the trace repeats it or its facts prove it |
 | 4 | Store-to-load forwarding | a rule at emission (`forward`): a load after a store to the same field and object, with no `runs_python` in between, takes the stored value.  A fresh object (from `obj.Allocate`) never aliases an object the trace held before it was made |
 | 5 | Refcount elision | whole-trace (`refcount`): no op on uncounted values; `own.Dup`/`own.Close` pairs whose keeper is not written in between are cancelled |
-| 6 | Dead code elimination | whole-trace (`dce`): keeps guards, effects, and snapshot references |
-| 7 | IR verifier | ownership at every snapshot; facts behind removed guards still live; no interior borrow used after a write to its field |
+| 6 | Dead code elimination | whole-trace (`dce`): keeps guards, effects, and snapshot references.  A tag that only snapshots used has no uses, because snapshots name the unboxed value, so it goes with no further rule |
+| 7 | IR verifier | ownership at every snapshot; facts behind removed guards still live; the witnesses of every row's requirements (`_PyTraceDep`, §3.2); reps (§4.6); no interior borrow used after a write to its field |
 | 8 | Register allocation | forward linear scan; snapshot references keep values live; the `trace.Phi`s at `trace.Loop` set the backedge moves |
 | 9 | Code generation | §6.10 |
 
 Snapshot sharing (`share`, optional) merges the snapshots of guards with
 no home write between them.  Compaction (mandatory) renumbers the trace
 after the edits.  Both run between passes 6 and 7.
+
+**Representation selection.**  Unboxed values live in the compiler's home
+map and across the backedge, with no peeling.  The first walk records, for
+each home the loop writes, the rep of its value at the iteration's end.
+- **Phis.**  In the second walk, a loop-carried home gets a phi of rep R
+  when its logged tag at the first read is R's word kind (§4.6) and the
+  first walk ended with an R value in it.  Before `trace.Loop` the compiler
+  loads the slot, guards its kind and unboxes once, and the phi takes that
+  value.  At the backedge, a back value of rep R is used as it is, and a
+  word back value has its kind guarded and is unboxed.  Any other home
+  keeps a word phi, and a word phi whose back value is unboxed gets that
+  value boxed at the backedge.  An unboxed phi owns nothing, and a double
+  phi is `NotNaN` at every snapshot in the loop.
+- **Homes.**  `set_home` stores the unboxed value of a box:
+  `FromIntScaled(s)` gives `s`; `FloatWord(z).hit` and `DoubleWord(z)` give
+  `z`; `TagIndex(i)` gives `i`.  A read of an unboxed home (`read_slot`)
+  returns the rep's box as pure IR: it folds, and CSE shares it within the
+  iteration.  The consumer's unbox folds through `inverse` (§4.3) to the
+  value, and a box that no one uses is dead.  So `x = x * a + b` leaves
+  `IntScaled`, `FromIntScaled`, `AsDouble` and `FloatWord`'s word out of
+  the loop body.  `-X trace_dump` shows the phi as `Scaled` or `F64`.
+- **Snapshots and flushes** hold the unboxed value (§6.5).
+- **Same-tests reduction.**  A deciding test of two operands that
+  declares the same facts of each, when the facts hold of one operand,
+  becomes the test of the other alone.  So `val.BothInlineInt %w, %x` with
+  `%w` known an inline int is the test of `%x`, and a box read only for
+  the test is dead.
+- **`sufficient(...)` folds.**  A row with sufficient sets (§4.3) folds to
+  true when one set holds of the operands' facts, and to false when every
+  set has a failing fact and the sets decide.  `val.FloatOperands` of a
+  `val.FloatWord` result folds this way.
 
 **The registry.**  A rule and a whole-trace pass are rows of one registry.
 - Each optional pass has a bit in a mask.  Mask 0 switches off every
@@ -2320,6 +2605,14 @@ opaque operator calls, until the operator arms enter frames in place
 
   Each machine lowering is tested against the op's C lowering on
   generated values.
+  - `val.DoubleWord` is a `movq` and an offset.
+  - `val.FloatWord` is the NaN guard, so it stays a root.  When its word
+    is unused it gets no register and emits only `ucomisd; jp`.
+- **Contract data.**  The op table gives each row `home` (the requirements
+  pass 7 proves of a frame slot's value) and `nwitness` (its witnessed
+  requirements).  The IR holds `_PyTraceDep {at, by, want}` records beside
+  `elided`, which the rewriter remaps like it, and pass 7 proves them
+  (§3.2).
 - **Out-of-line copies.**  A copy is a SysV function of the row's C
   parameters that makes the row's C call and returns `{case, payload}`
   (`_PyTraceRet`, in rax:rdx).  The generator states one convention per
@@ -2476,12 +2769,14 @@ leaves the interpreter and the baseline passing.
 
 The recorder, the trace manager, the backend, compilation from the log,
 the optimizer with its pass framework, one fact authority, side traces,
-residual calls, inlining and visible arithmetic are in place.  The next steps follow.
+residual calls, inlining, visible arithmetic, representation selection
+for ints, doubles and indexes, and the checked contracts (§3.2) are in
+place.  The next steps follow.
 
 | # | Item | Goal | Size | Depends on | Unblocks |
 |---|---|---|---|---|---|
-| 1 | **Representation selection** | A trace keeps ints, doubles and bools unboxed.  Phis carry the unboxed form where their facts prove the tag class, with loop peeling (§6.8); the home map, the snapshots and the flushes hold unboxed values (the restore actions `INT`, `DOUBLE` and `BOOL` exist); dead code elimination removes a tag whose only users are snapshots.  The `inverse` rule already folds an unbox of a box within a word sequence. | M-L (Opus) | — | loop-carried ints and floats stay in registers |
-| 2 | **The remaining refusals** | The loops the compiler refuses, by cause: `Binary.Generic` with object operands (no candidate admits); case trails for the heap-dependent branches that the log and the contract do not settle (`val.Present`, `val.OwnerPresent`, `ManagedDict == 0` in `py.AttrWrite.Instance`); the log keeping the installed arm when `JUMP_TO_PREDICTED` ran the generic arm (`Call.Exact` misses); continuations with a second payload word (`ForIter.Indexed`); a candidate with no declared admission facts (`GetItem.Getitem`); value spans; loops inside inlined callees. | M (Opus) | — | the call-carrying loops still refused (deltablue, richards, logging) |
+| 1 | **Remaining representations** | A `BOOL` rep: the log records a bool kind, and its box takes two operands.  An `I64` to `SCALED` row, so that `range`'s index stays unboxed (§4.6). | S-M (Opus) | — | loop-carried bools and range indexes stay in registers |
+| 2 | **The remaining refusals** | The loops the compiler refuses, by cause: `Binary.Generic` with object operands (no candidate admits); case trails for the branches that no log fact, edge or contract settles (`val.Present`, `val.OwnerPresent`, `ManagedDict == 0` in `py.AttrWrite.Instance`), bounded so that the log stays short; a row that logs `GetItemCached` by a deciding row, so that `GetItemFrameReady` admits; a list-subclass index candidate (`GetItem.Getitem` in deltablue's `projection_test`); a `Type.version` guard in place of re-running the versioned leaves of §3.2; value spans; loops inside inlined callees. | M (Opus) | — | the call-carrying loops still refused (deltablue, richards, logging) |
 | 3 | **More frame entries** | The other `frame.Enter` sites inline (`py.GetAttr.Property`, `py.GetItem.Getitem`, `py.ForIter.Generic`, `py.CallEx`), the general retirement (`py.Return.Ordinary`) is compiled, and exits inside inlined frames grow side traces. | M-L (Opus) | 2 for `GetItem.Getitem` | calls through properties, `__getitem__` and iterators |
 | 4 | **Compiled side-trace transfer** | A compiled transfer from a parent exit to its side trace replaces `link_step` and the trip through memory.  A linked transition costs about as many instructions as an exit to the baseline copy. | M (Opus) | — | gains on branchy loops |
 | 5 | **Keyword-call names** | The names of a `py.CallKw` site become a constant of the word, so a trace sees them.  The generator places a trailing constant, and the readers of the call word's length follow.  Plan sites inline without it, since `@push_plan` binds the names. | M (Sonnet) | — | keyword calls at non-plan sites |

@@ -953,7 +953,8 @@ def _wrap(t: str, v: int) -> int:
 
 def access_name(kind) -> str:
     "The memory type name of a field element"
-    if isinstance(kind, (WordKind, PtrKind, InlineKind, GuardedKind)):
+    if isinstance(kind, (WordKind, PtrKind, InlineKind, GuardedKind, HandleType)):
+        # A handle field (Frame.return_pc, a Head) is a pointer
         return "u64"
     return {
         Scalar.Bool: "bool", Scalar.U8: "u8", Scalar.U16: "u16", Scalar.U32: "u32",

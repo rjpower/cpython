@@ -488,6 +488,19 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *root)
     return 1;
 }
 
+/* Traces are made only by recordings, and a recording starts here or at a
+ * side exit's: draining the dead list at both bounds it by the recording
+ * rate, as a compile bounds the dead units (Python/jit.c).  A thread that
+ * never leaves its outermost activation never reaches the other point at
+ * which the list drains (_PyJit_Reclaim()). */
+static void
+drain_dead(PyInterpreterState *interp)
+{
+    if (manager_of(interp)->dead != NULL) {
+        _PyTrace_Reclaim(interp);
+    }
+}
+
 /* Side traces */
 
 int
@@ -503,6 +516,7 @@ _PyTrace_SideHot(PyThreadState *tstate, _PyInterpreterFrame *frame,
          * the root's: no side trace from this exit */
         return 0;
     }
+    drain_dead(tstate->interp);
     _PyTraceEntry *entry = root->owner;
     _PyInstr *header = frame->ir_words + ((_PyCompiledTrace *)root)->anchor;
     _PyTraceLog *log = _PyTrace_StartSide(tstate, frame, header, entry->word);
@@ -613,6 +627,7 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
     }
     switch ((_PyTraceState)entry->state) {
         case _PyTRACE_COUNTING:
+            drain_dead(interp);
             if (_PyTrace_StartRecording(tstate, frame, target, slot->word) == 0) {
                 entry->state = _PyTRACE_RECORDING;
                 arm(entry, armed_count(entry));

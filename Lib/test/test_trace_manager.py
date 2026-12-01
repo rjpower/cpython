@@ -719,6 +719,83 @@ class TestUnlinking(unittest.TestCase):
         self.assertEqual(while_inside, (1, 0))
         self.assertEqual(after, (0, 1))
 
+    def test_dead_traces_are_reclaimed_while_the_thread_runs(self):
+        # The main thread never leaves its outermost activation here, so
+        # the dead list drains only where recordings start.  Rounds of
+        # fresh functions with hot loops, each round dropped and collected:
+        # the list holds about a round's traces, not every round's.
+        got = run("""
+            import gc
+            SRC = (
+                "def f(n, lst):\\n"
+                "    s = 0\\n"
+                "    for i in range(n):\\n"
+                "        s += i\\n"
+                "        if i % 3 == 0:\\n"
+                "            s += lst[i % 4]\\n"
+                "    return s\\n"
+            )
+
+            def one_round():
+                spaces = []
+                for _ in range(20):
+                    ns = {}
+                    exec(SRC, ns)
+                    for _ in range(30):
+                        ns["f"](50, [1, 2, 3, 4])
+                    spaces.append(ns)
+                del spaces, ns
+                gc.collect()
+                return t.trace_info()[2]
+
+            dead = [one_round() for _ in range(8)]
+            print((dead[0], dead[-1]))
+        """, trace="always", jit="always")
+        first, last = got
+        self.assertGreater(first, 0)
+        self.assertLessEqual(last, 2 * first)
+
+    def test_a_running_frames_dead_trace_survives_a_recording_in_a_callee(self):
+        # f's loop is linked.  A finalizer that f's loop runs rebinds a
+        # global, unlinks f's trace and then starts a recording of a fresh
+        # loop, which drains the dead list while f's frame is still an
+        # activation's running frame.  The trace stays on the list until f
+        # returns.
+        for jit in ("on", "always"):
+            with self.subTest(jit=jit):
+                got = run("""
+                    G = 0
+                    seen = []
+
+                    class D:
+                        def __del__(self):
+                            global G
+                            G += 1
+                            entries = t.trace_entries(f.__code__)
+                            if len(entries) == 1 and not seen:
+                                e = entries[0]
+                                if e[1] == COMPILED and e[4]:
+                                    t.trace_unlink(f.__code__, e[0], SUPERSEDED)
+                                    seen.append(t.trace_info()[2])
+                                    exec(compile("for i in range(5): pass", "<fresh>", "exec"))
+                                    seen.append(t.trace_info()[2])
+
+                    def f(n):
+                        s = 0
+                        for i in range(n):
+                            x = D()
+                            s += i + G
+                        return s
+
+                    result = f(2000)
+                    t.trace_reclaim()
+                    print((result, seen, t.trace_info()[2]))
+                """.replace("COMPILED", str(COMPILED)).replace("SUPERSEDED", str(SUPERSEDED)),
+                    trace="always", jit=jit)
+                result, seen, dead = got
+                self.assertEqual(seen, [1, 1])
+                self.assertEqual(dead, 0)
+
 
 @unittest.skipUnless(AVAILABLE, "the JIT is not available")
 class TestMode(unittest.TestCase):

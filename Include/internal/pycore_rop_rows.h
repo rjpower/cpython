@@ -408,13 +408,11 @@ _PyRop_AddDoubles(double x, double y)
 }
 
 /* The numeric primitives (Python/register_ops/lib/arith.rop).  Ints are
- * Scaled51: an int51 times 2**Py_INT_SHIFT, so a result fits int51 exactly
+ * Scaled51: an int51 scaled to fill 64 bits, so a result fits int51 exactly
  * when the scaled operation fits 64 bits.  Python's // rounds towards minus
  * infinity and % takes the sign of the divisor, where C truncates; int51
  * operands do not trap in int64 division.  A shift by a count of 64 or more
  * is Python's, not the hardware's masked count. */
-
-#define _PyRop_SCALE_MASK ((((int64_t)1) << Py_INT_SHIFT) - 1)
 
 static inline Py_ALWAYS_INLINE bool
 _PyRop_SubScaled(int64_t a, int64_t b, int64_t *out)
@@ -475,7 +473,7 @@ _PyRop_RshiftScaled(int64_t a, int64_t b, int64_t *out)
         return 1;
     }
     int64_t count = _PyValue_UnscaleInt(b);
-    *out = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, a, count < 63 ? count : 63) & ~_PyRop_SCALE_MASK;
+    *out = _PyValue_FloorScaled(Py_ARITHMETIC_RIGHT_SHIFT(int64_t, a, count < 63 ? count : 63));
     return 0;
 }
 
@@ -495,7 +493,7 @@ _PyRop_FloorDivScaled(int64_t a, int64_t b, int64_t *out)
         *out = quotient;
         return 1;
     }
-    *out = (int64_t)((uint64_t)quotient << Py_INT_SHIFT);
+    *out = _PyValue_ScaleInt(quotient);
     return 0;
 }
 
@@ -511,7 +509,7 @@ _PyRop_ModScaled(int64_t a, int64_t b, int64_t *out)
     if (remainder != 0 && (remainder ^ y) < 0) {
         remainder += y;
     }
-    *out = (int64_t)((uint64_t)remainder << Py_INT_SHIFT);
+    *out = _PyValue_ScaleInt(remainder);
     return 0;
 }
 

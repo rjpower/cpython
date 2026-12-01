@@ -29,7 +29,7 @@ INT_MAX = 2**31 - 1
 COUNTING, RECORDING, COMPILED, BLACKLISTED = range(4)
 ROOT_DEAD, INLINED_OBSERVED, SUPERSEDED, EXITS = range(4)
 # The causes of an abort (_PyTraceStatus) that these tests use
-RETURN, OBSERVED, DECLINED = 2, 5, 10
+RETURN, OBSERVED, DECLINED = 2, 5, 11
 
 PRELUDE = """
     import _testinternalcapi as t
@@ -459,6 +459,38 @@ class TestEndToEnd(unittest.TestCase):
         # never reach it, and run in the evaluator: the loop is long here)
         self.assertGreaterEqual(entered, 30)
         self.assertLessEqual(entered, 40)
+
+    def test_a_recording_that_leaves_its_loop_aborts_and_the_loop_compiles(self):
+        # The counter fires at a backedge, and the loop's header may take its
+        # exit: the recording then runs through the enclosing iteration to
+        # the header, which it reaches by a word that is no backedge.  It
+        # ends at the first word before the loop (cause "leaves"), and the
+        # loop's later recordings, which stay in it, compile.
+        got = run("""
+            def nested(n, k):
+                s = 0
+                for i in range(n):
+                    for y in range(k):
+                        s += y
+                    s -= 1
+                return s
+
+            def counts():
+                aborts = t.trace_aborts()
+                return aborts.get("leaves", 0), aborts.get("refused", 0)
+
+            before = counts()
+            for _ in range(60):
+                for k in (1, 2, 3):
+                    assert nested(10, k) == 10 * (k * (k - 1) // 2 - 1)
+            after = counts()
+            print((after[0] - before[0], after[1] - before[1],
+                   [e[1] for e in t.trace_entries(nested.__code__)]))
+        """, jit="always", trace="always")
+        leaves, refused, states = got
+        self.assertGreaterEqual(leaves, 1)
+        self.assertEqual(refused, 0)
+        self.assertEqual(states, [COMPILED] * 2)
 
     def test_refused_loop_returns_to_counting_and_the_fourth_end_blacklists(self):
         # (Loops of the start-up code were recorded too: count the aborts of

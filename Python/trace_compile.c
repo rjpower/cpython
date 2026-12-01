@@ -730,6 +730,20 @@ root_of(compiler *c, _PyTraceRef r)
     return -1;
 }
 
+/* The slots a binder (push_plan, push_init) fills: the parameters, in order
+ * (positional, keyword-only, *args, **kwargs).  Every other slot of the
+ * frame it pushes is NULL, as in a frame that frame.Allocate places.  The
+ * __init__ shim's two slots hold the instance and, later, the result */
+static int
+bound_slots(PyCodeObject *code)
+{
+    if (code == (PyCodeObject *)&_Py_InitCleanup) {
+        return code->co_nlocalsplus;
+    }
+    return code->co_argcount + code->co_kwonlyargcount +
+           ((code->co_flags & CO_VARARGS) != 0) + ((code->co_flags & CO_VARKEYWORDS) != 0);
+}
+
 /* The value of home slot.  tag: the tag class its read logged, or 0 */
 static _PyTraceRef
 read_slot(compiler *c, int slot, int tag)
@@ -752,7 +766,7 @@ read_slot(compiler *c, int slot, int tag)
                                       _PyTRACE_REP_WORD, _PyTRACE_OWN_UNCOUNTED,
                                       _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         }
-        else if (c->lv[c->depth].bound ||
+        else if ((c->lv[c->depth].bound && slot < bound_slots(c->code)) ||
                  (slot < c->code->co_nlocalsplus &&
                   (_PyLocals_GetKind(c->code->co_localspluskinds, slot) & CO_FAST_FREE))) {
             c->home[slot] = load_home(c, slot, tag, 0, c->entry->word);
@@ -2935,6 +2949,22 @@ expand_from(compiler *c, int block)
                         c->effect = 1;
                     }
                     c->val[op->dst] = r;
+                    break;
+                }
+                case _PyTRACE_TPL_EVICT: {
+                    /* The owner of a local, which the word leaves vacant */
+                    _PyTraceRef r = read_home(c, op->aux);
+                    if (failed(c)) {
+                        return -1;
+                    }
+                    if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+                        status = refuse(c, "a take of a home the trace does not own");
+                        break;
+                    }
+                    pending_add(c, r);
+                    set_home(c, (int)c->opd[op->aux], konst(c, _PyTRACE_REP_WORD, 0));
+                    c->val[op->dst] = r;
+                    c->effect = 1;
                     break;
                 }
                 case _PyTRACE_TPL_FB_LOAD:

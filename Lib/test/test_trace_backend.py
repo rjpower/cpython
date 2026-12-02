@@ -824,7 +824,9 @@ class LoweringTests(unittest.TestCase):
         checked = []
         for name in sorted(rop_trace_ops.MACHINE):
             x = PROGRAM.externs.get(name)
-            if x is None or not HARNESS.leaves.has(x):
+            # list.PlaceItem writes past a list's size: test_trace_intrinsics
+            # runs its lowering in append loops
+            if x is None or not HARNESS.leaves.has(x) or name == "list.PlaceItem":
                 continue
             with self.subTest(op=name):
                 self.assertTrue(self.check_row(name, x, [0]), name)

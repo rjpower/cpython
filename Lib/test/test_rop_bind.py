@@ -31,6 +31,8 @@ BOUND = {"len": 1, "isinstance": 2, "abs": 1, "min": 2, "max": 2}
 MATH_BOUND = {name: 1 for name in ("sqrt", "sin", "cos", "tan", "atan", "exp", "log", "log2",
                                    "log10", "fabs", "floor", "ceil", "isfinite", "isnan",
                                    "isinf")}
+# The methods of exact builtin types, bound with their receiver
+METHOD_BOUND = {"append": 2}
 
 
 def program_with(old="", new="", path=MODULE):
@@ -58,6 +60,9 @@ class GrammarTests(unittest.TestCase):
         self.assertIn("module builtins;", text)
         self.assertIn('bind "isinstance"(x: Any, c: Exact<type>) -> builtins.Isinstance;',
                       text)
+        path = ROOT / "Objects" / "listobject.rop"
+        text = rop_print.print_file(rop_syntax.parse(path.read_text(), "listobject.rop"))
+        self.assertIn('bind method "append"(self: Exact<list>, x: Any) -> list.Append;', text)
         self.assertEqual(rop_print.print_file(rop_syntax.parse(text, "again.rop")), text)
 
     def test_module_names_no_root_dialect(self):
@@ -107,7 +112,7 @@ class GeneratedTests(unittest.TestCase):
 
     def test_each_bind_is_a_bound_function(self):
         self.assertEqual({b.bind.function: b.arity for b in self.program.bound},
-                         {**BOUND, **MATH_BOUND})
+                         {**BOUND, **MATH_BOUND, **METHOD_BOUND})
         self.assertEqual([b.index for b in self.program.bound],
                          list(range(len(self.program.bound))))
 
@@ -143,20 +148,23 @@ class GeneratedTests(unittest.TestCase):
                 for h in arms:
                     t = variants[(h, b.index)]
                     self.assertTrue(t.traceable, t.reason)
-                    self.assertTrue(h.startswith(f"ROP_HANDLER_Call_Bound{b.arity}"), h)
+                    kind = "BoundMethod" if b.bind.method else "Bound"
+                    self.assertTrue(h.startswith(f"ROP_HANDLER_Call_{kind}{b.arity}"), h)
         # The variants follow the arms and are not arms of the metadata
         names = {arm for arm, _, _ in rop_templates.traceable_table(self.products)}
         self.assertFalse(any(".len" in n or ".abs" in n for n in names))
 
     def test_a_bound_arm_logs_its_arguments(self):
         import rop_record
-        for name, n in (("Call.Bound1", 1), ("Call.Bound2", 2)):
+        for name, first, n in (("Call.Bound1", 0, 1), ("Call.Bound2", 0, 2),
+                               ("Call.BoundMethod2", -1, 2)):
             logged = rop_record.logged_operands(self.program, self.program.arms[name])
             positions = [o.position for o in logged]
             with self.subTest(arm=name):
+                # A method's receiver is the call's self slot, element -1
                 self.assertEqual(
-                    [p for p in positions if p >= rop_record.CALL_ELEMENT],
-                    [rop_record.CALL_ELEMENT + k for k in range(n)])
+                    [p for p in positions if p >= rop_record.CALL_SELF],
+                    [rop_record.CALL_ELEMENT + k for k in range(first, first + n)])
 
 
 class L(list):

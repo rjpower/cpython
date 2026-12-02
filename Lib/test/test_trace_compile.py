@@ -963,8 +963,8 @@ class Holder:
         self.x = x
 
 def appending_calls(n, h, out):
-    # list.append reads its operands through the frame (re-entry class
-    # FRAME) and runs no Python
+    # list.append is a bound body that the trace expands in line (its guards
+    # and stores): no call, so nothing is stored for it
     total = 0
     for i in range(n):
         a = h.x
@@ -1029,7 +1029,8 @@ class ReentryClassTests(unittest.TestCase):
     reentry, from the declared effects; trace_compile.c emit_call): a frame
     reader stores only its call's window, a call that runs Python flushes
     every frame and is followed by the finalizer queue's test and the
-    disturbed guards, and no call is followed by a poll"""
+    disturbed guards, and no call is followed by a poll.  A body that a
+    trace expands in line is no call and flushes nothing."""
 
     def probe(self, call):
         out = child(REENTRY_LOOPS + f"print(repr(probe({call})))")
@@ -1045,18 +1046,16 @@ class ReentryClassTests(unittest.TestCase):
         self.assertEqual(len(reads), 2, dump)
         return reads[1]
 
-    def test_a_frame_reader_stores_only_its_window(self):
+    def test_an_inline_body_stores_nothing_for_a_window(self):
         out = self.probe("appending_calls, 30, Holder(2), []")
         self.assertEqual(out["result"], 30 * 4)
         code = compile(REENTRY_LOOPS, "", "exec").co_consts
         total = next(c for c in code if getattr(c, "co_name", "") == "appending_calls"
                      ).co_varnames.index("total")
-        windows = flushes(out["trace"])
-        # Window flushes only, and total, which is dirty, is never stored
-        # before the frame reader: no snapshot lists it committed (s3~),
-        # as one after a flush that stored it would
-        self.assertTrue(windows, out["trace"])
-        self.assertEqual(set(windows), {1}, out["trace"])
+        # No call, so no flush of any window; total is dirty and is never
+        # stored: no snapshot lists it committed (s3~)
+        self.assertEqual(flushes(out["trace"]), [], out["trace"])
+        self.assertIn("list.PlaceItem", out["trace"])
         self.assertNotRegex(out["trace"], rf"(?<![.\w])s{total}~")
         self.assertRegex(out["trace"], rf"(?<![.\w])s{total}=")
 

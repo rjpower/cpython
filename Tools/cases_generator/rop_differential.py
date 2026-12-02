@@ -40,7 +40,7 @@ from rop_catalog import FieldKind, Handle, SchemaCtor, Slot, TestKind, Wrap
 from rop_check import Program, fixed_locals, group_parts, is_args, is_out, locals_operands
 from rop_eval import (CLeaves, Context, Interpreter, NotModelled, Precondition, Outcome, WordState, bits_f64,
                       f64_bits, s64, u64)
-from rop_model import EnumType, Exit, HandleType, ScalarType, SchemaType, WrapType
+from rop_model import SELF_ELEMENT, EnumType, Exit, HandleType, ScalarType, SchemaType, WrapType
 
 # The names that the template's code holds in co_names, for the name operands: attributes of the
 # pool's objects (`Holder.a`), a method of a list, a builtin and names that nothing has
@@ -501,6 +501,9 @@ class Harness:
             skip = 0 if not is_args(ptypes[r.operand]) or imms.get(f"{r.operand}.noself") else 1
             for e, h in zip(r.elements, els[skip:]):
                 homes[e.name], local[e.name] = h.slot, h.local
+            if skip:
+                # The call's self slot, which a refined `args` names
+                homes[SELF_ELEMENT], local[SELF_ELEMENT] = els[0].slot, els[0].local
         ws = WordState(slots, homes, local, imms, entry, values, env, spans,
                        (len(enc.elements), enc.words), span_slots, self.nfixed, args)
         interp = Interpreter(program, self.cx, self.leaves, dealloc, self.handlers)

@@ -12,7 +12,7 @@ from typing import Iterable
 
 from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, TestKind
 from rop_facts import fact_text
-from rop_model import (ADAPTS_COUNTER, Admission, Bind, ModuleDecl, OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
+from rop_model import (ADAPTS_COUNTER, SELF_ELEMENT, Admission, Bind, ModuleDecl, OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Operand, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
                        Implication,
@@ -47,9 +47,13 @@ def _refinement(r: Refinement) -> str:
 
 
 def element_params(a: Arm) -> tuple[Param, ...]:
-    """The elements of an arm's refined lists, as the source homes they are"""
-    return tuple(Param(e.name, HandleType(Handle.Src), e.span)
-                 for r in a.signature if r.elements for e in r.elements)
+    """The elements of an arm's refined lists, as the source homes they are;
+    a refined `args` also has its call's self slot"""
+    out = [Param(e.name, HandleType(Handle.Src), e.span)
+           for r in a.signature if r.elements for e in r.elements]
+    if any(r.operand == "args" and r.elements is not None for r in a.signature):
+        out.append(Param(SELF_ELEMENT, HandleType(Handle.Src)))
+    return tuple(out)
 
 
 def type_text(t: Type) -> str:
@@ -456,7 +460,7 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         return [f"module {d.name};"]
     if isinstance(d, Bind):
         params = ", ".join(_bind_param(p) for p in d.params)
-        return [f'bind "{d.function}"({params}) -> {d.target};']
+        return [f'bind {"method " if d.method else ""}"{d.function}"({params}) -> {d.target};']
     if isinstance(d, EnumDecl):
         return [f"enum {d.name}{_names(d.members)};"]
     if isinstance(d, Family):

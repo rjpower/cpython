@@ -981,7 +981,7 @@ decode_operands(compiler *c)
             }
             case _PyTRACE_TPLOPD_CALL_HOME:
                 /* An element of a refined call list: borrowed only */
-                c->opd[i] = (uint64_t)_PyIR_CallOperand(w, _PyIR_CallHasSelf(w[0]) + o->offset);
+                c->opd[i] = (uint64_t)_PyIR_CallOperand(w, _PyIR_CallHasSelf(w[0]) + (int)o->offset - 1);
                 c->opd_local[i] = 0;
                 break;
             default:

@@ -2213,6 +2213,7 @@ const _PyTraceConstraint _PyTraceTarget_Constraints[_PyTRACE_OP_COUNT] = {
     /* Memory and counts */
     [_PyTRACE_OP_obj_LoadField] = ROW(REG, REUSE),
     [_PyTRACE_OP_obj_StoreField] = ROW(REG),
+    [_PyTRACE_OP_list_PlaceItem] = ROW(REG),
     [_PyTRACE_OP_obj_InitField] = ROW(REG),
     [_PyTRACE_OP_obj_AddressAt] = ROW(REG, REUSE),
     [_PyTRACE_OP_own_Dup] = ROW(REG, REF_CALL),
@@ -2433,6 +2434,27 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
         case _PyTRACE_OP_obj_InitField:
             lower_store_field(c, k, ins);
             return;
+        case _PyTRACE_OP_list_PlaceItem: {
+            /* The item into the element at i of the list's array, past the
+             * size: it holds no count to release */
+            _PyTraceV_list_PlaceItem v = _PyTraceV_list_PlaceItem_of(ir, k);
+            if (ir->ins[v.item].rep != _PyTRACE_REP_WORD) {
+                _PyTRACE_FAIL(c, "%%%u: list.PlaceItem of an unboxed item", k);
+            }
+            int32_t imm;
+            int list = use_gpr(c, v.l, R10);
+            load(c, R10, list, NO_INDEX, 1, (int32_t)offsetof(PyListObject, ob_item), 8, 0);
+            if (const_imm32(c, v.i, &imm)) {
+                store(c, use_gpr(c, v.item, R11), R10, NO_INDEX, 1, imm * 8, 8);
+            }
+            else if (c->cur[v.i].where == _PyTRACE_LOC_GPR) {
+                store(c, use_gpr(c, v.item, R11), R10, c->cur[v.i].reg, 8, 0, 8);
+            }
+            else {
+                _PyTRACE_FAIL(c, "%%%u: list.PlaceItem at an index outside a register", k);
+            }
+            return;
+        }
         case _PyTRACE_OP_obj_AddressAt: {
             _PyTraceV_obj_AddressAt v = _PyTraceV_obj_AddressAt_of(ir, k);
             int32_t imm;

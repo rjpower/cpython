@@ -947,6 +947,41 @@ _PyRop_CalleeBound(PyValueBorrow fn, const void *def)
            (const void *)((PyCFunctionObject *)o)->m_ml == def;
 }
 
+/* val.None */
+static inline PyValue
+_PyRop_None(void)
+{
+    return PyValue_None;
+}
+
+/* call.CalleeBoundMethod: fn is exactly a method descriptor of definition def */
+static inline bool
+_PyRop_CalleeBoundMethod(PyValueBorrow fn, const void *def)
+{
+    if (!PyValue_IsObject(fn)) {
+        return false;
+    }
+    PyObject *o = PyValue_AsKnownObjectBorrow(fn);
+    return Py_IS_TYPE(o, &PyMethodDescr_Type) &&
+           (const void *)((PyMethodDescrObject *)o)->d_method == def;
+}
+
+/* list.Reserve: 0 when the array has room for one more element, 1 when
+ * the allocation failed (no exception is left pending) */
+static inline int
+_PyRop_ListReserve(PyListObject *list)
+{
+    return _PyList_ReserveOne(list) < 0;
+}
+
+/* list.PlaceItem: the item is the element at i, which is past the size */
+static inline void
+_PyRop_ListPlaceItem(PyListObject *list, Py_ssize_t i, PyValue item)
+{
+    list->ob_item[i] = item;
+    _PyValue_CheckHome(item);
+}
+
 /* isinstance's true case: the value's type is t or a subtype of it */
 static inline bool
 _PyRop_IsInstanceOfType(PyValueBorrow x, const PyTypeObject *t)

@@ -814,6 +814,11 @@ class OperandTest:
     members: tuple[str, ...] = ()
 
 
+# The name of the call's self slot in an arm that refines `args`: element -1,
+# which the word has when its self slot is there (frame.SelfPresent)
+SELF_ELEMENT = "self"
+
+
 @dataclass(frozen=True, slots=True)
 class Element:
     """One element of a refined list (`args: [obj: Src]`): a source home,
@@ -1175,11 +1180,14 @@ class BindParam:
 class Bind:
     """`bind "ml_name"(p: Kind, ...) -> target;`: a call of the module's
     function of that name with these positional arguments and no keywords
-    runs target when every argument is admitted"""
+    runs target when every argument is admitted.  `bind method "ml_name"`
+    binds a method of an exact builtin type: the first parameter is the
+    receiver, and the call has a self."""
     function: str
     params: tuple[BindParam, ...]
     target: str
     span: SrcSpan = _span()
+    method: bool = False
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
     @property

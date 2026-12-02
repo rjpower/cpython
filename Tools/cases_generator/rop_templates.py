@@ -490,7 +490,8 @@ class Builder:
         else:
             # Its position is the logged one (rop_record.CALL_ELEMENT): the
             # elements of one list are distinct operands of the log
-            op = Operand("CALL_HOME", rop_record.CALL_ELEMENT + e.index, e.index, 12, 0, 2, 0)
+            # The offset counts the self slot as element 0
+            op = Operand("CALL_HOME", rop_record.CALL_ELEMENT + e.index, e.index + 1, 12, 0, 2, 0)
         self.operand_index[(name, 0)] = len(self.tpl.operands)
         self.tpl.operands.append(op)
         return self.operand_index[(name, 0)]

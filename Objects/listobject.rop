@@ -1,0 +1,70 @@
+// The list type's bindings (pyjit/design/externs-and-call-backend.md §6): the
+// body that a call of a list method with a self runs.  The method's C
+// function (list_append_impl) calls the adapter first and takes its own path
+// only when the body refuses.
+
+module list;
+
+// Makes room in the item array for one more element, leaving the size as it
+// is: the growth path of list.Append.  A failed allocation is refused, with
+// nothing changed and no exception pending, so that the generic call raises
+// MemoryError itself.
+extern list.Reserve(%l: Obj<List>)
+  cases(ok(), cold refused())
+  effects(writes(List.items, List.allocated))
+  c _PyRop_ListReserve as case_index
+  evidence(
+    review: "listobject.c _PyList_ReserveOne: list_resize(self, size + 1), then the size is set"
+            "back; a failure clears the MemoryError that list_resize set.",
+    contract: "The list is borrowed and not changed on a refusal. On ok the array has room"
+              "for one more element and the size is as it was."
+              "Writes: the item array and allocated (list_resize).");
+
+// Stores the item in the element at i of the array, which is past the size
+// and holds no count: the list takes the item.
+extern list.PlaceItem(%l: Obj<List>, %i: Size, %item: O)
+  -> Unit
+  effects(writes(List.items))
+  c _PyRop_ListPlaceItem as unit
+  evidence(
+    review: "listobject.c _PyList_AppendTakeValue: self->ob_item[n] = value, with n below"
+            "allocated.",
+    contract: "The item is taken. The element at i holds no count, so nothing is released; the"
+              "size is the caller's to set."
+              "Writes: one element of the item array.");
+
+// list.append(x) on an exact list: the item goes in the next element, and
+// the call's value is None.  The array has room, else it grows (the extern
+// that a trace never calls: its exit runs the generic path).  The
+// free-threaded build refuses: an append there holds the list's lock.
+macro list.Append(%self: B, %x: B)
+  cases(value(%z: O), refused())
+  effects(reads(List.size, List.allocated, List.items), writes(List.size, List.items,
+          List.allocated))
+  feedback()
+  requires(obj.IsExact(self, list))
+gil {
+^entry:
+  %l = obj.As %self, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %room = obj.LoadField %l, List.allocated : Size
+  %fits = arith.Lt %size, %room : Bool
+  cf.Branch %fits -> ^Place, cold ^Grow
+^Grow:
+  list.Reserve %l -> ok ^Place, refused ^Refused
+^Place:
+  %item = own.Dup %x : O
+  list.PlaceItem %l, %size, %item : Unit
+  %next = arith.Add %size, 1 : Size
+  obj.StoreField %l, List.size, %next : Unit
+  %none = val.None : O
+  cf.Exit value(%none)
+^Refused:
+  cf.Exit refused
+}
+free_threaded {
+^entry:
+  cf.Exit refused
+}
+
+bind method "append"(self: Exact<list>, x: Any) -> list.Append;

@@ -915,15 +915,13 @@ pycore_init_builtins(PyThreadState *tstate)
         assert(_PyValue_IsHome(PyValue_Borrow(interp->common_consts[i])));
     }
 
-    /* The static types' dicts keep these descriptors alive; the cache
-       borrows them. */
-    PyObject *list_append = _PyType_LookupRef(&PyList_Type, &_Py_ID(append));
-    if (list_append == NULL) {
+    /* The bound bodies of list's methods (Objects/listobject.rop) */
+    if (_PyList_RegisterBindings() < 0) {
         goto error;
     }
-    interp->callable_cache.list_append = list_append;
-    Py_DECREF(list_append);
 
+    /* The static types' dicts keep this descriptor alive; the cache
+       borrows it. */
     PyObject *object__getattribute__ = _PyType_LookupRef(&PyBaseObject_Type, &_Py_ID(__getattribute__));
     if (object__getattribute__ == NULL) {
         goto error;

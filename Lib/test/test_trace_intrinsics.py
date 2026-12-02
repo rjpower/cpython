@@ -14,6 +14,7 @@ Every loop's results are the same in every PYTHON_JIT and PYTHON_TRACE mode.
 
 import math
 import struct
+import sys
 import textwrap
 import unittest
 
@@ -202,6 +203,130 @@ class MathTraceTests(unittest.TestCase):
         with self.subTest(name="isfinite"):
             self.assertEqual(loop_ops("from math import isfinite", "1.5 if isfinite(y) else 0.5"),
                              ["math.IsFiniteDouble"])
+
+
+class ListAppendBindingTests(unittest.TestCase):
+    ITEMS = (None, 0, -1, 1.5, "s", b"b", [1], (1,), object(), 2**80, True)
+
+    def test_appends_to_exact_lists(self):
+        # sizes on both sides of the capacity that growth steps through
+        for n in (0, 1, 3, 4, 5, 8, 9, 16, 17, 100):
+            for x in self.ITEMS:
+                with self.subTest(n=n, x=x):
+                    got, want = list(range(n)), list(range(n))
+                    want.append(x)
+                    self.assertEqual(_testinternalcapi.call_binding("append", got, x),
+                                     (0, None))
+                    self.assertEqual(got, want)
+
+    def test_growth_keeps_the_list_whole(self):
+        lst = []
+        for i in range(1000):
+            self.assertEqual(_testinternalcapi.call_binding("append", lst, i), (0, None))
+        self.assertEqual(lst, list(range(1000)))
+
+    def test_the_list_owns_the_item(self):
+        item = object()
+        before = sys.getrefcount(item)
+        lst = []
+        _testinternalcapi.call_binding("append", lst, item)
+        self.assertEqual(sys.getrefcount(item), before + 1)
+        del lst
+        self.assertEqual(sys.getrefcount(item), before)
+
+    def test_other_receivers_are_the_generic_calls(self):
+        class L(list):
+            def append(self, x):
+                raise AssertionError
+
+        for receiver in (L(), (), {}, "s", 1, None):
+            with self.subTest(receiver=receiver):
+                self.assertEqual(_testinternalcapi.call_binding("append", receiver, 1),
+                                 (1, None))
+        self.assertEqual(list.append(L(), 1), None)
+
+
+LIST_PROGRAM = """
+class L(list):
+    pass
+
+class Q(list):
+    def append(self, x):
+        list.append(self, (x,))
+
+def fill(lst, items):
+    for x in items:
+        lst.append(x)
+    return lst
+
+def program():
+    out = []
+    for lst in ([], [0], list(range(4)), L(), Q()):
+        out.append(fill(lst, [1, 2.5, "a", None, [3], 2**70] * 25))
+    # the list that is its own item, and one that grows under iteration
+    me = []
+    me.append(me)
+    out.append(repr(me))
+    seen = [0]
+    for x in seen:
+        if len(seen) < 300:
+            seen.append(x + 1)
+    out.append(len(seen))
+    # a failure of the generic call is the call's, with the list as it was
+    out.append(call_error())
+    # sort's mutation check sees an append
+    try:
+        s = [3, 1, 2]
+        s.sort(key=lambda v: (s.append(v), v)[1])
+    except ValueError as e:
+        out.append(str(e))
+    return out
+
+def call_error():
+    try:
+        list.append([], 1, 2)
+    except TypeError as e:
+        return type(e).__name__
+    return None
+
+print(repr(program()))
+"""
+
+
+class ListAppendModeTests(unittest.TestCase):
+    def test_every_mode_gives_the_same_results(self):
+        same_in_every_mode(self, LIST_PROGRAM)
+
+
+APPEND_LOOP = """
+def loop(n):
+    out = []
+    for i in range(n):
+        out.append({item})
+    return out
+
+loop(100)
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+
+@JIT
+class ListAppendTraceTests(unittest.TestCase):
+    def dump(self, item):
+        return child(APPEND_LOOP.format(item=item))
+
+    def test_append_loop_has_no_call(self):
+        for item in ("i * 3", "i * 0.5", "None", "i"):
+            with self.subTest(item=item):
+                dump = self.dump(item)
+                lines = loop_lines(dump)
+                # the guarded inline append: the room test, the store and the new size
+                text = "\n".join(ins for _, body in lines for ins in body)
+                self.assertIn("list.PlaceItem", text)
+                self.assertIn("obj.StoreField List.size", text)
+                self.assertIn("arith.Lt", text)
+                self.assertEqual(calls_of(lines), [])
+                self.assertNotIn("list.Reserve", text)
 
 
 if __name__ == "__main__":

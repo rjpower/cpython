@@ -13,6 +13,7 @@
 #include "pycore_object.h"        // _PyObject_GC_TRACK(), _PyDebugAllocatorStats()
 #include "pycore_pyatomic_ft_wrappers.h"
 #include "pycore_pystate.h"        // _PyThreadState_GET()
+#include "pycore_rop_bind.h"      // _PyRop_RegisterBindings()
 #include "pycore_setobject.h"     // _PySet_NextEntry()
 #include "pycore_value_ops.h"      // _Py_TryIncrefCompareValue()
 #include "pycore_tuple.h"         // _PyTuple_FromArraySteal()
@@ -31,6 +32,11 @@ value_emission
 class list "PyListObject *" "&PyList_Type"
 [clinic start generated code]*/
 /*[clinic end generated code: output=da39a3ee5e6b4b0d input=f9b222678f9f71e0]*/
+
+/* The bound bodies of the type's methods (Objects/listobject.rop): each
+ * method's C function runs its body first, and takes its own path only when
+ * the body refuses */
+#include "../Python/generated_rop_bindings_list.h"
 
 #include "clinic/listobject.c.h"
 
@@ -422,6 +428,19 @@ _PyList_AppendTakeValue(PyListObject *self, PyValue value)
     self->ob_item[n] = value;
     _PyValue_CheckHome(value);
     Py_SET_SIZE(self, n + 1);
+    return 0;
+}
+
+int
+_PyList_ReserveOne(PyListObject *self)
+{
+    Py_ssize_t n = Py_SIZE(self);
+    if (list_resize(self, n + 1) < 0) {
+        PyErr_Clear();
+        return -1;
+    }
+    // The array has room for the element at n, which is not yet the list's
+    Py_SET_SIZE(self, n);
     return 0;
 }
 
@@ -1051,6 +1070,11 @@ static PyValue
 list_append_impl(PyListObject *self, PyValueBorrow object)
 /*[clinic end generated code: output=38b34857e87940d4 input=122b0853de54004f]*/
 {
+    PyValue bound;
+    if (_PyRop_Bind_list_append_Scoped(PyValue_FromObjectBorrow((PyObject *)self), object,
+                                       &bound) == _PyRop_BOUND_VALUE) {
+        return bound;
+    }
     if (_PyList_AppendTakeValue(self, PyValue_DUP(object)) < 0) {
         return PyValue_NULL;
     }
@@ -3297,6 +3321,19 @@ static PyMethodDef list_methods[] = {
      PyDoc_STR("lists are generic over the type of their contents")},
     {NULL,              NULL}           /* sentinel */
 };
+
+int
+_PyList_RegisterBindings(void)
+{
+#ifdef Py_GIL_DISABLED
+    // An append there holds the list's lock, which the body does not take:
+    // the body refuses, so a call site is not adapted to it
+    return 0;
+#else
+    return _PyRop_RegisterBindings(list_methods, _PyRop_Bindings_list,
+                                   Py_ARRAY_LENGTH(_PyRop_Bindings_list));
+#endif
+}
 
 static PySequenceMethods list_as_sequence = {
     list_length,                                /* sq_length */

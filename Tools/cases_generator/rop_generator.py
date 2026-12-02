@@ -1257,7 +1257,9 @@ def write_arm_log(out: TextIO, p: Products) -> None:
  * shape, and how many case-trail edges (IR_LOG_CASE) the arm has */
 #define ROP_LOG_OPERANDS {rop_record.LOG_OPERANDS}
 /* An operand at position ROP_LOG_CALL_ELEMENT + k is element k of the
- * call's argument list, its home read from the call word */
+ * call's argument list, its home read from the call word; the self slot is
+ * element -1, at ROP_LOG_CALL_SELF */
+#define ROP_LOG_CALL_SELF {rop_record.CALL_SELF}
 #define ROP_LOG_CALL_ELEMENT {rop_record.CALL_ELEMENT}
 typedef struct {{
     uint8_t position, offset, bits, shape;

@@ -31,7 +31,7 @@ from rop_catalog import (CALLEE_TAKERS, HEAD_FLAG_ENUMS, HOME_HANDLES, HOME_PERM
                          Effect, ExcRole, ExitKind, FieldKind, FrameRole, Handle, PcRole,
                          Region, RowKind, Scalar, Schema, SchemaCtor, Select, Slot, TestKind,
                          Wrap)
-from rop_model import (ADAPTS_COUNTER, Bind, ModuleDecl, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (ADAPTS_COUNTER, SELF_ELEMENT, Bind, ModuleDecl, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
                        EnumType, Exit, Operand, Extern, FactUse, Family, Goto, Graph,
@@ -63,7 +63,8 @@ FACT_FILES = tuple(ROP_DIR / "lib" / f"{name}.rop"
 
 
 # The module files, each beside its module's C (rop_bind)
-MODULE_FILES = (ROOT / "Python" / "bltinmodule.rop", ROOT / "Modules" / "mathmodule.rop")
+MODULE_FILES = (ROOT / "Python" / "bltinmodule.rop", ROOT / "Modules" / "mathmodule.rop",
+                ROOT / "Objects" / "listobject.rop")
 
 
 def source_files(root: Path = ROP_DIR) -> list[Path]:
@@ -2033,9 +2034,13 @@ class ElementRef:
 
 
 def arm_elements(a: Arm) -> dict[str, ElementRef]:
-    """The elements of an arm's refined lists, by name"""
-    return {e.name: ElementRef(r.operand, i, e.test)
-            for r in a.signature if r.elements for i, e in enumerate(r.elements)}
+    """The elements of an arm's refined lists, by name; a refined `args` also
+    names its call's self slot"""
+    out = {e.name: ElementRef(r.operand, i, e.test)
+           for r in a.signature if r.elements for i, e in enumerate(r.elements)}
+    if any(r.operand == "args" and r.elements is not None for r in a.signature):
+        out[SELF_ELEMENT] = ElementRef("args", -1, None)
+    return out
 
 
 def refined_lists(a: Arm) -> dict[str, int]:

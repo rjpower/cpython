@@ -254,7 +254,7 @@ tag_of(PyValue v)
 const char *
 _PyTrace_FactOperandName(int handler, int position, char *buf, size_t size)
 {
-    if (position >= ROP_LOG_CALL_ELEMENT) {
+    if (position >= ROP_LOG_CALL_SELF) {
         PyOS_snprintf(buf, size, "args[%d]", position - ROP_LOG_CALL_ELEMENT);
         return buf;
     }
@@ -280,7 +280,7 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
         *f = (_PyTraceFact){0};
         f->operand = op->position;
         int slot;
-        if (op->position >= ROP_LOG_CALL_ELEMENT) {
+        if (op->position >= ROP_LOG_CALL_SELF) {
             slot = _PyIR_CallOperand(word, _PyIR_CallHasSelf(word[0]) +
                                            op->position - ROP_LOG_CALL_ELEMENT);
         }

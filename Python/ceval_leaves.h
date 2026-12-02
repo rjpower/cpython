@@ -64,12 +64,6 @@ _PyRop_RestoreException(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* ---- Python/register_ops/lib/val.rop ---- */
 
-static inline PyValue
-_PyRop_None(void)
-{
-    return PyValue_None;
-}
-
 static inline bool
 _PyRop_IntOutsideInline(int64_t v)
 {
@@ -324,12 +318,6 @@ _PyRop_CalleeIsTuple(PyValueBorrow fn)
 }
 
 static inline bool
-_PyRop_CalleeIsListAppend(PyThreadState *tstate, PyValueBorrow fn)
-{
-    return _PyValue_NamesObject(fn, tstate->interp->callable_cache.list_append);
-}
-
-static inline bool
 _PyRop_BuiltinClass(PyValueBorrow fn)
 {
     if (!_PyRop_IsObject(fn)) {
@@ -474,18 +462,6 @@ _PyRop_DescriptorFastKeywordsCallable(_PyInterpreterFrame *frame,
         rop_descriptor_receiver(frame, head, method);
 }
 
-/* list.append(x): the receiver is operand 0, an exact list */
-static inline bool
-_PyRop_ListReceiver(_PyInterpreterFrame *frame, const _PyIRWord *head)
-{
-    PyValue self = _PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)];
-    if (!_PyRop_IsObject(self) ||
-        !PyList_CheckExact(PyValue_AsKnownObjectBorrow(self))) {
-        return false;
-    }
-    return true;
-}
-
 static inline Py_ALWAYS_INLINE PyValue
 _PyRop_CallType1(PyValueBorrow arg)
 {
@@ -505,22 +481,6 @@ _PyRop_CallTuple1(PyValueBorrow arg)
 {
     PyObject *result = _PyValue_SequenceTuple(arg);
     return result == NULL ? PyValue_NULL : PyValue_FromObjectSteal(result);
-}
-
-static inline PyValue
-_PyRop_CallListAppend(_PyInterpreterFrame *frame, const _PyIRWord *head)
-{
-    PyObject *self_o = PyValue_AsKnownObjectBorrow(
-        _PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)]);
-    // The list takes a count of its own; the operand stays the frame's until
-    // the call publishes its result
-    PyValue item = PyValue_DUP(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, 1)]);
-    int err;
-    // The list's lock is free in the GIL build
-    Py_BEGIN_CRITICAL_SECTION(self_o);
-    err = _PyList_AppendTakeValue((PyListObject *)self_o, item);
-    Py_END_CRITICAL_SECTION();
-    return err ? PyValue_NULL : PyValue_None;
 }
 
 static inline PyValue

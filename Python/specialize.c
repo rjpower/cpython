@@ -2819,7 +2819,7 @@ enum { CALL_CASE_EXACT, CALL_CASE_BOUND_EXACT, CALL_CASE_INIT,
        CALL_CASE_TYPE_1, CALL_CASE_STR_1, CALL_CASE_TUPLE_1,
        CALL_CASE_BUILTIN_CLASS, CALL_CASE_BUILTIN_O, CALL_CASE_BUILTIN_FAST,
        CALL_CASE_BUILTIN_FAST_KEYWORDS, CALL_CASE_BOUND_1, CALL_CASE_BOUND_2,
-       CALL_CASE_LIST_APPEND, CALL_CASE_DESCRIPTOR_O, CALL_CASE_DESCRIPTOR_FAST,
+       CALL_CASE_BOUND_METHOD_2, CALL_CASE_DESCRIPTOR_O, CALL_CASE_DESCRIPTOR_FAST,
        CALL_CASE_DESCRIPTOR_FAST_KEYWORDS, CALL_CASE_DESCRIPTOR_NOARGS,
        CALL_CASE_OTHER };
 
@@ -2943,28 +2943,45 @@ call_classify_c_function(PyObject *callable, int nargs)
     }
 }
 
+/* A method descriptor with a binding of nargs arguments (rop_bind), called
+ * with a self of the descriptor's exact type, where the word admits the
+ * bound arm: the entry holds the binding and its definition, which the
+ * arm's guard compares.  Else -1. */
+static int
+call_classify_bound_method(_PyFbCall *fb, PyMethodDescrObject *descr, PyValue self,
+                           int nargs, _PyIRWord word)
+{
+    if (nargs != 2 || PyValue_IsNull(self) ||
+        PyValue_TYPE(self) != descr->d_common.d_type) {
+        return -1;
+    }
+    const _PyRopBinding *b = _PyRop_FindBinding(descr->d_method, nargs);
+    if (b == NULL || !_PyRop_ArmAdmits(ROP_HANDLER_Call_BoundMethod2, word)) {
+        return -1;
+    }
+    fb->bound.binding = b;
+    fb->bound.def = b->def;
+    return CALL_CASE_BOUND_METHOD_2;
+}
+
 /* The old specialize_method_descriptor */
 static int
-call_classify_descriptor(PyMethodDescrObject *descr, PyValue self, int nargs,
-                         int oparg)
+call_classify_descriptor(_PyFbCall *fb, PyMethodDescrObject *descr, PyValue self,
+                         int nargs, _PyIRWord word)
 {
-    PyInterpreterState *interp = _PyInterpreterState_GET();
+    int bound = call_classify_bound_method(fb, descr, self, nargs, word);
+    if (bound >= 0) {
+        return bound;
+    }
     switch (descr->d_method->ml_flags & _Py_METH_CALL_FLAGS) {
         case METH_NOARGS:
             return nargs == 1 ? CALL_CASE_DESCRIPTOR_NOARGS : CALL_CASE_OTHER;
         case METH_O:
-            if (nargs != 2) {
-                return CALL_CASE_OTHER;
-            }
-            return (PyObject *)descr == interp->callable_cache.list_append &&
-                   oparg == 1 && PyValue_TYPE(self) == &PyList_Type
-                ? CALL_CASE_LIST_APPEND : CALL_CASE_DESCRIPTOR_O;
+            return nargs == 2 ? CALL_CASE_DESCRIPTOR_O : CALL_CASE_OTHER;
         case METH_VALUE:
         case METH_VALUE | METH_NOARGS:
         case METH_VALUE | METH_O:
-            return (PyObject *)descr == interp->callable_cache.list_append &&
-                   oparg == 1 && nargs == 2 && PyValue_TYPE(self) == &PyList_Type
-                ? CALL_CASE_LIST_APPEND : CALL_CASE_DESCRIPTOR_FAST;
+            return CALL_CASE_DESCRIPTOR_FAST;
         case METH_FASTCALL:
             return CALL_CASE_DESCRIPTOR_FAST;
         case METH_FASTCALL | METH_KEYWORDS:
@@ -3083,17 +3100,16 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         return code_creates_generator((PyCodeObject *)func->func_code)
             ? CALL_CASE_PLAN_GENERATOR : CALL_CASE_PLAN;
     }
-    int oparg = (int)IR_C(word) - _PyIR_CallHasSelf(word);
     if (PyCFunction_CheckExact(callable)) {
         int bound = call_classify_bound(fb, callable, nargs, self_present, word);
         return bound >= 0 ? bound : call_classify_c_function(callable, nargs);
     }
     if (Py_IS_TYPE(callable, &PyMethodDescr_Type)) {
         return call_classify_descriptor(
-            (PyMethodDescrObject *)callable,
+            fb, (PyMethodDescrObject *)callable,
             self_present ? _PyFrame_Slots(current_frame())[_PyIR_CallOperand(head, 0)]
                          : PyValue_NULL,
-            nargs, oparg);
+            nargs, word);
     }
     if (self_present) {
         return CALL_CASE_OTHER;

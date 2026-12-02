@@ -4,7 +4,9 @@
 A module file begins `module NAME;` and declares only `NAME.*` names.  Its
 `bind "f"(p: Kind, ...) -> NAME.Target;` declarations say that a call of the
 module's function `f` with these positional arguments and no keywords runs
-the target when every argument is admitted.  From each the generator makes:
+the target when every argument is admitted.  `bind method "m"(self: Exact<T>,
+...)` does the same for the method `m` of an exact builtin type, called with
+a self: the receiver is the first argument.  From each the generator makes:
 
 - the binding macro, `NAME.Bind<Target>`, written here as `.rop` text and
   parsed into the program, so the checker and the verifier hold it as they
@@ -15,8 +17,8 @@ the target when every argument is admitted.  From each the generator makes:
 - the adapter, the binding macro's C function (`c _PyRop_Bind_<NAME>_<f>`),
   which `call.Bound<n>` calls through the registry and the function's C
   wrapper calls before its generic path (rop_cgen.MacroFunction);
-- the template of each `py.Call.Bound<n>` arm with its `call.Bound<n>`
-  replaced by the binding macro (rop_templates), which the log compiler
+- the template of each bound arm (`py.Call.Bound<n>`, `py.Call.BoundMethod2`)
+  with its `call.Bound<n>` replaced by the binding macro (rop_templates), which the log compiler
   expands for a site whose entry holds the binding.
 """
 
@@ -32,9 +34,12 @@ from rop_print import effect_text, type_text
 B = HandleType(Handle.B)
 O = HandleType(Handle.O)
 
-# The arms that run a bound body, by arity, and the op each calls
-BOUND_ARMS = {1: "py.Call.Bound1", 2: "py.Call.Bound2"}
-BOUND_OPS = {1: "call.Bound1", 2: "call.Bound2"}
+# The arms that run a bound body, by arity and by whether it binds a method
+# (the receiver counts among the arguments), and the op each calls
+BOUND_ARMS = {(1, False): "py.Call.Bound1", (2, False): "py.Call.Bound2",
+              (2, True): "py.Call.BoundMethod2"}
+BOUND_OPS = {(1, False): "call.Bound1", (2, False): "call.Bound2",
+             (2, True): "call.BoundMethod2"}
 
 # The effects a bound body may not have: it runs no Python, polls nothing,
 # switches no frame and drains nothing (a refusal runs the generic call)
@@ -50,6 +55,10 @@ class BoundFunction:
     @property
     def arity(self) -> int:
         return len(self.bind.params)
+
+    @property
+    def key(self) -> tuple[int, bool]:
+        return self.arity, self.bind.method
 
     @property
     def macro(self) -> str:
@@ -97,8 +106,9 @@ def bound_functions(files: tuple[SourceFile, ...]) -> tuple[BoundFunction, ...]:
             raise fail(b.bind.span, b.bind.name, f"{b.bind.function} is bound twice; first at "
                        f"{seen[key].span}")
         seen[key] = b.bind
-        if b.arity not in BOUND_ARMS:
-            raise fail(b.bind.span, b.bind.name, f"a binding of {b.arity} arguments; "
+        if b.key not in BOUND_ARMS:
+            raise fail(b.bind.span, b.bind.name, f"a binding of {b.arity} arguments"
+                       f"{' of a method' if b.bind.method else ''}; "
                        f"{sorted(BOUND_ARMS)} are bound")
     return tuple(out)
 
@@ -160,10 +170,16 @@ def binding_text(b: BoundFunction, target: Macro | Extern,
     if bad:
         raise fail(bind.span, bind.name, f"{bind.target} declares {', '.join(bad)}; a bound "
                    "body runs no Python")
+    # The exact admissions read the objects' types: with the body's own reads
+    # in one declaration, since an effect is listed once
     reads = [effect_text(e) for e in effects]
     bare = any(e.effect is Effect.reads and not e.fields for e in effects)
     if any(p.admission is Admission.exact for p in bind.params) and not bare:
-        reads.append("reads(Object.type)")
+        i = next((i for i, e in enumerate(effects) if e.effect is Effect.reads), None)
+        if i is None:
+            reads.append("reads(Object.type)")
+        else:
+            reads[i] = effect_text(replace(effects[i], fields=(*effects[i].fields, "Object.type")))
     names = [p.name for p in bind.params]
     head = [f"// The binding of {b.module}.{bind.function} (rop_bind): "
             f"{bind.target} on admitted arguments, boxed",
@@ -231,7 +247,7 @@ def effects_within(program, bound: tuple[BoundFunction, ...]) -> tuple[Diagnosti
     out = []
     for b in bound:
         macro = program.macros.get(b.macro)
-        op = program.externs.get(BOUND_OPS[b.arity])
+        op = program.externs.get(BOUND_OPS[b.key])
         if macro is None or op is None:
             continue
         extra = macro.contract.effect_set - op.contract.effect_set
@@ -243,10 +259,10 @@ def effects_within(program, bound: tuple[BoundFunction, ...]) -> tuple[Diagnosti
 
 
 def bound_variant(arm: Arm, b: BoundFunction) -> Arm | None:
-    """arm with b's binding macro in place of its call.Bound<n> of b's arity:
+    """arm with b's binding macro in place of its call.Bound<n> of b's kind:
     the arm a trace expands for a site whose entry holds b; None when arm
     calls no bound body of that arity"""
-    op = BOUND_OPS[b.arity]
+    op = BOUND_OPS[b.key]
     found = False
     blocks = []
     for block in arm.graph.blocks:

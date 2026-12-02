@@ -352,7 +352,7 @@ eval_init(evaluator *e, PyThreadState *tstate, _PyInterpreterFrame *frame, uint3
             e->opd[i] = (uint64_t)((int64_t)word + 1 + d);
         }
         else if (o->kind == _PyTRACE_TPLOPD_CALL_HOME) {
-            e->opd[i] = (uint64_t)_PyIR_CallOperand(w, _PyIR_CallHasSelf(w[0]) + o->offset);
+            e->opd[i] = (uint64_t)_PyIR_CallOperand(w, _PyIR_CallHasSelf(w[0]) + (int)o->offset - 1);
             e->opd_local[i] = 0;
         }
         else {

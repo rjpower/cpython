@@ -350,8 +350,11 @@ class Parser:
         return ModuleDecl(name.text, start.span)
 
     def bind(self) -> Bind:
-        """`bind "ml_name"(p: Any, q: Exact<T>, ...) -> module.Target;`"""
+        """`bind ["method"] "ml_name"(p: Any, q: Exact<T>, ...) -> module.Target;`"""
         start = self.take()
+        method = self.peek("method")
+        if method:
+            self.take()
         if self.tok.kind != STR:
             raise self.error("expected the bound function's name as a string")
         function = self.take().text
@@ -360,7 +363,7 @@ class Parser:
         self.expect("->")
         target = self.op_name("a binding's target")
         self.expect(";")
-        return Bind(function, params, target.text, start.span)
+        return Bind(function, params, target.text, start.span, method)
 
     def bind_param(self) -> BindParam:
         name = self.ident("a parameter")

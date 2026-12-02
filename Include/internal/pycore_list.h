@@ -61,6 +61,12 @@ PyAPI_FUNC(int) PyList_InsertValue(PyObject *list, Py_ssize_t where,
 Py_VALUE_COMPAT(_PyList_AppendTakeValue)
 PyAPI_FUNC(int) _PyList_AppendTakeRef(PyListObject *self, PyObject *newitem);
 PyAPI_FUNC(int) _PyList_AppendTakeValue(PyListObject *self, PyValue value);
+/* Makes room for one more element and leaves the size as it is: the growth
+   of list.append's body (Objects/listobject.rop).  -1 on failure, with no
+   exception set, so that the generic call raises MemoryError. */
+PyAPI_FUNC(int) _PyList_ReserveOne(PyListObject *self);
+/* Registers the bound bodies of the type's methods, once at startup */
+PyAPI_FUNC(int) _PyList_RegisterBindings(void);
 PyAPI_FUNC(PyValue) _PyList_GetValue(PyListObject *self, Py_ssize_t index);
 
 /* LIST_APPEND's append: the store is in line while the list has room, and
@@ -80,6 +86,10 @@ _PyList_AppendTakeValueInline(PyListObject *self, PyValue value)
 #endif
     return _PyList_AppendTakeValue(self, value);
 }
+/* Makes room for one more element and leaves the size as it is (the growth of
+   list.append's body, Objects/listobject.rop).  -1 on failure, with no
+   exception set: the generic call raises MemoryError. */
+PyAPI_FUNC(int) _PyList_ReserveOne(PyListObject *self);
 /* Consumes a strong HeapSafe value on success and failure. NULL is permitted
    only for internal construction/clearing, not as a Python list element. */
 PyAPI_FUNC(int) _PyList_SetItemTakeValue(PyListObject *self, Py_ssize_t index,

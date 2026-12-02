@@ -54,6 +54,7 @@ from rop_model import (GuardedKind, RESULT_CASE, Arm, Binding, Block, BoolLit, B
                        Target, Type, WordKind, WrapType, DISCARD, ENTRY, Edge, EdgeLabel, Freq, Graph,
                        Resume, Stmt, flat_stmts, is_linear, term_edges, with_edges, ALLOC_FAILED, Debt)
 import rop_alloc
+from rop_bind import BOUND_OPS
 from rop_alloc import ALLOC_PENDING
 from rop_print import effect_text, exit_label, expr_text, type_text
 from rop_model import FieldRef, LayoutType, ScalarType
@@ -1668,7 +1669,9 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Operand, ...],
             isinstance(callee.result, Returns)
             and callee.result.type == HandleType(Handle.DeadFrame))):
         st.marked = (span, what)
-    if effects - {Effect.reads}:
+    # A bound body that refuses has changed nothing (rop_bind), so the word
+    # may restart after it; a value's publish is the action
+    if effects - {Effect.reads} and callee.name not in BOUND_OPS.values():
         adapt = is_feedback_write(c) and effects <= ADAPTATION
         set_action(w, st, span, what, adaptation=adapt)
     # A feedback argument is the definition's own entry however it was

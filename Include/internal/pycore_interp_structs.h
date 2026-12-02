@@ -758,7 +758,6 @@ struct _Py_unicode_state {
 
 // Borrowed references to common callables:
 struct callable_cache {
-    PyObject *list_append;
     PyObject *object__getattribute__;
 };
 

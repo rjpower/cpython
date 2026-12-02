@@ -38,8 +38,10 @@ LOG_OPERANDS = 2
 
 # The position of element k of a call's argument list (`args: [a0: Src]`)
 # is CALL_ELEMENT + k: the recorder reads its home from the call word
-# (_PyIR_CallOperand), past the self slot when the word has one
-CALL_ELEMENT = 0x80
+# (_PyIR_CallOperand), past the self slot when the word has one.  The self
+# slot is element -1, at CALL_SELF.
+CALL_SELF = 0x80
+CALL_ELEMENT = CALL_SELF + 1
 
 # The rows whose result is a view of their first operand: a fact of the view
 # is a fact of the operand

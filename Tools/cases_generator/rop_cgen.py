@@ -2463,6 +2463,7 @@ class MacroFunction(ArmLowerer):
         m = self.arm
         assert isinstance(m, Macro) and m.c_symbol is not None
         lays = self.program.layouts
+        readonly = Effect.writes not in m.contract.effect_set
         params = []
         for p in m.params:
             t = p.type
@@ -2493,16 +2494,20 @@ class MacroFunction(ArmLowerer):
             self.lines.append(f"{self.label(label)}:")
             for p in b.params:
                 ctype = c_type(p.type, lays)
-                if isinstance(p.type, LayoutType):
+                if isinstance(p.type, LayoutType) and readonly:
                     ctype = f"const {ctype}"
                 self.declare(p.name, ctype)
                 # A case's value that the block does not read
                 self.emit(f"(void){p.name};")
             for st in b.stmts:
-                if not isinstance(st, Let) or st.name == DISCARD:
+                if isinstance(st, Let) and st.name == DISCARD:
+                    # A store or a row run for its effect
+                    self.lower_let(st)
+                    continue
+                if not isinstance(st, Let):
                     raise Unsupported(f"{m.name}: {st} in a C function")
                 ctype = c_type(st.type, lays)
-                if isinstance(st.type, LayoutType):
+                if isinstance(st.type, LayoutType) and readonly:
                     # A pointer into the const entry: the function only reads
                     ctype = f"const {ctype}"
                 self.declare(self.local(st.name), ctype)

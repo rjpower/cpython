@@ -245,7 +245,7 @@ MACHINE = frozenset((
     "trace.PollGuard", "trace.Exit", "trace.Link", "trace.Flush", "trace.CStackOk", "trace.Arg",
     "trace.Slot",
     "trace.Result", "trace.Return", rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD,
-    rop_layouts.INIT_FIELD, "obj.AddressAt",
+    rop_layouts.INIT_FIELD, "obj.AddressAt", "list.PlaceItem",
     "own.Dup", "own.Close", *rop_layouts.ARITH, *rop_layouts.COMPARES,
     "arith.AddChecked", "arith.AddDoubles", "arith.SameBool",
     "val.BothInlineInt", "val.BothInlineFloat", "val.IsObject", "val.IsTaggedIndex",

@@ -225,7 +225,7 @@ _ir_handlers = frozendict(
         "Call.Bound1": 61,
         "Call.Bound2_TT": 62,
         "Call.Bound2": 63,
-        "Call.ListAppend": 64,
+        "Call.BoundMethod2": 64,
         "Call.DescriptorO": 65,
         "Call.DescriptorFast_TT": 66,
         "Call.DescriptorFast_LT": 67,

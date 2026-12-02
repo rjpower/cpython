@@ -106,6 +106,8 @@ layout Module : Object c PyModuleObject exact(module) dealloc custom(module_deal
 layout List : Object c PyListObject exact(list) dealloc owns(items) {
   size: Size atomic c ob_base.ob_size;
   items: Ptr<Array<V>> atomic c ob_item;
+  // The elements the array has room for; list.sort sets it to -1 while it sorts
+  allocated: Size atomic c allocated;
 }
 
 layout Tuple : Object c PyTupleObject exact(tuple) dealloc owns(items) alloc(_PyRop_TupleAlloc sets(size)) {

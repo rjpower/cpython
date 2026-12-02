@@ -303,7 +303,7 @@ class ArmTests(unittest.TestCase):
 
     # Arms whose signatures declare what they read (`args: [obj: Src]`, `parts: [...]`,
     # `container: Src<list>`, `exc: Exception`): the sweep draws exactly that, and both sides agree
-    DECLARED = ("Call.Len", "Call.Isinstance_TT", "Call.Str1", "SuperAttr.Generic",
+    DECLARED = ("Call.Bound1", "Call.Bound2_TT", "Call.Str1", "SuperAttr.Generic",
                 "SuperMethod.Generic", "BuildText.Interpolation", "BuildText.InterpolationFormat",
                 "BuildText.Template", "PatternClass.Match", "AddElement.Append", "AddEntry.Put",
                 "ExceptEnter.Install", "ForIter.Tuple")

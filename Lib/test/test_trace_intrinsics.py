@@ -422,5 +422,33 @@ class EnumerateTraceTests(unittest.TestCase):
         self.assertEqual(calls_of(lines), [])
 
 
+STEP_LOOPS = {
+    "range": ("for i in range(n):", "ForIter.Range"),
+    "list": ("for i in list(range(n)):", "ForIter.List"),
+}
+
+STEP_LOOP = """
+def loop(n):
+    s = 0
+    %s
+        s += i
+    return s
+
+loop(100)
+print(repr(t.trace_compile_last()["trace"]))
+"""
+
+
+@JIT
+class StepTraceTests(unittest.TestCase):
+    def test_range_and_list_steps_are_in_line(self):
+        for name, (header, arm) in STEP_LOOPS.items():
+            with self.subTest(name=name):
+                dump = child(STEP_LOOP % header)
+                lines = loop_lines(dump)
+                self.assertIn(arm, "\n".join(head for head, _ in lines))
+                self.assertEqual(calls_of(lines), [])
+
+
 if __name__ == "__main__":
     unittest.main()

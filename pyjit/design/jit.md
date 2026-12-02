@@ -88,14 +88,15 @@ A value is an eight-byte `PyValue` word (`pyvalue.md`):
 |---|---|---|
 | NULL | 0 | no |
 | inline int | 51-bit integer, top bits `0xFFF8...`, scaled form `word << 13` | no |
-| inline float | IEEE bits + 2^49; NaN is boxed | no |
+| inline float | IEEE bits + 2^49; NaN is one of two immortal floats | no |
 | tagged index | `0x0001` in the top bits | no |
 | immortal object | pointer with bit 0 set | no |
 | object | pointer, bits 1..0 = 00 | yes |
 
 Inline numbers carry no reference count and need no allocation.  Integer
-overflow and NaN results leave the inline range and are boxed, which is
-an allocation (§2.4).
+overflow leaves the inline range and is boxed, which is an allocation
+(§2.4).  A computed NaN is one of two static immortal floats, by sign, so
+it allocates nothing.
 
 ### 2.2 Frames and the uniform stack
 
@@ -179,9 +180,8 @@ the operation that allocates.
 | Operation | Can raise |
 |---|---|
 | loads, stores, guards, moves, tag tests | never |
-| inline integer and float arithmetic, compares, branches | never; overflow and NaN take a cold edge to boxing |
+| inline integer and float arithmetic, compares, branches | never; overflow takes a cold edge to boxing, and a NaN result is an immortal float |
 | allocation (boxing, tuples, cells, frames on a failed `frame.Space` guard) | `MemoryError` only, through the implicit edge |
-| an exit's restore of a NaN double, which boxes it | `MemoryError` at the exit's word (§6.5) |
 | leaves with semantic errors (dict lookup of an unhashable key) | the declared exceptions |
 | calls into unknown code (`runs_python`) | anything |
 
@@ -191,15 +191,14 @@ edge and raise point the generator supplies.
 
 **How much this removes from the sources.**  Of 242 raise edges (each
 raise exit traced back to the row whose error edge feeds it):
-- 14 exist only because of allocation failure (`@box_i64`, `@box_float`,
-  `@float_result`, `@build_tuple`, `@build_list`,
+- 12 exist only because of allocation failure (`@box_i64`, `@build_tuple`, `@build_list`,
   `@make_cell`, `@new_kwargs`, `@new_generator`, `@slice_from_parts`,
   `@list_append`, `@concat_text`);
 - 5 of the 103 declared raise points exist only for allocation
   (`py.Add.BoxFailed`, `py.Binary.BoxFailed`, `py.CellMake.Failed`,
   `py.MaterializeKwargs.Failed`, `py.BuildSlice.Failed`);
-- 13 of the 173 arms with a raise exit raise only because they allocate
-  (`py.Add.Int`, `py.Add.Float`, `py.Add.Text`, `py.Binary.Int`, `py.Binary.Float`,
+- 11 of the 173 arms with a raise exit raise only because they allocate
+  (`py.Add.Int`, `py.Add.Text`, `py.Binary.Int`,
   `py.Binary.Text`, `py.Build.Tuple`, `py.Build.List`, `py.CellMake.Wrap`,
   `py.BuildSlice.Generic`, `py.AddElement.Append`,
   `py.MaterializeKwargs.Pending`, `py.Call.Generator`).
@@ -1012,7 +1011,7 @@ a separate decision.
   `RelationOf` and `BranchTaken` do the same for compares.  `Truth.Int`
   tests an inline int with `arith.Ne %s, 0`, and `Truth.Float` tests a
   float with `arith.DoubleNonzero`.
-- **Leaves that stay leaves.**  `@box_i64` and `@box_float` allocate.
+- **Leaves that stay leaves.**  `@box_i64` allocates.
   `@multiply_wide` and `@lshift_wide` make the long-int results, cold.
   `@float_power` calls `pow`.  `@exact_int` and `@int_nonzero` read boxed
   ints.  `@equal_strings` and `@unary_op` (objects, `+`, `~`) stay opaque.
@@ -1693,7 +1692,7 @@ hand-written assembly with no shared statement.
 | Kind | Machine form | Fact |
 |---|---|---|
 | inline int | GPR, as the word or as `Scaled51` | `val.IsInlineInt` |
-| inline float | XMM as a double; boxed back by one subtraction | `val.IsInlineFloat`; in a CONT or RAISE snapshot also `val.NotNaN` |
+| inline float | XMM as a double; boxed back by one subtraction | `val.IsInlineFloat`; a double home is inline float where `val.NotNaN` holds |
 | tagged index | GPR as `Size` | `val.IsTaggedIndex` |
 | object, exact builtin type T | GPR | `obj.IsExact(T)`, layout `L(T)` |
 | object, heap type | GPR | `obj.TypeIs(o, version)` |
@@ -1720,7 +1719,8 @@ Each unbox declares `inverse(box)` (§4.3).  `val.DoubleWord` is
 `PyValue_FromDoubleNotNaN`, the box of a double that cannot be NaN.  It is
 a change of representation, not arithmetic.  `val.FloatWord` stays the
 checked conversion of a double that may be NaN.  The exit's `DOUBLE`
-restore runs `PyValue_FromDouble`, which also boxes a NaN (§6.5).  A test
+restore runs `PyValue_FromDouble`, which cannot fail: a NaN is one of
+the two immortal floats (§6.5).  A test
 checks each row against the op table: the box's operand and the unbox's
 result are the rep, the unbox declares the inverse, and the restore is the
 C that the exit runs.  There is no `BOOL` row: the tags log no bool kind (§8.1).
@@ -1732,14 +1732,13 @@ build):
   args and phis excepted);
 - a phi's entry and back values have the phi's rep, and a double phi's
   entry and back values are `NotNaN`;
-- a double home of a CONT or RAISE snapshot is `NotNaN` (§6.5);
 - a snapshot home's restore action is its value's rep's;
 - `trace.Flush` stores words only.
 
 Inline numbers need no boxing pass.  A compiled loop keeps ints, doubles
 and indexes unboxed, in registers, across the backedge (§6.8), and boxes
 only at exits and leaf calls.  A double is checked for NaN only where it
-becomes a word; an exit boxes a NaN home (§6.5).
+becomes a word; an exit never allocates (§6.5).
 
 **`val.AsDouble` is lowered by the facts of its operand** at the point of
 use, the facts that `requires(val.IsInlineNumber(v))` names:
@@ -2172,7 +2171,7 @@ That is an extension (§8.3).
   - `STORE`: an owned or uncounted word, stored as it is.
   - `DUP`: a borrowed word, counted, then stored.
   - `INT`, `INDEX`, `BOOL`, `DOUBLE`: an unboxed value, built into its
-    word: an inline word, or the box of a NaN double.
+    word: an inline word, or the immortal float of a NaN double.
 
   The action must agree with the value's rep and ownership, which the
   verifier checks.  A home may hold a value of any rep (§6.8).  A snapshot
@@ -2181,20 +2180,12 @@ That is an extension (§8.3).
 - **Unboxed values own nothing.**  The word an unboxed restore builds is
   inline and uncounted, and it becomes the slot's with no count taken.  A
   `SCALED` value fits an inline int by its domain.  A `SIZE` value lies in
-  `val.TagIndex`'s range, -1 to 2^47 - 1.  A double in a CONT or RAISE
-  home is `NotNaN`, which `FloatWord`'s hit guard proves.  A double in a
-  BEFORE or AT home may be NaN: the pass `nan` keeps the check only where
-  a double becomes a word, and the exit's `DOUBLE` restore boxes a NaN
-  with `PyValue_FromDouble`, as `leaf.box_float` does.
-  - **Known limit: a NaN box that fails at an exit.**  The box is an
-    allocation.  When it fails, the exit raises MemoryError at the word,
-    which has not begun, and leaves that home's slot NULL.  The old owner
-    cannot be put back: the trace closed it when it wrote the home, and
-    the interpreter would have stored the NaN there.  A handler in the
-    same frame that catches the MemoryError and then reads that local
-    through an unchecked load reads NULL and crashes.  This needs an
-    out-of-memory failure at an exit that holds a NaN.  It is to be
-    removed (§8.1, item 11): an exit must never allocate.
+  `val.TagIndex`'s range, -1 to 2^47 - 1.  A double home may be NaN:
+  the pass `nan` keeps the check only where a double becomes a word, and
+  the exit's `DOUBLE` restore runs `PyValue_FromDouble`, as
+  `arith.BoxFloat` does.  It returns one of the two static immortal NaN
+  floats, `_PyFloat_NaN[signbit]`, so an exit never allocates and never
+  fails.
 - Only homes the trace has written are listed.  LuaJIT likewise records
   only modified slots *(memory)*.
   - A home is **dirty** from the trace's write until a `trace.Flush`
@@ -2618,12 +2609,12 @@ nothing uses and whose double has no use that needs `NotNaN`.  Those uses
 are:
 - an operand of an op that `requires(val.NotNaN)` (`val.DoubleWord`: a
   box, a flush's box, a word argument);
-- the entry or back value of a `not_nan` phi;
-- a home of a CONT or RAISE snapshot, whose exit goes on inside a word.
+- the entry or back value of a `not_nan` phi.
 
-A home of a BEFORE or AT snapshot needs none: the exit boxes a NaN
-(§6.5).  Double arithmetic, compares and truth tests compute on a NaN as
-the interpreter's float arms do.  So `a * b + c`, whose result is boxed,
+A snapshot home needs none: the exit restores a NaN as an immortal float
+(§6.5), and a side trace's entry kind for a double home is inline float
+only where `NotNaN` holds.  Double arithmetic, compares and truth tests
+compute on a NaN as the interpreter's float arms do.  So `a * b + c`, whose result is boxed,
 keeps one check, on the result's `val.FloatWord`.  Two sweeps mark and
 erase.  The pass reads `requires` from the op table.
 
@@ -2631,8 +2622,7 @@ erase.  The pass reads `requires` from the op table.
 - *A check at the producer whenever a snapshot holds the double* keeps a
   check on every link of a chain, since the check's own snapshot holds the
   intermediate.
-- *One immortal NaN for exits* loses the NaN's sign.  §8.1 item 11 keeps
-  the sign with two.
+- *One immortal NaN* loses the NaN's sign.  Two keep it.
 - *Checking at the box*, with `val.DoubleWord` as a checked op, costs the
   same on a straight line and needs a new box form.
 
@@ -3140,7 +3130,8 @@ place.  The next steps follow.
 | 8 | **Heap dead-store elimination and narrowing** | Elimination of stores that no exit, call or finalizer can observe, which §6.7 keeps; then range analysis and overflow-check removal.  Each is a pass in the registry (§6.8). | M each (Opus) | — | gains on integer and object-writing loops |
 | 9 | **Closing at another loop's trace** | A recording that reaches the header of another loop with a trace closes with a link to it.  A side recording from the exit of a module-level loop ends where its code leaves the loop's region, not at the length cap. | S-M (Sonnet) | — | traces that cross loops; no long recordings after a loop ends |
 | 10 | **Externs and the call backend** | One `extern` form for native functions with typed C signatures; effects decide what a call materializes; direct typed calls; the backend split into target-neutral allocation, an ABI layer and the x86-64 target; a register manager that keeps doubles in registers across calls; bindings for builtins.  Design: [externs and the call backend](externs-and-call-backend.md). | L (8 steps) | — | cheap native calls; `len`, `isinstance`, `abs`, `min`, `max` in traces; later `math` and extension modules |
-| 11 | **Exits that never allocate** | A NaN result boxes to one of two immortal float objects, positive and negative quiet NaN, in every tier: the interpreter's float arithmetic and the exit's `DOUBLE` restore share the one conversion.  The sign stays; a NaN payload other than the default one becomes the default (an incidental behaviour).  Then no exit allocates, and the MemoryError of §6.5's known limit cannot happen.  An inline NaN encoding in the unused NaN images of the value encoding is the alternative; it changes the encoding and its identity rules for the same effect. | S-M (Opus) | — | no crash path at exits; NaN results cost no allocation |
+| 11 | **The NaN edge in place** | `arith.BoxFloat` cannot fail, so the cold NaN edge of a float result compiles in place of an exit: the result is the immortal float, and the trace goes on. | S (Sonnet) | — | no exit on a NaN result |
+| 12 | **`val.DoubleWord` as the full conversion** | `val.DoubleWord` takes any double, a NaN included, and lowers to the two-way box; `val.FloatWord` and the pass `nan` (§6.8) fold into it. | S-M (Opus) | 11 | one box form for doubles |
 
 ### 8.2 Remaining helpers
 
@@ -3211,7 +3202,6 @@ The runtime-model items cost the normal path little:
 | The log cannot settle a case | the generator check reports it per arm | case trails, or `cold` |
 | Ownership errors at exits | the snapshot rules of §6.5 | the IR verifier, the `exits` and `deopt` modes, refleak runs |
 | Residual calls cost more than measured, or recurse deep on the C stack | about 430 extra instructions measured | the C-stack guard; inlining (§6.6) |
-| A NaN box fails at an exit (§6.5) | an out-of-memory failure at an exit holding a NaN leaves a home NULL; an unchecked read of it crashes | §8.1 item 11: NaN results box to immortal objects, so exits never allocate |
 | Real-frame inlining costs too much on call-heavy loops | an interpreted call and return costs about 249 instructions | measure the inlined call; virtual frames |
 
 ### 9.3 What to measure first

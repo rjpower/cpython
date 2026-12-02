@@ -895,6 +895,33 @@ _PyRop_SizeInline(Py_ssize_t n, PyValue *out)
     return true;
 }
 
+/* builtins.SizeOf: the size of an exact set, frozenset, dict, str or bytes */
+static inline int
+_PyRop_BuiltinSizeOf(PyValueBorrow x, Py_ssize_t *out)
+{
+    if (!PyValue_IsObject(x)) {
+        return 1;
+    }
+    PyObject *o = PyValue_AsKnownObjectBorrow(x);
+    PyTypeObject *t = Py_TYPE(o);
+    if (t == &PySet_Type || t == &PyFrozenSet_Type) {
+        *out = PySet_GET_SIZE(o);
+    }
+    else if (t == &PyDict_Type) {
+        *out = PyDict_GET_SIZE(o);
+    }
+    else if (t == &PyUnicode_Type) {
+        *out = PyUnicode_GET_LENGTH(o);
+    }
+    else if (t == &PyBytes_Type) {
+        *out = PyBytes_GET_SIZE(o);
+    }
+    else {
+        return 1;
+    }
+    return 0;
+}
+
 /* call.CalleeBound: fn is exactly a builtin function of definition def */
 static inline bool
 _PyRop_CalleeBound(PyValueBorrow fn, const void *def)
@@ -911,7 +938,8 @@ _PyRop_CalleeBound(PyValueBorrow fn, const void *def)
 static inline bool
 _PyRop_IsInstanceOfType(PyValueBorrow x, const PyTypeObject *t)
 {
-    return PyType_IsSubtype(PyValue_TYPE(x), (PyTypeObject *)t);
+    PyTypeObject *type = PyValue_TYPE(x);
+    return type == t || PyType_IsSubtype(type, (PyTypeObject *)t);
 }
 
 static inline bool

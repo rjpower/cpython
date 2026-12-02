@@ -385,12 +385,15 @@ _PyRop_Bind_builtins_len(PyValueBorrow x, PyValue *out)
     const PyTypeObject * exact_tuple2_of;
     bool exact_tuple2_exact;
     bool len1_is_tuple;
+    size_t out1;
+    int ret2;
+    size_t len1_size;
     const PyTupleObject * len1_t;
     size_t len1_tuple_size;
     const PyListObject * len1_l;
     size_t len1_list_size;
     size_t r0;
-    PyValue out1;
+    PyValue out3;
     PyValue z;
     goto L_len1_entry;
     L_len1_entry:
@@ -440,9 +443,20 @@ _PyRop_Bind_builtins_len(PyValueBorrow x, PyValue *out)
     if (len1_is_tuple) {
         goto L_len1_Tuple;
     }
+    goto L_len1_NotTuple;
+    L_len1_NotTuple:
+    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.SizeOf", _PyRop_BuiltinSizeOf(x, &out1));
+    if (ret2 == 0) {
+        len1_size = out1;
+        goto L_len1_Sized;
+    }
     goto L_len1_Refused;
     L_len1_Refused:
     goto L_Refused;
+    L_len1_Sized:
+    (void)len1_size;
+    r0 = len1_size;
+    goto L_Case0;
     L_len1_Tuple:
     len1_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(x)));
     len1_tuple_size = ((PyTupleObject *)(len1_t))->ob_base.ob_size;
@@ -455,10 +469,10 @@ _PyRop_Bind_builtins_len(PyValueBorrow x, PyValue *out)
     goto L_Case0;
     L_Case0:
     (void)r0;
-    if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.SizeInline", _PyRop_SizeInline(r0, &out1)))) {
+    if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.SizeInline", _PyRop_SizeInline(r0, &out3)))) {
         goto L_Refused;
     }
-    z = out1;
+    z = out3;
     goto L_Value;
     L_Refused:
     return 1;

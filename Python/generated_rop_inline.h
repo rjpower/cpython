@@ -474,6 +474,8 @@ static Py_ALWAYS_INLINE PyValue PyValue_FromDouble(double);
 #endif
 
 /* The prototype of each extern's C symbol, from its declaration */
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuiltinSizeOf), int (*)(PyValueBorrow, Py_ssize_t *)),
+              "extern builtins.SizeOf: _PyRop_BuiltinSizeOf has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IsInstanceOfType), bool (*)(PyValueBorrow, const PyTypeObject *)),
               "extern builtins.IsInstanceOf: _PyRop_IsInstanceOfType has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_AddCheckedScaled), bool (*)(int64_t, int64_t, int64_t *)),

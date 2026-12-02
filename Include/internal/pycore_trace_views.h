@@ -888,6 +888,29 @@ _PyTraceB_trace_TestDishonest(_PyTraceRef a)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_TestDishonest, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {a}};
 }
 
+typedef struct { _PyTraceRef x; int64_t ncase; } _PyTraceV_builtins_SizeOf;
+static inline _PyTraceV_builtins_SizeOf
+_PyTraceV_builtins_SizeOf_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_builtins_SizeOf, 1, 1);
+    return (_PyTraceV_builtins_SizeOf){x[0], ins->imm};
+}
+static inline _PyTraceV_builtins_SizeOf
+_PyTraceV_builtins_SizeOf_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_builtins_SizeOf_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_builtins_SizeOf
+_PyTraceV_builtins_SizeOf_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_builtins_SizeOf_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_builtins_SizeOf(_PyTraceRef x, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_builtins_SizeOf, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {x}};
+}
+
 typedef struct { _PyTraceRef x; _PyTraceRef t; } _PyTraceV_builtins_IsInstanceOf;
 static inline _PyTraceV_builtins_IsInstanceOf
 _PyTraceV_builtins_IsInstanceOf_from(const _PyTraceIns *ins, const _PyTraceRef *x)

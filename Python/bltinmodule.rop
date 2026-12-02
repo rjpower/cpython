@@ -9,11 +9,23 @@
 
 module builtins;
 
-// len of an exact list or tuple; anything else is the generic call's
-// (__len__)
+// The size of an exact set, frozenset, dict, str or bytes, which their
+// length slots read without running Python
+extern builtins.SizeOf(%x: B)
+  cases(size(%n: Size), other())
+  effects(reads)
+  c _PyRop_BuiltinSizeOf as case_index
+  evidence(
+    review: "setobject.c set_len, dictobject.c dict_length, unicodeobject.c unicode_length,"
+            "bytesobject.c bytes_length: each returns its object's size field.",
+    contract: "Reads the type and the size field: no memory, no failure. 0: *out is the size;"
+              "1: another type.");
+
+// len of an exact list or tuple, inline, or of another container whose size
+// SizeOf reads; anything else is the generic call's (__len__)
 macro builtins.Len(%x: B)
   cases(value(%n: Size), refused())
-  effects(reads(Object.type, List.size, Tuple.size))
+  effects(reads)
   feedback()
 {
 ^entry:
@@ -25,11 +37,15 @@ macro builtins.Len(%x: B)
   cf.Exit value(%list_size)
 ^NotList:
   %is_tuple = obj.ExactTuple %x : Bool
-  cf.Branch %is_tuple -> ^Tuple, ^Refused
+  cf.Branch %is_tuple -> ^Tuple, ^NotTuple
 ^Tuple:
   %t = obj.As %x, Tuple : Obj<Tuple>
   %tuple_size = obj.LoadField %t, Tuple.size : Size
   cf.Exit value(%tuple_size)
+^NotTuple:
+  builtins.SizeOf %x -> size ^Sized, other ^Refused
+^Sized(%size: Size):
+  cf.Exit value(%size)
 ^Refused:
   cf.Exit refused
 }

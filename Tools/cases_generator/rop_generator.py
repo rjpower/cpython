@@ -36,7 +36,7 @@ from rop_layouts import Layouts
 from generators_common import root_relative_path, write_header
 from handler_table import first_arm, handler_ids
 from rop_cgen import (ColdRegion, Lowering, Unsupported, has_build_bodies, inline_rows, lower_arm,
-                      macro_functions, pending_blockers, row_signature, span_params,
+                      macro_functions, pending_blockers, c_signature, span_params,
                       span_wrapper, value_span)
 from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind, RowKind,
                          Handle, Select, Slot, Wrap)
@@ -382,7 +382,7 @@ def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> N
     for x in inline_rows(p.program):
         assert x.c is not None
         try:
-            ret, params = row_signature(x, p.program.layouts)
+            ret, params = c_signature(x, p.program.layouts)
         except Unsupported as e:
             raise GenerateError(str(e)) from e
         sep = "" if ret.endswith("*") else " "
@@ -409,7 +409,7 @@ def write_prototype_checks(out: TextIO, program: Program) -> None:
             unchecked.append(f"{x.name}: {x.c.symbol} is a macro")
             continue
         try:
-            ret, params = row_signature(x, program.layouts)
+            ret, params = c_signature(x, program.layouts)
         except Unsupported as e:
             unchecked.append(str(e))
             continue
@@ -460,7 +460,7 @@ def write_spans(out: TextIO, p: Products, sources: list[str]) -> None:
     for x in leaves:
         if len(span_params(x)) != 1:
             raise GenerateError(f"{x.name}: an extern takes one value span")
-        ret, params = row_signature(x, p.program.layouts, "void *", wrapper=True)
+        ret, params = c_signature(x, p.program.layouts, "void *", wrapper=True)
         sig = f"{span_wrapper(x)}({', '.join(f'{t} a{i}' for i, t in enumerate(params))})"
         names = [f"a{i}" for i in range(len(params))]
         kind = value_span(span_params(x)[0].type)

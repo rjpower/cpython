@@ -255,10 +255,12 @@ def proto_type(t: Type, layouts: Layouts | None = None) -> str | None:
     return c_type(t, layouts)
 
 
-def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
-                  wrapper: bool = False) -> tuple[str, list[str]]:
-    """The C return type and parameter types of a row's entry point, from
-    its declaration, the way a call passes them (c_args).  The C compiler
+def c_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
+                wrapper: bool = False) -> tuple[str, list[str]]:
+    """An extern's C signature: the C return type and parameter types of
+    its entry point, from its declaration, the way a call passes them
+    (c_args).  The generator prints the C prototype and the trace's call
+    signature (rop_trace_ops.csig_text) from it.  The C compiler
     checks them against the body.  A feedback entry is const unless the
     row declares a feedback write.  A parameter that has no C type (a name,
     a site, a span) is `opaque` where the caller gives a type for it, as the

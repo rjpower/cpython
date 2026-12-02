@@ -589,6 +589,24 @@ def raw_word(t, v):
     return int(v) & MASK
 
 
+# The called rows that the pools drive: their C functions take any word of
+# their parameters' types, or state what they require
+CALLED = (
+    'arith.BoxFloat', 'arith.BoxI64', 'arith.ConcatText', 'arith.FloatPower',
+    'arith.MultiplyWide', 'call.CalleeIsStr', 'call.CalleeIsTuple', 'call.CalleeIsType',
+    'call.IsBuiltinClass', 'call.IsBuiltinFast', 'call.IsBuiltinFastKeywords',
+    'call.IsBuiltinO', 'call.IsDescriptorFast', 'call.IsDescriptorFastKeywords',
+    'call.IsDescriptorNoargs', 'call.IsDescriptorO', 'call.NotPyCallableEx',
+    'call.NotPythonCallable', 'call.PyCallableEx', 'frame.GoesBack', 'obj.CompactAsciiStr',
+    'obj.DictAssignSlot', 'obj.DictFirstProbe', 'obj.DictSubscriptSlot',
+    'obj.EnumerateListStep', 'obj.ExactAnyDict', 'obj.ExactAnySet',
+    'obj.ExactGeneratorIter', 'obj.ExactRangeIter', 'obj.ExactSequence',
+    'obj.GeneratorReceiver', 'obj.HasIternextValue', 'obj.IterByIndex', 'obj.IterSelf',
+    'obj.StrInBounds', 'obj.SuperBuiltinReady', 'val.ExactInt', 'val.InlineIntKey',
+    'val.IntNonzero', 'val.IntOutsideInline', 'val.IsNone', 'val.StrNonempty',
+)
+
+
 class LoweringTests(unittest.TestCase):
     """Every machine lowering, and the out-of-line path, against the row's C
     function in the build on the reference evaluator's pools"""
@@ -714,6 +732,85 @@ class LoweringTests(unittest.TestCase):
                 if self.check_row(name, x, range(ncases)):
                     checked.append(row)
         self.assertEqual(len(checked), 4, checked)
+
+    def test_direct_calls(self):
+        """Rows called under their C functions' own signatures, each case
+        followed: scalar and narrow results, two-word results, an out
+        parameter in the result area (obj.DictFirstProbe) and a case's
+        index with its payload (arith.FloatPower)"""
+        for row in CALLED:
+            x = PROGRAM.externs[row]
+            self.assertEqual(capi.trace_op(row)[0], "call", row)
+            ncases = len(x.result.cases) if isinstance(x.result, Cases) else 1
+            with self.subTest(row=row):
+                self.assertTrue(self.check_row(row, x, range(ncases)), row)
+
+    def span_kernel(self, row, rep, case):
+        ins = [I("trace.Arg", imm=0, rep=rep), I("trace.Arg", imm=1, rep="size"),
+               I(row, 0, 1, imm=case, snap=0)]
+        if capi.trace_op(row)[3][case] != "none":
+            ins.append(I("trace.Result", 2, imm=0))
+        ins.append(I("trace.Return"))
+        return kernel(ins, [dict(word=0)])
+
+    def test_spans_in_both_cases(self):
+        """A span comes back in three words, by value (a result in memory)
+        or through an out parameter in the result area; its hold (the
+        second word) tells the case that holds its container from the one
+        that holds nothing"""
+        t = tuple(range(20))
+        items = id(t) + tuple.__basicsize__
+        word = HARNESS.object_word(t)
+        # obj.TupleSpan: the tuple's own items, nothing held
+        follow, held = (self.span_kernel("obj.TupleSpan", "ptr", c) for c in (0, 1))
+        status, out, _ = run_kernel(follow, id(t), 20)
+        self.assertEqual((status, out[0]), (0, items))
+        self.assertEqual(run_kernel(held, id(t), 20)[0], 1)
+        # obj.TupleItemsHeld: held by a count of the tuple, the payload
+        follow, declared = (self.span_kernel("obj.TupleItemsHeld", "word", c) for c in (1, 0))
+        count = sys.getrefcount(t)
+        status, out, _ = run_kernel(follow, word, 20)
+        self.assertEqual(status, 0)
+        self.assertEqual(sys.getrefcount(t), count + 1)
+        self.assertIs(capi.trace_take_word(out[0]), t)
+        self.assertEqual(sys.getrefcount(t), count)
+        # The case not followed holds an owner, which the exit drops
+        for _ in range(100):
+            self.assertEqual(run_kernel(declared, word, 20)[0], 1)
+        self.assertEqual(sys.getrefcount(t), count)
+        # obj.ListCopyItems: through its out parameter, a copy it holds
+        items17 = [object() for _ in range(17)]
+        word = HARNESS.object_word(items17)
+        held, changed, ok = (self.span_kernel("obj.ListCopyItems", "word", c) for c in (3, 1, 0))
+        status, out, _ = run_kernel(held, word, 17)
+        self.assertEqual(status, 0)
+        self.assertEqual(capi.trace_take_word(out[0]), tuple(items17))
+        self.assertEqual(run_kernel(held, word, 16)[0], 1)
+        self.assertEqual(run_kernel(changed, word, 16)[0], 0)
+        self.assertEqual(run_kernel(changed, word, 17)[0], 1)
+        count = sys.getrefcount(items17[0])
+        for _ in range(100):
+            self.assertEqual(run_kernel(ok, word, 17)[0], 1)
+        self.assertEqual(sys.getrefcount(items17[0]), count)
+
+    def test_narrow_result_with_dirty_upper_bits(self):
+        """trace.TestBoolDirty's C function returns a bool in al with the
+        rest of rax set: the payload is extended from its width and a case
+        is tested at it"""
+        ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.TestBoolDirty", 0),
+               I("trace.Result", 1, imm=0), I("trace.Return")]
+        t = kernel(ins)
+        for a, want in ((0, 0), (1, 1), (-1, 1), (1 << 40, 1)):
+            with self.subTest(a=a):
+                status, out, _ = run_kernel(t, a)
+                self.assertEqual((status, out[0]), (0, want))
+        for case in (0, 1):
+            ins = [I("trace.Arg", imm=0, rep="i64"),
+                   I("trace.TestBoolCases", 0, imm=case, snap=0), I("trace.Return")]
+            t = kernel(ins, [dict(word=0)])
+            for a in (0, 1, 1 << 40):
+                with self.subTest(case=case, a=a):
+                    self.assertEqual(run_kernel(t, a)[0] == 0, (a != 0) == (case == 0))
 
     def test_unfollowed_owner_is_dropped(self):
         """A row that takes a case the trace does not follow leaves through

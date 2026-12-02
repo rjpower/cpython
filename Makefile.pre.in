@@ -491,6 +491,7 @@ PYTHON_OBJS=	\
 		Python/getversion.o \
 		Python/ceval_gil.o \
 		Python/hamt.o \
+		Python/honesty.o \
 		Python/hashtable.o \
 		Python/import.o \
 		Python/importdl.o \
@@ -1461,6 +1462,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_global_objects_fini_generated.h \
 		$(srcdir)/Include/internal/pycore_global_strings.h \
 		$(srcdir)/Include/internal/pycore_hamt.h \
+		$(srcdir)/Include/internal/pycore_honesty.h \
 		$(srcdir)/Include/internal/pycore_hashtable.h \
 		$(srcdir)/Include/internal/pycore_import.h \
 		$(srcdir)/Include/internal/pycore_importdl.h \

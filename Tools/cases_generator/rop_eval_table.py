@@ -20,7 +20,7 @@ from typing import TextIO
 from generators_common import write_header
 from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Handle, RowKind,
                          SchemaCtor, Scalar)
-from rop_cgen import TOKENS, Unsupported, c_type, row_signature, value_span
+from rop_cgen import TOKENS, Unsupported, c_type, row_signature, scoped_call, value_span
 from rop_check import Program, enum_c_name
 from rop_model import (Build, Cases, Extern, HandleType, Param, ScalarType, SchemaType,
                        Type, WrapType)
@@ -178,7 +178,7 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
         # a `const` row names a C constant expression, not a function
         call = f"(({ret})({x.c.symbol}))"
     else:
-        call = f"{callee(x)}({', '.join(args)})"
+        call = scoped_call(x, f"{callee(x)}({', '.join(args)})")
     if conv.returns is CReturn.void:
         lines.append(f"    {call};")
         subject = None

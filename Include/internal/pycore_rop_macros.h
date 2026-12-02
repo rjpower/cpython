@@ -12,6 +12,7 @@
 
 #include "pycore_attr_recipe.h"
 #include "pycore_global_recipe.h"
+#include "pycore_honesty.h"
 
 static inline bool
 _PyAttr_AdmittedStoreShape(const _PyFbAttr *f, _PyAttrRecipe *out)
@@ -157,7 +158,7 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     goto L_hinted_slot1_Combined;
     L_hinted_slot1_Combined:
     hinted_slot1_item = PyValue_Borrow(((PyDictUnicodeEntry *)(hinted_slot1_e))->me_value);
-    hinted_slot1_present2 = _PyValue_BorrowPresent(hinted_slot1_item);
+    hinted_slot1_present2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(hinted_slot1_item));
     if (hinted_slot1_present2) {
         goto L_hinted_slot1_CombinedFilled;
     }
@@ -170,7 +171,7 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     return true;
     L_hinted_slot1_Split:
     hinted_slot1_split_item = PyValue_Borrow(((PyDictValues *)(hinted_slot1_values))->values[hinted_slot1_i]);
-    hinted_slot1_present = _PyValue_BorrowPresent(hinted_slot1_split_item);
+    hinted_slot1_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(hinted_slot1_split_item));
     if (hinted_slot1_present) {
         goto L_hinted_slot1_SplitFilled;
     }

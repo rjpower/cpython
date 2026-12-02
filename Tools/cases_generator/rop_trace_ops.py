@@ -82,7 +82,7 @@ from typing import TextIO
 from generators_common import write_header as write_generated_header
 from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, Effect, Handle, RowKind,
                          Scalar, SchemaCtor, Wrap)
-from rop_cgen import TOKENS, Unsupported, c_type, row_signature, value_span
+from rop_cgen import TOKENS, Unsupported, c_type, row_signature, scoped_call, value_span
 from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
 from rop_eval_table import INTEGERS, test_c
 from rop_model import (RESULT_CASE, Build, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
@@ -492,9 +492,7 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
             args.append(f"*a{k}")
         else:
             params.append(f"{c} a{k}")
-            # A pointer passes as void *: the model's types do not say which
-            # pointers the C functions take as const
-            args.append(f"(void *)a{k}" if c.endswith("*") else f"a{k}")
+            args.append(f"a{k}")
     if copy.slot is not None:
         params.append(f"{copy.slot} *out_slot")
     cases = x.result.cases if isinstance(x.result, Cases) else None
@@ -515,7 +513,7 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
     if x.kind is RowKind.constant:
         call = f"(({ret})({x.c.symbol}))"
     else:
-        call = f"{x.c.symbol}({', '.join(args)})"
+        call = scoped_call(x, f"{x.c.symbol}({', '.join(args)})")
     if conv.returns is CReturn.void or ret == "void":
         lines += [f"    {call};", "    return (_PyTraceRet){0, 0};", "}"]
         return lines

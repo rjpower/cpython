@@ -535,7 +535,67 @@ rop_close(PyObject *Py_UNUSED(module), PyObject *token)
     Py_RETURN_NONE;
 }
 
+#ifdef Py_HONESTY_SCOPES
+static void
+dishonest_entry(PyObject *Py_UNUSED(a), PyObject *Py_UNUSED(b))
+{
+}
+
+/* The body of a deliberately dishonest test extern: it does one thing an
+ * extern declares or does not (pycore_honesty.h) */
+static int
+dishonest_body(const char *what, PyObject *obj)
+{
+    if (strcmp(what, "python") == 0) {
+        return PyRun_SimpleString("pass");
+    }
+    if (strcmp(what, "alloc") == 0) {
+        PyObject *list = PyList_New(0);
+        Py_XDECREF(list);
+        return list == NULL ? -1 : 0;
+    }
+    if (strcmp(what, "raise") == 0) {
+        PyErr_SetString(PyExc_ValueError, "a dishonest extern");
+        PyErr_Clear();
+        return 0;
+    }
+    if (strcmp(what, "drain") == 0) {
+        /* A release that drains: an entry waits, and the extern runs it */
+        PyThreadState *tstate = _PyThreadState_GET();
+        _PyFinalizerQueue_PushCall(tstate, dishonest_entry, Py_NewRef(obj), NULL);
+        _PyFinalizerQueue_Drain(tstate);
+        return 0;
+    }
+    PyErr_Format(PyExc_ValueError, "unknown behaviour %s", what);
+    return -1;
+}
+
+/* honesty_run(forbid, behaviour[, obj]): call the test extern
+ * `test.Dishonest` under a scope that forbids the events of the bit set
+ * forbid (_PyHonesty_PYTHON 1, _ALLOC 2, _RAISE 4).  The process aborts
+ * when the extern does what the scope forbids, naming the extern. */
+static PyObject *
+honesty_run(PyObject *Py_UNUSED(module), PyObject *args)
+{
+    unsigned int forbid;
+    const char *what;
+    PyObject *obj = Py_None;
+    if (!PyArg_ParseTuple(args, "Is|O", &forbid, &what, &obj)) {
+        return NULL;
+    }
+    int rc = _PyRop_Extern((uint8_t)forbid, "test.Dishonest",
+                           dishonest_body(what, obj));
+    if (rc < 0) {
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+#endif
+
 static PyMethodDef test_methods[] = {
+#ifdef Py_HONESTY_SCOPES
+    {"honesty_run", honesty_run, METH_VARARGS},
+#endif
     {"rop_arms", rop_arms, METH_NOARGS},
     {"rop_die_quietly", rop_die_quietly, METH_NOARGS},
     {"rop_shape", rop_shape, METH_O},

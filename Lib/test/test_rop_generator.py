@@ -305,7 +305,7 @@ class ArmLoweringTests(unittest.TestCase):
         p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         self.assertIn("_PyRopItems v;", p.lowered["F.Split"].decls)
         text = "\n".join(p.lowered["F.Split"].body)
-        self.assertIn("v = _PyRop_Split(", text)
+        self.assertRegex(text, r'v = _PyRop_Extern\(.*"obj\.Split", _PyRop_Split\(')
         self.assertRegex(text, r"n = \(Py_ssize_t\)IR_\w+\(ir_word\);")
         self.assertRegex(text, r"span\d+ = \(_PyRopSpan\)\{frame, this_instr, 0, "
                                r"IR_\w+\(ir_word\), \d, \d\};")
@@ -574,13 +574,13 @@ class ColdRegionTests(unittest.TestCase):
         # one tail-calls before any effect
         pop = "\n".join(self.region("Return.Empty", "entry").body)
         c = self.region("Return.Empty", "Observed")
-        self.assertIn("_PyRop_RetireFrameEmpty(tstate, dying);", pop)
+        self.assertIn('"own.RetireFrameEmpty", _PyRop_RetireFrameEmpty(tstate, dying));', pop)
         self.assertNotIn("_PyRop_RetireFrame(", pop)
         self.assertIn(f"IR_OUTLINE_GOTO({c.name});", pop)
         self.assertLess(pop.index("_PyRop_FrameUnobserved("), pop.index("IR_DEPARTED("))
         self.assertEqual(c.live, [])
         body = "\n".join(c.body)
-        self.assertIn("_PyRop_RetireFrame(tstate, odying);", body)
+        self.assertIn('"own.RetireFrame", _PyRop_RetireFrame(tstate, odying));', body)
         self.assertIn("ROP_RETURN(dc, h);", body)
 
     def test_a_declared_region_is_a_hot_function(self):
@@ -1997,16 +1997,19 @@ class GeneratedAddIntTests(unittest.TestCase):
         (region,) = low.cold
         body = [line.strip() for line in region.body]
         self.assertEqual(body.count("IR_PUBLISH_IP();"), 1)
-        self.assertEqual(body[body.index("IR_PUBLISH_IP();") + 1][:25],
-                         "ret1 = _PyRop_Poll(tstate")
+        # the poll runs under its honesty scope (pycore_honesty.h)
+        call = body[body.index("IR_PUBLISH_IP();") + 1]
+        self.assertTrue(call.startswith("ret1 = _PyRop_Extern("), call)
+        self.assertIn("_PyRop_Poll(tstate", call)
         # The instrumentation check is a pc escape on the fast path: the
         # arm publishes there, before it, not on entry
         low = self.products.lowered["Resume.Poll"]
         self.assertFalse(low.publish_entry)
         body = [line.strip() for line in low.body]
         self.assertEqual(body.count("IR_PUBLISH_IP();"), 1)
-        self.assertEqual(body[body.index("IR_PUBLISH_IP();") + 1][:40],
-                         "instrumentation_current = _PyRop_Instrum")
+        call = body[body.index("IR_PUBLISH_IP();") + 1]
+        self.assertTrue(call.startswith("instrumentation_current = _PyRop_Extern("), call)
+        self.assertIn("_PyRop_Instrum", call)
 
     def test_the_poll_is_cold(self):
         # Rule HT-R3: an event is rare beside the words that test for one,

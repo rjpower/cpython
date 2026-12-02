@@ -22,7 +22,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_1(int64_t a0, int64_t a1)
 {
     int64_t o;
-    bool r = _PyValue_AddCheckedScaled(a0, a1, &o);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.AddChecked", _PyValue_AddCheckedScaled(a0, a1, &o));
     if (!r) {
         return (_PyTraceRet){0, (uint64_t)(o)};
     }
@@ -41,7 +41,7 @@ _PyTraceEval_1(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_2(int64_t a0)
 {
-    PyValue r = _PyValue_BoxInt64(a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxI64", _PyValue_BoxInt64(a0));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -60,7 +60,7 @@ _PyTraceEval_2(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_3(uint32_t a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    PyValue r = _PyEval_value_binary_op(a0, a1, a2);
+    PyValue r = _PyRop_Extern(0, "arith.BinaryOpValue", _PyEval_value_binary_op(a0, a1, a2));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -79,7 +79,7 @@ _PyTraceEval_3(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_4(double a0, double a1)
 {
-    double r = _PyRop_AddDoubles(a0, a1);
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.AddDoubles", _PyRop_AddDoubles(a0, a1));
     if (1) {
         return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
     }
@@ -95,7 +95,7 @@ _PyTraceEval_4(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_5(const _PyFbBinary * a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    PyValue r = _PyRop_RunExtension((void *)a0, a1, a2);
+    PyValue r = _PyRop_Extern(0, "arith.RunExtension", _PyRop_RunExtension(a0, a1, a2));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -114,7 +114,7 @@ _PyTraceEval_5(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_6(PyValueBorrow a0, PyObject * a1, PyValueBorrow a2)
 {
-    int r = _PyRop_SetAttr(a0, (void *)a1, a2);
+    int r = _PyRop_Extern(0, "obj.ValueSetattr", _PyRop_SetAttr(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -133,7 +133,7 @@ _PyTraceEval_6(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_7(PyValueBorrow a0, PyObject * a1)
 {
-    int r = _PyRop_DelAttr(a0, (void *)a1);
+    int r = _PyRop_Extern(0, "obj.ValueDelattr", _PyRop_DelAttr(a0, a1));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -152,7 +152,7 @@ _PyTraceEval_7(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_8(PyValueBorrow a0, _PyInstr * a1, _PyFbAttr * a2, PyObject * a3, _PyAttrRecipe *out_slot)
 {
-    int r = _PyAttr_ClassifySetAttr(a0, (void *)a1, (void *)a2, (void *)a3, out_slot);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifySetattr", _PyAttr_ClassifySetAttr(a0, a1, a2, a3, out_slot));
     return (_PyTraceRet){(int64_t)r, (uint64_t)(uintptr_t)out_slot};
 }
 
@@ -165,7 +165,7 @@ _PyTraceEval_8(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_9(PyObject * a0, const _PyAttrRecipe *a1)
 {
-    bool r = _PyAttr_ShapeTransitionMissing((void *)a0, *a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ShapeTransitionMissing", _PyAttr_ShapeTransitionMissing(a0, *a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -181,7 +181,7 @@ _PyTraceEval_9(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_10(PyValueBorrow a0, const _PyAttrRecipe *a1)
 {
-    _PyAttr_AppendValuesSlot(a0, *a1);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AppendValuesSlot", _PyAttr_AppendValuesSlot(a0, *a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -195,7 +195,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_11(PyValueBorrow a0, PyObject * a1, const _PyAttrRecipe *a2, PyValueBorrow a3)
 {
     PyValue o;
-    bool r = _PyRop_StoreHintedLocked(a0, (void *)a1, *a2, a3, &o);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.StoreHintedLocked", _PyRop_StoreHintedLocked(a0, a1, *a2, a3, &o));
     if (r) {
         return (_PyTraceRet){0, (uint64_t)(o).bits};
     }
@@ -214,7 +214,7 @@ _PyTraceEval_11(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_12(PyValueBorrow a0, const _PyAttrRecipe *a1)
 {
-    _PyAttr_AppendShapeSlot(a0, *a1);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AppendShapeSlot", _PyAttr_AppendShapeSlot(a0, *a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -227,7 +227,7 @@ _PyTraceEval_12(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_13(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6)
 {
-    PyValue r = _PyRop_SuperLookup((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6);
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookup", _PyRop_SuperLookup(a0, a1, a2, a3, a4, a5, a6));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -246,7 +246,7 @@ _PyTraceEval_13(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_14(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6)
 {
-    PyValue r = _PyRop_SuperLookupObserved((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6);
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookupObserved", _PyRop_SuperLookupObserved(a0, a1, a2, a3, a4, a5, a6));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -265,7 +265,7 @@ _PyTraceEval_14(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_15(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6)
 {
-    PyValue r = _PyRop_SuperLookupExplicit((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6);
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookupExplicit", _PyRop_SuperLookupExplicit(a0, a1, a2, a3, a4, a5, a6));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -284,7 +284,7 @@ _PyTraceEval_15(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_16(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6)
 {
-    PyValue r = _PyRop_SuperLookupExplicitObserved((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6);
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookupExplicitObserved", _PyRop_SuperLookupExplicitObserved(a0, a1, a2, a3, a4, a5, a6));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -303,7 +303,7 @@ _PyTraceEval_16(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_17(PyValueBorrow a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_SuperBuiltinReady(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.SuperBuiltinReady", _PyRop_SuperBuiltinReady(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -319,7 +319,7 @@ _PyTraceEval_17(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_18(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2, PyObject * a3)
 {
-    PyValue r = _PyRop_SuperLookupBuiltin(a0, a1, a2, (void *)a3);
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookupBuiltin", _PyRop_SuperLookupBuiltin(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -338,7 +338,7 @@ _PyTraceEval_18(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_19(PyValueBorrow a0, PyValueBorrow a1, _PyInstr * a2, const _PyFbUnary * a3)
 {
-    int r = _PyRop_ClassifySuper(a0, a1, (void *)a2, (void *)a3);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifySuper", _PyRop_ClassifySuper(a0, a1, a2, a3));
     return (_PyTraceRet){(int64_t)r, 0};
 }
 
@@ -352,7 +352,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_20(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6, uint64_t *out_slot)
 {
     PyValue o;
-    PyValue r = _PyRop_SuperMethod((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6, &o);
+    PyValue r = _PyRop_Extern(0, "obj.SuperMethod", _PyRop_SuperMethod(a0, a1, a2, a3, a4, a5, a6, &o));
     if ((r).bits != 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)(r).bits};
@@ -373,7 +373,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_21(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6, uint64_t *out_slot)
 {
     PyValue o;
-    PyValue r = _PyRop_SuperMethodObserved((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6, &o);
+    PyValue r = _PyRop_Extern(0, "obj.SuperMethodObserved", _PyRop_SuperMethodObserved(a0, a1, a2, a3, a4, a5, a6, &o));
     if ((r).bits != 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)(r).bits};
@@ -394,7 +394,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_22(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6, uint64_t *out_slot)
 {
     PyValue o;
-    PyValue r = _PyRop_SuperMethodExplicit((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6, &o);
+    PyValue r = _PyRop_Extern(0, "obj.SuperMethodExplicit", _PyRop_SuperMethodExplicit(a0, a1, a2, a3, a4, a5, a6, &o));
     if ((r).bits != 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)(r).bits};
@@ -415,7 +415,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_23(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6, uint64_t *out_slot)
 {
     PyValue o;
-    PyValue r = _PyRop_SuperMethodExplicitObserved((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6, &o);
+    PyValue r = _PyRop_Extern(0, "obj.SuperMethodExplicitObserved", _PyRop_SuperMethodExplicitObserved(a0, a1, a2, a3, a4, a5, a6, &o));
     if ((r).bits != 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)(r).bits};
@@ -436,7 +436,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_24(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2, PyObject * a3, uint64_t *out_slot)
 {
     PyValue o;
-    PyValue r = _PyRop_SuperLookupBuiltinMethod(a0, a1, a2, (void *)a3, &o);
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookupBuiltinMethod", _PyRop_SuperLookupBuiltinMethod(a0, a1, a2, a3, &o));
     if ((r).bits != 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)(r).bits};
@@ -457,7 +457,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_25(PyValueBorrow a0, uint32_t a1, uint64_t *out_slot)
 {
     PyValue o;
-    PyValue r = _PyRop_LookupSpecial(a0, a1, &o);
+    PyValue r = _PyRop_Extern(0, "obj.ValueLookupSpecial", _PyRop_LookupSpecial(a0, a1, &o));
     if ((r).bits != 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)(r).bits};
@@ -477,7 +477,7 @@ _PyTraceEval_25(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_26(PyValueBorrow a0, _PyFbCall * a1)
 {
-    _PyRop_RecordCallTarget(a0, (void *)a1);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.RecordCallTarget", _PyRop_RecordCallTarget(a0, a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -488,22 +488,22 @@ _PyTraceEval_26(const uint64_t *args)
 }
 
 Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_27(_PyInterpreterFrame * a0, _PyFbCallee * a1)
+_PyTraceRow_27(_PyInterpreterFrame * a0, const _PyFbCallee * a1)
 {
-    _PyRop_FrameExecInit((void *)a0, (void *)a1);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.FrameExecInit", _PyRop_FrameExecInit(a0, a1));
     return (_PyTraceRet){0, 0};
 }
 
 static _PyTraceRet
 _PyTraceEval_27(const uint64_t *args)
 {
-    return _PyTraceRow_27((_PyInterpreterFrame *)(uintptr_t)args[0], (_PyFbCallee *)(uintptr_t)args[1]);
+    return _PyTraceRow_27((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyFbCallee *)(uintptr_t)args[1]);
 }
 
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_28(_PyInterpreterFrame * a0, PyValue * a1, const _PyIRWord * a2)
 {
-    _PyRop_ReleaseCallable((void *)a0, (void *)a1, (void *)a2);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.ReleaseCallable", _PyRop_ReleaseCallable(a0, a1, a2));
     return (_PyTraceRet){0, 0};
 }
 
@@ -516,7 +516,7 @@ _PyTraceEval_28(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_29(PyThreadState * a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_InitFrameReady((void *)a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.InitFrameReady", _PyRop_InitFrameReady(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -532,7 +532,7 @@ _PyTraceEval_29(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_30(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, const _PyIRWord * a3)
 {
-    _PyInterpreterFrame * r = _PyRop_PushInit((void *)a0, (void *)a1, (void *)a2, (void *)a3);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushInit", _PyRop_PushInit(a0, a1, a2, a3));
     if (r != NULL) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -551,7 +551,7 @@ _PyTraceEval_30(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_31(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, const _PyIRWord * a3)
 {
-    PyValue r = _PyRop_NewGenerator((void *)a0, (void *)a1, (void *)a2, (void *)a3);
+    PyValue r = _PyRop_Extern(0, "call.NewGenerator", _PyRop_NewGenerator(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -570,7 +570,7 @@ _PyTraceEval_31(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_32(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    bool r = _PyRop_PythonTarget((void *)a0, (void *)a1, a2, (void *)a3);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTarget", _PyRop_PythonTarget(a0, a1, a2, a3));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -586,7 +586,7 @@ _PyTraceEval_32(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_33(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, const _PyIRWord * a3)
 {
-    _PyInterpreterFrame * r = _PyRop_PushPython((void *)a0, (void *)a1, (void *)a2, (void *)a3);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPython", _PyRop_PushPython(a0, a1, a2, a3));
     if (r != NULL) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -605,7 +605,7 @@ _PyTraceEval_33(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_34(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    PyValue r = _PyRop_CallNative((void *)a0, (void *)a1, a2, (void *)a3);
+    PyValue r = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -624,7 +624,7 @@ _PyTraceEval_34(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_35(_PyInterpreterFrame * a0, PyValue * a1, const _PyIRWord * a2)
 {
-    _PyRop_RetireFailedArgs((void *)a0, (void *)a1, (void *)a2);
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(a0, a1, a2));
     return (_PyTraceRet){0, 0};
 }
 
@@ -637,7 +637,7 @@ _PyTraceEval_35(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_36(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
 {
-    int r = _PyRop_EndPoll((void *)a0, (void *)a1, (void *)a2);
+    int r = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -659,7 +659,7 @@ _PyTraceEval_36(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_37(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, const _PyIRWord * a4)
 {
-    int r = _PyRop_CallEvent((void *)a0, (void *)a1, (void *)a2, a3, (void *)a4);
+    int r = _PyRop_Extern(0, "call.Event", _PyRop_CallEvent(a0, a1, a2, a3, a4));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -678,7 +678,7 @@ _PyTraceEval_37(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_38(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValue a3)
 {
-    PyValue r = _PyRop_ReturnEvent((void *)a0, (void *)a1, (void *)a2, a3);
+    PyValue r = _PyRop_Extern(0, "frame.ReturnEvent", _PyRop_ReturnEvent(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -697,7 +697,7 @@ _PyTraceEval_38(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_39(_PyInterpreterFrame * a0)
 {
-    bool r = _PyRop_GeneratorFrame((void *)a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.GeneratorFrame", _PyRop_GeneratorFrame(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -713,7 +713,7 @@ _PyTraceEval_39(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_40(_PyInstr * a0, _PyFbCall * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    int r = _PyRop_ClassifyCall((void *)a0, (void *)a1, a2, (void *)a3);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.Classify", _PyRop_ClassifyCall(a0, a1, a2, a3));
     return (_PyTraceRet){(int64_t)r, 0};
 }
 
@@ -726,7 +726,7 @@ _PyTraceEval_40(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_41(PyThreadState * a0)
 {
-    bool r = _PyRop_RecursionClear((void *)a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -742,7 +742,7 @@ _PyTraceEval_41(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_42(PyValueBorrow a0)
 {
-    bool r = _PyRop_CalleeIsType(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsType", _PyRop_CalleeIsType(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -758,7 +758,7 @@ _PyTraceEval_42(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_43(PyValueBorrow a0)
 {
-    bool r = _PyRop_CalleeIsStr(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsStr", _PyRop_CalleeIsStr(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -774,7 +774,7 @@ _PyTraceEval_43(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_44(PyValueBorrow a0)
 {
-    bool r = _PyRop_CalleeIsTuple(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsTuple", _PyRop_CalleeIsTuple(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -790,7 +790,7 @@ _PyTraceEval_44(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_45(PyThreadState * a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_CalleeIsLen((void *)a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsLen", _PyRop_CalleeIsLen(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -806,7 +806,7 @@ _PyTraceEval_45(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_46(PyThreadState * a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_CalleeIsIsinstance((void *)a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsIsinstance", _PyRop_CalleeIsIsinstance(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -822,7 +822,7 @@ _PyTraceEval_46(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_47(PyThreadState * a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_CalleeIsListAppend((void *)a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsListAppend", _PyRop_CalleeIsListAppend(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -838,7 +838,7 @@ _PyTraceEval_47(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_48(PyValueBorrow a0)
 {
-    bool r = _PyRop_BuiltinClass(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsBuiltinClass", _PyRop_BuiltinClass(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -854,7 +854,7 @@ _PyTraceEval_48(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_49(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
 {
-    bool r = _PyRop_BuiltinOCallable((void *)a0, a1, (void *)a2);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsBuiltinO", _PyRop_BuiltinOCallable(a0, a1, a2));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -870,7 +870,7 @@ _PyTraceEval_49(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_50(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
 {
-    bool r = _PyRop_BuiltinFastCallable((void *)a0, a1, (void *)a2);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsBuiltinFast", _PyRop_BuiltinFastCallable(a0, a1, a2));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -886,7 +886,7 @@ _PyTraceEval_50(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_51(PyValueBorrow a0)
 {
-    bool r = _PyRop_BuiltinFastKeywordsCallable(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsBuiltinFastKeywords", _PyRop_BuiltinFastKeywordsCallable(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -902,7 +902,7 @@ _PyTraceEval_51(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_52(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
 {
-    bool r = _PyRop_DescriptorOCallable((void *)a0, a1, (void *)a2);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsDescriptorO", _PyRop_DescriptorOCallable(a0, a1, a2));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -918,7 +918,7 @@ _PyTraceEval_52(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_53(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
 {
-    bool r = _PyRop_DescriptorNoargsCallable((void *)a0, a1, (void *)a2);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsDescriptorNoargs", _PyRop_DescriptorNoargsCallable(a0, a1, a2));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -934,7 +934,7 @@ _PyTraceEval_53(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_54(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
 {
-    bool r = _PyRop_DescriptorFastCallable((void *)a0, a1, (void *)a2);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsDescriptorFast", _PyRop_DescriptorFastCallable(a0, a1, a2));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -950,7 +950,7 @@ _PyTraceEval_54(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_55(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
 {
-    bool r = _PyRop_DescriptorFastKeywordsCallable((void *)a0, a1, (void *)a2);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsDescriptorFastKeywords", _PyRop_DescriptorFastKeywordsCallable(a0, a1, a2));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -966,7 +966,7 @@ _PyTraceEval_55(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_56(_PyInterpreterFrame * a0, const _PyIRWord * a1)
 {
-    bool r = _PyRop_ListReceiver((void *)a0, (void *)a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.ListReceiver", _PyRop_ListReceiver(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -982,7 +982,7 @@ _PyTraceEval_56(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_57(PyValueBorrow a0)
 {
-    PyValue r = _PyRop_CallType1(a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.Type1", _PyRop_CallType1(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -998,7 +998,7 @@ _PyTraceEval_57(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_58(PyValueBorrow a0)
 {
-    PyValue r = _PyRop_CallStr1(a0);
+    PyValue r = _PyRop_Extern(0, "call.Str1", _PyRop_CallStr1(a0));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1017,7 +1017,7 @@ _PyTraceEval_58(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_59(PyValueBorrow a0)
 {
-    PyValue r = _PyRop_CallTuple1(a0);
+    PyValue r = _PyRop_Extern(0, "call.Tuple1", _PyRop_CallTuple1(a0));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1036,7 +1036,7 @@ _PyTraceEval_59(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_60(PyValueBorrow a0)
 {
-    PyValue r = _PyRop_CallLen(a0);
+    PyValue r = _PyRop_Extern(0, "call.Len", _PyRop_CallLen(a0));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1055,7 +1055,7 @@ _PyTraceEval_60(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_61(PyValueBorrow a0, PyValueBorrow a1)
 {
-    PyValue r = _PyRop_CallIsinstance(a0, a1);
+    PyValue r = _PyRop_Extern(0, "call.Isinstance", _PyRop_CallIsinstance(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1074,7 +1074,7 @@ _PyTraceEval_61(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_62(_PyInterpreterFrame * a0, const _PyIRWord * a1)
 {
-    PyValue r = _PyRop_CallListAppend((void *)a0, (void *)a1);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "call.ListAppend", _PyRop_CallListAppend(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1093,7 +1093,7 @@ _PyTraceEval_62(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_63(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    PyValue r = _PyRop_CallBuiltinO((void *)a0, (void *)a1, a2, (void *)a3);
+    PyValue r = _PyRop_Extern(0, "call.BuiltinO", _PyRop_CallBuiltinO(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1112,7 +1112,7 @@ _PyTraceEval_63(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_64(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    PyValue r = _PyRop_CallBuiltinValues((void *)a0, (void *)a1, a2, (void *)a3);
+    PyValue r = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1131,7 +1131,7 @@ _PyTraceEval_64(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_65(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    PyValue r = _PyRop_CallClassValues((void *)a0, (void *)a1, a2, (void *)a3);
+    PyValue r = _PyRop_Extern(0, "call.ClassValues", _PyRop_CallClassValues(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1150,7 +1150,7 @@ _PyTraceEval_65(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_66(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    PyValue r = _PyRop_CallDescriptorValues((void *)a0, (void *)a1, a2, (void *)a3);
+    PyValue r = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1169,7 +1169,7 @@ _PyTraceEval_66(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_67(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    PyValue r = _PyRop_CallDescriptorO((void *)a0, (void *)a1, a2, (void *)a3);
+    PyValue r = _PyRop_Extern(0, "call.DescriptorO", _PyRop_CallDescriptorO(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1188,7 +1188,7 @@ _PyTraceEval_67(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_68(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    PyValue r = _PyRop_CallDescriptorNoargs((void *)a0, (void *)a1, a2, (void *)a3);
+    PyValue r = _PyRop_Extern(0, "call.DescriptorNoargs", _PyRop_CallDescriptorNoargs(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1207,7 +1207,7 @@ _PyTraceEval_68(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_69(PyValueBorrow a0)
 {
-    _PyRop_InitResultError(a0);
+    _PyRop_Extern(_PyHonesty_PYTHON, "call.InitResultError", _PyRop_InitResultError(a0));
     return (_PyTraceRet){0, 0};
 }
 
@@ -1220,7 +1220,7 @@ _PyTraceEval_69(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_70(PyThreadState * a0, _PyInterpreterFrame * a1)
 {
-    _PyRop_RetireFrame((void *)a0, (void *)a1);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireFrame", _PyRop_RetireFrame(a0, a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -1233,7 +1233,7 @@ _PyTraceEval_70(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_71(PyThreadState * a0, _PyInterpreterFrame * a1)
 {
-    bool r = _PyRop_FrameUnobserved((void *)a0, (void *)a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.Unobserved", _PyRop_FrameUnobserved(a0, a1));
     if (r) {
         return (_PyTraceRet){0, 0};
     }
@@ -1252,7 +1252,7 @@ _PyTraceEval_71(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_72(PyThreadState * a0)
 {
-    _PyFinalizerQueue_DrainPending((void *)a0);
+    _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(a0));
     return (_PyTraceRet){0, 0};
 }
 
@@ -1265,7 +1265,7 @@ _PyTraceEval_72(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_73(PyThreadState * a0, _PyInterpreterFrame * a1)
 {
-    _PyRop_RetireFrameEmpty((void *)a0, (void *)a1);
+    _PyRop_Extern(0, "own.RetireFrameEmpty", _PyRop_RetireFrameEmpty(a0, a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -1278,7 +1278,7 @@ _PyTraceEval_73(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_74(PyThreadState * a0, _PyInterpreterFrame * a1)
 {
-    _PyRop_LeaveActivation((void *)a0, (void *)a1);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.LeaveActivation", _PyRop_LeaveActivation(a0, a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -1291,7 +1291,7 @@ _PyTraceEval_74(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_75(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, const _PyIRWord * a3)
 {
-    bool r = _PyRop_PythonTargetHeld((void *)a0, (void *)a1, a2, (void *)a3);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(a0, a1, a2, a3));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -1307,7 +1307,7 @@ _PyTraceEval_75(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_76(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, PyValue a3, const _PyIRWord * a4)
 {
-    _PyInterpreterFrame * r = _PyRop_PushPythonHeld((void *)a0, (void *)a1, (void *)a2, a3, (void *)a4);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonHeld", _PyRop_PushPythonHeld(a0, a1, a2, a3, a4));
     if (r != NULL) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -1326,7 +1326,7 @@ _PyTraceEval_76(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_77(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValue a3, const _PyIRWord * a4)
 {
-    PyValue r = _PyRop_CallNativeObservedHeld((void *)a0, (void *)a1, (void *)a2, a3, (void *)a4);
+    PyValue r = _PyRop_Extern(0, "call.NativeObservedHeld", _PyRop_CallNativeObservedHeld(a0, a1, a2, a3, a4));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1345,7 +1345,7 @@ _PyTraceEval_77(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_78(_PyInterpreterFrame * a0, PyValue * a1, PyValue a2, const _PyIRWord * a3)
 {
-    _PyRop_RetireFailedHeld((void *)a0, (void *)a1, a2, (void *)a3);
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedHeld", _PyRop_RetireFailedHeld(a0, a1, a2, a3));
     return (_PyTraceRet){0, 0};
 }
 
@@ -1358,7 +1358,7 @@ _PyTraceEval_78(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_79(_PyInterpreterFrame * a0, const _PyIRWord * a1)
 {
-    PyValue r = _PyRop_HoldKwargs((void *)a0, (void *)a1);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.HoldKwargs", _PyRop_HoldKwargs(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1374,7 +1374,7 @@ _PyTraceEval_79(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_80(_PyInterpreterFrame * a0, PyValue * a1, PyValue a2, PyValue a3, const _PyIRWord * a4)
 {
-    _PyRop_RetireFailedHeldEx((void *)a0, (void *)a1, a2, a3, (void *)a4);
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedHeldEx", _PyRop_RetireFailedHeldEx(a0, a1, a2, a3, a4));
     return (_PyTraceRet){0, 0};
 }
 
@@ -1387,7 +1387,7 @@ _PyTraceEval_80(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_81(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    PyValue r = _PyRop_StarTuple((void *)a0, (void *)a1, a2, (void *)a3);
+    PyValue r = _PyRop_Extern(0, "call.StarTuple", _PyRop_StarTuple(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1406,7 +1406,7 @@ _PyTraceEval_81(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_82(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, PyValue a3, PyValue a4, PyValue a5, const _PyIRWord * a6, const _PyFbCall * a7)
 {
-    _PyInterpreterFrame * r = _PyRop_PushPythonEx((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6, (void *)a7);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonEx", _PyRop_PushPythonEx(a0, a1, a2, a3, a4, a5, a6, a7));
     if (r != NULL) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -1425,7 +1425,7 @@ _PyTraceEval_82(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_83(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, PyValue a3, PyValue a4, const _PyIRWord * a5)
 {
-    PyValue r = _PyRop_CallNativeEx((void *)a0, (void *)a1, a2, a3, a4, (void *)a5);
+    PyValue r = _PyRop_Extern(0, "call.NativeEx", _PyRop_CallNativeEx(a0, a1, a2, a3, a4, a5));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1444,7 +1444,7 @@ _PyTraceEval_83(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_84(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValue a3, PyValue a4, const _PyIRWord * a5)
 {
-    PyValue r = _PyRop_CallEventEx((void *)a0, (void *)a1, (void *)a2, a3, a4, (void *)a5);
+    PyValue r = _PyRop_Extern(0, "call.EventEx", _PyRop_CallEventEx(a0, a1, a2, a3, a4, a5));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1463,7 +1463,7 @@ _PyTraceEval_84(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_85(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValue a3, PyValue a4, PyValue a5, const _PyIRWord * a6)
 {
-    PyValue r = _PyRop_CallNativeObservedEx((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6);
+    PyValue r = _PyRop_Extern(0, "call.NativeObservedEx", _PyRop_CallNativeObservedEx(a0, a1, a2, a3, a4, a5, a6));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1482,7 +1482,7 @@ _PyTraceEval_85(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_86(_PyInterpreterFrame * a0)
 {
-    bool r = _PyRop_KwargsPending((void *)a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.KwargsPending", _PyRop_KwargsPending(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -1498,7 +1498,7 @@ _PyTraceEval_86(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_87(_PyInterpreterFrame * a0)
 {
-    PyValue r = _PyRop_NewKwargs((void *)a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "call.NewKwargs", _PyRop_NewKwargs(a0));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1517,7 +1517,7 @@ _PyTraceEval_87(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_88(_PyInstr * a0, _PyFbCall * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    int r = _PyRop_ClassifyCallKw((void *)a0, (void *)a1, a2, (void *)a3);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.ClassifyKw", _PyRop_ClassifyCallKw(a0, a1, a2, a3));
     return (_PyTraceRet){(int64_t)r, 0};
 }
 
@@ -1530,7 +1530,7 @@ _PyTraceEval_88(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_89(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3, const _PyFbCall * a4)
 {
-    bool r = _PyRop_PlanFits((void *)a0, (void *)a1, a2, (void *)a3, (void *)a4);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PlanFits", _PyRop_PlanFits(a0, a1, a2, a3, a4));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -1546,7 +1546,7 @@ _PyTraceEval_89(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_90(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, const _PyIRWord * a3, const _PyFbCall * a4)
 {
-    _PyInterpreterFrame * r = _PyRop_PushPlan((void *)a0, (void *)a1, (void *)a2, (void *)a3, (void *)a4);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPlan", _PyRop_PushPlan(a0, a1, a2, a3, a4));
     if (r != NULL) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -1565,7 +1565,7 @@ _PyTraceEval_90(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_91(PyValueBorrow a0)
 {
-    bool r = _PyRop_NotPythonCallable(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.NotPythonCallable", _PyRop_NotPythonCallable(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -1581,7 +1581,7 @@ _PyTraceEval_91(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_92(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, const _PyIRWord * a3, const _PyFbCall * a4)
 {
-    PyValue r = _PyRop_PlanGenerator((void *)a0, (void *)a1, (void *)a2, (void *)a3, (void *)a4);
+    PyValue r = _PyRop_Extern(0, "call.PlanGenerator", _PyRop_PlanGenerator(a0, a1, a2, a3, a4));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1600,7 +1600,7 @@ _PyTraceEval_92(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_93(PyValueBorrow a0)
 {
-    bool r = _PyRop_PyCallableEx(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PyCallableEx", _PyRop_PyCallableEx(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -1616,7 +1616,7 @@ _PyTraceEval_93(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_94(PyValueBorrow a0)
 {
-    bool r = _PyRop_NotPyCallableEx(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.NotPyCallableEx", _PyRop_NotPyCallableEx(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -1632,7 +1632,7 @@ _PyTraceEval_94(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_95(_PyInstr * a0, _PyFbCall * a1, PyValueBorrow a2, const _PyIRWord * a3)
 {
-    int r = _PyRop_ClassifyCallEx((void *)a0, (void *)a1, a2, (void *)a3);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.ClassifyEx", _PyRop_ClassifyCallEx(a0, a1, a2, a3));
     return (_PyTraceRet){(int64_t)r, 0};
 }
 
@@ -1645,7 +1645,7 @@ _PyTraceEval_95(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_96(PyValue a0)
 {
-    PyValue r = _PyRop_MakeCell(a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.MakeCell", _PyRop_MakeCell(a0));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1665,7 +1665,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_97(PyValueBorrow a0)
 {
     PyValue o;
-    bool r = _PyRop_CellGet(a0, &o);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellGet", _PyRop_CellGet(a0, &o));
     if (r) {
         return (_PyTraceRet){0, (uint64_t)(o).bits};
     }
@@ -1684,7 +1684,7 @@ _PyTraceEval_97(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_98(PyValueBorrow a0, PyValue a1)
 {
-    PyValue r = _PyRop_CellSwap(a0, a1);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellSwap", _PyRop_CellSwap(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1700,7 +1700,7 @@ _PyTraceEval_98(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_99(PyValueBorrow a0)
 {
-    PyValue r = _PyRop_CellEmpty(a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellEmpty", _PyRop_CellEmpty(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1716,7 +1716,7 @@ _PyTraceEval_99(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_100(_PyInterpreterFrame * a0, uint16_t a1)
 {
-    _PyRop_UnboundCell((void *)a0, a1);
+    _PyRop_Extern(_PyHonesty_PYTHON, "frame.UnboundCell", _PyRop_UnboundCell(a0, a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -1729,7 +1729,7 @@ _PyTraceEval_100(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_101(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, uint16_t a3)
 {
-    _PyStatusValue r = _PyRop_LoadFromDictCell((void *)a0, (void *)a1, a2, a3);
+    _PyStatusValue r = _PyRop_Extern(0, "obj.LoadFromDictCell", _PyRop_LoadFromDictCell(a0, a1, a2, a3));
     if (r.status > 0) {
         return (_PyTraceRet){0, (uint64_t)r.value.bits};
     }
@@ -1751,7 +1751,7 @@ _PyTraceEval_101(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_102(PyValueBorrow a0)
 {
-    bool r = _PyRop_IsStopIteration(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.IsStopIteration", _PyRop_IsStopIteration(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -1767,7 +1767,7 @@ _PyTraceEval_102(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_103(PyValueBorrow a0)
 {
-    PyValue r = _PyRop_StopIterationValue(a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.StopIterationValue", _PyRop_StopIterationValue(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1783,7 +1783,7 @@ _PyTraceEval_103(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_104(PyValueBorrow a0)
 {
-    bool r = _PyRop_IsStopAsyncIteration(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.IsStopAsyncIteration", _PyRop_IsStopAsyncIteration(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -1799,7 +1799,7 @@ _PyTraceEval_104(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_105(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
 {
-    int r = _PyRop_EndAsyncForEvent((void *)a0, (void *)a1, (void *)a2);
+    int r = _PyRop_Extern(0, "frame.EndAsyncForEvent", _PyRop_EndAsyncForEvent(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -1821,7 +1821,7 @@ _PyTraceEval_105(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_106(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    PyValue r = _PyRop_WithExitCall(a0, a1, a2);
+    PyValue r = _PyRop_Extern(0, "frame.WithExitCall", _PyRop_WithExitCall(a0, a1, a2));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1840,7 +1840,7 @@ _PyTraceEval_106(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_107(PyValueBorrow a0, PyValueBorrow a1)
 {
-    PyValue r = _PyRop_WithExitBound(a0, a1);
+    PyValue r = _PyRop_Extern(0, "frame.WithExitBound", _PyRop_WithExitBound(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -1859,7 +1859,7 @@ _PyTraceEval_107(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_108(PyTupleObject * a0)
 {
-    _PyRop_TupleTrack((void *)a0);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.TupleTrack", _PyRop_TupleTrack(a0));
     return (_PyTraceRet){0, 0};
 }
 
@@ -1872,7 +1872,7 @@ _PyTraceEval_108(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_109(PyValueBorrow a0, PyValue a1)
 {
-    int r = _PyRop_SetAdd(a0, a1);
+    int r = _PyRop_Extern(0, "obj.SetAdd", _PyRop_SetAdd(a0, a1));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -1891,7 +1891,7 @@ _PyTraceEval_109(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_110(PyValueBorrow a0, PyValue a1, PyValue a2)
 {
-    int r = _PyRop_DictPut(a0, a1, a2);
+    int r = _PyRop_Extern(0, "obj.DictPut", _PyRop_DictPut(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -1910,7 +1910,7 @@ _PyTraceEval_110(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_111(PyValueBorrow a0, PyValueBorrow a1)
 {
-    int r = _PyRop_ListExtend(a0, a1);
+    int r = _PyRop_Extern(0, "obj.ListExtend", _PyRop_ListExtend(a0, a1));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -1929,7 +1929,7 @@ _PyTraceEval_111(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_112(PyValueBorrow a0, PyValueBorrow a1)
 {
-    int r = _PyRop_SetUnion(a0, a1);
+    int r = _PyRop_Extern(0, "obj.SetUnion", _PyRop_SetUnion(a0, a1));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -1948,7 +1948,7 @@ _PyTraceEval_112(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_113(PyValueBorrow a0, PyValueBorrow a1)
 {
-    int r = _PyRop_DictOverlay(a0, a1);
+    int r = _PyRop_Extern(0, "obj.DictOverlay", _PyRop_DictOverlay(a0, a1));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -1967,7 +1967,7 @@ _PyTraceEval_113(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_114(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    int r = _PyRop_MergeKeywords(a0, a1, a2);
+    int r = _PyRop_Extern(0, "obj.MergeUnique", _PyRop_MergeKeywords(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -1987,7 +1987,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_115(PyValueBorrow a0, Py_ssize_t a1)
 {
     _PyRopItems o;
-    int r = _PyRop_UnpackIterable(a0, a1, &o);
+    int r = _PyRop_Extern(0, "obj.UnpackIterable", _PyRop_UnpackIterable(a0, a1, &o));
     if (r == 0) {
         if (o.hold != NULL) {
             return (_PyTraceRet){2, (uint64_t)PyValue_FromObjectSteal(o.hold).bits};
@@ -2009,7 +2009,7 @@ _PyTraceEval_115(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_116(PyTupleObject * a0, Py_ssize_t a1)
 {
-    _PyRopItems r = _PyRop_TupleSpan((void *)a0, a1);
+    _PyRopItems r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.TupleSpan", _PyRop_TupleSpan(a0, a1));
     if (r.hold == NULL) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)r.items};
     }
@@ -2025,7 +2025,7 @@ _PyTraceEval_116(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_117(PyListObject * a0, Py_ssize_t a1)
 {
-    _PyRopItems r = _PyRop_ListSpan((void *)a0, a1);
+    _PyRopItems r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListSpan", _PyRop_ListSpan(a0, a1));
     if (r.hold == NULL) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)r.items};
     }
@@ -2041,7 +2041,7 @@ _PyTraceEval_117(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_118(PyValueBorrow a0, Py_ssize_t a1)
 {
-    _PyRopItems r = _PyRop_TupleItemsHeld(a0, a1);
+    _PyRopItems r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.TupleItemsHeld", _PyRop_TupleItemsHeld(a0, a1));
     if (r.hold == NULL) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)r.items};
     }
@@ -2058,7 +2058,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_119(PyValueBorrow a0, Py_ssize_t a1)
 {
     _PyRopItems o;
-    int r = _PyRop_ListCopyItems(a0, a1, &o);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListCopyItems", _PyRop_ListCopyItems(a0, a1, &o));
     if (r == 0) {
         if (o.hold != NULL) {
             return (_PyTraceRet){3, (uint64_t)PyValue_FromObjectSteal(o.hold).bits};
@@ -2084,7 +2084,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_120(PyValueBorrow a0, uint16_t a1)
 {
     _PyRopItems o;
-    int r = _PyRop_UnpackStar(a0, a1, &o);
+    int r = _PyRop_Extern(0, "obj.UnpackStar", _PyRop_UnpackStar(a0, a1, &o));
     if (r == 0) {
         if (o.hold != NULL) {
             return (_PyTraceRet){2, (uint64_t)PyValue_FromObjectSteal(o.hold).bits};
@@ -2106,7 +2106,7 @@ _PyTraceEval_120(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_121(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
 {
-    _PyRop_ReraisePending((void *)a0, (void *)a1, (void *)a2);
+    _PyRop_Extern(0, "frame.ReraisePending", _PyRop_ReraisePending(a0, a1, a2));
     return (_PyTraceRet){0, 0};
 }
 
@@ -2119,7 +2119,7 @@ _PyTraceEval_121(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_122(_PyInterpreterFrame * a0, PyValueBorrow a1)
 {
-    _PyRop_SetOrigin((void *)a0, a1);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SetOrigin", _PyRop_SetOrigin(a0, a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -2132,7 +2132,7 @@ _PyTraceEval_122(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_123(_PyInterpreterFrame * a0, PyValue * a1)
 {
-    _PyRop_RetireFailedOperand((void *)a0, (void *)a1);
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedOperand", _PyRop_RetireFailedOperand(a0, a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -2145,7 +2145,7 @@ _PyTraceEval_123(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_124(PyThreadState * a0, PyValueBorrow a1)
 {
-    PyValue r = _PyRop_SwapHandled((void *)a0, a1);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.SwapHandled", _PyRop_SwapHandled(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2161,7 +2161,7 @@ _PyTraceEval_124(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_125(PyThreadState * a0, PyValue a1)
 {
-    _PyRop_RestoreHandled((void *)a0, a1);
+    _PyRop_Extern(0, "obj.RestoreHandled", _PyRop_RestoreHandled(a0, a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -2174,7 +2174,7 @@ _PyTraceEval_125(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_126(PyThreadState * a0, PyValueBorrow a1)
 {
-    int r = _PyRop_CheckExceptType((void *)a0, a1);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.CheckExceptType", _PyRop_CheckExceptType(a0, a1));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -2193,7 +2193,7 @@ _PyTraceEval_126(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_127(PyValueBorrow a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_ExceptionMatches(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExceptionMatches", _PyRop_ExceptionMatches(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -2209,7 +2209,7 @@ _PyTraceEval_127(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_128(PyThreadState * a0, PyValueBorrow a1)
 {
-    int r = _PyRop_CheckExceptStarType((void *)a0, a1);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.CheckExceptStarType", _PyRop_CheckExceptStarType(a0, a1));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -2229,7 +2229,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_129(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, PyValue a3, uint64_t *out_slot)
 {
     PyValue o;
-    PyValue r = _PyRop_GroupMatch((void *)a0, (void *)a1, a2, a3, &o);
+    PyValue r = _PyRop_Extern(0, "obj.GroupMatch", _PyRop_GroupMatch(a0, a1, a2, a3, &o));
     if ((r).bits != 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)(r).bits};
@@ -2249,7 +2249,7 @@ _PyTraceEval_129(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_130(PyThreadState * a0, uint32_t a1, PyValue a2)
 {
-    PyValue r = _PyRop_IntrinsicUnary((void *)a0, a1, a2);
+    PyValue r = _PyRop_Extern(0, "obj.IntrinsicUnary", _PyRop_IntrinsicUnary(a0, a1, a2));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2268,7 +2268,7 @@ _PyTraceEval_130(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_131(PyThreadState * a0, PyValue a1)
 {
-    PyValue r = _PyRop_IntrinsicImportStar((void *)a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.IntrinsicImportStar", _PyRop_IntrinsicImportStar(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2287,7 +2287,7 @@ _PyTraceEval_131(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_132(PyThreadState * a0, PyValue a1)
 {
-    PyValue r = _PyRop_IntrinsicStopIteration((void *)a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.IntrinsicStopiteration", _PyRop_IntrinsicStopIteration(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2306,7 +2306,7 @@ _PyTraceEval_132(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_133(PyThreadState * a0, uint32_t a1, PyValue a2, PyValue a3)
 {
-    PyValue r = _PyRop_IntrinsicBinary((void *)a0, a1, a2, a3);
+    PyValue r = _PyRop_Extern(0, "obj.IntrinsicBinary", _PyRop_IntrinsicBinary(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2325,7 +2325,7 @@ _PyTraceEval_133(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_134(PyThreadState * a0, uint32_t a1, PyValue a2, PyValue a3)
 {
-    PyValue r = _PyRop_IntrinsicAttr((void *)a0, a1, a2, a3);
+    PyValue r = _PyRop_Extern(0, "obj.IntrinsicAttr", _PyRop_IntrinsicAttr(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2344,7 +2344,7 @@ _PyTraceEval_134(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_135(PyValueBorrow a0, PyObject * a1)
 {
-    PyValue r = _PyValue_GetAttr(a0, (void *)a1);
+    PyValue r = _PyRop_Extern(0, "obj.ValueGetattr", _PyValue_GetAttr(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2363,7 +2363,7 @@ _PyTraceEval_135(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_136(PyValueBorrow a0, _PyInstr * a1, _PyFbAttr * a2, PyObject * a3, _PyAttrRecipe *out_slot)
 {
-    int r = _PyAttr_ClassifyGetAttr(a0, (void *)a1, (void *)a2, (void *)a3, out_slot);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetattr", _PyAttr_ClassifyGetAttr(a0, a1, a2, a3, out_slot));
     return (_PyTraceRet){(int64_t)r, (uint64_t)(uintptr_t)out_slot};
 }
 
@@ -2376,7 +2376,7 @@ _PyTraceEval_136(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_137(_PyInstr * a0, const _PyFbAttr * a1)
 {
-    bool r = _PyAttr_PolyShapeReady((void *)a0, (void *)a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyShapeReady", _PyAttr_PolyShapeReady(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -2392,7 +2392,7 @@ _PyTraceEval_137(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_138(const _PyAttrRecipe *a0, PyValueBorrow a1)
 {
-    PyValue r = _PyAttr_GetSetRead(*a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.ValueGetsetRead", _PyAttr_GetSetRead(*a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2411,7 +2411,7 @@ _PyTraceEval_138(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_139(PyThreadState * a0, const _PyAttrRecipe *a1)
 {
-    bool r = _PyAttr_FrameReady((void *)a0, *a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.AttrFrameReady", _PyAttr_FrameReady(a0, *a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -2427,7 +2427,7 @@ _PyTraceEval_139(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_140(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, const _PyAttrRecipe *a3)
 {
-    _PyInterpreterFrame * r = _PyAttr_PushProperty((void *)a0, (void *)a1, a2, *a3);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushProperty", _PyAttr_PushProperty(a0, a1, a2, *a3));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -2443,7 +2443,7 @@ _PyTraceEval_140(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_141(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, PyObject * a3, const _PyAttrRecipe *a4)
 {
-    _PyInterpreterFrame * r = _PyAttr_PushGetattribute((void *)a0, (void *)a1, a2, (void *)a3, *a4);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushGetattribute", _PyAttr_PushGetattribute(a0, a1, a2, a3, *a4));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -2459,7 +2459,7 @@ _PyTraceEval_141(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_142(PyThreadState * a0, PyValueBorrow a1, PyObject * a2)
 {
-    bool r = _PyAttr_FrameClaimable((void *)a0, a1, (void *)a2);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AttrFrameClaimable", _PyAttr_FrameClaimable(a0, a1, a2));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -2475,7 +2475,7 @@ _PyTraceEval_142(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_143(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, PyObject * a3)
 {
-    _PyInterpreterFrame * r = _PyAttr_PushFrame((void *)a0, (void *)a1, a2, (void *)a3);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushAttrFrame", _PyAttr_PushFrame(a0, a1, a2, a3));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -2491,7 +2491,7 @@ _PyTraceEval_143(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_144(_PyInterpreterFrame * a0, const _PyFbAttr * a1, PyObject * a2, _PyAttrRecipe *out_slot)
 {
-    bool r = _PyAttr_PolyShape((void *)a0, (void *)a1, (void *)a2, out_slot);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyShape", _PyAttr_PolyShape(a0, a1, a2, out_slot));
     if (r) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)out_slot};
     }
@@ -2510,7 +2510,7 @@ _PyTraceEval_144(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_145(const _PyAttrRecipe *a0)
 {
-    PyValueBorrow r = _PyAttr_ClassMethodFunction(*a0);
+    PyValueBorrow r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ClassmethodFunction", _PyAttr_ClassMethodFunction(*a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2526,7 +2526,7 @@ _PyTraceEval_145(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_146(_PyInterpreterFrame * a0, const _PyFbAttr * a1, PyObject * a2, _PyAttrRecipe *out_slot)
 {
-    bool r = _PyAttr_PolyMethod((void *)a0, (void *)a1, (void *)a2, out_slot);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyMethod", _PyAttr_PolyMethod(a0, a1, a2, out_slot));
     if (r) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)out_slot};
     }
@@ -2546,7 +2546,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_147(PyValueBorrow a0, PyObject * a1, uint64_t *out_slot)
 {
     PyValue o;
-    PyValue r = _PyAttr_GetMethod(a0, (void *)a1, &o);
+    PyValue r = _PyRop_Extern(0, "obj.ValueGetmethod", _PyAttr_GetMethod(a0, a1, &o));
     if ((r).bits != 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)(r).bits};
@@ -2566,7 +2566,7 @@ _PyTraceEval_147(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_148(PyValueBorrow a0, _PyInstr * a1, _PyFbAttr * a2, PyObject * a3, _PyAttrRecipe *out_slot)
 {
-    int r = _PyAttr_ClassifyGetMethod(a0, (void *)a1, (void *)a2, (void *)a3, out_slot);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetmethod", _PyAttr_ClassifyGetMethod(a0, a1, a2, a3, out_slot));
     return (_PyTraceRet){(int64_t)r, (uint64_t)(uintptr_t)out_slot};
 }
 
@@ -2579,7 +2579,7 @@ _PyTraceEval_148(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_149(_PyInstr * a0, const _PyFbAttr * a1)
 {
-    bool r = _PyAttr_PolyMethodReady((void *)a0, (void *)a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyMethodReady", _PyAttr_PolyMethodReady(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -2595,7 +2595,7 @@ _PyTraceEval_149(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_150(PyValueBorrow a0, PyValueBorrow a1)
 {
-    PyValue r = _PyRop_Subscript(a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.Subscript", _PyRop_Subscript(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2614,7 +2614,7 @@ _PyTraceEval_150(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_151(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    int r = _PyRop_SetItem(a0, a1, a2);
+    int r = _PyRop_Extern(0, "obj.ValueSetItem", _PyRop_SetItem(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -2633,7 +2633,7 @@ _PyTraceEval_151(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_152(PyValueBorrow a0, PyValueBorrow a1)
 {
-    int r = _PyRop_DelItem(a0, a1);
+    int r = _PyRop_Extern(0, "obj.ValueDelItem", _PyRop_DelItem(a0, a1));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -2652,7 +2652,7 @@ _PyTraceEval_152(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_153(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    PyValue r = _PyRop_BinarySlice(a0, a1, a2);
+    PyValue r = _PyRop_Extern(0, "obj.ValueBinarySlice", _PyRop_BinarySlice(a0, a1, a2));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2671,7 +2671,7 @@ _PyTraceEval_153(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_154(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2, PyValueBorrow a3)
 {
-    int r = _PyRop_StoreSlice(a0, a1, a2, a3);
+    int r = _PyRop_Extern(0, "obj.ValueStoreSlice", _PyRop_StoreSlice(a0, a1, a2, a3));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -2690,7 +2690,7 @@ _PyTraceEval_154(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_155(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, PyValue a3)
 {
-    _PyInterpreterFrame * r = _PyRop_PushGetItem((void *)a0, (void *)a1, a2, a3);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushGetitem", _PyRop_PushGetItem(a0, a1, a2, a3));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -2706,7 +2706,7 @@ _PyTraceEval_155(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_156(PyValueBorrow a0)
 {
-    bool r = PyValue_IsInlineInt(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -2722,7 +2722,7 @@ _PyTraceEval_156(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_157(PyValueBorrow a0)
 {
-    bool r = _PyRop_CompactAsciiStr(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CompactAsciiStr", _PyRop_CompactAsciiStr(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -2738,7 +2738,7 @@ _PyTraceEval_157(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_158(PyValueBorrow a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_StrInBounds(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.StrInBounds", _PyRop_StrInBounds(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -2754,7 +2754,7 @@ _PyTraceEval_158(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_159(PyValueBorrow a0, PyValueBorrow a1)
 {
-    PyValueBorrow r = _PyRop_AsciiChar(a0, a1);
+    PyValueBorrow r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AsciiChar", _PyRop_AsciiChar(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2770,7 +2770,7 @@ _PyTraceEval_159(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_160(PyValueBorrow a0, PyValueBorrow a1)
 {
-    PyValueBorrow r = _PyRop_UnicodeAsciiChar(a0, a1);
+    PyValueBorrow r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.UnicodeAsciiChar", _PyRop_UnicodeAsciiChar(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2786,7 +2786,7 @@ _PyTraceEval_160(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_161(PyValueBorrow a0)
 {
-    bool r = _PyRop_DictSubscriptSlot(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.DictSubscriptSlot", _PyRop_DictSubscriptSlot(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -2802,7 +2802,7 @@ _PyTraceEval_161(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_162(PyValueBorrow a0)
 {
-    bool r = _PyRop_DictAssignSlot(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.DictAssignSlot", _PyRop_DictAssignSlot(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -2819,7 +2819,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_163(PyValueBorrow a0, PyValueBorrow a1)
 {
     PyValue o;
-    bool r = _PyRop_DictFirstProbe(a0, a1, &o);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.DictFirstProbe", _PyRop_DictFirstProbe(a0, a1, &o));
     if (r) {
         return (_PyTraceRet){0, (uint64_t)(o).bits};
     }
@@ -2838,7 +2838,7 @@ _PyTraceEval_163(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_164(PyValueBorrow a0, PyValueBorrow a1)
 {
-    PyValue r = _PyRop_ListSlice(a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.ListSlice", _PyRop_ListSlice(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -2857,7 +2857,7 @@ _PyTraceEval_164(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_165(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    int r = _PyRop_DictStore(a0, a1, a2);
+    int r = _PyRop_Extern(0, "obj.DictStore", _PyRop_DictStore(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -2876,7 +2876,7 @@ _PyTraceEval_165(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_166(_PyFbBinary * a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    int r = _PyRop_ClassifyGetItem((void *)a0, a1, a2);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetitem", _PyRop_ClassifyGetItem(a0, a1, a2));
     return (_PyTraceRet){(int64_t)r, 0};
 }
 
@@ -2889,7 +2889,7 @@ _PyTraceEval_166(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_167(_PyFbBinary * a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    int r = _PyRop_ClassifySetItem((void *)a0, a1, a2);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifySetitem", _PyRop_ClassifySetItem(a0, a1, a2));
     return (_PyTraceRet){(int64_t)r, 0};
 }
 
@@ -2902,7 +2902,7 @@ _PyTraceEval_167(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_168(_PyInterpreterFrame * a0, PyValueBorrow a1, uint32_t a2)
 {
-    _PyStatusValue r = _PyRop_OpenIter((void *)a0, a1, a2);
+    _PyStatusValue r = _PyRop_Extern(0, "obj.OpenIter", _PyRop_OpenIter(a0, a1, a2));
     if (r.status == 0) {
         return (_PyTraceRet){0, (uint64_t)r.value.bits};
     }
@@ -2925,7 +2925,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_169(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, PyValueBorrow a3, uint64_t *out_slot)
 {
     PyValue o;
-    _PyStatusValue r = _PyRop_ForIterStep((void *)a0, (void *)a1, a2, a3, &o);
+    _PyStatusValue r = _PyRop_Extern(0, "obj.GenericStep", _PyRop_ForIterStep(a0, a1, a2, a3, &o));
     if (r.status > 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)r.value.bits};
@@ -2948,7 +2948,7 @@ _PyTraceEval_169(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_170(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2)
 {
-    _PyInterpreterFrame * r = _PyRop_EnterForGenerator((void *)a0, (void *)a1, a2);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "frame.EnterForGenerator", _PyRop_EnterForGenerator(a0, a1, a2));
     if (r != NULL) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -2967,7 +2967,7 @@ _PyTraceEval_170(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_171(PyThreadState * a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_ClaimForGenerator((void *)a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.ClaimForGenerator", _PyRop_ClaimForGenerator(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -2983,7 +2983,7 @@ _PyTraceEval_171(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_172(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2)
 {
-    _PyInterpreterFrame * r = _PyRop_EnterForClaimed((void *)a0, (void *)a1, a2);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.EnterForClaimed", _PyRop_EnterForClaimed(a0, a1, a2));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -2999,7 +2999,7 @@ _PyTraceEval_172(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_173(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValue a4)
 {
-    int r = _PyRop_StopIterationEvent((void *)a0, (void *)a1, (void *)a2, a3, a4);
+    int r = _PyRop_Extern(0, "frame.StopIterationEvent", _PyRop_StopIterationEvent(a0, a1, a2, a3, a4));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -3021,7 +3021,7 @@ _PyTraceEval_173(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_174(PyValueBorrow a0)
 {
-    bool r = _PyRop_IterByIndex(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.IterByIndex", _PyRop_IterByIndex(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3037,7 +3037,7 @@ _PyTraceEval_174(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_175(PyValueBorrow a0)
 {
-    bool r = _PyRop_IterSelf(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.IterSelf", _PyRop_IterSelf(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3053,7 +3053,7 @@ _PyTraceEval_175(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_176(PyValueBorrow a0)
 {
-    bool r = _PyRop_ExactRangeIter(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactRangeIter", _PyRop_ExactRangeIter(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3069,7 +3069,7 @@ _PyTraceEval_176(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_177(PyValueBorrow a0)
 {
-    bool r = _PyRop_CursorIsVacant(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.CursorIsVacant", _PyRop_CursorIsVacant(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3085,7 +3085,7 @@ _PyTraceEval_177(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_178(PyValueBorrow a0)
 {
-    bool r = _PyRop_ExactGeneratorIter(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactGeneratorIter", _PyRop_ExactGeneratorIter(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3101,7 +3101,7 @@ _PyTraceEval_178(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_179(PyValueBorrow a0)
 {
-    bool r = _PyRop_HasIternextValue(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.HasIternextValue", _PyRop_HasIternextValue(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3118,7 +3118,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_180(PyValueBorrow a0, PyValueBorrow a1, uint64_t *out_slot)
 {
     PyValue o;
-    _PyStatusValue r = _PyRop_IndexedStep(a0, a1, &o);
+    _PyStatusValue r = _PyRop_Extern(0, "obj.IndexedStep", _PyRop_IndexedStep(a0, a1, &o));
     if (r.status > 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)r.value.bits};
@@ -3141,7 +3141,7 @@ _PyTraceEval_180(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_181(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2)
 {
-    _PyStatusValue r = _PyRop_SlotStep((void *)a0, (void *)a1, a2);
+    _PyStatusValue r = _PyRop_Extern(0, "obj.SlotStep", _PyRop_SlotStep(a0, a1, a2));
     if (r.status == 0) {
         return (_PyTraceRet){0, (uint64_t)r.value.bits};
     }
@@ -3163,7 +3163,7 @@ _PyTraceEval_181(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_182(PyValueBorrow a0)
 {
-    _PyStatusValue r = _PyRop_EnumerateListStep(a0);
+    _PyStatusValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.EnumerateListStep", _PyRop_EnumerateListStep(a0));
     if (r.status > 0) {
         return (_PyTraceRet){0, (uint64_t)r.value.bits};
     }
@@ -3185,7 +3185,7 @@ _PyTraceEval_182(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_183(PyValueBorrow a0)
 {
-    bool r = _PyRop_ValidateGenMethod(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ValidateGenMethod", _PyRop_ValidateGenMethod(a0));
     if (r) {
         return (_PyTraceRet){0, 0};
     }
@@ -3204,7 +3204,7 @@ _PyTraceEval_183(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_184(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2)
 {
-    PyValue r = _PyRop_NewIterGenerator((void *)a0, (void *)a1, a2);
+    PyValue r = _PyRop_Extern(0, "obj.NewIterGenerator", _PyRop_NewIterGenerator(a0, a1, a2));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -3223,7 +3223,7 @@ _PyTraceEval_184(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_185(PyValue a0)
 {
-    _PyRop_CloseCompletedReceiver(a0);
+    _PyRop_Extern(0, "own.CloseCompletedReceiver", _PyRop_CloseCompletedReceiver(a0));
     return (_PyTraceRet){0, 0};
 }
 
@@ -3236,7 +3236,7 @@ _PyTraceEval_185(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_186(bool a0, bool a1)
 {
-    bool r = _PyRop_SameBool(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SameBool", _PyRop_SameBool(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3252,7 +3252,7 @@ _PyTraceEval_186(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_187(Py_ssize_t a0, Py_ssize_t a1)
 {
-    Py_ssize_t r = _PyRop_FoldFromEnd(a0, a1);
+    Py_ssize_t r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3269,7 +3269,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_188(int64_t a0, int64_t a1)
 {
     int64_t o;
-    bool r = _PyRop_SubScaled(a0, a1, &o);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SubChecked", _PyRop_SubScaled(a0, a1, &o));
     if (!r) {
         return (_PyTraceRet){0, (uint64_t)(o)};
     }
@@ -3289,7 +3289,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_189(int64_t a0, int64_t a1)
 {
     int64_t o;
-    int r = _PyRop_MulScaled(a0, a1, &o);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.MulChecked", _PyRop_MulScaled(a0, a1, &o));
     return (_PyTraceRet){(int64_t)r, (uint64_t)(o)};
 }
 
@@ -3303,7 +3303,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_190(int64_t a0)
 {
     int64_t o;
-    bool r = _PyRop_NegScaled(a0, &o);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.NegChecked", _PyRop_NegScaled(a0, &o));
     if (!r) {
         return (_PyTraceRet){0, (uint64_t)(o)};
     }
@@ -3323,7 +3323,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_191(int64_t a0, int64_t a1)
 {
     int64_t o;
-    int r = _PyRop_LshiftScaled(a0, a1, &o);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.LshiftChecked", _PyRop_LshiftScaled(a0, a1, &o));
     return (_PyTraceRet){(int64_t)r, (uint64_t)(o)};
 }
 
@@ -3337,7 +3337,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_192(int64_t a0, int64_t a1)
 {
     int64_t o;
-    int r = _PyRop_RshiftScaled(a0, a1, &o);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.RshiftScaled", _PyRop_RshiftScaled(a0, a1, &o));
     return (_PyTraceRet){(int64_t)r, (uint64_t)(o)};
 }
 
@@ -3351,7 +3351,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_193(int64_t a0, int64_t a1)
 {
     int64_t o;
-    int r = _PyRop_FloorDivScaled(a0, a1, &o);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FloorDivChecked", _PyRop_FloorDivScaled(a0, a1, &o));
     return (_PyTraceRet){(int64_t)r, (uint64_t)(o)};
 }
 
@@ -3365,7 +3365,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_194(int64_t a0, int64_t a1)
 {
     int64_t o;
-    int r = _PyRop_ModScaled(a0, a1, &o);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.ModScaled", _PyRop_ModScaled(a0, a1, &o));
     return (_PyTraceRet){(int64_t)r, (uint64_t)(o)};
 }
 
@@ -3378,7 +3378,7 @@ _PyTraceEval_194(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_195(int64_t a0)
 {
-    double r = _PyRop_IntToDouble(a0);
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.IntToDouble", _PyRop_IntToDouble(a0));
     if (1) {
         return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
     }
@@ -3394,7 +3394,7 @@ _PyTraceEval_195(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_196(double a0, double a1)
 {
-    double r = _PyRop_SubDoubles(a0, a1);
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SubDoubles", _PyRop_SubDoubles(a0, a1));
     if (1) {
         return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
     }
@@ -3410,7 +3410,7 @@ _PyTraceEval_196(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_197(double a0, double a1)
 {
-    double r = _PyRop_MulDoubles(a0, a1);
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.MulDoubles", _PyRop_MulDoubles(a0, a1));
     if (1) {
         return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
     }
@@ -3427,7 +3427,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_198(double a0, double a1)
 {
     double o;
-    int r = _PyRop_DivDoubles(a0, a1, &o);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.DivDoubles", _PyRop_DivDoubles(a0, a1, &o));
     return (_PyTraceRet){(int64_t)r, _PyTrace_DoubleBits(o)};
 }
 
@@ -3440,7 +3440,7 @@ _PyTraceEval_198(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_199(double a0)
 {
-    double r = _PyRop_NegDouble(a0);
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.NegDouble", _PyRop_NegDouble(a0));
     if (1) {
         return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
     }
@@ -3456,7 +3456,7 @@ _PyTraceEval_199(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_200(double a0, double a1)
 {
-    bool r = _PyRop_EqDoubles(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.EqDoubles", _PyRop_EqDoubles(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3472,7 +3472,7 @@ _PyTraceEval_200(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_201(double a0, double a1)
 {
-    bool r = _PyRop_LtDoubles(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.LtDoubles", _PyRop_LtDoubles(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3488,7 +3488,7 @@ _PyTraceEval_201(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_202(double a0, double a1)
 {
-    bool r = _PyRop_LeDoubles(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.LeDoubles", _PyRop_LeDoubles(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3504,7 +3504,7 @@ _PyTraceEval_202(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_203(double a0)
 {
-    bool r = _PyRop_DoubleNonzero(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.DoubleNonzero", _PyRop_DoubleNonzero(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3520,7 +3520,7 @@ _PyTraceEval_203(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_204(PyValueBorrow a0, PyValueBorrow a1)
 {
-    PyValue r = _PyRop_ConcatText(a0, a1);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "arith.ConcatText", _PyRop_ConcatText(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -3539,7 +3539,7 @@ _PyTraceEval_204(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_205(const _PyFbBinary * a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    bool r = _PyRop_ExtensionApplies((void *)a0, a1, a2);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ExtensionApplies", _PyRop_ExtensionApplies(a0, a1, a2));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3555,7 +3555,7 @@ _PyTraceEval_205(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_206(_PyFbBinary * a0, uint32_t a1, PyValueBorrow a2, PyValueBorrow a3)
 {
-    bool r = _PyRop_FindExtension((void *)a0, a1, a2, a3);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindExtension", _PyRop_FindExtension(a0, a1, a2, a3));
     if (r) {
         return (_PyTraceRet){0, 0};
     }
@@ -3574,7 +3574,7 @@ _PyTraceEval_206(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_207(PyValueBorrow a0)
 {
-    bool r = PyValue_IsNone(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsNone", PyValue_IsNone(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3590,7 +3590,7 @@ _PyTraceEval_207(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_208(void)
 {
-    IR_MARK_DEPARTURE();
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.MarkDeparture", IR_MARK_DEPARTURE());
     return (_PyTraceRet){0, 0};
 }
 
@@ -3603,7 +3603,7 @@ _PyTraceEval_208(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_209(_PyFbHeader * a0)
 {
-    bool r = _PyFb_TickQuiet((void *)a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(a0));
     if (r) {
         return (_PyTraceRet){0, 0};
     }
@@ -3622,7 +3622,7 @@ _PyTraceEval_209(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_210(_PyFbHeader * a0)
 {
-    _PyRop_Backoff((void *)a0);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Backoff", _PyRop_Backoff(a0));
     return (_PyTraceRet){0, 0};
 }
 
@@ -3635,7 +3635,7 @@ _PyTraceEval_210(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_211(_PyInstr * a0, _PyFbHeader * a1, int a2)
 {
-    int r = _PyRop_Install((void *)a0, (void *)a1, a2);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(a0, a1, a2));
     if (r > 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -3657,7 +3657,7 @@ _PyTraceEval_211(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_212(PyValueBorrow a0, PyValue a1)
 {
-    int r = _PyRop_ListAppend(a0, a1);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend(a0, a1));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -3676,7 +3676,7 @@ _PyTraceEval_212(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_213(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3)
 {
-    _PyRop_RestoreException((void *)a0, (void *)a1, (void *)a2, a3);
+    _PyRop_Extern(0, "frame.RestoreException", _PyRop_RestoreException(a0, a1, a2, a3));
     return (_PyTraceRet){0, 0};
 }
 
@@ -3689,7 +3689,7 @@ _PyTraceEval_213(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_214(double a0)
 {
-    PyValue r = PyValue_FromDouble(a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -3705,7 +3705,7 @@ _PyTraceEval_214(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_215(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, bool a3)
 {
-    int r = _PyRop_BranchEvent((void *)a0, (void *)a1, (void *)a2, a3);
+    int r = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(a0, a1, a2, a3));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -3727,7 +3727,7 @@ _PyTraceEval_215(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_216(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
 {
-    int r = _PyRop_Poll((void *)a0, (void *)a1, (void *)a2);
+    int r = _PyRop_Extern(0, "frame.Poll", _PyRop_Poll(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -3749,7 +3749,7 @@ _PyTraceEval_216(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_217(const _PyIRWord * a0)
 {
-    bool r = _PyRop_CallHasSelf((void *)a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3765,7 +3765,7 @@ _PyTraceEval_217(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_218(_PyInterpreterFrame * a0, const _PyIRWord * a1)
 {
-    PyValueBorrow r = _PyRop_CallSelfOperand((void *)a0, (void *)a1);
+    PyValueBorrow r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -3779,9 +3779,9 @@ _PyTraceEval_218(const uint64_t *args)
 }
 
 Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_219(PyDictObject * a0)
+_PyTraceRow_219(const PyDictObject * a0)
 {
-    bool r = _PyDict_ReadableUnlocked((void *)a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.DictReadableUnlocked", _PyDict_ReadableUnlocked(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3791,13 +3791,13 @@ _PyTraceRow_219(PyDictObject * a0)
 static _PyTraceRet
 _PyTraceEval_219(const uint64_t *args)
 {
-    return _PyTraceRow_219((PyDictObject *)(uintptr_t)args[0]);
+    return _PyTraceRow_219((const PyDictObject *)(uintptr_t)args[0]);
 }
 
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_220(PyValueBorrow a0, PyValueBorrow a1)
 {
-    bool r = PyValue_BothInlineInt(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3813,7 +3813,7 @@ _PyTraceEval_220(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_221(PyValueBorrow a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_BothInlineFloat(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3829,7 +3829,7 @@ _PyTraceEval_221(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_222(PyValueBorrow a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_FloatOperands(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FloatOperands", _PyRop_FloatOperands(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3845,7 +3845,7 @@ _PyTraceEval_222(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_223(PyValueBorrow a0)
 {
-    bool r = _PyRop_CursorIsIndex(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsTaggedIndex", _PyRop_CursorIsIndex(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3861,7 +3861,7 @@ _PyTraceEval_223(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_224(PyValueBorrow a0)
 {
-    int64_t r = _PyValue_IntScaled(a0);
+    int64_t r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntScaled", _PyValue_IntScaled(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3877,7 +3877,7 @@ _PyTraceEval_224(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_225(int64_t a0)
 {
-    PyValue r = _PyValue_FromIntScaled(a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FromIntScaled", _PyValue_FromIntScaled(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -3893,7 +3893,7 @@ _PyTraceEval_225(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_226(PyValueBorrow a0)
 {
-    Py_ssize_t r = _PyRop_IntIndex(a0);
+    Py_ssize_t r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3909,7 +3909,7 @@ _PyTraceEval_226(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_227(PyValueBorrow a0)
 {
-    double r = PyValue_NumberAsDouble(a0);
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsDouble", PyValue_NumberAsDouble(a0));
     if (1) {
         return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
     }
@@ -3925,7 +3925,7 @@ _PyTraceEval_227(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_228(PyValueBorrow a0)
 {
-    bool r = PyValue_IsPointerSpace(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3941,7 +3941,7 @@ _PyTraceEval_228(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_229(PyValueBorrow a0)
 {
-    PyObject * r = PyValue_AsKnownObjectBorrow(a0);
+    PyObject * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -3957,7 +3957,7 @@ _PyTraceEval_229(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_230(PyObject * a0)
 {
-    PyValueBorrow r = PyValue_FromObjectBorrow((void *)a0);
+    PyValueBorrow r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FromObject", PyValue_FromObjectBorrow(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -3973,7 +3973,7 @@ _PyTraceEval_230(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_231(PyValueBorrow a0)
 {
-    bool r = _PyValue_BorrowPresent(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -3990,7 +3990,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_232(double a0)
 {
     PyValue o;
-    bool r = _PyValue_FloatWord(a0, &o);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FloatWord", _PyValue_FloatWord(a0, &o));
     if (r) {
         return (_PyTraceRet){0, (uint64_t)(o).bits};
     }
@@ -4009,7 +4009,7 @@ _PyTraceEval_232(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_233(double a0)
 {
-    PyValue r = PyValue_FromDoubleNotNaN(a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.DoubleWord", PyValue_FromDoubleNotNaN(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4025,7 +4025,7 @@ _PyTraceEval_233(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_234(bool a0, bool a1)
 {
-    PyValue r = _PyRop_TruthObject(a0, a1);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TruthObject", _PyRop_TruthObject(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4041,7 +4041,7 @@ _PyTraceEval_234(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_235(PyValueBorrow a0)
 {
-    Py_ssize_t r = PyValue_UntagIndex(a0);
+    Py_ssize_t r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.UntagIndex", PyValue_UntagIndex(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -4057,7 +4057,7 @@ _PyTraceEval_235(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_236(Py_ssize_t a0)
 {
-    PyValue r = PyValue_TagIndex(a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TagIndex", PyValue_TagIndex(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4073,7 +4073,7 @@ _PyTraceEval_236(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_237(void)
 {
-    PyValue r = _PyRop_None();
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.None", _PyRop_None());
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4089,7 +4089,7 @@ _PyTraceEval_237(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_238(int64_t a0)
 {
-    bool r = _PyRop_IntOutsideInline(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntOutsideInline", _PyRop_IntOutsideInline(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -4105,7 +4105,7 @@ _PyTraceEval_238(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_239(int64_t a0)
 {
-    PyValue r = PyValue_FromInlineInt(a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FromInlineInt", PyValue_FromInlineInt(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4121,7 +4121,7 @@ _PyTraceEval_239(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_240(PyValue a0)
 {
-    bool r = _PyRop_OwnerPresent(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.OwnerPresent", _PyRop_OwnerPresent(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -4137,7 +4137,7 @@ _PyTraceEval_240(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_241(_PyInterpreterFrame * a0, PyObject * a1)
 {
-    PyValue r = _PyRop_LoadGlobal((void *)a0, (void *)a1);
+    PyValue r = _PyRop_Extern(0, "frame.LoadGlobal", _PyRop_LoadGlobal(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4156,7 +4156,7 @@ _PyTraceEval_241(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_242(_PyInterpreterFrame * a0, _PyInstr * a1, _PyFbGlobal * a2, PyObject * a3, _PyGlobalRecipe *out_slot)
 {
-    int r = _PyGlobal_Classify((void *)a0, (void *)a1, (void *)a2, (void *)a3, out_slot);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGlobal", _PyGlobal_Classify(a0, a1, a2, a3, out_slot));
     return (_PyTraceRet){(int64_t)r, (uint64_t)(uintptr_t)out_slot};
 }
 
@@ -4169,7 +4169,7 @@ _PyTraceEval_242(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_243(PyThreadState * a0, _PyInterpreterFrame * a1, uint16_t a2)
 {
-    PyValue r = _PyRop_LoadName((void *)a0, (void *)a1, a2);
+    PyValue r = _PyRop_Extern(0, "frame.LoadName", _PyRop_LoadName(a0, a1, a2));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4188,7 +4188,7 @@ _PyTraceEval_243(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_244(PyThreadState * a0)
 {
-    _PyRop_NoLocals((void *)a0);
+    _PyRop_Extern(_PyHonesty_PYTHON, "frame.NoLocals", _PyRop_NoLocals(a0));
     return (_PyTraceRet){0, 0};
 }
 
@@ -4201,7 +4201,7 @@ _PyTraceEval_244(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_245(PyThreadState * a0, _PyInterpreterFrame * a1)
 {
-    PyValue r = _PyRop_LoadBuildClass((void *)a0, (void *)a1);
+    PyValue r = _PyRop_Extern(0, "frame.LoadBuildClass", _PyRop_LoadBuildClass(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4220,7 +4220,7 @@ _PyTraceEval_245(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_246(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, uint16_t a3)
 {
-    _PyStatusValue r = _PyRop_LoadFromDict((void *)a0, (void *)a1, a2, a3);
+    _PyStatusValue r = _PyRop_Extern(0, "frame.LoadFromDict", _PyRop_LoadFromDict(a0, a1, a2, a3));
     if (r.status > 0) {
         return (_PyTraceRet){0, (uint64_t)r.value.bits};
     }
@@ -4242,7 +4242,7 @@ _PyTraceEval_246(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_247(_PyInterpreterFrame * a0, uint16_t a1)
 {
-    PyValue r = _PyRop_LoadGlobalOrBuiltin((void *)a0, a1);
+    PyValue r = _PyRop_Extern(0, "frame.GlobalOrBuiltinValue", _PyRop_LoadGlobalOrBuiltin(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4261,7 +4261,7 @@ _PyTraceEval_247(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_248(PyThreadState * a0, _PyInterpreterFrame * a1, uint16_t a2, PyValue a3)
 {
-    int r = _PyRop_StoreName((void *)a0, (void *)a1, a2, a3);
+    int r = _PyRop_Extern(0, "frame.StoreName", _PyRop_StoreName(a0, a1, a2, a3));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -4280,7 +4280,7 @@ _PyTraceEval_248(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_249(PyThreadState * a0, _PyInterpreterFrame * a1, uint16_t a2, PyValue a3)
 {
-    int r = _PyRop_StoreGlobal((void *)a0, (void *)a1, a2, a3);
+    int r = _PyRop_Extern(0, "frame.StoreGlobal", _PyRop_StoreGlobal(a0, a1, a2, a3));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -4299,7 +4299,7 @@ _PyTraceEval_249(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_250(PyThreadState * a0, _PyInterpreterFrame * a1, uint16_t a2)
 {
-    int r = _PyRop_DeleteName((void *)a0, (void *)a1, a2);
+    int r = _PyRop_Extern(0, "frame.DeleteName", _PyRop_DeleteName(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -4318,7 +4318,7 @@ _PyTraceEval_250(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_251(PyThreadState * a0, _PyInterpreterFrame * a1, uint16_t a2)
 {
-    int r = _PyRop_DeleteGlobal((void *)a0, (void *)a1, a2);
+    int r = _PyRop_Extern(0, "frame.DeleteGlobal", _PyRop_DeleteGlobal(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -4337,7 +4337,7 @@ _PyTraceEval_251(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_252(PyThreadState * a0, _PyInterpreterFrame * a1)
 {
-    int r = _PyRop_SetupAnnotations((void *)a0, (void *)a1);
+    int r = _PyRop_Extern(0, "frame.SetupAnnotations", _PyRop_SetupAnnotations(a0, a1));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -4356,7 +4356,7 @@ _PyTraceEval_252(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_253(PyThreadState * a0, _PyInterpreterFrame * a1, PyObject * a2, PyValue a3, PyValue a4, uint32_t a5)
 {
-    PyValue r = _PyRop_ImportName((void *)a0, (void *)a1, (void *)a2, a3, a4, a5);
+    PyValue r = _PyRop_Extern(0, "frame.ImportName", _PyRop_ImportName(a0, a1, a2, a3, a4, a5));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4375,7 +4375,7 @@ _PyTraceEval_253(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_254(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, uint16_t a3)
 {
-    PyValue r = _PyRop_ImportFrom((void *)a0, (void *)a1, a2, a3);
+    PyValue r = _PyRop_Extern(0, "frame.ImportFrom", _PyRop_ImportFrom(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4394,7 +4394,7 @@ _PyTraceEval_254(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_255(int64_t a0, int64_t a1)
 {
-    PyValue r = _PyRop_MultiplyWide(a0, a1);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "arith.MultiplyWide", _PyRop_MultiplyWide(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4413,7 +4413,7 @@ _PyTraceEval_255(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_256(int64_t a0, int64_t a1)
 {
-    PyValue r = _PyRop_LshiftWide(a0, a1);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "arith.LshiftWide", _PyRop_LshiftWide(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4433,7 +4433,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_257(double a0, double a1)
 {
     double o;
-    int r = _PyRop_FloatPower(a0, a1, &o);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FloatPower", _PyRop_FloatPower(a0, a1, &o));
     return (_PyTraceRet){(int64_t)r, _PyTrace_DoubleBits(o)};
 }
 
@@ -4446,7 +4446,7 @@ _PyTraceEval_257(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_258(_PyFbBinary * a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    _PyRop_RecordOperands((void *)a0, a1, a2);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.RecordOperands", _PyRop_RecordOperands(a0, a1, a2));
     return (_PyTraceRet){0, 0};
 }
 
@@ -4459,7 +4459,7 @@ _PyTraceEval_258(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_259(uint32_t a0, PyValue a1)
 {
-    PyValue r = _PyRop_UnaryOp(a0, a1);
+    PyValue r = _PyRop_Extern(0, "arith.UnaryOp", _PyRop_UnaryOp(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4478,7 +4478,7 @@ _PyTraceEval_259(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_260(PyValue a0, PyValueBorrow a1)
 {
-    PyValue r = _PyRop_AppendText(a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.AppendText", _PyRop_AppendText(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4497,7 +4497,7 @@ _PyTraceEval_260(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_261(PyValueBorrow a0)
 {
-    PyValue r = _PyRop_ValueLength(a0);
+    PyValue r = _PyRop_Extern(0, "obj.ValueLength", _PyRop_ValueLength(a0));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4516,7 +4516,7 @@ _PyTraceEval_261(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_262(uint32_t a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_TypeHasFlag(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TypeHasFlag", _PyRop_TypeHasFlag(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -4532,7 +4532,7 @@ _PyTraceEval_262(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_263(uint16_t a0, PyValueBorrow a1, PyValueBorrow a2, PyValueBorrow a3)
 {
-    PyValue r = _PyRop_MatchClass(a0, a1, a2, a3);
+    PyValue r = _PyRop_Extern(0, "obj.MatchClass", _PyRop_MatchClass(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4551,7 +4551,7 @@ _PyTraceEval_263(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_264(PyValueBorrow a0, PyValueBorrow a1)
 {
-    PyValue r = _PyRop_MatchKeys(a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.MatchKeys", _PyRop_MatchKeys(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4570,7 +4570,7 @@ _PyTraceEval_264(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_265(PyThreadState * a0, _PyInterpreterFrame * a1)
 {
-    bool r = _PyRop_InstrumentationCurrent((void *)a0, (void *)a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.InstrumentationCurrent", _PyRop_InstrumentationCurrent(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -4586,7 +4586,7 @@ _PyTraceEval_265(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_266(PyThreadState * a0, _PyInterpreterFrame * a1)
 {
-    bool r = _PyRop_ObservingCurrent((void *)a0, (void *)a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.ObservingCurrent", _PyRop_ObservingCurrent(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -4602,7 +4602,7 @@ _PyTraceEval_266(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_267(uint32_t a0)
 {
-    bool r = _PyRop_ResumePolls(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.ResumePolls", _PyRop_ResumePolls(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -4618,7 +4618,7 @@ _PyTraceEval_267(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_268(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
 {
-    int r = _PyRop_InstrumentIfStale((void *)a0, (void *)a1, (void *)a2);
+    int r = _PyRop_Extern(0, "frame.InstrumentIfStale", _PyRop_InstrumentIfStale(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -4640,7 +4640,7 @@ _PyTraceEval_268(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_269(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
 {
-    int r = _PyRop_ObserveIfStale((void *)a0, (void *)a1, (void *)a2);
+    int r = _PyRop_Extern(0, "frame.ObserveIfStale", _PyRop_ObserveIfStale(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -4662,7 +4662,7 @@ _PyTraceEval_269(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_270(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, uint32_t a3)
 {
-    int r = _PyRop_ResumeEvent((void *)a0, (void *)a1, (void *)a2, a3);
+    int r = _PyRop_Extern(0, "frame.ResumeEvent", _PyRop_ResumeEvent(a0, a1, a2, a3));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -4684,7 +4684,7 @@ _PyTraceEval_270(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_271(PyValue a0, uint32_t a1)
 {
-    PyValue r = _PyRop_GetAwaitable(a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.GetAwaitable", _PyRop_GetAwaitable(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4703,7 +4703,7 @@ _PyTraceEval_271(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_272(PyThreadState * a0, PyValue a1)
 {
-    PyValue r = _PyEval_GetAIter((void *)a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.GetAiter", _PyEval_GetAIter(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4722,7 +4722,7 @@ _PyTraceEval_272(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_273(PyValueBorrow a0)
 {
-    PyValue r = _PyRop_GetANext(a0);
+    PyValue r = _PyRop_Extern(0, "obj.GetAnext", _PyRop_GetANext(a0));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4741,7 +4741,7 @@ _PyTraceEval_273(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_274(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3)
 {
-    int r = _PyRop_YieldEvent((void *)a0, (void *)a1, (void *)a2, a3);
+    int r = _PyRop_Extern(0, "frame.YieldEvent", _PyRop_YieldEvent(a0, a1, a2, a3));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -4763,7 +4763,7 @@ _PyTraceEval_274(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_275(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, PyValue a3)
 {
-    _PyInterpreterFrame * r = _PyRop_EnterGenerator((void *)a0, (void *)a1, a2, a3);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "frame.EnterGenerator", _PyRop_EnterGenerator(a0, a1, a2, a3));
     if (r != NULL) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -4782,7 +4782,7 @@ _PyTraceEval_275(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_276(PyThreadState * a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    bool r = _PyRop_ClaimGenerator((void *)a0, a1, a2);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.ClaimGenerator", _PyRop_ClaimGenerator(a0, a1, a2));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -4798,7 +4798,7 @@ _PyTraceEval_276(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_277(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, PyValue a3)
 {
-    _PyInterpreterFrame * r = _PyRop_EnterClaimed((void *)a0, (void *)a1, a2, a3);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.EnterClaimed", _PyRop_EnterClaimed(a0, a1, a2, a3));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
     }
@@ -4814,7 +4814,7 @@ _PyTraceEval_277(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_278(PyValueBorrow a0)
 {
-    bool r = _PyRop_GeneratorReceiver(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.GeneratorReceiver", _PyRop_GeneratorReceiver(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -4831,7 +4831,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_279(PyValueBorrow a0, PyValueBorrow a1, uint64_t *out_slot)
 {
     PyValue o;
-    _PyStatusValue r = _PyRop_SendVirtual(a0, a1, &o);
+    _PyStatusValue r = _PyRop_Extern(0, "obj.SendVirtual", _PyRop_SendVirtual(a0, a1, &o));
     if (r.status > 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)r.value.bits};
@@ -4855,7 +4855,7 @@ Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_280(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, PyValueBorrow a3, PyValueBorrow a4, uint64_t *out_slot)
 {
     PyValue o;
-    _PyStatusValue r = _PyRop_SendStep((void *)a0, (void *)a1, a2, a3, a4, &o);
+    _PyStatusValue r = _PyRop_Extern(0, "frame.SendStep", _PyRop_SendStep(a0, a1, a2, a3, a4, &o));
     if (r.status > 0) {
         *out_slot = (uint64_t)(o).bits;
         return (_PyTraceRet){0, (uint64_t)r.value.bits};
@@ -4878,7 +4878,7 @@ _PyTraceEval_280(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_281(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValue a4)
 {
-    _PyStatusValue r = _PyRop_SendStopEvent((void *)a0, (void *)a1, (void *)a2, a3, a4);
+    _PyStatusValue r = _PyRop_Extern(0, "frame.SendStopEvent", _PyRop_SendStopEvent(a0, a1, a2, a3, a4));
     if (r.status == 0) {
         return (_PyTraceRet){0, (uint64_t)r.value.bits};
     }
@@ -4900,7 +4900,7 @@ _PyTraceEval_281(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_282(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
 {
-    int r = _PyRop_SendExitEvent((void *)a0, (void *)a1, (void *)a2);
+    int r = _PyRop_Extern(0, "frame.SendExitEvent", _PyRop_SendExitEvent(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -4922,7 +4922,7 @@ _PyTraceEval_282(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_283(PyValueBorrow a0, PyValueBorrow a1)
 {
-    bool r = PyValue_Is(a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Same", PyValue_Is(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -4938,7 +4938,7 @@ _PyTraceEval_283(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_284(uint32_t a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    bool r = _PyRop_EqualStrings(a0, a1, a2);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.EqualStrings", _PyRop_EqualStrings(a0, a1, a2));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -4954,7 +4954,7 @@ _PyTraceEval_284(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_285(uint32_t a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    PyValue r = _PyRop_RichCompare(a0, a1, a2);
+    PyValue r = _PyRop_Extern(0, "arith.ValueCompare", _PyRop_RichCompare(a0, a1, a2));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -4973,7 +4973,7 @@ _PyTraceEval_285(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_286(uint32_t a0, PyValueBorrow a1, PyValueBorrow a2)
 {
-    int r = _PyRop_CompareTruth(a0, a1, a2);
+    int r = _PyRop_Extern(0, "arith.ValueCompareTruth", _PyRop_CompareTruth(a0, a1, a2));
     if (r > 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -4995,7 +4995,7 @@ _PyTraceEval_286(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_287(PyValueBorrow a0)
 {
-    bool r = _PyRop_ExactAnySet(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactAnySet", _PyRop_ExactAnySet(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5011,7 +5011,7 @@ _PyTraceEval_287(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_288(PyValueBorrow a0)
 {
-    bool r = _PyRop_ExactAnyDict(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactAnyDict", _PyRop_ExactAnyDict(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5027,7 +5027,7 @@ _PyTraceEval_288(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_289(PyValueBorrow a0)
 {
-    bool r = _PyRop_ExactSequence(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactSequence", _PyRop_ExactSequence(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5043,7 +5043,7 @@ _PyTraceEval_289(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_290(PyValueBorrow a0, PyValueBorrow a1)
 {
-    int r = _PyRop_SetContains(a0, a1);
+    int r = _PyRop_Extern(0, "obj.SetContains", _PyRop_SetContains(a0, a1));
     if (r > 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -5065,7 +5065,7 @@ _PyTraceEval_290(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_291(PyValueBorrow a0, PyValueBorrow a1)
 {
-    int r = _PyRop_DictContains(a0, a1);
+    int r = _PyRop_Extern(0, "obj.DictContains", _PyRop_DictContains(a0, a1));
     if (r > 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -5087,7 +5087,7 @@ _PyTraceEval_291(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_292(PyValueBorrow a0, PyValueBorrow a1)
 {
-    int r = _PyRop_SequenceContains(a0, a1);
+    int r = _PyRop_Extern(0, "obj.SequenceContains", _PyRop_SequenceContains(a0, a1));
     if (r > 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -5109,7 +5109,7 @@ _PyTraceEval_292(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_293(PyValueBorrow a0, PyValueBorrow a1)
 {
-    int r = _PyRop_ValueContains(a0, a1);
+    int r = _PyRop_Extern(0, "obj.ValueContains", _PyRop_ValueContains(a0, a1));
     if (r > 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -5131,7 +5131,7 @@ _PyTraceEval_293(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_294(PyValueBorrow a0, PyValueBorrow a1, uint8_t a2)
 {
-    PyValue r = _PyRop_BuildInterpolation(a0, a1, a2);
+    PyValue r = _PyRop_Extern(0, "obj.BuildInterpolation", _PyRop_BuildInterpolation(a0, a1, a2));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -5150,7 +5150,7 @@ _PyTraceEval_294(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_295(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2, uint8_t a3)
 {
-    PyValue r = _PyRop_BuildInterpolationFormat(a0, a1, a2, a3);
+    PyValue r = _PyRop_Extern(0, "obj.BuildInterpolationFormat", _PyRop_BuildInterpolationFormat(a0, a1, a2, a3));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -5169,7 +5169,7 @@ _PyTraceEval_295(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_296(PyValueBorrow a0, PyValueBorrow a1)
 {
-    PyValue r = _PyRop_BuildTemplate(a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.BuildTemplate", _PyRop_BuildTemplate(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -5188,7 +5188,7 @@ _PyTraceEval_296(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_297(uint32_t a0, PyValueBorrow a1)
 {
-    PyValue r = _PyRop_ConvertValue(a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.ConvertValue", _PyRop_ConvertValue(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -5207,7 +5207,7 @@ _PyTraceEval_297(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_298(PyValueBorrow a0)
 {
-    PyValue r = _PyRop_FormatPlain(a0);
+    PyValue r = _PyRop_Extern(0, "obj.FormatPlain", _PyRop_FormatPlain(a0));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -5226,7 +5226,7 @@ _PyTraceEval_298(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_299(PyValueBorrow a0, PyValueBorrow a1)
 {
-    PyValue r = _PyRop_FormatValue(a0, a1);
+    PyValue r = _PyRop_Extern(0, "obj.FormatValue", _PyRop_FormatValue(a0, a1));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }
@@ -5245,7 +5245,7 @@ _PyTraceEval_299(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_300(PyValueBorrow a0)
 {
-    bool r = PyValue_BoolCheck(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactBool", PyValue_BoolCheck(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5261,7 +5261,7 @@ _PyTraceEval_300(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_301(PyValueBorrow a0)
 {
-    bool r = PyValue_IsTrue(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BoolIsTrue", PyValue_IsTrue(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5277,7 +5277,7 @@ _PyTraceEval_301(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_302(PyValueBorrow a0)
 {
-    bool r = PyValue_IsNone(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactNone", PyValue_IsNone(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5293,7 +5293,7 @@ _PyTraceEval_302(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_303(PyValueBorrow a0)
 {
-    bool r = _PyRop_NotNone(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.NotNone", _PyRop_NotNone(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5309,7 +5309,7 @@ _PyTraceEval_303(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_304(PyValueBorrow a0)
 {
-    bool r = _PyRop_ExactInt(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactInt", _PyRop_ExactInt(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5325,7 +5325,7 @@ _PyTraceEval_304(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_305(PyValueBorrow a0)
 {
-    bool r = _PyRop_IntNonzero(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntNonzero", _PyRop_IntNonzero(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5341,7 +5341,7 @@ _PyTraceEval_305(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_306(PyValueBorrow a0)
 {
-    bool r = _PyRop_StrNonempty(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.StrNonempty", _PyRop_StrNonempty(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5357,7 +5357,7 @@ _PyTraceEval_306(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_307(PyValueBorrow a0)
 {
-    int r = _PyRop_ValueTruth(a0);
+    int r = _PyRop_Extern(0, "val.ValueTruth", _PyRop_ValueTruth(a0));
     if (r > 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -5379,7 +5379,7 @@ _PyTraceEval_307(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_308(PyValueBorrow a0)
 {
-    int r = _PyRop_SlotTruth(a0);
+    int r = _PyRop_Extern(0, "val.SlotTruth", _PyRop_SlotTruth(a0));
     if (r > 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -5401,7 +5401,7 @@ _PyTraceEval_308(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_309(uint32_t a0)
 {
-    bool r = _PyRop_BranchKeeps(a0);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps(a0));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5417,7 +5417,7 @@ _PyTraceEval_309(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_310(_PyFbUnary * a0, PyValueBorrow a1)
 {
-    _PyRop_BeginTruth((void *)a0, a1);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.BeginTruth", _PyRop_BeginTruth(a0, a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -5430,7 +5430,7 @@ _PyTraceEval_310(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_311(_PyFbUnary * a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_ValidatePlain((void *)a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ValidatePlain", _PyRop_ValidatePlain(a0, a1));
     if (r) {
         return (_PyTraceRet){0, 0};
     }
@@ -5449,7 +5449,7 @@ _PyTraceEval_311(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_312(_PyFbUnary * a0, PyValueBorrow a1)
 {
-    bool r = _PyRop_ValidateSlot((void *)a0, a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ValidateSlot", _PyRop_ValidateSlot(a0, a1));
     if (r) {
         return (_PyTraceRet){0, 0};
     }
@@ -5468,7 +5468,7 @@ _PyTraceEval_312(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_313(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
 {
-    int r = _PyRop_JumpEvent((void *)a0, (void *)a1, (void *)a2);
+    int r = _PyRop_Extern(0, "frame.JumpEvent", _PyRop_JumpEvent(a0, a1, a2));
     if (r == 0) {
         return (_PyTraceRet){0, 0};
     }
@@ -5490,7 +5490,7 @@ _PyTraceEval_313(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_314(_PyInstr * a0, _PyInstr * a1)
 {
-    bool r = _PyRop_GoesBack((void *)a0, (void *)a1);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.GoesBack", _PyRop_GoesBack(a0, a1));
     if (1) {
         return (_PyTraceRet){0, (uint64_t)(r)};
     }
@@ -5506,7 +5506,7 @@ _PyTraceEval_314(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_315(_PyInterpreterFrame * a0, uint16_t a1)
 {
-    _PyRop_UnboundLocal((void *)a0, a1);
+    _PyRop_Extern(_PyHonesty_PYTHON, "frame.UnboundLocal", _PyRop_UnboundLocal(a0, a1));
     return (_PyTraceRet){0, 0};
 }
 
@@ -5519,7 +5519,7 @@ _PyTraceEval_315(const uint64_t *args)
 Py_NO_INLINE static _PyTraceRet
 _PyTraceRow_316(Py_ssize_t a0)
 {
-    PyValue r = _PyRop_TupleAlloc(a0);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.AllocTuple", _PyRop_TupleAlloc(a0));
     if ((r).bits != 0) {
         return (_PyTraceRet){0, (uint64_t)(r).bits};
     }

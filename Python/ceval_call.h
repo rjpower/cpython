@@ -578,7 +578,7 @@ rop_call_argcount(_PyInterpreterFrame *frame, const _PyIRWord *head)
  * frame.PushExact set, and from its code, whose facts the site's entry holds
  * (_PyFbCallee): the constant image and the free variables too */
 static inline Py_ALWAYS_INLINE void
-_PyRop_FrameExecInit(_PyInterpreterFrame *child, _PyFbCallee *callee)
+_PyRop_FrameExecInit(_PyInterpreterFrame *child, const _PyFbCallee *callee)
 {
     CALL_STAT_INC(frames_pushed);
     PyFunctionObject *func = child->f_funcobj;

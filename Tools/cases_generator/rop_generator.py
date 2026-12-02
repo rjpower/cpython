@@ -425,7 +425,7 @@ def write_prototype_checks(out: TextIO, program: Program) -> None:
 
 
 # The headers that declare the C types of the macros runtime C calls
-MACRO_INCLUDES = ("pycore_attr_recipe.h", "pycore_global_recipe.h")
+MACRO_INCLUDES = ("pycore_attr_recipe.h", "pycore_global_recipe.h", "pycore_honesty.h")
 
 
 def write_macros(out: TextIO, p: Products, sources: list[str]) -> None:

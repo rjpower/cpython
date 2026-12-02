@@ -5,6 +5,7 @@
 #include "pycore_ceval.h"         // _Py_set_eval_breaker_bit()
 #include "pycore_finalizer_queue.h"
 #include "pycore_gc.h"            // _PyGC_FINALIZED()
+#include "pycore_honesty.h"       // _PyHonesty_NARROW()
 #include "pycore_object.h"        // _PyObject_ResurrectStart()
 #include "pycore_pyerrors.h"      // _PyErr_GetRaisedException()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
@@ -82,6 +83,7 @@ run_callback(PyObject *ref, PyObject *callback)
 static void
 run_entry(PyThreadState *tstate, _PyFinalizerEntry *e)
 {
+    _PyHonesty_CHECK(_PyHonesty_PYTHON, "the finalizer drain");
     switch (e->kind) {
     case _PyFinalizer_FINALIZE:
         run_finalize(tstate, e->a);
@@ -329,6 +331,7 @@ push(PyThreadState *tstate, _PyFinalizerEntry e)
         run_inline(tstate, &e);
         return;
     }
+    _PyHonesty_NARROW(_PyHonesty_PYTHON, "the finalizer queue's push");
     _PyFinalizerQueue *q = queue_of(tstate);
     if (reserve(q) == 0) {
         store(tstate, q, e);
@@ -356,6 +359,7 @@ _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op)
 {
     assert(Py_REFCNT(op) == 0);
     assert(Py_TYPE(op)->tp_finalize != NULL);
+    _PyHonesty_NARROW(_PyHonesty_PYTHON, "the finalizer queue's push");
     _PyFinalizerQueue *q = queue_of(tstate);
     _PyObject_ResurrectStart(op);
     if (reserve(q) == 0) {
@@ -390,6 +394,7 @@ _PyFinalizerQueue_PushCallback(PyThreadState *tstate, PyObject *ref,
         run_inline(tstate, &e);
         return;
     }
+    _PyHonesty_NARROW(_PyHonesty_PYTHON, "the finalizer queue's push");
     _PyFinalizerQueue *q = queue_of(tstate);
     if (reserve(q) == 0) {
         store(tstate, q, e);

@@ -28,12 +28,14 @@ import unittest
 from pathlib import Path
 
 from test import support, test_tools
+from test.support import script_helper
 
 _testinternalcapi = support.import_helper.import_module("_testinternalcapi")
 if not hasattr(_testinternalcapi, "trace_eval_row"):
     raise unittest.SkipTest("the trace JIT is not built")
 test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
+    import rop_cgen
     import rop_check
     import rop_record
     import rop_syntax
@@ -578,3 +580,90 @@ class CandidateDifferentialTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The events a scope forbids (pycore_honesty.h), by the name the C test hook
+# and the generator's mask expression use
+PYTHON, ALLOC, RAISE = 1, 2, 4
+EVENT_BITS = {"_PyHonesty_PYTHON": PYTHON, "_PyHonesty_ALLOC": ALLOC, "_PyHonesty_RAISE": RAISE}
+
+
+def forbidden(program, name):
+    """The events a call of extern `name` runs under, as the generator
+    derives them from its declared effects"""
+    expr = rop_cgen.honesty_forbid(program.externs[name])
+    return sum(EVENT_BITS[bit.strip()] for bit in expr.split("|") if bit.strip() != "0")
+
+
+class HonestyMaskTests(unittest.TestCase):
+    """What each class of declared effects forbids (jit.md 3.6)"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        assert not cls.program.diagnostics
+
+    def test_a_pure_extern_may_do_nothing(self):
+        self.assertEqual(forbidden(self.program, "arith.FloatPower"), PYTHON | ALLOC | RAISE)
+
+    def test_an_allocating_extern_may_allocate_and_raise_but_not_run_python(self):
+        # (obj.ListAppend: writes, allocates, releases(nodrain))
+        self.assertEqual(forbidden(self.program, "obj.ListAppend"), PYTHON)
+
+    def test_a_nodrain_release_may_not_run_python(self):
+        self.assertTrue(forbidden(self.program, "own.RetireFailedCall") & PYTHON)
+
+    def test_a_python_running_extern_may_do_anything(self):
+        self.assertEqual(forbidden(self.program, "frame.DrainFinalizers"), 0)
+
+    def test_a_transfer_row_has_no_scope(self):
+        transfers = [x for x in self.program.externs.values()
+                     if x.c is not None and rop_cgen.CONVENTIONS[x.c.convention].transfer]
+        self.assertTrue(transfers)
+        for x in transfers:
+            self.assertIsNone(rop_cgen.honesty_forbid(x), x.name)
+
+
+@unittest.skipUnless(hasattr(capi, "honesty_run"), "honesty scopes need an assert build")
+class HonestyScopeTests(unittest.TestCase):
+    """A deliberately dishonest test extern is caught under a scope that forbids
+    what it does, and runs under one that allows it"""
+
+    # behaviour: the event it is
+    BEHAVIOURS = {"python": PYTHON, "drain": PYTHON, "alloc": ALLOC, "raise": RAISE}
+    ALL = PYTHON | ALLOC | RAISE
+    # What a behaviour needs allowed: Python allocates and raises too, and a
+    # raise builds its exception
+    NEEDS = {"python": ALL, "drain": PYTHON, "alloc": ALLOC, "raise": ALLOC | RAISE}
+
+    def test_an_honest_extern_runs(self):
+        for behaviour in self.BEHAVIOURS:
+            with self.subTest(behaviour=behaviour):
+                capi.honesty_run(0, behaviour, object())
+
+    def test_an_extern_runs_under_a_scope_that_forbids_other_events(self):
+        for behaviour, needs in self.NEEDS.items():
+            with self.subTest(behaviour=behaviour):
+                capi.honesty_run(self.ALL & ~needs, behaviour, object())
+                capi.honesty_run(self.ALL & ~self.BEHAVIOURS[behaviour] & ~needs,
+                                 behaviour, object())
+
+    def test_a_dishonest_extern_is_caught(self):
+        for behaviour, event in self.BEHAVIOURS.items():
+            with self.subTest(behaviour=behaviour):
+                code = ("import _testinternalcapi as c; "
+                        f"c.honesty_run({event}, {behaviour!r}, object())")
+                rc, out, err = script_helper.assert_python_failure("-c", code)
+                self.assertIn(b"dishonest extern test.Dishonest", err)
+
+    def test_the_scope_ends_with_the_call(self):
+        for behaviour in self.BEHAVIOURS:
+            with self.subTest(behaviour=behaviour):
+                capi.honesty_run(self.ALL & ~self.NEEDS[behaviour], behaviour, object())
+                # outside the call nothing is forbidden
+                capi.honesty_run(0, behaviour, object())
+                list(range(3))
+                try:
+                    raise ValueError
+                except ValueError:
+                    pass

@@ -48,6 +48,11 @@ backend emits the tests of the case a trace follows; `_PyTrace_CallOutcome`
 (Python/trace_ir.c) decodes any case from the words, for an exit and for
 the adapters.
 
+In an assert build each call runs under its extern's honesty scope
+(pycore_honesty.h): the table names the events the extern's effects forbid
+(`call_scope`, `_PyTraceOpInfo.scope`), the backend sets the scope around
+the call, and the adapters call through `_PyRop_Extern`.
+
 What is more than a word:
 
 - A struct (a `Recipe<S>`, its layout's C struct) is held in a slot that

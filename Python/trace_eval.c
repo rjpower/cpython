@@ -1,9 +1,9 @@
 /* The log compiler's evaluation mode (pyjit/design/jit.md §6.3, §7).
 
    The walker's concrete form: it runs one word's template on the frame's
-   homes, calling the rows' out-of-line copies, so that a differential test
-   compares each traceable arm's template with the interpreter's own arm on
-   the same state (Tools/cases_generator/rop_differential.py), and a
+   homes, calling the rows through their evaluation adapters, so that a
+   differential test compares each traceable arm's template with the
+   interpreter's own arm on the same state (Tools/cases_generator/rop_differential.py), and a
    continuation exit (Python/trace_exit.c) finishes the word the trace left
    inside. */
 

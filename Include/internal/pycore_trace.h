@@ -747,8 +747,8 @@ PyAPI_FUNC(void) _PyTrace_DropCall(uint64_t r0, uint64_t r1, const uint64_t *are
 PyAPI_FUNC(uint64_t) _PyTrace_RefDup(uint64_t word);
 PyAPI_FUNC(int) _PyTrace_RefClose(uint64_t word);
 /* The words of the log compiler's evaluation mode (_PyTrace_EvalTemplate),
- * which holds values as the out-of-line copies take them: a home's word,
- * read or taken, a word written to a home, a known object's address, and
+ * which holds values as the rows' evaluation adapters take them: a home's
+ * word, read or taken, a word written to a home, a known object's address, and
  * the object of an owner word or NULL (_PyValue_ObjectOwnerSteal(), the
  * store of an owner into an owning pointer field) */
 PyAPI_FUNC(uint64_t) _PyTrace_HomeWord(const PyValue *home);

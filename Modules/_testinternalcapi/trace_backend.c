@@ -1009,9 +1009,9 @@ trace_word_object(PyObject *module, PyObject *arg)
 
 /* trace_eval_row(name, words) -> (case, payload word, the exception it
    raised or None), or None if the row
-   has no evaluation adapter: the row's copy called through the adapter the
-   log compiler's fold uses (_PyTraceFold_CallRow), on operand words the
-   caller encodes.  An owned payload is the caller's to take
+   has no evaluation adapter: the row's C function called through the
+   adapter the log compiler's fold uses (_PyTraceFold_CallRow), on operand
+   words the caller encodes.  An owned payload is the caller's to take
    (trace_take_word). */
 static PyObject *
 trace_eval_row(PyObject *module, PyObject *args)

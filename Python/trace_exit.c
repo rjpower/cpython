@@ -46,7 +46,7 @@
 #endif
 
 static uint64_t
-read_loc(const _PyTraceExitState *state, _PyTraceLoc loc)
+read_loc(const _PyCompiledTrace *trace, const _PyTraceExitState *state, _PyTraceLoc loc)
 {
     switch (loc.where) {
         case _PyTRACE_LOC_GPR:
@@ -55,6 +55,8 @@ read_loc(const _PyTraceExitState *state, _PyTraceLoc loc)
             return state->fpr[loc.reg];
         case _PyTRACE_LOC_SPILL:
             return state->spills[loc.spill];
+        case _PyTRACE_LOC_CONST:
+            return trace->consts[loc.spill];
     }
     Py_UNREACHABLE();
 }
@@ -133,7 +135,8 @@ raise_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t origin, uin
  * whose callers wait at their call words */
 static const void *
 run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 const _PyTraceExitInfo *info, _PyTraceExitState *state)
+                 const _PyCompiledTrace *trace, const _PyTraceExitInfo *info,
+                 _PyTraceExitState *state)
 {
     const _PyTraceExitCont *cont = info->cont;
     uint64_t index = cont->ncase, payload = 0, payload2 = 0;
@@ -144,7 +147,7 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
         uint64_t parts[_PyTRACE_NPARTS] = {0};
         for (int k = 0; k < _PyTRACE_NPARTS; k++) {
             if (cont->parts[k].where != _PyTRACE_LOC_NONE) {
-                parts[k] = read_loc(state, cont->parts[k]);
+                parts[k] = read_loc(trace, state, cont->parts[k]);
             }
         }
         _PyTraceRet ret = {-1, 0};
@@ -152,15 +155,15 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
         index = (uint64_t)ret.index;
         payload = ret.payload;
         if (cont->out.where != _PyTRACE_LOC_NONE) {
-            payload2 = *(const uint64_t *)(uintptr_t)read_loc(state, cont->out);
+            payload2 = *(const uint64_t *)(uintptr_t)read_loc(trace, state, cont->out);
         }
     }
     else if (cont->payload.where != _PyTRACE_LOC_NONE) {
-        payload = read_loc(state, cont->payload);
+        payload = read_loc(trace, state, cont->payload);
     }
     uint64_t values[_PyTRACE_MAX_CONT_VALUES];
     for (uint32_t i = 0; i < cont->nvalues; i++) {
-        values[i] = read_loc(state, cont->values[i]);
+        values[i] = read_loc(trace, state, cont->values[i]);
     }
     uint32_t next = 0, entry = 0;
     char why[256];
@@ -204,7 +207,7 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyInterpreterFrame *frames[_PyTrace_MAX_DEPTH + 1];
     frames[0] = frame;
     for (uint32_t i = 1; i < info->nframes; i++) {
-        frames[i] = (_PyInterpreterFrame *)(uintptr_t)read_loc(state, info->frames[i]);
+        frames[i] = (_PyInterpreterFrame *)(uintptr_t)read_loc(trace, state, info->frames[i]);
         assert(frames[i]->previous == frames[i - 1]);
     }
     /* Each dirty home over its slot, whose old content is not closed: the
@@ -212,7 +215,7 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
      * holds NULL or an owner the trace moved out */
     for (uint32_t h = 0; h < info->nhomes; h++) {
         const _PyTraceExitHome *home = &info->homes[h];
-        frames[home->frame]->base[home->slot] = home_word(home, read_loc(state, home->loc));
+        frames[home->frame]->base[home->slot] = home_word(home, read_loc(trace, state, home->loc));
     }
     /* The callers' instr_ptr, return_slot and return_pc are their call
      * words', which the trace's enter stored */
@@ -221,7 +224,7 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     frame->instr_ptr = next;
     tstate->current_frame = frame;
     for (uint32_t r = 0; r < info->nreleases; r++) {
-        _PyValue_XCloseDraining((PyValue){read_loc(state, info->releases[r])});
+        _PyValue_XCloseDraining((PyValue){read_loc(trace, state, info->releases[r])});
     }
     /* What a dropped payload queued (_PyTrace_DropPayload()) */
     _PyFinalizerQueue_DrainPending(tstate);
@@ -254,7 +257,7 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         for (uint32_t i = 0; i < info->nframes; i++) {
             (void)_PyFrame_TakeDisturbed(frames[i]);
         }
-        return run_continuation(tstate, frame, info, state);
+        return run_continuation(tstate, frame, trace, info, state);
     }
     if (info->kind == _PyTRACE_SNAP_RAISE) {
         mgr->exits_to_copy++;

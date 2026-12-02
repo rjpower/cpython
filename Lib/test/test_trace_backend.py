@@ -472,6 +472,117 @@ class AllocationTests(unittest.TestCase):
         self.assertEqual(f64(out[m]), want)
 
 
+class RegisterManagerTests(unittest.TestCase):
+    """Values that cross calls keep a slot and take registers in holds;
+    constants take no location; fixed registers (Python/trace_alloc.c)"""
+
+    def power(self, x, y):
+        return HARNESS.leaves.call(PROGRAM.externs["arith.FloatPower"], [x, y])[1][0]
+
+    def test_doubles_used_around_calls(self):
+        """Doubles cross two calls and are used several times in each
+        stretch between them"""
+        ins = [I("trace.Arg", imm=0, rep="f64"),                 # 0 a
+               I("trace.Arg", imm=1, rep="f64"),                 # 1 b
+               I("arith.AddDoubles", 0, 1),                      # 2 c = a + b
+               I("arith.MulDoubles", 2, 2),                      # 3 c * c
+               I("arith.SubDoubles", 3, 0),                      # 4 d = c * c - a
+               I("arith.FloatPower", 2, 1, imm=0, snap=0),       # 5 p = c ** b
+               I("arith.AddDoubles", 5, 2),                      # 6 p + c
+               I("arith.MulDoubles", 6, 0),                      # 7 (p + c) * a
+               I("arith.SubDoubles", 7, 1),                      # 8 ... - b
+               I("arith.AddDoubles", 8, 4),                      # 9 ... + d
+               I("arith.FloatPower", 9, 1, imm=0, snap=0),       # 10 q
+               I("arith.AddDoubles", 10, 2),                     # 11 q + c
+               I("arith.MulDoubles", 4, 0),                      # 12 d * a
+               I("trace.Result", 11, imm=0),
+               I("trace.Result", 2, imm=1),
+               I("trace.Result", 12, imm=2),
+               I("trace.Return")]
+        t = kernel(ins, [dict(word=0)])
+        for a, b in ((1.5, 2.0), (0.25, 3.0), (2.0, 0.5)):
+            with self.subTest(a=a, b=b):
+                c = a + b
+                d = c * c - a
+                q = self.power((self.power(c, b) + c) * a - b + d, b)
+                status, out, _ = run_kernel(t, a, b)
+                self.assertEqual(status, 0)
+                self.assertEqual([f64(w) for w in out[:3]], [q + c, c, d * a])
+
+    def test_constants_at_uses(self):
+        """Constants of every size, as immediates, loaded at their uses and
+        moved to phis and call arguments"""
+        big = 0x123456789A
+        ins = [I("trace.Arg", imm=0, rep="i64"),                 # 0 n
+               I("trace.Const", imm=0, rep="i64"),               # 1
+               I("trace.Const", imm=big, rep="i64"),             # 2
+               I("trace.Const", imm=1.25, rep="f64"),            # 3
+               I("trace.Const", imm=0.5, rep="f64"),             # 4
+               I("trace.Const", imm=1, rep="i64"),               # 5
+               I("trace.Loop"),                                  # 6
+               I("trace.Phi", 1, 14),                            # 7 i
+               I("trace.Phi", 2, 15),                            # 8 w
+               I("trace.Phi", 3, 17),                            # 9 x
+               I("trace.Result", 8, imm=0),                      # 10
+               I("trace.Result", 9, imm=1),                      # 11
+               I("arith.Lt", 7, 0),                              # 12
+               I("trace.Guard", 12, snap=0),                     # 13
+               I("arith.Add", 7, 5),                             # 14 i + 1
+               I("arith.Add", 8, 2),                             # 15 w + big
+               I("arith.FloatPower", 9, 4, imm=0, snap=0),       # 16 x ** 0.5
+               I("arith.AddDoubles", 16, 3)]                     # 17 + 1.25
+        t = kernel(ins, [dict(word=0)])
+        for n in (0, 1, 4):
+            with self.subTest(n=n):
+                w, x = big, 1.25
+                for _ in range(n):
+                    w, x = w + big, self.power(x, 0.5) + 1.25
+                status, out, _ = run_kernel(t, n)
+                self.assertEqual(status, 1)
+                self.assertEqual((out[0], f64(out[1])), (w, x))
+
+    def test_fixed_registers_with_live_values(self):
+        """idiv and shifts by a count in cl while more values than registers
+        live across them: none of those is in rax, rcx or rdx"""
+        m = 16
+        ins = [I("trace.Arg", imm=0, rep="scaled"),              # 0 a
+               I("trace.Arg", imm=1, rep="scaled"),              # 1 b
+               I("trace.Arg", imm=2, rep="i64"),                 # 2 base
+               I("trace.Arg", imm=3, rep="i64"),                 # 3 count
+               I("trace.Const", imm=1, rep="i64")]               # 4
+        live = []
+        for _ in range(m):
+            ins.append(I("arith.Add", live[-1] if live else 2, 4))
+            live.append(len(ins) - 1)
+        ops = [I("arith.FloorDivChecked", 0, 1, imm=0, snap=0),
+               I("arith.ModScaled", 0, 1, imm=0, snap=0),
+               I("arith.LshiftChecked", 0, 1, imm=0, snap=0),
+               I("arith.RshiftScaled", 0, 1, imm=0, snap=0),
+               I("arith.Shl", 2, 3),
+               I("arith.Shr", 2, 3)]
+        results = []
+        for op in ops:
+            ins.append(op)
+            results.append(len(ins) - 1)
+        acc = live[0]
+        for v in live[1:]:
+            ins.append(I("arith.Add", acc, v))
+            acc = len(ins) - 1
+        for k, r in enumerate(results + [acc]):
+            ins.append(I("trace.Result", r, imm=k))
+        ins.append(I("trace.Return"))
+        t = kernel(ins, [dict(word=0)])
+        for a, b, base, count in ((100, 7, 3, 5), (-100, 7, -9, 2), (13, 3, 1 << 40, 9),
+                                  (-5, 3, 77, 0)):
+            with self.subTest(a=a, b=b, base=base, count=count):
+                status, out, _ = run_kernel(t, a << SHIFT, b << SHIFT, base, count)
+                self.assertEqual(status, 0)
+                self.assertEqual([s64(w) for w in out[:len(ops) + 1]],
+                                 [(a // b) << SHIFT, (a % b) << SHIFT, (a << b) << SHIFT,
+                                  (a >> b) << SHIFT, s64(base << count), base >> count,
+                                  m * base + m * (m + 1) // 2])
+
+
 class FieldTests(unittest.TestCase):
     """Every declared field's offset and size is the build's, and obj.LoadField
     and obj.StoreField reach it with its width and signedness"""
@@ -1088,6 +1199,74 @@ class FrameTraceTests(unittest.TestCase):
     def test_inline_int_home(self):
         result, _ = self.run_h([I("trace.Const", imm=-7 * S, rep="scaled")])
         self.assertEqual(result, (10, -7))
+
+    def test_constant_homes(self):
+        """An exit reads a constant from the trace's constants: a double, a
+        pointer-size word and an immediate-size int"""
+        cases = [(I("trace.Const", imm=2.5, rep="f64"), 2.5),
+                 (I("trace.Const", imm=HARNESS.object_word(True), rep="word",
+                    own="uncounted"), True),
+                 (I("trace.Const", imm=3 * S, rep="scaled"), 3)]
+        for const, want in cases:
+            with self.subTest(want=want):
+                result, _ = self.run_h([const])
+                self.assertEqual(result, (10, want))
+                self.assertIs(type(result[1]), type(want))
+
+    def test_exit_after_a_call_reads_a_slot(self):
+        """A double that each iteration carries across a call is split: it
+        keeps a slot, which the loop's exits read"""
+        head, add, jump = words_of(h)
+        x_slot = SLOT["x"]
+        ins = [
+            I("trace.Frame"),                                                  # 0
+            I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["i"],
+              own="uncounted"),                                                # 1
+            I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["n"],
+              own="uncounted"),                                                # 2
+            I("obj.LoadField", 0, field="Frame.slots", imm=x_slot,
+              own="uncounted"),                                                # 3
+            I("val.BothInlineFloat", 3, 3),                                    # 4
+            I("trace.Guard", 4, snap=0),                                       # 5
+            I("val.AsDouble", 3),                                              # 6 x
+            I("val.BothInlineInt", 1, 2),                                      # 7
+            I("trace.Guard", 7, snap=0),                                       # 8
+            I("val.IntScaled", 1),                                             # 9
+            I("val.IntScaled", 2),                                             # 10
+            I("trace.Const", imm=S, rep="scaled"),                             # 11
+            I("trace.Const", imm=0.5, rep="f64"),                              # 12
+            I("trace.Loop"),                                                   # 13
+            I("trace.Phi", 9, 18),                                             # 14 i
+            I("trace.Phi", 12, 20),                                            # 15 acc
+            I("arith.Lt", 14, 10),                                             # 16
+            I("trace.Guard", 16, snap=1),                                      # 17
+            I("arith.AddChecked", 14, 11, imm=0, snap=2),                      # 18
+            I("arith.FloatPower", 15, 6, imm=0, snap=2),                       # 19
+            I("arith.AddDoubles", 19, 15),                                     # 20
+            I("trace.PollGuard", snap=3),                                      # 21
+        ]
+        a = SLOT["a"]
+        snaps = [dict(kind="before", word=head, homes=[]),
+                 dict(kind="before", word=head, homes=[(SLOT["i"], 14), (a, 15)]),
+                 dict(kind="before", word=add, homes=[(SLOT["i"], 14), (a, 15)]),
+                 dict(kind="before", word=jump, homes=[(SLOT["i"], 18), (a, 20)])]
+        t = capi.trace_compile(ins, snaps, h.__code__, head)
+        n, x = 6, 0.75
+        result, entered = capi.trace_run(t, h, jump, (n, None, x))
+        self.assertEqual(entered, 1)
+        self.assertEqual(result[0], n)
+        exits = capi.trace_code_info(t)["exits"]
+        if exits[2] == sum(exits) == 1:
+            # Only the loop's end (exit 2, after the two entry guards') left: every iteration after the first,
+            # which ran before the trace was entered, ran in the trace
+            acc = 0.5
+            for _ in range(n - 1):
+                acc = HARNESS.leaves.call(PROGRAM.externs["arith.FloatPower"],
+                                          [acc, x])[1][0] + acc
+            self.assertEqual(result[1], acc)
+        else:
+            # A stress mode's exit: before the loop, with no home, or in it
+            self.assertIsInstance(result[1], (float, type(None)))
 
     def test_double_boxed_back(self):
         """A double an inline number gives is not NaN: an exit stores it as

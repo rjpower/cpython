@@ -594,13 +594,15 @@ struct _PyJitUnit;
 typedef struct {
     uint8_t where;          // _PyTRACE_LOC_*
     uint8_t reg;            // GPR or FPR number (pycore_trace_target.h)
-    uint16_t spill;         // spill slot
+    uint16_t spill;         // spill slot, outgoing slot or constant
 } _PyTraceLoc;
 
 /* _PyTRACE_LOC_ARG is a call layout's slot of the outgoing area, [sp + 8 *
- * spill] at the call (pycore_trace_target.h); no value or exit has one */
+ * spill] at the call (pycore_trace_target.h); no value or exit has one.
+ * _PyTRACE_LOC_CONST is a constant, entry spill of the trace's constants
+ * (_PyCompiledTrace.consts): a trace.Const has no register or slot. */
 enum { _PyTRACE_LOC_NONE, _PyTRACE_LOC_GPR, _PyTRACE_LOC_FPR, _PyTRACE_LOC_SPILL,
-       _PyTRACE_LOC_ARG };
+       _PyTRACE_LOC_ARG, _PyTRACE_LOC_CONST };
 
 /* A dirty home an exit writes */
 typedef struct {
@@ -682,6 +684,7 @@ typedef struct _PyCompiledTrace {
     uint32_t frame_size;    // bytes below the entry's stack pointer
     uint32_t nexits;
     _PyTraceExitInfo *exits;
+    uint64_t *consts;       // the bits of its constants (_PyTRACE_LOC_CONST)
     uint8_t kernel;         // the frameless test form
     /* A root's loop header counts its passes in iterations (a slot, so that
      * the trace reaches it by rel32); the manager reads them against the

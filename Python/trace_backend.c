@@ -443,9 +443,53 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     if (o->payload == _PyTRACE_PART_NONE || parts[o->payload].where == _PyTRACE_LOC_NONE) {
         _PyTRACE_FAIL(c, "%%%u: case %d of %s has no payload part", k, (int)ncase, info->name);
     }
-    _PyTraceTarget_MovePart(c, c->loc[k], parts[o->payload], _PyTraceCodegen_Class(c->ir, k),
+    _PyTraceTarget_MovePart(c, c->cur[k], parts[o->payload], _PyTraceCodegen_Class(c->ir, k),
                             o->width, o->is_signed);
+    _PyTraceCodegen_Define(c, k);
 }
+
+#ifndef NDEBUG
+/* The registers a MACHINE op's lowering wrote are its result's, the
+ * target's scratch registers and what its row declares
+ * (externs-and-call-backend.md 4.1) */
+static void
+check_writes(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    const _PyTraceConstraint *con = &_PyTraceTarget_Constraints[ins->op];
+    if (con->flags & _PyTRACE_CON_LEAVES) {
+        return;
+    }
+    uint32_t allowed[_PyTRACE_NCLASSES];
+    for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
+        allowed[cls] = _PyTraceTarget_Regs[cls].scratch | con->clobbers[cls];
+        if (con->flags & _PyTRACE_CON_CALL) {
+            allowed[cls] |= ~_PyTraceTarget_CAbi.preserved[cls];
+        }
+    }
+    _PyTraceLoc l = c->cur[k];
+    if (_PyTraceCodegen_HasResult(ins) &&
+        (l.where == _PyTRACE_LOC_GPR || l.where == _PyTRACE_LOC_FPR)) {
+        allowed[_PyTraceCodegen_Class(c->ir, k)] |= 1u << l.reg;
+    }
+    if (con->flags & _PyTRACE_CON_PHIS) {
+        for (uint32_t p = k + 1; p < c->ir->nins && c->ir->ins[p].op == _PyTRACE_OP_trace_Phi;
+             p++) {
+            _PyTraceLoc pl = c->loc[p];
+            if (pl.where == _PyTRACE_LOC_GPR || pl.where == _PyTRACE_LOC_FPR) {
+                allowed[_PyTraceCodegen_Class(c->ir, (_PyTraceRef)p)] |= 1u << pl.reg;
+            }
+        }
+    }
+    for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
+        uint32_t extra = c->written[cls] & ~allowed[cls];
+        if (extra) {
+            _PyTRACE_FAIL(c, "%%%u: %s writes %s register %d, which its row does not declare",
+                          k, _PyTrace_Ops[ins->op].name, cls == _PyTRACE_FPR ? "FPR" : "GPR",
+                          __builtin_ctz(extra));
+        }
+    }
+}
+#endif
 
 static void
 lower(_PyTraceCodegen *c, _PyTraceRef k)
@@ -459,7 +503,11 @@ lower(_PyTraceCodegen *c, _PyTraceRef k)
     if (info->lowering != _PyTRACE_LOWER_MACHINE) {
         _PyTRACE_FAIL(c, "%%%u: %s is not lowered", k, info->name);
     }
+    memset(c->written, 0, sizeof(c->written));
     _PyTraceTarget_Lower(c, k);
+#ifndef NDEBUG
+    check_writes(c, k, ins);
+#endif
 }
 
 /* The outgoing area: the largest that a called row's layout needs.  The
@@ -556,6 +604,10 @@ exits_size(const _PyTraceIR *ir, int *max_exits)
     int n = 0;
 #define NEED(count, T) (bytes += (size_t)(count) * sizeof(T) + _Alignof(T) - 1)
     for (uint32_t k = 0; k < ir->nins; k++) {
+        if (ir->ins[k].op == _PyTRACE_OP_trace_Const) {
+            /* Its entry in the trace's constants */
+            bytes += sizeof(uint64_t);
+        }
         if (ir->ins[k].snap == _PyTRACE_NO_SNAP) {
             continue;
         }
@@ -570,6 +622,7 @@ exits_size(const _PyTraceIR *ir, int *max_exits)
             NEED(ir->conts[s->cont].nvalues, uint16_t);
         }
     }
+    NEED(0, uint64_t);
 #undef NEED
     *max_exits = n;
     return bytes;
@@ -652,6 +705,13 @@ exit_infos(_PyTraceCodegen *c)
 {
     const _PyTraceIR *ir = c->ir;
     _PyTraceExitInfo *exits = c->trace->exits;
+    if (c->nconsts != 0) {
+        c->trace->consts = TAKE(c, c->nconsts, uint64_t);
+        if (c->trace->consts == NULL) {
+            return -1;
+        }
+        memcpy(c->trace->consts, c->consts, c->nconsts * sizeof(uint64_t));
+    }
     for (int e = 0; e < c->nexits; e++) {
         const _PyTraceSnap *s = &ir->snaps[c->exits[e].snap];
         _PyTraceExitInfo *x = &exits[e];
@@ -931,6 +991,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         }
         for (uint32_t k = 0; k < n && !c.failed; k++) {
             c.at = k;
+            _PyTraceAlloc_Enter(&c, k);
             lower(&c, (_PyTraceRef)k);
         }
         c.at = n;
@@ -943,6 +1004,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         }
         if (!c.failed) {
             emit_exits(&c);
+            _PyTraceTarget_Constants(&c);
         }
     }
     if (!c.failed) {

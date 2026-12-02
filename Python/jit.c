@@ -1107,10 +1107,9 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
     PyCodeObject *code = _PyFrame_GetCode(frame);
     /* Under on, a code with a straight run of copies in a loop that would
      * not fit the L1i is declined (V8 declines to optimise a function over a
-     * size limit), at its first
-     * compile or at a recompile whose words grew: a stale unit is retired,
-     * so that the code runs in the evaluator rather than through its
-     * diverted copies */
+     * size limit), at its first compile or at a recompile whose words grew:
+     * a stale unit is retired, so that the code runs in the evaluator
+     * rather than through its diverted copies */
     if (tstate->interp->ceval.jit == _PyJIT_ON &&
         loop_run_bytes(code, exec) > _PyJIT_MAX_RUN_BYTES) {
         if (unit != NULL) {

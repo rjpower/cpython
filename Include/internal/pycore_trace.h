@@ -568,14 +568,15 @@ PyAPI_FUNC(int) _PyTrace_EvalContinuation(PyThreadState *tstate,
 PyAPI_FUNC(int) _PyTrace_IsCallWord(PyCodeObject *code, uint32_t word);
 #endif
 
-/* The backend (§6.8-6.10, Python/trace_ir.c, Python/trace_x64.c,
- * Python/trace_exit.c) */
+/* The backend (§6.8-6.10, Python/trace_ir.c, Python/trace_backend.c,
+ * Python/trace_alloc.c, Python/trace_x64.c, Python/trace_exit.c;
+ * pycore_trace_target.h) */
 
 #ifdef _PY_JIT_SUPPORTED
 
 struct _PyJitUnit;
 
-/* ---- Compiled traces (Python/trace_x64.c, Python/trace_exit.c) --------
+/* ---- Compiled traces (Python/trace_backend.c, Python/trace_exit.c) ----
 
    A compiled trace is machine code in the JIT's code memory: an entry, the
    body, a stub per exit and one exit handler, then its unwind frame.  It is
@@ -592,11 +593,11 @@ struct _PyJitUnit;
 /* Where a value is at an exit */
 typedef struct {
     uint8_t where;          // _PyTRACE_LOC_*
-    uint8_t reg;            // GPR or XMM number
+    uint8_t reg;            // GPR or FPR number (pycore_trace_target.h)
     uint16_t spill;         // spill slot
 } _PyTraceLoc;
 
-enum { _PyTRACE_LOC_NONE, _PyTRACE_LOC_GPR, _PyTRACE_LOC_XMM, _PyTRACE_LOC_SPILL };
+enum { _PyTRACE_LOC_NONE, _PyTRACE_LOC_GPR, _PyTRACE_LOC_FPR, _PyTRACE_LOC_SPILL };
 
 /* A dirty home an exit writes */
 typedef struct {
@@ -611,12 +612,14 @@ typedef struct {
 
 /* A continuation exit's start (_PyTraceCont): where its payload and its
  * template values are; a RETURNED start's case and payload are the call's
- * rax and rdx */
+ * result parts */
 typedef struct {
     uint16_t handler, block, op;
     uint8_t start;          // _PyTraceContStart
     uint8_t ncase;          // CASE: the case
-    _PyTraceLoc payload;    // CASE: _PyTRACE_LOC_NONE if it has none
+    _PyTraceLoc case_loc;   // RETURNED: the case's result part
+    _PyTraceLoc payload;    // CASE: _PyTRACE_LOC_NONE if it has none;
+                            // RETURNED: the payload's result part
     _PyTraceLoc out;        // RETURNED: the call's out slot's address, whose
                             // word is the second payload, or _PyTRACE_LOC_NONE
     uint32_t nvalues;
@@ -704,16 +707,9 @@ PyAPI_FUNC(void) _PyCompiledTrace_Free(_PyCompiledTrace *trace);
  * retirement.  1 when it retired the tree. */
 extern int _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *root);
 
-/* The registers of a trace at an exit, which its handler saves, and what
- * _PyTrace_Exit() hands back to the handler */
-typedef struct {
-    uint64_t gpr[16];       // by hardware number
-    uint64_t xmm[16];       // the low halves
-    uint64_t *spills;       // the trace's spill slots
-    _PyInterpreterFrame *out_frame;
-    _PyInstr *out_next;
-    uint64_t out_word;
-} _PyTraceExitState;
+/* The registers of a trace at an exit, sized by the target
+ * (pycore_trace_target.h) */
+typedef struct _PyTraceExitState _PyTraceExitState;
 
 /* Exit number exit of trace, from frame (the trace's, the root of the
  * snapshot's frames): write each frame's dirty homes by their restore

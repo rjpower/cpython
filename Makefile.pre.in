@@ -538,6 +538,8 @@ PYTHON_OBJS=	\
 		Python/structmember.o \
 		Python/symtable.o \
 		Python/sysmodule.o \
+		Python/trace_alloc.o \
+		Python/trace_backend.o \
 		Python/trace_compile.o \
 		Python/trace_record.o \
 		Python/thread.o \
@@ -1560,6 +1562,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_trace_zone.h \
 		$(srcdir)/Include/internal/pycore_trace_ir.h \
 		$(srcdir)/Include/internal/pycore_trace_pass.h \
+		$(srcdir)/Include/internal/pycore_trace_target.h \
 		$(srcdir)/Include/internal/pycore_trace_ops.h \
 		$(srcdir)/Include/internal/pycore_trace_views.h \
 		$(srcdir)/Include/internal/pycore_traceback.h \

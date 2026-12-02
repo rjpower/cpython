@@ -1,5 +1,6 @@
 """Tests of the tracing JIT's backend: the trace IR and its verifier
-(Python/trace_ir.c), the x86-64 emitter (Python/trace_x64.c) and the exits
+(Python/trace_ir.c), the backend (Python/trace_backend.c, the allocator
+Python/trace_alloc.c and the x86-64 target Python/trace_x64.c) and the exits
 (Python/trace_exit.c).
 
 Traces are built by hand through _testinternalcapi (trace_compile).  A

@@ -1,5 +1,6 @@
 /* Hooks for Lib/test/test_trace_backend.py: the trace IR, its verifier and
-   the backend (Python/trace_ir.c, Python/trace_x64.c, Python/trace_exit.c).
+   the backend (Python/trace_ir.c, Python/trace_backend.c, Python/trace_alloc.c,
+   Python/trace_x64.c, Python/trace_exit.c).
 
    A trace is given as a list of instructions and a list of snapshots, each a
    dict:

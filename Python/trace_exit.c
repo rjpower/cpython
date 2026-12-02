@@ -32,6 +32,7 @@
 #include "pycore_rop_rows.h"        // _PyRop_RetireFailedSrcs()
 #include "pycore_trace.h"
 #include "pycore_trace_ir.h"        // _PyTRACE_CONT_RETURNED
+#include "pycore_trace_target.h"    // _PyTraceExitState
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_value.h"
 
@@ -50,8 +51,8 @@ read_loc(const _PyTraceExitState *state, _PyTraceLoc loc)
     switch (loc.where) {
         case _PyTRACE_LOC_GPR:
             return state->gpr[loc.reg];
-        case _PyTRACE_LOC_XMM:
-            return state->xmm[loc.reg];
+        case _PyTRACE_LOC_FPR:
+            return state->fpr[loc.reg];
         case _PyTRACE_LOC_SPILL:
             return state->spills[loc.spill];
     }
@@ -142,8 +143,8 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
         /* The case and payload that the call returned (_PyTraceRet), and the
          * word it left at its out slot, a trace-owned region of the trace's
          * frame, which the exit has not left */
-        index = state->gpr[0];
-        payload = state->gpr[2];
+        index = read_loc(state, cont->case_loc);
+        payload = read_loc(state, cont->payload);
         if (cont->out.where != _PyTRACE_LOC_NONE) {
             payload2 = *(const uint64_t *)(uintptr_t)read_loc(state, cont->out);
         }

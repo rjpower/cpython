@@ -281,6 +281,7 @@ the passes of both forms in pipeline order:
 | load_cse | 1 | rules | n log n | ROOTS, WRITES | `loads_cse` |
 | forward | 2 | rules | n log n | ROOTS, WRITES | `loads_forwarded` |
 | peel | 512 | rules | n log n | ROOTS, WRITES | `hoisted` |
+| sink | 1024 | trace | linear | FACTS, USES | `sunk` |
 | refcount | 4 | trace | n log n | ROOTS, FACTS, USES, WRITES | `dups`, `closes`, `pairs` |
 | dce | 8 | trace | linear | | `dead`, `dead_loads` |
 | nan | 256 | trace | linear | | `nan_checks` |
@@ -306,6 +307,35 @@ compaction and the verifier.  For each whole-trace pass the driver
 The emitter's work is in `_PyTraceOptStats.emit_work`.
 `_testinternalcapi.trace_compile_last()["opt"]` gives the counters, and
 the work by pass name under `"work"`.
+
+### Allocation sinking
+
+`Python/trace_sink.c` removes an allocation that nothing but its own
+accesses sees.  An allocation is any instruction whose op-table entry is
+`fresh` (an `obj.Allocate` of a layout that names its allocator), so the
+pass knows no layout.  It follows the uses of the object through its views
+(`val.AsObject`, `obj.AddressAt` of a constant) and accepts only
+`obj.InitField` of its fields, borrowed `obj.LoadField` of them, the
+collector-link writer of its layout (`obj.TupleTrack`) and the one
+`own.Close` that takes its owner.  A snapshot that holds it, a call that
+takes it, a phi or a store of it elsewhere is an escape, and the object
+stays.
+
+For a virtual object the pass makes each load the value stored at its byte
+offset, removes the allocation, the stores and the link writer, and
+replaces the close by a close of each stored owner that is not uncounted,
+where the object's close stood.  The refcount pass then cancels those
+closes against the dups of the loads.  `for i, x in enumerate(a_list)`
+builds no pair this way: the macro `obj.EnumerateListStep` allocates it,
+`py.Unpack.Tuple` reads its two items and closes it.
+
+`_PyTraceVirtual` (`pycore_trace_pass.h`) is the pass's record of such an
+object: its allocator, views, stores, loads, link writers and close.  The
+stage-4 materialization at exits rebuilds an object that a snapshot holds
+from its stores, where the pass today leaves it allocated.  The emitter
+also answers a load of a new object's type with the exact type that its
+allocator row ensures (`_PyTraceRule_InitField`), so the type guard of the
+reader folds.
 
 ## Cost
 

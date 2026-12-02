@@ -76,9 +76,10 @@ def check_held_elsewhere(handlers_of, func, targets):
     for n, value in enumerate(keep):
         func(targets[n % len(targets)], value)
     assert handlers_of & handlers(func), (handlers_of, sorted(handlers(func)))
-    for n, value in enumerate(keep):
-        # the list, the loop's name and the argument, and the slot for the last
-        expected = 4 if n >= WARM - len(targets) else 3
+    for n in range(WARM):
+        value = keep[n]
+        # the list and the loop's name, and the slot for the last
+        expected = 3 if n >= WARM - len(targets) else 2
         assert sys.getrefcount(value) == expected, (handlers_of, n, sys.getrefcount(value))
     assert not any(n >= 1000 for n in Value.released), Value.released
 

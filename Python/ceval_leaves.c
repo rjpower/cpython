@@ -215,7 +215,7 @@ _PyRop_SuperLookupBuiltinMethod(PyValueBorrow global_super, PyValueBorrow cls,
  * protocol's TypeError, naming the asynchronous protocol when the type has
  * it. */
 Py_NO_INLINE PyAPI_FUNC(PyValue)
-_PyRop_LookupSpecial(PyValueBorrow obj, int which, PyValue *self)
+_PyRop_LookupSpecial(PyValueBorrow obj, uint32_t which, PyValue *self)
 {
     PyThreadState *tstate = _PyThreadState_GET();
     PyValue receiver = PyValue_DUP(obj);
@@ -594,7 +594,7 @@ _PyRop_GroupMatch(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * of their bits.  The code and every attribute are spent on both outcomes. */
 Py_NO_INLINE PyValue
 _PyRop_FunctionMake(_PyInterpreterFrame *frame, PyValue code,
-                    PyValue *vals, Py_ssize_t n, uint32_t present)
+                    PyValue *vals, Py_ssize_t n, uint8_t present)
 {
     PyObject *codeobj = PyValue_AsKnownObjectBorrow(code);
     PyFunctionObject *func_obj = (PyFunctionObject *)
@@ -821,7 +821,7 @@ _PyRop_EnterClaimed(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 _PyStatusValue
 _PyRop_LoadFromDict(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValueBorrow mapping, uint32_t index)
+                    PyValueBorrow mapping, uint16_t index)
 {
     assert(PyValue_IsObject(mapping));
     return _PyEval_value_load_from_dict(tstate, PyValue_AsKnownObjectBorrow(mapping),
@@ -1130,7 +1130,7 @@ _PyRop_JoinText(PyValue *vals, Py_ssize_t n)
 
 /* The value may be a number: the interpolation holds its box */
 Py_NO_INLINE PyAPI_FUNC(PyValue)
-_PyRop_BuildInterpolation(PyValueBorrow value, PyValueBorrow text, int flags)
+_PyRop_BuildInterpolation(PyValueBorrow value, PyValueBorrow text, uint8_t flags)
 {
     PyObject *res = _PyInterpolation_BuildValue(
         value, PyValue_AsKnownObjectBorrow(text), flags >> 2, &_Py_STR(empty));
@@ -1139,7 +1139,7 @@ _PyRop_BuildInterpolation(PyValueBorrow value, PyValueBorrow text, int flags)
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_BuildInterpolationFormat(PyValueBorrow value, PyValueBorrow text,
-                                PyValueBorrow format, int flags)
+                                PyValueBorrow format, uint8_t flags)
 {
     PyObject *res = _PyInterpolation_BuildValue(
         value, PyValue_AsKnownObjectBorrow(text), flags >> 2,

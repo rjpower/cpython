@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from rop_catalog import (CALLEE_TAKERS, HEAD_FLAG_ENUMS, HOME_HANDLES, HOME_PERMUTATIONS, RETIRING_LEAVES, CONVENTIONS, ENVIRONMENT, Convention, EVIDENCE_KEYS,
+from rop_catalog import (CALLEE_TAKERS, HEAD_FLAG_ENUMS, HOME_HANDLES, HOME_PERMUTATIONS, RETIRING_EXTERNS, CONVENTIONS, ENVIRONMENT, Convention, EVIDENCE_KEYS,
                          FEEDBACK_ROOTS, HOME_GROUP_PARTS, HOME_GROUPS, INDEX_BITS, HomePart,
                          TARGET_BITS, TRANSFER_EXITS, AccessMode,
                          READ_ONLY_EFFECTS, BuiltinType, LayoutRole,
@@ -47,7 +47,7 @@ import rop_layouts
 from rop_facts import OPTIONAL, SELECT_FACTS
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE,
                          STORE_FIELD, TYPE_OBJECT, INLINE_VALUES, FIELD_OPS, Layouts)
-from rop_print import element_params, exit_label, expr_text, op_label, test_text, type_text
+from rop_print import element_params, exit_label, expr_text, test_text, type_text
 import rop_alloc
 from rop_alloc import ALLOC_PENDING, allocation_only
 import rop_syntax
@@ -860,14 +860,14 @@ ALLOCATE = "obj.Allocate"
 
 
 def allocator_name(layout: str) -> str:
-    return f"alloc_{layout}"
+    return f"obj.Alloc{layout}"
 
 
 def allocator_row(lay: Layout) -> Extern:
     """The row of a layout's allocator: allocation-only (its failure is
     AF's implicit edge), a value of the layout's exact type"""
     ensures = f"  ensures(result.obj.IsExact(result, {lay.exact.name}))\n" if lay.exact else ""
-    src = (f"leaf @{allocator_name(lay.name)}(%n: Size)\n"
+    src = (f"extern {allocator_name(lay.name)}(%n: Size)\n"
            "  -> O\n"
            "  effects(allocates)\n"
            f"{ensures}"
@@ -1397,29 +1397,29 @@ def counter_shape(contract: Contract) -> bool:
 
 
 def check_adapts(c: Checker, definition: str, result: Result, contract: Contract,
-                 leaf: bool) -> None:
+                 extern: bool) -> None:
     """The declared adaptation role against the body's shape (jit.md §6.3):
     the record and the trace compiler read the declaration, so a definition
     of the shape declares it and a declaration states the shape"""
     role = contract.adapts
     if role == ADAPTS_COUNTER:
-        if not leaf or not counter_shape(contract):
-            c.report(contract.span, definition, "adapts(counter) is a leaf's whose feedback "
+        if not extern or not counter_shape(contract):
+            c.report(contract.span, definition, "adapts(counter) is an extern's whose feedback "
                      "is the word's counter alone")
         return
     if role is not None:
         shape = adaptation_shape(result, contract)
-        if leaf:
+        if extern:
             c.report(contract.span, definition, "adapts(quiet: ...) is an adaptation macro's")
         elif shape != role:
             c.report(contract.span, definition, f"adapts(quiet: {role}): an adaptation "
                      "writes the word's feedback and leaves by one case that is not cold "
                      f"and has no payload, its quiet case ({shape or 'none here'})")
         return
-    if leaf and counter_shape(contract):
-        c.report(contract.span, definition, "a leaf whose feedback is the word's counter "
+    if extern and counter_shape(contract):
+        c.report(contract.span, definition, "an extern whose feedback is the word's counter "
                  "alone schedules adaptation: declare adapts(counter)")
-    elif not leaf and (shape := adaptation_shape(result, contract)) is not None:
+    elif not extern and (shape := adaptation_shape(result, contract)) is not None:
         c.report(contract.span, definition, "a macro that writes the word's feedback and "
                  f"leaves quietly by {shape} adapts: declare adapts(quiet: {shape})")
 
@@ -1489,16 +1489,16 @@ def check_extern(c: Checker, x: Extern) -> None:
     if x.kind is RowKind.constant:
         check_constant(c, x)
         return
-    check_adapts(c, x.name, x.result, x.contract, x.kind is RowKind.leaf)
+    check_adapts(c, x.name, x.result, x.contract, True)
     check_params(c, x.params, x.name)
     check_result(c, x.result, x.name, x.params)
     check_contract(c, x.contract, x.name, x.params, result_cases(x.result), False,
                    opaque=True)
     check_no_dst(c, x.params, x.name)
-    check_leaf_homes(c, x)
+    check_extern_homes(c, x)
     check_declared_cases(c, x.name, x.result)
     if x.pure:
-        check_pure_leaf(c, x)
+        check_pure_extern(c, x)
     for why in rop_alloc.declaration_errors(x):
         if not rop_alloc.allocation_only(x.contract):
             c.report(x.span, x.name, f"{x.name} {why}")
@@ -1583,14 +1583,13 @@ def home_parameter(t: Type) -> bool:
     return isinstance(t, HandleType) and t.handle in HOME_HANDLES
 
 
-def check_leaf_homes(c: Checker, x: Extern) -> None:
-    """A leaf takes values, never homes (jit.md 3.7): the arm reads a home
+def check_extern_homes(c: Checker, x: Extern) -> None:
+    """An extern takes values, never homes (jit.md 3.7): the arm reads a home
     with frame.Use, takes its owner with own.Take or own.Evict, and passes a
     span as a value span (`Span<B>`, `Span<O>`).  The exceptions are
-    RETIRING_LEAVES, HOME_PERMUTATIONS, an Args parameter and the callable
+    RETIRING_EXTERNS, HOME_PERMUTATIONS, an Args parameter and the callable
     of CALLEE_TAKERS, which spend it"""
-    if x.kind is not RowKind.leaf or x.name in (
-            RETIRING_LEAVES | HOME_PERMUTATIONS):
+    if x.name in (RETIRING_EXTERNS | HOME_PERMUTATIONS):
         return
     for p in x.params:
         if x.name in CALLEE_TAKERS and p.name == "fn" and p.name in x.contract.spends:
@@ -1602,7 +1601,7 @@ def check_leaf_homes(c: Checker, x: Extern) -> None:
         if group_parts(t) or t == PART or t == HandleType(Handle.Dst):
             continue
         if home_parameter(p.type):
-            c.report(p.span, x.name, f"leaf {x.name}: parameter {p.name} is "
+            c.report(p.span, x.name, f"extern {x.name}: parameter {p.name} is "
                      f"{type_text(p.type)}, a home: take its value in the arm "
                      "(frame.Use, own.Take, own.Evict; a span as Span<B> or "
                      "Span<O>)")
@@ -1610,7 +1609,7 @@ def check_leaf_homes(c: Checker, x: Extern) -> None:
 
 def check_value_spans(c: Checker, definition: str, graph: Graph) -> None:
     """A value span (`own.Take s : Span<O>`, `frame.Use s : Span<B>`) is
-    gathered where the leaf that takes it is called, so the call is the
+    gathered where the extern that takes it is called, so the call is the
     statement or the terminator right after it, and it is used there only"""
     for b in graph.blocks:
         stmts = list(b.stmts)
@@ -1623,33 +1622,33 @@ def check_value_spans(c: Checker, definition: str, graph: Graph) -> None:
             uses = sum(isinstance(a, Name) and a.name == s.name
                        for st in graph.blocks for x in (*st.stmts, st.term)
                        for a in (getattr(getattr(x, "value", x), "args", ()) or ()))
-            leaf = c.externs.get(getattr(call, "callee", ""))
-            if (uses != 1 or leaf is None or leaf.kind is not RowKind.leaf
+            ext = c.externs.get(getattr(call, "callee", ""))
+            if (uses != 1 or ext is None or ext.kind is not RowKind.extern
                     or not any(isinstance(a, Name) and a.name == s.name
                                for a in call.args)):
                 c.report(s.span, definition, f"{s.name} is a value span: it is "
-                         "passed to a leaf by the very next statement, once")
+                         "passed to an extern by the very next statement, once")
 
 
-def check_pure_leaf(c: Checker, x: Extern) -> None:
-    """A `pure leaf` folds on constants (jit.md 3.7): it may allocate and
+def check_pure_extern(c: Checker, x: Extern) -> None:
+    """A `pure extern` folds on constants (jit.md 3.7): it may allocate and
     read `init` fields, which no other code changes once the object is
     published, and does nothing else that another operation could see"""
     for e in x.contract.effects:
         if e.effect in PURE_REFUSED:
-            c.report(e.span, x.name, f"a pure leaf cannot declare {e.effect.value}")
+            c.report(e.span, x.name, f"a pure extern cannot declare {e.effect.value}")
         elif e.effect is Effect.reads:
             if not e.fields:
-                c.report(e.span, x.name, "a pure leaf reads init fields only: name them "
+                c.report(e.span, x.name, "a pure extern reads init fields only: name them "
                          "in reads(...)")
             for path in e.fields:
                 f = c.layouts.field_of(path)
                 if f is None or f.mutability is not Mutability.init:
-                    c.report(e.span, x.name, f"a pure leaf reads init fields only; "
+                    c.report(e.span, x.name, f"a pure extern reads init fields only; "
                              f"{path} is not one")
     for a in x.contract.feedback:
         if a.mode is AccessMode.write:
-            c.report(a.span, x.name, f"a pure leaf cannot write feedback ({a.field})")
+            c.report(a.span, x.name, f"a pure extern cannot write feedback ({a.field})")
 
 
 def check_declared_cases(c: Checker, definition: str, result: Result) -> None:
@@ -1707,8 +1706,6 @@ def inline_refusal(x: Extern, conv: Convention) -> str | None:
     out-of-line copy from the declared signature, so the call must be a
     plain C call whose arguments are the declared parameters, then the out
     parameter of its convention, if it has one"""
-    if x.kind == RowKind.primitive:
-        return "a primitive row lowers to a leaf operation"
     if conv.transfer or conv.indexed:
         return f"convention {conv.name} leaves the word or indexes its result"
     return None
@@ -1846,7 +1843,7 @@ def check_builds(c: Checker) -> None:
             for callee, span in graph_calls(d.graph):
                 x = c.externs.get(callee)
                 if x is not None and x.build is Build.free_threaded and not ft:
-                    c.report(span, name, f"{op_label(callee)} exists only in the "
+                    c.report(span, name, f"{callee} exists only in the "
                              "free-threaded build: only a free_threaded body calls it")
                 m = c.macros.get(callee)
                 if m is not None and m.build is Build.free_threaded:
@@ -1881,11 +1878,11 @@ def check_locked_call(c: Checker, m: Macro, callee: str, span: SrcSpan) -> None:
         return
     bad = target.contract.effect_set & LOCKED_FORBIDDEN
     if bad:
-        c.report(span, m.name, f"{op_label(callee)} in a locked macro "
+        c.report(span, m.name, f"{callee} in a locked macro "
                  f"({', '.join(sorted(x.value for x in bad))}): the body runs while "
                  "the lock is held")
     if isinstance(target, Macro) and target.locked is not None and target is not m:
-        c.report(span, m.name, f"{op_label(callee)} in a locked macro: one lock at "
+        c.report(span, m.name, f"{callee} in a locked macro: one lock at "
                  "a time")
 
 
@@ -1939,14 +1936,14 @@ def check_pure(c: Checker, where: str, e: Call) -> None:
         return
     callee = c.externs.get(e.callee) or c.macros.get(e.callee)
     if callee is not None and not callee.contract.effect_set <= READ_ONLY_EFFECTS:
-        c.report(e.span, where, f"{op_label(e.callee)} in a fact definition, which only "
+        c.report(e.span, where, f"{e.callee} in a fact definition, which only "
                  "reads")
 
 
 # The roles of a delegation chain (`chain(...)`, rop_model.Arm.chain) and the
 # row whose entry a chain entry runs for each level
 CHAIN_ROLES = {"resume": "YieldFrom", "send": "Send"}
-CHAIN_ENTRY_ROW = "enter_generator"
+CHAIN_ENTRY_ROW = "frame.EnterGenerator"
 
 
 def arm_terms(a: Arm) -> Iterable[Any]:
@@ -2756,7 +2753,7 @@ def check_term(c: Checker, scope: Scope, b: Block, i: int) -> None:
 
 
 def check_status_call(c: Checker, scope: Scope, t: CallTerm, block: str, i: int) -> None:
-    where = f"{op_label(t.callee)} at {t.span}"
+    where = f"{t.callee} at {t.span}"
     callee = c.externs.get(t.callee) or c.macros.get(t.callee)
     if callee is None:
         known = t.callee in PRIMITIVES or t.callee in SPECIAL_PRIMITIVES
@@ -2816,7 +2813,7 @@ def check_likely(c: Checker, scope: Scope, t: Branch | CallTerm) -> None:
     """A terminator has at most one likely successor"""
     likely = [e.case for e in term_edges(t) if e.freq is Freq.likely]
     if len(likely) > 1:
-        op = op_label(t.callee) if isinstance(t, CallTerm) else "cf.Branch"
+        op = t.callee if isinstance(t, CallTerm) else "cf.Branch"
         c.report(t.span, scope.definition, f"{op} at {t.span} has more than one likely "
                  f"edge ({', '.join(likely)})")
 
@@ -2826,7 +2823,7 @@ def check_transfer_edge(c: Checker, scope: Scope, t: CallTerm, e: Edge,
     """The callee of a transfer row performs the exit its case names, so the
     edge's block is entered by that edge only and is exactly that exit, of
     the case's payload in order."""
-    where = f"{op_label(t.callee)} at {t.span}: edge {e.case}"
+    where = f"{t.callee} at {t.span}: edge {e.case}"
     kind = TRANSFER_EXITS.get(e.case)
     target = scope.blocks.get(e.target.label)
     if kind is None or target is None:
@@ -3210,7 +3207,7 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int,
     if (e.callee in (TAKE, "frame.Use") and len(e.args) == 1
             and isinstance(e.args[0], Name) and e.args[0].name in scope.types):
         # A span operand's values: the owners it takes or the borrows it reads
-        # (the value span of a leaf, jit.md 3.7)
+        # (the value span of an extern, jit.md 3.7)
         operand = scope.types[e.args[0].name]
         if (isinstance(operand, WrapType) and operand.wrap == Wrap.Span
                 and operand.arg == SRC):

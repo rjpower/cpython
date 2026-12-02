@@ -76,16 +76,6 @@ def linkable_symbols() -> set[str]:
     return found
 
 
-def result_c_type(x: Extern, ret: str, program: Program) -> str:
-    "The C result type: row_signature's, with a double for a scalar F64"
-    conv = CONVENTIONS[x.c.convention]
-    if conv.returns is CReturn.scalar and not isinstance(x.result, Cases):
-        t = c_type(x.result.type, program.layouts)
-        if t is not None:
-            return t
-    return ret
-
-
 @dataclass(frozen=True)
 class Wire:
     "One parameter of the wrapper ABI: its index among the row's params"
@@ -167,7 +157,6 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
     if conv.transfer:
         raise Unsupported(f"{x.name}: a transfer row")
     ret, params = row_signature(x, program.layouts, OPAQUE)
-    ret = result_c_type(x, ret, program)
     wires = wired(x, program)
     args = []
     for k, w in enumerate(wires):
@@ -180,10 +169,6 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
     out_ctype = None
     if len(params) > sum(2 if w.ctype == "span" else 1 for w in wires):
         out_ctype = params[-1][:-1].strip()
-    elif conv.indexed and cases is not None:
-        # The recipe of a case, which the row writes through its last parameter
-        recipe = next((c.params[0].type for c in cases if c.params), None)
-        out_ctype = c_type(recipe, program.layouts) if recipe is not None else None
     lines = [f"static int rop_leaf_{index}(const uint64_t *in, uint64_t *out)", "{"]
     if out_ctype is not None:
         lines.append(f"    {out_ctype} o;")
@@ -252,6 +237,37 @@ def layout_members(program: Program) -> list[tuple[str, str, str | None]]:
             *EXTRA_MEMBERS]
 
 
+def wrapper_rows(program: Program) -> tuple[list[Extern], list[list[str]], list[tuple[str, str]]]:
+    """The externs that get a wrapper, the wrappers' C lines in order, and
+    (name, reason) of each row that has none"""
+    entries: list[Extern] = []
+    bodies: list[list[str]] = []
+    skipped: list[tuple[str, str]] = []
+    linkable = linkable_symbols()
+    for x in program.externs.values():
+        # A free-threaded row runs in no GIL build, which the evaluator's
+        # tests run in
+        if x.c is None or x.c.symbol in ("",) or x.build is Build.free_threaded:
+            continue
+        if x.kind is not RowKind.constant and callee(x) not in linkable:
+            skipped.append((x.name, f"{callee(x)} is neither declared PyAPI_FUNC nor defined "
+                            "static inline in a header"))
+            continue
+        try:
+            body = wrapper(x, program, len(entries))
+        except (Unsupported, KeyError) as e:
+            skipped.append((x.name, str(e)))
+            continue
+        bodies.append(body)
+        entries.append(x)
+        if x.c.symbol in MACRO_PICKS:
+            # The macro's other function, for the listed operands (a `_PyRopSrcs`)
+            other = replace(x, name=x.name + ".srcs", c=replace(x.c, symbol=LISTED_PICKS[x.c.symbol]))
+            bodies.append(wrapper(other, program, len(entries)))
+            entries.append(other)
+    return entries, bodies, skipped
+
+
 def write_eval_table(out: TextIO, program: Program, sources: list[str]) -> None:
     write_header(__file__, sources, out)
     out.write("\ntypedef struct { const char *name; int64_t value; } _RopNumber;\n"
@@ -276,34 +292,13 @@ def write_eval_table(out: TextIO, program: Program, sources: list[str]) -> None:
         out.write(f'    {{"{path}", (int64_t)offsetof({ctype}, {member}), '
                   f'(int64_t)sizeof((({ctype} *)0)->{member})}},\n')
     out.write("};\n\n")
-    entries = []
-    skipped = []
-    linkable = linkable_symbols()
-    for x in program.externs.values():
-        # A free-threaded row runs in no GIL build, which the evaluator's
-        # tests run in
-        if x.c is None or x.c.symbol in ("",) or x.build is Build.free_threaded:
-            continue
-        if x.kind is not RowKind.constant and callee(x) not in linkable:
-            skipped.append(f"{x.name}: {callee(x)} is neither declared PyAPI_FUNC nor defined "
-                           "static inline in a header")
-            continue
-        try:
-            body = wrapper(x, program, len(entries))
-        except (Unsupported, KeyError) as e:
-            skipped.append(f"{x.name}: {e}")
-            continue
+    entries, bodies, skipped = wrapper_rows(program)
+    for body in bodies:
         out.write("\n".join(body) + "\n\n")
-        entries.append(x)
-        if x.c.symbol in MACRO_PICKS:
-            # The macro's other function, for the listed operands (a `_PyRopSrcs`)
-            other = replace(x, name=x.name + ".srcs", c=replace(x.c, symbol=LISTED_PICKS[x.c.symbol]))
-            out.write("\n".join(wrapper(other, program, len(entries))) + "\n\n")
-            entries.append(other)
     out.write("static const _RopLeaf rop_leaves[] = {\n")
     for i, x in enumerate(entries):
         out.write(f'    {{"{x.name}", rop_leaf_{i}, {len(wired(x, program))}}},\n')
     out.write("};\n")
     if skipped:
-        out.write("\n/* Rows with no wrapper:\n" + "\n".join(f" * {s}" for s in skipped)
+        out.write("\n/* Rows with no wrapper:\n" + "\n".join(f" * {n}: {why}" for n, why in skipped)
                   + "\n */\n")

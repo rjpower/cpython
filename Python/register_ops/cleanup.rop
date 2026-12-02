@@ -25,7 +25,7 @@ point py.CleanupThrow.Done(current, target, clear) keep() spent(send, exc) defs(
 point py.CleanupThrow.Raised(current, site, pending) keep(send, exc) spent() defs();
 
 // Whether the exception is a StopIteration
-leaf @is_stop_iteration(%e: B)
+extern obj.IsStopIteration(%e: B)
   -> Bool
   effects(reads)
   c _PyRop_IsStopIteration as bool
@@ -34,7 +34,7 @@ leaf @is_stop_iteration(%e: B)
     contract: "A subtype test of the exception's class; no allocation, no callback.");
 
 // The value of a StopIteration, a new owner (None when it has none)
-leaf @stop_iteration_value(%e: B)
+extern obj.StopIterationValue(%e: B)
   -> O
   effects(reads)
   c _PyRop_StopIterationValue as value
@@ -49,17 +49,17 @@ arm py.CleanupThrow.Generic(exc: Exception) split
 {
 ^entry:
   %exc_v = frame.Use exc : B
-  %m = call.Leaf @is_stop_iteration(%exc_v) : Bool
+  %m = obj.IsStopIteration %exc_v : Bool
   cf.Branch %m -> ^Stopped, cold ^Reraise
 ^Stopped:
   %exc_v1 = frame.Use exc : B
-  %v = call.Leaf @stop_iteration_value(%exc_v1) : O
+  %v = obj.StopIterationValue %exc_v1 : O
   frame.Publish {completed = %v} retire [spent exc, spent send,
       old completed] at py.CleanupThrow.Done
   cf.Exit jump(%done)
 ^Reraise:
   %exc_v2 = frame.Use exc : B
-  call.Leaf @restore_exception(%thread, %frame, %site, %exc_v2) -> err ^Failed
+  frame.RestoreException %thread, %frame, %site, %exc_v2 -> err ^Failed
 ^Failed(%x: Err):
   cf.Exit unwind(py.CleanupThrow.Raised, %x)
 }
@@ -82,7 +82,7 @@ point py.EndAsyncFor.Raised(current, site, pending) keep(iter, exc) spent() defs
 point py.EndAsyncFor.EventFailed(current, site, pending) keep(iter, exc) spent() defs();
 
 // Whether the exception is a StopAsyncIteration
-leaf @is_stop_async_iteration(%e: B)
+extern obj.IsStopAsyncIteration(%e: B)
   -> Bool
   effects(reads)
   c _PyRop_IsStopAsyncIteration as bool
@@ -92,7 +92,7 @@ leaf @is_stop_async_iteration(%e: B)
 
 // The BRANCH_RIGHT event of the word, reported at the SEND that it names.
 // The callbacks run Python, may fail, and may move the frame.
-leaf @end_async_for_event(%t: Thread, %f: Frame, %at: Site)
+extern frame.EndAsyncForEvent(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
@@ -110,14 +110,14 @@ arm py.EndAsyncFor.Generic(exc: Exception) split
 {
 ^entry:
   %exc_v = frame.Use exc : B
-  %m = call.Leaf @is_stop_async_iteration(%exc_v) : Bool
+  %m = obj.IsStopAsyncIteration %exc_v : Bool
   cf.Branch %m -> ^Stopped, cold ^Reraise
 ^Stopped:
   frame.Publish {} retire [spent iter, spent exc] at py.EndAsyncFor.Done
   cf.Exit next
 ^Reraise:
   %exc_v1 = frame.Use exc : B
-  call.Leaf @restore_exception(%thread, %frame, %site, %exc_v1) -> err ^Failed
+  frame.RestoreException %thread, %frame, %site, %exc_v1 -> err ^Failed
 ^Failed(%x: Err):
   cf.Exit unwind(py.EndAsyncFor.Raised, %x)
 }
@@ -129,7 +129,7 @@ arm py.EndAsyncFor.Observed split observes
   exits(next, unwind, raise, redirect)
 {
 ^entry:
-  call.Leaf @end_async_for_event(%thread, %frame, %site) ->
+  frame.EndAsyncForEvent %thread, %frame, %site ->
       ok ^Go,
       cold moved ^Moved,
       cold err ^EventFailed
@@ -139,14 +139,14 @@ arm py.EndAsyncFor.Observed split observes
   cf.Raise py.EndAsyncFor.EventFailed, %ee
 ^Go:
   %exc_v = frame.Use exc : B
-  %m = call.Leaf @is_stop_async_iteration(%exc_v) : Bool
+  %m = obj.IsStopAsyncIteration %exc_v : Bool
   cf.Branch %m -> ^Stopped, cold ^Reraise
 ^Stopped:
   frame.Publish {} retire [spent iter, spent exc] at py.EndAsyncFor.Done
   cf.Exit next
 ^Reraise:
   %exc_v1 = frame.Use exc : B
-  call.Leaf @restore_exception(%thread, %frame, %site, %exc_v1) -> err ^Failed
+  frame.RestoreException %thread, %frame, %site, %exc_v1 -> err ^Failed
 ^Failed(%x: Err):
   cf.Exit unwind(py.EndAsyncFor.Raised, %x)
 }
@@ -166,7 +166,7 @@ point py.WithExit.Failed(current, site, pending) keep(exit_fn, self, exc) spent(
 // __exit__(type(exc), exc, exc.__traceback__), unbound when `self` is there;
 // None for a missing traceback.  The call rejects a value that is no callable
 // with upstream's TypeError.  The operands are borrowed.
-leaf @with_exit_call(%fn: B, %self: B, %exc: B)
+extern frame.WithExitCall(%fn: B, %self: B, %exc: B)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, allocates, runs_python, raises)
   c _PyRop_WithExitCall as value_or_null
@@ -176,7 +176,7 @@ leaf @with_exit_call(%fn: B, %self: B, %exc: B)
               "result, or the exception set.");
 
 // The same for a bound method: no `self`
-leaf @with_exit_bound(%fn: B, %exc: B)
+extern frame.WithExitBound(%fn: B, %exc: B)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, allocates, runs_python, raises)
   c _PyRop_WithExitBound as value_or_null
@@ -197,7 +197,7 @@ arm py.WithExit.Generic(exc: Exception) shared
   %a0 = frame.Use exit_fn : B
   %a1 = frame.Use self : B
   %a2 = frame.Use exc : B
-  call.Leaf @with_exit_call(%a0, %a1, %a2) -> ok ^MethodDone, cold err ^MethodFailed
+  frame.WithExitCall %a0, %a1, %a2 -> ok ^MethodDone, cold err ^MethodFailed
 ^MethodDone(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.WithExit.Done
   cf.Exit next
@@ -206,7 +206,7 @@ arm py.WithExit.Generic(exc: Exception) shared
 ^Bound:
   %b0 = frame.Use exit_fn : B
   %b1 = frame.Use exc : B
-  call.Leaf @with_exit_bound(%b0, %b1) -> ok ^BoundDone, cold err ^BoundFailed
+  frame.WithExitBound %b0, %b1 -> ok ^BoundDone, cold err ^BoundFailed
 ^BoundDone(%y: O):
   frame.Publish {dst = %y} retire [old dst] at py.WithExit.Done
   cf.Exit next

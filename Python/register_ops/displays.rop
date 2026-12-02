@@ -16,7 +16,7 @@ point py.Build.Done(current, next_head, clear) keep() spent(items) defs(dst);
 // A tuple that obj.Allocate Tuple made, with its items set, is tracked
 // by the collector when an item may be, as _PyTuple_FromValueStealOnSuccess
 // decides
-leaf @tuple_track(%t: Obj<Tuple>)
+extern obj.TupleTrack(%t: Obj<Tuple>)
   -> Unit
   effects(writes(GcLinks.*))
   c _PyRop_TupleTrack as unit
@@ -40,7 +40,7 @@ macro obj.BuildTuple(items: Span<Src>)
   %tv = obj.As %t, Tuple : Obj<Tuple>
   %size = obj.LoadField %tv, Tuple.size : Size
   own.TakeRange %tv, Tuple.items[0], items[0], %size
-  call.Leaf @tuple_track(%tv) : Unit
+  obj.TupleTrack %tv : Unit
   cf.Exit %t
 }
 
@@ -58,7 +58,7 @@ arm py.Build.Tuple shared select(tuple)
   cf.Exit next
 }
 
-leaf @build_list(%items: Span<O>)
+extern obj.BuildList(%items: Span<O>)
   -> O
   effects(writes(Frame.slots, GcLinks.*), allocates, releases(nodrain))
   ensures(result.obj.IsExact(result, list))
@@ -79,14 +79,14 @@ arm py.Build.List shared select(list)
 {
 ^entry:
   %owned = own.Take items : Span<O>
-  %build_list = call.Leaf @build_list(%owned) : O
+  %build_list = obj.BuildList %owned : O
   cf.Goto ^Finish(%build_list)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Build.Done
   cf.Exit next
 }
 
-leaf @build_set(%items: Span<O>)
+extern obj.BuildSet(%items: Span<O>)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   ensures(ok.obj.IsExact(z, set))
@@ -106,7 +106,7 @@ arm py.Build.Set shared select(set)
 {
 ^entry:
   %owned = own.Take items : Span<O>
-  call.Leaf @build_set(%owned) -> ok ^Finish, cold err ^Failed
+  obj.BuildSet %owned -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Build.Failed, %e
 ^Finish(%z: O):
@@ -114,7 +114,7 @@ arm py.Build.Set shared select(set)
   cf.Exit next
 }
 
-leaf @build_map(%items: Span<O>)
+extern obj.BuildMap(%items: Span<O>)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   ensures(ok.obj.IsExact(z, dict))
@@ -134,7 +134,7 @@ arm py.Build.Map shared select(map)
 {
 ^entry:
   %owned = own.Take items : Span<O>
-  call.Leaf @build_map(%owned) -> ok ^Finish, cold err ^Failed
+  obj.BuildMap %owned -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Build.Failed, %e
 ^Finish(%z: O):
@@ -149,7 +149,7 @@ point py.AddElement.Failed(current, site, pending) keep(container) spent(item) d
 
 point py.AddElement.Done(current, next_head, clear) keep(container) spent(item) defs();
 
-leaf @set_add(%set: B, %item: O)
+extern obj.SetAdd(%set: B, %item: O)
   cases(ok(), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   c _PyRop_SetAdd as int_zero_ok
@@ -166,7 +166,7 @@ arm py.AddElement.Append(container: Src<list>) shared select(append) over(locals
 ^entry:
   %v = own.Take item : O
   %container_v = frame.Use container : B
-  call.Leaf @list_append(%container_v, %v) : Unit
+  obj.ListAppend %container_v, %v : Unit
   cf.Goto ^Finish
 ^Finish:
   frame.Publish {} retire [spent item] at py.AddElement.Done
@@ -181,7 +181,7 @@ arm py.AddElement.Add shared select(add)
 ^entry:
   %v = own.Take item : O
   %container_v = frame.Use container : B
-  call.Leaf @set_add(%container_v, %v) -> ok ^Finish, cold err ^Failed
+  obj.SetAdd %container_v, %v -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.AddElement.Failed, %e
 ^Finish:
@@ -196,7 +196,7 @@ point py.AddEntry.Failed(current, site, pending) keep(container) spent(key, valu
 
 point py.AddEntry.Done(current, next_head, clear) keep(container) spent(key, value) defs();
 
-leaf @dict_put(%dict: B, %key: O, %value: O)
+extern obj.DictPut(%dict: B, %key: O, %value: O)
   cases(ok(), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   c _PyRop_DictPut as int_zero_ok
@@ -214,7 +214,7 @@ arm py.AddEntry.Put(container: Src<dict>) shared
   %k = own.Take key : O
   %v = own.Take value : O
   %container_v = frame.Use container : B
-  call.Leaf @dict_put(%container_v, %k, %v) -> ok ^Finish, cold err ^Failed
+  obj.DictPut %container_v, %k, %v -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.AddEntry.Failed, %e
 ^Finish:
@@ -229,7 +229,7 @@ point py.UpdateContainer.Failed(current, site, pending) keep(container, source) 
 
 point py.UpdateContainer.Done(current, next_head, clear) keep(container) spent(source) defs();
 
-leaf @list_extend(%list: B, %source: B)
+extern obj.ListExtend(%list: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_ListExtend as int_zero_ok
@@ -239,7 +239,7 @@ leaf @list_extend(%list: B, %source: B)
     contract: "Reads the two homes and holds a count of each across the call, which runs Python."
               "Nothing is spent: on failure the exception is set and both stay in their homes.");
 
-leaf @set_union(%set: B, %source: B)
+extern obj.SetUnion(%set: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_SetUnion as int_zero_ok
@@ -249,7 +249,7 @@ leaf @set_union(%set: B, %source: B)
     contract: "Reads the two homes and holds a count of each across the call, which runs Python."
               "Nothing is spent: on failure the exception is set and both stay in their homes.");
 
-leaf @dict_overlay(%dict: B, %source: B)
+extern obj.DictOverlay(%dict: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_DictOverlay as int_zero_ok
@@ -267,7 +267,7 @@ arm py.UpdateContainer.Extend shared select(extend)
 ^entry:
   %container_v = frame.Use container : B
   %source_v = frame.Use source : B
-  call.Leaf @list_extend(%container_v, %source_v) -> ok ^Finish, cold err ^Failed
+  obj.ListExtend %container_v, %source_v -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -283,7 +283,7 @@ arm py.UpdateContainer.Union shared select(union)
 ^entry:
   %container_v = frame.Use container : B
   %source_v = frame.Use source : B
-  call.Leaf @set_union(%container_v, %source_v) -> ok ^Finish, cold err ^Failed
+  obj.SetUnion %container_v, %source_v -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -299,7 +299,7 @@ arm py.UpdateContainer.Overlay shared select(overlay)
 ^entry:
   %container_v = frame.Use container : B
   %source_v = frame.Use source : B
-  call.Leaf @dict_overlay(%container_v, %source_v) -> ok ^Finish, cold err ^Failed
+  obj.DictOverlay %container_v, %source_v -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -315,7 +315,7 @@ point py.MergeKeywords.Failed(current, site, pending) keep(fn, dict, source) spe
 
 point py.MergeKeywords.Done(current, next_head, clear) keep(fn, dict) spent(source) defs();
 
-leaf @merge_unique(%fn: B, %dict: B, %source: B)
+extern obj.MergeUnique(%fn: B, %dict: B, %source: B)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_MergeKeywords as int_zero_ok
@@ -334,7 +334,7 @@ arm py.MergeKeywords.Merge shared
   %fn_v = frame.Use fn : B
   %dict_v = frame.Use dict : B
   %source_v = frame.Use source : B
-  call.Leaf @merge_unique(%fn_v, %dict_v, %source_v) -> ok ^Finish, cold err ^Failed
+  obj.MergeUnique %fn_v, %dict_v, %source_v -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.MergeKeywords.Failed, %e
 ^Finish:
@@ -356,7 +356,7 @@ point py.Unpack.Failed(current, site, pending) keep(source) spent() defs();
 
 point py.Unpack.Done(current, next_head, clear) keep() spent(source) defs(dsts);
 
-leaf @unpack_iterable(%v: B, %n: Size)
+extern obj.UnpackIterable(%v: B, %n: Size)
   cases(ok(%vals: Span<O>), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_UnpackIterable as items_or_raised inline
@@ -429,12 +429,12 @@ macro obj.TupleItems(%v: B, %n: Size)
   %own = obj.TupleSpan %t, %n : Span<O>
   cf.Exit %own
 ^Held:
-  %held = call.Leaf @tuple_items_held(%v, %n) : Span<O>
+  %held = obj.TupleItemsHeld %v, %n : Span<O>
   cf.Exit %held
 }
 
 // The n items of a tuple, its own array: nothing held
-extern primitive obj.TupleSpan(%t: Obj<Tuple>, %n: Size)
+extern obj.TupleSpan(%t: Obj<Tuple>, %n: Size)
   -> Span<O>
   effects(reads(Tuple.items))
   c _PyRop_TupleSpan as handle
@@ -443,7 +443,7 @@ extern primitive obj.TupleSpan(%t: Obj<Tuple>, %n: Size)
     contract: "The tuple is borrowed and keeps the items; no memory, no failure.");
 
 // The n items of a list, its own array: nothing held
-extern primitive obj.ListSpan(%l: Obj<List>, %n: Size)
+extern obj.ListSpan(%l: Obj<List>, %n: Size)
   -> Span<O>
   effects(reads(List.items))
   c _PyRop_ListSpan as handle
@@ -452,7 +452,7 @@ extern primitive obj.ListSpan(%l: Obj<List>, %n: Size)
     contract: "The list is borrowed and keeps the items while no code runs; no memory, no"
               "failure.");
 
-leaf @tuple_items_held(%v: B, %n: Size)
+extern obj.TupleItemsHeld(%v: B, %n: Size)
   -> Span<O>
   effects(reads(Tuple.items))
   c _PyRop_TupleItemsHeld as handle inline
@@ -484,7 +484,7 @@ gil {
   %own = obj.ListSpan %l, %n : Span<O>
   cf.Exit ok(%own)
 ^Copy:
-  call.Leaf @list_copy_items(%v, %n) -> ok ^Copied, cold changed ^Changed, cold err ^Failed
+  obj.ListCopyItems %v, %n -> ok ^Copied, cold changed ^Changed, cold err ^Failed
 ^Copied(%vals: Span<O>):
   cf.Exit ok(%vals)
 ^Changed:
@@ -494,7 +494,7 @@ gil {
 }
 free_threaded {
 ^entry:
-  call.Leaf @list_copy_items(%v, %n) -> ok ^Copied, cold changed ^Changed, cold err ^Failed
+  obj.ListCopyItems %v, %n -> ok ^Copied, cold changed ^Changed, cold err ^Failed
 ^Copied(%vals: Span<O>):
   cf.Exit ok(%vals)
 ^Changed:
@@ -503,7 +503,7 @@ free_threaded {
   cf.Exit err(%e)
 }
 
-leaf @list_copy_items(%v: B, %n: Size)
+extern obj.ListCopyItems(%v: B, %n: Size)
   cases(ok(%vals: Span<O>), cold changed(), cold err(%e: Err))
   effects(reads(List.size, List.items), allocates, raises)
   c _PyRop_ListCopyItems as items_changed_or_raised inline
@@ -546,7 +546,7 @@ macro fb.AdaptBeforeUseUnpack(%f: Fb<Unpack>, source: Src, %n: Size)
   adapts(quiet: run)
 {
 ^entry:
-  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+  fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
   %source_v = frame.Use source : B
   obj.UnpackShape %source_v, %n ->
@@ -555,12 +555,12 @@ macro fb.AdaptBeforeUseUnpack(%f: Fb<Unpack>, source: Src, %n: Size)
       cold other ^NoArm
 ^ChosenTuple:
   %ct = fb.Candidate py.Unpack.Tuple : Candidate<Unpack>
-  call.Leaf @install(%site, %f, %ct) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %ct -> cold changed ^Changed, same ^Run, blocked ^Run
 ^ChosenList:
   %cl = fb.Candidate py.Unpack.List : Candidate<Unpack>
-  call.Leaf @install(%site, %f, %cl) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cl -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
-  call.Leaf @backoff(%f) : Unit
+  fb.Backoff %f : Unit
   cf.Exit run
 ^Changed(%t: Ticket<Unpack>):
   cf.Exit changed(%t)
@@ -591,7 +591,7 @@ arm py.Unpack.Generic shared
   obj.ListItems %source_v, %count3 -> ok ^Finish, cold changed ^Iterable, cold err ^Failed
 ^Iterable:
   %count4 = val.Count dsts : Size
-  call.Leaf @unpack_iterable(%source_v, %count4) -> ok ^Finish, cold err ^Failed
+  obj.UnpackIterable %source_v, %count4 -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Unpack.Failed, %e
 ^Finish(%vals: Span<O>):
@@ -629,7 +629,7 @@ arm py.Unpack.List shared entry(list)
   obj.ListItems %v, %count1 -> ok ^Finish, cold changed ^Changed, cold err ^Failed
 ^Changed:
   %count2 = val.Count dsts : Size
-  call.Leaf @unpack_iterable(%v, %count2) -> ok ^Finish, cold err ^Failed
+  obj.UnpackIterable %v, %count2 -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Unpack.Failed, %e
 ^Finish(%vals: Span<O>):
@@ -647,7 +647,7 @@ point py.UnpackStar.Failed(current, site, pending) keep(source) spent() defs();
 
 point py.UnpackStar.Done(current, next_head, clear) keep() spent(source) defs(dsts);
 
-leaf @unpack_star(%v: B, %shape: U16)
+extern obj.UnpackStar(%v: B, %shape: U16)
   cases(ok(%vals: Span<O>), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_UnpackStar as items_or_raised inline
@@ -663,7 +663,7 @@ arm py.UnpackStar.Iterable shared
 {
 ^entry:
   %source_v = frame.Use source : B
-  call.Leaf @unpack_star(%source_v, %shape) -> ok ^Finish, cold err ^Failed
+  obj.UnpackStar %source_v, %shape -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UnpackStar.Failed, %e
 ^Finish(%vals: Span<O>):

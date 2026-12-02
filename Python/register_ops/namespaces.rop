@@ -16,7 +16,7 @@ point py.NamespaceRead.Failed(current, site, pending) keep() spent() defs();
 
 point py.NamespaceRead.Done(current, next_head, clear) keep() spent() defs(dst);
 
-leaf @load_name(%t: Thread, %fr: Frame, %n: U16)
+extern frame.LoadName(%t: Thread, %fr: Frame, %n: U16)
   cases(ok(%z: O), err(%e: Err))
   effects(raises, runs_python)
   c _PyRop_LoadName as value_or_null
@@ -26,7 +26,7 @@ leaf @load_name(%t: Thread, %fr: Frame, %n: U16)
     contract: "The result owned, or NULL with an exception set (NameError, SystemError for no"
               "locals). Callbacks: a mapping's __getitem__.");
 
-leaf @no_locals(%t: Thread)
+extern frame.NoLocals(%t: Thread)
   cases(err(%e: Err))
   effects(allocates, raises)
   c _PyRop_NoLocals as raised
@@ -49,12 +49,12 @@ macro frame.LoadLocals(%t: Thread, %fr: Frame)
   %z = own.Dup %w : O
   cf.Exit ok(%z)
 ^Missing:
-  call.Leaf @no_locals(%t) -> err ^Failed
+  frame.NoLocals %t -> err ^Failed
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
-leaf @load_build_class(%t: Thread, %fr: Frame)
+extern frame.LoadBuildClass(%t: Thread, %fr: Frame)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, allocates, raises, runs_python)
   c _PyRop_LoadBuildClass as value_or_null
@@ -70,7 +70,7 @@ arm py.NamespaceRead.Name shared select(named)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @load_name(%thread, %frame, %name) -> ok ^Done, cold err ^Failed
+  frame.LoadName %thread, %frame, %name -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.NamespaceRead.Done
   cf.Exit next
@@ -98,7 +98,7 @@ arm py.NamespaceRead.BuildClass shared select(build_class_scope)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @load_build_class(%thread, %frame) -> ok ^Done, cold err ^Failed
+  frame.LoadBuildClass %thread, %frame -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.NamespaceRead.Done
   cf.Exit next
@@ -121,7 +121,7 @@ point py.NamespaceReadFrom.Done(current, next_head, clear) keep() spent(mapping)
 // name in a mapping, with a lazy import in the result reified
 // (ceval.c value_load_from_dict): found, missing, or raised.  Unit CE
 // (cells: LOAD_FROM_DICT_OR_DEREF, the CellMapRead arm) uses this row too.
-leaf @load_from_dict(%t: Thread, %fr: Frame, %d: B, %n: U16)
+extern frame.LoadFromDict(%t: Thread, %fr: Frame, %d: B, %n: U16)
   cases(found(%z: O), missing(), err(%e: Err))
   effects(reads, allocates, raises, runs_python)
   c _PyRop_LoadFromDict as status_optional
@@ -133,7 +133,7 @@ leaf @load_from_dict(%t: Thread, %fr: Frame, %d: B, %n: U16)
               "system).");
 
 // name in the globals, then the builtins (ceval_normal.c value_load_global)
-leaf @global_or_builtin_value(%fr: Frame, %n: U16)
+extern frame.GlobalOrBuiltinValue(%fr: Frame, %n: U16)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, allocates, raises, runs_python)
   c _PyRop_LoadGlobalOrBuiltin as value_or_null
@@ -149,17 +149,17 @@ arm py.NamespaceReadFrom.Mapping shared
 {
 ^entry:
   %a0 = frame.Use mapping : B
-  call.Leaf @load_from_dict(%thread, %frame, %a0, %name) ->
+  frame.LoadFromDict %thread, %frame, %a0, %name ->
       found ^Done,
       missing ^Fallback,
       cold err ^Failed
 ^Fallback:
-  call.Leaf @global_or_builtin_value(%frame, %name) -> ok ^Done, cold err ^Failed
+  frame.GlobalOrBuiltinValue %frame, %name -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [spent mapping, old dst] at py.NamespaceReadFrom.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([mapping], %e) : Err
+  %saved = own.RetireFailedCall [mapping], %e : Err
   cf.Raise py.NamespaceReadFrom.Failed, %saved
 }
 
@@ -179,7 +179,7 @@ point py.NamespaceWrite.DeleteFailed(current, site, pending) keep(value) spent()
 
 point py.NamespaceWrite.Deleted(current, next_head, clear) keep(value) spent() defs();
 
-leaf @store_name(%t: Thread, %fr: Frame, %n: U16, %v: O)
+extern frame.StoreName(%t: Thread, %fr: Frame, %n: U16, %v: O)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, releases, runs_python)
   c _PyRop_StoreName as int_zero_ok
@@ -189,7 +189,7 @@ leaf @store_name(%t: Thread, %fr: Frame, %n: U16, %v: O)
     contract: "Consumes the value on every path. 0, or -1 with the exception set (SystemError for"
               "no locals). Callbacks: a mapping's __setitem__, a finalizer.");
 
-leaf @store_global(%t: Thread, %fr: Frame, %n: U16, %v: O)
+extern frame.StoreGlobal(%t: Thread, %fr: Frame, %n: U16, %v: O)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, releases, runs_python)
   c _PyRop_StoreGlobal as int_zero_ok
@@ -198,7 +198,7 @@ leaf @store_global(%t: Thread, %fr: Frame, %n: U16, %v: O)
     contract: "Consumes the value on every path. 0, or -1 with the exception set. Callbacks: a"
               "dict key's __eq__, a finalizer.");
 
-leaf @delete_name(%t: Thread, %fr: Frame, %n: U16)
+extern frame.DeleteName(%t: Thread, %fr: Frame, %n: U16)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_DeleteName as int_zero_ok
@@ -208,7 +208,7 @@ leaf @delete_name(%t: Thread, %fr: Frame, %n: U16)
     contract: "0, or -1 with the exception set (NameError for a missing name, SystemError for no"
               "locals). Callbacks: a mapping's __delitem__.");
 
-leaf @delete_global(%t: Thread, %fr: Frame, %n: U16)
+extern frame.DeleteGlobal(%t: Thread, %fr: Frame, %n: U16)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_DeleteGlobal as int_zero_ok
@@ -228,9 +228,9 @@ arm py.NamespaceWrite.Name shared select(name_scope)
   cf.Branch %present_src -> ^Store, ^Delete
 ^Store:
   %v = own.Take value : O
-  call.Leaf @store_name(%thread, %frame, %name, %v) -> ok ^Done, cold err ^Failed
+  frame.StoreName %thread, %frame, %name, %v -> ok ^Done, cold err ^Failed
 ^Delete:
-  call.Leaf @delete_name(%thread, %frame, %name) -> ok ^Deleted, cold err ^DeleteFailed
+  frame.DeleteName %thread, %frame, %name -> ok ^Deleted, cold err ^DeleteFailed
 ^Done:
   frame.Publish {} retire [] at py.NamespaceWrite.Done
   cf.Exit next
@@ -253,9 +253,9 @@ arm py.NamespaceWrite.Global shared select(global_scope)
   cf.Branch %present_src -> ^Store, ^Delete
 ^Store:
   %v = own.Take value : O
-  call.Leaf @store_global(%thread, %frame, %name, %v) -> ok ^Done, cold err ^Failed
+  frame.StoreGlobal %thread, %frame, %name, %v -> ok ^Done, cold err ^Failed
 ^Delete:
-  call.Leaf @delete_global(%thread, %frame, %name) -> ok ^Deleted, cold err ^DeleteFailed
+  frame.DeleteGlobal %thread, %frame, %name -> ok ^Deleted, cold err ^DeleteFailed
 ^Done:
   frame.Publish {} retire [] at py.NamespaceWrite.Done
   cf.Exit next
@@ -275,7 +275,7 @@ point py.SetupAnnotations.Failed(current, site, pending) keep() spent() defs();
 
 point py.SetupAnnotations.Done(current, next_head, clear) keep() spent() defs();
 
-leaf @setup_annotations(%t: Thread, %fr: Frame)
+extern frame.SetupAnnotations(%t: Thread, %fr: Frame)
   cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_SetupAnnotations as int_zero_ok
@@ -290,7 +290,7 @@ arm py.SetupAnnotations.Setup shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @setup_annotations(%thread, %frame) -> ok ^Done, cold err ^Failed
+  frame.SetupAnnotations %thread, %frame -> ok ^Done, cold err ^Failed
 ^Done:
   cf.Exit next
 ^Failed(%e: Err):
@@ -312,7 +312,7 @@ point py.Import.Done(current, next_head, clear) keep() spent(level, fromlist) de
 
 enum ImportKind(IMPORT_EAGER, IMPORT_POLICY, IMPORT_LAZY);
 
-leaf @import_name(%t: Thread, %fr: Frame, %n: Name, %level: O, %fromlist: O, %kind: Enum<ImportKind>)
+extern frame.ImportName(%t: Thread, %fr: Frame, %n: Name, %level: O, %fromlist: O, %kind: Enum<ImportKind>)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises, releases, runs_python)
   c _PyRop_ImportName as value_or_null
@@ -330,7 +330,7 @@ arm py.Import.Eager shared select(eager_import)
 ^entry:
   %l = own.Take level : O
   %f = own.Take fromlist : O
-  call.Leaf @import_name(%thread, %frame, %name, %l, %f, IMPORT_EAGER) -> ok ^Done, cold err ^Failed
+  frame.ImportName %thread, %frame, %name, %l, %f, IMPORT_EAGER -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Import.Done
   cf.Exit next
@@ -346,7 +346,7 @@ arm py.Import.Policy shared select(policy_import)
 ^entry:
   %l = own.Take level : O
   %f = own.Take fromlist : O
-  call.Leaf @import_name(%thread, %frame, %name, %l, %f, IMPORT_POLICY) ->
+  frame.ImportName %thread, %frame, %name, %l, %f, IMPORT_POLICY ->
       ok ^Done,
       cold err ^Failed
 ^Done(%z: O):
@@ -364,7 +364,7 @@ arm py.Import.Lazy shared select(lazy_import)
 ^entry:
   %l = own.Take level : O
   %f = own.Take fromlist : O
-  call.Leaf @import_name(%thread, %frame, %name, %l, %f, IMPORT_LAZY) -> ok ^Done, cold err ^Failed
+  frame.ImportName %thread, %frame, %name, %l, %f, IMPORT_LAZY -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Import.Done
   cf.Exit next
@@ -386,7 +386,7 @@ point py.ImportFrom.LastFailed(current, site, pending) keep() spent(module) defs
 
 point py.ImportFrom.LastDone(current, next_head, clear) keep() spent(module) defs(dst);
 
-leaf @import_from(%t: Thread, %fr: Frame, %m: O, %n: U16)
+extern frame.ImportFrom(%t: Thread, %fr: Frame, %m: O, %n: U16)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises, releases, runs_python)
   c _PyRop_ImportFrom as value_or_null
@@ -404,7 +404,7 @@ arm py.ImportFrom.From shared select(module_kept)
 ^entry:
   %module_v = frame.Use module : B
   %m = own.Dup %module_v : O
-  call.Leaf @import_from(%thread, %frame, %m, %name) -> ok ^Done, cold err ^Failed
+  frame.ImportFrom %thread, %frame, %m, %name -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.ImportFrom.Done
   cf.Exit next
@@ -419,7 +419,7 @@ arm py.ImportFrom.FromLast shared select(module_spent)
 {
 ^entry:
   %m = own.Take module : O
-  call.Leaf @import_from(%thread, %frame, %m, %name) -> ok ^Done, cold err ^Failed
+  frame.ImportFrom %thread, %frame, %m, %name -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.ImportFrom.LastDone
   cf.Exit next

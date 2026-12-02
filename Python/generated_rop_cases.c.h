@@ -17788,7 +17788,6 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     push_exact5_first = ((_PyFbCallee *)(push_exact5_ce))->first;
     push_exact5_count = ((_PyFbCallee *)(push_exact5_ce))->operands;
     _PyRop_TakeRange(frame, this_instr, (int)(push_exact5_first), (int)(push_exact5_count), &((_PyInterpreterFrame *)(push_exact5_c))->base[0]);
-    IR_PUBLISH_IP();
     _PyRop_FrameExecInit(push_exact5_c, push_exact5_ce);
     c = push_exact5_c;
     enter_slot = (uint16_t)IR_A(ir_word);
@@ -17822,7 +17821,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Exact_entry)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Exact);
             PyInterpreterState * default_eval_frame1_interp;
@@ -18052,7 +18051,6 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     ((_PyInterpreterFrame *)(push_bound_exact6_c))->frame_obj = NULL;
     ((_PyInterpreterFrame *)(push_bound_exact6_c))->base[0] = push_bound_exact6_receiver;
     _PyValue_CheckHome(((_PyInterpreterFrame *)(push_bound_exact6_c))->base[0]);
-    IR_PUBLISH_IP();
     _PyRop_ReleaseCallable(frame, home_fn, this_instr);
     push_bound_exact6_first = ((_PyFbCallee *)(push_bound_exact6_ce))->first;
     push_bound_exact6_count = ((_PyFbCallee *)(push_bound_exact6_ce))->operands;
@@ -18093,7 +18091,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_BoundExact);
             PyInterpreterState * default_eval_frame1_interp;
@@ -18166,7 +18164,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Init);
             PyInterpreterState * default_eval_frame2_interp;
@@ -18278,7 +18276,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             if (Py_UNLIKELY(!(recursion_budget))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            IR_PUBLISH_IP();
             ret1 = _PyRop_PushInit(tstate, frame, home_fn, this_instr);
             if (Py_UNLIKELY(ret1 == NULL)) {
                 goto rop_Call_Init_Failed;
@@ -18313,7 +18310,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Generator);
             PyInterpreterState * default_eval_frame1_interp;
@@ -18396,7 +18393,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             if (Py_UNLIKELY(!(exact_positional))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            IR_PUBLISH_IP();
             ret1 = _PyRop_NewGenerator(tstate, frame, home_fn, this_instr);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
@@ -18802,6 +18798,7 @@ IR_OUTLINED_FN(Out_Return_Empty_entry) {
     _PyInstr * h;
     _PyInterpreterFrame * odying;
     _PyInterpreterFrame * dying;
+    IR_PUBLISH_IP();
     if (Py_UNLIKELY(!_PyRop_FrameUnobserved(tstate, frame))) {
         goto rop_Return_Empty_Observed;
     }
@@ -18813,7 +18810,6 @@ IR_OUTLINED_FN(Out_Return_Empty_entry) {
     depart3_more = ((int32_t)((uint64_t)(depart3_wide) + (uint64_t)(0)));
     ((PyThreadState *)(tstate))->py_recursion_remaining = depart3_more;
     ((PyThreadState *)(tstate))->current_frame = depart3_caller;
-    IR_PUBLISH_IP();
     depart3_d = IR_DEPARTED(frame);
     dying = depart3_d;
     _PyRop_RetireFrameEmpty(tstate, dying);
@@ -18891,7 +18887,6 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     depart2_more = ((int32_t)((uint64_t)(depart2_wide) + (uint64_t)(0)));
     ((PyThreadState *)(tstate))->py_recursion_remaining = depart2_more;
     ((PyThreadState *)(tstate))->current_frame = depart2_caller;
-    IR_PUBLISH_IP();
     depart2_d = IR_DEPARTED(frame);
     odying = depart2_d;
     _PyRop_RetireFrame(tstate, odying);
@@ -19486,7 +19481,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_BoundGeneral);
             PyInterpreterState * default_eval_frame2_interp;
@@ -19598,7 +19593,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             fn_python_target = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            IR_PUBLISH_IP();
             python_target = _PyRop_PythonTarget(tstate, frame, fn_python_target, this_instr);
             if (python_target) {
                 goto rop_Call_BoundGeneral_Python;
@@ -19672,7 +19666,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Type1_LT);
             bool self_present2_has_self;
@@ -19722,7 +19716,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            IR_PUBLISH_IP();
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             ROP_TAIL_CLOSE(own_fn, rop_Call_Type1_LT_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_Type1_LT_Tail0_1);
@@ -19751,7 +19744,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Type1);
             bool self_present2_has_self;
@@ -19802,7 +19795,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            IR_PUBLISH_IP();
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             ROP_TAIL_CLOSE(own_fn, rop_Call_Type1_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_Type1_Tail0_1);
@@ -19924,7 +19916,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Str1);
             bool self_present4_has_self;
@@ -19975,7 +19967,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             x = PyValue_Borrow((*home_obj));
-            IR_PUBLISH_IP();
             ret1 = _PyRop_CallStr1(x);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
@@ -20024,7 +20015,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Tuple1);
             bool self_present4_has_self;
@@ -20075,7 +20066,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             x = PyValue_Borrow((*home_obj));
-            IR_PUBLISH_IP();
             ret1 = _PyRop_CallTuple1(x);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
@@ -20552,7 +20542,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Len);
             bool self_present2_has_self;
@@ -20597,7 +20587,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             x = PyValue_Borrow((*home_obj));
-            IR_PUBLISH_IP();
             ret1 = _PyRop_CallLen(x);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
@@ -20640,7 +20629,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Isinstance_TT);
             bool self_present2_has_self;
@@ -20688,7 +20677,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             }
             x = PyValue_Borrow((*home_inst));
             c = PyValue_Borrow((*home_cls));
-            IR_PUBLISH_IP();
             ret1 = _PyRop_CallIsinstance(x, c);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
@@ -20721,7 +20709,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Isinstance);
             bool self_present2_has_self;
@@ -20769,7 +20757,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             }
             x = PyValue_Borrow((*home_inst));
             c = PyValue_Borrow((*home_cls));
-            IR_PUBLISH_IP();
             ret1 = _PyRop_CallIsinstance(x, c);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
@@ -20812,7 +20799,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_ListAppend);
             bool self_present1_has_self;
@@ -20847,7 +20834,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             if (Py_UNLIKELY(!(callee_is_list_append))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            IR_PUBLISH_IP();
             list_receiver = _PyRop_ListReceiver(frame, this_instr);
             if (Py_UNLIKELY(!(list_receiver))) {
                 JUMP_TO_PREDICTED(Call_Generic);
@@ -21460,7 +21446,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
+            frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_CallKw_BoundMethod);
             PyInterpreterState * default_eval_frame2_interp;
@@ -21563,7 +21549,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             if (Py_UNLIKELY(!(method_version))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
-            IR_PUBLISH_IP();
             ret1 = _PyRop_PushPython(tstate, frame, home_fn, this_instr);
             if (Py_UNLIKELY(ret1 == NULL)) {
                 goto rop_CallKw_BoundMethod_Failed;
@@ -23426,7 +23411,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue z;
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 2, 0};
             IR_PUBLISH_IP();
-            ret2 = _PyRopSpan_build_list(&span1);
+            ret2 = _PyRopSpan_obj_BuildList(&span1);
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_Build_List_AllocFailed1;
             }
@@ -23460,7 +23445,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue z;
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 2, 0};
             IR_PUBLISH_IP();
-            ret2 = _PyRopSpan_build_set(&span1);
+            ret2 = _PyRopSpan_obj_BuildSet(&span1);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_Build_Set_Failed;
@@ -23494,7 +23479,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue z;
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 2, 0};
             IR_PUBLISH_IP();
-            ret2 = _PyRopSpan_build_map(&span1);
+            ret2 = _PyRopSpan_obj_BuildMap(&span1);
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_Build_Map_Failed;
@@ -24331,7 +24316,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_List_list_items2_Copy)
             int ret2;
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 3, 0};
             IR_PUBLISH_IP();
-            ret2 = _PyRopSpan_raise_args(tstate, &span1);
+            ret2 = _PyRopSpan_obj_RaiseArgs(tstate, &span1);
             ROP_LEAF_DRAIN();
             if (ret2 < 0) {
                 goto rop_Raise_Throw_Failed;
@@ -24654,7 +24639,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             held = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_code, B, 0)) : IR_HOME_TAKE(home_code, B, 0));
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 0};
             IR_PUBLISH_IP();
-            ret2 = _PyRopSpan_function_make(frame, held, &span1, (uint32_t)IR_D(ir_word));
+            ret2 = _PyRopSpan_obj_FunctionMake(frame, held, &span1, (uint32_t)IR_D(ir_word));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_Function_Make_Failed;
@@ -28208,7 +28193,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValue z;
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 2, 0};
             IR_PUBLISH_IP();
-            ret2 = _PyRopSpan_slice_from_parts(&span1);
+            ret2 = _PyRopSpan_obj_SliceFromParts(&span1);
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_BuildSlice_Generic_AllocFailed1;
             }
@@ -38090,7 +38075,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Poll_events_pending1_Pending)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            frame->instr_ptr = next_instr;
+            IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Resume_Poll);
             bool instrumentation_current;
@@ -38100,6 +38085,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Poll_events_pending1_Pending)
             bool events_pending1_any;
             int ret1;
             int ret2;
+            IR_PUBLISH_IP();
             instrumentation_current = _PyRop_InstrumentationCurrent(tstate, frame);
             if (instrumentation_current) {
                 goto rop_Resume_Poll_Current;
@@ -38181,7 +38167,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Warm_events_pending1_Pending)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            frame->instr_ptr = next_instr;
+            IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Resume_Warm);
             bool instrumentation_current;
@@ -38192,6 +38178,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Warm_events_pending1_Pending)
             int ret1;
             int ret2;
             _PyInstr * h;
+            IR_PUBLISH_IP();
             instrumentation_current = _PyRop_InstrumentationCurrent(tstate, frame);
             if (instrumentation_current) {
                 goto rop_Resume_Warm_Current;
@@ -38283,7 +38270,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            frame->instr_ptr = next_instr;
+            IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Resume_Observed);
             bool observing_current;
@@ -38294,6 +38281,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             int ret1;
             int ret2;
             int ret3;
+            IR_PUBLISH_IP();
             observing_current = _PyRop_ObservingCurrent(tstate, frame);
             if (observing_current) {
                 goto rop_Resume_Observed_Current;
@@ -42731,7 +42719,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             PyValue z;
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 1, 0};
             IR_PUBLISH_IP();
-            ret2 = _PyRopSpan_join_text(&span1);
+            ret2 = _PyRopSpan_obj_JoinText(&span1);
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_BuildText_Join_AllocFailed1;
             }

@@ -14,7 +14,7 @@ layout Object c PyObject {
 // A type: exactly type, or an instance of a metaclass, which obj.IsType
 // (the type-subclass flag of its type) proves
 layout Type : Object c PyTypeObject exact(type) view(obj.IsType) dealloc custom(type_dealloc) {
-  // Written by PyType_Modified (a leaf), from any thread
+  // Written by PyType_Modified (an extern), from any thread
   version: U32 atomic c tp_version_tag;
   // Py_TPFLAGS_*: set when the type is created or readied
   flags: U64 atomic c tp_flags;
@@ -152,7 +152,7 @@ layout Method : Object c PyMethodObject exact(method) dealloc owns(func, self) {
 // a coroutine
 layout Gen : Object c PyGenObject exact(generator) dealloc custom(gen_dealloc) {
   // A FRAME_* state; another thread may claim the generator by an atomic
-  // update of it (gen_try_set_executing, a leaf)
+  // update of it (gen_try_set_executing, an extern)
   frame_state: I8 atomic c gi_frame_state;
 }
 
@@ -220,7 +220,7 @@ layout Raw c void {
 }
 
 // The collector's links of a tracked object, before its header.  No fact
-// reads them; a leaf that tracks an object writes GcLinks.*
+// reads them; an extern that tracks an object writes GcLinks.*
 layout GcLinks c PyGC_Head {
 }
 

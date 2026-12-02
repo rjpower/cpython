@@ -198,7 +198,7 @@ _PyRop_SuperLookupBuiltinMethod(PyValueBorrow global_super, PyValueBorrow cls,
                                 PyValue *self_out);
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
-_PyRop_LookupSpecial(PyValueBorrow obj, int which, PyValue *self);
+_PyRop_LookupSpecial(PyValueBorrow obj, uint32_t which, PyValue *self);
 
 /* The old STORE_ATTR_WITH_HINT: lock the managed dictionary, check the
    hinted entry again, store.  true with the previous owner, never NULL. */
@@ -773,7 +773,7 @@ PyAPI_FUNC(PyValue) _PyRop_GroupMatch(PyThreadState *tstate, _PyInterpreterFrame
 /* The rows of Function and Intrinsic (Python/register_ops/functions.rop) */
 PyAPI_FUNC(PyValue)
 _PyRop_FunctionMake(_PyInterpreterFrame *frame, PyValue code,
-                                   PyValue *vals, Py_ssize_t n, uint32_t present);
+                                   PyValue *vals, Py_ssize_t n, uint8_t present);
 
 PyAPI_FUNC(PyValue) _PyRop_IntrinsicUnary(PyThreadState *tstate, uint32_t id,
                                      PyValue x);
@@ -792,7 +792,7 @@ PyAPI_FUNC(PyValue) _PyRop_IntrinsicAttr(PyThreadState *tstate, uint32_t id,
 
 PyValue
 _PyRop_FunctionMake(_PyInterpreterFrame *frame, PyValue code,
-                    PyValue *vals, Py_ssize_t n, uint32_t present);
+                    PyValue *vals, Py_ssize_t n, uint8_t present);
 
 PyAPI_FUNC(PyValue) _PyRop_IntrinsicUnary(PyThreadState *tstate, uint32_t id, PyValue x);
 
@@ -1454,28 +1454,28 @@ _PyRop_ListItemTryDup(PyListObject *list, size_t index, PyValue *out)
  * owner closes it on every path. */
 
 PyAPI_FUNC(PyValue) _PyRop_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                uint32_t index);
+                uint16_t index);
 
 PyAPI_FUNC(void) _PyRop_NoLocals(PyThreadState *tstate);
 
 PyAPI_FUNC(PyValue) _PyRop_LoadBuildClass(PyThreadState *tstate, _PyInterpreterFrame *frame);
 
 PyAPI_FUNC(_PyStatusValue) _PyRop_LoadFromDict(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValueBorrow mapping, uint32_t index);
+                    PyValueBorrow mapping, uint16_t index);
 
-PyAPI_FUNC(PyValue) _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint32_t index);
+PyAPI_FUNC(PyValue) _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint16_t index);
 
 PyAPI_FUNC(int) _PyRop_StoreName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 uint32_t index, PyValue v);
+                 uint16_t index, PyValue v);
 
 PyAPI_FUNC(int) _PyRop_DeleteName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  uint32_t index);
+                  uint16_t index);
 
 PyAPI_FUNC(int) _PyRop_StoreGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   uint32_t index, PyValue v);
+                   uint16_t index, PyValue v);
 
 PyAPI_FUNC(int) _PyRop_DeleteGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    uint32_t index);
+                    uint16_t index);
 
 PyAPI_FUNC(int) _PyRop_SetupAnnotations(PyThreadState *tstate, _PyInterpreterFrame *frame);
 
@@ -1485,7 +1485,7 @@ _PyRop_ImportName(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   uint32_t kind);
 
 PyAPI_FUNC(PyValue) _PyRop_ImportFrom(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyValue module, uint32_t index);
+                  PyValue module, uint16_t index);
 
 /* ---- Python/register_ops/numeric.rop ---- */
 
@@ -1499,9 +1499,9 @@ PyAPI_FUNC(PyValue) _PyRop_UnaryOp(uint32_t op, PyValue x);
 
 PyAPI_FUNC(PyValue) _PyRop_ValueLength(PyValueBorrow v);
 
-PyAPI_FUNC(int) _PyRop_TypeHasFlag(int kind, PyValueBorrow v);
+PyAPI_FUNC(bool) _PyRop_TypeHasFlag(uint32_t kind, PyValueBorrow v);
 
-PyAPI_FUNC(PyValue) _PyRop_MatchClass(int count, PyValueBorrow subject, PyValueBorrow type,
+PyAPI_FUNC(PyValue) _PyRop_MatchClass(uint16_t count, PyValueBorrow subject, PyValueBorrow type,
                                       PyValueBorrow names);
 
 PyAPI_FUNC(PyValue) _PyRop_MatchKeys(PyValueBorrow subject, PyValueBorrow keys);
@@ -1660,7 +1660,7 @@ _PyRop_SendExitEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* ---- Python/register_ops/text.rop ---- */
 
-PyAPI_FUNC(PyValue) _PyRop_ConvertValue(int kind, PyValueBorrow v);
+PyAPI_FUNC(PyValue) _PyRop_ConvertValue(uint32_t kind, PyValueBorrow v);
 
 PyAPI_FUNC(PyValue) _PyRop_FormatPlain(PyValueBorrow v);
 

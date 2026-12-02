@@ -453,12 +453,645 @@ static Py_ALWAYS_INLINE bool _PyRop_PlanFits(PyThreadState *, _PyInterpreterFram
 static Py_ALWAYS_INLINE bool _PyRop_NotPythonCallable(PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_PyCallableEx(PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_NotPyCallableEx(PyValueBorrow);
-static Py_ALWAYS_INLINE int _PyRop_UnpackIterable(PyValueBorrow, size_t, _PyRopItems *);
-static Py_ALWAYS_INLINE _PyRopItems _PyRop_TupleItemsHeld(PyValueBorrow, size_t);
-static Py_ALWAYS_INLINE int _PyRop_ListCopyItems(PyValueBorrow, size_t, _PyRopItems *);
+static Py_ALWAYS_INLINE int _PyRop_UnpackIterable(PyValueBorrow, Py_ssize_t, _PyRopItems *);
+static Py_ALWAYS_INLINE _PyRopItems _PyRop_TupleItemsHeld(PyValueBorrow, Py_ssize_t);
+static Py_ALWAYS_INLINE int _PyRop_ListCopyItems(PyValueBorrow, Py_ssize_t, _PyRopItems *);
 static Py_ALWAYS_INLINE int _PyRop_UnpackStar(PyValueBorrow, uint16_t, _PyRopItems *);
 static Py_ALWAYS_INLINE _PyStatusValue _PyRop_EnumerateListStep(PyValueBorrow);
 static Py_ALWAYS_INLINE PyValue PyValue_FromDouble(double);
 #ifdef __clang__
 #pragma clang diagnostic pop
 #endif
+
+/* The prototype of each extern's C symbol, from its declaration */
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_AddCheckedScaled), bool (*)(int64_t, int64_t, int64_t *)),
+              "extern arith.AddChecked: _PyValue_AddCheckedScaled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_BoxInt64), PyValue (*)(int64_t)),
+              "extern arith.BoxI64: _PyValue_BoxInt64 has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyEval_value_binary_op), PyValue (*)(uint32_t, PyValueBorrow, PyValueBorrow)),
+              "extern arith.BinaryOpValue: _PyEval_value_binary_op has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_AddDoubles), double (*)(double, double)),
+              "extern arith.AddDoubles: _PyRop_AddDoubles has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RunExtension), PyValue (*)(const _PyFbBinary *, PyValueBorrow, PyValueBorrow)),
+              "extern arith.RunExtension: _PyRop_RunExtension has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetAttr), int (*)(PyValueBorrow, PyObject *, PyValueBorrow)),
+              "extern obj.ValueSetattr: _PyRop_SetAttr has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DelAttr), int (*)(PyValueBorrow, PyObject *)),
+              "extern obj.ValueDelattr: _PyRop_DelAttr has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_ClassifySetAttr), int (*)(PyValueBorrow, _PyInstr *, _PyFbAttr *, PyObject *, _PyAttrRecipe *)),
+              "extern fb.ClassifySetattr: _PyAttr_ClassifySetAttr has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_ShapeTransitionMissing), bool (*)(PyObject *, _PyAttrRecipe)),
+              "extern obj.ShapeTransitionMissing: _PyAttr_ShapeTransitionMissing has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_AppendValuesSlot), void (*)(PyValueBorrow, _PyAttrRecipe)),
+              "extern obj.AppendValuesSlot: _PyAttr_AppendValuesSlot has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StoreHintedLocked), bool (*)(PyValueBorrow, PyObject *, _PyAttrRecipe, PyValueBorrow, PyValue *)),
+              "extern obj.StoreHintedLocked: _PyRop_StoreHintedLocked has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_AppendShapeSlot), void (*)(PyValueBorrow, _PyAttrRecipe)),
+              "extern obj.AppendShapeSlot: _PyAttr_AppendShapeSlot has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperLookup), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValueBorrow, PyValueBorrow, PyObject *)),
+              "extern obj.SuperLookup: _PyRop_SuperLookup has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperLookupObserved), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValueBorrow, PyValueBorrow, PyObject *)),
+              "extern obj.SuperLookupObserved: _PyRop_SuperLookupObserved has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperLookupExplicit), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValueBorrow, PyValueBorrow, PyObject *)),
+              "extern obj.SuperLookupExplicit: _PyRop_SuperLookupExplicit has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperLookupExplicitObserved), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValueBorrow, PyValueBorrow, PyObject *)),
+              "extern obj.SuperLookupExplicitObserved: _PyRop_SuperLookupExplicitObserved has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperBuiltinReady), bool (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.SuperBuiltinReady: _PyRop_SuperBuiltinReady has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperLookupBuiltin), PyValue (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow, PyObject *)),
+              "extern obj.SuperLookupBuiltin: _PyRop_SuperLookupBuiltin has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifySuper), int (*)(PyValueBorrow, PyValueBorrow, _PyInstr *, const _PyFbUnary *)),
+              "extern fb.ClassifySuper: _PyRop_ClassifySuper has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperMethod), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValueBorrow, PyValueBorrow, PyObject *, PyValue *)),
+              "extern obj.SuperMethod: _PyRop_SuperMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperMethodObserved), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValueBorrow, PyValueBorrow, PyObject *, PyValue *)),
+              "extern obj.SuperMethodObserved: _PyRop_SuperMethodObserved has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperMethodExplicit), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValueBorrow, PyValueBorrow, PyObject *, PyValue *)),
+              "extern obj.SuperMethodExplicit: _PyRop_SuperMethodExplicit has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperMethodExplicitObserved), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValueBorrow, PyValueBorrow, PyObject *, PyValue *)),
+              "extern obj.SuperMethodExplicitObserved: _PyRop_SuperMethodExplicitObserved has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperLookupBuiltinMethod), PyValue (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow, PyObject *, PyValue *)),
+              "extern obj.SuperLookupBuiltinMethod: _PyRop_SuperLookupBuiltinMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LookupSpecial), PyValue (*)(PyValueBorrow, uint32_t, PyValue *)),
+              "extern obj.ValueLookupSpecial: _PyRop_LookupSpecial has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InitFrameReady), bool (*)(PyThreadState *, PyValueBorrow)),
+              "extern call.InitFrameReady: _PyRop_InitFrameReady has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushInit), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
+              "extern call.PushInit: _PyRop_PushInit has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NewGenerator), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
+              "extern call.NewGenerator: _PyRop_NewGenerator has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PythonTarget), bool (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.PythonTarget: _PyRop_PythonTarget has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushPython), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
+              "extern call.PushPython: _PyRop_PushPython has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallNative), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.Native: _PyRop_CallNative has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RetireFailedArgs), void (*)(_PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
+              "extern own.RetireFailedArgs: _PyRop_RetireFailedArgs has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EndPoll), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
+              "extern frame.EndPoll: _PyRop_EndPoll has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.Event: _PyRop_CallEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ReturnEvent), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue)),
+              "extern frame.ReturnEvent: _PyRop_ReturnEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GeneratorFrame), bool (*)(_PyInterpreterFrame *)),
+              "extern call.GeneratorFrame: _PyRop_GeneratorFrame has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifyCall), int (*)(_PyInstr *, _PyFbCall *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.Classify: _PyRop_ClassifyCall has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RecursionClear), bool (*)(PyThreadState *)),
+              "extern frame.RecursionClear: _PyRop_RecursionClear has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeIsType), bool (*)(PyValueBorrow)),
+              "extern call.CalleeIsType: _PyRop_CalleeIsType has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeIsStr), bool (*)(PyValueBorrow)),
+              "extern call.CalleeIsStr: _PyRop_CalleeIsStr has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeIsTuple), bool (*)(PyValueBorrow)),
+              "extern call.CalleeIsTuple: _PyRop_CalleeIsTuple has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeIsLen), bool (*)(PyThreadState *, PyValueBorrow)),
+              "extern call.CalleeIsLen: _PyRop_CalleeIsLen has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeIsIsinstance), bool (*)(PyThreadState *, PyValueBorrow)),
+              "extern call.CalleeIsIsinstance: _PyRop_CalleeIsIsinstance has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeIsListAppend), bool (*)(PyThreadState *, PyValueBorrow)),
+              "extern call.CalleeIsListAppend: _PyRop_CalleeIsListAppend has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuiltinClass), bool (*)(PyValueBorrow)),
+              "extern call.IsBuiltinClass: _PyRop_BuiltinClass has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuiltinOCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.IsBuiltinO: _PyRop_BuiltinOCallable has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuiltinFastCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.IsBuiltinFast: _PyRop_BuiltinFastCallable has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuiltinFastKeywordsCallable), bool (*)(PyValueBorrow)),
+              "extern call.IsBuiltinFastKeywords: _PyRop_BuiltinFastKeywordsCallable has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DescriptorOCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.IsDescriptorO: _PyRop_DescriptorOCallable has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DescriptorNoargsCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.IsDescriptorNoargs: _PyRop_DescriptorNoargsCallable has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DescriptorFastCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.IsDescriptorFast: _PyRop_DescriptorFastCallable has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DescriptorFastKeywordsCallable), bool (*)(_PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.IsDescriptorFastKeywords: _PyRop_DescriptorFastKeywordsCallable has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListReceiver), bool (*)(_PyInterpreterFrame *, const _PyIRWord *)),
+              "extern call.ListReceiver: _PyRop_ListReceiver has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallType1), PyValue (*)(PyValueBorrow)),
+              "extern call.Type1: _PyRop_CallType1 has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallStr1), PyValue (*)(PyValueBorrow)),
+              "extern call.Str1: _PyRop_CallStr1 has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallTuple1), PyValue (*)(PyValueBorrow)),
+              "extern call.Tuple1: _PyRop_CallTuple1 has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallLen), PyValue (*)(PyValueBorrow)),
+              "extern call.Len: _PyRop_CallLen has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallIsinstance), PyValue (*)(PyValueBorrow, PyValueBorrow)),
+              "extern call.Isinstance: _PyRop_CallIsinstance has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallListAppend), PyValue (*)(_PyInterpreterFrame *, const _PyIRWord *)),
+              "extern call.ListAppend: _PyRop_CallListAppend has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallBuiltinO), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.BuiltinO: _PyRop_CallBuiltinO has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallBuiltinValues), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.BuiltinValues: _PyRop_CallBuiltinValues has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallClassValues), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.ClassValues: _PyRop_CallClassValues has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallDescriptorValues), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.DescriptorValues: _PyRop_CallDescriptorValues has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallDescriptorO), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.DescriptorO: _PyRop_CallDescriptorO has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallDescriptorNoargs), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.DescriptorNoargs: _PyRop_CallDescriptorNoargs has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InitResultError), void (*)(PyValueBorrow)),
+              "extern call.InitResultError: _PyRop_InitResultError has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FrameUnobserved), bool (*)(PyThreadState *, _PyInterpreterFrame *)),
+              "extern frame.Unobserved: _PyRop_FrameUnobserved has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyFinalizerQueue_DrainPending), void (*)(PyThreadState *)),
+              "extern frame.DrainFinalizers: _PyFinalizerQueue_DrainPending has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LeaveActivation), void (*)(PyThreadState *, _PyInterpreterFrame *)),
+              "extern frame.LeaveActivation: _PyRop_LeaveActivation has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PythonTargetHeld), bool (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, const _PyIRWord *)),
+              "extern call.PythonTargetHeld: _PyRop_PythonTargetHeld has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushPythonHeld), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, PyValue, const _PyIRWord *)),
+              "extern call.PushPythonHeld: _PyRop_PushPythonHeld has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallNativeObservedHeld), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue, const _PyIRWord *)),
+              "extern call.NativeObservedHeld: _PyRop_CallNativeObservedHeld has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RetireFailedHeld), void (*)(_PyInterpreterFrame *, PyValue *, PyValue, const _PyIRWord *)),
+              "extern own.RetireFailedHeld: _PyRop_RetireFailedHeld has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_HoldKwargs), PyValue (*)(_PyInterpreterFrame *, const _PyIRWord *)),
+              "extern call.HoldKwargs: _PyRop_HoldKwargs has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RetireFailedHeldEx), void (*)(_PyInterpreterFrame *, PyValue *, PyValue, PyValue, const _PyIRWord *)),
+              "extern own.RetireFailedHeldEx: _PyRop_RetireFailedHeldEx has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StarTuple), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.StarTuple: _PyRop_StarTuple has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushPythonEx), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, PyValue, PyValue, PyValue, const _PyIRWord *, const _PyFbCall *)),
+              "extern call.PushPythonEx: _PyRop_PushPythonEx has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallNativeEx), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, PyValue, PyValue, const _PyIRWord *)),
+              "extern call.NativeEx: _PyRop_CallNativeEx has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallEventEx), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue, PyValue, const _PyIRWord *)),
+              "extern call.EventEx: _PyRop_CallEventEx has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallNativeObservedEx), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValue, PyValue, PyValue, const _PyIRWord *)),
+              "extern call.NativeObservedEx: _PyRop_CallNativeObservedEx has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_KwargsPending), bool (*)(_PyInterpreterFrame *)),
+              "extern call.KwargsPending: _PyRop_KwargsPending has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NewKwargs), PyValue (*)(_PyInterpreterFrame *)),
+              "extern call.NewKwargs: _PyRop_NewKwargs has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifyCallKw), int (*)(_PyInstr *, _PyFbCall *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.ClassifyKw: _PyRop_ClassifyCallKw has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushPlan), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *, const _PyFbCall *)),
+              "extern call.PushPlan: _PyRop_PushPlan has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PlanGenerator), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *, const _PyFbCall *)),
+              "extern call.PlanGenerator: _PyRop_PlanGenerator has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifyCallEx), int (*)(_PyInstr *, _PyFbCall *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.ClassifyEx: _PyRop_ClassifyCallEx has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MakeCell), PyValue (*)(PyValue)),
+              "extern obj.MakeCell: _PyRop_MakeCell has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CellGet), bool (*)(PyValueBorrow, PyValue *)),
+              "extern obj.CellGet: _PyRop_CellGet has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CellSwap), PyValue (*)(PyValueBorrow, PyValue)),
+              "extern obj.CellSwap: _PyRop_CellSwap has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CellEmpty), PyValue (*)(PyValueBorrow)),
+              "extern obj.CellEmpty: _PyRop_CellEmpty has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_UnboundCell), void (*)(_PyInterpreterFrame *, uint16_t)),
+              "extern frame.UnboundCell: _PyRop_UnboundCell has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadFromDictCell), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, uint16_t)),
+              "extern obj.LoadFromDictCell: _PyRop_LoadFromDictCell has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IsStopIteration), bool (*)(PyValueBorrow)),
+              "extern obj.IsStopIteration: _PyRop_IsStopIteration has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StopIterationValue), PyValue (*)(PyValueBorrow)),
+              "extern obj.StopIterationValue: _PyRop_StopIterationValue has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IsStopAsyncIteration), bool (*)(PyValueBorrow)),
+              "extern obj.IsStopAsyncIteration: _PyRop_IsStopAsyncIteration has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EndAsyncForEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
+              "extern frame.EndAsyncForEvent: _PyRop_EndAsyncForEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_WithExitCall), PyValue (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow)),
+              "extern frame.WithExitCall: _PyRop_WithExitCall has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_WithExitBound), PyValue (*)(PyValueBorrow, PyValueBorrow)),
+              "extern frame.WithExitBound: _PyRop_WithExitBound has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_TupleTrack), void (*)(PyTupleObject *)),
+              "extern obj.TupleTrack: _PyRop_TupleTrack has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuildList), PyValue (*)(PyValue *, Py_ssize_t)),
+              "extern obj.BuildList: _PyRop_BuildList has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuildSet), PyValue (*)(PyValue *, Py_ssize_t)),
+              "extern obj.BuildSet: _PyRop_BuildSet has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuildMap), PyValue (*)(PyValue *, Py_ssize_t)),
+              "extern obj.BuildMap: _PyRop_BuildMap has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetAdd), int (*)(PyValueBorrow, PyValue)),
+              "extern obj.SetAdd: _PyRop_SetAdd has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictPut), int (*)(PyValueBorrow, PyValue, PyValue)),
+              "extern obj.DictPut: _PyRop_DictPut has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListExtend), int (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.ListExtend: _PyRop_ListExtend has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetUnion), int (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.SetUnion: _PyRop_SetUnion has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictOverlay), int (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.DictOverlay: _PyRop_DictOverlay has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MergeKeywords), int (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow)),
+              "extern obj.MergeUnique: _PyRop_MergeKeywords has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_TupleSpan), _PyRopItems (*)(PyTupleObject *, Py_ssize_t)),
+              "extern obj.TupleSpan: _PyRop_TupleSpan has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListSpan), _PyRopItems (*)(PyListObject *, Py_ssize_t)),
+              "extern obj.ListSpan: _PyRop_ListSpan has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RaiseArgs), int (*)(PyThreadState *, PyValue *, Py_ssize_t)),
+              "extern obj.RaiseArgs: _PyRop_RaiseArgs has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ReraisePending), void (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
+              "extern frame.ReraisePending: _PyRop_ReraisePending has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetOrigin), void (*)(_PyInterpreterFrame *, PyValueBorrow)),
+              "extern frame.SetOrigin: _PyRop_SetOrigin has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RetireFailedOperand), void (*)(_PyInterpreterFrame *, PyValue *)),
+              "extern own.RetireFailedOperand: _PyRop_RetireFailedOperand has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SwapHandled), PyValue (*)(PyThreadState *, PyValueBorrow)),
+              "extern obj.SwapHandled: _PyRop_SwapHandled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RestoreHandled), void (*)(PyThreadState *, PyValue)),
+              "extern obj.RestoreHandled: _PyRop_RestoreHandled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CheckExceptType), int (*)(PyThreadState *, PyValueBorrow)),
+              "extern obj.CheckExceptType: _PyRop_CheckExceptType has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExceptionMatches), bool (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.ExceptionMatches: _PyRop_ExceptionMatches has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CheckExceptStarType), int (*)(PyThreadState *, PyValueBorrow)),
+              "extern obj.CheckExceptStarType: _PyRop_CheckExceptStarType has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GroupMatch), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, PyValue, PyValue *)),
+              "extern obj.GroupMatch: _PyRop_GroupMatch has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FunctionMake), PyValue (*)(_PyInterpreterFrame *, PyValue, PyValue *, Py_ssize_t, uint8_t)),
+              "extern obj.FunctionMake: _PyRop_FunctionMake has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntrinsicUnary), PyValue (*)(PyThreadState *, uint32_t, PyValue)),
+              "extern obj.IntrinsicUnary: _PyRop_IntrinsicUnary has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntrinsicImportStar), PyValue (*)(PyThreadState *, PyValue)),
+              "extern obj.IntrinsicImportStar: _PyRop_IntrinsicImportStar has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntrinsicStopIteration), PyValue (*)(PyThreadState *, PyValue)),
+              "extern obj.IntrinsicStopiteration: _PyRop_IntrinsicStopIteration has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntrinsicBinary), PyValue (*)(PyThreadState *, uint32_t, PyValue, PyValue)),
+              "extern obj.IntrinsicBinary: _PyRop_IntrinsicBinary has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntrinsicAttr), PyValue (*)(PyThreadState *, uint32_t, PyValue, PyValue)),
+              "extern obj.IntrinsicAttr: _PyRop_IntrinsicAttr has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_GetAttr), PyValue (*)(PyValueBorrow, PyObject *)),
+              "extern obj.ValueGetattr: _PyValue_GetAttr has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_ClassifyGetAttr), int (*)(PyValueBorrow, _PyInstr *, _PyFbAttr *, PyObject *, _PyAttrRecipe *)),
+              "extern fb.ClassifyGetattr: _PyAttr_ClassifyGetAttr has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyShapeReady), bool (*)(_PyInstr *, const _PyFbAttr *)),
+              "extern fb.PolyShapeReady: _PyAttr_PolyShapeReady has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_GetSetRead), PyValue (*)(_PyAttrRecipe, PyValueBorrow)),
+              "extern obj.ValueGetsetRead: _PyAttr_GetSetRead has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_FrameReady), bool (*)(PyThreadState *, _PyAttrRecipe)),
+              "extern frame.AttrFrameReady: _PyAttr_FrameReady has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PushProperty), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, _PyAttrRecipe)),
+              "extern frame.PushProperty: _PyAttr_PushProperty has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PushGetattribute), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, PyObject *, _PyAttrRecipe)),
+              "extern frame.PushGetattribute: _PyAttr_PushGetattribute has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_FrameClaimable), bool (*)(PyThreadState *, PyValueBorrow, PyObject *)),
+              "extern obj.AttrFrameClaimable: _PyAttr_FrameClaimable has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PushFrame), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, PyObject *)),
+              "extern frame.PushAttrFrame: _PyAttr_PushFrame has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyShape), bool (*)(_PyInterpreterFrame *, const _PyFbAttr *, PyObject *, _PyAttrRecipe *)),
+              "extern fb.PolyShape: _PyAttr_PolyShape has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_ClassMethodFunction), PyValueBorrow (*)(_PyAttrRecipe)),
+              "extern obj.ClassmethodFunction: _PyAttr_ClassMethodFunction has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyMethod), bool (*)(_PyInterpreterFrame *, const _PyFbAttr *, PyObject *, _PyAttrRecipe *)),
+              "extern fb.PolyMethod: _PyAttr_PolyMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_GetMethod), PyValue (*)(PyValueBorrow, PyObject *, PyValue *)),
+              "extern obj.ValueGetmethod: _PyAttr_GetMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_ClassifyGetMethod), int (*)(PyValueBorrow, _PyInstr *, _PyFbAttr *, PyObject *, _PyAttrRecipe *)),
+              "extern fb.ClassifyGetmethod: _PyAttr_ClassifyGetMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyMethodReady), bool (*)(_PyInstr *, const _PyFbAttr *)),
+              "extern fb.PolyMethodReady: _PyAttr_PolyMethodReady has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_Subscript), PyValue (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.Subscript: _PyRop_Subscript has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetItem), int (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow)),
+              "extern obj.ValueSetItem: _PyRop_SetItem has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DelItem), int (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.ValueDelItem: _PyRop_DelItem has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BinarySlice), PyValue (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow)),
+              "extern obj.ValueBinarySlice: _PyRop_BinarySlice has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StoreSlice), int (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow, PyValueBorrow)),
+              "extern obj.ValueStoreSlice: _PyRop_StoreSlice has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SliceFromParts), PyValue (*)(PyValue *, Py_ssize_t)),
+              "extern obj.SliceFromParts: _PyRop_SliceFromParts has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushGetItem), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, PyValue)),
+              "extern frame.PushGetitem: _PyRop_PushGetItem has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsInlineInt), bool (*)(PyValueBorrow)),
+              "extern val.InlineIntKey: PyValue_IsInlineInt has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CompactAsciiStr), bool (*)(PyValueBorrow)),
+              "extern obj.CompactAsciiStr: _PyRop_CompactAsciiStr has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StrInBounds), bool (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.StrInBounds: _PyRop_StrInBounds has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_AsciiChar), PyValueBorrow (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.AsciiChar: _PyRop_AsciiChar has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_UnicodeAsciiChar), PyValueBorrow (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.UnicodeAsciiChar: _PyRop_UnicodeAsciiChar has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictSubscriptSlot), bool (*)(PyValueBorrow)),
+              "extern obj.DictSubscriptSlot: _PyRop_DictSubscriptSlot has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictAssignSlot), bool (*)(PyValueBorrow)),
+              "extern obj.DictAssignSlot: _PyRop_DictAssignSlot has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictFirstProbe), bool (*)(PyValueBorrow, PyValueBorrow, PyValue *)),
+              "extern obj.DictFirstProbe: _PyRop_DictFirstProbe has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListSlice), PyValue (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.ListSlice: _PyRop_ListSlice has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictStore), int (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow)),
+              "extern obj.DictStore: _PyRop_DictStore has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifyGetItem), int (*)(_PyFbBinary *, PyValueBorrow, PyValueBorrow)),
+              "extern fb.ClassifyGetitem: _PyRop_ClassifyGetItem has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifySetItem), int (*)(_PyFbBinary *, PyValueBorrow, PyValueBorrow)),
+              "extern fb.ClassifySetitem: _PyRop_ClassifySetItem has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_OpenIter), _PyStatusValue (*)(_PyInterpreterFrame *, PyValueBorrow, uint32_t)),
+              "extern obj.OpenIter: _PyRop_OpenIter has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ForIterStep), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyValueBorrow, PyValue *)),
+              "extern obj.GenericStep: _PyRop_ForIterStep has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EnterForGenerator), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow)),
+              "extern frame.EnterForGenerator: _PyRop_EnterForGenerator has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClaimForGenerator), bool (*)(PyThreadState *, PyValueBorrow)),
+              "extern frame.ClaimForGenerator: _PyRop_ClaimForGenerator has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EnterForClaimed), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow)),
+              "extern frame.EnterForClaimed: _PyRop_EnterForClaimed has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StopIterationEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValue)),
+              "extern frame.StopIterationEvent: _PyRop_StopIterationEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IterByIndex), bool (*)(PyValueBorrow)),
+              "extern obj.IterByIndex: _PyRop_IterByIndex has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IterSelf), bool (*)(PyValueBorrow)),
+              "extern obj.IterSelf: _PyRop_IterSelf has another prototype");
+#ifdef Py_GIL_DISABLED
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListStepsHere), bool (*)(PyListObject *)),
+              "extern obj.StepsHere: _PyRop_ListStepsHere has another prototype");
+#endif
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExactRangeIter), bool (*)(PyValueBorrow)),
+              "extern obj.ExactRangeIter: _PyRop_ExactRangeIter has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CursorIsVacant), bool (*)(PyValueBorrow)),
+              "extern val.CursorIsVacant: _PyRop_CursorIsVacant has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExactGeneratorIter), bool (*)(PyValueBorrow)),
+              "extern obj.ExactGeneratorIter: _PyRop_ExactGeneratorIter has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_HasIternextValue), bool (*)(PyValueBorrow)),
+              "extern obj.HasIternextValue: _PyRop_HasIternextValue has another prototype");
+#ifdef Py_GIL_DISABLED
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListItemTryDup), bool (*)(PyListObject *, Py_ssize_t, PyValue *)),
+              "extern obj.ListItemTryDup: _PyRop_ListItemTryDup has another prototype");
+#endif
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IndexedStep), _PyStatusValue (*)(PyValueBorrow, PyValueBorrow, PyValue *)),
+              "extern obj.IndexedStep: _PyRop_IndexedStep has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SlotStep), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow)),
+              "extern obj.SlotStep: _PyRop_SlotStep has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ValidateGenMethod), bool (*)(PyValueBorrow)),
+              "extern obj.ValidateGenMethod: _PyRop_ValidateGenMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NewIterGenerator), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow)),
+              "extern obj.NewIterGenerator: _PyRop_NewIterGenerator has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CloseCompletedReceiver), void (*)(PyValue)),
+              "extern own.CloseCompletedReceiver: _PyRop_CloseCompletedReceiver has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SameBool), bool (*)(bool, bool)),
+              "extern arith.SameBool: _PyRop_SameBool has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FoldFromEnd), Py_ssize_t (*)(Py_ssize_t, Py_ssize_t)),
+              "extern arith.FoldFromEnd: _PyRop_FoldFromEnd has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SubScaled), bool (*)(int64_t, int64_t, int64_t *)),
+              "extern arith.SubChecked: _PyRop_SubScaled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MulScaled), int (*)(int64_t, int64_t, int64_t *)),
+              "extern arith.MulChecked: _PyRop_MulScaled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NegScaled), bool (*)(int64_t, int64_t *)),
+              "extern arith.NegChecked: _PyRop_NegScaled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LshiftScaled), int (*)(int64_t, int64_t, int64_t *)),
+              "extern arith.LshiftChecked: _PyRop_LshiftScaled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RshiftScaled), int (*)(int64_t, int64_t, int64_t *)),
+              "extern arith.RshiftScaled: _PyRop_RshiftScaled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FloorDivScaled), int (*)(int64_t, int64_t, int64_t *)),
+              "extern arith.FloorDivChecked: _PyRop_FloorDivScaled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ModScaled), int (*)(int64_t, int64_t, int64_t *)),
+              "extern arith.ModScaled: _PyRop_ModScaled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntToDouble), double (*)(int64_t)),
+              "extern arith.IntToDouble: _PyRop_IntToDouble has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SubDoubles), double (*)(double, double)),
+              "extern arith.SubDoubles: _PyRop_SubDoubles has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MulDoubles), double (*)(double, double)),
+              "extern arith.MulDoubles: _PyRop_MulDoubles has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DivDoubles), int (*)(double, double, double *)),
+              "extern arith.DivDoubles: _PyRop_DivDoubles has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NegDouble), double (*)(double)),
+              "extern arith.NegDouble: _PyRop_NegDouble has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EqDoubles), bool (*)(double, double)),
+              "extern arith.EqDoubles: _PyRop_EqDoubles has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LtDoubles), bool (*)(double, double)),
+              "extern arith.LtDoubles: _PyRop_LtDoubles has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LeDoubles), bool (*)(double, double)),
+              "extern arith.LeDoubles: _PyRop_LeDoubles has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DoubleNonzero), bool (*)(double)),
+              "extern arith.DoubleNonzero: _PyRop_DoubleNonzero has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ConcatText), PyValue (*)(PyValueBorrow, PyValueBorrow)),
+              "extern arith.ConcatText: _PyRop_ConcatText has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExtensionApplies), bool (*)(const _PyFbBinary *, PyValueBorrow, PyValueBorrow)),
+              "extern fb.ExtensionApplies: _PyRop_ExtensionApplies has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FindExtension), bool (*)(_PyFbBinary *, uint32_t, PyValueBorrow, PyValueBorrow)),
+              "extern fb.FindExtension: _PyRop_FindExtension has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsNone), bool (*)(PyValueBorrow)),
+              "extern val.IsNone: PyValue_IsNone has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyFb_TickQuiet), bool (*)(_PyFbHeader *)),
+              "extern fb.Tick: _PyFb_TickQuiet has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_Backoff), void (*)(_PyFbHeader *)),
+              "extern fb.Backoff: _PyRop_Backoff has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_Install), int (*)(_PyInstr *, _PyFbHeader *, int)),
+              "extern fb.Install: _PyRop_Install has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListAppend), int (*)(PyValueBorrow, PyValue)),
+              "extern obj.ListAppend: _PyRop_ListAppend has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RestoreException), void (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow)),
+              "extern frame.RestoreException: _PyRop_RestoreException has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BranchEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, bool)),
+              "extern frame.BranchEvent: _PyRop_BranchEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_Poll), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
+              "extern frame.Poll: _PyRop_Poll has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallHasSelf), bool (*)(const _PyIRWord *)),
+              "extern frame.HasSelf: _PyRop_CallHasSelf has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallSelfOperand), PyValueBorrow (*)(_PyInterpreterFrame *, const _PyIRWord *)),
+              "extern frame.SelfOperand: _PyRop_CallSelfOperand has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyDict_ReadableUnlocked), bool (*)(PyDictObject *)),
+              "extern obj.DictReadableUnlocked: _PyDict_ReadableUnlocked has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_BothInlineInt), bool (*)(PyValueBorrow, PyValueBorrow)),
+              "extern val.BothInlineInt: PyValue_BothInlineInt has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BothInlineFloat), bool (*)(PyValueBorrow, PyValueBorrow)),
+              "extern val.BothInlineFloat: _PyRop_BothInlineFloat has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FloatOperands), bool (*)(PyValueBorrow, PyValueBorrow)),
+              "extern val.FloatOperands: _PyRop_FloatOperands has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CursorIsIndex), bool (*)(PyValueBorrow)),
+              "extern val.IsTaggedIndex: _PyRop_CursorIsIndex has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_IntScaled), int64_t (*)(PyValueBorrow)),
+              "extern val.IntScaled: _PyValue_IntScaled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_FromIntScaled), PyValue (*)(int64_t)),
+              "extern val.FromIntScaled: _PyValue_FromIntScaled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntIndex), Py_ssize_t (*)(PyValueBorrow)),
+              "extern val.IntIndex: _PyRop_IntIndex has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_NumberAsDouble), double (*)(PyValueBorrow)),
+              "extern val.AsDouble: PyValue_NumberAsDouble has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsPointerSpace), bool (*)(PyValueBorrow)),
+              "extern val.IsObject: PyValue_IsPointerSpace has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_AsKnownObjectBorrow), PyObject * (*)(PyValueBorrow)),
+              "extern val.AsObject: PyValue_AsKnownObjectBorrow has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_FromObjectBorrow), PyValueBorrow (*)(PyObject *)),
+              "extern val.FromObject: PyValue_FromObjectBorrow has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_BorrowPresent), bool (*)(PyValueBorrow)),
+              "extern val.Present: _PyValue_BorrowPresent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_FloatWord), bool (*)(double, PyValue *)),
+              "extern val.FloatWord: _PyValue_FloatWord has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_FromDoubleNotNaN), PyValue (*)(double)),
+              "extern val.DoubleWord: PyValue_FromDoubleNotNaN has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_TruthObject), PyValue (*)(bool, bool)),
+              "extern val.TruthObject: _PyRop_TruthObject has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_UntagIndex), Py_ssize_t (*)(PyValueBorrow)),
+              "extern val.UntagIndex: PyValue_UntagIndex has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_TagIndex), PyValue (*)(Py_ssize_t)),
+              "extern val.TagIndex: PyValue_TagIndex has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_None), PyValue (*)(void)),
+              "extern val.None: _PyRop_None has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntOutsideInline), bool (*)(int64_t)),
+              "extern val.IntOutsideInline: _PyRop_IntOutsideInline has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_FromInlineInt), PyValue (*)(int64_t)),
+              "extern val.FromInlineInt: PyValue_FromInlineInt has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_OwnerPresent), bool (*)(PyValue)),
+              "extern val.OwnerPresent: _PyRop_OwnerPresent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadGlobal), PyValue (*)(_PyInterpreterFrame *, PyObject *)),
+              "extern frame.LoadGlobal: _PyRop_LoadGlobal has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyGlobal_Classify), int (*)(_PyInterpreterFrame *, _PyInstr *, _PyFbGlobal *, PyObject *, _PyGlobalRecipe *)),
+              "extern fb.ClassifyGlobal: _PyGlobal_Classify has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadName), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, uint16_t)),
+              "extern frame.LoadName: _PyRop_LoadName has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NoLocals), void (*)(PyThreadState *)),
+              "extern frame.NoLocals: _PyRop_NoLocals has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadBuildClass), PyValue (*)(PyThreadState *, _PyInterpreterFrame *)),
+              "extern frame.LoadBuildClass: _PyRop_LoadBuildClass has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadFromDict), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, uint16_t)),
+              "extern frame.LoadFromDict: _PyRop_LoadFromDict has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LoadGlobalOrBuiltin), PyValue (*)(_PyInterpreterFrame *, uint16_t)),
+              "extern frame.GlobalOrBuiltinValue: _PyRop_LoadGlobalOrBuiltin has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StoreName), int (*)(PyThreadState *, _PyInterpreterFrame *, uint16_t, PyValue)),
+              "extern frame.StoreName: _PyRop_StoreName has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StoreGlobal), int (*)(PyThreadState *, _PyInterpreterFrame *, uint16_t, PyValue)),
+              "extern frame.StoreGlobal: _PyRop_StoreGlobal has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DeleteName), int (*)(PyThreadState *, _PyInterpreterFrame *, uint16_t)),
+              "extern frame.DeleteName: _PyRop_DeleteName has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DeleteGlobal), int (*)(PyThreadState *, _PyInterpreterFrame *, uint16_t)),
+              "extern frame.DeleteGlobal: _PyRop_DeleteGlobal has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetupAnnotations), int (*)(PyThreadState *, _PyInterpreterFrame *)),
+              "extern frame.SetupAnnotations: _PyRop_SetupAnnotations has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ImportName), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyObject *, PyValue, PyValue, uint32_t)),
+              "extern frame.ImportName: _PyRop_ImportName has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ImportFrom), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, uint16_t)),
+              "extern frame.ImportFrom: _PyRop_ImportFrom has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MultiplyWide), PyValue (*)(int64_t, int64_t)),
+              "extern arith.MultiplyWide: _PyRop_MultiplyWide has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LshiftWide), PyValue (*)(int64_t, int64_t)),
+              "extern arith.LshiftWide: _PyRop_LshiftWide has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FloatPower), int (*)(double, double, double *)),
+              "extern arith.FloatPower: _PyRop_FloatPower has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RecordOperands), void (*)(_PyFbBinary *, PyValueBorrow, PyValueBorrow)),
+              "extern fb.RecordOperands: _PyRop_RecordOperands has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_UnaryOp), PyValue (*)(uint32_t, PyValue)),
+              "extern arith.UnaryOp: _PyRop_UnaryOp has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_AppendText), PyValue (*)(PyValue, PyValueBorrow)),
+              "extern obj.AppendText: _PyRop_AppendText has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ValueLength), PyValue (*)(PyValueBorrow)),
+              "extern obj.ValueLength: _PyRop_ValueLength has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_TypeHasFlag), bool (*)(uint32_t, PyValueBorrow)),
+              "extern val.TypeHasFlag: _PyRop_TypeHasFlag has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MatchClass), PyValue (*)(uint16_t, PyValueBorrow, PyValueBorrow, PyValueBorrow)),
+              "extern obj.MatchClass: _PyRop_MatchClass has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MatchKeys), PyValue (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.MatchKeys: _PyRop_MatchKeys has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InstrumentationCurrent), bool (*)(PyThreadState *, _PyInterpreterFrame *)),
+              "extern frame.InstrumentationCurrent: _PyRop_InstrumentationCurrent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ObservingCurrent), bool (*)(PyThreadState *, _PyInterpreterFrame *)),
+              "extern frame.ObservingCurrent: _PyRop_ObservingCurrent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResumePolls), bool (*)(uint32_t)),
+              "extern frame.ResumePolls: _PyRop_ResumePolls has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InstrumentIfStale), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
+              "extern frame.InstrumentIfStale: _PyRop_InstrumentIfStale has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ObserveIfStale), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
+              "extern frame.ObserveIfStale: _PyRop_ObserveIfStale has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResumeEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, uint32_t)),
+              "extern frame.ResumeEvent: _PyRop_ResumeEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GetAwaitable), PyValue (*)(PyValue, uint32_t)),
+              "extern obj.GetAwaitable: _PyRop_GetAwaitable has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyEval_GetAIter), PyValue (*)(PyThreadState *, PyValue)),
+              "extern obj.GetAiter: _PyEval_GetAIter has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GetANext), PyValue (*)(PyValueBorrow)),
+              "extern obj.GetAnext: _PyRop_GetANext has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_YieldEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow)),
+              "extern frame.YieldEvent: _PyRop_YieldEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EnterGenerator), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyValue)),
+              "extern frame.EnterGenerator: _PyRop_EnterGenerator has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClaimGenerator), bool (*)(PyThreadState *, PyValueBorrow, PyValueBorrow)),
+              "extern frame.ClaimGenerator: _PyRop_ClaimGenerator has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EnterClaimed), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyValue)),
+              "extern frame.EnterClaimed: _PyRop_EnterClaimed has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GeneratorReceiver), bool (*)(PyValueBorrow)),
+              "extern obj.GeneratorReceiver: _PyRop_GeneratorReceiver has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SendVirtual), _PyStatusValue (*)(PyValueBorrow, PyValueBorrow, PyValue *)),
+              "extern obj.SendVirtual: _PyRop_SendVirtual has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SendStep), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyValueBorrow, PyValueBorrow, PyValue *)),
+              "extern frame.SendStep: _PyRop_SendStep has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SendStopEvent), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValue)),
+              "extern frame.SendStopEvent: _PyRop_SendStopEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SendExitEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
+              "extern frame.SendExitEvent: _PyRop_SendExitEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_Is), bool (*)(PyValueBorrow, PyValueBorrow)),
+              "extern val.Same: PyValue_Is has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EqualStrings), bool (*)(uint32_t, PyValueBorrow, PyValueBorrow)),
+              "extern obj.EqualStrings: _PyRop_EqualStrings has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RichCompare), PyValue (*)(uint32_t, PyValueBorrow, PyValueBorrow)),
+              "extern arith.ValueCompare: _PyRop_RichCompare has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CompareTruth), int (*)(uint32_t, PyValueBorrow, PyValueBorrow)),
+              "extern arith.ValueCompareTruth: _PyRop_CompareTruth has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExactAnySet), bool (*)(PyValueBorrow)),
+              "extern obj.ExactAnySet: _PyRop_ExactAnySet has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExactAnyDict), bool (*)(PyValueBorrow)),
+              "extern obj.ExactAnyDict: _PyRop_ExactAnyDict has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExactSequence), bool (*)(PyValueBorrow)),
+              "extern obj.ExactSequence: _PyRop_ExactSequence has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SetContains), int (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.SetContains: _PyRop_SetContains has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictContains), int (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.DictContains: _PyRop_DictContains has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SequenceContains), int (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.SequenceContains: _PyRop_SequenceContains has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ValueContains), int (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.ValueContains: _PyRop_ValueContains has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_JoinText), PyValue (*)(PyValue *, Py_ssize_t)),
+              "extern obj.JoinText: _PyRop_JoinText has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuildInterpolation), PyValue (*)(PyValueBorrow, PyValueBorrow, uint8_t)),
+              "extern obj.BuildInterpolation: _PyRop_BuildInterpolation has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuildInterpolationFormat), PyValue (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow, uint8_t)),
+              "extern obj.BuildInterpolationFormat: _PyRop_BuildInterpolationFormat has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BuildTemplate), PyValue (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.BuildTemplate: _PyRop_BuildTemplate has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ConvertValue), PyValue (*)(uint32_t, PyValueBorrow)),
+              "extern obj.ConvertValue: _PyRop_ConvertValue has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FormatPlain), PyValue (*)(PyValueBorrow)),
+              "extern obj.FormatPlain: _PyRop_FormatPlain has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FormatValue), PyValue (*)(PyValueBorrow, PyValueBorrow)),
+              "extern obj.FormatValue: _PyRop_FormatValue has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_BoolCheck), bool (*)(PyValueBorrow)),
+              "extern val.ExactBool: PyValue_BoolCheck has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsTrue), bool (*)(PyValueBorrow)),
+              "extern val.BoolIsTrue: PyValue_IsTrue has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsNone), bool (*)(PyValueBorrow)),
+              "extern val.ExactNone: PyValue_IsNone has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NotNone), bool (*)(PyValueBorrow)),
+              "extern val.NotNone: _PyRop_NotNone has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExactInt), bool (*)(PyValueBorrow)),
+              "extern val.ExactInt: _PyRop_ExactInt has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntNonzero), bool (*)(PyValueBorrow)),
+              "extern val.IntNonzero: _PyRop_IntNonzero has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StrNonempty), bool (*)(PyValueBorrow)),
+              "extern val.StrNonempty: _PyRop_StrNonempty has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ValueTruth), int (*)(PyValueBorrow)),
+              "extern val.ValueTruth: _PyRop_ValueTruth has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SlotTruth), int (*)(PyValueBorrow)),
+              "extern val.SlotTruth: _PyRop_SlotTruth has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BranchKeeps), bool (*)(uint32_t)),
+              "extern val.BranchKeeps: _PyRop_BranchKeeps has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BeginTruth), void (*)(_PyFbUnary *, PyValueBorrow)),
+              "extern fb.BeginTruth: _PyRop_BeginTruth has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ValidatePlain), bool (*)(_PyFbUnary *, PyValueBorrow)),
+              "extern fb.ValidatePlain: _PyRop_ValidatePlain has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ValidateSlot), bool (*)(_PyFbUnary *, PyValueBorrow)),
+              "extern fb.ValidateSlot: _PyRop_ValidateSlot has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_JumpEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
+              "extern frame.JumpEvent: _PyRop_JumpEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GoesBack), bool (*)(_PyInstr *, _PyInstr *)),
+              "extern frame.GoesBack: _PyRop_GoesBack has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_UnboundLocal), void (*)(_PyInterpreterFrame *, uint16_t)),
+              "extern frame.UnboundLocal: _PyRop_UnboundLocal has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_TupleAlloc), PyValue (*)(Py_ssize_t)),
+              "extern obj.AllocTuple: _PyRop_TupleAlloc has another prototype");
+/* Externs with no prototype check:
+ * frame.GeneratorReturn: ROP_GEN_RETURN is a macro
+ * frame.GeneratorReturnEmpty: ROP_GEN_RETURN_EMPTY is a macro
+ * frame.MarkDeparture: IR_MARK_DEPARTURE is a macro
+ * own.RetireFailedCall: _PyRop_RetireFailedCall is a macro
+ * frame.JitWarm: ROP_JIT_WARM is a macro
+ * own.RetireSources: parameter s has no C type for an inline row's out-of-line copy
+ * frame.RotateHomes: parameter homes has no C type for an inline row's out-of-line copy
+ */

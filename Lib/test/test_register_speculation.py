@@ -34,7 +34,7 @@ point py.S.Done(current, next_head, clear) keep() spent(x) defs(dst);
 
 point py.S.Failed(current, site, pending) keep(x) spent() defs();
 
-extern primitive val.IsObj(%v: B)
+extern val.IsObj(%v: B)
   -> Bool
   effects()
   test(val.IsObject(v))
@@ -43,7 +43,7 @@ extern primitive val.IsObj(%v: B)
     review: "r",
     contract: "c");
 
-leaf @probe(%f: Fb<Binary>)
+extern obj.Probe(%f: Fb<Binary>)
   cases(hit(), cold absent())
   effects(reads)
   c PROBE as bool_cases
@@ -51,7 +51,7 @@ leaf @probe(%f: Fb<Binary>)
     review: "r",
     contract: "c");
 
-leaf @scribble()
+extern obj.Scribble()
   -> Unit
   effects(writes(*))
   c SCRIBBLE as unit
@@ -59,7 +59,7 @@ leaf @scribble()
     review: "r",
     contract: "writes(*): a test fixture. c");
 
-leaf @box(%v: B)
+extern obj.Box(%v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises)
   c BOX as value_or_null
@@ -77,9 +77,9 @@ arm py.S.Fast shared
   %o = val.IsObj %v : Bool
   cf.Branch %o -> ^Probe, miss
 ^Probe:
-  call.Leaf @probe(%fb) -> hit ^Box, absent ^Miss
+  obj.Probe %fb -> hit ^Box, absent ^Miss
 ^Box:
-  call.Leaf @box(%v) -> ok ^Finish, cold err ^Failed
+  obj.Box %v -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.S.Failed, %e
 ^Finish(%z: O):
@@ -96,7 +96,7 @@ arm py.S.Generic shared
 {
 ^entry:
   %v = frame.Use x : B
-  call.Leaf @box(%v) -> ok ^Finish, cold err ^Failed
+  obj.Box %v -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.S.Failed, %e
 ^Finish(%z: O):
@@ -140,8 +140,8 @@ def lowered(program: rop_check.Program, arm: str) -> str:
 class SyntaxTests(unittest.TestCase):
     def test_frequencies_and_miss_round_trip(self):
         src = SPECULATE.replace(
-            "  call.Leaf @probe(%fb) -> hit ^Box, absent ^Miss",
-            "  call.Leaf @probe(%fb) -> likely hit ^Box, normal absent ^Miss").replace(
+            "  obj.Probe %fb -> hit ^Box, absent ^Miss",
+            "  obj.Probe %fb -> likely hit ^Box, normal absent ^Miss").replace(
             "  cf.Branch %o -> ^Probe, miss", "  cf.Branch %o -> likely ^Probe, miss")
         parsed = rop_syntax.parse(src, "s.rop")
         self.assertEqual(rop_print.print_file(parsed), src)
@@ -205,7 +205,7 @@ class LabelTests(unittest.TestCase):
         src = SPECULATE.replace(
             "^Failed(%e: Err):\n  cf.Raise py.S.Failed, %e\n^Finish(%z: O):\n  frame.Publish",
             "^Failed(%e: Err):\n  cf.Raise py.S.Failed, %e\n^Finish(%z: O):\n"
-            "  call.Leaf @scribble() : Unit\n  frame.Publish", 1)
+            "  obj.Scribble : Unit\n  frame.Publish", 1)
         found = edges(verified(src), "S.Fast")
         self.assertEqual(found["Box", "ok"].label, EdgeLabel(Resume.post_action))
         self.assertEqual(found["Box", "err"].label,
@@ -214,18 +214,18 @@ class LabelTests(unittest.TestCase):
     def test_a_miss_after_an_action(self):
         src = SPECULATE.replace(
             "  %o = val.IsObj %v : Bool\n",
-            "  call.Leaf @scribble() : Unit\n  %o = val.IsObj %v : Bool\n", 1)
+            "  obj.Scribble : Unit\n  %o = val.IsObj %v : Bool\n", 1)
         self.assertEqual(diagnostics(src), [
             (50, 27, "S.Fast", "restart: edge false of cf.Branch -> miss follows "
-             "call.Leaf @scribble at s.rop:48: the word cannot restart"),
-            (61, 3, "S.Fast", "restart: exit miss follows call.Leaf @scribble at "
+             "obj.Scribble at s.rop:48: the word cannot restart"),
+            (61, 3, "S.Fast", "restart: exit miss follows obj.Scribble at "
              "s.rop:48: the word cannot restart"),
         ])
 
     def test_an_undeclared_cold_edge(self):
         src = SPECULATE.replace("-> ok ^Finish, cold err ^Failed", "-> ok ^Finish, err ^Failed", 1)
         self.assertEqual(diagnostics(src), [
-            (53, 37, "S.Fast", "speculation: edge err of call.Leaf @box leads only to "
+            (53, 29, "S.Fast", "speculation: edge err of obj.Box leads only to "
              "cold exits (raise); declare it cold"),
         ])
 
@@ -235,10 +235,10 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(lines, [
             "S.Fast entry: cf.Branch true -> ^Probe normal restartable",
             "S.Fast entry: cf.Branch false -> miss cold restartable",
-            "S.Fast Probe: call.Leaf @probe hit -> ^Box normal restartable",
-            "S.Fast Probe: call.Leaf @probe absent -> ^Miss cold restartable",
-            "S.Fast Box: call.Leaf @box ok -> ^Finish normal post-action at S.Done",
-            "S.Fast Box: call.Leaf @box err -> ^Failed cold post-action at S.Failed",
+            "S.Fast Probe: obj.Probe hit -> ^Box normal restartable",
+            "S.Fast Probe: obj.Probe absent -> ^Miss cold restartable",
+            "S.Fast Box: obj.Box ok -> ^Finish normal post-action at S.Done",
+            "S.Fast Box: obj.Box err -> ^Failed cold post-action at S.Failed",
         ])
 
 
@@ -251,9 +251,9 @@ class LoweringTests(unittest.TestCase):
 
     def test_a_likely_edge_falls_through(self):
         src = SPECULATE.replace(
-            "  call.Leaf @probe(%fb) -> hit ^Box, absent ^Miss\n^Box:\n",
+            "  obj.Probe %fb -> hit ^Box, absent ^Miss\n^Box:\n",
             "  cf.Branch %o -> ^Other, likely ^Box\n"
-            "^Other:\n  call.Leaf @box(%v) -> ok ^Finish, cold err ^Failed\n^Box:\n").replace(
+            "^Other:\n  obj.Box %v -> ok ^Finish, cold err ^Failed\n^Box:\n").replace(
             "^Miss:\n  cf.Miss\n", "", 1)
         text = lowered(checked(src), "S.Fast")
         self.assertIn("if (o) {\n    goto rop_S_Fast_Other;\n}\nIR_PUBLISH_IP();\n"

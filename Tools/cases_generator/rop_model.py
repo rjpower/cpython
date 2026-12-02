@@ -315,11 +315,11 @@ class Contract:
     borrows: tuple[str, ...] = ()
     spends: tuple[str, ...] = ()
     span: SrcSpan = _span()
-    # The `init` fields (`L.f`) that a leaf sets on the unescaped allocation
+    # The `init` fields (`L.f`) that an extern sets on the unescaped allocation
     # it is passed (jit.md §3.9, Layouts): they count as initialised
     inits: tuple[str, ...] = ()
     # The adaptation role (jit.md §6.3): on an adaptation macro, the case it
-    # leaves by when it changes nothing (`adapts(quiet: run)`); on a leaf
+    # leaves by when it changes nothing (`adapts(quiet: run)`); on an extern
     # whose feedback is the word's counter alone, ADAPTS_COUNTER
     # (`adapts(counter)`): it schedules adaptation and adapts nothing
     adapts: str | None = None
@@ -983,7 +983,7 @@ class Extern:
     test: tuple[FactUse, ...]
     c: CBinding | None
     span: SrcSpan = _span()
-    # `pure leaf`: foldable on constants (jit.md 3.7)
+    # `pure extern`: foldable on constants (jit.md 3.7)
     pure: bool = False
     # `test(...) decides`: its facts are sufficient as well as necessary
     test_decides: bool = False
@@ -999,6 +999,13 @@ class Extern:
     # `build(free_threaded)`: the row exists only in that build, and only a
     # free-threaded body uses it
     build: Build | None = None
+
+
+def makes_call(x: Extern) -> bool:
+    """Whether a use of extern x may call out of line: every extern does
+    except a `pure extern` with no effects, a foldable expression of its
+    operands that the arms inline (jit.md 3.7)"""
+    return not (x.pure and not x.contract.effect_set)
 
 
 # Layouts (jit.md §3.1)

@@ -77,7 +77,7 @@ macro arith.IntAdmits(%op: Enum<Numeric>, %b: Scaled51)
 
 // The product of two int51s that leaves int51: a long int, whose value may
 // not fit 64 bits
-pure leaf @multiply_wide(%a: Scaled51, %b: Scaled51)
+pure extern arith.MultiplyWide(%a: Scaled51, %b: Scaled51)
   -> O
   effects(allocates)
   ensures(result.obj.IsExact(result, int))
@@ -90,7 +90,7 @@ pure leaf @multiply_wide(%a: Scaled51, %b: Scaled51)
 
 // a << b outside int51, for a count of 0 or more: an int64 when the shift
 // fits, else a long int
-pure leaf @lshift_wide(%a: Scaled51, %b: Scaled51)
+pure extern arith.LshiftWide(%a: Scaled51, %b: Scaled51)
   -> O
   effects(allocates)
   ensures(result.obj.IsExact(result, int))
@@ -104,7 +104,7 @@ pure leaf @lshift_wide(%a: Scaled51, %b: Scaled51)
 // The int operation of a pair: fits(s) for an int51 result; overflow(w)
 // for a result outside int51 that fits 64 bits (the caller boxes w); a
 // product or a left shift that leaves int51, which the caller makes
-// (@multiply_wide, @lshift_wide); refused() for a pair arith.IntAdmits
+// (arith.MultiplyWide, arith.LshiftWide); refused() for a pair arith.IntAdmits
 // refuses.  Python's // rounds towards minus infinity and % takes the sign
 // of the divisor.  Ints behave as infinite two's complement under &, | and
 // ^, so those of int51s are int51s, and of the scaled words the scaled
@@ -182,7 +182,7 @@ macro arith.IntBinary(%op: Enum<Numeric>, %a: Scaled51, %b: Scaled51)
 // a finite exponent, and a result that is zero or a normal float.  Any
 // other case is special-cased there or raises (overflow, a subnormal
 // result, a negative base), and is refused(): the generic arm's.
-pure leaf @float_power(%x: F64, %y: F64)
+pure extern arith.FloatPower(%x: F64, %y: F64)
   cases(value(%z: F64), cold refused())
   effects()
   c _PyRop_FloatPower as case_index
@@ -224,7 +224,7 @@ macro arith.FloatBinary(%op: Enum<Numeric>, %x: F64, %y: F64)
 ^Div:
   arith.DivDoubles %x, %y -> value ^Value, zero ^Refused
 ^Power:
-  call.Leaf @float_power(%x, %y) -> value ^Value, refused ^Refused
+  arith.FloatPower %x, %y -> value ^Value, refused ^Refused
 ^Value(%z: F64):
   cf.Exit value(%z)
 ^Refused:
@@ -257,7 +257,7 @@ macro obj.FloatResult(%v: F64)
 ^entry:
   val.FloatWord %v -> hit ^Done, cold absent ^NaN
 ^NaN:
-  %box_float = call.Leaf @box_float(%v) : O
+  %box_float = arith.BoxFloat %v : O
   cf.Goto ^Done(%box_float)
 ^Done(%z: O):
   cf.Exit %z
@@ -283,7 +283,7 @@ macro obj.TextBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
 
 // Records the operand types of the sampled pair as type versions, and clears
 // the rest of the entry.  Evidence only: every arm guards what it relies on.
-leaf @record_operands(%f: Fb<Binary>, %a: B, %b: B)
+extern fb.RecordOperands(%f: Fb<Binary>, %a: B, %b: B)
   -> Unit
   effects(reads, writes(BinaryEntry.*))
   feedback(read(entry), write(entry))
@@ -303,11 +303,11 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   adapts(quiet: run)
 {
 ^entry:
-  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+  fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
   %x_v = frame.Use x : B
   %y_v = frame.Use y : B
-  call.Leaf @record_operands(%f, %x_v, %y_v) : Unit
+  fb.RecordOperands %f, %x_v, %y_v : Unit
   %x_v1 = frame.Use x : B
   %y_v1 = frame.Use y : B
   %both_inline_int = val.BothInlineInt %x_v1, %y_v1 : Bool
@@ -318,7 +318,7 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %int_admits -> ^Chosen, ^Other
 ^Chosen:
   %c = fb.Candidate py.Binary.Int : Candidate<Binary>
-  call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
@@ -331,7 +331,7 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %float_admits -> ^ChosenFloat, ^TryText
 ^ChosenFloat:
   %cf = fb.Candidate py.Binary.Float : Candidate<Binary>
-  call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cf -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryText:
   %x_v3 = frame.Use x : B
   %y_v3 = frame.Use y : B
@@ -339,16 +339,16 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %text_binary_applies -> ^ChosenText, ^TryExtended
 ^ChosenText:
   %ct = fb.Candidate py.Binary.Text : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ct) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %ct -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryExtended:
   %x_v4 = frame.Use x : B
   %y_v4 = frame.Use y : B
-  call.Leaf @find_extension(%f, %op, %x_v4, %y_v4) -> hit ^ChosenExtended, absent ^NoArm
+  fb.FindExtension %f, %op, %x_v4, %y_v4 -> hit ^ChosenExtended, absent ^NoArm
 ^ChosenExtended:
   %ce = fb.Candidate py.Binary.Extended : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ce) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %ce -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
-  call.Leaf @backoff(%f) : Unit
+  fb.Backoff %f : Unit
   cf.Exit run
 ^Changed(%t: Ticket<Binary>):
   cf.Exit changed(%t)
@@ -382,13 +382,13 @@ arm py.Binary.Int shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRA
   %from_int_scaled = val.FromIntScaled %s : O
   cf.Goto ^Finish(%from_int_scaled)
 ^Overflow(%w: I64):
-  %box_i64 = call.Leaf @box_i64(%w) : O
+  %box_i64 = arith.BoxI64 %w : O
   cf.Goto ^Finish(%box_i64)
 ^Product:
-  %product = call.Leaf @multiply_wide(%a, %b) : O
+  %product = arith.MultiplyWide %a, %b : O
   cf.Goto ^Finish(%product)
 ^Shifted:
-  %shifted = call.Leaf @lshift_wide(%a, %b) : O
+  %shifted = arith.LshiftWide %a, %b : O
   cf.Goto ^Finish(%shifted)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
@@ -430,7 +430,7 @@ arm py.Binary.Text shared
   %r = frame.Use y : B
   %text_binary_applies = obj.TextBinaryApplies %op, %l, %r : Bool
   cf.Check %text_binary_applies
-  %concat_text = call.Leaf @concat_text(%l, %r) : O
+  %concat_text = arith.ConcatText %l, %r : O
   cf.Goto ^Finish(%concat_text)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
@@ -446,14 +446,14 @@ arm py.Binary.Extended shared
 ^entry:
   %l = frame.Use x : B
   %r = frame.Use y : B
-  %extension_applies = call.Leaf @extension_applies(%fb, %l, %r) : Bool
+  %extension_applies = fb.ExtensionApplies %fb, %l, %r : Bool
   cf.Check %extension_applies
   frame.ExtensionAtOrigin %fb, %l, %r -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
+  %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.Binary.OpFailed, %saved
 }
 
@@ -489,13 +489,13 @@ arm py.Binary.Generic shared
   %from_int_scaled = val.FromIntScaled %s : O
   cf.Goto ^Inline(%from_int_scaled)
 ^Overflow(%w: I64):
-  %box_i64 = call.Leaf @box_i64(%w) : O
+  %box_i64 = arith.BoxI64 %w : O
   cf.Goto ^Inline(%box_i64)
 ^Product:
-  %product = call.Leaf @multiply_wide(%a, %b) : O
+  %product = arith.MultiplyWide %a, %b : O
   cf.Goto ^Inline(%product)
 ^Shifted:
-  %shifted = call.Leaf @lshift_wide(%a, %b) : O
+  %shifted = arith.LshiftWide %a, %b : O
   cf.Goto ^Inline(%shifted)
 ^NotInt:
   %float_operands = val.FloatOperands %l, %r : Bool
@@ -518,13 +518,13 @@ arm py.Binary.Generic shared
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
+  %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.Binary.OpFailed, %saved
 }
 
 // Negation, inversion and unary plus: the operand is consumed.  The arm
 // negates inline ints and floats itself.
-leaf @unary_op(%op: Enum<UnaryOp>, %x: O)
+extern arith.UnaryOp(%op: Enum<UnaryOp>, %x: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises, releases)
   c _PyRop_UnaryOp as value_or_null
@@ -552,7 +552,7 @@ arm py.Unary.Generic shared
   %from_int_scaled = val.FromIntScaled %n : O
   cf.Goto ^Inline(%from_int_scaled)
 ^Overflow(%w: I64):
-  %box_i64 = call.Leaf @box_i64(%w) : O
+  %box_i64 = arith.BoxI64 %w : O
   cf.Goto ^Inline(%box_i64)
 ^NotInt:
   %inline_float = val.BothInlineFloat %v, %v : Bool
@@ -567,7 +567,7 @@ arm py.Unary.Generic shared
   cf.Exit next
 ^Slots:
   %xo = own.Take value : O
-  call.Leaf @unary_op(%op, %xo) -> ok ^Done, cold err ^Failed
+  arith.UnaryOp %op, %xo -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Unary.Done
   cf.Exit next
@@ -594,7 +594,7 @@ point py.AppendText.Done(current, next_head, clear) keep() spent(y, x) defs(dst)
 // appends r to it.  The result is the grown string, which is the same object
 // when nothing else holds it.  On failure the home stays vacant, as the old
 // handler left it.
-leaf @append_text(%x: O, %r: B)
+extern obj.AppendText(%x: O, %r: B)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, writes, allocates, raises, runs_python)
   ensures(ok.obj.IsExact(z, str))
@@ -618,12 +618,12 @@ arm py.AppendText.Text shared over(op: NB_INPLACE_ADD)
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
   %left = own.Evict x : O
-  call.Leaf @append_text(%left, %r) -> ok ^Result, cold err ^Failed
+  obj.AppendText %left, %r -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent y, old dst] at py.AppendText.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y], %e) : Err
+  %saved = own.RetireFailedCall [y], %e : Err
   cf.Raise py.AppendText.Failed, %saved
 }
 
@@ -645,7 +645,7 @@ arm py.AppendText.Generic shared
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.AppendText.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
+  %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.AppendText.OpFailed, %saved
 }
 
@@ -658,11 +658,11 @@ macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   adapts(quiet: run)
 {
 ^entry:
-  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+  fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
   %x_v = frame.Use x : B
   %y_v = frame.Use y : B
-  call.Leaf @record_operands(%f, %x_v, %y_v) : Unit
+  fb.RecordOperands %f, %x_v, %y_v : Unit
   %x_v1 = frame.Use x : B
   %y_v1 = frame.Use y : B
   %both_inline_int = val.BothInlineInt %x_v1, %y_v1 : Bool
@@ -673,7 +673,7 @@ macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %int_admits -> ^Chosen, ^Other
 ^Chosen:
   %c = fb.Candidate py.Binary.Int : Candidate<Binary>
-  call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
@@ -686,7 +686,7 @@ macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %float_admits -> ^ChosenFloat, ^TryText
 ^ChosenFloat:
   %cf = fb.Candidate py.Binary.Float : Candidate<Binary>
-  call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cf -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryText:
   %x_v3 = frame.Use x : B
   %y_v3 = frame.Use y : B
@@ -694,16 +694,16 @@ macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %text_binary_applies -> ^ChosenText, ^TryExtended
 ^ChosenText:
   %ct = fb.Candidate py.AppendText.Text : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ct) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %ct -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryExtended:
   %x_v4 = frame.Use x : B
   %y_v4 = frame.Use y : B
-  call.Leaf @find_extension(%f, %op, %x_v4, %y_v4) -> hit ^ChosenExtended, absent ^NoArm
+  fb.FindExtension %f, %op, %x_v4, %y_v4 -> hit ^ChosenExtended, absent ^NoArm
 ^ChosenExtended:
   %ce = fb.Candidate py.Binary.Extended : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ce) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %ce -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
-  call.Leaf @backoff(%f) : Unit
+  fb.Backoff %f : Unit
   cf.Exit run
 ^Changed(%t: Ticket<Binary>):
   cf.Exit changed(%t)

@@ -31,7 +31,7 @@ def traced(fn):
         sum(t.trace_installed_exits(fn.__code__, e[0]) or [0]) for e in entries) > 0
 
 class Neg:
-    # -x runs Python: Unary.Generic calls leaf.unary_op
+    # -x runs Python: Unary.Generic calls arith.UnaryOp
     def __init__(self, value, hook=None):
         self.value = value
         self.hook = hook

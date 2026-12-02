@@ -1808,7 +1808,7 @@ attr_restore_entry(_PyFbAttr *fb, const _PyFbAttr *before)
 }
 
 static int
-attr_classify(PyValueBorrow owner, _PyInstr *site, const _PyFbAttr *fb,
+attr_classify(PyValueBorrow owner, _PyInstr *site, _PyFbAttr *fb,
               PyObject *name, attr_family family, _PyAttrRecipe *recipe)
 {
     assert(attr_collect == NULL);
@@ -1829,7 +1829,7 @@ attr_classify(PyValueBorrow owner, _PyInstr *site, const _PyFbAttr *fb,
     int none = family == ATTR_FAMILY_GETATTR ? 12 : 5;
     const attr_arm *chosen = attr_arm_of(nominated.kind, family);
     if (chosen == NULL) {
-        attr_restore_entry((_PyFbAttr *)fb, &before);
+        attr_restore_entry(fb, &before);
         return none;
     }
     // The first poly observation saves what the entry described before
@@ -1860,28 +1860,28 @@ attr_classify(PyValueBorrow owner, _PyInstr *site, const _PyFbAttr *fb,
             break;
     }
     if (!admitted) {
-        attr_restore_entry((_PyFbAttr *)fb, &before);
+        attr_restore_entry(fb, &before);
         return none;
     }
     return kind;
 }
 
 int
-_PyAttr_ClassifyGetAttr(PyValueBorrow owner, _PyInstr *site, const _PyFbAttr *fb,
+_PyAttr_ClassifyGetAttr(PyValueBorrow owner, _PyInstr *site, _PyFbAttr *fb,
                         PyObject *name, _PyAttrRecipe *recipe)
 {
     return attr_classify(owner, site, fb, name, ATTR_FAMILY_GETATTR, recipe);
 }
 
 int
-_PyAttr_ClassifyGetMethod(PyValueBorrow owner, _PyInstr *site, const _PyFbAttr *fb,
+_PyAttr_ClassifyGetMethod(PyValueBorrow owner, _PyInstr *site, _PyFbAttr *fb,
                           PyObject *name, _PyAttrRecipe *recipe)
 {
     return attr_classify(owner, site, fb, name, ATTR_FAMILY_GETMETHOD, recipe);
 }
 
 int
-_PyAttr_ClassifySetAttr(PyValueBorrow owner, _PyInstr *site, const _PyFbAttr *fb,
+_PyAttr_ClassifySetAttr(PyValueBorrow owner, _PyInstr *site, _PyFbAttr *fb,
                         PyObject *name, _PyAttrRecipe *recipe)
 {
     return attr_classify(owner, site, fb, name, ATTR_FAMILY_SETATTR, recipe);
@@ -2240,7 +2240,7 @@ done:
 
 int
 _PyGlobal_Classify(_PyInterpreterFrame *frame, _PyInstr *site,
-                   const _PyFbGlobal *fb, PyObject *name, _PyGlobalRecipe *recipe)
+                   _PyFbGlobal *fb, PyObject *name, _PyGlobalRecipe *recipe)
 {
     (void)site;
     PyObject *globals = frame->f_globals;
@@ -2254,7 +2254,7 @@ _PyGlobal_Classify(_PyInterpreterFrame *frame, _PyInstr *site,
     }
 #endif
     Py_BEGIN_CRITICAL_SECTION2(globals, builtins);
-    result = global_classify_lock_held(globals, builtins, (_PyFbGlobal *)fb,
+    result = global_classify_lock_held(globals, builtins, fb,
                                        name, recipe);
     Py_END_CRITICAL_SECTION2();
     return result;

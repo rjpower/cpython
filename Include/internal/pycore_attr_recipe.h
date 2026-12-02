@@ -51,13 +51,13 @@ _PyAttr_ValidInlineValues(PyObject *o)
    position of the case the site's receiver stands for among the cases of the
    row, and the recipe when that case has one.  The last case is "none". */
 PyAPI_FUNC(int) _PyAttr_ClassifyGetAttr(PyValueBorrow owner, _PyInstr *site,
-                                        const _PyFbAttr *fb, PyObject *name,
+                                        _PyFbAttr *fb, PyObject *name,
                                         _PyAttrRecipe *recipe);
 PyAPI_FUNC(int) _PyAttr_ClassifyGetMethod(PyValueBorrow owner, _PyInstr *site,
-                                          const _PyFbAttr *fb, PyObject *name,
+                                          _PyFbAttr *fb, PyObject *name,
                                           _PyAttrRecipe *recipe);
 PyAPI_FUNC(int) _PyAttr_ClassifySetAttr(PyValueBorrow owner, _PyInstr *site,
-                                        const _PyFbAttr *fb, PyObject *name,
+                                        _PyFbAttr *fb, PyObject *name,
                                         _PyAttrRecipe *recipe);
 PyAPI_FUNC(PyObject *) _PyAttr_FrameTarget(PyObject *owner, PyObject *name,
                                            bool *getattribute);
@@ -93,7 +93,7 @@ _PyAttr_PolyRow(const _PyInterpreterFrame *frame, const _PyFbAttr *fb,
 
 /* Poly shape rows: the row of the owner's type, whose shape is the owner's */
 static inline bool
-_PyAttr_PolyShape(const _PyInterpreterFrame *frame, const _PyFbAttr *fb,
+_PyAttr_PolyShape(_PyInterpreterFrame *frame, const _PyFbAttr *fb,
                   PyObject *o, _PyAttrRecipe *out)
 {
 #ifdef Py_SHAPES
@@ -125,7 +125,7 @@ _PyAttr_PolyShape(const _PyInterpreterFrame *frame, const _PyFbAttr *fb,
    receiver with inline values is shadowed by an instance attribute unless
    the receiver's values are still valid (_PyAttr_ValidReceiver). */
 static inline bool
-_PyAttr_PolyMethod(const _PyInterpreterFrame *frame, const _PyFbAttr *fb,
+_PyAttr_PolyMethod(_PyInterpreterFrame *frame, const _PyFbAttr *fb,
                    PyObject *o, _PyAttrRecipe *out)
 {
     uint32_t version = FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag);

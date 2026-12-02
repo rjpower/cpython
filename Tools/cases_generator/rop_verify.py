@@ -55,7 +55,7 @@ from rop_model import (GuardedKind, RESULT_CASE, Arm, Binding, Block, BoolLit, B
                        Resume, Stmt, flat_stmts, is_linear, term_edges, with_edges, ALLOC_FAILED, Debt)
 import rop_alloc
 from rop_alloc import ALLOC_PENDING
-from rop_print import effect_text, exit_label, expr_text, op_label, type_text
+from rop_print import effect_text, exit_label, expr_text, type_text
 from rop_model import FieldRef, LayoutType, ScalarType
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, INLINE_VALUES, LOAD_FIELD,
@@ -123,7 +123,7 @@ CONTROL_HANDLES = frozenset({Handle.Head})
 # frame: compiled code may still be running in the frame's unit.  A return
 # marks it by the frame's departure itself (frame.Departed, the DeadFrame
 # that frame.Depart makes, whose binding sets the mark)
-MARK_DEPARTURE = "mark_departure"
+MARK_DEPARTURE = "frame.MarkDeparture"
 DEPARTING_EXITS = frozenset({"return", "yield"})
 
 
@@ -1606,7 +1606,7 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Operand, ...],
     borrows it crosses, its parameter modes, its effects, feedback and
     kills."""
     c = callee.contract
-    what = op_label(callee.name)
+    what = callee.name
     params = {p.name: (p, a) for p, a in zip(callee.params, args)}
     for p, e in zip(callee.params, exprs):
         if p.type == HandleType(Handle.Src):
@@ -1869,7 +1869,7 @@ def check_cold_edges(w: Walk) -> None:
         for e in term_edges(t):
             if e.target is None or e.freq is Freq.cold or e.target.label not in cold:
                 continue
-            op = op_label(t.callee) if isinstance(t, CallTerm) else "cf.Branch"
+            op = t.callee if isinstance(t, CallTerm) else "cf.Branch"
             kinds = ", ".join(sorted(cold[e.target.label]))
             w.report(e.span, Rule.speculation, f"edge {e.case} of {op} leads only to cold "
                      f"exits ({kinds}); declare it cold")
@@ -2073,14 +2073,14 @@ def do_status_call(w: Walk, st: State, t: CallTerm, label: str,
             (vid, _), = payload
             out.fresh[vid] = Fresh(lay, t.span, f"obj.Allocate {lay}",
                                    rop_layouts.allocator_sets(w.program.layouts, lay))
-        label_edge(w, out, (label, index), edge, op_label(t.callee))
+        label_edge(w, out, (label, index), edge, t.callee)
         if edge.target is not None:
             flow(w, out, edge.target, payload, incoming, label)
 
 
 def allocated_layout(program: Program, callee: str) -> str | None:
     """The layout whose allocator row callee is (rop_check.add_allocators)"""
-    lay = callee.removeprefix("alloc_")
+    lay = callee.removeprefix("obj.Alloc")
     if callee == lay or lay not in program.layouts.by_name:
         return None
     return lay if rop_check.allocator_name(lay) == callee and (
@@ -2178,7 +2178,7 @@ def unstable_bound(w: Walk, e: Operand | Call, seen: set[str]) -> str | None:
                 if why is not None:
                     return why
             return None
-        return f"the result of {op_label(e.callee)}"
+        return f"the result of {e.callee}"
     return f"{expr_text(e)}"
 
 
@@ -2196,7 +2196,7 @@ def check_no_reentry(w: Walk, s: Let) -> None:
     if callee.contract.drains:
         bad |= {Effect.releases}
     if bad:
-        w.report(s.span, Rule.each, f"{op_label(s.value.callee)} in a cf.Each body: "
+        w.report(s.span, Rule.each, f"{s.value.callee} in a cf.Each body: "
                  f"{', '.join(sorted(e.value for e in bad))}; a loop body does not "
                  "reenter")
 
@@ -2512,7 +2512,7 @@ def edge_lines(program: Program) -> list[str]:
         if d.graph is None:
             continue
         for b in d.graph.blocks:
-            op = (op_label(b.term.callee) if isinstance(b.term, CallTerm)
+            op = (b.term.callee if isinstance(b.term, CallTerm)
                   else "cf.Branch")
             for e in term_edges(b.term):
                 target = "miss" if e.target is None else f"^{e.target.label}"

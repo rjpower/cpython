@@ -1885,8 +1885,8 @@ after_python(compiler *c, const _PyTraceTplOp *row, int start, int block, int op
 {
     c->python = 1;
     if ((_PyTrace_Ops[row->op].effects & _PyTRACE_EFFECT_runs_python) &&
-        row->op != _PyTRACE_OP_leaf_drain_finalizers) {
-        emit_node(c, _PyTraceB_leaf_drain_finalizers(c->thread), _PyTRACE_REP_NONE, 0,
+        row->op != _PyTRACE_OP_frame_DrainFinalizers) {
+        emit_node(c, _PyTraceB_frame_DrainFinalizers(c->thread), _PyTRACE_REP_NONE, 0,
                   _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     }
     /* A write through f_locals reaches a waiting caller as the innermost
@@ -2323,7 +2323,7 @@ release_callable(compiler *c)
         _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     _PyTraceRef site = konst(c, _PyTRACE_REP_PTR,
                              (int64_t)(uintptr_t)&c->words[c->entry->word]);
-    emit_node(c, _PyTraceB_leaf_release_callable(c->frame, home, site), _PyTRACE_REP_NONE,
+    emit_node(c, _PyTraceB_own_ReleaseCallable(c->frame, home, site), _PyTRACE_REP_NONE,
               _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     set_home(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
     c->effect = 1;
@@ -2368,7 +2368,7 @@ witness(compiler *c, const _PyTraceTplOp *op, _PyTraceRef r)
 static int
 expand_op(compiler *c, const _PyTraceTplOp *op)
 {
-    if (op->op == _PyTRACE_OP_leaf_release_callable && c->inlining) {
+    if (op->op == _PyTRACE_OP_own_ReleaseCallable && c->inlining) {
         return release_callable(c);
     }
     _PyTraceRef args[_PyTRACE_MAX_ARGS + 1];
@@ -3711,8 +3711,8 @@ static const struct {
     uint16_t generic;       // the arm whose template has the block
     uint16_t native;        // the row its block calls
 } residual_arms[] = {
-    {ROP_FAMILY_Call, ROP_HANDLER_Call_Generic, _PyTRACE_OP_leaf_call_native},
-    {ROP_FAMILY_CallKw, ROP_HANDLER_CallKw_Generic, _PyTRACE_OP_leaf_call_native},
+    {ROP_FAMILY_Call, ROP_HANDLER_Call_Generic, _PyTRACE_OP_call_Native},
+    {ROP_FAMILY_CallKw, ROP_HANDLER_CallKw_Generic, _PyTRACE_OP_call_Native},
 };
 
 /* The template and block that run entry's call residually, or NULL */

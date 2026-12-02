@@ -1,11 +1,11 @@
-// Calls @binary_op_value once on the operands as read before the call
+// Calls arith.BinaryOpValue once on the operands as read before the call
 macro frame.BinaryAtOrigin(%op: Enum<Numeric>, %a0: B, %a1: B)
   cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @binary_op_value(%op, %a0, %a1) -> ok ^Check, cold err ^Failed
+  arith.BinaryOpValue %op, %a0, %a1 -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -20,7 +20,7 @@ macro frame.ExtensionAtOrigin(%f: Fb<Binary>, %a0: B, %a1: B)
   feedback(read(entry.descr))
 {
 ^entry:
-  call.Leaf @run_extension(%f, %a0, %a1) -> ok ^Check, cold err ^Failed
+  arith.RunExtension %f, %a0, %a1 -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):

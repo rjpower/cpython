@@ -39,7 +39,7 @@ macro obj.AwaitableTransfers(%v: B)
 }
 
 // The iterator of an object that is not such a coroutine, by __await__
-leaf @get_awaitable(%x: O, %origin: Enum<AwaitOrigin>)
+extern obj.GetAwaitable(%x: O, %origin: Enum<AwaitOrigin>)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_GetAwaitable as value_or_null
@@ -63,7 +63,7 @@ arm py.Awaitable.Await shared
   cf.Exit next
 ^Protocol:
   %xo = own.Take source : O
-  call.Leaf @get_awaitable(%xo, %origin) -> ok ^Done, cold err ^Failed
+  obj.GetAwaitable %xo, %origin -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Awaitable.Done
   cf.Exit next
@@ -79,7 +79,7 @@ point py.AsyncIterOpen.Done(current, next_head, clear) keep() spent(source) defs
 
 point py.AsyncIterOpen.Failed(current, site, pending) keep() spent(source) defs();
 
-leaf @get_aiter(%t: Thread, %x: O)
+extern obj.GetAiter(%t: Thread, %x: O)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyEval_GetAIter as value_or_null
@@ -95,7 +95,7 @@ arm py.AsyncIterOpen.Open shared
 {
 ^entry:
   %xo = own.Take source : O
-  call.Leaf @get_aiter(%thread, %xo) -> ok ^Done, cold err ^Failed
+  obj.GetAiter %thread, %xo -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.AsyncIterOpen.Done
   cf.Exit next
@@ -111,7 +111,7 @@ point py.AsyncIterNext.Done(current, next_head, clear) keep(aiter) spent() defs(
 
 point py.AsyncIterNext.Failed(current, site, pending) keep(aiter) spent() defs();
 
-leaf @get_anext(%aiter: B)
+extern obj.GetAnext(%aiter: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_GetANext as value_or_null
@@ -128,7 +128,7 @@ arm py.AsyncIterNext.Next shared
 {
 ^entry:
   %aiter_v = frame.Use aiter : B
-  call.Leaf @get_anext(%aiter_v) -> ok ^Done, cold err ^Failed
+  obj.GetAnext %aiter_v -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.AsyncIterNext.Done
   cf.Exit next
@@ -164,7 +164,7 @@ point py.YieldFrom.EventFailed(current, site, pending) keep(value) spent() defs(
 // The PY_YIELD event of an observed yield, which fires before the generator
 // suspends.  A callback may raise, or move the frame, whose return_pc then
 // names the word to run.  The value stays in its home.
-leaf @yield_event(%t: Thread, %f: Frame, %at: Site, %v: B)
+extern frame.YieldEvent(%t: Thread, %f: Frame, %at: Site, %v: B)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
@@ -181,7 +181,7 @@ arm py.Yield.Ordinary split
   exits(yield)
 {
 ^entry outline:
-  call.Leaf @mark_departure() : Unit
+  frame.MarkDeparture : Unit
   %v = own.Take value : O
   cf.Exit yield(%v) resume py.Yield.Resumed
 }
@@ -198,7 +198,7 @@ arm py.YieldFrom.Delegated split chain(resume)
   exits(yield)
 {
 ^entry outline:
-  call.Leaf @mark_departure() : Unit
+  frame.MarkDeparture : Unit
   %v = own.Take value : O
   cf.Exit yield(%v) resume py.YieldFrom.Resumed
 }
@@ -211,7 +211,7 @@ arm py.Yield.Observed split observes
 {
 ^entry:
   %value_v = frame.Use value : B
-  call.Leaf @yield_event(%thread, %frame, %site, %value_v) ->
+  frame.YieldEvent %thread, %frame, %site, %value_v ->
       ok ^Go,
       cold moved ^Moved,
       cold err ^Failed
@@ -220,7 +220,7 @@ arm py.Yield.Observed split observes
 ^Moved(%r: Route):
   cf.Exit redirect(%r)
 ^Go:
-  call.Leaf @mark_departure() : Unit
+  frame.MarkDeparture : Unit
   %v = own.Take value : O
   cf.Exit yield(%v) resume py.Yield.Resumed
 }
@@ -232,7 +232,7 @@ arm py.YieldFrom.Observed split observes
 {
 ^entry:
   %value_v = frame.Use value : B
-  call.Leaf @yield_event(%thread, %frame, %site, %value_v) ->
+  frame.YieldEvent %thread, %frame, %site, %value_v ->
       ok ^Go,
       cold moved ^Moved,
       cold err ^Failed
@@ -241,7 +241,7 @@ arm py.YieldFrom.Observed split observes
 ^Moved(%r: Route):
   cf.Exit redirect(%r)
 ^Go:
-  call.Leaf @mark_departure() : Unit
+  frame.MarkDeparture : Unit
   %v = own.Take value : O
   cf.Exit yield(%v) resume py.YieldFrom.Resumed
 }
@@ -330,7 +330,7 @@ macro obj.ClaimableGenerator(%t: Thread, %g: B, %v: B)
 // receiver; the frame returned is the deepest.  The free-threaded build
 // enters one level per word, as golden87's generator_thread_is_plain decided
 // (another thread can claim a receiver between the guard and the claim).
-leaf @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
+extern frame.EnterGenerator(%t: Thread, %f: Frame, %g: B, %v: O)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes(Gen.*, Frame.*, Thread.*), raises)
   ensures(entered.generator_frame(c))
@@ -352,7 +352,7 @@ leaf @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
 // gen_try_set_executing.  A receiver that is not claimed, because it is of
 // another kind or another thread has it, is stepped, which waits for a
 // generator that is being read.
-leaf @claim_generator(%t: Thread, %g: B, %v: B)
+extern frame.ClaimGenerator(%t: Thread, %g: B, %v: B)
   -> Bool
   effects(reads, writes(Gen.frame_state))
   c _PyRop_ClaimGenerator as bool
@@ -363,7 +363,7 @@ leaf @claim_generator(%t: Thread, %g: B, %v: B)
               "Writes: the generator's frame_state (gen_try_set_executing).");
 
 // Link the frame of a generator that claim_generator claimed
-leaf @enter_claimed(%t: Thread, %f: Frame, %g: B, %v: O)
+extern frame.EnterClaimed(%t: Thread, %f: Frame, %g: B, %v: O)
   -> NewFrame
   effects(reads, writes(Gen.*, Frame.*, Thread.*))
   ensures(result.generator_frame(result))
@@ -375,7 +375,7 @@ leaf @enter_claimed(%t: Thread, %f: Frame, %g: B, %v: O)
               "Writes: as enter_for_claimed (_PyRop_EnterClaimed).");
 
 // What a Send arm is specialized on (specialize.c: the old _Py_Specialize_Send)
-leaf @generator_receiver(%g: B)
+extern obj.GeneratorReceiver(%g: B)
   -> Bool
   effects(reads)
   c _PyRop_GeneratorReceiver as bool
@@ -386,7 +386,7 @@ leaf @generator_receiver(%g: B)
 
 // The step of an index-protocol receiver with a tagged cursor: the old
 // _SEND_VIRTUAL
-leaf @send_virtual(%recv: B, %cur: B)
+extern obj.SendVirtual(%recv: B, %cur: B)
   cases(yielded(%y: O, %next: O), done(%rv: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_SendVirtual as step_out
@@ -398,7 +398,7 @@ leaf @send_virtual(%recv: B, %cur: B)
 // One step of a receiver that the evaluator does not enter: the cursor's
 // next item, or what the receiver's send returns.  The sent value and the
 // receiver are borrowed; the cursor is read, not taken.
-leaf @send_step(%t: Thread, %f: Frame, %recv: B, %cur: B, %sent: B)
+extern frame.SendStep(%t: Thread, %f: Frame, %recv: B, %cur: B, %sent: B)
   cases(yielded(%y: O, %next: O), done(%rv: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_SendStep as step_out
@@ -411,7 +411,7 @@ leaf @send_step(%t: Thread, %f: Frame, %recv: B, %cur: B, %sent: B)
 // The STOP_ITERATION event of a generator or coroutine receiver, before the
 // operands are retired.  The value is the word's completion value: it is given
 // back on ok and closed on the other cases.
-leaf @send_stop_event(%t: Thread, %f: Frame, %at: Site, %recv: B, %val: O)
+extern frame.SendStopEvent(%t: Thread, %f: Frame, %at: Site, %recv: B, %val: O)
   cases(ok(%w: O), moved(%mr: Route), err(%e: Err))
   effects(runs_python, raises, releases)
   requires(instrumented(at))
@@ -425,7 +425,7 @@ leaf @send_stop_event(%t: Thread, %f: Frame, %at: Site, %recv: B, %val: O)
 
 // The BRANCH_LEFT event and the line events of the exit, after the operands are
 // retired: phase 1 of the old complete_step_impl
-leaf @send_exit_event(%t: Thread, %f: Frame, %at: Site)
+extern frame.SendExitEvent(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
@@ -444,9 +444,9 @@ macro fb.AdaptBeforeUseSend(%f: Fb<Iter>, %g: B, %v: B, %c: B)
   adapts(quiet: run)
 {
 ^entry:
-  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+  fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
-  %generator_receiver = call.Leaf @generator_receiver(%g) : Bool
+  %generator_receiver = obj.GeneratorReceiver %g : Bool
   cf.Branch %generator_receiver -> ^PickGen, ^TryVirtual
 ^TryVirtual:
   %has_iteritem = obj.HasIterItem %g : Bool
@@ -456,15 +456,15 @@ macro fb.AdaptBeforeUseSend(%f: Fb<Iter>, %g: B, %v: B, %c: B)
   cf.Branch %is_asend -> ^PickAsync, ^Backoff
 ^PickGen:
   %c_gen = fb.Candidate py.Send.Gen : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_gen) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_gen -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickVirtual:
   %c_virtual = fb.Candidate py.Send.Virtual : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_virtual) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_virtual -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickAsync:
   %c_async = fb.Candidate py.Send.AsyncGen : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_async) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_async -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Backoff:
-  call.Leaf @backoff(%f) : Unit
+  fb.Backoff %f : Unit
   cf.Exit run
 ^Changed(%tk: Ticket<Iter>):
   cf.Exit changed(%tk)
@@ -489,18 +489,18 @@ arm py.Send.Generic split
 ^Run:
   %send_receiver_v1 = frame.Use send.receiver : B
   %send_value_v1 = frame.Use send.value : B
-  %won = call.Leaf @claim_generator(%thread, %send_receiver_v1, %send_value_v1) : Bool
+  %won = frame.ClaimGenerator %thread, %send_receiver_v1, %send_value_v1 : Bool
   cf.Branch %won -> ^Claim, ^Step
 ^Claim:
   %g = frame.Use send.receiver : B
   %sent = own.Take send.value : O
-  %c = call.Leaf @enter_claimed(%thread, %frame, %g, %sent) : NewFrame
+  %c = frame.EnterClaimed %thread, %frame, %g, %sent : NewFrame
   frame.Enter %c resume py.Send.Yielded complete py.Send.Complete
 ^Step:
   %a0 = frame.Use send.receiver : B
   %a1 = frame.Use send.cursor : B
   %a2 = frame.Use send.value : B
-  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) ->
+  frame.SendStep %thread, %frame, %a0, %a1, %a2 ->
       yielded ^Yielded,
       done ^Done,
       cold err ^Failed
@@ -530,7 +530,7 @@ arm py.Send.Gen split chain(send)
   cf.Check %claimable_generator
   %g = frame.Use send.receiver : B
   %sent = own.Take send.value : O
-  call.Leaf @enter_generator(%thread, %frame, %g, %sent) -> entered ^Enter, cold err ^EnterFailed
+  frame.EnterGenerator %thread, %frame, %g, %sent -> entered ^Enter, cold err ^EnterFailed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.Send.Yielded complete py.Send.Complete
 ^EnterFailed(%ee: Err):
@@ -545,7 +545,7 @@ arm py.Send.Virtual split
 {
 ^entry:
   %send_value_v = frame.Use send.value : B
-  %is_none = call.Leaf @is_none(%send_value_v) : Bool
+  %is_none = val.IsNone %send_value_v : Bool
   cf.Check %is_none
   // _GUARD_NOS_NOT_NULL: the cursor's home holds a value
   %cursor = frame.Use send.cursor : Maybe<B>
@@ -553,7 +553,7 @@ arm py.Send.Virtual split
   cf.Check %present
   %a0 = frame.Use send.receiver : B
   %a1 = frame.Use send.cursor : B
-  call.Leaf @send_virtual(%a0, %a1) -> yielded ^Yielded, done ^Done, cold err ^Failed
+  obj.SendVirtual %a0, %a1 -> yielded ^Yielded, done ^Done, cold err ^Failed
 ^Yielded(%y: O, %nc: O):
   frame.Publish {send.cursor = %nc, send.value = %y} retire [old send.cursor,
       old send.value] at py.Send.Stepped
@@ -578,7 +578,7 @@ arm py.Send.AsyncGen split
   %a0 = frame.Use send.receiver : B
   %a1 = frame.Use send.cursor : B
   %a2 = frame.Use send.value : B
-  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) ->
+  frame.SendStep %thread, %frame, %a0, %a1, %a2 ->
       yielded ^Yielded,
       done ^Done,
       cold err ^Failed
@@ -616,18 +616,18 @@ arm py.Send.Observed split observes
 ^entry:
   %send_receiver_v = frame.Use send.receiver : B
   %send_value_v = frame.Use send.value : B
-  %won = call.Leaf @claim_generator(%thread, %send_receiver_v, %send_value_v) : Bool
+  %won = frame.ClaimGenerator %thread, %send_receiver_v, %send_value_v : Bool
   cf.Branch %won -> ^Claim, ^Step
 ^Claim:
   %g = frame.Use send.receiver : B
   %sent = own.Take send.value : O
-  %c = call.Leaf @enter_claimed(%thread, %frame, %g, %sent) : NewFrame
+  %c = frame.EnterClaimed %thread, %frame, %g, %sent : NewFrame
   frame.Enter %c resume py.Send.Yielded complete py.Send.Complete
 ^Step:
   %a0 = frame.Use send.receiver : B
   %a1 = frame.Use send.cursor : B
   %a2 = frame.Use send.value : B
-  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) ->
+  frame.SendStep %thread, %frame, %a0, %a1, %a2 ->
       yielded ^Yielded,
       done ^Done,
       cold err ^Failed
@@ -638,7 +638,7 @@ arm py.Send.Observed split observes
 ^Failed(%e: Err):
   cf.Raise py.Send.Failed, %e
 ^Done(%rv: O):
-  call.Leaf @send_stop_event(%thread, %frame, %site, %a0, %rv) ->
+  frame.SendStopEvent %thread, %frame, %site, %a0, %rv ->
       ok ^Commit,
       cold moved ^Moved,
       cold err ^StopFailed
@@ -649,7 +649,7 @@ arm py.Send.Observed split observes
   cf.Exit redirect(%mr)
 ^Commit(%w: O):
   frame.Publish {completed = %w} retire [spent send, old completed] at py.Send.Completed
-  call.Leaf @send_exit_event(%thread, %frame, %site) ->
+  frame.SendExitEvent %thread, %frame, %site ->
       ok ^Exit,
       cold moved ^ExitMoved,
       cold err ^ExitFailed
@@ -668,7 +668,7 @@ arm py.Send.CompleteObserved completion(py.Send.Yielded) split observes
 {
 ^entry(%v: O):
   %a0 = frame.Use send.receiver : B
-  call.Leaf @send_stop_event(%thread, %frame, %site, %a0, %v) ->
+  frame.SendStopEvent %thread, %frame, %site, %a0, %v ->
       ok ^Commit,
       cold moved ^Moved,
       cold err ^Failed
@@ -680,7 +680,7 @@ arm py.Send.CompleteObserved completion(py.Send.Yielded) split observes
 ^Commit(%w: O):
   frame.Publish {completed = %w} retire [spent send.receiver, spent send.cursor,
       old completed] at py.Send.Completed
-  call.Leaf @send_exit_event(%thread, %frame, %site) ->
+  frame.SendExitEvent %thread, %frame, %site ->
       ok ^Exit,
       cold moved ^ExitMoved,
       cold err ^ExitFailed

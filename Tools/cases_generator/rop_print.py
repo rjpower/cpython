@@ -161,24 +161,17 @@ def expr_text(e: Operand | Call) -> str:
     return "[" + ", ".join(expr_text(a) for a in e.items) + "]"
 
 
-def op_label(callee: str) -> str:
-    """An operation as a diagnostic names it"""
-    return callee if "." in callee else f"call.Leaf @{callee}"
-
-
 def exit_label(kind: str) -> str:
     return {"miss": "cf.Miss", "raise": "cf.Raise", "enter": "frame.Enter"}.get(
         kind, f"cf.Exit {kind}")
 
 
 def op_text(c: Call, sc: Scope) -> str:
-    """`OP a, b` or `call.Leaf @row(a, b)`, every operand a name or literal"""
+    """`OP a, b`, every operand a name or literal"""
     args = [operand_text(a, sc) for a in c.args]
     if c.callee == "obj.TypeObject" and isinstance(c.args[0], Name):
         # The operand names a builtin type, never a value
         args = [c.args[0].name]
-    if "." not in c.callee:
-        return f"call.Leaf @{c.callee}({', '.join(args)})"
     if c.callee == "own.TakeRange":
         o, dest, a, first, n = args
         return f"own.TakeRange {o}, {dest}, {a}[{first}], {n}"
@@ -522,9 +515,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         assert d.c is not None and isinstance(d.result, Returns)
         value = "" if d.c.value is None else f" = {d.c.value}"
         return [f"const {d.name}: {type_text(d.result.type)} c {d.c.symbol}{value};"]
-    name = d.name if "." in d.name else "@" + d.name
-    head = ("pure leaf" if d.pure else "leaf") if d.kind is RowKind.leaf else "extern primitive"
-    lines = [f"{head} {name}{_schemas(d.schema_params)}"
+    head = "pure extern" if d.pure else "extern"
+    lines = [f"{head} {d.name}{_schemas(d.schema_params)}"
              f"{_params(d.params)}", f"  {_result(d.result)}"]
     lines += _contract(d.contract, False, False)
     if d.build is not None:

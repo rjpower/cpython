@@ -15,6 +15,7 @@
 #include "pycore_descrobject.h"   // _PyMethodWrapper_Type
 #include "pycore_dict.h"          // _PyObject_MaterializeManagedDict()
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushDying()
+#include "pycore_honesty.h"      // _PyHonesty_CHECK()
 #include "pycore_floatobject.h"   // _PyFloat_DebugMallocStats()
 #include "pycore_function.h"      // _PyClassMethod_GetFunc()
 #include "pycore_freelist.h"      // _PyObject_ClearFreeLists()
@@ -3142,6 +3143,7 @@ _PyTypes_FiniTypes(PyInterpreterState *interp)
 static inline void
 new_reference(PyObject *op)
 {
+    _PyHonesty_CHECK(_PyHonesty_ALLOC, "the object allocator");
     // Skip the immortal object check in Py_SET_REFCNT; always set refcnt to 1
 #if !defined(Py_GIL_DISABLED)
 #if SIZEOF_VOID_P > 4

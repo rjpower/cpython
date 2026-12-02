@@ -32,6 +32,7 @@
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_trace.h"
 #include "pycore_trace_facts.h"
+#include "pycore_honesty.h"
 #include "pycore_trace_target.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -286,6 +287,12 @@ static const _PyTraceCSig DROP_CALL_SIG = {
     {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0),
      _PyTRACE_CS_INT(4, 0)}};
 
+#ifdef Py_HONESTY_SCOPES
+/* The result area's word where an assert build saves the honesty scope that
+ * a call's replaces (two words), past the three a call uses */
+#define SCOPE_WORD 3
+#endif
+
 /* The address of the result area, as an argument */
 static _PyTraceCallArg
 area_arg(_PyTraceCodegen *c)
@@ -346,11 +353,25 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             slot = kept;
         }
     }
+#ifdef Py_HONESTY_SCOPES
+    /* The extern's scope, with the scope it replaces in the area's words
+     * past the call's own */
+    int scoped = (info->scope & _PyTRACE_SCOPED) != 0;
+    int32_t save = (int32_t)c->area_off + 8 * SCOPE_WORD;
+    if (scoped) {
+        _PyTraceTarget_ScopeEnter(c, info->scope & ~_PyTRACE_SCOPED, info->name, save);
+    }
+#endif
     _PyTraceCallLayout layout;
     _PyTraceCallArg result = area_arg(c);
     if (_PyTraceCodegen_Call(c, info->call, sig, args, &result, &layout) < 0) {
         return;
     }
+#ifdef Py_HONESTY_SCOPES
+    if (scoped) {
+        _PyTraceTarget_ScopeLeave(c, save);
+    }
+#endif
     /* Where each part the call left is */
     _PyTraceLoc parts[_PyTRACE_NPARTS];
     for (int p = 0; p < _PyTRACE_NPARTS; p++) {
@@ -867,6 +888,11 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
             /* A row that writes its out slot may keep the slot's address in
              * the area's first word (lower_call) */
             uint32_t need = info->out == _PyTRACE_OUT_SLOT ? 8 : info->area;
+#ifdef Py_HONESTY_SCOPES
+            if (info->scope & _PyTRACE_SCOPED) {
+                need = 8 * (SCOPE_WORD + 2);
+            }
+#endif
             if (need > c.area_size) {
                 c.area_size = need;
             }

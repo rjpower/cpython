@@ -221,7 +221,7 @@ _PyAttr_StoreHinted(PyValueBorrow owner, _PyAttrRecipe r, PyValueBorrow x)
 /* Free-threaded: a dictionary that another thread owns is read without its
    lock only once it is shared, as its keys are then freed through QSBR */
 static inline bool
-_PyDict_ReadableUnlocked(PyDictObject *dict)
+_PyDict_ReadableUnlocked(const PyDictObject *dict)
 {
 #ifdef Py_GIL_DISABLED
     return _Py_IsOwnedByCurrentThread((PyObject *)dict) || _PyObject_GC_IS_SHARED(dict);

@@ -11,6 +11,7 @@
 #include "pycore_descrobject.h"   // _PyGetSet_ValueRead()
 #include "pycore_dict.h"          // PyDict_GetValue()
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
+#include "pycore_honesty.h"      // _PyRop_Extern()
 #include "pycore_function.h"      // FUNC_VERSION_FIRST_VALID
 #include "pycore_jit.h"           // _PyJitUnit
 #include "pycore_trace.h"         // _PyTraceManager, _PyTrace_RecordWord()

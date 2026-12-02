@@ -812,6 +812,26 @@ class LoweringTests(unittest.TestCase):
                 with self.subTest(case=case, a=a):
                     self.assertEqual(run_kernel(t, a)[0] == 0, (a != 0) == (case == 0))
 
+    @unittest.skipUnless(hasattr(capi, "honesty_run"), "honesty scopes need an assert build")
+    def test_a_call_runs_under_its_honesty_scope(self):
+        """A trace sets each extern call's honesty scope (pycore_honesty.h)
+        around it: trace.TestDishonest allocates when its operand is not 0,
+        which its scope forbids; the scope ends with the call"""
+        code = textwrap.dedent("""
+            import _testinternalcapi as capi
+            ins = [dict(op="trace.Arg", args=(), imm=0, rep="i64"),
+                   dict(op="trace.TestDishonest", args=(0,)),
+                   dict(op="trace.Result", args=(1,), imm=0), dict(op="trace.Return", args=())]
+            t = capi.trace_compile(ins, [])
+            status, out, _ = capi.trace_kernel_run(t, [0])
+            assert (status, out[0]) == (0, 0)
+            print([object() for _ in range(3)] and "honest", flush=True)
+            capi.trace_kernel_run(t, [1])
+        """)
+        rc, out, err = script_helper.assert_python_failure("-c", code, PYTHONHONESTY="")
+        self.assertIn(b"honest", out)
+        self.assertIn(b"dishonest extern trace.TestDishonest", err)
+
     def test_unfollowed_owner_is_dropped(self):
         """A row that takes a case the trace does not follow leaves through
         the guard, and the exit closes that case's owner"""

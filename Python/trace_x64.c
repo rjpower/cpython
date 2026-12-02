@@ -20,6 +20,7 @@
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_trace.h"
 #include "pycore_trace_facts.h"
+#include "pycore_honesty.h"
 #include "pycore_trace_target.h"
 #include "pycore_value.h"
 
@@ -1066,6 +1067,59 @@ _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn)
 {
     call_abs(c, fn);
 }
+
+#ifdef Py_HONESTY_SCOPES
+/* mov r11, fs:[disp] (load) or mov fs:[disp], r11: the thread's honesty
+ * scope, at its offset from the thread pointer */
+static void
+fs_r11(_PyTraceCodegen *c, int is_load, int32_t disp)
+{
+    _PyTraceCodegen_Byte(c, 0x64);
+    rex(c, 1, R11, 0, 0, 0);
+    _PyTraceCodegen_Byte(c, is_load ? 0x8B : 0x89);
+    /* ModRM [SIB], SIB: no base, no index, disp32 */
+    _PyTraceCodegen_Byte(c, (uint8_t)(((R11 & 7) << 3) | 4));
+    _PyTraceCodegen_Byte(c, 0x25);
+    imm32(c, disp);
+}
+
+/* The scope (forbid, name) current for a call, the scope it replaces saved
+ * at [rsp + save]: no register but r11, which no argument is in */
+void
+_PyTraceTarget_ScopeEnter(_PyTraceCodegen *c, uint8_t forbid, const char *name, int32_t save)
+{
+    int32_t at = (int32_t)_PyHonesty_ThreadOffset();
+    int32_t forbid_at = at + (int32_t)offsetof(_PyHonestyScope, forbid);
+    int32_t name_at = at + (int32_t)offsetof(_PyHonestyScope, extern_name);
+    fs_r11(c, 1, forbid_at);
+    store(c, R11, RSP, NO_INDEX, 1, save, 8);
+    fs_r11(c, 1, name_at);
+    store(c, R11, RSP, NO_INDEX, 1, save + 8, 8);
+    /* mov r11d, forbid; mov fs:[forbid_at], r11 (the word's other bytes
+     * are the struct's padding) */
+    _PyTraceCodegen_Byte(c, 0x41);
+    _PyTraceCodegen_Byte(c, (uint8_t)(0xB8 | (R11 & 7)));
+    imm32(c, forbid);
+    fs_r11(c, 0, forbid_at);
+    /* mov r11, name */
+    rex(c, 1, 0, 0, R11, 0);
+    _PyTraceCodegen_Byte(c, (uint8_t)(0xB8 | (R11 & 7)));
+    imm64(c, (uint64_t)(uintptr_t)name);
+    fs_r11(c, 0, name_at);
+}
+
+/* The scope saved at [rsp + save] current again: no register but r11,
+ * which no result is in */
+void
+_PyTraceTarget_ScopeLeave(_PyTraceCodegen *c, int32_t save)
+{
+    int32_t at = (int32_t)_PyHonesty_ThreadOffset();
+    load(c, R11, RSP, NO_INDEX, 1, save, 8, 0);
+    fs_r11(c, 0, at + (int32_t)offsetof(_PyHonestyScope, forbid));
+    load(c, R11, RSP, NO_INDEX, 1, save + 8, 8, 0);
+    fs_r11(c, 0, at + (int32_t)offsetof(_PyHonestyScope, extern_name));
+}
+#endif
 
 /* The condition under which test t holds after the flags of `test r, r`
  * (or for INDEX, of `cmp r, ncase`) */

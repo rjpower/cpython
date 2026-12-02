@@ -171,6 +171,15 @@ _PyTraceTest_Structs(_PyTraceTestPair p, _PyTraceTestQuad q, int64_t a0, int64_t
            + 13 * _PyTraceTest_Args7(a0, a1, a2, a3, a4, a5, 0);
 }
 
+int64_t
+_PyTraceTest_Dishonest(int64_t a)
+{
+    if (a != 0) {
+        Py_XDECREF(PyList_New(0));
+    }
+    return a;
+}
+
 /* bool _PyTraceTest_BoolDirty(int64_t x): x != 0 in al and every other bit
  * of rax set to a pattern, which SysV allows a bool's register to hold; C
  * cannot write it, so it is assembly */

@@ -396,6 +396,13 @@ extern void _PyTraceTarget_CopyWords(_PyTraceCodegen *c, uint32_t slot, _PyTrace
                                      int word, int nwords);
 extern void _PyTraceTarget_Jump(_PyTraceCodegen *c, int label);
 extern void _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn);
+#ifdef Py_HONESTY_SCOPES
+/* An extern call's honesty scope (pycore_honesty.h) around it, by r11 only:
+ * the scope it replaces is saved at [sp + save], two words */
+extern void _PyTraceTarget_ScopeEnter(_PyTraceCodegen *c, uint8_t forbid, const char *name,
+                                      int32_t save);
+extern void _PyTraceTarget_ScopeLeave(_PyTraceCodegen *c, int32_t save);
+#endif
 /* After a call of a row: go to label when test t of the part at `at` (a
  * register, or a word of the result area) holds (holds 1) or fails (holds
  * 0); an INDEX test compares with ncase */

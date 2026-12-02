@@ -197,6 +197,10 @@ typedef struct {
 #define _PyTRACE_NPARTS 6
 #define _PyTRACE_PART_NONE 0xFF
 
+/* _PyTraceOpInfo.scope: the call sets an honesty scope (pycore_honesty.h);
+ * the low bits are the events it forbids */
+#define _PyTRACE_SCOPED 0x80
+
 /* A test of a part at its C width (the bits above it are undefined) */
 typedef enum {
     _PyTRACE_CT_TRUE,
@@ -290,6 +294,9 @@ extern double _PyTraceTest_Mixed(int64_t a0, double x, int64_t a1, int64_t a2, i
 /* x != 0, in al, with every other bit of rax set: a C bool whose upper bits
  * are undefined (trace.TestBoolDirty, TestBoolCases) */
 extern bool _PyTraceTest_BoolDirty(int64_t x);
+/* a, after creating an object when a is not 0: trace.TestDishonest, whose
+ * scope forbids it */
+extern int64_t _PyTraceTest_Dishonest(int64_t a);
 extern int64_t _PyTraceTest_Structs(_PyTraceTestPair p, _PyTraceTestQuad q, int64_t a0,
                                     int64_t a1, int64_t a2, int64_t a3, int64_t a4,
                                     int64_t a5);
@@ -322,6 +329,9 @@ typedef struct {
      * three words */
     uint8_t out;
     uint16_t area;
+    /* The honesty scope of the call in an assert build: _PyTRACE_SCOPED
+     * with the events it forbids (pycore_honesty.h), or 0 for none */
+    uint8_t scope;
     /* The facts of the row's declared test(...), which its true result
      * proves and a log entry's facts decide: each of an operand, EXACT
      * with its type (the log compiler's fold, the optimizer) */

@@ -97,6 +97,41 @@ def drains(x: Extern) -> bool:
                                             for d in x.contract.effects)
 
 
+def has_err_case(x: Extern) -> bool:
+    """Whether a case of row x carries the pending exception (an Err token)"""
+    if isinstance(x.result, Returns):
+        return x.result.type == HandleType(Handle.Err)
+    return any(p.type == HandleType(Handle.Err) for c in x.result.cases for p in c.params)
+
+
+def honesty_forbid(x: Extern) -> str | None:
+    """The honesty scope of a call of extern x (pycore_honesty.h): the C
+    expression of the events its declared effects forbid, None for a row that
+    gets no scope.  An extern may run Python if it is `runs_python`, `polls`
+    or a release that drains; may allocate if it `allocates` or runs Python;
+    may raise if it `raises`, has an Err case, allocates or runs Python, and
+    may allocate if it raises, as it builds the exception and its message.  A
+    transfer row leaves the word and switches frames: no scope."""
+    effects = x.contract.effect_set
+    transfer = x.c is not None and CONVENTIONS[x.c.convention].transfer
+    if transfer or Effect.switches_frame in effects:
+        return None
+    python = bool(effects & {Effect.runs_python, Effect.polls}) or x.contract.drains
+    raises = (python or bool(effects & {Effect.allocates, Effect.raises})
+              or has_err_case(x))
+    forbid = [f"_PyHonesty_{name}" for name, allowed in
+              (("PYTHON", python), ("ALLOC", raises), ("RAISE", raises)) if not allowed]
+    return " | ".join(forbid) or "0"
+
+
+def scoped_call(x: Extern, call: str) -> str:
+    """The C expression of a call of extern x under its honesty scope"""
+    forbid = honesty_forbid(x)
+    if forbid is None:
+        return call
+    return f'_PyRop_Extern({forbid}, "{x.name}", {call})'
+
+
 # Rule HT-R1: the effects after which something may read the frame's pc
 # (a traceback, f_lineno, tracemalloc, a finalizer, the call protocol)
 PC_EFFECTS = frozenset({Effect.allocates, Effect.raises, Effect.releases,
@@ -231,6 +266,44 @@ def writes_feedback(x: Extern) -> bool:
     return any(a.mode is AccessMode.write for a in x.contract.feedback)
 
 
+# The effects that write every field of every layout
+EVERY_FIELD_EFFECTS = frozenset({Effect.runs_python, Effect.polls, Effect.switches_frame})
+
+
+def result_aliases(x: Extern) -> bool:
+    """Whether extern x returns a borrow, a pointer or a span of items, which
+    may point into the object it was passed: the object stays writable
+    through the result, so its parameter is not const"""
+    if isinstance(x.result, Returns):
+        types = [x.result.type]
+    else:
+        types = [p.type for c in x.result.cases for p in c.params]
+    return any(t in (HandleType(Handle.B), HandleType(Handle.Obj)) or value_span(t) is not None
+               for t in types)
+
+
+def writes_layout(x: Extern, layout: str, layouts: Layouts) -> bool:
+    """Whether a call of extern x may write through its pointer to `layout`:
+    it declares a write of a field of `layout` or of an ancestor of it
+    (`L.f`, `L.*`, or `writes()` of every field), sets one of its `init`
+    fields, runs Python (which writes every field), or returns an alias of
+    the object (result_aliases).  The collector's links, `GcLinks.*`, are a
+    field of every object's header."""
+    if result_aliases(x) or x.contract.effect_set & EVERY_FIELD_EFFECTS:
+        return True
+    owners = set(layouts.ancestors(layout)) or {layout}
+    if "Object" in owners:
+        owners.add("GcLinks")
+    if any(f.split(".")[0] in owners for f in x.contract.inits):
+        return True
+    for e in x.contract.effects:
+        if e.effect is not Effect.writes:
+            continue
+        if not e.fields or any(f.split(".")[0] in owners for f in e.fields):
+            return True
+    return False
+
+
 def value_span(t: Type) -> Handle | None:
     """B or O for a value span type (`Span<B>`, `Span<O>`), else None"""
     if (isinstance(t, WrapType) and t.wrap is Wrap.Span and isinstance(t.arg, HandleType)
@@ -301,6 +374,11 @@ def c_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
             if struct is None:
                 raise Unsupported(f"{x.name}: no entry layout for Fb<{t.schema}>")
             params.append(f"{'' if writes_feedback(x) else 'const '}{struct} *")
+        elif isinstance(t, LayoutType) and proto_type(t, layouts) is not None:
+            # A pointer to a layout that the extern declares no write of is
+            # const: the C compiler refuses a body that writes through it
+            const = "" if writes_layout(x, t.layout, layouts) else "const "
+            params.append(const + proto_type(t, layouts))
         elif proto_type(t, layouts) is not None:
             params.append(proto_type(t, layouts))
         elif opaque is not None:
@@ -1493,7 +1571,7 @@ class ArmLowerer:
         if row_reads_pc(x):
             self.escape(row_sets_pc(x))
         args = self.c_args(e.args, x.params)
-        return f"{self.row_symbol(x)}({', '.join(args)})"
+        return scoped_call(x, f"{self.row_symbol(x)}({', '.join(args)})")
 
     # Statements
 
@@ -2086,7 +2164,7 @@ class ArmLowerer:
         # and the payloads that read it
         inline = (conv.returns is CReturn.bool and len(conv.outcomes) == 2
                   and not drains(x))
-        ret = f"{self.row_symbol(x)}({', '.join(args)})"
+        ret = scoped_call(x, f"{self.row_symbol(x)}({', '.join(args)})")
         if conv.returns is CReturn.void:
             # The row's one outcome always holds (raised)
             self.emit(f"{ret};")
@@ -2154,7 +2232,8 @@ class ArmLowerer:
             index = ret
         if row_reads_pc(x):
             self.escape(row_sets_pc(x))
-        self.emit(f"{ret} = {self.row_symbol(x)}({', '.join(args)});")
+        call = scoped_call(x, f"{self.row_symbol(x)}({', '.join(args)})")
+        self.emit(f"{ret} = {call};")
         if drains(x):
             self.emit("ROP_LEAF_DRAIN();")
         edges = {e.case: e for e in t.edges}

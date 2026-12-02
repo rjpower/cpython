@@ -99,7 +99,8 @@ from typing import TextIO
 from generators_common import write_header as write_generated_header
 from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Effect, Handle,
                          RowKind, Scalar, SchemaCtor, Wrap)
-from rop_cgen import TOKENS, Unsupported, c_type, c_signature, value_span
+from rop_cgen import (TOKENS, Unsupported, c_type, c_signature, honesty_forbid,
+                      scoped_call, value_span)
 from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
 from rop_eval_table import INTEGERS
 from rop_model import (RESULT_CASE, Build, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
@@ -223,6 +224,7 @@ TRACE_OPS = (
     TraceOp("trace.TestBoolDirty", (Rep.I64,), ("a",), Rep.BOOL, test_only=True),
     TraceOp("trace.TestBoolCases", (Rep.I64,), ("a",), Rep.NONE, test_only=True,
             cases=(Rep.NONE, Rep.NONE)),
+    TraceOp("trace.TestDishonest", (Rep.I64,), ("a",), Rep.I64, test_only=True),
 )
 
 # What the trace ops' contracts say beyond their effects: trace.Flush
@@ -306,6 +308,7 @@ class BuiltinCall:
     ctypes: tuple[str, ...]
     ret: str
     conv: str | None = None
+    scope: str = "0"        # its honesty scope (call_scope)
 
 
 # The built-in ops lowered to a call: the interpreter's statement of the op
@@ -324,9 +327,9 @@ BUILTIN_CALLS = {
                                        (I64,), "bool"),
     "trace.TestBoolCases": BuiltinCall("trace.TestBoolCases", "_PyTraceTest_BoolDirty",
                                        (I64,), "bool", "bool_cases"),
-    "trace.TestCasePayload": BuiltinCall("trace.TestCasePayload", "_PyTraceTest_CasePayload",
-                                         ("double", "double"), "_PyRopCaseDouble",
-                                         "case_payload"),
+    # Allocates when a is not 0, under a scope that forbids it
+    "trace.TestDishonest": BuiltinCall("trace.TestDishonest", "_PyTraceTest_Dishonest",
+                                       (I64,), I64, scope="_PyTRACE_SCOPED | _PyHonesty_ALLOC"),
 }
 
 
@@ -733,6 +736,19 @@ def call_csig(call: RowCall | BuiltinCall) -> str:
     return csig_text(params, call.ret, structs)
 
 
+def call_scope(call: RowCall | BuiltinCall) -> str:
+    """The honesty scope that a trace sets around the call in an assert
+    build (pycore_honesty.h), as C: _PyTRACE_SCOPED with the events the
+    extern's effects forbid, or 0 for a call with no scope (a constant, a
+    transfer, a built-in but trace.TestDishonest)"""
+    if isinstance(call, BuiltinCall):
+        return call.scope
+    if call.x.kind is RowKind.constant:
+        return "0"
+    forbid = honesty_forbid(call.x)
+    return "0" if forbid is None else f"_PyTRACE_SCOPED | {forbid}"
+
+
 def area_size(call: RowCall | BuiltinCall) -> str:
     """The bytes of the result area that a call uses, as C"""
     if isinstance(call, RowCall) and call.out_kind is OutKind.AREA:
@@ -792,6 +808,8 @@ def adapter_lines(call: RowCall | BuiltinCall, index: int, program: Program) -> 
                      f"\"{call.out}: over the result area\");")
         operands.append(f"({call.out} *)&parts[_PyTRACE_PART_M0]")
     call_text = f"(({ret})({symbol}))" if constant else f"{symbol}({', '.join(operands)})"
+    if isinstance(call, RowCall) and not constant:
+        call_text = scoped_call(call.x, call_text)
     results = result_ctypes(ret)
     if not results:
         lines += [f"    {call_text};", "}"]
@@ -870,6 +888,7 @@ class Entry:
     outcomes: tuple = ()        # each case's Outcome
     out_kind: OutKind = OutKind.NONE
     area: str = "0"             # the bytes of the result area it uses, as C
+    scope: str = "0"            # its call's honesty scope, as C (call_scope)
     owned: int = 0              # bit i: case i's payload is an owner
     # The fields it writes, by their index in `fields`, or ALL_FIELDS.  A
     # field op writes its instruction's field, which the table leaves out.
@@ -1269,18 +1288,20 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
         callee = None
         csig = "{0}"
         outcomes = ()
+        scope = "0"
         if op.name in BUILTIN_CALLS:
             lowering = Lowering.CALL
             callee = len(calls)
             calls.append(BUILTIN_CALLS[op.name])
             csig = call_csig(BUILTIN_CALLS[op.name])
             outcomes = builtin_outcomes(BUILTIN_CALLS[op.name])
+            scope = BUILTIN_CALLS[op.name].scope
         writes = ALL_FIELDS if Effect.runs_python in op.effects else frozenset(
             index[f] for f in TRACE_WRITES.get(op.name, ()))
         cases = op.cases or (op.result,)
         entries.append(Entry(op.name, op.args, op.names, "ncase" if op.cases else op.imm, cases,
                              op.effects, lowering, op.test_only, callee=callee, csig=csig,
-                             outcomes=outcomes, writes=writes,
+                             outcomes=outcomes, scope=scope, writes=writes,
                              spends=TRACE_SPENDS.get(op.name, 0),
                              pure=op.name in PURE_BUILTINS,
                              new_frame=op.name == FRAME_ALLOCATE))
@@ -1335,7 +1356,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
         entries.append(Entry(name, args, names, "ncase" if len(call.cases) > 1 else None,
                              call.cases, effects, lowering, callee=len(calls), csig=csig,
                              outcomes=call.outcomes, out_kind=call.out_kind,
-                             area=area_size(call), owned=call.owned,
+                             area=area_size(call), scope=call_scope(call), owned=call.owned,
                              structs=call.structs, struct=struct, out=call.slot,
                              held=held_case(call), **contract))
         calls.append(call)
@@ -1759,7 +1780,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{int(e.test_only)}, {len(e.args)}, {len(e.cases)}, {reps_text(e.args)}, '
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
                   f'{call}, {eval_}, {e.csig}, {outcomes}, _PyTRACE_OUT_{e.out_kind.name}, '
-                  f'{e.area}, '
+                  f'{e.area}, {e.scope}, '
                   f'{len(e.tests)}, {tests_text(e.tests)}, {int(e.tests_decide)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
                   f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {e.dead_frame}, {int(e.nodrain)}, '

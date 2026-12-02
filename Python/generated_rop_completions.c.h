@@ -21,7 +21,7 @@ _PyRop_Complete_ForIter_Complete(
     PyValue v;
     v = ir_value;
     rcv = IR_HOME_TAKE(home_pair_receiver, B, 0);
-    _PyRop_CloseCompletedReceiver(rcv);
+    _PyRop_Extern(0, "own.CloseCompletedReceiver", _PyRop_CloseCompletedReceiver(rcv));
     ROP_LEAF_DRAIN();
     own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
     ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Complete_Tail0_0);
@@ -60,7 +60,7 @@ _PyRop_Complete_ForIter_CompleteObserved(
     PyValue v;
     v = ir_value;
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-    ret1 = _PyRop_StopIterationEvent(tstate, frame, this_instr, a0, v);
+    ret1 = _PyRop_Extern(0, "frame.StopIterationEvent", _PyRop_StopIterationEvent(tstate, frame, this_instr, a0, v));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 > 0)) {
         goto rop_ForIter_CompleteObserved_StopMoved;
@@ -72,7 +72,7 @@ _PyRop_Complete_ForIter_CompleteObserved(
     own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
     _PyValue_XCloseDraining(own_pair_receiver);
     _PyValue_XCloseDraining(own_pair_cursor);
-    ret2 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
+    ret2 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret2 > 0)) {
         goto rop_ForIter_CompleteObserved_ExitMoved;
@@ -160,7 +160,7 @@ _PyRop_Complete_Send_CompleteObserved(
     PyValue w;
     v = ir_value;
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
-    ret1 = _PyRop_SendStopEvent(tstate, frame, this_instr, a0, v);
+    ret1 = _PyRop_Extern(0, "frame.SendStopEvent", _PyRop_SendStopEvent(tstate, frame, this_instr, a0, v));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1.status > 0)) {
         goto rop_Send_CompleteObserved_Moved;
@@ -177,7 +177,7 @@ _PyRop_Complete_Send_CompleteObserved(
     _PyValue_XCloseDraining(own_send_receiver);
     _PyValue_XCloseDraining(own_send_cursor);
     _PyValue_XCloseDraining(old_completed);
-    ret2 = _PyRop_SendExitEvent(tstate, frame, this_instr);
+    ret2 = _PyRop_Extern(0, "frame.SendExitEvent", _PyRop_SendExitEvent(tstate, frame, this_instr));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret2 > 0)) {
         goto rop_Send_CompleteObserved_ExitMoved;

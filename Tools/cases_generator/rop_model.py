@@ -270,6 +270,10 @@ class EffectDecl:
     span: SrcSpan = _span()
     fields: tuple[str, ...] = ()
     nodrain: bool = False
+    # `allocates(absorbed)`: the C body creates objects and absorbs the failure
+    # of the allocation itself (it clears the MemoryError and goes on), so
+    # the row has no failure case
+    absorbed: bool = False
 
 
 @dataclass(frozen=True, slots=True)

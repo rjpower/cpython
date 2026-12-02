@@ -14,12 +14,21 @@ What's currently here:
   interpreter checked against the build, and the C tables it reads
 - `rop_expand.py`: macro expansion and fact propagation over checked arm
   graphs, shared by the C lowering, the templates and the evaluator
+- `rop_facts.py`, `rop_layouts.py`, `rop_alloc.py`, `rop_bind.py`: facts and
+  what they imply, the C struct layouts that bodies read, implicit allocation
+  failure, and bindings of module functions to bodies
+- `rop_print.py`: prints the checked model back as `.rop` source
 - `rop_cgen.py`: lowering of the checked definitions to C
 - `rop_generator.py`: writes the interpreter cases, the completion arms of
   `gen_return`, the dispatch tables, the stencil declarations,
   `Include/internal/pycore_rop_metadata.h`, and
   `Include/internal/pycore_rop_macros.h`, the macros declared `c SYMBOL` as
   C functions for the runtime C that calls them
+- `rop_templates.py`, `rop_record.py`, `rop_trace_ops.py`: the tracing JIT's
+  templates (`Python/generated_trace_templates.h`), the path log's entries and
+  the trace op table (`Python/generated_trace_ops.c.h`)
+- `rop_differential.py`: compares the reference evaluator with the build's own
+  arms
 - `ir_metadata_generator.py`: writes the handler formats and other tables of
   the register IR to `Include/internal/pycore_ir_metadata.h`
 - `regcfg_metadata_generator.py`: writes the translator's rows of the stack

@@ -86,8 +86,9 @@ typedef struct {
     int npending;
     uint16_t wrote[MAX_PENDING];    // the slots the word writes
     int nwrote;
-    /* The old values of a span's homes that the word's PUBLISH_ITEMS read,
-     * in element order, which its CLOSE_ITEMS closes */
+    /* The values that the word's PUBLISH_ITEMS (the old values of a span's
+     * homes) and TAKE_HOMES (their owners) keep, in element order, which its
+     * CLOSE_ITEMS closes */
     _PyTraceRef items_old[MAX_PENDING];
     int nitems_old;
     int effect;             // the word had an effect: a guard now is post-action

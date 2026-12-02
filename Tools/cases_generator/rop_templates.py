@@ -4,8 +4,8 @@ A template is an arm's body with its visible macros expanded
 (`rop_expand.flatten`, the C lowering's own expansion), written as read-only
 data that the log compiler's expansion (`Python/trace_expand.c`) walks: once
 with abstract values to compile a trace from a path log, once with concrete
-words to evaluate the arm (the template evaluation mode, jit.md §7).  `write_templates` writes
-`Python/generated_trace_templates.h`.
+words to evaluate the arm (the template evaluation mode, jit.md §7).
+`write_templates` writes `Python/generated_trace_templates.h`.
 
 Each op names the trace op it stands for by the backend's op and field ids
 (`rop_trace_ops`), so that the walker emits the op as written: the trace
@@ -42,7 +42,7 @@ from rop_expand import FlatGraph, c_name
 from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBER, IS_OBJECT,
                        IS_TAGGED_INDEX, PRESENT, EXACT_ANY_DICT, EXACT_ANY_SET,
                        HAS_ITERNEXT_VALUE, ITER_BY_INDEX, ITER_SELF, FactT)
-from rop_model import (ADAPTS_COUNTER, ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Block, BoolLit, Branch, Call, CallTerm,
+from rop_model import (ADAPTS_COUNTER, ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call, CallTerm,
                        Cases, Each, Edge, Exit, Extern, FieldRef, Freq, GuardedKind, Goto, Guard,
                        HandleType, InlineKind, Let, Macro, Name, Nat, Null, Operand, Publish,
                        Resume, ScalarType, SchemaType, SpanLit, Target, Type, WrapType, successors,
@@ -74,7 +74,9 @@ class Code(enum.IntEnum):
     # in order, its old value, then the home written with item i of the
     # Span<O> args[0], a count of its own
     PUBLISH_ITEMS = 22
-    CLOSE_ITEMS = 23  # the old values that PUBLISH_ITEMS of span operand aux read, closed
+    # The values that PUBLISH_ITEMS (the old values of the homes it wrote) or
+    # TAKE_HOMES (the owners it took) kept, closed in order; aux is the span operand
+    CLOSE_ITEMS = 23
     # The call's argument temporaries are taken and closed, last first, all
     # but the home of operand aux (_PyRop_SpendArgs; NO_VALUE: none kept)
     ARGS_SPEND = 24
@@ -84,6 +86,16 @@ class Code(enum.IntEnum):
     RETIRE = 25
     EVICT = 26      # dst = the owner of home aux (own.Evict), which is left vacant: a local too
     SLOT = 27       # dst = the frame index of home operand aux (frame.Slot), a constant of the word
+    # frame.Publish {d[] = s[]}: for each element i of span operand aux (d), in
+    # order, home i takes the owner of home i of span operand flags (s), which
+    # is cleared (_PyRop_MoveInOrder); a destination is vacant when its pair runs
+    MOVE_HOMES = 28
+    # frame.Publish {d[] = own.Dup s[]}: the same, with a second owner of
+    # the source, which keeps its own (_PyRop_CopyHomes)
+    COPY_HOMES = 29
+    # The owners of the homes of span operand aux, taken in order and every
+    # home cleared before CLOSE_ITEMS closes them (_PyRop_CloseSpan)
+    TAKE_HOMES = 30
     # Terminators
     CHECK = 16      # cf.Check args[0]: continue, else restart (a guard before the word)
     BRANCH = 17     # cf.Branch args[0]: edges aux (true), aux + 1 (false)
@@ -287,6 +299,11 @@ class Pool:
 
     def string(self, s: str) -> int:
         return self.strings.setdefault(s, len(self.strings))
+
+
+def span_source(b: Binding) -> Name:
+    """The span operand s of a vector binding `d[] = s[]` or `d[] = own.Dup s[]`"""
+    return b.value.args[0] if isinstance(b.value, Call) else b.value
 
 
 def is_owner(t: Type | None) -> bool:
@@ -838,23 +855,33 @@ class Builder:
         low = self.low
         operands = {p.name: p.type for p in low.family.params}
         s_debts = expand_debts(s.debts, operands)
-        if any(b.vector and not b.owners for b in s.bindings):
-            return [self.unsupported("a publish that moves or copies a span")]
         # d[] = v: the items of a Span<O> into the homes of span d, which
         # discharges old(d) (rop_cgen.lower_publish)
         stored = {b.target: b.value for b in s.bindings if b.owners}
+        # d[] = s[] and d[] = own.Dup s[]: the pairs in order, before any
+        # spent source is closed (rop_cgen.lower_publish)
+        moves = [b for b in s.bindings if b.vector and not b.owners]
+        moved = {span_source(b).name for b in moves if not b.dup}
         facts = self.fg.facts_at((label, (index,)))
         order = [h for name in low.placements for h in expand_group(name, operands)]
         spent = sorted((d for d in s_debts if d.kind is DebtKind.spent),
                        key=lambda d: order.index(d.subject))
         ops: list[Op] = []
+        for b in moves:
+            ops.append(Op(Code.COPY_HOMES if b.dup else Code.MOVE_HOMES,
+                          aux=self.operand(b.target), flags=self.operand(span_source(b).name)))
         owners: dict[str, int | None] = {}
         for d in spent:
+            if d.subject in moved:
+                continue
             if low.is_vector(d.subject):
                 # Spent after the bindings, as rop_cgen does (ARGS_SPEND)
                 continue
             if low.is_span_operand(d.subject):
-                return [self.unsupported("a publish that spends a span")]
+                if stored:
+                    return [self.unsupported("a publish that stores items and spends a span")]
+                ops.append(Op(Code.TAKE_HOMES, aux=self.operand(d.subject)))
+                continue
             if d.subject in low.acquired:
                 owners[d.subject] = None
                 continue
@@ -882,7 +909,7 @@ class Builder:
             ops.append(Op(Code.PUBLISH_ITEMS, args=[self.arg(value)],
                           aux=self.operand(target)))
         for b in s.bindings:
-            if b.owners:
+            if b.owners or b.vector:
                 continue
             v = (Arg.NULL, 0) if isinstance(b.value, Null) else self.arg(b.value)
             ops.append(Op(Code.HOME_WRITE, args=[v], aux=self.operand(b.target)))
@@ -896,6 +923,8 @@ class Builder:
                 ops.append(Op(Code.ARGS_SPEND, aux=kept))
             elif d.kind is DebtKind.owned:
                 ops.append(Op(Code.CLOSE, args=[self.arg(Name(d.subject))]))
+            elif d.kind is DebtKind.spent and low.is_span_operand(d.subject):
+                ops.append(Op(Code.CLOSE_ITEMS, aux=self.operand(d.subject)))
             elif d.kind is DebtKind.spent and owners.get(d.subject) is not None:
                 ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, owners[d.subject])]))
             elif d.kind is DebtKind.old and d.subject in olds:

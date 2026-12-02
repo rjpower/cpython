@@ -27,8 +27,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from rop_catalog import BuiltinType, Effect, Handle, Scalar
-from rop_model import (Admission, Arm, Bind, CallTerm, Cases, Diagnostic, Extern, HandleType,
-                       Macro, ModuleDecl, RopError, ScalarType, SourceFile, Type)
+from rop_model import (Admission, Arm, Bind, CallTerm, Cases, Diagnostic, Extern, HandleType, LowerRow,
+                       Macro, MachineRow, ModuleDecl, RopError, ScalarType, SourceFile, Type)
 from rop_print import effect_text, type_text
 
 B = HandleType(Handle.B)
@@ -97,7 +97,8 @@ def bound_functions(files: tuple[SourceFile, ...]) -> tuple[BoundFunction, ...]:
                     raise fail(d.span, d.name, "a `bind` belongs in a module file")
                 out.append(BoundFunction(module, d, len(out)))
             elif module is not None and not isinstance(d, ModuleDecl) and \
-                    not d.name.startswith(module + "."):
+                    not (d.op if isinstance(d, (MachineRow, LowerRow)) else d.name
+                         ).startswith(module + "."):
                 raise fail(d.span, d.name, f"module {module} declares only {module}.* names")
     seen: dict[tuple[str, str], Bind] = {}
     for b in out:

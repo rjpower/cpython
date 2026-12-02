@@ -28,7 +28,6 @@ lower x64 obj.LoadField family memory;
 lower x64 obj.StoreField family memory;
 lower x64 obj.InitField family memory;
 lower x64 obj.AddressAt family memory;
-lower x64 list.PlaceItem family memory;
 lower x64 own.Dup family count;
 lower x64 own.Close family count;
 

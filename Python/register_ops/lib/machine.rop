@@ -35,7 +35,6 @@ machine obj.LoadField (gpr) -> any reads reg reuse;
 machine obj.StoreField (gpr, any) -> any reads reg;
 machine obj.InitField (gpr, any) reads reg;
 machine obj.AddressAt (gpr, any) -> gpr reads reg reuse;
-machine list.PlaceItem (gpr, gpr, gpr) reads reg;
 machine own.Dup (gpr) -> gpr reads reg calls(Py_REF_DEBUG);
 machine own.Close (gpr) reads reg calls(Py_REF_DEBUG);
 

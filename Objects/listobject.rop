@@ -33,6 +33,10 @@ extern list.PlaceItem(%l: Obj<List>, %i: Size, %item: O)
               "size is the caller's to set."
               "Writes: one element of the item array.");
 
+// The backend stores the item itself (family memory, trace_x64.c).
+machine list.PlaceItem (gpr, gpr, gpr) reads reg;
+lower x64 list.PlaceItem family memory;
+
 // list.append(x) on an exact list: the item goes in the next element, and
 // the call's value is None.  The array has room, else it grows (the extern
 // that a trace never calls: its exit runs the generic path).  The

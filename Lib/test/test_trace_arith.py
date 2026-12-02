@@ -329,11 +329,17 @@ class FloatPathTests(unittest.TestCase):
     val.AsDouble by facts, and the NaN check only where a double becomes a
     word"""
 
-    def entries(self, call):
-        return run(textwrap.dedent(FLOAT_LOOPS) + f"print(repr(entries({call})))")
+    def entries(self, call, peeled=False):
+        """The loop's entries, those after its header, or with peeled the
+        peeled iteration's, which checks the operands the loop then knows"""
+        entries = run(textwrap.dedent(FLOAT_LOOPS) + f"print(repr(entries({call})))")
+        if entries is None:
+            return None
+        header = max(i for i, (head, _) in enumerate(entries) if head == "entry")
+        return entries[1:header] if peeled else entries[header + 1:]
 
     def test_one_guard_per_operand(self):
-        entries = self.entries("items_add, (20, [1.5], [2.25])")
+        entries = self.entries("items_add, (20, [1.5], [2.25])", peeled=True)
         self.assertIsNotNone(entries)
         ops = ops_of(entries, "Add")
         self.assertEqual(ops.count("val.BothInlineFloat"), 2, entries)
@@ -355,7 +361,7 @@ class FloatPathTests(unittest.TestCase):
     def test_chain_checks_nan_once_at_its_box(self):
         entries = self.entries("chain, (20, [1.5], [2.0], 0.25, [None])")
         self.assertIsNotNone(entries)
-        body = [op for head, ops in entries if head != "entry" for op in ops]
+        body = [op for _, ops in entries for op in ops]
         self.assertEqual(body.count("val.FloatWord"), 1, entries)
         self.assertEqual(ops_of(entries, "Add").count("val.FloatWord"), 1, entries)
         self.assertNotIn("val.FloatWord", ops_of(entries, "Binary"))

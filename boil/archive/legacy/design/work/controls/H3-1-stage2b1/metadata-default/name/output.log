@@ -1,5 +1,0 @@
-Traceback (most recent call last):
-  File "<string>", line 19, in <module>
-    assert name in stream.getvalue(), ('full-domain name', name)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^
-AssertionError: ('full-domain name', '[267] = "IR_JUMP",')

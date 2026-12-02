@@ -45,7 +45,7 @@ macro frame.EventsPending(%t: Thread)
   cf.Exit quiet
 }
 
-// The finalizer queue's test (_PyFinalizerQueue_Pending): a push sets
+// The finalizer queue's test (_PyFinalizerQueue_Pending): a queued entry sets
 // _PY_FINALIZERS_PENDING_BIT (asserted in pycore_rop_rows.h), a drain
 // clears it.  The drain point of an arm whose release leaves its
 // finalizers queued (releases(nodrain)): an entry is rare, and the drain

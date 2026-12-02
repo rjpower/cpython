@@ -274,13 +274,12 @@ class DebtKind(enum.Enum):
 
 
 class RowKind(enum.Enum):
-    """Row kinds: `extern primitive`, a value primitive (has a leaf
-    lowering), and `leaf`, an opaque out-of-line C function (SysV call;
-    jit.md 3.7).  A row that leaves the word itself is a leaf bound with the
-    `transfer` convention.  `constant` is a `const` declaration: a named C
-    constant expression, used as a nullary operation."""
-    primitive = "primitive"
-    leaf = "leaf"
+    """Row kinds: `extern`, a C function or C expression with a declared
+    signature, effects and cases (jit.md 3.7), called from every tier; a
+    row that leaves the word itself is an extern bound with the `transfer`
+    convention.  `constant` is a `const` declaration: a named C constant
+    expression, used as a nullary operation."""
+    extern = "extern"
     constant = "constant"
 
 
@@ -764,26 +763,26 @@ EVIDENCE_KEYS = ("review", "contract")
 __all__ = [n for n in dir() if not n.startswith("_")]
 
 
-# A leaf receives values, never homes (jit.md 3.7).  The leaves that keep a
+# An extern receives values, never homes (jit.md 3.7).  The leaves that keep a
 # home parameter, each for a stated reason:
-# - RETIRING_LEAVES close the homes of an operation that failed: the homes
+# - RETIRING_EXTERNS close the homes of an operation that failed: the homes
 #   are what they act on, so no value can stand for them;
 # - HOME_PERMUTATIONS only move the owners of homes among those homes (a
 #   rename, not an operation on a value);
-# - a leaf's `Args` parameter: the call's operands, which the leaf reads in
+# - an extern's `Args` parameter: the call's operands, which the extern reads in
 #   place through the frame (a trace flushes the frame before the call);
 # - CALLEE_TAKERS take the callable's owner out of its home with the call's
 #   operands: they move a temporary's owner into the new frame or generator
 #   and duplicate a local's (IR_F_LOCAL_B), or release a bound method's
 #   operand, so the home, not a value, is what they act on.  The other call
 #   leaves take the callable as a value (`%fn: B`).
-RETIRING_LEAVES = frozenset({
-    "retire_failed_call", "retire_failed_operand", "retire_failed_args",
-    "retire_failed_held", "retire_failed_held_ex", "retire_sources",
+RETIRING_EXTERNS = frozenset({
+    "own.RetireFailedCall", "own.RetireFailedOperand", "own.RetireFailedArgs",
+    "own.RetireFailedHeld", "own.RetireFailedHeldEx", "own.RetireSources",
 })
-HOME_PERMUTATIONS = frozenset({"rotate_homes"})
+HOME_PERMUTATIONS = frozenset({"frame.RotateHomes"})
 CALLEE_TAKERS = frozenset({
-    "release_callable", "push_init", "new_generator", "push_python",
-    "push_python_held", "push_python_ex", "push_plan", "plan_generator",
+    "own.ReleaseCallable", "call.PushInit", "call.NewGenerator", "call.PushPython",
+    "call.PushPythonHeld", "call.PushPythonEx", "call.PushPlan", "call.PlanGenerator",
 })
 HOME_HANDLES = frozenset({Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free})

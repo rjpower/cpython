@@ -1,4 +1,4 @@
-extern primitive arith.SameBool(%a: Bool, %b: Bool)
+pure extern arith.SameBool(%a: Bool, %b: Bool)
   -> Bool
   effects()
   c _PyRop_SameBool as bool
@@ -7,7 +7,7 @@ extern primitive arith.SameBool(%a: Bool, %b: Bool)
     contract: "A comparison of two bools: no memory, no failure.");
 
 // An index from the end of a sequence of size n made one from the front
-extern primitive arith.FoldFromEnd(%i: Size, %n: Size)
+pure extern arith.FoldFromEnd(%i: Size, %n: Size)
   -> Size
   effects()
   c _PyRop_FoldFromEnd as scalar
@@ -23,7 +23,7 @@ extern primitive arith.FoldFromEnd(%i: Size, %n: Size)
 
 // The difference: fits(s), or overflow(w) with w the unscaled difference,
 // which fits 64 bits and lies outside int51
-extern primitive arith.SubChecked(%a: Scaled51, %b: Scaled51)
+pure extern arith.SubChecked(%a: Scaled51, %b: Scaled51)
   cases(fits(%s: Scaled51), cold overflow(%w: I64))
   effects()
   ensures(overflow.val.IntOutsideInline(w))
@@ -35,8 +35,8 @@ extern primitive arith.SubChecked(%a: Scaled51, %b: Scaled51)
               "the exact difference of the two int51 values, outside int51.");
 
 // The product: fits(s), or overflow() when it leaves int51; the caller makes
-// the long int (@multiply_wide), whose value may not fit 64 bits
-extern primitive arith.MulChecked(%a: Scaled51, %b: Scaled51)
+// the long int (arith.MultiplyWide), whose value may not fit 64 bits
+pure extern arith.MulChecked(%a: Scaled51, %b: Scaled51)
   cases(fits(%s: Scaled51), cold overflow())
   effects()
   c _PyRop_MulScaled as case_index
@@ -46,7 +46,7 @@ extern primitive arith.MulChecked(%a: Scaled51, %b: Scaled51)
               "outside int51.");
 
 // The negation: fits(s), or overflow(w) for -2**50, whose negation 2**50 is w
-extern primitive arith.NegChecked(%a: Scaled51)
+pure extern arith.NegChecked(%a: Scaled51)
   cases(fits(%s: Scaled51), cold overflow(%w: I64))
   effects()
   ensures(overflow.val.IntOutsideInline(w))
@@ -58,9 +58,9 @@ extern primitive arith.NegChecked(%a: Scaled51)
 
 // a << b for a count b of 0 or more: fits(s) when the result is an int51
 // (any count shifts 0 to 0); overflow() when it is not, which the caller
-// makes a long int (@lshift_wide); negative() for a negative count, which
+// makes a long int (arith.LshiftWide); negative() for a negative count, which
 // raises ValueError in the generic arm
-extern primitive arith.LshiftChecked(%a: Scaled51, %b: Scaled51)
+pure extern arith.LshiftChecked(%a: Scaled51, %b: Scaled51)
   cases(fits(%s: Scaled51), cold overflow(), cold negative())
   effects()
   c _PyRop_LshiftScaled as case_index
@@ -72,7 +72,7 @@ extern primitive arith.LshiftChecked(%a: Scaled51, %b: Scaled51)
 
 // a >> b for a count b of 0 or more, which floors: a count of 63 or more
 // leaves 0 or -1; negative() for a negative count
-extern primitive arith.RshiftScaled(%a: Scaled51, %b: Scaled51)
+pure extern arith.RshiftScaled(%a: Scaled51, %b: Scaled51)
   cases(fits(%s: Scaled51), cold negative())
   effects()
   c _PyRop_RshiftScaled as case_index
@@ -84,7 +84,7 @@ extern primitive arith.RshiftScaled(%a: Scaled51, %b: Scaled51)
 // a // b, rounded towards minus infinity: fits(s); overflow(w) for
 // -2**50 // -1, whose quotient 2**50 is w; zero() for a zero divisor, which
 // raises ZeroDivisionError in the generic arm
-extern primitive arith.FloorDivChecked(%a: Scaled51, %b: Scaled51)
+pure extern arith.FloorDivChecked(%a: Scaled51, %b: Scaled51)
   cases(fits(%s: Scaled51), cold overflow(%w: I64), cold zero())
   effects()
   ensures(overflow.val.IntOutsideInline(w))
@@ -97,7 +97,7 @@ extern primitive arith.FloorDivChecked(%a: Scaled51, %b: Scaled51)
 
 // a % b with the sign of b: fits(s), which always fits since |a % b| < |b|;
 // zero() for a zero divisor
-extern primitive arith.ModScaled(%a: Scaled51, %b: Scaled51)
+pure extern arith.ModScaled(%a: Scaled51, %b: Scaled51)
   cases(fits(%s: Scaled51), cold zero())
   effects()
   c _PyRop_ModScaled as case_index
@@ -107,7 +107,7 @@ extern primitive arith.ModScaled(%a: Scaled51, %b: Scaled51)
     contract: "Pure: no memory, no failure. 0: *out is the scaled remainder; 1: a zero divisor.");
 
 // An inline int's value as a double: exact for every int51
-extern primitive arith.IntToDouble(%a: Scaled51)
+pure extern arith.IntToDouble(%a: Scaled51)
   -> F64
   effects()
   c _PyRop_IntToDouble as scalar
@@ -119,7 +119,7 @@ extern primitive arith.IntToDouble(%a: Scaled51)
 // IEEE double operations (C's, on doubles: float_sub, float_mul, float_div
 // and float_neg before their checks).  NaN propagates; signed zero is kept.
 
-extern primitive arith.SubDoubles(%a: F64, %b: F64)
+pure extern arith.SubDoubles(%a: F64, %b: F64)
   -> F64
   effects()
   c _PyRop_SubDoubles as scalar
@@ -127,7 +127,7 @@ extern primitive arith.SubDoubles(%a: F64, %b: F64)
     review: "AX. pycore_rop_rows.h: C's - on the doubles, as floatobject.c's float_sub.",
     contract: "Arithmetic on doubles: no memory, no failure.");
 
-extern primitive arith.MulDoubles(%a: F64, %b: F64)
+pure extern arith.MulDoubles(%a: F64, %b: F64)
   -> F64
   effects()
   c _PyRop_MulDoubles as scalar
@@ -137,7 +137,7 @@ extern primitive arith.MulDoubles(%a: F64, %b: F64)
 
 // a / b: value(z), or zero() for a divisor of 0.0 or -0.0, which raises
 // ZeroDivisionError in the generic arm; a NaN divisor divides
-extern primitive arith.DivDoubles(%a: F64, %b: F64)
+pure extern arith.DivDoubles(%a: F64, %b: F64)
   cases(value(%z: F64), cold zero())
   effects()
   c _PyRop_DivDoubles as case_index
@@ -146,7 +146,7 @@ extern primitive arith.DivDoubles(%a: F64, %b: F64)
     contract: "Arithmetic on doubles: no memory, no failure. 0: *out is the quotient; 1: a zero"
               "divisor.");
 
-extern primitive arith.NegDouble(%a: F64)
+pure extern arith.NegDouble(%a: F64)
   -> F64
   effects()
   c _PyRop_NegDouble as scalar
@@ -156,7 +156,7 @@ extern primitive arith.NegDouble(%a: F64)
 
 // The IEEE compares: false when either operand is NaN.  NE is not EqDoubles;
 // GT and GE are LtDoubles and LeDoubles of the operands swapped.
-extern primitive arith.EqDoubles(%a: F64, %b: F64)
+pure extern arith.EqDoubles(%a: F64, %b: F64)
   -> Bool
   effects()
   c _PyRop_EqDoubles as bool
@@ -164,7 +164,7 @@ extern primitive arith.EqDoubles(%a: F64, %b: F64)
     review: "AX. pycore_rop_rows.h: C's == on the doubles, as float_richcompare of two floats.",
     contract: "A compare of doubles: no memory, no failure.");
 
-extern primitive arith.LtDoubles(%a: F64, %b: F64)
+pure extern arith.LtDoubles(%a: F64, %b: F64)
   -> Bool
   effects()
   c _PyRop_LtDoubles as bool
@@ -172,7 +172,7 @@ extern primitive arith.LtDoubles(%a: F64, %b: F64)
     review: "AX. pycore_rop_rows.h: C's < on the doubles, as float_richcompare of two floats.",
     contract: "A compare of doubles: no memory, no failure.");
 
-extern primitive arith.LeDoubles(%a: F64, %b: F64)
+pure extern arith.LeDoubles(%a: F64, %b: F64)
   -> Bool
   effects()
   c _PyRop_LeDoubles as bool
@@ -181,7 +181,7 @@ extern primitive arith.LeDoubles(%a: F64, %b: F64)
     contract: "A compare of doubles: no memory, no failure.");
 
 // The truth of a double: not 0.0 or -0.0 (NaN is true)
-extern primitive arith.DoubleNonzero(%a: F64)
+pure extern arith.DoubleNonzero(%a: F64)
   -> Bool
   effects()
   c _PyRop_DoubleNonzero as bool

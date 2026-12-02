@@ -24,7 +24,7 @@ point py.Function.Failed(current, site, pending) keep() spent(code, fields) defs
 // of `present` installed in order.  The row closes the code and every
 // attribute on both outcomes; on failure the pending exception is set aside
 // around the closes.  A function watcher's CREATE event runs Python.
-leaf @function_make(%f: Frame, %code: O, %fields: Span<O>, %present: U8)
+extern obj.FunctionMake(%f: Frame, %code: O, %fields: Span<O>, %present: U8)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, allocates, writes(*), releases)
   c _PyRop_FunctionMake as value_or_null
@@ -48,7 +48,7 @@ arm py.Function.Make(code: Src<code>) split
 ^entry:
   %held = own.Take code : O
   %owned = own.Take fields : Span<O>
-  call.Leaf @function_make(%frame, %held, %owned, %present) -> ok ^Made, cold err ^Failed
+  obj.FunctionMake %frame, %held, %owned, %present -> ok ^Made, cold err ^Failed
 ^Made(%fn: O):
   frame.Publish {dst = %fn} retire [old dst] at py.Function.Done
   cf.Exit next
@@ -82,7 +82,7 @@ point py.IntrinsicPair.Failed(current, site, pending) keep() spent(x, y) defs();
 // LIST_TO_TUPLE and BUILD_FROZENSET (the compiler's uniquely referenced
 // temporary), TYPEVAR, PARAMSPEC, TYPEVARTUPLE, SUBSCRIPT_GENERIC (imports
 // typing), TYPEALIAS
-leaf @intrinsic_unary(%t: Thread, %id: Enum<IntrinsicId>, %x: O)
+extern obj.IntrinsicUnary(%t: Thread, %id: Enum<IntrinsicId>, %x: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicUnary as value_or_null
@@ -93,7 +93,7 @@ leaf @intrinsic_unary(%t: Thread, %id: Enum<IntrinsicId>, %x: O)
 
 // IMPORT_STAR: the frame's locals mapping gains the names of the module (or of
 // its __all__); the only intrinsic that writes a namespace
-leaf @intrinsic_import_star(%t: Thread, %x: O)
+extern obj.IntrinsicImportStar(%t: Thread, %x: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicImportStar as value_or_null
@@ -105,7 +105,7 @@ leaf @intrinsic_import_star(%t: Thread, %x: O)
 
 // STOPITERATION_ERROR: in a generator's cleanup, a StopIteration becomes a
 // RuntimeError that has it as cause and context
-leaf @intrinsic_stopiteration(%t: Thread, %x: O)
+extern obj.IntrinsicStopiteration(%t: Thread, %x: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicStopIteration as value_or_null
@@ -117,7 +117,7 @@ leaf @intrinsic_stopiteration(%t: Thread, %x: O)
 // PREP_RERAISE_STAR and MATCH_CLASS_ISINSTANCE run Python;
 // SET_FUNCTION_TYPE_PARAMS, SET_TYPEPARAM_DEFAULT and
 // ADD_CONDITIONAL_ANNOTATION write their first object
-leaf @intrinsic_binary(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O)
+extern obj.IntrinsicBinary(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicBinary as value_or_null
@@ -126,7 +126,7 @@ leaf @intrinsic_binary(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O)
     contract: "x is the first operand, the function's first argument.");
 
 // GETATTR (owner, name) and SETATTR (value or the vacancy, (owner, name) tuple)
-leaf @intrinsic_attr(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O)
+extern obj.IntrinsicAttr(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicAttr as value_or_null
@@ -142,7 +142,7 @@ arm py.Intrinsic.Unary split select(unary)
 {
 ^entry:
   %xo = own.Take x : O
-  call.Leaf @intrinsic_unary(%thread, %id, %xo) -> ok ^Done, cold err ^Failed
+  obj.IntrinsicUnary %thread, %id, %xo -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Intrinsic.Done
   cf.Exit next
@@ -157,7 +157,7 @@ arm py.Intrinsic.ImportStar split select(import_star)
 {
 ^entry:
   %xo = own.Take x : O
-  call.Leaf @intrinsic_import_star(%thread, %xo) -> ok ^Done, cold err ^Failed
+  obj.IntrinsicImportStar %thread, %xo -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Intrinsic.Done
   cf.Exit next
@@ -172,7 +172,7 @@ arm py.Intrinsic.StopIteration(x: Exception) split select(stopiteration)
 {
 ^entry:
   %xo = own.Take x : O
-  call.Leaf @intrinsic_stopiteration(%thread, %xo) -> ok ^Done, cold err ^Failed
+  obj.IntrinsicStopiteration %thread, %xo -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Intrinsic.Done
   cf.Exit next
@@ -188,7 +188,7 @@ arm py.IntrinsicPair.Binary(id: Enum<IntrinsicId>{INTRINSIC_PREP_RERAISE_STAR, I
 ^entry:
   %xo = own.Take x : O
   %yo = own.Take y : O
-  call.Leaf @intrinsic_binary(%thread, %id, %xo, %yo) -> ok ^Done, cold err ^Failed
+  obj.IntrinsicBinary %thread, %id, %xo, %yo -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.IntrinsicPair.Done
   cf.Exit next
@@ -204,7 +204,7 @@ arm py.IntrinsicPair.Attr(id: Enum<IntrinsicId>{INTRINSIC_GETATTR, INTRINSIC_SET
 ^entry:
   %xo = own.Take x : O
   %yo = own.Take y : O
-  call.Leaf @intrinsic_attr(%thread, %id, %xo, %yo) -> ok ^Done, cold err ^Failed
+  obj.IntrinsicAttr %thread, %id, %xo, %yo -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.IntrinsicPair.Done
   cf.Exit next

@@ -89,8 +89,10 @@ _PyEval_rop_call_retire_operands(_PyInterpreterFrame *frame, const _PyIRWord *he
 
 Py_NO_INLINE _PyInterpreterFrame *
 _PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue *fn,
-                _PyInstr *head)
+                const _PyIRWord *head_ro)
 {
+    // The binding helpers take the word array as mutable
+    _PyInstr *head = (_PyInstr *)head_ro;
     assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
     _PyInterpreterFrame *child = _PyEval_CreateInitFrame(
         tstate, frame, head, PyValue_Borrow(*fn), call_return_pc(head));
@@ -1744,8 +1746,10 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 Py_NO_INLINE _PyInterpreterFrame *
 _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyValue *fn, _PyInstr *head)
+                  PyValue *fn, const _PyIRWord *head_ro)
 {
+    // The binding helpers take the word array as mutable
+    _PyInstr *head = (_PyInstr *)head_ro;
     _PyIRWord word = head[0];
     PyValue receiver;
     PyValueBorrow callable = call_expand_method(PyValue_Borrow(*fn), rop_call_self_state(frame, head),
@@ -1778,8 +1782,10 @@ _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 Py_NO_INLINE _PyInterpreterFrame *
 _PyRop_PushPlan(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                PyValue *fn, _PyInstr *head, const _PyFbCall *fb)
+                PyValue *fn, const _PyIRWord *head_ro, const _PyFbCall *fb)
 {
+    // The binding helpers take the word array as mutable
+    _PyInstr *head = (_PyInstr *)head_ro;
     assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
     _PyCallResult pushed = _PyEval_call_bind_positional(tstate, frame, head, PyValue_Borrow(*fn),
                                                 PyValue_NULL, &fb->plan);
@@ -1801,8 +1807,10 @@ _PyRop_PushPlan(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * of the operands) closes it and leaves the destination empty. */
 Py_NO_INLINE PyValue
 _PyRop_PlanGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                     PyValue *fn, _PyInstr *head, const _PyFbCall *fb)
+                     PyValue *fn, const _PyIRWord *head_ro, const _PyFbCall *fb)
 {
+    // The binding helpers take the word array as mutable
+    _PyInstr *head = (_PyInstr *)head_ro;
     assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
     PyValue *dst = &_PyFrame_Slots(frame)[IR_A(head[0])];
     PyValue before = *dst;
@@ -1895,8 +1903,10 @@ call_args_tuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 PyValue
 _PyRop_StarTuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 PyValueBorrow fn, _PyInstr *head)
+                 PyValueBorrow fn, const _PyIRWord *head_ro)
 {
+    // The binding helpers take the word array as mutable
+    _PyInstr *head = (_PyInstr *)head_ro;
     PyValue args = _PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)];
     if (PyValue_IsObject(args) &&
         PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(args))) {
@@ -1911,7 +1921,7 @@ _PyRop_StarTuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 PyValue
 _PyRop_CallNativeEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValue fo, PyValue ko, PyValue tup, _PyInstr *head)
+                    PyValue fo, PyValue ko, PyValue tup, const _PyIRWord *head)
 {
     PyValue result = _PyValue_Call(tstate, fo, rop_ex_callargs(tup),
                                    rop_ex_kwargs(ko));
@@ -1925,7 +1935,7 @@ _PyRop_CallNativeEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
 PyValue
 _PyRop_CallNativeObservedEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             _PyInstr *site, PyValue fo, PyValue ko, PyValue tup,
-                            _PyInstr *head)
+                            const _PyIRWord *head)
 {
     PyObject *callargs = rop_ex_callargs(tup);
     PyValueBorrow callable = PyValue_Borrow(fo);
@@ -2072,8 +2082,10 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
 _PyInterpreterFrame *
 _PyRop_PushPythonEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue *fn, PyValue fo, PyValue ko, PyValue tup,
-                    _PyInstr *head, const _PyFbCall *fb)
+                    const _PyIRWord *head_ro, const _PyFbCall *fb)
 {
+    // The binding helpers take the word array as mutable
+    _PyInstr *head = (_PyInstr *)head_ro;
     _PyInterpreterFrame *child =
         rop_push_python_ex(tstate, frame, PyValue_Borrow(fo), ko, tup, head, fb);
     PyValue_XCLOSE(ko);

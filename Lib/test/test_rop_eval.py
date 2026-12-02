@@ -59,14 +59,16 @@ def refcount(obj) -> int:
 
 
 class ModelTests(unittest.TestCase):
-    def test_models_name_primitive_rows(self):
+    def test_models_name_externs(self):
         self.assertEqual(rop_eval.check_models(PROGRAM), [])
 
-    def test_every_unmodelled_primitive_has_a_wrapper(self):
-        """A primitive without a model is called in the build, through the
-        generated table."""
-        missing = [n for n in rop_eval.unmodelled_primitives(PROGRAM)
-                   if n not in HARNESS.leaves.names]
+    def test_every_unmodelled_extern_has_a_wrapper_or_a_reason(self):
+        """An extern without a model is called in the build, through the
+        generated table, unless the table lists why it has no wrapper."""
+        _, _, skipped = rop_eval_table.wrapper_rows(PROGRAM)
+        reasons = {name for name, _ in skipped}
+        missing = [n for n in rop_eval.unmodelled_externs(PROGRAM)
+                   if n not in HARNESS.leaves.names and n not in reasons]
         self.assertEqual(missing, [])
 
     def test_the_build_names_every_member(self):

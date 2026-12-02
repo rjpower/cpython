@@ -391,6 +391,37 @@ def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> N
             decl = f"#ifdef Py_GIL_DISABLED\n{decl}#endif\n"
         out.write(decl)
     out.write("#ifdef __clang__\n#pragma clang diagnostic pop\n#endif\n")
+    write_prototype_checks(out, p.program)
+
+
+def write_prototype_checks(out: TextIO, program: Program) -> None:
+    """For every extern that is not inline, the prototype that the generator
+    prints from its declaration, asserted to be the type of its C symbol.  The
+    C compiler thus refuses a body whose parameters, qualifiers or result
+    differ from the declaration.  An extern whose symbol is a macro, or whose
+    signature has no C type, is listed instead."""
+    out.write("\n/* The prototype of each extern's C symbol, from its declaration */\n")
+    unchecked = []
+    for x in program.externs.values():
+        if x.kind is RowKind.constant or x.c is None or x.c.inline:
+            continue
+        if x.c.symbol in rop_eval_table.MACRO_PICKS or x.c.symbol.isupper():
+            unchecked.append(f"{x.name}: {x.c.symbol} is a macro")
+            continue
+        try:
+            ret, params = row_signature(x, program.layouts)
+        except Unsupported as e:
+            unchecked.append(str(e))
+            continue
+        check = (f"static_assert(__builtin_types_compatible_p(__typeof__(&{x.c.symbol}), "
+                 f"{ret} (*)({', '.join(params) or 'void'})),\n"
+                 f"              \"extern {x.name}: {x.c.symbol} has another prototype\");\n")
+        if x.build is Build.free_threaded:
+            check = f"#ifdef Py_GIL_DISABLED\n{check}#endif\n"
+        out.write(check)
+    if unchecked:
+        out.write("/* Externs with no prototype check:\n"
+                  + "".join(f" * {u}\n" for u in unchecked) + " */\n")
 
 
 # The headers that declare the C types of the macros runtime C calls
@@ -417,9 +448,9 @@ def write_macros(out: TextIO, p: Products, sources: list[str]) -> None:
 
 
 def write_spans(out: TextIO, p: Products, sources: list[str]) -> None:
-    """The wrapper of each leaf that takes a value span: the arm passes the
+    """The wrapper of each extern that takes a value span: the arm passes the
     word's span descriptor, the wrapper gathers the values into an array of
-    its own C frame (an arm with one could not tail-call) and calls the leaf
+    its own C frame (an arm with one could not tail-call) and calls the extern
     with the array and its count.  Declared for the arms; defined where
     ROP_SPAN_DEFINITIONS is set, in ceval_leaves.c."""
     write_header(__file__, sources, out)
@@ -428,7 +459,7 @@ def write_spans(out: TextIO, p: Products, sources: list[str]) -> None:
     declarations, definitions = [], []
     for x in leaves:
         if len(span_params(x)) != 1:
-            raise GenerateError(f"{x.name}: a leaf takes one value span")
+            raise GenerateError(f"{x.name}: an extern takes one value span")
         ret, params = row_signature(x, p.program.layouts, "void *", wrapper=True)
         sig = f"{span_wrapper(x)}({', '.join(f'{t} a{i}' for i, t in enumerate(params))})"
         names = [f"a{i}" for i in range(len(params))]
@@ -1295,7 +1326,7 @@ def stencil_fields(program: Program, arm: Arm) -> list[str]:
 # The row whose call in an arm's stencil counts backedges for the trace
 # manager (ROP_JIT_WARM, Python/jit_stencils.c): its stencil has the counter
 # hole
-COUNTER_ROW = "jit_warm"
+COUNTER_ROW = "frame.JitWarm"
 
 
 def counts_backedges(program: Program, arm: Arm) -> bool:

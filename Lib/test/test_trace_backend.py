@@ -99,13 +99,13 @@ class VerifierTests(unittest.TestCase):
         trace.Flush: the dirty homes would be read"""
         refused = 0
         for name, x in sorted(PROGRAM.externs.items()):
-            info = capi.trace_op(name if "." in name else f"leaf.{name}")
+            info = capi.trace_op(name)
             if info is None or info[0] != "call" or not info[4] & (32 | 64):
                 continue
             nargs = len(info[2])
             args = [I("trace.Const", imm=0, rep=r if r != "any" else "i64")
                     for r in info[2]]
-            ins = args + [I(f"leaf.{name}" if "." not in name else name,
+            ins = args + [I(name,
                             *range(nargs), snap=0),
                           I("trace.Return")]
             with self.subTest(row=name):
@@ -322,7 +322,7 @@ class KernelTests(unittest.TestCase):
                 self.assertEqual(sys.getrefcount(item), before)
 
     def test_leaf_called_out_of_line(self):
-        """A loop calling a row's C function, leaf.box_i64, which allocates;
+        """A loop calling a row's C function, arith.BoxI64, which allocates;
         the loop's values stay live across the call, and own.Close of the
         new int deallocates it through the close's cold path"""
         ins = [
@@ -337,7 +337,7 @@ class KernelTests(unittest.TestCase):
             I("arith.Lt", 5, 0),                                   # 8
             I("trace.Guard", 8, snap=0),                           # 9
             I("arith.Add", 5, 3),                                  # 10
-            I("leaf.box_i64", 10, imm=0, snap=0, own="owned"),  # 11
+            I("arith.BoxI64", 10, imm=0, snap=0, own="owned"),  # 11
             I("own.Close", 11, snap=0),                            # 12
             I("arith.Add", 5, 2),                                  # 13
             I("arith.Add", 6, 2),                                  # 14
@@ -455,16 +455,16 @@ class AllocationTests(unittest.TestCase):
         ins += [I("trace.Result", acc, imm=m),
                 I("arith.Lt", counter, 19),
                 I("trace.Guard", counter + 1 + m + 1, snap=0),
-                I("leaf.float_power", acc, phis[0], imm=0, snap=0),
+                I("arith.FloatPower", acc, phis[0], imm=0, snap=0),
                 I("arith.Add", counter, 17)]
-        self.assertEqual(ins[call]["op"], "leaf.float_power")
+        self.assertEqual(ins[call]["op"], "arith.FloatPower")
         t = kernel(ins, [dict(word=0)])
         args = [1.5 * k - 4 for k in range(m)]
         status, out, _ = run_kernel(t, *args)
         self.assertEqual(status, 1)
         n = 3
         self.assertEqual([f64(w) for w in out[:m]], [args[(k + n) % m] for k in range(m)])
-        x = PROGRAM.externs["float_power"]
+        x = PROGRAM.externs["arith.FloatPower"]
         want = 0.5
         for k in range(n):
             want = HARNESS.leaves.call(x, [want, args[k]])[1][0]
@@ -706,10 +706,10 @@ class LoweringTests(unittest.TestCase):
     def test_out_of_line_rows(self):
         "The out-of-line path, following each case of rows with cases"
         checked = []
-        for row in ("box_i64", "box_float", "is_none", "val.IntOutsideInline"):
+        for row in ("arith.BoxI64", "arith.BoxFloat", "val.IsNone", "val.IntOutsideInline"):
             x = PROGRAM.externs[row]
             ncases = len(x.result.cases) if isinstance(x.result, Cases) else 1
-            name = row if "." in row else f"leaf.{row}"
+            name = row
             with self.subTest(row=row):
                 if self.check_row(name, x, range(ncases)):
                     checked.append(row)
@@ -719,7 +719,7 @@ class LoweringTests(unittest.TestCase):
         """A row that takes a case the trace does not follow leaves through
         the guard, and the exit closes that case's owner"""
         ins = [I("trace.Arg", imm=0, rep="i64"),
-               I("leaf.box_i64", 0, imm=1, snap=0),
+               I("arith.BoxI64", 0, imm=1, snap=0),
                I("trace.Return")]
         t = kernel(ins, [dict(word=0)])
         run_kernel(t, 2**62)
@@ -1055,7 +1055,7 @@ class FrameTraceTests(unittest.TestCase):
     def test_owned_stored(self):
         result, t = self.run_h([
             I("trace.Const", imm=2**62, rep="i64"),
-            I("leaf.box_i64", 3, imm=0, snap=4, own="owned"),
+            I("arith.BoxI64", 3, imm=0, snap=4, own="owned"),
         ])
         # A stress mode may take the call's exit (exit 0), before the int
         # exists
@@ -1094,7 +1094,7 @@ class FrameTraceTests(unittest.TestCase):
         "An owner the interpreter state does not hold is closed at the exit"
         result, _ = self.run_h([
             I("trace.Const", imm=2**62, rep="i64"),
-            I("leaf.box_i64", 3, imm=0, snap=4, own="owned"),
+            I("arith.BoxI64", 3, imm=0, snap=4, own="owned"),
         ], a_home="release")
         self.assertEqual(result, (10, None))
 
@@ -1122,7 +1122,7 @@ class FrameTraceTests(unittest.TestCase):
             I("obj.LoadField", 1, field="Frame.slots", imm=slot["bad"],
               own="borrowed", keeper=1),                                   # 2
             I("trace.Const", imm=S * 42, rep="scaled"),                    # 3
-            I("leaf.check_except_type", 0, 2, imm=0, snap=0),              # 4
+            I("obj.CheckExceptType", 0, 2, imm=0, snap=0),              # 4
             I("trace.Return"),
         ]
         snaps = [dict(kind="raise", word=add, homes=[(slot["i"], 3)])]
@@ -1138,7 +1138,7 @@ class FrameTraceTests(unittest.TestCase):
 
 
 # Inlined frames.  A hand-built trace pushes real callee frames with
-# leaf.push_getitem (a class's cached __getitem__, the container and the
+# frame.PushGetitem (a class's cached __getitem__, the container and the
 # subscript moved into its first two slots) and links each as the
 # interpreter's enter does: the caller's instr_ptr at its call word (a
 # trace.Flush of the caller's level), its return_slot and return_pc, and
@@ -1254,7 +1254,7 @@ class FrameStack:
         k = self.add("val.FromIntScaled",
                      self.add("trace.Const", imm=sub << SHIFT, rep="scaled"),
                      own="uncounted")
-        new = self.add("leaf.push_getitem", self.thread, f, owner, k, rep="ptr")
+        new = self.add("frame.PushGetitem", self.thread, f, owner, k, rep="ptr")
         self.add("obj.StoreField", f, self.add("trace.Const", imm=dst, rep="i64"),
                  field="Frame.return_slot")
         # The word after the call word, where the flush left instr_ptr
@@ -1282,26 +1282,25 @@ class FrameStack:
 
 
 def retire_callee(fs, homes):
-    """At the innermost level's return word: the departure (the budget back,
-    the caller current), a flush that stores homes (the callee's dirty
-    homes) right before leaf.retire_frame_empty, which may drain in place,
-    closes the callee's slots and pops it; the caller is the innermost
-    level after it"""
+    """At the innermost level's return word: a flush that stores homes (the
+    callee's dirty homes), the departure (the budget back, the caller
+    current), and own.RetireFrameEmpty, which closes the callee's slots
+    and pops it; the caller is the innermost level after it"""
     ret = word_named(fs.codes[fs.levels[-1][1]], "Return.")
+    fs.add("trace.Flush", snap=fs.snap("before", ret, homes))
     budget = fs.add("obj.LoadField", fs.thread, field="Thread.recursion_remaining")
     fs.add("obj.StoreField", fs.thread,
            fs.add("arith.Add", budget, fs.add("trace.Const", imm=1, rep="i64")),
            field="Thread.recursion_remaining")
     fs.add("obj.StoreField", fs.thread, fs.levels[-2][0], field="Thread.current_frame")
-    fs.add("trace.Flush", snap=fs.snap("before", ret, homes))
-    retire = fs.add("leaf.retire_frame_empty", fs.thread, fs.frame)
+    retire = fs.add("own.RetireFrameEmpty", fs.thread, fs.frame)
     fs.levels.pop()
     return retire
 
 
 def warm(func, g, *args):
     """Run func, and make the __getitem__ of g and of what it holds the
-    cached one that leaf.push_getitem pushes (a site of a fresh code
+    cached one that frame.PushGetitem pushes (a site of a fresh code
     specializes for each)"""
     for _ in range(3):
         func(g, *args)
@@ -1452,7 +1451,7 @@ class InlinedFrameTests(unittest.TestCase):
         y = fs.add("own.Dup", fs.load(0, "aux"), own="owned")
         add = word_named(Leaf.__getitem__.__code__, "Add.")
         homes = [(fs.slot(0, "t"), t, 0), (fs.slot(1, "y"), y, 1)]
-        fs.add("leaf.check_except_type", fs.thread, fs.load(0, "n"),
+        fs.add("obj.CheckExceptType", fs.thread, fs.load(0, "n"),
                snap=fs.snap("raise", add, homes))
         fs.add("trace.Exit", snap=fs.snap("before", add, homes))
         result, trace = self.run_root(fs, caught, g, 4, aux=object())
@@ -1490,7 +1489,7 @@ class InlinedFrameTests(unittest.TestCase):
         fs.add("trace.Flush", snap=fs.snap("before", add, homes))
         committed = [h + ("keep",) for h in homes]
         spy = fs.load(0, "aux")
-        text = fs.add("leaf.call_str_1", spy, own="owned",
+        text = fs.add("call.Str1", spy, own="owned",
                       snap=fs.snap("raise", add, committed))
         ret = word_named(Leaf.__getitem__.__code__, "Return.")
         fs.add("trace.Exit", snap=fs.snap("before", ret, committed, releases=[text]))
@@ -1664,8 +1663,7 @@ class InlinedVerifierTests(unittest.TestCase):
 
     def test_refuses_a_dirty_owner_home_at_retirement(self):
         """An owner the last snapshot of the callee lists as a dirty home,
-        which no flush stored, would leak at the retirement (one that
-        drains nothing, which needs no flush before it)"""
+        which no flush stored, would leak at the retirement"""
         fs = self.stack()
         owned = fs.add("own.Dup", fs.load(1, "self"), own="owned")
         callee = fs.frame
@@ -1675,9 +1673,9 @@ class InlinedVerifierTests(unittest.TestCase):
                snap=fs.snap("before", ret, [(y, owned, 1)]))
         fs.levels[-1][2] = ret
         fs.add("obj.StoreField", fs.thread, 1, field="Thread.current_frame")
-        retire = fs.add("leaf.retire_frame", fs.thread, callee)
+        retire = fs.add("own.RetireFrameEmpty", fs.thread, callee)
         fs.levels.pop()
-        self.assertIn(f"%{retire}: leaf.retire_frame retires %{callee} with the dirty "
+        self.assertIn(f"%{retire}: own.RetireFrameEmpty retires %{callee} with the dirty "
                       f"owner home f1.s{y} %{owned}", fs.verify() or "")
 
     def test_refuses_a_retired_frame_named_after(self):

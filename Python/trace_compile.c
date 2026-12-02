@@ -678,7 +678,12 @@ guard_with(compiler *c, _PyTraceRef cond, int want, int cont)
     if (want && !cont && admit_operands(c, cond) < 0) {
         return -1;
     }
-    if (c->effect && !cont) {
+    /* After an inlined return has delivered, the word's one test is the
+     * finalizer queue's (Return.Empty's frame.FinalizersPending), whose cold
+     * edge drains and ends the return: an exit at the caller's next word,
+     * which drains after it writes the homes, does both */
+    int delivered = c->returned && c->published;
+    if (c->effect && !cont && !delivered) {
         return refuse(c, "a guard after the word's effects needs an out-of-line path");
     }
     _PyTraceRef test = cond;
@@ -689,7 +694,8 @@ guard_with(compiler *c, _PyTraceRef cond, int want, int cont)
     }
     uint16_t snap = cont ? cont_snapshot(c, _PyTRACE_CONT_AT, c->cur_block, c->cur_op, -1,
                                          _PyTRACE_NO_REF)
-                         : snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
+                    : delivered ? snapshot(c, _PyTRACE_SNAP_AT, c->next)
+                    : snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
     if (failed(c)) {
         return -1;
     }
@@ -2386,7 +2392,7 @@ release_callable(compiler *c)
     }
     int slot = (int)IR_B(w);
     if (read_slot(c, slot, 0) == _PyTRACE_NO_REF ||
-        emit_call(c, _PyTRACE_OP_leaf_release_callable) < 0) {
+        emit_call(c, _PyTRACE_OP_own_ReleaseCallable) < 0) {
         return -1;
     }
     _PyTraceRef base = emit_node(c, _PyTraceB_obj_LoadField(c->frame, _PyTRACE_NO_REF,
@@ -2399,7 +2405,7 @@ release_callable(compiler *c)
         _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     _PyTraceRef site = konst(c, _PyTRACE_REP_PTR,
                              (int64_t)(uintptr_t)&c->words[c->entry->word]);
-    emit_node(c, _PyTraceB_leaf_release_callable(c->frame, home, site), _PyTRACE_REP_NONE,
+    emit_node(c, _PyTraceB_own_ReleaseCallable(c->frame, home, site), _PyTRACE_REP_NONE,
               _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     set_home(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
     c->effect = 1;
@@ -2444,7 +2450,7 @@ witness(compiler *c, const _PyTraceTplOp *op, _PyTraceRef r)
 static int
 expand_op(compiler *c, const _PyTraceTplOp *op)
 {
-    if (op->op == _PyTRACE_OP_leaf_release_callable && c->inlining) {
+    if (op->op == _PyTRACE_OP_own_ReleaseCallable && c->inlining) {
         return release_callable(c);
     }
     _PyTraceRef args[_PyTRACE_MAX_ARGS + 1];
@@ -3787,8 +3793,8 @@ static const struct {
     uint16_t generic;       // the arm whose template has the block
     uint16_t native;        // the row its block calls
 } residual_arms[] = {
-    {ROP_FAMILY_Call, ROP_HANDLER_Call_Generic, _PyTRACE_OP_leaf_call_native},
-    {ROP_FAMILY_CallKw, ROP_HANDLER_CallKw_Generic, _PyTRACE_OP_leaf_call_native},
+    {ROP_FAMILY_Call, ROP_HANDLER_Call_Generic, _PyTRACE_OP_call_Native},
+    {ROP_FAMILY_CallKw, ROP_HANDLER_CallKw_Generic, _PyTRACE_OP_call_Native},
 };
 
 /* The template and block that run entry's call residually, or NULL */
@@ -4011,6 +4017,9 @@ walk(compiler *c)
         c->knext = c->k + 1;
         c->next = c->entry->next;
         c->tpl = NULL;
+        /* An inlined return is the word's own: a guard before the next
+         * word's template, or a walk that runs again, does not see it */
+        c->returned = 0;
         if (c->entry->depth != c->depth) {
             return refuse(c, "a word of depth %d at the trace's level %d",
                           (int)c->entry->depth, c->depth);

@@ -45,7 +45,7 @@ family py.F(dst: Dst, x: Src)
 
 point py.F.Done(current, next_head, clear) keep() spent(x) defs(dst);
 
-extern primitive obj.IsList(%v: B)
+extern obj.IsList(%v: B)
   -> Bool
   effects(reads)
   test(obj.IsExact(v, list))
@@ -719,7 +719,7 @@ class TypeViewTests(unittest.TestCase):
 # The recipe's guarded word as a borrow, duplicated before anything can
 # reenter; @run stands for a row that runs Python
 GUARDED = """\
-leaf @run()
+extern obj.Run()
   -> Unit
   effects(runs_python)
   c RUN as unit
@@ -736,7 +736,7 @@ macro obj.TestCached(%r: Recipe<Attr>)
 ^entry:
   %cached = fb.Load %r, class_value : B
   %value = own.Dup %cached : O
-  call.Leaf @run() : Unit
+  obj.Run : Unit
   cf.Exit %value
 }
 """
@@ -751,13 +751,13 @@ class GuardedWordTests(unittest.TestCase):
 
     def test_the_borrow_dies_at_reentry(self):
         src = GUARDED.replace(
-            "  %value = own.Dup %cached : O\n  call.Leaf @run() : Unit\n",
-            "  call.Leaf @run() : Unit\n  %value = own.Dup %cached : O\n")
+            "  %value = own.Dup %cached : O\n  obj.Run : Unit\n",
+            "  obj.Run : Unit\n  %value = own.Dup %cached : O\n")
         found = verified(src)
-        self.assertTrue(any("cached" in m and "@run" in m for m in found), found)
+        self.assertTrue(any("cached" in m and "obj.Run" in m for m in found), found)
 
     def test_c(self):
-        src = GUARDED.replace("  call.Leaf @run() : Unit\n", "").replace(
+        src = GUARDED.replace("  obj.Run : Unit\n", "").replace(
             "effects(runs_python)\n  feedback()", "effects()\n  feedback()")
         self.assertIn("cached = _PyValueGuarded_Load((r).class_value);", view_c(src))
 
@@ -777,7 +777,7 @@ class FeedbackEntryTests(unittest.TestCase):
         return rop_cgen.row_signature(self.program.externs[row], self.program.layouts)[1]
 
     def test_a_feedback_write_row_gets_a_mutable_entry(self):
-        self.assertIn("_PyFbCall *", self.signature("record_call_target"))
+        self.assertIn("_PyFbCall *", self.signature("fb.RecordCallTarget"))
 
     def test_a_feedback_read_row_gets_a_const_entry(self):
         rows = [name for name, x in self.program.externs.items()
@@ -799,7 +799,7 @@ family py.F(dst: Dst, x: Src, y: Src)
 
 point py.F.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
 
-extern primitive val.IsInt(%v: B)
+extern val.IsInt(%v: B)
   -> Bool
   effects()
   test(val.IsInlineInt(v))
@@ -829,7 +829,7 @@ macro obj.ListInBounds(%v: B, %k: B)
   cf.Exit false
 }
 
-leaf @poke()
+extern obj.Poke()
   -> Unit
   effects(writes(Function.version))
   c _poke as unit
@@ -837,7 +837,7 @@ leaf @poke()
     review: "r",
     contract: "c");
 
-extern primitive obj.ListItem(%v: B, %k: B)
+extern obj.ListItem(%v: B, %k: B)
   -> B
   effects(reads)
   requires(obj.IsExact(v, list), obj.InBounds(k, v))
@@ -860,7 +860,7 @@ arm py.F.Item shared
   cf.Check %is_int
   %list_in_bounds = obj.ListInBounds %l, %i : Bool
   cf.Check %list_in_bounds
-  call.Leaf @poke() : Unit
+  obj.Poke : Unit
   %item = obj.ListItem %l, %i : B
   %z = own.Dup %item : O
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.F.Done
@@ -868,11 +868,11 @@ arm py.F.Item shared
 }
 """
 
-IN_BOUNDS_MACRO = ITEM[ITEM.index("macro obj.ListInBounds"):ITEM.index("leaf @poke")]
+IN_BOUNDS_MACRO = ITEM[ITEM.index("macro obj.ListInBounds"):ITEM.index("extern obj.Poke")]
 
 # The in-bounds test as a leaf
 IN_BOUNDS_LEAF = """\
-extern primitive obj.ListInBounds(%v: B, %k: B)
+extern obj.ListInBounds(%v: B, %k: B)
   -> Bool
   effects(reads)
   requires(obj.IsExact(v, list), val.IsInlineInt(k))
@@ -1118,8 +1118,8 @@ class FactTests(unittest.TestCase):
             with self.subTest(effect=effect):
                 found = verified(ITEM.replace("effects(writes(Function.version))",
                                               f"effects({effect})")
-                                 .replace('contract: "c");\n\nextern primitive obj.ListItem',
-                                          'contract: "writes(*): a fixture");\n\nextern primitive obj.ListItem'))
+                                 .replace('contract: "c");\n\nextern obj.ListItem',
+                                          'contract: "writes(*): a fixture");\n\nextern obj.ListItem'))
                 self.assertEqual(len(found), 1, found)
                 self.assertIn("obj.InBounds(i, l)", found[0])
 
@@ -1140,19 +1140,19 @@ class FactTests(unittest.TestCase):
         self.assertNotEqual(more, ITEM)
         self.assertEqual(verified(more), [])
 
-    def test_a_leaf_that_establishes_a_defined_fact_names_it(self):
+    def test_an_extern_that_establishes_a_defined_fact_names_it(self):
         leaf = ITEM.replace(IN_BOUNDS_MACRO, IN_BOUNDS_LEAF)
         found = verified(leaf)
         self.assertEqual(len(found), 1, found)
         self.assertIn("establishes obj.InBounds(k, v), which is defined over fields", found[0])
-        named = leaf.replace('review: "r",\n    contract: "c");\n\nleaf @poke',
+        named = leaf.replace('review: "r",\n    contract: "c");\n\nextern obj.Poke',
                              'review: "Establishes obj.InBounds(k, v).",\n'
-                             '    contract: "c");\n\nleaf @poke')
+                             '    contract: "c");\n\nextern obj.Poke')
         self.assertEqual(verified(named), [])
 
-class PureLeafTests(unittest.TestCase):
+class PureExternTests(unittest.TestCase):
     def pure(self, effects: str, feedback: str = "") -> list[str]:
-        return messages(f"pure leaf @p(%v: B)\n  -> Unit\n  effects({effects})\n"
+        return messages(f"pure extern obj.P(%v: B)\n  -> Unit\n  effects({effects})\n"
                         f"{feedback}  pending;\n")
 
     def test_allowed(self):
@@ -1163,17 +1163,17 @@ class PureLeafTests(unittest.TestCase):
     def test_refused_effects(self):
         for effect in ("runs_python", "polls", "switches_frame", "releases", "writes"):
             with self.subTest(effect=effect):
-                self.assertTrue(any(f"a pure leaf cannot declare {effect}" in m
+                self.assertTrue(any(f"a pure extern cannot declare {effect}" in m
                                     for m in self.pure(effect)))
 
     def test_refused_reads(self):
         for reads in ("reads", "reads(Type.*)", "reads(Type.version)"):
             with self.subTest(reads=reads):
-                self.assertTrue(any("a pure leaf reads init fields only" in m
+                self.assertTrue(any("a pure extern reads init fields only" in m
                                     for m in self.pure(reads)))
 
     def test_refused_feedback_write(self):
-        self.assertTrue(any("a pure leaf cannot write feedback" in m
+        self.assertTrue(any("a pure extern cannot write feedback" in m
                             for m in self.pure("", "  feedback(write(counter))\n")))
 
 

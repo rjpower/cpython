@@ -18,7 +18,7 @@ point py.CellMake.Done(current, next_head, clear) keep() spent(local) defs(local
 // The binding taken out of x moves into a new cell, which comes out as an
 // owner; x is left vacant.  An allocation failure closes the binding, so
 // the home is vacant on both cases.
-leaf @make_cell(%x: Maybe<O>)
+extern obj.MakeCell(%x: Maybe<O>)
   -> O
   effects(reads, writes(Frame.slots, GcLinks.*), allocates, releases(nodrain))
   c _PyRop_MakeCell as value_or_null
@@ -37,7 +37,7 @@ arm py.CellMake.Wrap shared
 {
 ^entry:
   %binding = own.Evict local : Maybe<O>
-  %make_cell = call.Leaf @make_cell(%binding) : O
+  %make_cell = obj.MakeCell %binding : O
   cf.Goto ^Made(%make_cell)
 ^Made(%c: O):
   frame.Publish {local = %c} retire [old local] at py.CellMake.Done
@@ -47,7 +47,7 @@ arm py.CellMake.Wrap shared
 // The cell protocol of pycore_cell.h, upstream's: the contents are read
 // with a count that no store raced, else under the cell's critical section;
 // they are replaced under it with a release store
-leaf @cell_get(%h: B)
+extern obj.CellGet(%h: B)
   cases(hit(%v: O), cold absent())
   effects(reads(Cell.ref))
   requires(obj.IsExact(h, cell))
@@ -57,7 +57,7 @@ leaf @cell_get(%h: B)
     contract: "The cell is borrowed. Hit: the contents owned; absent: the cell is empty. No"
               "exception, no memory, no callback.");
 
-leaf @cell_swap(%h: B, %v: O)
+extern obj.CellSwap(%h: B, %v: O)
   -> Maybe<O>
   effects(reads(Cell.ref), writes(Cell.ref))
   requires(obj.IsExact(h, cell))
@@ -67,7 +67,7 @@ leaf @cell_swap(%h: B, %v: O)
     contract: "The cell is borrowed; v moves into it. The previous contents owned, or NULL; no"
               "exception, no memory, no callback.");
 
-leaf @cell_empty(%h: B)
+extern obj.CellEmpty(%h: B)
   -> Maybe<O>
   effects(reads(Cell.ref), writes(Cell.ref))
   requires(obj.IsExact(h, cell))
@@ -86,7 +86,7 @@ macro obj.CellContents(c: Cell)
 {
 ^entry:
   %h = frame.Use c : B
-  call.Leaf @cell_get(%h) -> hit ^Full, cold absent ^Empty
+  obj.CellGet %h -> hit ^Full, cold absent ^Empty
 ^Full(%v: O):
   cf.Exit hit(%v)
 ^Empty:
@@ -95,7 +95,7 @@ macro obj.CellContents(c: Cell)
 
 // NameError for an empty free variable, UnboundLocalError for an empty cell
 // variable (below the first free slot)
-leaf @unbound_cell(%fr: Frame, %slot: U16)
+extern frame.UnboundCell(%fr: Frame, %slot: U16)
   cases(err(%e: Err))
   effects(allocates, raises)
   c _PyRop_UnboundCell as raised
@@ -124,7 +124,7 @@ arm py.CellRead.Get inline
   cf.Exit next
 ^Empty:
   %cell_s = frame.Slot cell : U16
-  call.Leaf @unbound_cell(%frame, %cell_s) -> err ^Failed
+  frame.UnboundCell %frame, %cell_s -> err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.CellRead.Unbound, %e
 }
@@ -139,7 +139,7 @@ point py.CellMapRead.Failed(current, site, pending) keep(cell) spent(mapping) de
 
 point py.CellMapRead.Done(current, next_head, clear) keep(cell) spent(mapping) defs(dst);
 
-leaf @load_from_dict_cell(%t: Thread, %fr: Frame, %d: B, %slot: U16)
+extern obj.LoadFromDictCell(%t: Thread, %fr: Frame, %d: B, %slot: U16)
   cases(found(%z: O), missing(), err(%e: Err))
   effects(reads, allocates, raises, runs_python)
   c _PyRop_LoadFromDictCell as status_optional
@@ -158,19 +158,19 @@ arm py.CellMapRead.Lookup shared
 ^entry:
   %a0 = frame.Use mapping : B
   %cell_s = frame.Slot cell : U16
-  call.Leaf @load_from_dict_cell(%thread, %frame, %a0, %cell_s) ->
+  obj.LoadFromDictCell %thread, %frame, %a0, %cell_s ->
       found ^Done,
       missing ^Own,
       cold err ^Failed
 ^Own:
   obj.CellContents cell -> hit ^Done, cold absent ^Empty
 ^Empty:
-  call.Leaf @unbound_cell(%frame, %cell_s) -> err ^Failed
+  frame.UnboundCell %frame, %cell_s -> err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [spent mapping, old dst] at py.CellMapRead.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([mapping], %e) : Err
+  %saved = own.RetireFailedCall [mapping], %e : Err
   cf.Raise py.CellMapRead.Failed, %saved
 }
 
@@ -188,7 +188,7 @@ macro obj.CellExchange(c: Cell, %v: O)
 {
 ^entry:
   %h = frame.Use c : B
-  %old = call.Leaf @cell_swap(%h, %v) : Maybe<O>
+  %old = obj.CellSwap %h, %v : Maybe<O>
   %owner_present = val.OwnerPresent %old : Bool
   cf.Branch %owner_present -> ^Replaced, ^Filled
 ^Replaced:
@@ -230,7 +230,7 @@ macro obj.CellTake(c: Cell)
 {
 ^entry:
   %h = frame.Use c : B
-  %old = call.Leaf @cell_empty(%h) : Maybe<O>
+  %old = obj.CellEmpty %h : Maybe<O>
   %owner_present = val.OwnerPresent %old : Bool
   cf.Branch %owner_present -> ^Taken, cold ^Empty
 ^Taken:
@@ -252,7 +252,7 @@ arm py.CellDelete.Unbind shared
   cf.Exit next
 ^Empty:
   %cell_s = frame.Slot cell : U16
-  call.Leaf @unbound_cell(%frame, %cell_s) -> err ^Failed
+  frame.UnboundCell %frame, %cell_s -> err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.CellDelete.Unbound, %e
 }

@@ -116,7 +116,7 @@ macro arith.EqualityRelation(%r: Enum<Relation>)
 
 // Identity
 
-extern primitive val.Same(%a: B, %b: B)
+pure extern val.Same(%a: B, %b: B)
   -> Bool
   effects()
   c PyValue_Is as bool
@@ -187,7 +187,7 @@ macro arith.CompareDoubles(%r: Enum<Relation>, %a: F64, %b: F64)
   cf.Exit %ge
 }
 
-leaf @equal_strings(%r: Enum<Relation>, %a: B, %b: B)
+extern obj.EqualStrings(%r: Enum<Relation>, %a: B, %b: B)
   -> Bool
   effects(reads)
   requires(obj.IsExact(a, str), obj.IsExact(b, str))
@@ -198,7 +198,7 @@ leaf @equal_strings(%r: Enum<Relation>, %a: B, %b: B)
               "no callback.");
 
 // The rich comparison of any two values: the object it returns
-leaf @value_compare(%r: Enum<Relation>, %a: B, %b: B)
+extern arith.ValueCompare(%r: Enum<Relation>, %a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_RichCompare as value_or_null
@@ -209,7 +209,7 @@ leaf @value_compare(%r: Enum<Relation>, %a: B, %b: B)
 
 // The rich comparison converted to a truth value; the object it returns is
 // closed inside, before its conversion's error is raised, as _COMPARE_OP did
-leaf @value_compare_truth(%r: Enum<Relation>, %a: B, %b: B)
+extern arith.ValueCompareTruth(%r: Enum<Relation>, %a: B, %b: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_CompareTruth as int_truth
@@ -221,7 +221,7 @@ leaf @value_compare_truth(%r: Enum<Relation>, %a: B, %b: B)
 
 // Contains: the container's kind and its test
 
-leaf @exact_any_set(%c: B)
+extern obj.ExactAnySet(%c: B)
   -> Bool
   effects(reads)
   test(obj.ExactAnySet(c)) decides
@@ -231,7 +231,7 @@ leaf @exact_any_set(%c: B)
             "obj.ExactAnySet(c): an object whose type is exactly set or frozenset.",
     contract: "Reads the word and the type: no memory, no failure.");
 
-leaf @exact_any_dict(%c: B)
+extern obj.ExactAnyDict(%c: B)
   -> Bool
   effects(reads)
   test(obj.ExactAnyDict(c)) decides
@@ -241,7 +241,7 @@ leaf @exact_any_dict(%c: B)
             "obj.ExactAnyDict(c): an object whose type is exactly dict or frozendict.",
     contract: "Reads the word and the type: no memory, no failure.");
 
-leaf @exact_sequence(%c: B)
+extern obj.ExactSequence(%c: B)
   -> Bool
   effects(reads)
   c _PyRop_ExactSequence as bool
@@ -251,7 +251,7 @@ leaf @exact_sequence(%c: B)
 
 // The membership tests; each reports yes, no or the exception.  The
 // container is the first parameter, as in the C functions.
-leaf @set_contains(%c: B, %item: B)
+extern obj.SetContains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SetContains as int_truth
@@ -260,7 +260,7 @@ leaf @set_contains(%c: B, %item: B)
     contract: "The container is an exact set or frozenset (asserted), both borrowed. Callbacks:"
               "the item's __hash__ and __eq__.");
 
-leaf @dict_contains(%c: B, %item: B)
+extern obj.DictContains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_DictContains as int_truth
@@ -269,7 +269,7 @@ leaf @dict_contains(%c: B, %item: B)
     contract: "The container is an exact dict (asserted), both borrowed. Callbacks: the item's"
               "__hash__ and __eq__.");
 
-leaf @sequence_contains(%c: B, %item: B)
+extern obj.SequenceContains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SequenceContains as int_truth
@@ -279,7 +279,7 @@ leaf @sequence_contains(%c: B, %item: B)
     contract: "The container is an exact str, tuple or list (asserted), both borrowed. Callbacks:"
               "the items' __eq__.");
 
-leaf @value_contains(%c: B, %item: B)
+extern obj.ValueContains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_ValueContains as int_truth
@@ -296,7 +296,7 @@ macro frame.CompareTestAtOrigin(%relation: Enum<Relation>, %a0: B, %a1: B)
   feedback()
 {
 ^entry:
-  call.Leaf @value_compare_truth(%relation, %a0, %a1) -> yes ^Yes, no ^No, cold err ^Failed
+  arith.ValueCompareTruth %relation, %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -321,7 +321,7 @@ macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResu
   %result_is_truth = arith.ResultIsTruth %result : Bool
   cf.Branch %result_is_truth -> ^Truth, ^Rich
 ^Rich:
-  call.Leaf @value_compare(%relation, %a0, %a1) -> ok ^Check, cold err ^Failed
+  arith.ValueCompare %relation, %a0, %a1 -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Truth:
@@ -342,7 +342,7 @@ macro frame.SetTestAtOrigin(%a0: B, %a1: B)
   feedback()
 {
 ^entry:
-  call.Leaf @set_contains(%a1, %a0) -> yes ^Yes, no ^No, cold err ^Failed
+  obj.SetContains %a1, %a0 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -363,7 +363,7 @@ macro frame.DictTestAtOrigin(%a0: B, %a1: B)
   feedback()
 {
 ^entry:
-  call.Leaf @dict_contains(%a1, %a0) -> yes ^Yes, no ^No, cold err ^Failed
+  obj.DictContains %a1, %a0 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -384,7 +384,7 @@ macro frame.SequenceTestAtOrigin(%a0: B, %a1: B)
   feedback()
 {
 ^entry:
-  call.Leaf @sequence_contains(%a1, %a0) -> yes ^Yes, no ^No, cold err ^Failed
+  obj.SequenceContains %a1, %a0 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -405,7 +405,7 @@ macro frame.ContainsTestAtOrigin(%a0: B, %a1: B)
   feedback()
 {
 ^entry:
-  call.Leaf @value_contains(%a1, %a0) -> yes ^Yes, no ^No, cold err ^Failed
+  obj.ValueContains %a1, %a0 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -487,7 +487,7 @@ macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<
   adapts(quiet: run)
 {
 ^entry:
-  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+  fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
   %x_v = frame.Use x : B
   %y_v = frame.Use y : B
@@ -495,7 +495,7 @@ macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<
   cf.Branch %both_inline_int -> ^ChosenInt, ^TryFloat
 ^ChosenInt:
   %ci = fb.Candidate py.Compare.Int : Candidate<Compare>
-  call.Leaf @install(%site, %f, %ci) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %ci -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryFloat:
   %x_v1 = frame.Use x : B
   %y_v1 = frame.Use y : B
@@ -503,7 +503,7 @@ macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<
   cf.Branch %both_inline_float -> ^ChosenFloat, ^TryStr
 ^ChosenFloat:
   %cf = fb.Candidate py.Compare.Float : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cf -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryStr:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
@@ -514,9 +514,9 @@ macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<
   cf.Branch %equality_relation -> ^ChosenStr, ^NoArm
 ^ChosenStr:
   %cs = fb.Candidate py.Compare.Str : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cs) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cs -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
-  call.Leaf @backoff(%f) : Unit
+  fb.Backoff %f : Unit
   cf.Exit run
 ^Changed(%t: Ticket<Compare>):
   cf.Exit changed(%t)
@@ -531,7 +531,7 @@ macro fb.AdaptBeforeUseContains(%f: Fb<Contains>, item: Src, container: Src)
   adapts(quiet: run)
 {
 ^entry:
-  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+  fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
   %container_v = frame.Use container : B
   obj.ClassifyContains %container_v ->
@@ -541,12 +541,12 @@ macro fb.AdaptBeforeUseContains(%f: Fb<Contains>, item: Src, container: Src)
       none ^NoArm
 ^ChosenSet:
   %cs = fb.Candidate py.Contains.Set : Candidate<Contains>
-  call.Leaf @install(%site, %f, %cs) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cs -> cold changed ^Changed, same ^Run, blocked ^Run
 ^ChosenDict:
   %cd = fb.Candidate py.Contains.Dict : Candidate<Contains>
-  call.Leaf @install(%site, %f, %cd) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cd -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
-  call.Leaf @backoff(%f) : Unit
+  fb.Backoff %f : Unit
   cf.Exit run
 ^Changed(%t: Ticket<Contains>):
   cf.Exit changed(%t)
@@ -562,7 +562,7 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
   adapts(quiet: run)
 {
 ^entry:
-  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+  fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
   %test_is_contains = arith.TestIsContains %test : Bool
   cf.Branch %test_is_contains -> ^Contained, ^Compared
@@ -575,13 +575,13 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
       none ^NoArm
 ^ChosenSet:
   %cs = fb.Candidate py.TestBranch.Set : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cs) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cs -> cold changed ^Changed, same ^Run, blocked ^Run
 ^ChosenDict:
   %cd = fb.Candidate py.TestBranch.Dict : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cd) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cd -> cold changed ^Changed, same ^Run, blocked ^Run
 ^ChosenSequence:
   %cq = fb.Candidate py.TestBranch.Sequence : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cq) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cq -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Compared:
   %x_v = frame.Use x : B
   %y_v1 = frame.Use y : B
@@ -589,7 +589,7 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
   cf.Branch %both_inline_int -> ^ChosenInt, ^TryFloat
 ^ChosenInt:
   %ci = fb.Candidate py.TestBranch.Int : Candidate<Compare>
-  call.Leaf @install(%site, %f, %ci) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %ci -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryFloat:
   %x_v1 = frame.Use x : B
   %y_v2 = frame.Use y : B
@@ -597,7 +597,7 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
   cf.Branch %both_inline_float -> ^ChosenFloat, ^TryStr
 ^ChosenFloat:
   %cf = fb.Candidate py.TestBranch.Float : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cf -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryStr:
   %x_v2 = frame.Use x : B
   %y_v3 = frame.Use y : B
@@ -609,9 +609,9 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
   cf.Branch %equality_relation -> ^ChosenStr, ^NoArm
 ^ChosenStr:
   %cs2 = fb.Candidate py.TestBranch.Str : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cs2) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cs2 -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
-  call.Leaf @backoff(%f) : Unit
+  fb.Backoff %f : Unit
   cf.Exit run
 ^Changed(%t: Ticket<Compare>):
   cf.Exit changed(%t)
@@ -676,7 +676,7 @@ arm py.Compare.Str shared over(relation: EQ, NE)
   %r = frame.Use y : B
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
-  %equal_strings = call.Leaf @equal_strings(%relation, %l, %r) : Bool
+  %equal_strings = obj.EqualStrings %relation, %l, %r : Bool
   %truth_object = val.TruthObject %equal_strings, false : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):
@@ -701,7 +701,7 @@ arm py.Compare.Generic shared
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Compare.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
+  %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.Compare.Failed, %saved
 }
 
@@ -732,7 +732,7 @@ arm py.Contains.Set shared
 {
 ^entry:
   %container_v = frame.Use container : B
-  %exact_any_set = call.Leaf @exact_any_set(%container_v) : Bool
+  %exact_any_set = obj.ExactAnySet %container_v : Bool
   cf.Check %exact_any_set
   %a0 = frame.Use item : B
   %a1 = frame.Use container : B
@@ -747,7 +747,7 @@ arm py.Contains.Set shared
   frame.Publish {dst = %z} retire [spent container, spent item, old dst] at py.Contains.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([container, item], %e) : Err
+  %saved = own.RetireFailedCall [container, item], %e : Err
   cf.Raise py.Contains.Failed, %saved
 }
 
@@ -758,7 +758,7 @@ arm py.Contains.Dict shared
 {
 ^entry:
   %container_v = frame.Use container : B
-  %exact_any_dict = call.Leaf @exact_any_dict(%container_v) : Bool
+  %exact_any_dict = obj.ExactAnyDict %container_v : Bool
   cf.Check %exact_any_dict
   %a0 = frame.Use item : B
   %a1 = frame.Use container : B
@@ -773,7 +773,7 @@ arm py.Contains.Dict shared
   frame.Publish {dst = %z} retire [spent container, spent item, old dst] at py.Contains.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([container, item], %e) : Err
+  %saved = own.RetireFailedCall [container, item], %e : Err
   cf.Raise py.Contains.Failed, %saved
 }
 
@@ -800,7 +800,7 @@ arm py.Contains.Generic shared
   frame.Publish {dst = %z} retire [spent container, spent item, old dst] at py.Contains.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([container, item], %e) : Err
+  %saved = own.RetireFailedCall [container, item], %e : Err
   cf.Raise py.Contains.Failed, %saved
 }
 
@@ -893,7 +893,7 @@ arm py.TestBranch.Str shared over(test: TEST_EQ, TEST_NE)
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
   %relation_of = arith.RelationOf %test : Enum<Relation>
-  %equal_strings = call.Leaf @equal_strings(%relation_of, %l, %r) : Bool
+  %equal_strings = obj.EqualStrings %relation_of, %l, %r : Bool
   cf.Goto ^Test(%equal_strings)
 ^Test(%hit: Bool):
   %same_bool = arith.SameBool %sense, %hit : Bool
@@ -913,7 +913,7 @@ arm py.TestBranch.Set shared over(test: CONTAINS) over(locals: CONTAINS.TT; rest
 {
 ^entry:
   %y_v = frame.Use y : B
-  %exact_any_set = call.Leaf @exact_any_set(%y_v) : Bool
+  %exact_any_set = obj.ExactAnySet %y_v : Bool
   cf.Check %exact_any_set
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
@@ -932,7 +932,7 @@ arm py.TestBranch.Set shared over(test: CONTAINS) over(locals: CONTAINS.TT; rest
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
+  %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.TestBranch.Failed, %saved
 }
 
@@ -943,7 +943,7 @@ arm py.TestBranch.Dict shared over(test: CONTAINS)
 {
 ^entry:
   %y_v = frame.Use y : B
-  %exact_any_dict = call.Leaf @exact_any_dict(%y_v) : Bool
+  %exact_any_dict = obj.ExactAnyDict %y_v : Bool
   cf.Check %exact_any_dict
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
@@ -962,7 +962,7 @@ arm py.TestBranch.Dict shared over(test: CONTAINS)
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
+  %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.TestBranch.Failed, %saved
 }
 
@@ -973,7 +973,7 @@ arm py.TestBranch.Sequence shared over(test: CONTAINS)
 {
 ^entry:
   %y_v = frame.Use y : B
-  %exact_sequence = call.Leaf @exact_sequence(%y_v) : Bool
+  %exact_sequence = obj.ExactSequence %y_v : Bool
   cf.Check %exact_sequence
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
@@ -992,7 +992,7 @@ arm py.TestBranch.Sequence shared over(test: CONTAINS)
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
+  %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.TestBranch.Failed, %saved
 }
 
@@ -1048,7 +1048,7 @@ arm py.TestBranch.Generic shared
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
+  %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.TestBranch.Failed, %saved
 }
 
@@ -1073,7 +1073,7 @@ arm py.TestBranch.Observed split observes
   cf.Branch %same_bool -> ^IdentityTaken, ^IdentityFall
 ^IdentityTaken:
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
-  call.Leaf @branch_event(%thread, %frame, %site, true) ->
+  frame.BranchEvent %thread, %frame, %site, true ->
       ok ^IdentityJump,
       cold moved ^IdentityMoved,
       cold err ^IdentityEventFailed
@@ -1081,7 +1081,7 @@ arm py.TestBranch.Observed split observes
   cf.Exit branch(%target)
 ^IdentityFall:
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
-  call.Leaf @branch_event(%thread, %frame, %site, false) ->
+  frame.BranchEvent %thread, %frame, %site, false ->
       ok ^IdentityNext,
       cold moved ^IdentityMoved,
       cold err ^IdentityEventFailed
@@ -1110,7 +1110,7 @@ arm py.TestBranch.Observed split observes
   cf.Branch %same_bool1 -> ^Taken, ^Fall
 ^Taken:
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
-  call.Leaf @branch_event(%thread, %frame, %site, true) ->
+  frame.BranchEvent %thread, %frame, %site, true ->
       ok ^Jump,
       cold moved ^Moved,
       cold err ^EventFailed
@@ -1118,7 +1118,7 @@ arm py.TestBranch.Observed split observes
   cf.Exit branch(%target)
 ^Fall:
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
-  call.Leaf @branch_event(%thread, %frame, %site, false) ->
+  frame.BranchEvent %thread, %frame, %site, false ->
       ok ^Next,
       cold moved ^Moved,
       cold err ^EventFailed
@@ -1129,6 +1129,6 @@ arm py.TestBranch.Observed split observes
 ^EventFailed(%ee: Err):
   cf.Raise py.TestBranch.Event, %ee
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
+  %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.TestBranch.Failed, %saved
 }

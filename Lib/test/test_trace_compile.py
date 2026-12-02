@@ -284,12 +284,12 @@ class SimpleLoopTests(unittest.TestCase):
                 self.assertGreater(out["instructions"], 0)
 
     def test_a_rows_other_cases_do_not_release_what_it_spends(self):
-        # leaf.list_append takes its item on every case, so the exit of the
+        # obj.ListAppend takes its item on every case, so the exit of the
         # case the trace does not follow closes no copy of it (pass 7
         # refused the trace when it did)
         out = probe("appending([str(i) for i in range(20)])")
         self.assertIsNotNone(out["trace"], out["why"])
-        line = next(ins for ins in out["full"].splitlines() if "leaf.list_append" in ins)
+        line = next(ins for ins in out["full"].splitlines() if "obj.ListAppend" in ins)
         self.assertNotIn("close", line.partition("[")[2])
 
     def test_dump_is_one_line_per_entry(self):
@@ -500,8 +500,8 @@ class SettledCaseTests(unittest.TestCase):
         self.assertIsNotNone(out["trace"], out["why"])
         body = "\n".join(loop_body(out["trace"]))
         self.assertIn("frame.Allocate", body)
-        self.assertIn("leaf.retire_frame_empty", body)
-        self.assertNotIn("leaf.call_native", body)
+        self.assertIn("own.RetireFrameEmpty", body)
+        self.assertNotIn("call.Native", body)
 
     def test_callee_refused_inside_runs_residually(self):
         # A word of the callee refuses: the compilation runs again with the
@@ -513,7 +513,7 @@ class SettledCaseTests(unittest.TestCase):
         body = "\n".join(loop_body(out["trace"]))
         self.assertIn("py.Call.Exact as Call.Generic", out["trace"])
         self.assertIn("trace.CStackOk", body)
-        self.assertIn("leaf.call_native", body)
+        self.assertIn("call.Native", body)
         self.assertNotIn("frame.Allocate", body)
 
 
@@ -809,13 +809,13 @@ class CopyTests(unittest.TestCase):
         check_loop(self, call, balance, arm)
 
     def test_poly_method_recipe_in_a_slot(self):
-        # leaf.poly_method writes the recipe of the receiver's row to a
+        # fb.PolyMethod writes the recipe of the receiver's row to a
         # trace.Slot; the arm's fb.Load of it loads from the slot
         self.check("poly_calls, 100, A(), B()",
                    "(100, a := A(), B()), 1000, a, 3000", "GetMethod.PolyMethod")
 
     def test_attribute_store_to_a_slot(self):
-        # AttrWrite.Slot's slow path calls leaf.value_setattr with the
+        # AttrWrite.Slot's slow path calls obj.ValueSetattr with the
         # code's name object
         self.check("slot_store, 100, Slotted(), 1",
                    "(100, Slotted(), o := object()), 1000, o, o", "AttrWrite.Slot")
@@ -832,13 +832,13 @@ class CopyTests(unittest.TestCase):
                    "(100, [o := object(), 's']), 1000, o, (o, 's')", "Unpack.List")
 
     def test_list_unpack_that_holds_a_copy(self):
-        # Seventeen items are more than a park: leaf.list_copy_items gives
+        # Seventeen items are more than a park: obj.ListCopyItems gives
         # the items of a tuple that it holds, which the publish closes
         self.check("items_17, 100, list(range(17))",
                    "(100, [o := object()] * 17), 1000, o, o", "Unpack.List")
 
     def test_indexed_step_second_word(self):
-        # leaf.indexed_step's item case has the item and the next cursor,
+        # obj.IndexedStep's item case has the item and the next cursor,
         # which the out slot holds
         self.check("subclass_walk, 100, 1",
                    "(100, o := object()), 1000, o, o", "ForIter.Indexed")
@@ -952,8 +952,8 @@ class VisibleListTests(unittest.TestCase):
         trace = ast.literal_eval(res.out.decode().splitlines()[-1])
         self.assertIsNotNone(trace)
         self.assertIn("ForIter.Slot", trace)
-        self.assertIn("leaf.enumerate_list_step", trace)
-        for absent in ("leaf.slot_step", "leaf.drain_finalizers", "trace.Flush"):
+        self.assertIn("obj.EnumerateListStep", trace)
+        for absent in ("obj.SlotStep", "frame.DrainFinalizers", "trace.Flush"):
             self.assertNotIn(absent, trace)
 
 
@@ -1000,12 +1000,27 @@ def dying(n):
         x = Mortal(i)
         seen.append(log[-1] if log else None)
     return seen
+
+def mortal_local(i):
+    m = Mortal(i)
+    return i
+
+def returning(n):
+    # Each inlined return retires a frame whose local is a Mortal: its
+    # finalizer runs once the result is delivered, before the caller's next
+    # statement reads the log
+    seen = []
+    for i in range(n):
+        mortal_local(i)
+        seen.append(log[-1] if log else None)
+    return seen
 """
 
 
 def flushes(dump):
-    """Whether each trace.Flush in a dump is a window flush"""
-    return [m.group(1) is not None for m in re.finditer(r"trace\.Flush( #1)? \[", dump)]
+    """The window of each trace.Flush in a dump (_PyTraceFlushKind: 0 every
+    frame, 1 a call's window, 2 the retiring frame)"""
+    return [int(m.group(1) or 0) for m in re.finditer(r"trace\.Flush(?: #(\d))? \[", dump)]
 
 
 @JIT
@@ -1041,7 +1056,7 @@ class ReentryClassTests(unittest.TestCase):
         # before the frame reader: no snapshot lists it committed (s3~),
         # as one after a flush that stored it would
         self.assertTrue(windows, out["trace"])
-        self.assertTrue(all(windows), out["trace"])
+        self.assertEqual(set(windows), {1}, out["trace"])
         self.assertNotRegex(out["trace"], rf"(?<![.\w])s{total}~")
         self.assertRegex(out["trace"], rf"(?<![.\w])s{total}=")
 
@@ -1052,7 +1067,7 @@ class ReentryClassTests(unittest.TestCase):
         self.assertEqual([ins for ins in self.second_read(out["trace"])
                           if "obj.LoadField" in ins], [])
         self.assertNotIn("Thread.eval_breaker", out["trace"])
-        self.assertNotIn("leaf.drain_finalizers", out["trace"])
+        self.assertNotIn("frame.DrainFinalizers", out["trace"])
         polls = [head for head, body in lines_of(out["trace"])
                  if any("trace.PollGuard" in ins for ins in body)]
         self.assertTrue(polls)
@@ -1062,14 +1077,14 @@ class ReentryClassTests(unittest.TestCase):
         out = self.probe("python_calls, 30, Holder(2), [1, 2]")
         self.assertEqual(out["result"], 30 * 6)
         dump = out["trace"]
-        self.assertIn(False, flushes(dump))
+        self.assertIn(0, flushes(dump))
         line = next(body for head, body in loop_lines(dump) if "Call.Len" in head)
         text = "; ".join(line)
-        call = text.index("leaf.call_len")
+        call = text.index("call.Len")
         self.assertIn("trace.Flush [", text[:call])
         # The queue's test, whose exit drains, in place of a drain call; then
         # the frame's disturbed guard, both through the continuation
-        self.assertNotIn("leaf.drain_finalizers", dump)
+        self.assertNotIn("frame.DrainFinalizers", dump)
         after = text[call:]
         self.assertRegex(after, r"obj\.LoadField Thread\.eval_breaker %0 #-1; "
                                 r"(%\d+ = trace\.Const #512; )?%\d+ = arith\.And")
@@ -1077,13 +1092,37 @@ class ReentryClassTests(unittest.TestCase):
         # The second read of h.x loads again: the call may have written it
         self.assertTrue([ins for ins in self.second_read(dump) if "obj.LoadField" in ins])
 
-    def test_a_draining_retirement_flushes_every_frame(self):
+    def test_an_inlined_return_stores_its_frame_and_tests_the_queue(self):
+        # The retirement only queues (releases(nodrain)): the flush before
+        # it stores the dying frame's homes, not the caller's, and the
+        # queue's test follows the deliver, exiting at the caller's next word
         out = probe("calling_loop(30)")
         self.assertIsNotNone(out["trace"], out["why"])
+        self.assertEqual(set(flushes(out["trace"])), {2}, out["trace"])
         full = out["full"].splitlines()
-        retire = next(i for i, ins in enumerate(full) if "leaf.retire_frame_empty" in ins)
+        retire = next(i for i, ins in enumerate(full) if "own.RetireFrameEmpty" in ins)
         flush = max(i for i in range(retire) if "trace.Flush" in full[i])
-        self.assertNotIn("trace.Flush #1", full[flush])
+        self.assertIn("trace.Flush #2 [", full[flush])
+        after = "\n".join(full[retire:retire + 8])
+        self.assertRegex(after, r"obj\.LoadField Thread\.eval_breaker %0 #-1\n"
+                                r"(.*trace\.Const #512\n)?.*arith\.And")
+        self.assertRegex(after, r"trace\.Guard %\d+ \[at w")
+
+    def test_a_returning_frames_finalizer_runs_before_the_next_word(self):
+        # What the retirement queued drains after the deliver (the
+        # interpreter's Return.Empty, the trace's queue test and its exit)
+        script = textwrap.dedent(PRELUDE) + NO_SIDES + REENTRY_LOOPS + textwrap.dedent("""
+            print(repr(returning(40)))
+        """)
+        def run(**env):
+            res = script_helper.assert_python_ok("-c", script, __isolated=False, **env)
+            return ast.literal_eval(res.out.decode().splitlines()[-1])
+        want = run(PYTHON_JIT="off")
+        self.assertEqual(want, list(range(40)))
+        for jit, trace in (("on", "always"), ("always", "always"), ("on", "on"),
+                           ("always", "exits")):
+            with self.subTest(jit=jit, trace=trace):
+                self.assertEqual(run(PYTHON_JIT=jit, PYTHON_TRACE=trace), want)
 
     def test_a_draining_close_runs_the_finalizer_at_the_word(self):
         # own.Close at zero tests the queue and leaves the trace there, and
@@ -1135,13 +1174,13 @@ class LeafCaseTests(unittest.TestCase):
                 check_loop(self, call, balance, "TestBranch.Generic:")
 
     def test_list_append_after_a_take(self):
-        # leaf.list_append's allocation failure is a case the arm does not
+        # obj.ListAppend's allocation failure is a case the arm does not
         # name; after the take of a temporary it leaves by a continuation
         self.check("temporaries, 100, 1",
                    "(100, o := object()), 1000, o, [o] * 1000", "AddElement.Append")
 
     def test_slot_truth(self):
-        # leaf.slot_truth's cases are value_truth's (BranchTruth.Generic),
+        # val.SlotTruth's cases are value_truth's (BranchTruth.Generic),
         # whose word adapts too soon for a test's loop to log it
         self.check("truth, 100, Truthy()",
                    "(100, o := Truthy()), 1000, o, 1000", "BranchTruth.Slot")
@@ -1240,7 +1279,7 @@ class AdaptationTests(unittest.TestCase):
             store(items)
             out = t.trace_compile_last()
             first = arms(store)
-            ticks = out['trace'] is not None and 'leaf.tick' in out['trace']
+            ticks = out['trace'] is not None and 'fb.Tick' in out['trace']
             # The attribute is there now: the word adapts when its counter
             # is next due, though the loop runs in the trace
             for _ in range(4):
@@ -1316,7 +1355,7 @@ class EndToEndTests(unittest.TestCase):
                 self.assertGreater(entered, 0)
 
     def test_a_continuation_exit_carries_two_payload_words(self):
-        # A list subclass's iteration calls __getitem__ (leaf.indexed_step),
+        # A list subclass's iteration calls __getitem__ (obj.IndexedStep),
         # which gives the next item and the next index.  The outer loop's
         # recorded iteration ends the inner loop after three items, so the
         # trace follows the end and leaves through a continuation of the

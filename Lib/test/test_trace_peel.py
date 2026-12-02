@@ -100,7 +100,7 @@ class InvariantTests(unittest.TestCase):
         dump = out["trace"]
         self.assertIsNotNone(dump, out["why"])
         body = loop_ins(dump)
-        self.assertTrue(any("leaf.call_native" in i for i in body), dump)
+        self.assertTrue(any("call.Native" in i for i in body), dump)
         self.assertTrue(any("Type.version" in i for i in body), dump)
         self.assertTrue(any("obj.LoadField InlineValues.values" in i for i in body), dump)
 

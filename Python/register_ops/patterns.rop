@@ -15,7 +15,7 @@ point py.Length.Failed(current, site, pending) keep(value) spent() defs();
 
 point py.Length.Done(current, next_head, clear) keep(value) spent() defs(dst);
 
-leaf @value_length(%v: B)
+extern obj.ValueLength(%v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, int))
@@ -31,7 +31,7 @@ macro frame.LengthAtOrigin(%a0: B)
   feedback()
 {
 ^entry:
-  call.Leaf @value_length(%a0) -> ok ^Check, cold err ^Failed
+  obj.ValueLength %a0 -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -61,7 +61,7 @@ family py.Pattern(dst: Dst, subject: Src, kind: Enum<PatternKind>)
 
 point py.Pattern.Done(current, next_head, clear) keep(subject) spent() defs(dst);
 
-leaf @type_has_flag(%kind: Enum<PatternKind>, %v: B)
+extern val.TypeHasFlag(%kind: Enum<PatternKind>, %v: B)
   -> Bool
   effects(reads)
   c _PyRop_TypeHasFlag as bool
@@ -78,7 +78,7 @@ arm py.Pattern.Flag inline
 {
 ^entry:
   %v = frame.Use subject : B
-  %type_has_flag = call.Leaf @type_has_flag(%kind, %v) : Bool
+  %type_has_flag = val.TypeHasFlag %kind, %v : Bool
   %truth_object = val.TruthObject %type_has_flag, false : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):
@@ -98,7 +98,7 @@ point py.PatternClass.Failed(current, site, pending) keep() spent(parts) defs();
 point py.PatternClass.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
 // The subject, the class and the tuple of attribute names
-leaf @match_class(%count: U16, %subject: B, %cls: B, %names: B)
+extern obj.MatchClass(%count: U16, %subject: B, %cls: B, %names: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchClass as value_or_null
@@ -110,7 +110,7 @@ leaf @match_class(%count: U16, %subject: B, %cls: B, %names: B)
 
 // The sources of a span, retired where the call is over: each temporary is
 // taken out of its home and closed, in the order listed
-leaf @retire_sources(s: Span<Src>)
+extern own.RetireSources(s: Span<Src>)
   -> Unit
   effects(writes(Frame.slots), releases(nodrain))
   spends(s)
@@ -131,13 +131,13 @@ arm py.PatternClass.Match(parts: [subject: Src, cls: Src, names: Src<tuple>]) sh
   %s = frame.Use subject : B
   %c = frame.Use cls : B
   %n = frame.Use names : B
-  call.Leaf @match_class(%count, %s, %c, %n) -> ok ^Finish, cold err ^Failed
+  obj.MatchClass %count, %s, %c, %n -> ok ^Finish, cold err ^Failed
 ^Finish(%z: O):
-  call.Leaf @retire_sources(parts) : Unit
+  own.RetireSources parts : Unit
   frame.Publish {dst = %z} retire [old dst] at py.PatternClass.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  %saved = own.RetireFailedCall parts, %e : Err
   cf.Raise py.PatternClass.Failed, %saved
 }
 
@@ -151,7 +151,7 @@ point py.PatternKeys.Failed(current, site, pending) keep(subject, keys) spent() 
 
 point py.PatternKeys.Done(current, next_head, clear) keep(subject, keys) spent() defs(dst);
 
-leaf @match_keys(%s: B, %k: B)
+extern obj.MatchKeys(%s: B, %k: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchKeys as value_or_null
@@ -167,7 +167,7 @@ macro frame.MatchKeysAtOrigin(%a0: B, %a1: B)
   feedback()
 {
 ^entry:
-  call.Leaf @match_keys(%a0, %a1) -> ok ^Check, cold err ^Failed
+  obj.MatchKeys %a0, %a1 -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):

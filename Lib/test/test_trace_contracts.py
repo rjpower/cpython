@@ -58,15 +58,13 @@ NB_INPLACE_ADD = [name for name, _ in dis._nb_ops].index("NB_INPLACE_ADD")
 # as facts: the function asserts them.  The corpus keeps to them.
 ASSERTED = {
     "val.FromInlineInt": lambda v: INT_MIN <= v <= INT_MAX,
-    # The operator admits the pair (_PyRop_IntOpAdmits)
-    "leaf.int_binary": lambda op, a, b: int_op_admits(op, b),
     # The count is 0 or more, a is not 0, and the result leaves int51
-    "leaf.lshift_wide": lambda a, b: a != 0 and 0 <= b <= 64
+    "arith.LshiftWide": lambda a, b: a != 0 and 0 <= b <= 64
                                      and not INT_MIN <= a << b <= INT_MAX,
 }
 
 # Operands that are an enum's members (the NB_* operator), by row
-MEMBERS = {"leaf.int_binary": {0: NB_OPS}, "leaf.binary_inline_kind": {0: NB_OPS}}
+MEMBERS = {}
 
 def int_op_admits(op, b):
     name = dis._nb_ops[op][0].replace("INPLACE_", "")
@@ -336,10 +334,10 @@ class ContractTableTests(unittest.TestCase):
 
     def test_the_table_names_the_trusted_rows(self):
         names = {row.name for row in self.table}
-        for name in ("leaf.compact_ascii_str", "leaf.exact_any_set", "leaf.exact_any_dict",
-                     "leaf.iter_self", "leaf.iter_by_index", "leaf.has_iternext_value",
+        for name in ("obj.CompactAsciiStr", "obj.ExactAnySet", "obj.ExactAnyDict",
+                     "obj.IterSelf", "obj.IterByIndex", "obj.HasIternextValue",
                      "val.FloatOperands", "val.InlineIntKey",
-                     "val.AsDouble", "leaf.box_float", "val.FloatWord"):
+                     "val.AsDouble", "arith.BoxFloat", "val.FloatWord"):
             self.assertIn(name, names)
         # Each row the test leaves out says why
         for row in self.table:
@@ -357,7 +355,7 @@ class ContractTableTests(unittest.TestCase):
         # exact_any_set declared to decide exact set: true on a frozenset
         program = edited_program(
             "tests.rop", "test(obj.ExactAnySet(c)) decides", "test(obj.IsExact(c, set)) decides")
-        row = next(r for r in contract_rows(program) if r.name == "leaf.exact_any_set")
+        row = next(r for r in contract_rows(program) if r.name == "obj.ExactAnySet")
         errors = check_row(row)
         self.assertTrue(any("frozenset" in e and "test facts do not hold" in e
                             for e in errors), errors)
@@ -366,7 +364,7 @@ class ContractTableTests(unittest.TestCase):
         # exact_any_dict declared to decide exact dict: true on a frozendict
         program = edited_program(
             "tests.rop", "test(obj.ExactAnyDict(c)) decides", "test(obj.IsExact(c, dict)) decides")
-        row = next(r for r in contract_rows(program) if r.name == "leaf.exact_any_dict")
+        row = next(r for r in contract_rows(program) if r.name == "obj.ExactAnyDict")
         errors = check_row(row)
         self.assertTrue(any("frozendict" in e and "test facts do not hold" in e
                             for e in errors), errors)
@@ -380,7 +378,7 @@ class ContractTableTests(unittest.TestCase):
             "    review: \"FI. _GUARD_ITERATOR: tp_iter == PyObject_SelfIter. Decides obj.IterSelf(v).",
             "test(obj.IterByIndex(v)) decides\n  c _PyRop_IterSelf as bool\n  evidence(\n"
             "    review: \"FI. _GUARD_ITERATOR: tp_iter == PyObject_SelfIter. Decides obj.IterByIndex(v).")
-        row = next(r for r in contract_rows(program) if r.name == "leaf.iter_self")
+        row = next(r for r in contract_rows(program) if r.name == "obj.IterSelf")
         errors = check_row(row)
         self.assertTrue(any("list_iterator" in e and "test facts do not hold" in e
                             for e in errors), errors)
@@ -415,7 +413,7 @@ class ContractTableTests(unittest.TestCase):
         program = edited_program(
             "call.rop", "ensures(result.obj.IsExact(result, float))\n  c PyValue_FromDouble",
             "ensures(result.val.IsInlineFloat(result))\n  c PyValue_FromDouble")
-        row = next(r for r in contract_rows(program) if r.name == "leaf.box_float")
+        row = next(r for r in contract_rows(program) if r.name == "arith.BoxFloat")
         errors = check_row(row)
         self.assertTrue(any("ensures INLINE_FLOAT" in e and "nan" in e for e in errors), errors)
 

@@ -613,7 +613,7 @@ _PyEval_rop_call_retire_operands(_PyInterpreterFrame *frame, const _PyIRWord *he
 
 Py_NO_INLINE PyAPI_FUNC(_PyInterpreterFrame *)
 _PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue *fn,
-                _PyInstr *head);
+                const _PyIRWord *head);
 
 static inline void
 _PyRop_RetireFailedArgs(_PyInterpreterFrame *frame, PyValue *fn,
@@ -635,7 +635,7 @@ static inline bool _PyRop_PythonTarget(PyThreadState *tstate,
 PyAPI_FUNC(_PyInterpreterFrame *)
 _PyRop_PushPython(PyThreadState *tstate,
                                               _PyInterpreterFrame *frame,
-                                              PyValue *fn, _PyInstr *head);
+                                              PyValue *fn, const _PyIRWord *head);
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_CallNative(PyThreadState *tstate,
@@ -649,31 +649,31 @@ _PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 PyAPI_FUNC(PyValue) _PyRop_StarTuple(PyThreadState *tstate,
                                 _PyInterpreterFrame *frame, PyValueBorrow fn,
-                                _PyInstr *head);
+                                const _PyIRWord *head);
 
 PyAPI_FUNC(_PyInterpreterFrame *)
 _PyRop_PushPythonEx(PyThreadState *tstate,
                                                 _PyInterpreterFrame *frame,
                                                 PyValue *fn, PyValue fo,
                                                 PyValue ko, PyValue tup,
-                                                _PyInstr *head,
+                                                const _PyIRWord *head,
                                                 const _PyFbCall *fb);
 
 PyAPI_FUNC(PyValue) _PyRop_CallNativeEx(PyThreadState *tstate,
                                    _PyInterpreterFrame *frame, PyValue fo,
-                                   PyValue ko, PyValue tup, _PyInstr *head);
+                                   PyValue ko, PyValue tup, const _PyIRWord *head);
 
 PyAPI_FUNC(PyValue)
 _PyRop_CallEventEx(PyThreadState *tstate,
                                   _PyInterpreterFrame *frame, _PyInstr *site,
-                                  PyValue fo, PyValue tup, _PyInstr *head);
+                                  PyValue fo, PyValue tup, const _PyIRWord *head);
 
 PyAPI_FUNC(PyValue)
 _PyRop_CallNativeObservedEx(PyThreadState *tstate,
                                            _PyInterpreterFrame *frame,
                                            _PyInstr *site, PyValue fo,
                                            PyValue ko, PyValue tup,
-                                           _PyInstr *head);
+                                           const _PyIRWord *head);
 
 PyAPI_FUNC(bool) _PyRop_PythonTargetHeld(PyThreadState *tstate,
                                     _PyInterpreterFrame *frame, PyValue fo,
@@ -683,7 +683,7 @@ PyAPI_FUNC(_PyInterpreterFrame *)
 _PyRop_PushPythonHeld(PyThreadState *tstate,
                                                   _PyInterpreterFrame *frame,
                                                   PyValue *fn, PyValue fo,
-                                                  _PyInstr *head);
+                                                  const _PyIRWord *head);
 
 PyAPI_FUNC(PyValue)
 _PyRop_CallNativeObservedHeld(PyThreadState *tstate,
@@ -710,12 +710,12 @@ static bool _PyRop_PlanFits(PyThreadState *tstate, _PyInterpreterFrame *frame,
 PyAPI_FUNC(_PyInterpreterFrame *)
 _PyRop_PushPlan(PyThreadState *tstate,
                                             _PyInterpreterFrame *frame,
-                                            PyValue *fn, _PyInstr *head,
+                                            PyValue *fn, const _PyIRWord *head,
                                             const _PyFbCall *fb);
 
 PyAPI_FUNC(PyValue) _PyRop_PlanGenerator(PyThreadState *tstate,
                                     _PyInterpreterFrame *frame, PyValue *fn,
-                                    _PyInstr *head, const _PyFbCall *fb);
+                                    const _PyIRWord *head, const _PyFbCall *fb);
 
 static bool _PyRop_NotPythonCallable(PyValueBorrow fn);
 
@@ -1466,7 +1466,7 @@ _PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * and CallKw.Generic calls the one body, as the interpreter's arm does */
 Py_NO_INLINE _PyInterpreterFrame *
 _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyValue *fn, _PyInstr *head);
+                  PyValue *fn, const _PyIRWord *head);
 
 /* The rows of the native specializations of Call (Python/register_ops/calls.rop,
  * Call.Type1 to Call.DescriptorNoargs), the guards and calls of golden87's
@@ -1563,11 +1563,11 @@ _PyRop_PlanFits(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 Py_NO_INLINE _PyInterpreterFrame *
 _PyRop_PushPlan(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                PyValue *fn, _PyInstr *head, const _PyFbCall *fb);
+                PyValue *fn, const _PyIRWord *head, const _PyFbCall *fb);
 
 Py_NO_INLINE PyValue
 _PyRop_PlanGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                     PyValue *fn, _PyInstr *head, const _PyFbCall *fb);
+                     PyValue *fn, const _PyIRWord *head, const _PyFbCall *fb);
 
 static inline Py_ALWAYS_INLINE bool
 _PyRop_NotPythonCallable(PyValueBorrow fn)
@@ -1624,24 +1624,24 @@ rop_ex_kwargs(PyValue ko)
 PyAPI_FUNC(PyValue) _PyRop_HoldKwargs(_PyInterpreterFrame *frame, const _PyIRWord *head);
 
 PyAPI_FUNC(PyValue) _PyRop_StarTuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 PyValueBorrow fn, _PyInstr *head);
+                 PyValueBorrow fn, const _PyIRWord *head);
 
 PyValue
 _PyRop_CallEventEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   _PyInstr *site, PyValue fo, PyValue tup, _PyInstr *head);
+                   _PyInstr *site, PyValue fo, PyValue tup, const _PyIRWord *head);
 
 PyAPI_FUNC(PyValue) _PyRop_CallNativeEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValue fo, PyValue ko, PyValue tup, _PyInstr *head);
+                    PyValue fo, PyValue ko, PyValue tup, const _PyIRWord *head);
 
 PyValue
 _PyRop_CallNativeObservedEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             _PyInstr *site, PyValue fo, PyValue ko, PyValue tup,
-                            _PyInstr *head);
+                            const _PyIRWord *head);
 
 _PyInterpreterFrame *
 _PyRop_PushPythonEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue *fn, PyValue fo, PyValue ko, PyValue tup,
-                    _PyInstr *head, const _PyFbCall *fb);
+                    const _PyIRWord *head, const _PyFbCall *fb);
 
 static inline void
 _PyRop_RetireFailedHeldEx(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
@@ -1660,7 +1660,7 @@ PyAPI_FUNC(bool) _PyRop_PythonTargetHeld(PyThreadState *tstate, _PyInterpreterFr
 
 _PyInterpreterFrame *
 _PyRop_PushPythonHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      PyValue *fn, PyValue fo, _PyInstr *head);
+                      PyValue *fn, PyValue fo, const _PyIRWord *head);
 
 PyValue
 _PyRop_CallNativeObservedHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,

@@ -163,7 +163,7 @@ class ParseTests(unittest.TestCase):
         # d[] = s[] and d[] = dup(s[]) bind span operands; d[] = v binds the
         # items of a Span<O> value
         text = """\
-leaf @h() -> Span<O>
+extern obj.H() -> Span<O>
   effects()
   pending;
 
@@ -173,7 +173,7 @@ arm py.F.A shared
   exits(next)
 {
 ^entry:
-  %v = call.Leaf @h() : Span<O>
+  %v = obj.H : Span<O>
   frame.Publish {d[] = s[], e[] = own.Dup t[], f[] = %v} retire [old f] at py.F.Done
   cf.Exit next
 }
@@ -186,24 +186,24 @@ arm py.F.A shared
         self.assertIn("frame.Publish {d[] = s[], e[] = own.Dup t[], f[] = %v}", printed)
         self.assertEqual(rop_syntax.parse(printed, "t.rop"), rop_syntax.parse(text, "t.rop"))
 
-    def test_leaf_forms(self):
+    def test_extern_forms(self):
         text = """\
-leaf @a(%v: B)
+extern obj.A(%v: B)
   -> Unit
   effects(reads)
   pending;
 
-pure leaf @b(%v: I64)
+pure extern obj.B(%v: I64)
   -> O
   effects(allocates)
   pending;
 """
         a, b = rop_syntax.parse(text, "t.rop").decls
-        self.assertEqual((a.kind, a.pure), (rop_model.RowKind.leaf, False))
-        self.assertEqual((b.kind, b.pure), (rop_model.RowKind.leaf, True))
+        self.assertEqual((a.kind, a.pure), (rop_model.RowKind.extern, False))
+        self.assertEqual((b.kind, b.pure), (rop_model.RowKind.extern, True))
         printed = rop_print.print_file(rop_syntax.parse(text, "t.rop"))
-        self.assertIn("\nleaf @a(%v: B)\n", "\n" + printed)
-        self.assertIn("\npure leaf @b(%v: I64)\n", "\n" + printed)
+        self.assertIn("\nextern obj.A(%v: B)\n", "\n" + printed)
+        self.assertIn("\npure extern obj.B(%v: I64)\n", "\n" + printed)
         self.assertEqual(rop_syntax.parse(printed, "t.rop"), rop_syntax.parse(text, "t.rop"))
 
     def test_family_clause(self):
@@ -223,13 +223,19 @@ pure leaf @b(%v: I64)
          "expected a statement or a terminator, found 'tail'"),
         ("point py.F.P(current, site, pending) keep() spent() defs() held(x);", 1, 60,
          "expected ';', found 'held'"),
-        ("leaf @h() -> Unit effects() exits(next) pending;", 1, 29,
+        ("extern obj.H() -> Unit effects() exits(next) pending;", 1, 34,
          "a row's exits are its cases: no 'exits' clause"),
         ("extern routine r() -> Unit effects() pending;", 1, 8,
-         "'routine' is not an extern kind (`extern primitive`; a C function is a `leaf`)"),
-        ("extern helper @h() -> Unit effects() pending;", 1, 8,
-         "an opaque C function is declared `leaf @row(...)`, or `pure leaf @row(...)` if it "
-         "folds on constants"),
+         "an extern name is spelled dialect.Name (val, arith, obj, own, frame, fb or call), "
+         "found 'routine'"),
+        # The forms that extern replaced
+        ("extern primitive val.X() -> Unit effects() pending;", 1, 8,
+         "an extern name is spelled dialect.Name (val, arith, obj, own, frame, fb or call), "
+         "found 'primitive'"),
+        ("leaf @h() -> Unit effects() pending;", 1, 7, "Bad token: @"),
+        ("leaf h() -> Unit effects() pending;", 1, 1,
+         "expected a declaration (enum, family, point, arm, macro, extern, pure extern, "
+         "layout, fact, const), found 'leaf'"),
         ("family py.F(x: Src) exits(next) events(CALLS);", 1, 40,
          "'CALLS' is not a monitoring event (one of: PY_START, PY_RESUME, PY_RETURN, "
          "PY_YIELD, CALL, JUMP, BRANCH, BRANCH_LEFT, BRANCH_RIGHT, STOP_ITERATION, "
@@ -259,14 +265,14 @@ pure leaf @b(%v: I64)
         ("point py.F.P(current, here, clear) keep() spent() defs();", 1, 23,
          "'here' is not a pc role (one of: site, next_head, target, resume_head, "
          "saved_origin, left)"),
-        ("leaf @h() -> Unit effects() c h as value evidence();", 1, 51,
+        ("extern obj.H() -> Unit effects() c h as value evidence();", 1, 56,
          "expected at least one item"),
         # A loop body is straight-line: it has no exits
         ("arm py.F.A inline effects() feedback() exits(next) { ^entry:\n"
          "  cf.Each %k = 0 to 2 {\n    cf.Exit next\n  }\n  cf.Exit next\n}", 3, 5,
          "a cf.Each body holds lets and loops only: it has no exits"),
         ("frobnicate", 1, 1, "expected a declaration (enum, family, point, arm, macro, "
-         "extern, leaf, pure leaf, layout, fact, const), found 'frobnicate'"),
+         "extern, pure extern, layout, fact, const), found 'frobnicate'"),
     ]
 
     def test_syntax_errors(self):
@@ -289,29 +295,29 @@ point py.F.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
 
 point py.F.Failed(current, site, pending) keep(x, y) spent() defs();
 
-extern primitive val.Test2(%a: B, %b: B)
+extern val.Test2(%a: B, %b: B)
   -> Bool
   effects()
   test(val.IsInlineInt(a), val.IsInlineInt(b))
   pending;
 
-extern primitive val.Scale(%v: B)
+extern val.Scale(%v: B)
   -> Scaled51
   effects()
   pending;
 
-leaf @box(%v: Scaled51)
+extern obj.Box(%v: Scaled51)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises)
   pending;
 
-leaf @tick<K>(%f: Fb<K>)
+extern fb.Tick<K>(%f: Fb<K>)
   cases(quiet(), due(%t: Ticket<K>))
   effects(reads, writes(*))
   feedback(read(counter)) adapts(counter)
   pending;
 
-leaf @rotate_homes(%o: Enum<Op>, s: Span<Src>)
+extern frame.RotateHomes(%o: Enum<Op>, s: Span<Src>)
   -> Unit
   effects(writes(*))
   pending;
@@ -322,7 +328,7 @@ macro val.Adapt(%f: Fb<Binary>)
   feedback(read(counter))
 {
 ^entry:
-  call.Leaf @tick(%f) -> quiet ^Run, due ^Changed
+  fb.Tick %f -> quiet ^Run, due ^Changed
 ^Changed(%t: Ticket<Binary>):
   cf.Exit changed(%t)
 ^Run:
@@ -339,9 +345,9 @@ arm py.F.A inline
   %r = frame.Use y : B
   %test2 = val.Test2 %l, %r : Bool
   cf.Check %test2
-  call.Leaf @rotate_homes(PLUS, [x, y]) : Unit
+  frame.RotateHomes PLUS, [x, y] : Unit
   %scale = val.Scale %l : Scaled51
-  call.Leaf @box(%scale) -> ok ^Done, err ^Failed
+  obj.Box %scale -> ok ^Done, err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.F.Done
   cf.Exit next
@@ -360,7 +366,7 @@ arm py.F.G shared
   cf.Exit again(%t)
 ^Loop:
   cf.Each %k = 0 to 2 {
-    call.Leaf @rotate_homes(MINUS, [x]) : Unit
+    frame.RotateHomes MINUS, [x] : Unit
   }
   cf.Goto ^After
 ^After:
@@ -371,9 +377,9 @@ arm py.F.G shared
 CHECK_CASES = [
     ('enum', '%o: Enum<Op>',
      '%o: Enum<Opp>', [
-         (32, 21, 'Enum<Opp>: no enum Opp is declared'),
-         (60, 27, 'rotate_homes: argument o is Enum<Opp>; PLUS is Enum<Op>'),
-         (81, 29, 'rotate_homes: argument o is Enum<Opp>; MINUS is Enum<Op>'),
+         (32, 27, 'Enum<Opp>: no enum Opp is declared'),
+         (60, 21, 'frame.RotateHomes: argument o is Enum<Opp>; PLUS is Enum<Op>'),
+         (81, 23, 'frame.RotateHomes: argument o is Enum<Opp>; MINUS is Enum<Op>'),
      ]),
     ('macro publish', '^Run:\n  cf.Exit run',
      '^Run:\n  frame.Publish {} retire [] at py.F.Done\n  cf.Exit run', [
@@ -446,29 +452,29 @@ CHECK_CASES = [
      ]),
     ('gotoarity', '^Done(%z: O):',
      '^Done(%z: O, %w: B):', [
-         (62, 33, 'edge ok -> Done takes 2 arguments, not 1 (payload 1 + 0 given)'),
+         (62, 25, 'edge ok -> Done takes 2 arguments, not 1 (payload 1 + 0 given)'),
      ]),
     ('payload', '^Failed(%e: Err):',
      '^Failed(%e: O):', [
-         (62, 44, 'edge err -> Failed: payload value 0 is Err; parameter e is O'),
+         (62, 36, 'edge err -> Failed: payload value 0 is Err; parameter e is O'),
          (67, 26, 'e is O, expected Err'),
      ]),
     ('noedge', ', err ^Failed\n',
      '\n', [
          (51, 3, 'declared exit raise is not reached'),
-         (62, 3, 'call.Leaf @box at base.rop:62 has no edge for err'),
+         (62, 3, 'obj.Box at base.rop:62 has no edge for err'),
          (66, 2, 'block Failed is unreachable'),
      ]),
     ('unknowncase', 'err ^Failed',
      'error ^Failed', [
-         (62, 3, 'call.Leaf @box at base.rop:62 has no edge for err'),
-         (62, 39, 'call.Leaf @box at base.rop:62: box has no case error (cases: ok, err)'),
+         (62, 3, 'obj.Box at base.rop:62 has no edge for err'),
+         (62, 31, 'obj.Box at base.rop:62: obj.Box has no case error (cases: ok, err)'),
      ]),
     ('twoedges', ', err ^Failed\n',
      ', err ^Failed, err ^Failed\n', [
-         (62, 52, 'call.Leaf @box at base.rop:62 has two edges for err'),
+         (62, 44, 'obj.Box at base.rop:62 has two edges for err'),
      ]),
-    ('callone', 'call.Leaf @box(%scale)',
+    ('callone', 'obj.Box %scale',
      'val.Scale %scale', [
          (62, 3, 'val.Scale at base.rop:62: val.Scale has one result: use let'),
      ]),
@@ -526,18 +532,18 @@ CHECK_CASES = [
          (58, 23, 'val.Test2: argument a is B; l is O'),
          (61, 23, 'val.Scale: argument v is B; l is O'),
      ]),
-    ('discard', 'call.Leaf @rotate_homes(PLUS, [x, y]) : Unit',
-     'call.Leaf @rotate_homes(PLUS, [x, y]) : Err', [
+    ('discard', 'frame.RotateHomes PLUS, [x, y] : Unit',
+     'frame.RotateHomes PLUS, [x, y] : Err', [
          (60, 3, '_ discards only Unit or a scalar, not Err'),
-         (60, 3, 'rotate_homes(PLUS, [x, y]) is Unit, expected Err'),
+         (60, 3, 'frame.RotateHomes(PLUS, [x, y]) is Unit, expected Err'),
      ]),
-    ('casesexpr', 'call.Leaf @rotate_homes(PLUS, [x, y]) : Unit',
-     'call.Leaf @box(%l) : Unit', [
-         (60, 3, 'box has cases (ok, err): use a call terminator'),
+    ('casesexpr', 'frame.RotateHomes PLUS, [x, y] : Unit',
+     'obj.Box %l : Unit', [
+         (60, 3, 'obj.Box has cases (ok, err): use a call terminator'),
      ]),
-    ('nat', 'rotate_homes(PLUS, [x, y])',
-     'rotate_homes(1, [x, y])', [
-         (60, 27, 'number 1 needs a numeric context'),
+    ('nat', 'frame.RotateHomes PLUS, [x, y]',
+     'frame.RotateHomes 1, [x, y]', [
+         (60, 21, 'number 1 needs a numeric context'),
      ]),
     ('publishdst', '{dst = %z}',
      '{x = %z}', [
@@ -549,7 +555,7 @@ CHECK_CASES = [
      ]),
     ('schema', 'macro val.Adapt(%f: Fb<Binary>)',
      'macro val.Adapt(%f: Fb<Attr>)', [
-         (43, 43, 'edge due -> Changed: payload value 0 is Ticket<Attr>; parameter t is Ticket<Binary>'),
+         (43, 34, 'edge due -> Changed: payload value 0 is Ticket<Attr>; parameter t is Ticket<Binary>'),
          (76, 13, 'val.Adapt: argument f is Fb<Attr>; fb is Fb<Binary>'),
      ]),
     ('evidence', 'val.Scale(%v: B)\n  -> Scaled51\n  effects()\n  pending',
@@ -558,7 +564,7 @@ CHECK_CASES = [
      ]),
     ('convention', 'effects(allocates, raises)\n  pending',
      'effects(allocates, raises)\n  c _PyValue_BoxInt64 as scalar evidence(review: "r", contract: "c")', [
-         (21, 1, 'box declares allocates, but convention scalar reports no failure: '
+         (21, 1, 'obj.Box declares allocates, but convention scalar reports no failure: '
           'a row that cannot fail does not declare allocates'),
          (24, 3, 'convention scalar maps onto a -> T row'),
      ]),
@@ -599,7 +605,7 @@ CHECK_CASES = [
      ]),
     ('ambiguous', 'enum Op(PLUS, MINUS);',
      'enum Op(PLUS, MINUS);\nenum Sign(PLUS);', [
-         (61, 27, 'PLUS is a member of Op, Sign: qualify it'),
+         (61, 21, 'PLUS is a member of Op, Sign: qualify it'),
      ]),
     ('nofield', 'fb: Fb<Binary>)\n',
      'fb: Fb<Binary>, o: Obj)\n', [
@@ -811,7 +817,7 @@ arm py.Send.A split chain(send)
   cf.Exit next
 }
 """)
-        self.assertIn("chain(send): the arm enters a generator by enter_generator "
+        self.assertIn("chain(send): the arm enters a generator by frame.EnterGenerator "
                       "(exit enter ... complete)", self.messages(src))
 
     def test_chain_resume_suspends(self):
@@ -874,7 +880,7 @@ class CheckTests(unittest.TestCase):
     def test_diagnostic_format(self):
         src = CHECK_BASE.replace(", err ^Failed\n", "\n", 1)
         program = rop_check.check([rop_syntax.parse(src, "add.rop"), LAYOUTS, *FACTS])
-        self.assertIn("add.rop:62:3: F.A: call.Leaf @box at add.rop:62 has no edge for err",
+        self.assertIn("add.rop:62:3: F.A: obj.Box at add.rop:62 has no edge for err",
                       [str(d) for d in program.diagnostics])
 
     # Targets, typed facts
@@ -901,7 +907,7 @@ arm py.F.A inline
 }
 """,
          []),
-        ("""leaf @h(%v: B)
+        ("""extern obj.H(%v: B)
   -> O
   effects()
   ensures(result.val.IsObject(result, int))
@@ -909,7 +915,7 @@ arm py.F.A inline
 """,
          [(4, 18, "fact val.IsObject takes no type argument")]),
         # The declaration gives a fact's subjects and type parameter
-        ("""leaf @h(%v: B)
+        ("""extern obj.H(%v: B)
   -> Unit
   effects()
   requires(obj.IsExact(v, long))
@@ -918,7 +924,7 @@ arm py.F.A inline
          [(4, 12, "fact obj.IsExact names a builtin type last"),
           (4, 12, "fact obj.IsExact takes 1 subject, not 2"),
           (4, 12, "fact obj.IsExact(v, long): no operand long")]),
-        ("""leaf @h(%v: B)
+        ("""extern obj.H(%v: B)
   -> Unit
   effects()
   requires(obj.IsExact(), exact(v))
@@ -927,7 +933,7 @@ arm py.F.A inline
          [(4, 12, "fact obj.IsExact names a builtin type last"),
           (4, 12, "fact obj.IsExact takes 1 subject, not 0"),
           (4, 27, "fact exact is not a declared fact (lib/facts.rop)")]),
-        ("""leaf @h(%v: B)
+        ("""extern obj.H(%v: B)
   -> O
   effects()
   ensures(result.obj.IsExact(result, frozenset))
@@ -940,7 +946,7 @@ arm py.F.A inline
 
 point py.F.Done(current, next_head, clear) keep() spent(x) defs(d, e);
 
-leaf @h(%v: B)
+extern obj.H(%v: B)
   -> Maybe<O>
   effects()
   pending;
@@ -952,7 +958,7 @@ arm py.F.A inline
 {
 ^entry:
   %x_v = frame.Use x : B
-  %m = call.Leaf @h(%x_v) : Maybe<O>
+  %m = obj.H %x_v : Maybe<O>
   frame.Publish {e = %m} retire [spent x, old e] at py.F.Done
   cf.Exit next
 }
@@ -963,7 +969,7 @@ arm py.F.A inline
 
 point py.F.Done(current, next_head, clear) keep() spent(x) defs(d);
 
-leaf @h(%v: B)
+extern obj.H(%v: B)
   -> Maybe<O>
   effects()
   pending;
@@ -975,7 +981,7 @@ arm py.F.A inline
 {
 ^entry:
   %x_v = frame.Use x : B
-  %m = call.Leaf @h(%x_v) : Maybe<O>
+  %m = obj.H %x_v : Maybe<O>
   frame.Publish {d = %m} retire [spent x, old d] at py.F.Done
   cf.Exit next
 }
@@ -983,14 +989,14 @@ arm py.F.A inline
          []),
         # Parameter modes: borrows names a linear parameter, spends a source
         # one, and spending takes the source out of its home (writes)
-        ("""leaf @retire_failed_call(%a: Pin, s: Span<Src>, %e: Err)
+        ("""extern own.RetireFailedCall(%a: Pin, s: Span<Src>, %e: Err)
   -> Err
   effects(writes(*), releases)
   borrows(a)
   spends(s)
   pending;
 """, []),
-        ("""leaf @retire_sources(%v: B, s: Src)
+        ("""extern own.RetireSources(%v: B, s: Src)
   -> Unit
   effects(writes(*), releases)
   borrows(v)

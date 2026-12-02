@@ -9,26 +9,26 @@ of an entry come from the arm's declarations, read here:
   object its type and version, and its shape where `obj.ShapeIs` holds.  A
   generic arm logs those of the candidates its adaptation admits, from which
   the compiler picks the candidate to expand (§6.3);
-- the case trail: a call of a leaf that does not adapt the word, with two
+- the case trail: a call of an extern that does not adapt the word, with two
   or more cases that are neither cold nor raises, two of which reach a
   common arm exit, so that the edge to the next word does not tell them
-  apart.  A `cf.Branch` on a field of a leaf's case payload (a recipe
-  that the leaf found at run time, `poly_method`'s) is one too, when its
+  apart.  A `cf.Branch` on a field of an extern's case payload (a recipe
+  that the extern found at run time, `poly_method`'s) is one too, when its
   edges are of that kind: the trace cannot know the field when it
   compiles.  Each such edge writes `IR_LOG_CASE(k)`, `k` numbered per arm
   in block order.
 
-The trace compiler reads the same numbering to settle the leaf's case.
+The trace compiler reads the same numbering to settle the extern's case.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
 
-from rop_catalog import AccessMode, FieldKind, Handle, RowKind, Wrap
+from rop_catalog import AccessMode, FieldKind, Handle, Wrap
 from rop_check import CANDIDATE, Program, group_parts
 from rop_expand import Origin, flatten
 from rop_facts import SHAPE_IS
-from rop_model import (ADAPTS_COUNTER, Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq, Guard,
+from rop_model import (makes_call, ADAPTS_COUNTER, Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq, Guard,
                        HandleType, Let, Name, ScalarType, WrapType, flat_stmts, reachable,
                        successors, term_edges)
 
@@ -308,14 +308,14 @@ def raise_case(program: Program, callee: str, case: str) -> bool:
     return False
 
 
-def is_leaf_call(program: Program, t: object) -> bool:
-    """A call of an opaque leaf that is not adaptation: a leaf that writes
+def is_extern_call(program: Program, t: object) -> bool:
+    """A call of an extern that is not adaptation: an extern that writes
     the word's feedback adapts it, and adaptation is never compiled into a
     trace (jit.md §6.3)"""
     if not isinstance(t, CallTerm):
         return False
     x = program.externs.get(t.callee)
-    return (x is not None and x.kind is RowKind.leaf
+    return (x is not None and makes_call(x)
             and not any(a.mode is AccessMode.write for a in x.contract.feedback))
 
 
@@ -332,11 +332,11 @@ def exits_from(blocks: Mapping[str, Block], label: str) -> set[tuple]:
 
 def payload_params(program: Program, blocks: Mapping[str, Block],
                    order: tuple[str, ...]) -> set[str]:
-    """The block parameters bound to a leaf call's case payload"""
+    """The block parameters bound to an extern call's case payload"""
     out: set[str] = set()
     for label in order:
         t = blocks[label].term
-        if not is_leaf_call(program, t):
+        if not is_extern_call(program, t):
             continue
         result = program.externs[t.callee].result
         cases = {c.name: c for c in result.cases} if isinstance(result, Cases) else {}
@@ -348,7 +348,7 @@ def payload_params(program: Program, blocks: Mapping[str, Block],
 
 
 def payload_field(block: Block, t: Branch, payloads: set[str]) -> bool:
-    """Whether a branch tests a field of a leaf's payload, loaded in its block"""
+    """Whether a branch tests a field of an extern's payload, loaded in its block"""
     if not isinstance(t.cond, Name):
         return False
     for st in block.stmts:
@@ -377,7 +377,7 @@ def trail_edges(program: Program, blocks: Mapping[str, Block],
         t = blocks[label].term
         if isinstance(t, Branch) and payload_field(blocks[label], t, payloads):
             live = [e for e in (t.if_true, t.if_false) if e.freq is not Freq.cold and not e.miss]
-        elif is_leaf_call(program, t):
+        elif is_extern_call(program, t):
             live = [e for e in t.edges
                     if e.freq is not Freq.cold and not e.miss
                     and not raise_case(program, t.callee, e.case)]

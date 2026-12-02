@@ -20,7 +20,7 @@ point py.Raise.Reraised(current, site, pending) keep() spent(args) defs();
 // made and raised (a number is no exception or cause: TypeError).  The
 // operands are spent on every outcome.  Only a bare raise returns 0: the
 // exception is then pending and its RERAISE event is not yet fired.
-leaf @raise_args(%t: Thread, %args: Span<O>)
+extern obj.RaiseArgs(%t: Thread, %args: Span<O>)
   cases(reraised(), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_RaiseArgs as int_zero_ok
@@ -32,7 +32,7 @@ leaf @raise_args(%t: Thread, %args: Span<O>)
 
 // The RERAISE event for the pending exception; the exception stays pending.
 // A callback's failure supersedes it and is not reported.
-leaf @reraise_pending(%t: Thread, %f: Frame, %at: Site)
+extern frame.ReraisePending(%t: Thread, %f: Frame, %at: Site)
   cases(err(%x: Err))
   effects(runs_python, raises)
   c _PyRop_ReraisePending as raised
@@ -48,9 +48,9 @@ arm py.Raise.Throw split
 {
 ^entry:
   %owned = own.Take args : Span<O>
-  call.Leaf @raise_args(%thread, %owned) -> reraised ^Bare, err ^Failed
+  obj.RaiseArgs %thread, %owned -> reraised ^Bare, err ^Failed
 ^Bare:
-  call.Leaf @reraise_pending(%thread, %frame, %site) -> err ^Unwound
+  frame.ReraisePending %thread, %frame, %site -> err ^Unwound
 ^Unwound(%x: Err):
   cf.Exit unwind(py.Raise.Reraised, %x)
 ^Failed(%e: Err):
@@ -69,7 +69,7 @@ point py.Reraise.Origin(current, saved_origin, pending) keep(lasti) spent(exc) d
 
 // The word of the origin: frame->instr_ptr names it, as RERAISE n sets it
 // before it fires its event
-leaf @set_origin(%f: Frame, %x: B)
+extern frame.SetOrigin(%f: Frame, %x: B)
   -> Unit
   effects(writes(Frame.*))
   c _PyRop_SetOrigin as unit
@@ -80,7 +80,7 @@ leaf @set_origin(%f: Frame, %x: B)
               "Writes: the frame's instr_ptr (_PyRop_SetOrigin); no declared field.");
 
 // Closes the owner of one operand with the pending exception set aside
-leaf @retire_failed_operand(%f: Frame, x: Src, %e: Err)
+extern own.RetireFailedOperand(%f: Frame, x: Src, %e: Err)
   -> Err
   effects(writes(Frame.slots), releases(nodrain))
   spends(x)
@@ -99,9 +99,9 @@ arm py.Reraise.Plain(exc: Exception) split select(absent)
 {
 ^entry:
   %exc_v = frame.Use exc : B
-  call.Leaf @restore_exception(%thread, %frame, %site, %exc_v) -> err ^Failed
+  frame.RestoreException %thread, %frame, %site, %exc_v -> err ^Failed
 ^Failed(%x: Err):
-  %saved = call.Leaf @retire_failed_operand(%frame, exc, %x) : Err
+  %saved = own.RetireFailedOperand %frame, exc, %x : Err
   cf.Exit unwind(py.Reraise.Raised, %saved)
 }
 
@@ -112,11 +112,11 @@ arm py.Reraise.Origin(exc: Exception) split select(present)
 {
 ^entry:
   %lasti_v = frame.Use lasti : B
-  call.Leaf @set_origin(%frame, %lasti_v) : Unit
+  frame.SetOrigin %frame, %lasti_v : Unit
   %exc_v = frame.Use exc : B
-  call.Leaf @restore_exception(%thread, %frame, %site, %exc_v) -> err ^Failed
+  frame.RestoreException %thread, %frame, %site, %exc_v -> err ^Failed
 ^Failed(%x: Err):
-  %saved = call.Leaf @retire_failed_operand(%frame, exc, %x) : Err
+  %saved = own.RetireFailedOperand %frame, exc, %x : Err
   cf.Exit unwind(py.Reraise.Origin, %saved)
 }
 
@@ -130,7 +130,7 @@ point py.ExceptEnter.Done(current, next_head, handled) keep() spent(exc) defs(pr
 
 // The previous handled exception, taken out of the thread's exception state
 // (None when there is none), and a new reference to `x` installed
-leaf @swap_handled(%t: Thread, %x: B)
+extern obj.SwapHandled(%t: Thread, %x: B)
   -> O
   effects(reads, writes(Thread.*, Gen.*))
   c _PyRop_SwapHandled as value
@@ -147,7 +147,7 @@ arm py.ExceptEnter.Install(exc: Exception) shared
 {
 ^entry:
   %exc_v = frame.Use exc : B
-  %p = call.Leaf @swap_handled(%thread, %exc_v) : O
+  %p = obj.SwapHandled %thread, %exc_v : O
   %x = own.Take exc : O
   frame.Publish {prev = %p, held = %x} retire [spent exc, old prev, old held] at py.ExceptEnter.Done
   cf.Exit next
@@ -161,7 +161,7 @@ point py.ExceptLeave.Done(current, next_head, handled) keep() spent(saved) defs(
 
 // The saved exception moves into the exception state (None clears it); the
 // exception it displaces is released
-leaf @restore_handled(%t: Thread, %x: O)
+extern obj.RestoreHandled(%t: Thread, %x: O)
   -> Unit
   effects(reads, writes, releases, runs_python)
   c _PyRop_RestoreHandled as unit
@@ -176,7 +176,7 @@ arm py.ExceptLeave.Restore shared
 {
 ^entry:
   %x = own.Take saved : O
-  call.Leaf @restore_handled(%thread, %x) : Unit
+  obj.RestoreHandled %thread, %x : Unit
   frame.Publish {} retire [spent saved] at py.ExceptLeave.Done
   cf.Exit next
 }
@@ -191,7 +191,7 @@ point py.ExceptMatch.Done(current, next_head, clear) keep(exc) spent(pattern) de
 point py.ExceptMatch.Invalid(current, site, pending) keep(exc) spent(pattern) defs();
 
 // A number or a non-class in the pattern is a TypeError
-leaf @check_except_type(%t: Thread, %x: B)
+extern obj.CheckExceptType(%t: Thread, %x: B)
   cases(ok(), err(%e: Err))
   effects(reads, allocates, raises)
   c _PyRop_CheckExceptType as int_zero_ok
@@ -199,7 +199,7 @@ leaf @check_except_type(%t: Thread, %x: B)
     review: "ceval.c _PyEval_CheckExceptTypeValidValue.",
     contract: "Reads the pattern's home; TypeError, no Python.");
 
-leaf @exception_matches(%e: B, %p: B)
+extern obj.ExceptionMatches(%e: B, %p: B)
   -> Bool
   effects(reads)
   c _PyRop_ExceptionMatches as bool
@@ -215,15 +215,15 @@ arm py.ExceptMatch.Match shared
 {
 ^entry:
   %pattern_v = frame.Use pattern : B
-  call.Leaf @check_except_type(%thread, %pattern_v) -> ok ^Checked, cold err ^Invalid
+  obj.CheckExceptType %thread, %pattern_v -> ok ^Checked, cold err ^Invalid
 ^Checked:
   %exc_v = frame.Use exc : B
-  %m = call.Leaf @exception_matches(%exc_v, %pattern_v) : Bool
+  %m = obj.ExceptionMatches %exc_v, %pattern_v : Bool
   %r = val.TruthObject %m, false : O
   frame.Publish {dst = %r} retire [spent pattern, old dst] at py.ExceptMatch.Done
   cf.Exit next
 ^Invalid(%e: Err):
-  %saved = call.Leaf @retire_failed_operand(%frame, pattern, %e) : Err
+  %saved = own.RetireFailedOperand %frame, pattern, %e : Err
   cf.Raise py.ExceptMatch.Invalid, %saved
 }
 
@@ -238,7 +238,7 @@ point py.ExceptGroupMatch.Done(current, next_head, handled) keep() spent(exc, pa
 
 point py.ExceptGroupMatch.Failed(current, site, pending) keep() spent(exc, pattern) defs();
 
-leaf @check_except_star_type(%t: Thread, %x: B)
+extern obj.CheckExceptStarType(%t: Thread, %x: B)
   cases(ok(), err(%e: Err))
   effects(reads, allocates, raises)
   c _PyRop_CheckExceptStarType as int_zero_ok
@@ -249,7 +249,7 @@ leaf @check_except_star_type(%t: Thread, %x: B)
 // The split: the match and the rest, both new owners.  A match that is not
 // None becomes the handled exception.  The exception and the pattern are
 // closed on both outcomes.
-leaf @group_match(%t: Thread, %f: Frame, %exc: O, %pattern: O)
+extern obj.GroupMatch(%t: Thread, %f: Frame, %exc: O, %pattern: O)
   cases(ok(%match: O, %rest: O), err(%e: Err))
   effects(reads, writes, releases, runs_python, raises)
   c _PyRop_GroupMatch as value_out_or_null
@@ -265,18 +265,18 @@ arm py.ExceptGroupMatch.Split split
 {
 ^entry:
   %pattern_v = frame.Use pattern : B
-  call.Leaf @check_except_star_type(%thread, %pattern_v) -> ok ^Checked, cold err ^Invalid
+  obj.CheckExceptStarType %thread, %pattern_v -> ok ^Checked, cold err ^Invalid
 ^Checked:
   %owned_exc = own.Take exc : O
   %owned_pattern = own.Take pattern : O
-  call.Leaf @group_match(%thread, %frame, %owned_exc, %owned_pattern) -> ok ^Done, cold err ^Failed
+  obj.GroupMatch %thread, %frame, %owned_exc, %owned_pattern -> ok ^Done, cold err ^Failed
 ^Done(%m: O, %r: O):
   frame.Publish {rest = %r, match = %m} retire [old rest, old match] at py.ExceptGroupMatch.Done
   cf.Exit next
 ^Failed(%e: Err):
   cf.Raise py.ExceptGroupMatch.Failed, %e
 ^Invalid(%ie: Err):
-  %first = call.Leaf @retire_failed_operand(%frame, pattern, %ie) : Err
-  %second = call.Leaf @retire_failed_operand(%frame, exc, %first) : Err
+  %first = own.RetireFailedOperand %frame, pattern, %ie : Err
+  %second = own.RetireFailedOperand %frame, exc, %first : Err
   cf.Raise py.ExceptGroupMatch.Failed, %second
 }

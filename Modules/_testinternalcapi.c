@@ -47,6 +47,7 @@
 #include "pycore_pylifecycle.h"   // _PyInterpreterConfig_InitFromDict()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_regcfg.h"        // _PyRegPass_SetKeepAcrossCode()
+#include "pycore_rop_bind.h"      // _PyRop_BindingNamed()
 #include "pycore_runtime_structs.h" // _PY_NSMALLPOSINTS
 #include "pycore_unicodeobject.h" // _PyUnicode_TransformDecimalAndSpaceToASCII()
 #include "pycore_value.h"         // _PyValue_RecheckHome()
@@ -4296,6 +4297,38 @@ pyvalue_append_box(PyObject *self, PyObject *args)
     Py_RETURN_NONE;
 }
 
+/* call_binding(name, *args): run the bound body of the builtin function
+ * name (Python/bltinmodule.rop) on args, as call.Bound<n> does: (0, value)
+ * when it computes the value, (1, None) when it refuses, which leaves the
+ * generic call to compute the language's answer. */
+static PyObject *
+call_binding(PyObject *self, PyObject *args)
+{
+    const char *name;
+    PyObject *x = NULL, *y = NULL;
+    if (!PyArg_ParseTuple(args, "s|OO", &name, &x, &y)) {
+        return NULL;
+    }
+    int nargs = (x != NULL) + (y != NULL);
+    const _PyRopBinding *b = _PyRop_BindingNamed(name);
+    if (b == NULL || b->arity != nargs) {
+        PyErr_Format(PyExc_ValueError, "%s has no binding of %d arguments", name, nargs);
+        return NULL;
+    }
+    PyValue out = PyValue_NULL;
+    int status = nargs == 1
+        ? _PyRop_CallBound1(b, PyValue_FromObjectBorrow(x), &out)
+        : _PyRop_CallBound2(b, PyValue_FromObjectBorrow(x), PyValue_FromObjectBorrow(y), &out);
+    if (status == _PyRop_BOUND_REFUSED) {
+        return Py_BuildValue("(iO)", status, Py_None);
+    }
+    PyObject *value = _PyValue_AsObjectStealAt(out, BOX_SITE_TEST);
+    if (value == NULL) {
+        return NULL;
+    }
+    return Py_BuildValue("(iN)", status, value);
+}
+
 /* Value API packet V1 (pyjit/design/value-api.md): entry primitives and
  * value format conversions. */
 
@@ -6271,6 +6304,7 @@ static PyMethodDef module_functions[] = {
     {"pyvalue_home_violations", pyvalue_home_violations, METH_NOARGS, NULL},
     {"pyvalue_home_violation_sites", pyvalue_home_violation_sites, METH_NOARGS, NULL},
     {"pyvalue_append_box", pyvalue_append_box, METH_VARARGS, NULL},
+    {"call_binding", call_binding, METH_VARARGS, NULL},
     {"pyvalue_from_object_borrow_inline", pyvalue_from_object_borrow_inline, METH_O, NULL},
     {"pyvalue_from_object_known", pyvalue_from_object_known, METH_O, NULL},
     {"pyvalue_entry_null", pyvalue_entry_null, METH_NOARGS, NULL},

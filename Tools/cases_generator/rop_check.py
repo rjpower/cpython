@@ -706,13 +706,20 @@ def load(paths: Iterable[Path]) -> Program:
             files.append(rop_syntax.parse_file(path))
         except RopError as e:
             return Program((), {}, {}, {}, {}, {}, {}, {}, {}, (e.diagnostic,))
+    return load_files(files)
+
+
+def load_files(files: list[SourceFile]) -> Program:
+    """Check parsed files, with the binding macros of their module files"""
     # The module files' binding macros join the program as parsed source
     try:
         bound, texts = rop_bind.binding_source(tuple(files))
         bindings = [rop_syntax.parse(text, name) for name, text in texts]
     except RopError as e:
         return Program((), {}, {}, {}, {}, {}, {}, {}, {}, (e.diagnostic,))
-    return replace(check(files + bindings), bound=bound)
+    program = check(files + bindings)
+    return replace(program, bound=bound,
+                   diagnostics=program.diagnostics + rop_bind.effects_within(program, bound))
 
 
 def collect(c: Checker) -> None:

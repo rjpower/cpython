@@ -974,11 +974,11 @@ def appending_calls(n, h, out):
     return total
 
 def python_calls(n, h, items):
-    # len() of a list here is a call that may run Python (PYTHON)
+    # sum() of a list here is a call that may run Python (PYTHON)
     total = 0
     for i in range(n):
         a = h.x
-        k = len(items)
+        k = sum(items)
         b = h.x
         total += a + b + k
     return total
@@ -1075,12 +1075,12 @@ class ReentryClassTests(unittest.TestCase):
 
     def test_a_python_call_flushes_tests_the_queue_and_kills_facts(self):
         out = self.probe("python_calls, 30, Holder(2), [1, 2]")
-        self.assertEqual(out["result"], 30 * 6)
+        self.assertEqual(out["result"], 30 * 7)
         dump = out["trace"]
         self.assertIn(0, flushes(dump))
-        line = next(body for head, body in loop_lines(dump) if "Call.Len" in head)
+        line = next(body for head, body in loop_lines(dump) if "Call.BuiltinFast" in head)
         text = "; ".join(line)
-        call = text.index("call.Len")
+        call = text.index("call.BuiltinValues")
         self.assertIn("trace.Flush [", text[:call])
         # The queue's test, whose exit drains, in place of a drain call; then
         # the frame's disturbed guard, both through the continuation

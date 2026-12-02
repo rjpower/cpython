@@ -26,7 +26,7 @@ SPECIALIZED = {
 
 
 def program():
-    return rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+    return rop_verify.load(rop_check.source_files())
 
 
 def cases_text(p) -> str:

@@ -110,7 +110,8 @@ def exact_tests(files: tuple[SourceFile, ...]) -> dict[BuiltinType, str]:
     for f in files:
         for d in f.decls:
             if (isinstance(d, Macro) and d.test_decides and len(d.test) == 1
-                    and len(d.params) == 1 and d.test[0].fact == "obj.IsExact"
+                    and len(d.params) == 1 and d.params[0].type == B
+                    and d.test[0].fact == "obj.IsExact"
                     and d.test[0].type_arg is not None and d.free_threaded is None):
                 out.setdefault(d.test[0].type_arg, d.name)
     return out
@@ -222,6 +223,23 @@ def binding_source(files: tuple[SourceFile, ...]) -> tuple[tuple[BoundFunction, 
         by_module.setdefault(b.module, []).append(binding_text(b, target, exact))
     return bound, [(f"<bindings of {m}>", f"module {m};\n\n" + "\n".join(texts))
                    for m, texts in by_module.items()]
+
+
+def effects_within(program, bound: tuple[BoundFunction, ...]) -> tuple[Diagnostic, ...]:
+    """A diagnostic for each binding macro whose effects call.Bound<n>, which
+    runs it, does not declare: the arm's contract covers the body"""
+    out = []
+    for b in bound:
+        macro = program.macros.get(b.macro)
+        op = program.externs.get(BOUND_OPS[b.arity])
+        if macro is None or op is None:
+            continue
+        extra = macro.contract.effect_set - op.contract.effect_set
+        if extra:
+            out.append(Diagnostic(b.bind.span, b.bind.name,
+                                  f"{b.macro} declares {', '.join(sorted(e.value for e in extra))}"
+                                  f", which {op.name} does not"))
+    return tuple(out)
 
 
 def bound_variant(arm: Arm, b: BoundFunction) -> Arm | None:

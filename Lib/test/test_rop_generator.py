@@ -37,7 +37,7 @@ ROOT = Path(test_tools.basepath)
 
 
 def products() -> "rop_generator.Products":
-    program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+    program = rop_verify.load(rop_check.source_files())
     assert not program.diagnostics
     numbers = rop_generator.number_arms(program)
     return rop_generator.lower_all(program, numbers)
@@ -740,8 +740,7 @@ class PathLogTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(
-            sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        cls.program = rop_verify.load(rop_check.source_files())
         assert not cls.program.diagnostics
 
     def logged(self, arm):
@@ -859,7 +858,7 @@ class FrameTransitionTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        cls.program = rop_verify.load(rop_check.source_files())
 
     def test_every_enter_runs_the_links(self):
         enters = 0
@@ -1088,8 +1087,7 @@ class HomeStateTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(
-            sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        cls.program = rop_verify.load(rop_check.source_files())
         assert not cls.program.diagnostics
 
     def states(self, family):
@@ -1618,7 +1616,7 @@ class InverseTests(unittest.TestCase):
         self.assertEqual(entries["val.Box"].inverses, ())
 
     def test_the_numeric_rows_declare_their_inverses(self):
-        program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        program = rop_verify.load(rop_check.source_files())
         entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
         self.assertEqual(entries["val.IntScaled"].inverses, (("val.FromIntScaled", None, None),))
         self.assertEqual(entries["val.AsDouble"].inverses,
@@ -1713,7 +1711,7 @@ class VersionedFactTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        cls.program = rop_verify.load(rop_check.source_files())
 
     def test_its_kill_set_is_what_it_reads(self):
         for fact in ("obj.IterSelf", "obj.IterByIndex", "obj.HasIternextValue"):
@@ -1768,7 +1766,7 @@ class HasLengthTests(unittest.TestCase):
                                 "%same = arith.Ne %size, %n : Bool")))
 
     def test_the_log_selects_by_the_type_only(self):
-        program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        program = rop_verify.load(rop_check.source_files())
         F = rop_trace_ops.Fact
         for arm, ty in (("Unpack.Tuple", "PyTuple_Type"), ("Unpack.List", "PyList_Type")):
             with self.subTest(arm=arm):
@@ -2495,7 +2493,7 @@ class TestDecidesTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        cls.program = rop_verify.load(rop_check.source_files())
         assert not cls.program.diagnostics
         cls.entries = {e.name: e for e in rop_trace_ops.table(cls.program)[0]}
 
@@ -2552,7 +2550,7 @@ class TraceOpNamesTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        program = rop_verify.load(rop_check.source_files())
         assert not program.diagnostics
         cls.program = program
         cls.entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
@@ -2744,7 +2742,7 @@ class TraceCallTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        program = rop_verify.load(rop_check.source_files())
         assert not program.diagnostics
         cls.program = program
         entries, cls.calls, cls.refused = rop_trace_ops.table(program)

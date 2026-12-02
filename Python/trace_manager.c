@@ -472,12 +472,12 @@ backed_off(int32_t threshold)
 }
 
 int
-_PyTrace_TreeFailure(PyInterpreterState *interp, _PyCompiledTrace *root)
+_PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *root)
 {
-    if (++root->window_failures < _PyTRACE_THRASH_WINDOW) {
+    if (++root->window_exits < _PyTRACE_THRASH_WINDOW) {
         return 0;
     }
-    root->window_failures = 0;
+    root->window_exits = 0;
     if (root->iterations == NULL) {
         return 0;
     }

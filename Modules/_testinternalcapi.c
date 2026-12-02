@@ -5995,11 +5995,10 @@ side_trace_info(_PyTrace *t)
     for (uint32_t e = 0; exits != NULL && e < ct->nexits; e++) {
         const _PyTraceExitInfo *x = &ct->exits[e];
         PyObject *item = Py_BuildValue(
-            "{sIsisKsOsisisOsO}", "word", x->word, "kind", (int)x->kind,
+            "{sIsisKsOsisisO}", "word", x->word, "kind", (int)x->kind,
             "count", (unsigned long long)x->count, "linked", x->link ? Py_True : Py_False,
             "side_count", (int)x->side_count, "aborts", (int)x->side_aborts,
-            "end", x->end ? Py_True : Py_False,
-            "loop_exit", x->loop_exit ? Py_True : Py_False);
+            "end", x->end ? Py_True : Py_False);
         if (item == NULL) {
             Py_CLEAR(exits);
             break;

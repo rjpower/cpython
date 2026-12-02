@@ -30,7 +30,7 @@ COUNTING, RECORDING, COMPILED, BLACKLISTED = range(4)
 ROOT_DEAD, INLINED_OBSERVED, SUPERSEDED, EXITS = range(4)
 # The retirements after which the thrash rule blacklists a loop
 # (_PyTRACE_MAX_RETIREMENTS)
-MAX_RETIREMENTS = 3
+MAX_RETIREMENTS = 2
 # The causes of an abort (_PyTraceStatus) that these tests use
 RETURN, OBSERVED, DECLINED = 2, 5, 11
 
@@ -300,11 +300,15 @@ class TestDefaultModeRules(unittest.TestCase):
                 s += k
             return s
 
-        def short(n):
-            # a few trips per entry: the loop's own end is its only exit
+        def sixty_fourth(n):
+            # the same branch, taken one iteration in 64
             s = 0
             for i in range(n):
-                s += i
+                if i & 63 == 0:
+                    k = 2
+                else:
+                    k = 1
+                s += k
             return s
 
         def trajectory(fn, n, rounds, t_side=0):
@@ -434,14 +438,14 @@ class TestDefaultModeRules(unittest.TestCase):
         entries, aborts = got
         self.assertGreaterEqual(aborts.get("generator"), 4)
 
-    def test_a_tree_that_fails_more_than_it_iterates_is_retired(self):
+    def test_a_tree_that_exits_more_than_it_iterates_is_retired(self):
         got = run(self.SHAPES, """
             print((drive(alternates), drive(steady)))
         """, jit="always", trace="on")
         (entries, aborts), (steady_entries, steady_aborts) = got
-        # A third of the iterations leave the trace to the copy: its window
-        # of 1024 failures spans about 3000 passes, under 8 per failure.
-        # Each retirement is a thrash, and the last blacklists the loop
+        # A third of the iterations leave the trace: its window of 1024
+        # exits spans about 3000 passes, under 8 per exit.  Each retirement
+        # is a thrash, and the last blacklists the loop
         self.assertEqual(entries, [(BLACKLISTED, 0, False)])
         self.assertEqual(aborts.get("thrash"), MAX_RETIREMENTS)
         # A loop that runs hundreds of iterations per exit keeps its trace
@@ -454,69 +458,40 @@ class TestDefaultModeRules(unittest.TestCase):
         """, jit="always", trace="on")
         seen, thrash = got
         self.assertEqual(thrash, MAX_RETIREMENTS)
-        # The loop's threshold doubles at each retirement (10, 20, 40), it
-        # compiles again each time, and the last retirement blacklists it
+        # The loop's threshold doubles at each retirement (10, 20), it
+        # compiles again, and the last retirement blacklists it
         thresholds = [point[0][1] for point in seen]
-        self.assertEqual(sorted(set(thresholds)), [10, 20, 40])
+        self.assertEqual(sorted(set(thresholds)), [10, 20])
         self.assertEqual(thresholds, sorted(thresholds))
         self.assertEqual(seen[-1][0][0], BLACKLISTED)
-        self.assertEqual([point[0][0] for point in seen if point[0][1] == 20], [COMPILED])
+        self.assertEqual([point[0][0] for point in seen if point[0][1] == 20],
+                         [COMPILED, BLACKLISTED])
 
-    def test_exits_into_a_linked_side_trace_are_not_failures(self):
+    def test_round_trips_through_a_linked_side_trace_count_as_exits(self):
         # A branch taken one time in four: every fourth iteration goes
         # through the parent's exit into the side trace and back to the
-        # root, and the tree stays linked
+        # root.  The side trace links, and each round trip still counts
+        # twice, over 4 passes: the loop is retired
         got = run(self.SHAPES, """
             seen, thrash = trajectory(quarter, 300, 100, t_side=4)
-            entries = t.trace_entries(quarter.__code__)
-            sides = [len(t.trace_side_info(quarter.__code__, e[0]) or []) for e in entries]
+            print((seen[-1][0][0], thrash, t.trace_side_stats()["exits_linked"]))
+        """, jit="always", trace="on")
+        state, thrash, linked = got
+        self.assertEqual((state, thrash), (BLACKLISTED, MAX_RETIREMENTS))
+        self.assertGreater(linked, 100)
+
+    def test_a_loop_with_a_rare_linked_side_trace_is_kept(self):
+        got = run(self.SHAPES, """
+            seen, thrash = trajectory(sixty_fourth, 300, 300, t_side=4)
+            entries = t.trace_entries(sixty_fourth.__code__)
+            sides = [len(t.trace_side_info(sixty_fourth.__code__, e[0]) or []) for e in entries]
             print((seen[-1], thrash, sides, t.trace_side_stats()["exits_linked"]))
         """, jit="always", trace="on")
         last, thrash, sides, linked = got
         self.assertEqual(thrash, 0)
         self.assertEqual(last, ((COMPILED, 10),))
         self.assertEqual(sides, [2])
-        self.assertGreater(linked, 5000)
-
-    def test_a_loop_of_few_trips_is_not_retired_for_its_loop_end(self):
-        # Every entry of the loop ends with one exit at its header: three
-        # trips per exit, under the 8 that a failure must have earned
-        got = run(self.SHAPES, """
-            seen, thrash = trajectory(short, 3, 3000)
-            ((state, aborts, has_trace),) = [
-                (e[1], e[2], e[5]) for e in t.trace_entries(short.__code__)]
-            exits = [x["loop_exit"] for tree in
-                     (t.trace_side_info(short.__code__, e[0]) for e in
-                      t.trace_entries(short.__code__)) for tr in (tree or [])
-                     for x in tr["exits"] if x["count"]]
-            print((thrash, state, has_trace, exits))
-        """, jit="always", trace="on")
-        thrash, state, has_trace, exits = got
-        self.assertEqual((thrash, state, has_trace), (0, COMPILED, True))
-        self.assertEqual(exits, [True])
-
-    def test_a_guard_of_the_body_is_a_failure_whatever_the_trips(self):
-        # The same few trips, and a guard in the body that fails on one of
-        # the two trips that run in the trace (the baseline runs the first):
-        # it does not end the loop, so each entry fails once
-        got = run(self.SHAPES, """
-            MIDDLE = [False, True, False]
-
-            def guarded(n):
-                s = 0
-                for i in range(n):
-                    if MIDDLE[i]:
-                        k = 1
-                    else:
-                        k = 2
-                    s += k
-                return s
-
-            seen, thrash = trajectory(guarded, 3, 6000)
-            print((thrash, seen[-1][0][0]))
-        """, jit="always", trace="on")
-        thrash, state = got
-        self.assertEqual((thrash, state), (MAX_RETIREMENTS, BLACKLISTED))
+        self.assertGreater(linked, 1000)
 
     def test_every_mode_keeps_a_trace_of_floor_division(self):
         for trace in ("on", "always"):

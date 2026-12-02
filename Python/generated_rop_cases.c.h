@@ -1759,7 +1759,8 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     int32_t enter_left;
     goto rop_Call_Generic_Python;
     rop_Call_Generic_Python:
-    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPython", _PyRop_PushPython(tstate, frame, home_fn, this_instr));
+    ret1 = _PyRop_Extern(0, "call.PushPython", _PyRop_PushPython(tstate, frame, home_fn, this_instr));
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 == NULL)) {
         goto rop_Call_Generic_Failed;
     }
@@ -2556,7 +2557,8 @@ IR_OUTLINED_FN(Out_CallKw_Generic_Python) {
     int32_t enter_left;
     goto rop_CallKw_Generic_Python;
     rop_CallKw_Generic_Python:
-    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPython", _PyRop_PushPython(tstate, frame, home_fn, this_instr));
+    ret1 = _PyRop_Extern(0, "call.PushPython", _PyRop_PushPython(tstate, frame, home_fn, this_instr));
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 == NULL)) {
         goto rop_CallKw_Generic_Failed;
     }
@@ -19642,7 +19644,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             }
             goto rop_Call_BoundGeneral_Created;
             rop_Call_BoundGeneral_Python:
-            ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPython", _PyRop_PushPython(tstate, frame, home_fn, this_instr));
+            ret1 = _PyRop_Extern(0, "call.PushPython", _PyRop_PushPython(tstate, frame, home_fn, this_instr));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 == NULL)) {
                 goto rop_Call_BoundGeneral_Failed;
             }
@@ -21598,7 +21601,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             if (Py_UNLIKELY(!(method_version))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
-            ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPython", _PyRop_PushPython(tstate, frame, home_fn, this_instr));
+            ret1 = _PyRop_Extern(0, "call.PushPython", _PyRop_PushPython(tstate, frame, home_fn, this_instr));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret1 == NULL)) {
                 goto rop_CallKw_BoundMethod_Failed;
             }

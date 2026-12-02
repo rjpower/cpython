@@ -512,7 +512,8 @@ class EachTests(unittest.TestCase):
         self.assertIn("for (k = 0; k < (Py_ssize_t)(3); k++) {", c)
         self.assertIn("for (m = k; m < (Py_ssize_t)(3); m++) {", c)
         self.assertIn("j = ((size_t)(k) + (size_t)(m));", c)
-        self.assertIn("TOUCH(j);", c)
+        # Each extern call runs inside its honesty scope (a bare call outside assert builds)
+        self.assertIn('"obj.Touch", TOUCH(j));', c)
 
     def test_body_names_stay_in_the_loop(self):
         src = LOOP.replace("  frame.Publish {} retire []",
@@ -1009,7 +1010,7 @@ class AllocatorSetsTests(unittest.TestCase):
         # The items move straight into the tuple, from the span's homes
         self.assertRegex(c, r"_PyEval_rop_take_items\(&span\d+, "
                             r"&\(\(PyTupleObject \*\)\(build_tuple1_tv\)\)->ob_item\[0\]\);")
-        self.assertIn("_PyRop_TupleTrack(build_tuple1_tv);", c)
+        self.assertIn('"obj.TupleTrack", _PyRop_TupleTrack(build_tuple1_tv));', c)
         self.assertNotIn("for (", c)
 
     def test_size_unset_without_sets(self):

@@ -370,7 +370,7 @@ extern call.PythonTarget(%t: Thread, %f: Frame, %fn: B, a: Args)
 // (defaults, *args, **kwargs); the operands move or are counted
 extern call.PushPython(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
-  effects(reads, writes(Frame.*, Thread.*, BindPlan.*, Code.*), allocates, raises)
+  effects(runs_python, reads, writes(Frame.*, Thread.*, BindPlan.*, Code.*), allocates, raises)
   spends(fn, a)
   c _PyRop_PushPython as pointer_or_raised
   evidence(
@@ -379,7 +379,8 @@ extern call.PushPython(%t: Thread, %f: Frame, fn: Src, a: Args)
             "closed with the exception set aside.",
     contract: "The child is current on return and the method operand of an expanded bound method"
               "was released with it current, as the old call did; its finalizer is queued.  A"
-              "binding error raises."
+              "binding error raises.  Binding a keyword default compares keys, which can run a"
+              "key's __eq__ (test_value_borrowing.test_kwdefaults_replaced_during_lookup)."
               "Writes: the caller's return_slot, return_pc and operand homes, the child frame, the thread's frame chain and arena, exec->call_plan (_PyBindPlan_ForCall) and a first-use lowering of the code (_PyCode_GetExec); Frame, Thread and Code fields beyond the declared ones are covered by the whole layout.");
 
 // The vectorcall of a native callee (or of anything call_native is given) on

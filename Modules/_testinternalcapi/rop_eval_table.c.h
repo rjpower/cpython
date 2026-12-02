@@ -750,7 +750,7 @@ static int rop_leaf_33(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_34(const uint64_t *in, uint64_t *out)
 {
-    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPython", _PyRop_PushPython((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue *)(uintptr_t)in[2], (const _PyIRWord *)(uintptr_t)in[3]));
+    _PyInterpreterFrame * r = _PyRop_Extern(0, "call.PushPython", _PyRop_PushPython((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue *)(uintptr_t)in[2], (const _PyIRWord *)(uintptr_t)in[3]));
     if (r != NULL) {
         out[0] = (uint64_t)(uintptr_t)(r);
         return 0;

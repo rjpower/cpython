@@ -10,6 +10,12 @@
    replaced.  trace.Loop drops what the loads know: a store later in the
    body changes a field for the next iteration.
 
+   A store that gives the field's old owner, where the trace knows the
+   load (borrowed or uncounted) the field still holds, names it as its
+   keeper: its
+   result is the load's word with the field's count (FACTS, ROOTS), which
+   pass 7 checks.
+
    Tracing is compiled out where the JIT is not supported. */
 
 #include "Python.h"
@@ -198,6 +204,24 @@ _PyTraceRule_InitField(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *arg
     }
     /* The allocator row's size operand: the first, whatever its name */
     return _PyTraceIR_Operands(ir, o)[0];
+}
+
+void
+_PyTraceMem_OldValue(_PyTraceEmitter *em, _PyTraceRef k)
+{
+    _PyTraceIns *ins = &em->ir->ins[k];
+    if (!(em->passes & _PyTRACE_PASS_FORWARD) || ins->op != _PyTRACE_OP_obj_StoreField ||
+        ins->rep != _PyTRACE_REP_WORD || ins->own != _PyTRACE_OWN_OWNED ||
+        ins->keeper != _PyTRACE_NO_REF ||
+        !_PyTrace_Fields[ins->field].owned) {
+        return;
+    }
+    _PyTraceAccess a = _PyTraceIR_Access(em->ir, k);
+    int stored = 0;
+    _PyTraceRef v = mem_lookup(em, &a, &stored);
+    if (v != _PyTRACE_NO_REF && !stored && em->ir->ins[v].op == _PyTRACE_OP_obj_LoadField) {
+        ins->keeper = v;
+    }
 }
 
 int

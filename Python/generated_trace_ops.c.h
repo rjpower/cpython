@@ -5924,6 +5924,7 @@ const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {
     [_PyTRACE_FACT_ITER_SELF] = {"obj.IterSelf", (1 << _PyTRACE_FACT_OBJECT) | (1 << _PyTRACE_FACT_PRESENT) | (1 << _PyTRACE_FACT_ITER_SELF), NULL, 1, _PyTRACE_OP_leaf_iter_self},
     [_PyTRACE_FACT_ITER_BY_INDEX] = {"obj.IterByIndex", (1 << _PyTRACE_FACT_OBJECT) | (1 << _PyTRACE_FACT_PRESENT) | (1 << _PyTRACE_FACT_ITER_BY_INDEX), NULL, 1, _PyTRACE_OP_leaf_iter_by_index},
     [_PyTRACE_FACT_HAS_ITERNEXT_VALUE] = {"obj.HasIternextValue", (1 << _PyTRACE_FACT_OBJECT) | (1 << _PyTRACE_FACT_PRESENT) | (1 << _PyTRACE_FACT_HAS_ITERNEXT_VALUE), NULL, 1, _PyTRACE_OP_leaf_has_iternext_value},
+    [_PyTRACE_FACT_COUNTED] = {"counted", (1 << _PyTRACE_FACT_OBJECT) | (1 << _PyTRACE_FACT_PRESENT) | (1 << _PyTRACE_FACT_COUNTED), NULL, 0, 0},
 };
 
 /* What obj.IsExact(v, T) implies of the types where it is more than

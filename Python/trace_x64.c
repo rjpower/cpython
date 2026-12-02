@@ -1231,15 +1231,56 @@ count_op(compiler *c, int digit, int r)
     mem(c, digit, r, NO_INDEX, 1, REFCNT_OFFSET);
 }
 
-/* Jump to label unless word r owns a count: NULL, inline, immortal */
-static void
-skip_uncounted(compiler *c, int r, int label)
+/* What the lowering of a count of word v tests, by v's facts where it is
+ * lowered (jit.md 4.7): nothing to count (uncounted), a bare count (an
+ * object word with its tag bits clear), the immortal tag bit (an object),
+ * or NULL and every tag bit (unknown) */
+typedef enum {
+    COUNT_NONE,
+    COUNT_BARE,
+    COUNT_TAG,
+    COUNT_ANY,
+} count_test;
+
+static count_test
+count_test_of(compiler *c, _PyTraceRef v)
 {
-    rr(c, 0x85, r, r);                        // test r, r
-    jcc(c, CC_E, label);
-    mov_imm(c, R11, (int64_t)Py_OWNED_MASK);
-    rr(c, 0x85, R11, r);                      // test r, r11
-    jcc(c, CC_NE, label);
+    if (uncounted(c, v)) {
+        return COUNT_NONE;
+    }
+    if (_PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_COUNTED), c->at)) {
+        return COUNT_BARE;
+    }
+    if (_PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT), c->at)) {
+        return COUNT_TAG;
+    }
+    return COUNT_ANY;
+}
+
+/* Jump to label unless word r owns a count, testing what t leaves open */
+static void
+skip_uncounted(compiler *c, count_test t, int r, int label)
+{
+    switch (t) {
+        case COUNT_NONE:
+        case COUNT_BARE:
+            return;
+        case COUNT_TAG:
+            /* An object word owns a count unless it has the immortal tag */
+            rex(c, 0, 0, 0, r, 1);
+            byte(c, 0xF6);                    // test r8, Py_TAG_REFCNT
+            modrm_rr(c, 0, r);
+            byte(c, Py_TAG_REFCNT);
+            jcc(c, CC_NE, label);
+            return;
+        case COUNT_ANY:
+            rr(c, 0x85, r, r);                // test r, r
+            jcc(c, CC_E, label);
+            mov_imm(c, R11, (int64_t)Py_OWNED_MASK);
+            rr(c, 0x85, R11, r);              // test r, r11
+            jcc(c, CC_NE, label);
+            return;
+    }
 }
 
 /* Save the caller-saved registers around a cold call, in the exit state */
@@ -1283,7 +1324,7 @@ lower_dup(compiler *c, _PyTraceRef k, _PyTraceRef v)
         mov_rr(c, dst, RAX);
 #else
         int done = new_label(c);
-        skip_uncounted(c, dst, done);
+        skip_uncounted(c, count_test_of(c, v), dst, done);
         count_op(c, 0, dst);
         bind(c, done);
 #endif
@@ -1310,7 +1351,7 @@ lower_close(compiler *c, const _PyTraceIns *ins, _PyTraceRef v)
     int r = use_gpr(c, v, R10);
     int done = new_label(c);
     int cold = new_label(c);
-    skip_uncounted(c, r, done);
+    skip_uncounted(c, count_test_of(c, v), r, done);
     count_op(c, 1, r);
     jcc(c, CC_E, cold);
     bind(c, done);

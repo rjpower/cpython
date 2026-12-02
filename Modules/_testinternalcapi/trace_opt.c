@@ -64,8 +64,11 @@ replay(const _PyTraceIR *ir, unsigned passes, _PyTraceOptStats *stats)
                 for (uint32_t h = 0; h < snap->nhomes; h++) {
                     homes[h] = ir->homes[snap->homes + h];
                     homes[h].value = to[homes[h].value];
+                    /* A counted home of an owner stays counted */
                     if (homes[h].restore != _PyTRACE_RESTORE_KEEP &&
-                        homes[h].value < out->nins) {
+                        homes[h].value < out->nins &&
+                        !(homes[h].restore == _PyTRACE_RESTORE_DUP &&
+                          out->ins[homes[h].value].own == _PyTRACE_OWN_OWNED)) {
                         homes[h].restore = _PyTraceIR_RestoreOf(out, homes[h].value);
                     }
                 }
@@ -141,7 +144,8 @@ describe_snap(const _PyTraceIR *ir, uint32_t i)
     }
     for (uint32_t h = 0; h < s->nhomes; h++) {
         const _PyTraceHome *home = &ir->homes[s->homes + h];
-        PyObject *t = Py_BuildValue("(iii)", home->slot, home->value, home->frame);
+        PyObject *t = Py_BuildValue("(iiis)", home->slot, home->value, home->frame,
+                                    _PyTestCapi_TraceRestores[home->restore]);
         if (t == NULL) {
             Py_DECREF(homes);
             return NULL;

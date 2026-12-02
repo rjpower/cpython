@@ -17,6 +17,9 @@ flowchart LR
     verify --> backend[allocation and code<br>trace_backend.c, trace_alloc.c, trace_x64.c]
 ```
 
+Pass 7 is the verifier's check that borrows and counts agree on every path
+(`Python/trace_verify.c`).
+
 ## The IR's units
 
 **Instructions and values.**  A trace is a sequence of instructions in SSA
@@ -130,7 +133,7 @@ while (_PyTraceUses_Next(&it, &u)) {
 
 `_PyTRACE_USES_OPERANDS` or `_PyTRACE_USES_SNAPSHOT` restricts the walk,
 and `_PyTraceUses_Snap()` walks one snapshot.  Naming, refcount pairing,
-dead code, compaction, allocation, use counts, the verifier and pass 7 all
+dead code, compaction, allocation, use counts, the verifier and borrow check all
 use it, so a new kind of reference is added to the walker once and every
 consumer sees it.
 
@@ -259,7 +262,7 @@ counts the answers admitted.
 Exits of either copy resume at the same word with their own snapshots; a
 side trace grows from either and links to the root's start.  A peeled
 trace counts its first pass of the header at its entry, so the thrash rule
-counts passes as before.  A loop whose first walk emits more than
+counts passes the same way.  A loop whose first walk emits more than
 `_PyTRACE_PEEL_MAX_INS` instructions is not peeled: peeling doubles the
 emitted iteration, and the cap bounds the code a long iteration costs.
 
@@ -381,7 +384,7 @@ operands and what is known before it is a rule instead: a function in
    `preserves`, the run function and the names of its counters in
    `_PyTraceOptStats`.  Declare the run function in
    `pycore_trace_pass.h` and add the file to `Makefile.pre.in`.
-7. **Tests.**  `test_trace_passes` now runs the pass on the five shapes.
+7. **Tests.**  `test_trace_passes` runs the pass on the five shapes.
    Add a case to `test_trace_opt` that the pass changes, check the
    differential tests (each loop's results with the pass on and off), and
    add a shape to `test_trace_passes` if the pass has a costly input that

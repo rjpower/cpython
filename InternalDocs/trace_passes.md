@@ -17,8 +17,8 @@ flowchart LR
     verify --> backend[allocation and code<br>trace_backend.c, trace_alloc.c, trace_x64.c]
 ```
 
-Pass 7 is the verifier's check that borrows and counts agree on every path
-(`Python/trace_verify.c`).
+Pass 7 is the verifier's check of borrows and of the facts that rows require
+(`check_borrow()` in `Python/trace_verify.c`).
 
 ## The IR's units
 
@@ -133,7 +133,7 @@ while (_PyTraceUses_Next(&it, &u)) {
 
 `_PyTRACE_USES_OPERANDS` or `_PyTRACE_USES_SNAPSHOT` restricts the walk,
 and `_PyTraceUses_Snap()` walks one snapshot.  Naming, refcount pairing,
-dead code, compaction, allocation, use counts, the verifier and borrow check all
+dead code, compaction, allocation, use counts, the verifier and pass 7 all
 use it, so a new kind of reference is added to the walker once and every
 consumer sees it.
 

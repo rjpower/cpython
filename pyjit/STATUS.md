@@ -96,8 +96,8 @@ kernels (nbody, spectral_norm, float, richards, deltablue, raytrace) sets its
 order:
 
 1. Coverage. Recordings end at polymorphic call sites, at returns from short
-   loops (298 in the census), at class instantiation (the `__init__` shim's
-   `py.Move.Copy`) and at `Binary.Generic` with a Python dunder method.
+   loops (298 in the census), at a span copy in a constructor
+   (`py.Move.Copy` in float's `Point.__init__`) and at `Binary.Generic` with a Python dunder method.
    richards, deltablue and raytrace spend 0 to 1.6% of cycles in traces and
    25 to 36% of instructions in the baseline's call and return stubs.
 2. Inlined calls without frames. An inlined callee still pushes, initialises

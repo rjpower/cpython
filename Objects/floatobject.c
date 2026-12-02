@@ -136,6 +136,13 @@ PyFloat_GetInfo(void)
     return floatinfo;
 }
 
+/* The NaN of float arithmetic, by sign (PyValue_FromDouble()): static and
+   immortal, so turning a computed double into a value never allocates. */
+PyFloatObject _PyFloat_NaN[2] = {
+    { PyObject_HEAD_INIT(&PyFloat_Type) Py_NAN },
+    { PyObject_HEAD_INIT(&PyFloat_Type) -Py_NAN },
+};
+
 PyObject *
 PyFloat_FromDouble(double fval)
 {
@@ -779,16 +786,8 @@ _PyFloat_ValueDivmod(PyValueBorrow v, PyValueBorrow w)
     if (float_divmod_double(vx, wx, &floordiv, &mod) < 0) {
         return PyValue_NULL;
     }
-    /* The pair holds objects, as Py_BuildValue("(dd)") gave. */
-    PyObject *q = PyFloat_FromDouble(floordiv);
-    PyObject *r = PyFloat_FromDouble(mod);
-    if (q == NULL || r == NULL) {
-        Py_XDECREF(q);
-        Py_XDECREF(r);
-        return PyValue_NULL;
-    }
     return _PyValue_FromObjectResult(_PyTuple_FromPairTakeValue(
-        PyValue_PrepareOwned(q), PyValue_PrepareOwned(r)));
+        PyValue_FromDouble(floordiv), PyValue_FromDouble(mod)));
 }
 _Py_VALUE_THUNK_BINARY(float_divmod, _PyFloat_ValueDivmod)
 

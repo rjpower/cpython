@@ -45,7 +45,7 @@ leaf @binary_op_value(%op: Enum<Numeric>, %a: B, %b: B)
               "set. Callbacks: arbitrary Python.");
 
 // The sum of an admitted pair's doubles, which float_word or, for NaN,
-// box_float makes a float
+// box_float makes a float without allocating
 extern primitive arith.AddDoubles(%a: F64, %b: F64)
   -> F64
   effects()
@@ -141,7 +141,7 @@ arm py.Add.Int inline over(locals: TLL, TTL; rest)
 
 // Two admitted float or inline numbers: the sum is a float
 arm py.Add.Float shared over(locals: TTT; rest)
-  effects(writes(Frame.slots), allocates, releases on (dst))
+  effects(writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, float))

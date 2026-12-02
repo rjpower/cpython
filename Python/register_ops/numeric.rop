@@ -247,10 +247,10 @@ macro arith.FloatAdmits(%op: Enum<Numeric>, %x: F64, %y: F64)
   cf.Exit false
 }
 
-// The word of a float result: the double itself, or a box for NaN
+// The word of a float result: the double itself, or the immortal NaN
 macro obj.FloatResult(%v: F64)
   -> O
-  effects(allocates)
+  effects()
   feedback()
   ensures(result.obj.IsExact(result, float))
 {
@@ -398,7 +398,7 @@ arm py.Binary.Int shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRA
 // One arm per operator the pair admits (`over(op: ...)`): the operator is
 // the arm's constant
 arm py.Binary.Float shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRACT, NB_MULTIPLY, NB_INPLACE_MULTIPLY, NB_TRUE_DIVIDE, NB_INPLACE_TRUE_DIVIDE, NB_POWER, NB_INPLACE_POWER) over(locals: NB_MULTIPLY.TLL, NB_MULTIPLY.TTT, NB_MULTIPLY.TTL, NB_INPLACE_ADD.TTT, NB_INPLACE_ADD.LTT, NB_SUBTRACT.TTT, NB_SUBTRACT.LLL, NB_TRUE_DIVIDE.TLT; rest)
-  effects(writes(Frame.slots), allocates, releases on (dst))
+  effects(writes(Frame.slots), releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, float))

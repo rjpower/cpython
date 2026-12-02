@@ -2975,13 +2975,9 @@ static int rop_leaf_221(const uint64_t *in, uint64_t *out)
 static int rop_leaf_222(const uint64_t *in, uint64_t *out)
 {
     PyValue r = PyValue_FromDouble(rop_double(in[0]));
-    if ((r).bits != 0) {
+    if (1) {
         out[0] = (uint64_t)(r).bits;
         return 0;
-    }
-    if ((r).bits == 0) {
-        out[0] = 0;
-        return 1;
     }
     return -1;
 }

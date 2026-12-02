@@ -598,30 +598,6 @@ verify_phi(const _PyTraceFacts *f, uint32_t p, char *msg, size_t size)
                 missing ? fact_name(missing) : "of the phi's exact type");
 }
 
-/* A double that a CONT or RAISE snapshot stores in a home is not NaN: that
- * exit goes on inside the word, so its restore must not allocate.  An exit
- * at a word boundary (BEFORE, AT) boxes a NaN home itself, the check where
- * that double becomes a word (_PyTrace_Exit; the pass nan, trace_nan.c) */
-static int
-verify_doubles(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
-{
-    const _PyTraceIR *ir = f->ir;
-    const _PyTraceSnap *s = &ir->snaps[ir->ins[k].snap];
-    if (s->kind != _PyTRACE_SNAP_CONT && s->kind != _PyTRACE_SNAP_RAISE) {
-        return 0;
-    }
-    for (uint32_t h = 0; h < s->nhomes; h++) {
-        const _PyTraceHome *home = &ir->homes[s->homes + h];
-        if (home->value < f->n && ir->ins[home->value].rep == _PyTRACE_REP_F64 &&
-            home->restore != _PyTRACE_RESTORE_KEEP &&
-            !_PyTraceFacts_Has(f, home->value, _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN), k)) {
-            return fail(msg, size, "%%%u: snapshot %u stores %%%u, a double that may be NaN",
-                        k, ir->ins[k].snap, home->value);
-        }
-    }
-    return 0;
-}
-
 /* Whether v owns no count at at: its facts prove it, or it is a kernel's
  * argument, whose caller supplies it */
 static int
@@ -705,10 +681,6 @@ _PyTraceFacts_Verify(const _PyTraceFacts *f, char *msg, size_t size)
             return -1;
         }
         if (ins->op == _PyTRACE_OP_trace_Phi && verify_phi(f, k, msg, size) < 0) {
-            return -1;
-        }
-        if (ins->snap != _PyTRACE_NO_SNAP && ins->snap < ir->nsnaps &&
-            verify_doubles(f, k, msg, size) < 0) {
             return -1;
         }
         if (verify_claims(f, k, msg, size) < 0) {

@@ -60,11 +60,9 @@ read_loc(const _PyTraceExitState *state, _PyTraceLoc loc)
 }
 
 /* The word that the home's value is in the interpreter, by its restore
- * action.  A double that is not NaN is its inline word.  A NaN, which only
- * a box holds, is boxed here as leaf.box_float boxes it: only an exit at a
- * word boundary stores one (the verifier's verify_doubles), since a NaN
- * double is checked only where it becomes a word (the pass nan).  NULL, with
- * MemoryError set, when that box fails. */
+ * action.  A double is PyValue_FromDouble's word, as leaf.box_float makes
+ * it: inline, or for a NaN an immortal float.  No restore allocates or
+ * fails. */
 static PyValue
 home_word(const _PyTraceExitHome *home, uint64_t bits)
 {
@@ -204,12 +202,9 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     /* Each dirty home over its slot, whose old content is not closed: the
      * trace closed a dirty home's old owner, and a pushed frame's slot
      * holds NULL or an owner the trace moved out */
-    int box_failed = 0;
     for (uint32_t h = 0; h < info->nhomes; h++) {
         const _PyTraceExitHome *home = &info->homes[h];
-        PyValue w = home_word(home, read_loc(state, home->loc));
-        box_failed |= home->restore == _PyTRACE_RESTORE_DOUBLE && PyValue_IsNull(w);
-        frames[home->frame]->base[home->slot] = w;
+        frames[home->frame]->base[home->slot] = home_word(home, read_loc(state, home->loc));
     }
     /* The callers' instr_ptr, return_slot and return_pc are their call
      * words', which the trace's enter stored */
@@ -241,16 +236,6 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         /* The exits of a tree that has none to spare leave the loop to the
          * copy; this exit goes there too */
         (void)_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree);
-    }
-    if (box_failed) {
-        /* A NaN home's box failed (jit.md 2.4): MemoryError at the word,
-         * which has not begun (only BEFORE and AT snapshots hold a NaN), so
-         * the error routine raises it with nothing to dispose of
-         * (_PyIR_ERROR_ENTRY(_PyIR_ERROR_INGRESS_RAISE, 0), which is 0).  The
-         * home is left unbound. */
-        assert(info->kind == _PyTRACE_SNAP_BEFORE || info->kind == _PyTRACE_SNAP_AT);
-        mgr->exits_to_copy++;
-        return raise_at(tstate, frame, info->word, 0, state);
     }
     if (info->kind == _PyTRACE_SNAP_CONT) {
         /* The rest of the word, then the interpreter's copy; a continuation

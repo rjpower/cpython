@@ -5646,12 +5646,12 @@ _PyTraceB_leaf_restore_exception(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_restore_exception, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 4}, .args = {t, f, at, e}};
 }
 
-typedef struct { _PyTraceRef z; int64_t ncase; } _PyTraceV_leaf_box_float;
+typedef struct { _PyTraceRef z; } _PyTraceV_leaf_box_float;
 static inline _PyTraceV_leaf_box_float
 _PyTraceV_leaf_box_float_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
     _PyTraceView_Check(ins, _PyTRACE_OP_leaf_box_float, 1, 1);
-    return (_PyTraceV_leaf_box_float){x[0], ins->imm};
+    return (_PyTraceV_leaf_box_float){x[0]};
 }
 static inline _PyTraceV_leaf_box_float
 _PyTraceV_leaf_box_float_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
@@ -5664,9 +5664,9 @@ _PyTraceV_leaf_box_float_of(const _PyTraceIR *ir, uint32_t k)
     return _PyTraceV_leaf_box_float_in(ir, &ir->ins[k]);
 }
 static inline _PyTraceNode
-_PyTraceB_leaf_box_float(_PyTraceRef z, int64_t ncase)
+_PyTraceB_leaf_box_float(_PyTraceRef z)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_box_float, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {z}};
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_leaf_box_float, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {z}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef taken; int64_t ncase; } _PyTraceV_leaf_branch_event;

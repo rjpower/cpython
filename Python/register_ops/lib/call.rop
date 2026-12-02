@@ -229,15 +229,15 @@ macro fb.AdmittedHintSlot(%f: Fb<Attr>)
   cf.Exit absent
 }
 
-// The float of an admitted result, boxed only when it is NaN
+// The float of an admitted result: for NaN, the immortal NaN of its sign
 leaf @box_float(%z: F64)
   -> O
-  effects(allocates)
+  effects()
   ensures(result.obj.IsExact(result, float))
-  c PyValue_FromDouble as value_or_null inline
+  c PyValue_FromDouble as value inline
   evidence(
-    review: "AR. pycore_value.h PyValue_FromDouble, which allocates only for NaN.",
-    contract: "NULL with MemoryError only if the NaN box fails. No finalizer, no Python.");
+    review: "AR. pycore_value.h PyValue_FromDouble: a NaN is _PyFloat_NaN[signbit].",
+    contract: "No memory, no count, no failure: a NaN's word is an immortal float.");
 
 // The branch event of an observed word: BRANCH_RIGHT where the jump is
 // taken, BRANCH_LEFT where it falls through.  The callbacks run Python,

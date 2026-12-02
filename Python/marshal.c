@@ -1673,7 +1673,7 @@ r_value(RFILE *p)
             double x = r_float_str(p);
             if (x == -1.0 && PyErr_Occurred())
                 break;
-            value_retval = PyValue_FromDouble(x);
+            value_retval = PyValue_FromStoredDouble(x);
             if (flag && !PyValue_IsNull(value_retval) &&
                 PyList_AppendValue(p->refs, value_retval) < 0) {
                 PyValue_CLOSE(value_retval);
@@ -1687,7 +1687,7 @@ r_value(RFILE *p)
             double x = r_float_bin(p);
             if (x == -1.0 && PyErr_Occurred())
                 break;
-            value_retval = PyValue_FromDouble(x);
+            value_retval = PyValue_FromStoredDouble(x);
             if (flag && !PyValue_IsNull(value_retval) &&
                 PyList_AppendValue(p->refs, value_retval) < 0) {
                 PyValue_CLOSE(value_retval);

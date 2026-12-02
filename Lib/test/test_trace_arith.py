@@ -424,6 +424,49 @@ print(repr(got))
                 got = ast.literal_eval(res.out.decode().splitlines()[-1])
                 self.assertEqual(got, [True] * 9)
 
+    EXIT_SOURCE = """
+import gc, sys
+import _testcapi
+
+def sub(n, xs, ys):
+    # r is a double home: the loop's exit restores it
+    r = None
+    i = 0
+    try:
+        while i < n:
+            r = xs[0] - ys[0]
+            i += 1
+    except MemoryError:
+        return "MemoryError"
+    return r
+
+n = int(sys.argv[1])
+sub(n, [1.5], [0.25])
+inf = float("inf")
+xs, ys = [inf], [inf]
+want = inf - inf
+r = None
+for k in range(3):
+    gc.collect()  # Empty the free lists.
+    _testcapi.set_nomemory(0)
+    try:
+        r = sub(n, xs, ys)
+    finally:
+        _testcapi.remove_mem_hooks()
+    print(repr(r is want))
+"""
+
+    def test_an_exit_holding_a_nan_never_allocates(self):
+        # An exit restores a NaN home as the immortal NaN: under allocation
+        # failure the local is bound and nothing is raised
+        import_helper.import_module("_testcapi")
+        for trace, n in (("always", 20), ("on", 2000)):
+            with self.subTest(trace=trace):
+                res = script_helper.assert_python_ok(
+                    "-c", textwrap.dedent(self.EXIT_SOURCE), str(n),
+                    PYTHON_JIT="on", PYTHON_TRACE=trace, __isolated=False)
+                self.assertEqual(res.out.decode().split(), ["True"] * 3)
+
 
 if __name__ == "__main__":
     unittest.main()

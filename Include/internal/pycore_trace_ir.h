@@ -390,7 +390,7 @@ typedef enum {
     _PyTRACE_RESTORE_INT,       // a scaled int: its inline int word
     _PyTRACE_RESTORE_INDEX,     // a size: its tagged index
     _PyTRACE_RESTORE_BOOL,      // a Bool: True or False
-    _PyTRACE_RESTORE_DOUBLE,    // a double, never NaN: its inline float word
+    _PyTRACE_RESTORE_DOUBLE,    // a double: PyValue_FromDouble, which cannot fail
 } _PyTraceRestore;
 
 typedef struct {

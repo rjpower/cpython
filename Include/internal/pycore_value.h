@@ -272,8 +272,9 @@ _PyValueTemps_Close(_PyValueTemps *temps)
 
   Values below Py_PTR_LIMIT are pointer space; Py_TAG_REFCNT and
   Py_TAG_INVALID have meaning only there. Indices and inline values own
-  nothing, so CLOSE, DUP and Borrow leave them unchanged. NaN results are
-  always boxed, because some NaN images overlap the other regions.
+  nothing, so CLOSE, DUP and Borrow leave them unchanged. A NaN is never
+  inline, because some NaN images overlap the other regions: a computed NaN
+  is one of two immortal floats, by its sign (PyValue_FromDouble).
 
   A pointer to an immortal object always has bit 0 set, so each value has
   one encoding, and bit 0 means immortal in every word (H1; during
@@ -550,7 +551,8 @@ PyAPI_FUNC(PyValue) _PyValue_BoxInlineValue(PyValueBorrow ref _PyBox_AT_PARAM);
    compare identities, and id() returns the identity, so id(x) == id(y)
    exactly when x is y, and id() of a value is the same before and after it
    is boxed. 0.0 and -0.0 differ in bits, so `0.0 is -0.0` is False. NaN is
-   never inline and keeps object identity. Bools and int subclasses keep
+   never inline and keeps object identity; the computed NaNs of one sign are
+   one object (_PyFloat_NaN). Bools and int subclasses keep
    object identity. Py_Is() stays pointer equality: C code sees only boxes.
 
    Release contract. Freeing an exact int or float box never runs Python and
@@ -1419,15 +1421,12 @@ PyValue_FloatOperandValues(PyValueBorrow a, PyValueBorrow b, double *da, double 
 }
 #define PyValue_FloatOperandValues(V0, V1, V2, V3) (PyValue_FloatOperandValues)(PyValue_Borrow(V0), PyValue_Borrow(V1), V2, V3)
 
-// A new float for a NaN, the only float with no inline form, or
-// PyValue_NULL with an exception set.
-PyAPI_FUNC(PyValue) _PyValue_BoxDouble(double value);
+/* The NaN of float arithmetic (Objects/floatobject.c): the default quiet NaN,
+   positive ([0]) and negative ([1]), static and immortal. */
+PyAPI_DATA(PyFloatObject) _PyFloat_NaN[2];
 
-/* The result of float arithmetic: inline unless it is NaN, which is boxed
-   (see "NaN and signed zero" in boil/design/02-tagged-values.md, section
-   3). PyValue_NULL with an exception set if boxing fails. */
 /* The word of value if it is not NaN, which owns no count: true, and the
- * word written through out; false for NaN, which only a box holds
+ * word written through out; false for NaN, which has no inline word
  * (PyValue_FromDouble). */
 static inline bool
 _PyValue_FloatWord(double value, PyValue *out)
@@ -1439,6 +1438,11 @@ _PyValue_FloatWord(double value, PyValue *out)
     return true;
 }
 
+/* The value of a double that an operation computes: float arithmetic in every
+   tier, a trace exit's DOUBLE restore, math. Inline unless it is NaN, which
+   is _PyFloat_NaN of its sign: a payload becomes the default one. It never
+   allocates and never fails, so an exit that restores a double cannot fail
+   (pyjit/design/jit.md 6.5). */
 static inline Py_ALWAYS_INLINE PyValue
 PyValue_FromDouble(double value)
 {
@@ -1449,6 +1453,24 @@ PyValue_FromDouble(double value)
             Py_UNREACHABLE();
         }
         return ref;
+    }
+    return (PyValue){ (uintptr_t)&_PyFloat_NaN[signbit(value) != 0] | Py_TAG_REFCNT };
+}
+
+// A new float for a NaN, which keeps its bits, or PyValue_NULL with an
+// exception set.
+PyAPI_FUNC(PyValue) _PyValue_BoxDouble(double value);
+
+/* The value of a double read back from storage (marshal, pickle, array,
+   memoryview): a copy, not a result. Inline unless it is NaN, which keeps its
+   bits in a new float, as PyFloat_FromDouble() gives, so stored NaNs keep
+   their payloads and stay distinct objects. PyValue_NULL with an exception
+   set if that box fails. */
+static inline PyValue
+PyValue_FromStoredDouble(double value)
+{
+    if (!isnan(value)) {
+        return PyValue_FromDoubleNotNaN(value);
     }
     return _PyValue_BoxDouble(value);
 }

@@ -6370,7 +6370,7 @@ load_float(PickleState *state, UnpicklerObject *self)
         PyErr_SetString(PyExc_ValueError, "could not convert string to float");
         return -1;
     }
-    value = PyValue_FromDouble(d);
+    value = PyValue_FromStoredDouble(d);
     if (PyValue_IsNull(value))
         return -1;
 
@@ -6392,7 +6392,7 @@ load_binfloat(PickleState *state, UnpicklerObject *self)
     if (x == -1.0 && PyErr_Occurred())
         return -1;
 
-    value = PyValue_FromDouble(x);
+    value = PyValue_FromStoredDouble(x);
     if (PyValue_IsNull(value))
         return -1;
 

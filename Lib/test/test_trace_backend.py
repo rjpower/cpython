@@ -1013,30 +1013,20 @@ class FrameTraceTests(unittest.TestCase):
         I("arith.AddDoubles", 3, 4),
     ]
 
-    def test_an_exit_at_a_word_boxes_a_nan_home(self):
+    def test_an_exit_at_a_word_restores_a_nan_home(self):
         """A double that may be NaN is checked where it becomes a word: an
-        exit before a word boxes a NaN home as the float arms box a NaN
-        result"""
+        exit restores a NaN home as the float arms make a NaN result, the
+        immortal NaN of its sign"""
         result, t = self.run_h(self.NAN_SUM)
         want = math.inf + -math.inf
         self.assertEqual(result[0], 10)
-        self.assertIs(type(result[1]), float)
-        self.assertTrue(math.isnan(result[1]))
-        self.assertEqual(math.copysign(1, result[1]), math.copysign(1, want))
+        self.assertIs(result[1], want)
 
-    def test_a_double_that_may_be_nan_is_not_stored_inside_a_word(self):
-        """A snapshot that goes on inside a word (RAISE, CONT) stores a
-        double only if the trace proves it is not NaN: its restore must not
-        allocate"""
+    def test_any_snapshot_may_store_a_nan_double(self):
+        """A snapshot that goes on inside a word (RAISE, CONT) may store a
+        double that may be NaN: its restore cannot fail"""
         ins, snaps, _, _ = loop_trace(self.NAN_SUM)
         self.assertIsNone(capi.trace_verify(ins, snaps, False))
-        for s in snaps:
-            s["kind"] = "raise"
-        msg = capi.trace_verify(ins, snaps, False)
-        self.assertIsNotNone(msg)
-        self.assertIn("a double that may be NaN", msg)
-        # A constant that is not NaN is proven by its bits
-        ins, snaps, _, _ = loop_trace([I("trace.Const", imm=2.5, rep="f64")])
         for s in snaps:
             s["kind"] = "raise"
         self.assertIsNone(capi.trace_verify(ins, snaps, False))

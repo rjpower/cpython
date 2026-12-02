@@ -2,13 +2,12 @@
    double needs its NaN check only where it becomes a word, so a
    val.FloatWord whose word nothing uses is dropped when its double needs
    no val.NotNaN.  A double needs it as an operand of an op that requires
-   it (val.DoubleWord: a box, a flush's box, a word argument), as a
-   `not_nan` phi's entry or back value, and as a home of a CONT or RAISE
-   snapshot, whose exit goes on inside a word.  A BEFORE or AT snapshot's
-   exit boxes a NaN home itself (_PyTrace_Exit), and double arithmetic,
-   compares and truth tests compute on a NaN as the float arms do.  So a
-   chain such as a * b + c keeps the check of the value it boxes and none
-   inside it.  Two sweeps: linear.
+   it (val.DoubleWord: a box, a flush's box, a word argument) and as a
+   `not_nan` phi's entry or back value.  A snapshot's home needs none: an
+   exit's DOUBLE restore turns a NaN into an immortal float and cannot fail
+   (_PyTrace_Exit).  Double arithmetic, compares and truth tests compute on
+   a NaN as the float arms do.  So a chain such as a * b + c keeps the check
+   of the value it boxes and none inside it.  Two sweeps: linear.
 
    Tracing is compiled out where the JIT is not supported. */
 
@@ -61,16 +60,12 @@ _PyTracePass_Nan(_PyTracePass *p)
             mark(p, word, phi.entry);
             mark(p, word, phi.back);
         }
-        int keeps = ins->snap != _PyTRACE_NO_SNAP &&
-                    (ir->snaps[ins->snap].kind == _PyTRACE_SNAP_CONT ||
-                     ir->snaps[ins->snap].kind == _PyTRACE_SNAP_RAISE);
         _PyTraceUses it;
         _PyTraceUse u;
         _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
         while (_PyTraceUses_Next(&it, &u)) {
             mark(p, used, u.value);
-            if (u.role == _PyTRACE_USE_ARG ? requires_not_nan(ins->op, (int)u.index)
-                : keeps && (u.role == _PyTRACE_USE_HOME || u.role == _PyTRACE_USE_COMMITTED)) {
+            if (u.role == _PyTRACE_USE_ARG && requires_not_nan(ins->op, (int)u.index)) {
                 mark(p, word, u.value);
             }
         }

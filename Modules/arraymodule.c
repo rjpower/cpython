@@ -602,7 +602,7 @@ e_getitem(arrayobject *ap, Py_ssize_t i)
     double x = PyFloat_Unpack2(ap->ob_item + sizeof(short)*i,
                                PY_LITTLE_ENDIAN);
 
-    return PyValue_FromDouble(x);
+    return PyValue_FromStoredDouble(x);
 }
 
 static int
@@ -625,7 +625,7 @@ e_setitem(arrayobject *ap, Py_ssize_t i, PyValueBorrow v)
 static PyValue
 f_getitem(arrayobject *ap, Py_ssize_t i)
 {
-    return PyValue_FromDouble((double) ((float *)ap->ob_item)[i]);
+    return PyValue_FromStoredDouble((double) ((float *)ap->ob_item)[i]);
 }
 
 static int
@@ -647,7 +647,7 @@ f_setitem(arrayobject *ap, Py_ssize_t i, PyValueBorrow v)
 static PyValue
 d_getitem(arrayobject *ap, Py_ssize_t i)
 {
-    return PyValue_FromDouble(((double *)ap->ob_item)[i]);
+    return PyValue_FromStoredDouble(((double *)ap->ob_item)[i]);
 }
 
 static int

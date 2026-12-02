@@ -6,25 +6,23 @@ extensions. Preserve Python behavior, explicit ownership and useful
 observation APIs.
 
 Selected runtime: `pyjit/golden`, the one running golden branch, at
-`da295629781` (tag `pyjit-golden-20261201-traceon94`), selected on
-2026-12-01.  It is round tj94, visible arithmetic (`4a4b68f335d`, tag
-`pyjit-golden-20261201-arith94`), with `PYTHON_TRACE` on by default: the
-numeric, compare and truth fast paths are `.rop` over declared machine
-primitives, one statement per operator, so traces keep ints and doubles
-unboxed; trace contracts are checked; frame transitions are stated once
-in the `.rop`.  97 loops compile on the 29 kernels.  Against the previous
-golden (`3d6f305aa59`, tag `pyjit-golden-20261130-calls93`), timed in the
-same session on the all-29 geomean, its interpreter runs 1.007, its
-default mode with tracing off 1.001 and with tracing on 0.978 of the
-previous golden's default mode (summaries: loom artifacts `tj94-readout`
-and `tracing-perf-tj94`).  golden87 (`684a98eb30e`, tag
+`40a050776ab` (tag `pyjit-golden-20261201-see95`), selected on
+2026-12-01.  It is round tj95's first stage: traces see through their own
+operations.  List, tuple and iteration bodies are visible `.rop`; facts
+pass through `own.Dup` and refcounts lower by facts; the thrash rule
+backs off before it blacklists; the baseline declines loops whose
+straight runs overflow the L1i.  `PYTHON_TRACE` is on by default.
+Against the previous golden (`da295629781`, tag
+`pyjit-golden-20261201-traceon94`), timed in the same session on the
+all-29 geomean, its default mode runs 0.978 and its interpreter 1.013;
+nbody 0.567, spectral_norm 0.894 (summary: loom artifact
+`tj95-stage1-readout`).  golden87 (`684a98eb30e`, tag
 `pyjit-golden-20261123-contract87`) ran 0.876 of upstream's time and stays
 the timing control.  Earlier goldens are tags (`pyjit-golden-*`).
 
-Next: round tj95, trace quality and coverage, from the tracing analysis:
-the thrash rule, visible GIL-build list, tuple and iteration primitives,
-facts through `own.Dup` with refcounts lowered by facts, a direct float
-path, and recordings that survive the root frame's return.
+Next: tj95 stage 2, hoist and unbox: loop peeling with invariant code
+motion, and a direct float path.  Then stage 3, externs and the call
+backend ([design](design/externs-and-call-backend.md)).
 
 ## Next steps
 

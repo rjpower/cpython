@@ -2,35 +2,31 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `da295629781`, 2026-12-01** (tag
-`pyjit-golden-20261201-traceon94`).  This is round tj94, visible
-arithmetic (`4a4b68f335d`, tag `pyjit-golden-20261201-arith94`), with
-`PYTHON_TRACE` on by default; `PYTHON_TRACE=off` or the baseline's off
-mode turns tracing off.  The numeric, compare and truth fast paths are
-`.rop` over declared machine primitives, one statement per operator; ints
-and doubles stay unboxed in traces; trace contracts are checked (no
-unchecked facts); frame transitions are stated once in the `.rop`.
-`pyjit/golden` is the one running golden branch; earlier goldens are
-tags, the last before this round `3d6f305aa59`
-(`pyjit-golden-20261130-calls93`).  Against it in the same session
-(all-29, two rounds, CPU 15): the interpreter 1.007, the default mode
-with tracing off 1.001, with tracing on 0.978 of the previous golden's
-default mode.  The interpreter's outliers over 5% are within 0.7% by
-instruction count; nbody and spectral_norm execute 0.787 and 0.830 of
-the previous golden's instructions.  97 loops compile on the 29 kernels
-(92 before), 24 are refused (34).  Full suites (176,612 tests) pass at
-`4a4b68f335d` (release off, on and always; assert always; clang on) and,
-with tracing on by default, at `da295629781` (release, clang and assert
-on).  Readouts: loom artifacts `tj94-readout` and `tracing-perf-tj94`.
+**Selected: `pyjit/golden` at `40a050776ab`, 2026-12-01** (tag
+`pyjit-golden-20261201-see95`).  This is round tj95's first stage: traces
+see through their own operations.  The GIL-build list, tuple and
+iteration bodies are `.rop`, with the free-threaded bodies as declared
+locked primitives; a call that cannot run Python flushes nothing.  Facts
+pass through `own.Dup`, and refcount ops lower by facts (nothing for an
+uncounted value, a bare increment for a known counted object).  The
+thrash rule retires a loop with its warm-up doubled and blacklists it at
+the second retirement.  The baseline declines a loop whose longest
+straight run of copies exceeds the L1i.  `pyjit/golden` is the one
+running golden branch; earlier goldens are tags, the last before this
+one `da295629781` (`pyjit-golden-20261201-traceon94`).  Against it in the
+same session (all-29, two rounds, CPU 15): the default mode 0.978, the
+interpreter 1.013 (deepcopy_memo is noisy).  nbody runs 0.567 of its time
+and 0.549 of its instructions per loop; spectral_norm 0.894 and 0.900;
+float 0.955 and 0.955.  93 loops compile on the 29 kernels (97 before:
+the backoff retires three of go's loops and one of regex_compile's).  Full
+suites pass on release, assert and clang with the baseline on and
+tracing on.  Readout: loom artifact `tj95-stage1-readout`.
 
-**Next: tj95, trace quality and coverage.**  The tracing analysis
-(`tracing-perf-tj94`) finds nbody's trace at about 1,700 instructions
-per pair against about 150 for a good trace (boxing, refcounts, leaf
-calls for list and tuple access), and the call-heavy kernels barely
-traced (the thrash rule, aborts at the root frame's return and at calls).
-Proposed order: the thrash rule; visible GIL-build list, tuple and
-iteration primitives; facts through `own.Dup` and refcounts by facts; a
-direct float path; recordings past the root frame's return.
+**Next: tj95 stage 2, hoist and unbox.**  Loop peeling with invariant
+code motion by CSE over the peeled copy, and a direct float path
+(per-operand float guards, unboxing by facts, NaN checks only where a
+double becomes a word).  Then stage 3: [externs and the call
+backend](design/externs-and-call-backend.md).
 
 **Timing control: golden87, 2026-11-23.** `684a98eb30e` (`pyjit/round87-golden`,
 tag `pyjit-golden-20261123-contract87`, pushed) is

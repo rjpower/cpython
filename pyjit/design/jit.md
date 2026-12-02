@@ -1752,13 +1752,21 @@ convention `Py_IR_TAIL_CC` has three forms:
   - An abort charges the loop a doubled, randomized threshold.  After 4
     aborts the loop is blacklisted, and its backedge copy is patched back
     to a plain jump.
-  - A tree that exits too often is retired.  Every 1,024
-    exits of a tree, the manager compares the passes of the root's header
-    with the exits: below 8 passes per exit, it unlinks the whole tree and
-    blacklists the loop.  The ratio is measured: an inner comprehension's
-    tree that earns about 6 passes per exit runs more instructions than the
-    baseline.  The root's header counts a pass with one
-    instruction per iteration.
+  - A tree that exits too often is retired.  Every exit of a tree
+    counts, including both halves of a round trip through a linked side
+    trace (the parent's exit and the side trace's end).  Every 1,024
+    exits, the manager compares the passes of the root's header with the
+    exits: below 8 passes per exit, it unlinks the whole tree and the loop
+    counts again at twice its last warm-up.  The second retirement
+    blacklists the loop.  The ratio is measured: a linked round trip
+    costs about 500 instructions, so a branch taken 1 in 7 breaks even,
+    and the rule retires from about 1 in 16.  The root's header counts a
+    pass with one instruction per iteration.
+    - *Alternatives considered.*  Counting only exits that return to the
+      baseline, and exempting the loop's end, keeps trees that lose:
+      nbody's outer loop over its inner loops (285M instructions per
+      loop against the inner traces' 231M) and loops whose minority
+      branch runs 1 in 2 (2.1 times the baseline).
 - **Modes.**  `PYTHON_TRACE=off|on|always`, honoured only with the
   baseline on.  `always` sets thresholds to 1.  Two stress modes check
   exits: `exits` (every guard fails on a seeded pseudo-random schedule)

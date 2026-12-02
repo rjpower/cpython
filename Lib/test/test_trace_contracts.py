@@ -653,7 +653,8 @@ class HonestyScopeTests(unittest.TestCase):
             with self.subTest(behaviour=behaviour):
                 code = ("import _testinternalcapi as c; "
                         f"c.honesty_run({event}, {behaviour!r}, object())")
-                rc, out, err = script_helper.assert_python_failure("-c", code)
+                rc, out, err = script_helper.assert_python_failure(
+                    "-c", code, PYTHONHONESTY="")
                 self.assertIn(b"dishonest extern test.Dishonest", err)
 
     def test_the_scope_ends_with_the_call(self):

@@ -248,6 +248,10 @@ def writes_feedback(x: Extern) -> bool:
     return any(a.mode is AccessMode.write for a in x.contract.feedback)
 
 
+# The effects that write every field of every layout
+EVERY_FIELD_EFFECTS = frozenset({Effect.runs_python, Effect.polls, Effect.switches_frame})
+
+
 def result_aliases(x: Extern) -> bool:
     """Whether extern x returns a borrow, a pointer or a span of items, which
     may point into the object it was passed: the object stays writable
@@ -264,9 +268,9 @@ def writes_layout(x: Extern, layout: str, layouts: Layouts) -> bool:
     """Whether a call of extern x may write through its pointer to `layout`:
     it declares a write of a field of `layout` or of an ancestor of it
     (`L.f`, `L.*`, or `writes()` of every field), sets one of its `init`
-    fields, or returns an alias of the object (result_aliases).  The
-    collector's links, `GcLinks.*`, are a field of every object's header."""
-    if result_aliases(x):
+    fields, runs Python (which writes every field), or returns an alias of
+    the object (result_aliases).  The collector's links, `GcLinks.*`, are a field of every object's header."""
+    if result_aliases(x) or x.contract.effect_set & EVERY_FIELD_EFFECTS:
         return True
     owners = set(layouts.ancestors(layout)) or {layout}
     if "Object" in owners:

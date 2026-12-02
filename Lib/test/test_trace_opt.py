@@ -925,12 +925,13 @@ class EvaluationAdapterTests(unittest.TestCase):
         cls.entries, cls.calls, _ = rop_trace_ops.table(cls.program)
 
     @staticmethod
-    def args(text):
-        """The arguments of the call in text"""
-        inner = text[text.index("(", text.index("= ") if "= " in text else 0) + 1:
-                     text.rindex(")")]
+    def args(text, symbol):
+        """The arguments of the call of symbol in text"""
+        start = text.index(f"{symbol}(") + len(symbol) + 1
         depth, out, cur = 0, [], ""
-        for ch in inner:
+        for ch in text[start:]:
+            if ch == ")" and depth == 0:
+                break
             depth += ch in "({"
             depth -= ch in ")}"
             if ch == "," and depth == 0:
@@ -953,7 +954,8 @@ class EvaluationAdapterTests(unittest.TestCase):
                                            "uint64_t *parts)")
                 nparams = len(call.ctypes) + (
                     isinstance(call, rop_trace_ops.RowCall) and call.out is not None)
-                self.assertEqual(len(self.args(line)), nparams, line)
+                symbol = rop_trace_ops.call_symbol(call)
+                self.assertEqual(len(self.args(line, symbol)), nparams, line)
 
     def test_the_table_names_the_c_function_of_each_called_row(self):
         out = io.StringIO()
@@ -988,7 +990,9 @@ class EvaluationAdapterTests(unittest.TestCase):
             with self.subTest(call=i):
                 lines, line = self.call_line(i, call)
                 n = len(call.ctypes)
-                self.assertTrue(line.endswith(f"({call.out} *)(uintptr_t)args[{n}]);"), line)
+                symbol = rop_trace_ops.call_symbol(call)
+                self.assertEqual(self.args(line, symbol)[-1].strip(),
+                                 f"({call.out} *)(uintptr_t)args[{n}]", line)
                 self.assertIn(f"    parts[_PyTRACE_PART_SLOT] = args[{n}];", lines)
 
 

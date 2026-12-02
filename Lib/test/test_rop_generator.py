@@ -2767,7 +2767,7 @@ class TraceCallTests(unittest.TestCase):
         self.assertIs(e.out_kind, rop_trace_ops.OutKind.SLOT)
         self.assertEqual(self.outcomes("fb.PolyMethod"),
                          [((("TRUE", "R0"),), "SLOT"), ((("FALSE", "R0"),), "NONE")])
-        self.assertIn("(_PyAttrRecipe *)(uintptr_t)args[3]);", self.adapter("fb.PolyMethod"))
+        self.assertIn("(_PyAttrRecipe *)(uintptr_t)args[3])", self.adapter("fb.PolyMethod"))
         # The call writes the recipe's fields
         index = rop_trace_ops.field_index(self.program)
         self.assertIn(index["AttrRecipe.type_version"], e.writes)
@@ -2811,7 +2811,7 @@ class TraceCallTests(unittest.TestCase):
         self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
         self.assertEqual((e.struct, e.out), (None, "uint64_t"))
         self.assertEqual(e.names, ("it", "c", "out_slot"))
-        self.assertIn("(PyValue *)(uintptr_t)args[2]);", self.adapter("obj.IndexedStep"))
+        self.assertIn("(PyValue *)(uintptr_t)args[2])", self.adapter("obj.IndexedStep"))
         self.assertEqual([p for _, p in self.outcomes("obj.IndexedStep")], ["R1", "R1", "NONE"])
 
     def test_case_payload_is_the_index_and_the_payload(self):

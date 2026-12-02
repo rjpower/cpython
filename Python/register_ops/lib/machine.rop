@@ -70,7 +70,7 @@ machine arith.AddDoubles (fpr, fpr) -> fpr reads any reuse;
 machine arith.SubDoubles (fpr, fpr) -> fpr reads any reuse;
 machine arith.MulDoubles (fpr, fpr) -> fpr reads any reuse;
 machine arith.DivDoubles (fpr, fpr) -> fpr reads reg;
-machine arith.SqrtDouble (fpr) -> fpr reads any;
+machine arith.SqrtDouble (fpr) -> fpr reads reg;
 machine arith.NegDouble (fpr) -> fpr reads reg reuse;
 machine arith.AbsDouble (fpr) -> fpr reads reg reuse;
 machine arith.EqDoubles (fpr, fpr) -> gpr reads reg;

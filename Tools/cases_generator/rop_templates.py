@@ -2,10 +2,10 @@
 
 A template is an arm's body with its visible macros expanded
 (`rop_expand.flatten`, the C lowering's own expansion), written as read-only
-data that `Python/trace_compile.c` walks: once with abstract values to
-compile a trace from a path log, once with concrete words to evaluate the
-arm (the template evaluation mode, jit.md §7).  `write_templates` writes
-`Python/generated_trace_templates.h`.
+data that the log compiler's expansion (`Python/trace_expand.c`) walks: once
+with abstract values to compile a trace from a path log, once with concrete
+words to evaluate the arm (the template evaluation mode, jit.md §7).
+`write_templates` writes `Python/generated_trace_templates.h`.
 
 Each op names the trace op it stands for by the backend's op and field ids
 (`rop_trace_ops`), so that the walker emits the op as written: the trace
@@ -1538,7 +1538,7 @@ def type_tested(tpl: Template, v: int, defs: dict[int, Op], root: dict[int, int]
     """Whether Bool v is a type test of a logged operand (an exact-type test
     macro's result: `arith.Eq` of the operand's Object.type and a constant
     type), or false where the macro found no object: the logged type decides
-    it (trace_compile.c logged_test)"""
+    it (trace_expand.c logged_test)"""
     eq, load = rop_trace_ops.op_id("arith.Eq"), rop_trace_ops.op_id("obj.LoadField")
     sources = {(Arg.VALUE, v)}
     if v not in defs:
@@ -1577,7 +1577,7 @@ def after_python(tpl: Template, inp: ContractInput) -> set[int]:
     """The blocks a row that runs Python, polls or binds a frame (a
     push_plan, whose failure follows its closes) may precede: their
     post-action edges leave the trace through a continuation, which runs the
-    rest of the template in the exit (jit.md 6.5, Python/trace_compile.c)"""
+    rest of the template in the exit (jit.md 6.5, Python/trace_expand.c)"""
     todo = []
     for i, b in enumerate(tpl.blocks):
         for op in b.ops:
@@ -1606,7 +1606,7 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
                 return strings[op.flags]
         term = tpl.blocks[b].ops[-1]
         # A call's cases, and every edge after Python, leave through a
-        # continuation (Python/trace_compile.c expand_cases)
+        # continuation (Python/trace_expand.c expand_cases)
         from_python = b in python or (term.code is Code.CASES and
                                       term.op in inp.python | inp.calls)
         # A cold post-action edge needs a path out of line, unless folding
@@ -1700,6 +1700,12 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
     for name in products.lowered:
         arm = program.arms[name]
         tpl = build(arm, arm)
+        if arm.inlines and not (tpl.traceable and tpl.enters):
+            # The trace compiler expands an inlined call's own template,
+            # which pushes and enters the callee
+            why = "it does not enter a frame" if tpl.traceable else (
+                f"its template is not traceable ({tpl.reason})")
+            raise rop_trace_ops.ContractError(f"{arm.name}: declared inlines, but {why}")
         tpl.candidates = [f"ROP_HANDLER_{c.replace('.', '_')}"
                           for c in rop_record.candidate_arms(program, arm, products.lowered)]
         out.append(tpl)
@@ -1825,7 +1831,7 @@ def admission_alternatives(program: Program, arm: Arm) -> list | None:
 
 # The facts of a value that a log entry records of an operand (its tag
 # class, an object's type, and the versioned facts of the type at its
-# version; trace_compile.c fact_holds)
+# version; trace_build.h fact_holds)
 LOGGED_FACTS = frozenset({IS_INLINE_INT, IS_INLINE_FLOAT, IS_INLINE_NUMBER, IS_OBJECT,
                           IS_TAGGED_INDEX, PRESENT, IS_EXACT, EXACT_ANY_SET, EXACT_ANY_DICT,
                           ITER_SELF, ITER_BY_INDEX, HAS_ITERNEXT_VALUE})
@@ -1971,7 +1977,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
                       for f, pos, ty, g, k in t.admits)
         # Only a traceable arm's template is walked (an arm that is not
         # aborts the recording at its word), and a generic arm's block that
-        # runs a call residually (trace_compile.c's residual calls)
+        # runs a call residually (trace_reduce.c's residual calls)
         if not walked_template(t):
             continue
         witnesses.extend(f"{{{op}, {want}, {arg_text(by)}}}" for op, by, want in t.witnesses)
@@ -2035,7 +2041,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
         # The reasons join the strings before they are written
         pool.string(t.reason)
     # The tables are declared here and defined in the one file that defines
-    # _PyTRACE_TPL_TABLES (Python/trace_compile.c); the evaluation mode
+    # _PyTRACE_TPL_TABLES (Python/trace_expand.c); the evaluation mode
     # (Python/trace_eval.c) reads them too
     tables = [("char *const", "_PyTrace_TplStrings"),
               ("_PyTraceTplOp", "_PyTrace_TplOps"), ("_PyTraceTplArg", "_PyTrace_TplArgs"),
@@ -2110,7 +2116,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
 
 
 # The row of the block that runs a call of any callable as a nested
-# activation: a residual call (trace_compile.c) starts there
+# activation: a residual call (trace_reduce.c) starts there
 RESIDUAL_ROW = "_PyTRACE_OP_call_Native"
 
 

@@ -716,7 +716,11 @@
       <PreprocessorDefinitions>VPATH="$(PyVPath)";%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClCompile Include="..\Python\thread.c" />
-    <ClCompile Include="..\Python\trace_compile.c" />
+    <ClCompile Include="..\Python\trace_carry.c" />
+    <ClCompile Include="..\Python\trace_expand.c" />
+    <ClCompile Include="..\Python\trace_loop.c" />
+    <ClCompile Include="..\Python\trace_reduce.c" />
+    <ClCompile Include="..\Python\trace_state.c" />
     <ClCompile Include="..\Python\trace_record.c" />
     <ClCompile Include="..\Python\traceback.c" />
     <ClCompile Include="..\Python\tracemalloc.c" />

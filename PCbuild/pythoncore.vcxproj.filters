@@ -1655,7 +1655,19 @@
     <ClCompile Include="..\Python\sysmodule.c">
       <Filter>Python</Filter>
     </ClCompile>
-    <ClCompile Include="..\Python\trace_compile.c">
+    <ClCompile Include="..\Python\trace_carry.c">
+      <Filter>Python</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Python\trace_expand.c">
+      <Filter>Python</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Python\trace_loop.c">
+      <Filter>Python</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Python\trace_reduce.c">
+      <Filter>Python</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Python\trace_state.c">
       <Filter>Python</Filter>
     </ClCompile>
     <ClCompile Include="..\Python\trace_record.c">

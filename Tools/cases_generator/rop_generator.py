@@ -1211,6 +1211,7 @@ typedef struct {
     uint16_t handler;
     uint8_t family;
     uint8_t emitted;        /* the arm has a case in the interpreter */
+    uint8_t inlines;        /* the trace compiler inlines its callee (`inlines`) */
 } _PyRopArm;
 
 typedef struct {
@@ -1228,7 +1229,7 @@ typedef struct {
     for name in prog.arms:
         arm = prog.arms[name]
         out.write(f'    {{"{name}", {handler(name)}, ROP_FAMILY_{arm.family}, '
-                  f'{int(name in p.lowered)}}},\n')
+                  f'{int(name in p.lowered)}, {int(arm.inlines)}}},\n')
     out.write("};\n\n")
     write_arm_log(out, p)
     out.write(f"static const _PyRopPoint _PyRop_Points[{len(p.points)}] = {{\n")

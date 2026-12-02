@@ -483,11 +483,12 @@ class Parser:
             self.expect("(")
             chain = self.ident("a chain role").text
             self.expect(")")
+        inlines = self.accept("inlines") is not None
         contract = self.contract(exits=True)
         graph = self.graph()
         return Arm(name.text, region, contract, graph, start.span, select, entry, observes,
                    completion, trailing, gates, over, chain=chain,
-                   locals_over=locals_over, signature=signature)
+                   locals_over=locals_over, signature=signature, inlines=inlines)
 
     def refinement(self) -> Refinement:
         """`op: [e: T, ...]`, a list's exact elements, or `op: T`, a declared

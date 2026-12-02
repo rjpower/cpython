@@ -104,7 +104,7 @@ typedef enum {
 
 /* How a recording ended, which is also why a recording failed: the log's
  * status, the cause of _PyTrace_Abort() and the dumps' word (§6.2's table).
- * A closed log fails when the log compiler refuses it (Python/trace_compile.c,
+ * A closed log fails when the log compiler refuses it (Python/trace_loop.c,
  * its cause in -X trace_dump) or the backend does not compile its trace. */
 typedef enum {
     _PyTrace_RECORDING = 0,     /* not ended */
@@ -503,7 +503,7 @@ PyAPI_FUNC(int) _PyTrace_WriteLog(FILE *out, const _PyTraceLog *log);
 /* Free the thread's recorder (PyThreadState_Clear) */
 extern void _PyTrace_ClearThread(PyThreadState *tstate);
 
-/* Compilation from the log (§6.3, Python/trace_compile.c).  Each logged
+/* Compilation from the log (§6.3, Python/trace_loop.c).  Each logged
  * word's template, generated from its arm's .rop body
  * (Python/generated_trace_templates.h), is expanded with abstract values;
  * every edge the log did not take becomes a guard.  A loop's homes are
@@ -518,11 +518,6 @@ struct _PyTraceZone;
  * calls a row that runs Python or enters a frame, which the recorder logs as
  * frame events.  A log holding a word of an untraceable arm is refused. */
 PyAPI_FUNC(const char *) _PyTrace_TemplateReason(int handler, int *calls);
-
-/* Whether the log compiler inlines the callee that a word of handler's arm
- * enters (jit.md 6.6): the recorder records through such a call in the
- * default mode, and ends the recording at any other call into Python */
-extern int _PyTrace_InlinesCall(int handler);
 
 /* Compile a closed log of a loop with no frame events into a verified
  * trace, or return NULL with the cause in why (no exception is set).  The

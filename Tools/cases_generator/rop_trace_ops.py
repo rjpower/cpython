@@ -177,7 +177,9 @@ TRACE_OPS = (
     TraceOp("trace.Phi", (A, A), ("entry", "back"), A, imm="not_nan"),
     TraceOp("trace.PollGuard", (), (), Rep.NONE, frozenset({Effect.polls})),
     TraceOp("trace.Exit", (), (), Rep.NONE),
-    TraceOp("trace.Flush", (), (), Rep.NONE, frozenset({Effect.writes})),
+    # window: 1 stores only the homes of a FRAME row's call window, 0 every
+    # frame's dirty homes (Reentry)
+    TraceOp("trace.Flush", (), (), Rep.NONE, frozenset({Effect.writes}), imm="window"),
     TraceOp("trace.CStackOk", (), (), Rep.BOOL),
     TraceOp("trace.Link", (), (), Rep.NONE),
     # size bytes of the trace's machine frame, zeroed here: a struct that a
@@ -591,6 +593,32 @@ SPAN_O = WrapType(Wrap.Span, HandleType(Handle.O))
 ALL_FIELDS = None
 
 
+class Reentry(enum.Enum):
+    """What a call may do to a trace's state, from its declared effects
+    (_PyTraceReentry; pyjit/design/externs-and-call-backend.md 5.2), in
+    increasing order: the log compiler materializes by it alone."""
+    NONE = 0        # pure, reads, writes, allocates, raises, releases(nodrain)
+    FRAME = 1       # reads the call's operands through the frame (an Args)
+    DRAINS = 2      # a release that drains the finalizer queue in place
+    PYTHON = 3      # runs Python, polls or switches frames
+
+
+def reentry_class(effects: frozenset[Effect], frame_args: bool, nodrain: bool) -> Reentry:
+    """The highest class that a row's declarations give it.  A frame
+    reader that also drains in place would need both materializations;
+    no row declares one."""
+    if effects & {Effect.runs_python, Effect.polls, Effect.switches_frame}:
+        return Reentry.PYTHON
+    drains = Effect.releases in effects and not nodrain
+    if frame_args and drains:
+        raise ValueError("a row that reads the frame and drains in place")
+    if drains:
+        return Reentry.DRAINS
+    if frame_args:
+        return Reentry.FRAME
+    return Reentry.NONE
+
+
 @dataclass(frozen=True)
 class Entry:
     """One op of the table"""
@@ -662,6 +690,13 @@ class Entry:
     # The case that is a span holding its container, and the case it stands
     # for (0, 0: none)
     held: tuple[int, int] = (0, 0)
+    # What a call of it may do to the trace's state: from the effects above
+    reentry: Reentry | None = None
+
+    def __post_init__(self) -> None:
+        if self.reentry is None:
+            object.__setattr__(self, "reentry",
+                               reentry_class(self.effects, self.frame_args, self.nodrain))
 
 
 def field_index(program: Program) -> dict[str, int]:
@@ -1472,7 +1507,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{e.held[0]}, {e.held[1]}, '
                   f'{len(e.inverses)}, {inverses_text(e.inverses)}, '
                   f'{len(e.sufficient)}, {sufficient_text(e.sufficient)}, '
-                  f'{int(e.sufficient_decides)}}},\n')
+                  f'{int(e.sufficient_decides)}, _PyTRACE_REENTRY_{e.reentry.name}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
               "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")

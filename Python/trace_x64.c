@@ -1495,6 +1495,11 @@ lower_flush(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
             store(c, r, R11, NO_INDEX, 1, (int32_t)(sizeof(PyValue) * home->slot), 8);
         }
     }
+    /* A window flush is a frame reader's (_PyTRACE_REENTRY_FRAME), which
+     * reads its operands through the word's address: instr_ptr is left */
+    if (_PyTraceV_trace_Flush_of(ir, k).window) {
+        return;
+    }
     load_snap_frame(c, s, s->nframes - 1);
     load(c, R10, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
     lea(c, R10, R10, NO_INDEX, 1, (int32_t)(sizeof(_PyInstr) * s->word));

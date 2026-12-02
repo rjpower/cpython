@@ -8,6 +8,7 @@
 #include "pycore_dict.h"
 #include "pycore_floatobject.h"
 #include "pycore_frame.h"
+#include "pycore_ir.h"               // _PyIR_CallOperand()
 #include "pycore_interpframe.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_list.h"
@@ -207,6 +208,21 @@ _PyTraceIR_CopyFrames(_PyTraceIR *out, const _PyTraceIR *ir)
     for (uint32_t i = 0; i < ir->nlframes; i++) {
         if (_PyTraceIR_LFrame(out, &ir->lframes[i]) < 0) {
             return -1;
+        }
+    }
+    return 0;
+}
+
+int
+_PyTraceIR_InCallWindow(const _PyIRWord *head, int slot)
+{
+    if (slot == (int)IR_B(head[0])) {
+        return 1;
+    }
+    int n = _PyIR_CallSlotOperands(head[0]);
+    for (int i = 0; i < n; i++) {
+        if (_PyIR_CallOperand(head, i) == slot) {
+            return 1;
         }
     }
     return 0;

@@ -1281,17 +1281,18 @@ class FrameStack:
 
 
 def retire_callee(fs, homes):
-    """At the innermost level's return word: a flush that stores homes (the
-    callee's dirty homes), the departure (the budget back, the caller
-    current), and leaf.retire_frame_empty, which closes the callee's slots
-    and pops it; the caller is the innermost level after it"""
+    """At the innermost level's return word: the departure (the budget back,
+    the caller current), a flush that stores homes (the callee's dirty
+    homes) right before leaf.retire_frame_empty, which may drain in place,
+    closes the callee's slots and pops it; the caller is the innermost
+    level after it"""
     ret = word_named(fs.codes[fs.levels[-1][1]], "Return.")
-    fs.add("trace.Flush", snap=fs.snap("before", ret, homes))
     budget = fs.add("obj.LoadField", fs.thread, field="Thread.recursion_remaining")
     fs.add("obj.StoreField", fs.thread,
            fs.add("arith.Add", budget, fs.add("trace.Const", imm=1, rep="i64")),
            field="Thread.recursion_remaining")
     fs.add("obj.StoreField", fs.thread, fs.levels[-2][0], field="Thread.current_frame")
+    fs.add("trace.Flush", snap=fs.snap("before", ret, homes))
     retire = fs.add("leaf.retire_frame_empty", fs.thread, fs.frame)
     fs.levels.pop()
     return retire
@@ -1662,7 +1663,8 @@ class InlinedVerifierTests(unittest.TestCase):
 
     def test_refuses_a_dirty_owner_home_at_retirement(self):
         """An owner the last snapshot of the callee lists as a dirty home,
-        which no flush stored, would leak at the retirement"""
+        which no flush stored, would leak at the retirement (one that
+        drains nothing, which needs no flush before it)"""
         fs = self.stack()
         owned = fs.add("own.Dup", fs.load(1, "self"), own="owned")
         callee = fs.frame
@@ -1672,9 +1674,9 @@ class InlinedVerifierTests(unittest.TestCase):
                snap=fs.snap("before", ret, [(y, owned, 1)]))
         fs.levels[-1][2] = ret
         fs.add("obj.StoreField", fs.thread, 1, field="Thread.current_frame")
-        retire = fs.add("leaf.retire_frame_empty", fs.thread, callee)
+        retire = fs.add("leaf.retire_frame", fs.thread, callee)
         fs.levels.pop()
-        self.assertIn(f"%{retire}: leaf.retire_frame_empty retires %{callee} with the dirty "
+        self.assertIn(f"%{retire}: leaf.retire_frame retires %{callee} with the dirty "
                       f"owner home f1.s{y} %{owned}", fs.verify() or "")
 
     def test_refuses_a_retired_frame_named_after(self):

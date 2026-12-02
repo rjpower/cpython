@@ -957,6 +957,150 @@ class VisibleListTests(unittest.TestCase):
             self.assertNotIn(absent, trace)
 
 
+REENTRY_LOOPS = """
+class Holder:
+    def __init__(self, x):
+        self.x = x
+
+def appending_calls(n, h, out):
+    # list.append reads its operands through the frame (re-entry class
+    # FRAME) and runs no Python
+    total = 0
+    for i in range(n):
+        a = h.x
+        out.append(i)
+        b = h.x
+        total += a + b
+    return total
+
+def python_calls(n, h, items):
+    # len() of a list here is a call that may run Python (PYTHON)
+    total = 0
+    for i in range(n):
+        a = h.x
+        k = len(items)
+        b = h.x
+        total += a + b + k
+    return total
+
+log = []
+
+class Mortal:
+    def __init__(self, i):
+        self.i = i
+    def __del__(self):
+        log.append(self.i)
+
+def dying(n):
+    # Each rebinding of x closes the last Mortal: its finalizer runs before
+    # the next statement reads the log
+    seen = []
+    x = None
+    for i in range(n):
+        x = Mortal(i)
+        seen.append(log[-1] if log else None)
+    return seen
+"""
+
+
+def flushes(dump):
+    """[(window, the slots it stores)] of each trace.Flush in a dump"""
+    return [(m.group(1) is not None, {int(s) for s in re.findall(r"(?<![.\w])s(\d+)=", m.group(2))})
+            for m in re.finditer(r"trace\.Flush( #1)? \[([^\]]*)\]", dump)]
+
+
+@JIT
+class ReentryClassTests(unittest.TestCase):
+    """A call materializes what its re-entry class requires (the op table's
+    reentry, from the declared effects; trace_compile.c emit_call): a frame
+    reader stores only its call's window, a call that runs Python flushes
+    every frame and is followed by the finalizer queue's test and the
+    disturbed guards, and no call is followed by a poll"""
+
+    def probe(self, call):
+        out = child(REENTRY_LOOPS + f"print(repr(probe({call})))")
+        self.assertIsNotNone(out["trace"], out["why"])
+        return out
+
+    def second_read(self, dump):
+        """The instructions of the second h.x of the peeled iteration (the
+        loop hoists what does not vary)"""
+        lines = lines_of(dump)
+        last = max(i for i, (head, _) in enumerate(lines) if head == "entry")
+        reads = [body for head, body in lines[:last] if "GetAttr" in head]
+        self.assertEqual(len(reads), 2, dump)
+        return reads[1]
+
+    def test_a_frame_reader_stores_only_its_window(self):
+        out = self.probe("appending_calls, 30, Holder(2), []")
+        self.assertEqual(out["result"], 30 * 4)
+        code = compile(REENTRY_LOOPS, "", "exec").co_consts
+        total = next(c for c in code if getattr(c, "co_name", "") == "appending_calls"
+                     ).co_varnames.index("total")
+        stores = flushes(out["trace"])
+        self.assertTrue(stores, out["trace"])
+        for window, slots in stores:
+            # No flush of every frame, and total, which is dirty, is never
+            # stored before the frame reader
+            self.assertTrue(window, out["trace"])
+            self.assertNotIn(total, slots)
+
+    def test_a_call_that_runs_no_python_keeps_facts_and_does_not_poll(self):
+        out = self.probe("appending_calls, 30, Holder(2), []")
+        # The second read of h.x is the first's: append writes no
+        # attribute of h
+        self.assertEqual([ins for ins in self.second_read(out["trace"])
+                          if "obj.LoadField" in ins], [])
+        self.assertNotIn("Thread.eval_breaker", out["trace"])
+        self.assertNotIn("leaf.drain_finalizers", out["trace"])
+        polls = [head for head, body in lines_of(out["trace"])
+                 if any("trace.PollGuard" in ins for ins in body)]
+        self.assertTrue(polls)
+        self.assertTrue(all("Jump" in head for head in polls), polls)
+
+    def test_a_python_call_flushes_tests_the_queue_and_kills_facts(self):
+        out = self.probe("python_calls, 30, Holder(2), [1, 2]")
+        self.assertEqual(out["result"], 30 * 6)
+        dump = out["trace"]
+        self.assertIn((False, set()), [(w, set()) for w, _ in flushes(dump)])
+        line = next(body for head, body in loop_lines(dump) if "Call.Len" in head)
+        text = "; ".join(line)
+        call = text.index("leaf.call_len")
+        self.assertIn("trace.Flush [", text[:call])
+        # The queue's test, whose exit drains, in place of a drain call; then
+        # the frame's disturbed guard, both through the continuation
+        self.assertNotIn("leaf.drain_finalizers", dump)
+        after = text[call:]
+        self.assertRegex(after, r"obj\.LoadField Thread\.eval_breaker %0 #-1; "
+                                r"(%\d+ = trace\.Const #512; )?%\d+ = arith\.And")
+        self.assertRegex(after, r"Frame\.disturbed[^\[]*trace\.Guard %\d+ \[cont ")
+        # The second read of h.x loads again: the call may have written it
+        self.assertTrue([ins for ins in self.second_read(dump) if "obj.LoadField" in ins])
+
+    def test_a_draining_retirement_flushes_every_frame(self):
+        out = probe("calling_loop(30)")
+        self.assertIsNotNone(out["trace"], out["why"])
+        full = out["full"].splitlines()
+        retire = next(i for i, ins in enumerate(full) if "leaf.retire_frame_empty" in ins)
+        flush = max(i for i in range(retire) if "trace.Flush" in full[i])
+        self.assertNotIn("trace.Flush #1", full[flush])
+
+    def test_a_draining_close_runs_the_finalizer_at_the_word(self):
+        # own.Close at zero tests the queue and leaves the trace there, and
+        # the exit drains: each finalizer runs before the next statement
+        script = textwrap.dedent(PRELUDE) + NO_SIDES + REENTRY_LOOPS + textwrap.dedent("""
+            print(repr(dying(40)))
+        """)
+        def run(**env):
+            res = script_helper.assert_python_ok("-c", script, __isolated=False, **env)
+            return ast.literal_eval(res.out.decode().splitlines()[-1])
+        want = run(PYTHON_JIT="off")
+        self.assertEqual(want, [None] + list(range(39)))
+        for jit, trace in (("on", "always"), ("always", "always"), ("on", "on")):
+            with self.subTest(jit=jit, trace=trace):
+                self.assertEqual(run(PYTHON_JIT=jit, PYTHON_TRACE=trace), want)
+
+
 @JIT
 class LeafCaseTests(unittest.TestCase):
     """A leaf whose cases reach a common exit and whose raise is cold: the

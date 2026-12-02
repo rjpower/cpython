@@ -516,8 +516,21 @@ load_level(compiler *c)
 /* A snapshot of the frame as the trace has it: every home of the root frame
  * that the trace has written, with its value (a committed one marked so), and,
  * with releases, the owners to close after them */
+/* Whether a flush stores the dirty home of frame d's slot: every one, or
+ * for a window flush (_PyTRACE_REENTRY_FRAME) only the innermost frame's
+ * homes in the call word's window */
+static int
+flush_stores(compiler *c, int window, int d, int slot)
+{
+    return !window ||
+           (d == c->depth && _PyTraceIR_InCallWindow(&c->words[c->entry->word], slot));
+}
+
+/* The homes of every frame, or for a window flush's snapshot the committed
+ * homes and the window's dirty ones (what it stores, and what it leaves
+ * committed for the verifier's epochs) */
 static uint16_t
-snapshot_of(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
+snapshot_homes(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases, int window)
 {
     _PyTraceHome homes[256];
     _PyTraceSnapFrame frames[MAX_LEVELS];
@@ -535,6 +548,9 @@ snapshot_of(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
         }
         for (int i = 0; i < l->ndirty; i++) {
             int slot = l->dirty_list[i];
+            if (l->dirty[slot] == HOME_DIRTY && !flush_stores(c, window, d, slot)) {
+                continue;
+            }
             uint8_t restore = l->dirty[slot] == HOME_COMMITTED
                               ? _PyTRACE_RESTORE_KEEP
                               : _PyTraceIR_RestoreOf(c->ir, l->home[slot]);
@@ -545,6 +561,12 @@ snapshot_of(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
     return _PyTraceIR_Snapshot(c->ir, kind, word, 0, frames, (uint32_t)(c->depth + 1), homes,
                                (uint32_t)nhomes, c->pending,
                                releases ? (uint32_t)c->npending : 0);
+}
+
+static uint16_t
+snapshot_of(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
+{
+    return snapshot_homes(c, kind, word, releases, 0);
 }
 
 static uint16_t
@@ -1489,50 +1511,70 @@ close_owner(compiler *c, _PyTraceRef r)
     return failed(c) ? -1 : 0;
 }
 
-/* ---- Calls into Python ------------------------------------------------
+/* ---- Calls: materialization by re-entry class ---------------------------
 
-   A row that runs Python or polls reads the frame as the interpreter's arm
-   leaves it, its Args parameter (the call's operands) through the word's
-   address: trace.Flush before it stores the dirty homes and the word's
-   instr_ptr, and the homes it stored are committed from then on.  A row that
-   runs Python drains the finalizer queue where it returns, as the arm does
-   (ROP_LEAF_DRAIN), and a guard that the frame is not disturbed (a write
-   through f_locals while it ran) follows.  The edges such a row does not
-   follow, and that guard, leave through continuation snapshots: the exit
-   runs the rest of the word's template concretely (_PyTrace_EvalContinuation()). */
+   What a call may do to the trace's state is its op's re-entry class
+   (_PyTraceOpInfo.reentry, which the generator writes from the declared
+   effects; pyjit/design/externs-and-call-backend.md 5.2).  The compiler
+   materializes by the class alone, here: emit_call before the call,
+   after_call after it on the edge the trace follows.
+   - NONE: nothing.  The facts its declared writes name die where the
+     analyses meet the call; no home is stored and nothing is polled.
+   - FRAME: it reads the call's operands through the word's address (its
+     Args), so the dirty homes of that window, the callable's and the
+     operands' slots of the innermost frame, are stored first by a window
+     trace.Flush, and no other home.  Nothing follows.
+   - DRAINS: its C body drains the finalizer queue where a close reaches
+     zero, so Python may run there: as PYTHON, but no queue test follows
+     (the call drained it).  A retirement's drain is inside the inlined
+     return, where no snapshot sits, so nothing follows a retirement.
+   - PYTHON: trace.Flush stores the dirty homes of every frame and the
+     innermost frame's instr_ptr, and the homes it stored are committed
+     from then on.  After it, the finalizer queue is tested (the interpreter
+     drains where the row returns, ROP_LEAF_DRAIN; a trace's exit drains
+     after it writes the homes), and a guard per frame that the frame is
+     not disturbed (a write through f_locals while it ran).  The edges such
+     a row does not follow, and those guards, leave through continuation
+     snapshots: the exit runs the rest of the word's template concretely
+     (_PyTrace_EvalContinuation()).
+   No poll follows a call: the trace polls at its backedge and at an
+   inlined callee's start (trace.PollGuard). */
 
 /* The most blocks of a template that a continuation walks */
 #define MAX_CONT_BLOCKS 512
 
 static int
-python_row(int op)
+reentry(int op)
 {
-    return (_PyTrace_Ops[op].effects &
-            (_PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_polls)) != 0;
+    return _PyTrace_Ops[op].reentry;
 }
 
-/* Whether a row reads the frame: it runs Python or reads the call's
-   operands through the word */
+/* Whether a row may run Python where it is called: the edges it does not
+   follow, and what comes after it in the word, leave by continuations */
 static int
-reads_frame(const _PyTraceTplOp *op)
+python_row(int op)
 {
-    return python_row(op->op) || _PyTrace_Ops[op->op].frame_args;
+    return reentry(op) >= _PyTRACE_REENTRY_DRAINS;
 }
 
 /* trace.Flush: the dirty homes of every frame of the stack are stored, and
  * the innermost frame's instr_ptr (a caller's is its call word, which the
- * enter stored); they are committed from then on */
+ * enter stored); they are committed from then on.  A window flush stores
+ * only the dirty homes of the call's window (flush_stores) and is not
+ * emitted when none is dirty. */
 static int
-flush(compiler *c)
+flush(compiler *c, int window)
 {
     save_level(c);
+    int stores = 0;
     for (int d = 0; d <= c->depth; d++) {
         const level *l = &c->lv[d];
         for (int i = 0; i < l->ndirty; i++) {
             int slot = l->dirty_list[i];
             /* The slot is to hold the word: the flush stores the box,
              * and the committed home is that word */
-            if (l->dirty[slot] == HOME_DIRTY) {
+            if (l->dirty[slot] == HOME_DIRTY && flush_stores(c, window, d, slot)) {
+                stores++;
                 l->home[slot] = word_of(c, l->home[slot]);
                 if (failed(c)) {
                     return -1;
@@ -1544,22 +1586,39 @@ flush(compiler *c)
             }
         }
     }
-    uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
+    if (window && stores == 0) {
+        return 0;
+    }
+    uint16_t snap = snapshot_homes(c, _PyTRACE_SNAP_BEFORE, c->entry->word, 1, window);
     if (failed(c)) {
         return -1;
     }
-    emit_node(c, _PyTraceB_trace_Flush(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap);
+    emit_node(c, _PyTraceB_trace_Flush(window), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap);
     c->flushes |= c->analysis;
     for (int d = 0; d <= c->depth; d++) {
         const level *l = &c->lv[d];
         for (int i = 0; i < l->ndirty; i++) {
             int slot = l->dirty_list[i];
-            if (l->dirty[slot] == HOME_DIRTY) {
+            if (l->dirty[slot] == HOME_DIRTY && flush_stores(c, window, d, slot)) {
                 l->dirty[slot] = HOME_COMMITTED;
             }
         }
     }
     return failed(c) ? -1 : 0;
+}
+
+/* What op's class needs before the call */
+static int
+emit_call(compiler *c, int op)
+{
+    switch (reentry(op)) {
+        case _PyTRACE_REENTRY_FRAME:
+            return flush(c, 1);
+        case _PyTRACE_REENTRY_DRAINS:
+        case _PyTRACE_REENTRY_PYTHON:
+            return flush(c, 0);
+    }
+    return 0;
 }
 
 /* Whether the evaluation mode runs row op: a builtin it computes, or a row
@@ -1876,24 +1935,41 @@ cont_snapshot(compiler *c, int start, int block, int op, int ncase, _PyTraceRef 
     return snap;
 }
 
-/* After a row that ran Python, whose continuation is (start, block, op,
-   ncase, payload): the drain where the arm drains, then the guard that the
-   frame is not disturbed */
+/* What op's class needs after a call that may have run Python, whose
+   continuation is (start, block, op, ncase, payload): for PYTHON the
+   finalizer queue's test, whose exit drains (the interpreter drains where
+   the row returns), then for both the guard per frame that it is not
+   disturbed */
 static int
-after_python(compiler *c, const _PyTraceTplOp *row, int start, int block, int op, int ncase,
-             _PyTraceRef payload)
+after_call(compiler *c, int row, int start, int block, int op, int ncase, _PyTraceRef payload)
 {
     c->python = 1;
-    if ((_PyTrace_Ops[row->op].effects & _PyTRACE_EFFECT_runs_python) &&
-        row->op != _PyTRACE_OP_leaf_drain_finalizers) {
-        emit_node(c, _PyTraceB_leaf_drain_finalizers(c->thread), _PyTRACE_REP_NONE, 0,
-                  _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    uint16_t snap = _PyTRACE_NO_SNAP;
+    if (reentry(row) == _PyTRACE_REENTRY_PYTHON) {
+        /* _PyFinalizerQueue_Pending(): a push sets the bit, a drain clears it */
+        _PyTraceRef breaker = emit_node(
+            c, _PyTraceB_obj_LoadField(c->thread, _PyTRACE_NO_REF,
+                                       _PyTRACE_FIELD_Thread_eval_breaker, -1),
+            _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        if (failed(c)) {
+            return -1;
+        }
+        uint8_t rep = c->ir->ins[breaker].rep;
+        _PyTraceRef bit = konst(c, rep, _PY_FINALIZERS_PENDING_BIT);
+        _PyTraceRef pending = emit_node(c, _PyTraceB_arith_And(breaker, bit), _PyTRACE_REP_NONE,
+                                        0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        _PyTraceRef empty = emit_node(c, _PyTraceB_arith_Eq(pending, konst(c, rep, 0)),
+                                      _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        snap = cont_snapshot(c, start, block, op, ncase, payload);
+        if (failed(c)) {
+            return -1;
+        }
+        emit_guard(c, empty, snap);
     }
     /* A write through f_locals reaches a waiting caller as the innermost
      * frame: one guard per frame of the stack.  A monitoring walk may move
      * a caller's return head. */
     save_level(c);
-    uint16_t snap = _PyTRACE_NO_SNAP;
     for (int lev = c->depth; lev >= 0; lev--) {
         if (lev < c->depth) {
             c->lv[lev].python = 1;
@@ -1999,8 +2075,7 @@ retire_level(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
     if (c->depth == 0 || args[info->dead_frame - 1] != c->frame) {
         return refuse(c, "a return from a frame the trace did not push");
     }
-    if (info->nodrain || (info->effects & (_PyTRACE_EFFECT_runs_python |
-                                           _PyTRACE_EFFECT_switches_frame))) {
+    if (info->nodrain || info->reentry == _PyTRACE_REENTRY_PYTHON) {
         /* Its finalizers wait for a drain, or it runs Python, inside the
          * return, where no snapshot may sit (jit.md 6.5) */
         return refuse(c, "a retirement that runs Python or leaves a drain to the return");
@@ -2008,7 +2083,9 @@ retire_level(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
     if (c->npending > 1) {
         return refuse(c, "%d owners held at an inlined frame's retirement", c->npending);
     }
-    if (flush(c) < 0) {
+    /* The row closes the frame's slots, which hold its homes after a flush,
+     * and drains in place (DRAINS): every frame's homes */
+    if (flush(c, 0) < 0) {
         return -1;
     }
     emit(c, op->op, _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP,
@@ -2310,7 +2387,8 @@ release_callable(compiler *c)
         return 0;
     }
     int slot = (int)IR_B(w);
-    if (read_slot(c, slot, 0) == _PyTRACE_NO_REF || flush(c) < 0) {
+    if (read_slot(c, slot, 0) == _PyTRACE_NO_REF ||
+        emit_call(c, _PyTRACE_OP_leaf_release_callable) < 0) {
         return -1;
     }
     _PyTraceRef base = emit_node(c, _PyTraceB_obj_LoadField(c->frame, _PyTRACE_NO_REF,
@@ -2439,7 +2517,7 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
             return -1;
         }
         else {
-            if (reads_frame(op) && flush(c) < 0) {
+            if (emit_call(c, op->op) < 0) {
                 return -1;
             }
             _PyTraceRef keeper;
@@ -2488,8 +2566,8 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
         return -1;
     }
     if (python_row(op->op) && !_PyTrace_Ops[op->op].pure) {
-        return after_python(c, op, _PyTRACE_CONT_AT, c->cur_block, c->cur_op + 1, -1,
-                            _PyTRACE_NO_REF);
+        return after_call(c, op->op, _PyTRACE_CONT_AT, c->cur_block, c->cur_op + 1, -1,
+                          _PyTRACE_NO_REF);
     }
     return 0;
 }
@@ -2911,7 +2989,7 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
             return refuse(c, "a post-action case not taken of %s, which is not a call",
                           info->name);
         }
-        if (reads_frame(op) && flush(c) < 0) {
+        if (emit_call(c, op->op) < 0) {
             return -1;
         }
         uint16_t snap = _PyTRACE_NO_SNAP;
@@ -2978,8 +3056,8 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
                 return -1;
             }
         }
-        if (python && after_python(c, op, _PyTRACE_CONT_CASE, c->cur_block, c->cur_op, chosen,
-                                   payload) < 0) {
+        if (python && after_call(c, op->op, _PyTRACE_CONT_CASE, c->cur_block, c->cur_op, chosen,
+                                 payload) < 0) {
             return -1;
         }
     }

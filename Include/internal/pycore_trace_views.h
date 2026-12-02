@@ -617,10 +617,27 @@ _PyTraceB_trace_Exit(void)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_Exit, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
 }
 
-static inline _PyTraceNode
-_PyTraceB_trace_Flush(void)
+typedef struct { int64_t window; } _PyTraceV_trace_Flush;
+static inline _PyTraceV_trace_Flush
+_PyTraceV_trace_Flush_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_Flush, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
+    _PyTraceView_Check(ins, _PyTRACE_OP_trace_Flush, 0, 0);
+    return (_PyTraceV_trace_Flush){ins->imm};
+}
+static inline _PyTraceV_trace_Flush
+_PyTraceV_trace_Flush_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_trace_Flush_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_trace_Flush
+_PyTraceV_trace_Flush_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_trace_Flush_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_trace_Flush(int64_t window)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_Flush, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = window, .nargs = 0}};
 }
 
 static inline _PyTraceNode

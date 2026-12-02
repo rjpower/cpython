@@ -1150,7 +1150,7 @@ _PyRop_HasIternextValue(PyValueBorrow v)
         && _PyType_VALUE_SLOT(Py_TYPE(PyValue_AsKnownObjectBorrow(v)), iternext) != NULL;
 }
 
-static inline _PyStatusValue
+static inline Py_ALWAYS_INLINE _PyStatusValue
 _PyRop_EnumerateListStep(PyValueBorrow iter)
 {
     PyObject *o = PyValue_AsKnownObjectBorrow(iter);

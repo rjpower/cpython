@@ -284,12 +284,12 @@ class SimpleLoopTests(unittest.TestCase):
                 self.assertGreater(out["instructions"], 0)
 
     def test_a_rows_other_cases_do_not_release_what_it_spends(self):
-        # leaf.list_append takes its item on every case, so the exit of the
+        # obj.ListAppend takes its item on every case, so the exit of the
         # case the trace does not follow closes no copy of it (pass 7
         # refused the trace when it did)
         out = probe("appending([str(i) for i in range(20)])")
         self.assertIsNotNone(out["trace"], out["why"])
-        line = next(ins for ins in out["full"].splitlines() if "leaf.list_append" in ins)
+        line = next(ins for ins in out["full"].splitlines() if "obj.ListAppend" in ins)
         self.assertNotIn("close", line.partition("[")[2])
 
     def test_dump_is_one_line_per_entry(self):
@@ -500,8 +500,8 @@ class SettledCaseTests(unittest.TestCase):
         self.assertIsNotNone(out["trace"], out["why"])
         body = "\n".join(loop_body(out["trace"]))
         self.assertIn("frame.Allocate", body)
-        self.assertIn("leaf.retire_frame_empty", body)
-        self.assertNotIn("leaf.call_native", body)
+        self.assertIn("own.RetireFrameEmpty", body)
+        self.assertNotIn("call.Native", body)
 
     def test_callee_refused_inside_runs_residually(self):
         # A word of the callee refuses: the compilation runs again with the
@@ -513,7 +513,7 @@ class SettledCaseTests(unittest.TestCase):
         body = "\n".join(loop_body(out["trace"]))
         self.assertIn("py.Call.Exact as Call.Generic", out["trace"])
         self.assertIn("trace.CStackOk", body)
-        self.assertIn("leaf.call_native", body)
+        self.assertIn("call.Native", body)
         self.assertNotIn("frame.Allocate", body)
 
 
@@ -809,13 +809,13 @@ class CopyTests(unittest.TestCase):
         check_loop(self, call, balance, arm)
 
     def test_poly_method_recipe_in_a_slot(self):
-        # leaf.poly_method writes the recipe of the receiver's row to a
+        # fb.PolyMethod writes the recipe of the receiver's row to a
         # trace.Slot; the arm's fb.Load of it loads from the slot
         self.check("poly_calls, 100, A(), B()",
                    "(100, a := A(), B()), 1000, a, 3000", "GetMethod.PolyMethod")
 
     def test_attribute_store_to_a_slot(self):
-        # AttrWrite.Slot's slow path calls leaf.value_setattr with the
+        # AttrWrite.Slot's slow path calls obj.ValueSetattr with the
         # code's name object
         self.check("slot_store, 100, Slotted(), 1",
                    "(100, Slotted(), o := object()), 1000, o, o", "AttrWrite.Slot")
@@ -832,13 +832,13 @@ class CopyTests(unittest.TestCase):
                    "(100, [o := object(), 's']), 1000, o, (o, 's')", "Unpack.List")
 
     def test_list_unpack_that_holds_a_copy(self):
-        # Seventeen items are more than a park: leaf.list_copy_items gives
+        # Seventeen items are more than a park: obj.ListCopyItems gives
         # the items of a tuple that it holds, which the publish closes
         self.check("items_17, 100, list(range(17))",
                    "(100, [o := object()] * 17), 1000, o, o", "Unpack.List")
 
     def test_indexed_step_second_word(self):
-        # leaf.indexed_step's item case has the item and the next cursor,
+        # obj.IndexedStep's item case has the item and the next cursor,
         # which the out slot holds
         self.check("subclass_walk, 100, 1",
                    "(100, o := object()), 1000, o, o", "ForIter.Indexed")
@@ -952,8 +952,8 @@ class VisibleListTests(unittest.TestCase):
         trace = ast.literal_eval(res.out.decode().splitlines()[-1])
         self.assertIsNotNone(trace)
         self.assertIn("ForIter.Slot", trace)
-        self.assertIn("leaf.enumerate_list_step", trace)
-        for absent in ("leaf.slot_step", "leaf.drain_finalizers", "trace.Flush"):
+        self.assertIn("obj.EnumerateListStep", trace)
+        for absent in ("obj.SlotStep", "frame.DrainFinalizers", "trace.Flush"):
             self.assertNotIn(absent, trace)
 
 
@@ -991,13 +991,13 @@ class LeafCaseTests(unittest.TestCase):
                 check_loop(self, call, balance, "TestBranch.Generic:")
 
     def test_list_append_after_a_take(self):
-        # leaf.list_append's allocation failure is a case the arm does not
+        # obj.ListAppend's allocation failure is a case the arm does not
         # name; after the take of a temporary it leaves by a continuation
         self.check("temporaries, 100, 1",
                    "(100, o := object()), 1000, o, [o] * 1000", "AddElement.Append")
 
     def test_slot_truth(self):
-        # leaf.slot_truth's cases are value_truth's (BranchTruth.Generic),
+        # val.SlotTruth's cases are value_truth's (BranchTruth.Generic),
         # whose word adapts too soon for a test's loop to log it
         self.check("truth, 100, Truthy()",
                    "(100, o := Truthy()), 1000, o, 1000", "BranchTruth.Slot")
@@ -1096,7 +1096,7 @@ class AdaptationTests(unittest.TestCase):
             store(items)
             out = t.trace_compile_last()
             first = arms(store)
-            ticks = out['trace'] is not None and 'leaf.tick' in out['trace']
+            ticks = out['trace'] is not None and 'fb.Tick' in out['trace']
             # The attribute is there now: the word adapts when its counter
             # is next due, though the loop runs in the trace
             for _ in range(4):
@@ -1172,7 +1172,7 @@ class EndToEndTests(unittest.TestCase):
                 self.assertGreater(entered, 0)
 
     def test_a_continuation_exit_carries_two_payload_words(self):
-        # A list subclass's iteration calls __getitem__ (leaf.indexed_step),
+        # A list subclass's iteration calls __getitem__ (obj.IndexedStep),
         # which gives the next item and the next index.  The outer loop's
         # recorded iteration ends the inner loop after three items, so the
         # trace follows the end and leaves through a continuation of the

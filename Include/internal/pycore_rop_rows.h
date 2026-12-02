@@ -122,9 +122,9 @@ PyAPI_FUNC(PyValue) _PyRop_BuildMap(PyValue *vals, Py_ssize_t n);
 /* BuildText, in ceval.c */
 PyAPI_FUNC(PyValue) _PyRop_JoinText(PyValue *vals, Py_ssize_t n);
 PyAPI_FUNC(PyValue) _PyRop_BuildInterpolation(PyValueBorrow value, PyValueBorrow text,
-                                              int flags);
+                                              uint8_t flags);
 PyAPI_FUNC(PyValue) _PyRop_BuildInterpolationFormat(PyValueBorrow value, PyValueBorrow text,
-                                                    PyValueBorrow format, int flags);
+                                                    PyValueBorrow format, uint8_t flags);
 PyAPI_FUNC(PyValue) _PyRop_BuildTemplate(PyValueBorrow strings,
                                          PyValueBorrow interpolations);
 PyAPI_FUNC(int) _PyRop_ListAppend(PyValueBorrow list, PyValue item);
@@ -163,31 +163,31 @@ PyAPI_FUNC(int) _PyEnum_IteratesList(PyObject *e);
 
 /* obj.TupleSpan: the n items of the tuple, its own array, nothing held */
 static inline Py_ALWAYS_INLINE _PyRopItems
-_PyRop_TupleSpan(PyTupleObject *t, size_t n)
+_PyRop_TupleSpan(PyTupleObject *t, Py_ssize_t n)
 {
-    assert((size_t)PyTuple_GET_SIZE(t) == n);
-    return (_PyRopItems){_PyTuple_ITEMS(t), NULL, (Py_ssize_t)n};
+    assert(PyTuple_GET_SIZE(t) == n);
+    return (_PyRopItems){_PyTuple_ITEMS(t), NULL, n};
 }
 
 /* obj.ListSpan: the n items of the list, its own array, nothing held: no
  * code runs until the publish has written them */
 static inline Py_ALWAYS_INLINE _PyRopItems
-_PyRop_ListSpan(PyListObject *l, size_t n)
+_PyRop_ListSpan(PyListObject *l, Py_ssize_t n)
 {
-    assert((size_t)PyList_GET_SIZE(l) == n);
-    return (_PyRopItems){_PyList_ITEMS(l), NULL, (Py_ssize_t)n};
+    assert(PyList_GET_SIZE(l) == n);
+    return (_PyRopItems){_PyList_ITEMS(l), NULL, n};
 }
 
 /* The items of the exact tuple of more than a park of items v, held by a
  * count of the tuple: a park's closes may close a local source that a
  * destination displaced (obj.TupleItems) */
 static inline Py_ALWAYS_INLINE _PyRopItems
-_PyRop_TupleItemsHeld(PyValueBorrow v, size_t n)
+_PyRop_TupleItemsHeld(PyValueBorrow v, Py_ssize_t n)
 {
     PyObject *seq_o = PyValue_AsKnownObjectBorrow(v);
-    assert(PyTuple_CheckExact(seq_o) && (size_t)PyTuple_GET_SIZE(seq_o) == n);
+    assert(PyTuple_CheckExact(seq_o) && PyTuple_GET_SIZE(seq_o) == n);
     assert(n > _PY_ROP_PARK);
-    return (_PyRopItems){_PyTuple_ITEMS(seq_o), Py_NewRef(seq_o), (Py_ssize_t)n};
+    return (_PyRopItems){_PyTuple_ITEMS(seq_o), Py_NewRef(seq_o), n};
 }
 
 /* The rows that unpack an iterable are inline and their out-of-line parts
@@ -208,11 +208,11 @@ _PyRop_StagedItems(PyObject *staged, Py_ssize_t count, _PyRopItems *out)
 
 /* Unpack's generic arm: the n values of any iterable, in a new tuple */
 static inline Py_ALWAYS_INLINE int
-_PyRop_UnpackIterable(PyValueBorrow source, size_t n, _PyRopItems *out)
+_PyRop_UnpackIterable(PyValueBorrow source, Py_ssize_t n, _PyRopItems *out)
 {
     return _PyRop_StagedItems(
-        _PyRop_StageIterable(source, (int)n, -1, (Py_ssize_t)n),
-        (Py_ssize_t)n, out);
+        _PyRop_StageIterable(source, (int)n, -1, n),
+        n, out);
 }
 
 /* UnpackStar: before values, a list of the rest, then after values */
@@ -229,13 +229,13 @@ _PyRop_UnpackStar(PyValueBorrow source, uint16_t shape, _PyRopItems *out)
  * its critical section: 0 with the items, 1 when the length is not n any
  * more (nothing held, no exception), -1 when the copy failed */
 static inline Py_ALWAYS_INLINE int
-_PyRop_ListCopyItems(PyValueBorrow source, size_t n, _PyRopItems *out)
+_PyRop_ListCopyItems(PyValueBorrow source, Py_ssize_t n, _PyRopItems *out)
 {
-    PyObject *copy = _PyRop_CopyList(source, (Py_ssize_t)n);
+    PyObject *copy = _PyRop_CopyList(source, n);
     if (copy == NULL) {
         return PyErr_Occurred() ? -1 : 1;
     }
-    *out = (_PyRopItems){_PyTuple_ITEMS(copy), copy, (Py_ssize_t)n};
+    *out = (_PyRopItems){_PyTuple_ITEMS(copy), copy, n};
     return 0;
 }
 
@@ -605,7 +605,7 @@ _PyRop_ConcatText(PyValueBorrow a, PyValueBorrow b)
 }
 
 static inline bool
-_PyRop_ExtensionApplies(_PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b)
+_PyRop_ExtensionApplies(const _PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b)
 {
     const _PyBinaryOpSpecializationDescr *d =
         _PyBinaryOp_ExtendDescr((PyObject *)fb->descr);
@@ -616,7 +616,7 @@ _PyRop_ExtensionApplies(_PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b)
 }
 
 static inline PyValue
-_PyRop_RunExtension(_PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b)
+_PyRop_RunExtension(const _PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b)
 {
     const _PyBinaryOpSpecializationDescr *d =
         _PyBinaryOp_ExtendDescr((PyObject *)fb->descr);
@@ -721,22 +721,22 @@ _PyRop_NameAt(_PyInterpreterFrame *frame, uint32_t index)
     return _PyValue_AsKnownObjectBorrowPointer(name);
 }
 
-PyAPI_FUNC(PyValue) _PyRop_LoadName(PyThreadState *, _PyInterpreterFrame *, uint32_t);
+PyAPI_FUNC(PyValue) _PyRop_LoadName(PyThreadState *, _PyInterpreterFrame *, uint16_t);
 PyAPI_FUNC(PyValue) _PyRop_LoadBuildClass(PyThreadState *, _PyInterpreterFrame *);
 PyAPI_FUNC(_PyStatusValue) _PyRop_LoadFromDict(PyThreadState *, _PyInterpreterFrame *,
-                                               PyValueBorrow, uint32_t);
-PyAPI_FUNC(PyValue) _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *, uint32_t);
+                                               PyValueBorrow, uint16_t);
+PyAPI_FUNC(PyValue) _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *, uint16_t);
 PyAPI_FUNC(int) _PyRop_StoreName(PyThreadState *, _PyInterpreterFrame *,
-                                 uint32_t, PyValue);
-PyAPI_FUNC(int) _PyRop_DeleteName(PyThreadState *, _PyInterpreterFrame *, uint32_t);
+                                 uint16_t, PyValue);
+PyAPI_FUNC(int) _PyRop_DeleteName(PyThreadState *, _PyInterpreterFrame *, uint16_t);
 PyAPI_FUNC(int) _PyRop_StoreGlobal(PyThreadState *, _PyInterpreterFrame *,
-                                   uint32_t, PyValue);
-PyAPI_FUNC(int) _PyRop_DeleteGlobal(PyThreadState *, _PyInterpreterFrame *, uint32_t);
+                                   uint16_t, PyValue);
+PyAPI_FUNC(int) _PyRop_DeleteGlobal(PyThreadState *, _PyInterpreterFrame *, uint16_t);
 PyAPI_FUNC(int) _PyRop_SetupAnnotations(PyThreadState *, _PyInterpreterFrame *);
 PyAPI_FUNC(PyValue) _PyRop_ImportName(PyThreadState *, _PyInterpreterFrame *,
                                       PyObject *, PyValue, PyValue, uint32_t);
 PyAPI_FUNC(PyValue) _PyRop_ImportFrom(PyThreadState *, _PyInterpreterFrame *,
-                                      PyValue, uint32_t);
+                                      PyValue, uint16_t);
 
 /* Truth, BranchTruth and BranchNone (Python/register_ops/truth.rop).  Of
  * BranchMode's members (pycore_rop_metadata.h), the jump is taken when the
@@ -750,7 +750,7 @@ _PyRop_BranchTaken(int mode, bool test)
 }
 
 static inline bool
-_PyRop_BranchKeeps(int mode)
+_PyRop_BranchKeeps(uint32_t mode)
 {
     return mode >= ROP_BRANCHMODE_BRANCH_KEEP_IF_FALSE;
 }
@@ -875,7 +875,7 @@ _PyRop_CompareFloats(int relation, PyValueBorrow a, PyValueBorrow b)
 }
 
 static inline bool
-_PyRop_EqualStrings(int relation, PyValueBorrow a, PyValueBorrow b)
+_PyRop_EqualStrings(uint32_t relation, PyValueBorrow a, PyValueBorrow b)
 {
     assert(relation == ROP_RELATION_EQ || relation == ROP_RELATION_NE);
     int eq = _PyUnicode_Equal(PyValue_AsKnownObjectBorrow(a),
@@ -884,7 +884,7 @@ _PyRop_EqualStrings(int relation, PyValueBorrow a, PyValueBorrow b)
 }
 
 static inline PyValue
-_PyRop_RichCompare(int relation, PyValueBorrow a, PyValueBorrow b)
+_PyRop_RichCompare(uint32_t relation, PyValueBorrow a, PyValueBorrow b)
 {
     return _PyValue_RichCompare(a, b, relation);
 }
@@ -892,7 +892,7 @@ _PyRop_RichCompare(int relation, PyValueBorrow a, PyValueBorrow b)
 /* The comparison as a truth value: the rich result is closed before the
  * conversion's failure is reported */
 static inline int
-_PyRop_CompareTruth(int relation, PyValueBorrow a, PyValueBorrow b)
+_PyRop_CompareTruth(uint32_t relation, PyValueBorrow a, PyValueBorrow b)
 {
     PyValue cmp = _PyValue_RichCompare(a, b, relation);
     if (PyValue_IsNull(cmp)) {

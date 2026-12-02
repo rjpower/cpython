@@ -32,7 +32,7 @@ family py.L(dst: Dst, x: Src, fb: Fb<Binary>)
 
 point py.L.Done(current, next_head, clear) keep(x) spent() defs();
 
-leaf @touch(%i: Size)
+extern obj.Touch(%i: Size)
   -> Unit
   effects(writes(*))
   c TOUCH as unit
@@ -52,7 +52,7 @@ arm py.L.Each shared
     // a nested loop with a body of its own
     cf.Each %m = %k to 3 {
       %j = arith.Add %k, %m : Size
-      call.Leaf @touch(%j) : Unit
+      obj.Touch %j : Unit
     }
   }
   frame.Publish {} retire [] at py.L.Done
@@ -99,7 +99,7 @@ point py.C.Next(current, next_head, clear) keep(fn, args) spent() defs();
 
 point py.C.Done(current, next_head, clear) keep() spent(fn, args) defs();
 
-leaf @code_of(%v: O)
+extern obj.CodeOf(%v: O)
   -> O
   effects(reads)
   c CODE_OF as value
@@ -107,7 +107,7 @@ leaf @code_of(%v: O)
     review: "r",
     contract: "c");
 
-leaf @init_header(%c: NewFrame, %f: Frame)
+extern obj.InitHeader(%c: NewFrame, %f: Frame)
   -> Unit
   effects(writes(*))
   borrows(c)
@@ -129,14 +129,14 @@ macro frame.Push(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   %n = obj.LoadField %ce, Callee.nslots : U16
   %func = own.Take fn : O
   %c = frame.Allocate %t, %n : NewFrame
-  %code = call.Leaf @code_of(%func) : O
+  %code = obj.CodeOf %func : O
   obj.InitField %c, Frame.executable, %code
   obj.InitField %c, Frame.previous, %f
   own.TakeRange %c, Frame.slots[0], a[0], %n
   cf.Exit %c
 }
 
-leaf @run_frame(%c: NewFrame)
+extern obj.RunFrame(%c: NewFrame)
   -> Unit
   effects(writes(*))
   c RUN_FRAME as unit
@@ -163,7 +163,7 @@ arm py.C.Push shared
   %space = frame.Space %thread, %fb : Bool
   cf.Check %space
   %c = frame.Push %thread, %frame, fn, args, %fb : NewFrame
-  call.Leaf @run_frame(%c) : Unit
+  obj.RunFrame %c : Unit
   frame.Publish {} retire [] at py.C.Done
   cf.Exit next
 }
@@ -250,7 +250,7 @@ class ObjectAllocateTests(unittest.TestCase):
         # The allocator row is allocation-only: the macro and its use get
         # AF's generated failure edge, and the arm raises at a derived point
         program = method_program(BIND)
-        row = program.externs["alloc_Method"]
+        row = program.externs["obj.AllocMethod"]
         self.assertEqual(row.c.symbol, "MethodNew")
         self.assertEqual([c.name for c in program.macros["obj.Bind"].result.cases],
                          ["result", "alloc_failed"])
@@ -264,7 +264,7 @@ class ObjectAllocateTests(unittest.TestCase):
 
     def test_init_unset(self):
         src = BIND.replace("  obj.InitField %mv, Method.self, %so\n",
-                           "  call.Leaf @drop(%so) : Unit\n").replace(
+                           "  obj.Drop %so : Unit\n").replace(
             "  effects(allocates)\n  feedback()\n{", "  effects(allocates, releases)\n"
             "  feedback()\n{") + DROP
         self.assertEqual(method_diagnostics(src), [
@@ -299,7 +299,7 @@ class ObjectAllocateTests(unittest.TestCase):
 TAKE_INTO_FIELD = BIND.replace("exits(next, raise)", "exits(next, miss, raise)") + """
 point py.M.Taken(current, next_head, clear) keep(s) spent(f) defs(dst);
 
-leaf @run_python()
+extern obj.RunPython()
   -> Unit
   effects(runs_python)
   c RUN_PYTHON as unit
@@ -316,7 +316,7 @@ arm py.M.Take shared
   %fv = frame.Use f : B
   %is_object = val.IsObject %fv : Bool
   cf.Check %is_object
-  call.Leaf @run_python() : Unit
+  obj.RunPython : Unit
   %m = obj.Allocate Method : O
   %mv = obj.As %m, Method : Obj<Method>
   %fo = own.Take f : O
@@ -341,7 +341,7 @@ class FactsInTheLoweringTests(unittest.TestCase):
         return lowered(program, "M.Take")
 
     def test_a_proven_object_is_stolen_untested(self):
-        src = TAKE_INTO_FIELD.replace("  call.Leaf @run_python() : Unit\n", "")
+        src = TAKE_INTO_FIELD.replace("  obj.RunPython : Unit\n", "")
         c = self.lowered(src)
         self.assertIn("_PyValue_ObjectOwnerSteal(fo)", c)
         self.assertNotIn("PyValue_AsKnownObjectSteal", c)
@@ -355,7 +355,7 @@ class FactsInTheLoweringTests(unittest.TestCase):
 
 
 DROP = """
-leaf @drop(%v: O)
+extern obj.Drop(%v: O)
   -> Unit
   effects(releases)
   c DROP as unit
@@ -388,27 +388,27 @@ class AllocateTests(unittest.TestCase):
     def test_init_twice(self):
         src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
                             "  obj.InitField %c, Frame.executable, %code\n"
-                            "  call.Leaf @init_header(%c, %f) : Unit\n")
+                            "  obj.InitHeader %c, %f : Unit\n")
         self.assertEqual(alloc_diagnostics(src), [
-            (40, 3, "allocation: call.Leaf @init_header: Frame.executable of c (made by "
+            (40, 3, "allocation: obj.InitHeader: Frame.executable of c (made by "
                     "frame.Allocate t, n at a.rop:37) is already set"),
         ])
 
     def test_init_unset(self):
         src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
-                            "  call.Leaf @drop(%code) : Unit\n")
-        src = src.replace("leaf @code_of", "leaf @drop(%v: O)\n"
+                            "  obj.Drop %code : Unit\n")
+        src = src.replace("extern obj.CodeOf", "extern obj.Drop(%v: O)\n"
                           "  -> Unit\n  effects(releases)\n  c DROP as unit\n"
                           "  evidence(\n    review: \"r\",\n    contract: \"c\");\n\n"
-                          "leaf @code_of")
+                          "extern obj.CodeOf")
         self.assertIn(
             (50, 3, "allocation: cf.Exit result: c (made by frame.Allocate t, n at "
                     "a.rop:45) escapes with Frame.executable unset"),
             alloc_diagnostics(src))
 
-    def test_init_from_a_leaf(self):
+    def test_init_from_an_extern(self):
         src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
-                            "  call.Leaf @init_header(%c, %f) : Unit\n"
+                            "  obj.InitHeader %c, %f : Unit\n"
                             "  obj.InitField %c, Frame.slots[0], %code\n")
         self.assertEqual(alloc_diagnostics(src), [])
 
@@ -428,13 +428,13 @@ class AllocateTests(unittest.TestCase):
 
     def test_init_after_escape(self):
         src = ALLOC.replace("  obj.InitField %c, Frame.previous, %f\n",
-                            "  call.Leaf @publish_frame(%c) : Unit\n"
+                            "  obj.PublishFrame %c : Unit\n"
                             "  obj.InitField %c, Frame.previous, %f\n")
-        src = src.replace("leaf @code_of", "leaf @publish_frame(%c: NewFrame)\n"
+        src = src.replace("extern obj.CodeOf", "extern obj.PublishFrame(%c: NewFrame)\n"
                           "  -> Unit\n  effects(writes(*))\n  borrows(c)\n"
                           "  c PUBLISH as unit\n"
                           "  evidence(\n    review: \"r\",\n    contract: \"writes(*): a fixture\");\n\n"
-                          "leaf @code_of")
+                          "extern obj.CodeOf")
         self.assertEqual(alloc_diagnostics(src), [
             (50, 3, "allocation: obj.InitField c, Frame.previous, f: c is not an "
                     "unescaped allocation"),
@@ -516,7 +516,7 @@ class EachTests(unittest.TestCase):
 
     def test_body_names_stay_in_the_loop(self):
         src = LOOP.replace("  frame.Publish {} retire []",
-                           "  call.Leaf @touch(%j) : Unit\n  frame.Publish {} retire []")
+                           "  obj.Touch %j : Unit\n  frame.Publish {} retire []")
         program = rop_check.check([rop_syntax.parse(src, "l.rop"), LAYOUTS, *FACTS])
         self.assertEqual([d.message for d in program.diagnostics],
                          ["j is used in block entry, outside the cf.Each that defines it"])
@@ -531,8 +531,8 @@ class EachTests(unittest.TestCase):
         ])
 
     def test_no_exit_in_a_body(self):
-        src = LOOP.replace("      call.Leaf @touch(%j) : Unit",
-                           "      call.Leaf @touch(%j) : Unit\n      cf.Exit next")
+        src = LOOP.replace("      obj.Touch %j : Unit",
+                           "      obj.Touch %j : Unit\n      cf.Exit next")
         with self.assertRaises(rop_model.RopError) as cm:
             rop_syntax.parse(src, "l.rop")
         self.assertEqual(cm.exception.diagnostic.message,
@@ -552,7 +552,7 @@ const obj.TestHeapFlag: U64 c Py_TPFLAGS_HEAPTYPE = 512;
 
 const obj.TestBuilt: Bool c TEST_BUILT;
 
-leaf @touch(%i: U64)
+extern obj.Touch(%i: U64)
   -> Unit
   effects(writes(*))
   c TOUCH as unit
@@ -583,7 +583,7 @@ arm py.K.Flags shared
   %flags = obj.LoadField %t, Type.flags : U64
   %flag = obj.TestHeapFlag : U64
   %heap = arith.And %flags, %flag : U64
-  call.Leaf @touch(%heap) : Unit
+  obj.Touch %heap : Unit
   %is_type = obj.TestIsTypeType %t : Bool
   cf.Branch %is_type -> ^Done, ^Done
 ^Done:
@@ -639,7 +639,8 @@ class ConstantTests(unittest.TestCase):
         with self.assertRaises(rop_model.RopError) as cm:
             rop_syntax.parse(src, "k.rop")
         self.assertEqual(cm.exception.diagnostic.message,
-                         "a constant is declared `const name: T c SYMBOL`")
+                         "an extern name is spelled dialect.Name "
+                         "(val, arith, obj, own, frame, fb or call), found 'constant'")
 
     def test_expansion_keeps_a_type_operand(self):
         # The macro's local %type is renamed in its expansion; the builtin
@@ -739,7 +740,7 @@ arm py.X.Any shared
 
 
 RUN_ROW = """
-leaf @test_run(%v: B)
+extern obj.TestRun(%v: B)
   -> Unit
   effects(runs_python)
   c TEST_RUN as unit
@@ -852,9 +853,9 @@ macro obj.TestValue(%v: B)
 
     def test_no_python(self):
         src = RUN_ROW + LOCKED.replace("  %new = own.Dup %x : O",
-                                       "  call.Leaf @test_run(%v) : Unit\n"
+                                       "  obj.TestRun %v : Unit\n"
                                        "  %new = own.Dup %x : O")
-        self.check_refused(src, "call.Leaf @test_run in a locked macro (runs_python): the body "
+        self.check_refused(src, "obj.TestRun in a locked macro (runs_python): the body "
                            "runs while the lock is held")
 
     def test_no_close(self):
@@ -921,7 +922,7 @@ macro obj.TestStoreMember(%v: B, %r: Recipe<Attr>, %x: B)
   cf.Exit absent
 }
 
-leaf @test_discard(%z: Maybe<O>)
+extern obj.TestDiscard(%z: Maybe<O>)
   -> Unit
   effects(releases)
   c TEST_DISCARD as unit
@@ -945,7 +946,7 @@ arm py.X.Any shared
   %w = frame.Use y : B
   obj.TestStoreMember %v, %r, %w -> hit ^Stored, absent ^Done
 ^Stored(%old: Maybe<O>):
-  call.Leaf @test_discard(%old) : Unit
+  obj.TestDiscard %old : Unit
   frame.Publish {} retire [spent x, spent y] at py.X.Done
   cf.Exit next
 ^Done:
@@ -978,7 +979,7 @@ class LockedSlotTests(unittest.TestCase):
                             for m in found), found)
 
     def test_the_old_owner_is_owed(self):
-        src = LOCKED_SLOT.replace("  call.Leaf @test_discard(%old) : Unit\n", "")
+        src = LOCKED_SLOT.replace("  obj.TestDiscard %old : Unit\n", "")
         found = [d.message for d in rop_verify.verify(locked_program(src))]
         self.assertTrue(any("leaves old (made by case hit of obj.TestStoreMember" in m
                             for m in found), found)

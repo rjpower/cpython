@@ -12,7 +12,7 @@ point py.Add.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
 // bits and lies outside the int51 range.  The case carries the value its
 // fact is about, so the fact stays unary.  Overflow is cold: an arm boxes
 // the sum and goes on out of line.
-extern primitive arith.AddChecked(%a: Scaled51, %b: Scaled51)
+pure extern arith.AddChecked(%a: Scaled51, %b: Scaled51)
   cases(fits(%s: Scaled51), cold overflow(%w: I64))
   effects()
   ensures(overflow.val.IntOutsideInline(w))
@@ -23,7 +23,7 @@ extern primitive arith.AddChecked(%a: Scaled51, %b: Scaled51)
     contract: "Pure: no memory, no failure. false: *out is the scaled sum. true: *out is the exact"
               "sum of the two int51 values, which lies outside int51.");
 
-pure leaf @box_i64(%v: I64)
+pure extern arith.BoxI64(%v: I64)
   -> O
   effects(allocates)
   requires(val.IntOutsideInline(v))
@@ -34,7 +34,7 @@ pure leaf @box_i64(%v: I64)
     contract: "NULL with MemoryError set only if the allocation fails. The argument is outside the"
               "inline range (asserted), so the result is a new boxed int. No finalizer, no Python.");
 
-leaf @binary_op_value(%op: Enum<Numeric>, %a: B, %b: B)
+extern arith.BinaryOpValue(%op: Enum<Numeric>, %a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyEval_value_binary_op as value_or_null
@@ -46,7 +46,7 @@ leaf @binary_op_value(%op: Enum<Numeric>, %a: B, %b: B)
 
 // The sum of an admitted pair's doubles, which float_word or, for NaN,
 // box_float makes a float
-extern primitive arith.AddDoubles(%a: F64, %b: F64)
+pure extern arith.AddDoubles(%a: F64, %b: F64)
   -> F64
   effects()
   c _PyRop_AddDoubles as scalar
@@ -54,7 +54,7 @@ extern primitive arith.AddDoubles(%a: F64, %b: F64)
     review: "J5. pycore_rop_rows.h: C's + on the doubles, as floatobject.c's float_add.",
     contract: "Arithmetic on doubles: no memory, no failure.");
 
-leaf @run_extension(%f: Fb<Binary>, %a: B, %b: B)
+extern arith.RunExtension(%f: Fb<Binary>, %a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   feedback(read(entry.descr))
@@ -73,7 +73,7 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   adapts(quiet: run)
 {
 ^entry:
-  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+  fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
   %x_v = frame.Use x : B
   %y_v = frame.Use y : B
@@ -81,7 +81,7 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cf.Branch %both_inline_int -> ^Chosen, ^Other
 ^Chosen:
   %c = fb.Candidate py.Add.Int : Candidate<Binary>
-  call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   %x_v1 = frame.Use x : B
   %y_v1 = frame.Use y : B
@@ -89,7 +89,7 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cf.Branch %float_operands -> ^ChosenFloat, ^TryText
 ^ChosenFloat:
   %cf = fb.Candidate py.Add.Float : Candidate<Binary>
-  call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cf -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryText:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
@@ -97,16 +97,16 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cf.Branch %both_exact_str -> ^ChosenText, ^TryExtended
 ^ChosenText:
   %ct = fb.Candidate py.Add.Text : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ct) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %ct -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryExtended:
   %x_v3 = frame.Use x : B
   %y_v3 = frame.Use y : B
-  call.Leaf @find_extension(%f, NB_ADD, %x_v3, %y_v3) -> hit ^ChosenExtended, absent ^NoArm
+  fb.FindExtension %f, NB_ADD, %x_v3, %y_v3 -> hit ^ChosenExtended, absent ^NoArm
 ^ChosenExtended:
   %ce = fb.Candidate py.Add.Extended : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ce) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %ce -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
-  call.Leaf @backoff(%f) : Unit
+  fb.Backoff %f : Unit
   cf.Exit run
 ^Changed(%t: Ticket<Binary>):
   cf.Exit changed(%t)
@@ -132,7 +132,7 @@ arm py.Add.Int inline over(locals: TLL, TTL; rest)
   %from_int_scaled = val.FromIntScaled %s : O
   cf.Goto ^Finish(%from_int_scaled)
 ^Overflow(%full: I64):
-  %box_i64 = call.Leaf @box_i64(%full) : O
+  %box_i64 = arith.BoxI64 %full : O
   cf.Goto ^Finish(%box_i64)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
@@ -156,7 +156,7 @@ arm py.Add.Float shared over(locals: TTT; rest)
   %s = arith.AddDoubles %a, %b : F64
   val.FloatWord %s -> hit ^Finish, cold absent ^NaN
 ^NaN:
-  %box_float = call.Leaf @box_float(%s) : O
+  %box_float = arith.BoxFloat %s : O
   cf.Goto ^Finish(%box_float)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
@@ -175,7 +175,7 @@ arm py.Add.Text shared
   %r = frame.Use y : B
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
-  %concat_text = call.Leaf @concat_text(%l, %r) : O
+  %concat_text = arith.ConcatText %l, %r : O
   cf.Goto ^Finish(%concat_text)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
@@ -191,14 +191,14 @@ arm py.Add.Extended shared
 ^entry:
   %l = frame.Use x : B
   %r = frame.Use y : B
-  %extension_applies = call.Leaf @extension_applies(%fb, %l, %r) : Bool
+  %extension_applies = fb.ExtensionApplies %fb, %l, %r : Bool
   cf.Check %extension_applies
   frame.ExtensionAtOrigin %fb, %l, %r -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
+  %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.Add.OpFailed, %saved
 }
 
@@ -219,6 +219,6 @@ arm py.Add.Generic shared
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
+  %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.Add.OpFailed, %saved
 }

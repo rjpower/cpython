@@ -24,7 +24,7 @@ from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CRe
 from rop_check import (ElementRef, arm_elements, operand_tests, refined_lists,
                        is_span_of_sources, graph_calls)
 from rop_check import COLD_EXITS, FRAME_ALLOCATE, FRAME_DEPARTED, TAKE_RANGE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
-from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
+from rop_model import (makes_call, GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        flat_stmts, reachable, successors, Build, free_threaded_entry,
                        Cases, Debt, Each, Edge, Encoding, Exit, Family, Operand, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Param, Placement, Publish,
@@ -78,13 +78,13 @@ TOKENS = frozenset({Handle.Err, Handle.Route})
 
 
 # The row that is a drain of the finalizer queue (Python/register_ops/calls.rop)
-DRAIN_ROW = "drain_finalizers"
+DRAIN_ROW = "frame.DrainFinalizers"
 
 
 def drains(x: Extern) -> bool:
     """Whether a call of row x is followed by a drain of the finalizer
-    queue (pyjit/design/jit.md 2.5): a runs_python leaf is a drain point,
-    where it returns (ROP_LEAF_DRAIN), so that what the leaf released is
+    queue (pyjit/design/jit.md 2.5): a runs_python extern is a drain point,
+    where it returns (ROP_LEAF_DRAIN), so that what the extern released is
     finalized before the word goes on.  A trace drains at the same place, so
     that the frame.Disturbed guard after the call sees what a finalizer
     wrote."""
@@ -117,8 +117,8 @@ def row_sets_pc(x: Extern) -> bool:
 def row_reads_pc(x: Extern) -> bool:
     """Rule HT-R1: whether a call of row x is an escape point: it has an
     effect after which the frame's pc may be read, or it may set the pc.  A
-    primitive is pure by its contract."""
-    if x.kind is not RowKind.leaf:
+    pure extern with no effects is a function of its operands."""
+    if not makes_call(x):
         return False
     return bool(x.contract.effect_set & PC_EFFECTS) or row_sets_pc(x)
 
@@ -222,9 +222,9 @@ def value_span(t: Type) -> Handle | None:
 
 
 def span_wrapper(x: Extern) -> str:
-    """The C function that gathers the values of the value span of leaf x from the
-    word's span descriptor and calls the leaf"""
-    return f"_PyRopSpan_{x.name}"
+    """The C function that gathers the values of the value span of extern x from the
+    word's span descriptor and calls the extern"""
+    return "_PyRopSpan_" + x.name.replace(".", "_")
 
 
 def span_params(x: Extern) -> list[Param]:
@@ -237,6 +237,16 @@ def result_case_c_type(x: Extern, layouts: Layouts) -> str | None:
     types = {c_type(x.result.cases[i].params[o.payload.index(CSource.result)].type, layouts)
              for i, o in enumerate(conv.outcomes) if CSource.result in o.payload}
     return types.pop() if len(types) == 1 and None not in types else None
+
+
+def proto_type(t: Type, layouts: Layouts | None = None) -> str | None:
+    """The C type of a parameter or result in a prototype: c_type's, except
+    that a Size crosses a call as the C API's Py_ssize_t"""
+    if t == ScalarType(Scalar.Size):
+        return "Py_ssize_t"
+    if isinstance(t, WrapType) and t.wrap is Wrap.Maybe:
+        return proto_type(t.arg, layouts)
+    return c_type(t, layouts)
 
 
 def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
@@ -271,8 +281,8 @@ def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
             if struct is None:
                 raise Unsupported(f"{x.name}: no entry layout for Fb<{t.schema}>")
             params.append(f"{'' if writes_feedback(x) else 'const '}{struct} *")
-        elif c_type(t, layouts) is not None:
-            params.append(c_type(t, layouts))
+        elif proto_type(t, layouts) is not None:
+            params.append(proto_type(t, layouts))
         elif opaque is not None:
             params.append(opaque)
         else:
@@ -282,13 +292,20 @@ def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
     for i, o in enumerate(conv.outcomes):
         if CSource.out in o.payload:
             out_type = x.result.cases[i].params[o.payload.index(CSource.out)].type
-            params.append(f"{c_type(out_type, layouts)} *")
+            params.append(f"{proto_type(out_type, layouts)} *")
             break
+    else:
+        # An indexed convention writes the payload of the case it returns
+        # through the last parameter
+        if conv.indexed and isinstance(x.result, Cases):
+            payload = next((c.params[0].type for c in x.result.cases if c.params), None)
+            if payload is not None and proto_type(payload, layouts) is not None:
+                params.append(f"{proto_type(payload, layouts)} *")
     if conv.returns is CReturn.void:
         ret = "void"
     elif conv.returns in (CReturn.pointer, CReturn.handle):
-        if isinstance(x.result, Returns) and c_type(x.result.type, layouts) is not None:
-            ret = c_type(x.result.type, layouts)
+        if isinstance(x.result, Returns) and proto_type(x.result.type, layouts) is not None:
+            ret = proto_type(x.result.type, layouts)
         elif x.result == Returns(HandleType(Handle.Err)):
             # The evaluator's table and a trace call the row for its effect: a
             # result that is only a token of the failure (Err) has no C value
@@ -299,6 +316,10 @@ def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
             ret = r
         else:
             raise Unsupported(f"{x.name}: no C result type for an inline row")
+    elif (conv.returns is CReturn.scalar and isinstance(x.result, Returns)
+          and proto_type(x.result.type, layouts) is not None):
+        # The result's own C type: a double for an F64
+        ret = proto_type(x.result.type, layouts)
     else:
         ret = RETURN_C[conv.returns]
     return ret, params
@@ -330,25 +351,25 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     return {label: result.get(label, frozenset()) for label in blocks}
 
 
-def calls_leaf(program: Program, callee: str) -> bool:
-    """Whether an operation calls a leaf row (a C call, or an inline row
-    that may make one); primitives and language forms do not"""
+def calls_extern(program: Program, callee: str) -> bool:
+    """Whether an operation calls an extern (a C call, or an inline row
+    that may make one); language forms and pure expressions do not"""
     x = program.externs.get(callee)
-    return x is not None and x.kind is RowKind.leaf
+    return x is not None and makes_call(x)
 
 
 def block_calls(program: Program, block: Block) -> bool:
-    """Whether a block may make a call before its terminator leaves it: a
-    leaf row, or a publication, whose retirements may deallocate"""
+    """Whether a block may make a call before its terminator leaves it: an
+    extern row, or a publication, whose retirements may deallocate"""
     for st in block.stmts:
         if isinstance(st, Publish):
             return True
-        if isinstance(st, Let) and calls_leaf(program, st.value.callee):
+        if isinstance(st, Let) and calls_extern(program, st.value.callee):
             return True
     t = block.term
     if isinstance(t, CallTerm):
         x = program.externs.get(t.callee)
-        return x is None or x.kind is RowKind.leaf
+        return x is None or makes_call(x)
     return False
 
 
@@ -626,8 +647,8 @@ class ArmLowerer:
         self.targeted: set[str] = set()      # blocks reached by a goto
         self.next_label: str | None = None
         self.acquired: set[str] = set()      # operands whose owner acquire() took
-        # value spans: the span operand each name stands for, until the leaf call
-        # that takes it gathers the values (_PyRopSpan_<leaf>)
+        # value spans: the span operand each name stands for, until the extern call
+        # that takes it gathers the values (_PyRopSpan_<extern>)
         self.value_spans: dict[str, tuple[str, str]] = {}
         self.span_call = False
         self.acquired_in: dict[str, frozenset[str]] = {}  # ... on every path into a block
@@ -645,7 +666,7 @@ class ArmLowerer:
         self.escaped: set[str] = set()
         self.sets_pc: set[str] = set()
         self.publish_entry = True
-        # The edges of leaf calls that write the word's case trail
+        # The edges of extern calls that write the word's case trail
         # (rop_record): (block, case) -> the trail number
         self.trails: dict[tuple[str, str], int] = (
             rop_record.trail_edges(program, self.blocks, self.info.order,
@@ -959,7 +980,7 @@ class ArmLowerer:
         assert x.c is not None
         if self.span_call:
             # The out-of-line wrapper that gathers the span's values and calls the
-            # leaf (span_wrapper, rop_generator.write_spans)
+            # extern (span_wrapper, rop_generator.write_spans)
             self.span_call = False
             return span_wrapper(x)
         return x.c.symbol
@@ -2073,7 +2094,7 @@ class ArmLowerer:
         self.edge_jump(edge, payload)
 
     def log_case(self, e: Edge, indent: str = "") -> None:
-        """The case-trail write of a leaf's case edge, or of a branch on its
+        """The case-trail write of an extern's case edge, or of a branch on its
         payload's field (rop_record), which the observing evaluator alone
         expands"""
         k = self.trails.get((self.cur_label, e.case))

@@ -72,7 +72,7 @@ point py.LocalRead.Unbound(current, site, pending) keep(local) spent() defs();
 
 point py.LocalRead.Done(current, next_head, clear) keep(local) spent() defs(dst);
 
-leaf @unbound_local(%fr: Frame, %slot: U16)
+extern frame.UnboundLocal(%fr: Frame, %slot: U16)
   cases(err(%e: Err))
   effects(allocates, raises)
   c _PyRop_UnboundLocal as raised
@@ -109,7 +109,7 @@ arm py.LocalRead.Checked shared select(checked)
   cf.Exit next
 ^Unbound:
   %local_s = frame.Slot local : U16
-  call.Leaf @unbound_local(%frame, %local_s) -> err ^Failed
+  frame.UnboundLocal %frame, %local_s -> err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.LocalRead.Unbound, %e
 }
@@ -186,7 +186,7 @@ arm py.LocalDelete.Checked shared
   cf.Exit next
 ^Unbound:
   %local_s = frame.Slot local : U16
-  call.Leaf @unbound_local(%frame, %local_s) -> err ^Failed
+  frame.UnboundLocal %frame, %local_s -> err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.LocalDelete.Unbound, %e
 }
@@ -236,7 +236,7 @@ family py.Rotate(homes: Span<Src>)
 
 point py.Rotate.Done(current, next_head, clear) keep(homes) spent() defs();
 
-leaf @rotate_homes(%f: Frame, homes: Span<Src>)
+extern frame.RotateHomes(%f: Frame, homes: Span<Src>)
   -> Unit
   effects(reads, writes(Frame.slots))
   c _PyRop_RotateHomes as unit
@@ -252,7 +252,7 @@ arm py.Rotate.Cycle shared
   exits(next)
 {
 ^entry:
-  call.Leaf @rotate_homes(%frame, homes) : Unit
+  frame.RotateHomes %frame, homes : Unit
   frame.Publish {} retire [] at py.Rotate.Done
   cf.Exit next
 }

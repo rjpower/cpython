@@ -2,11 +2,11 @@
 
 A trace holds body ops and `trace` ops (pyjit/design/jit.md 4.3).  This
 module states which: the built-in body ops of the language, every
-`extern primitive` and `leaf` row of the `.rop` sources, and the `trace`
+`extern` row of the `.rop` sources, and the `trace`
 dialect, a closed catalog here.  It writes three products:
 
 - `write_header`: `Include/internal/pycore_trace_ops.h`, the op ids
-  (`_PyTRACE_OP_<dialect>_<Name>`, a leaf `_PyTRACE_OP_leaf_<row>`) and the
+  (`_PyTRACE_OP_<dialect>_<Name>`) and the
   field ids (`_PyTRACE_FIELD_<Layout>_<field>`).
 - `write_views`: `Include/internal/pycore_trace_views.h`, which
   pycore_trace_ir.h includes after the IR's types: for each op a view (a
@@ -84,7 +84,7 @@ from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, Effect, Han
                          Scalar, SchemaCtor, Wrap)
 from rop_cgen import TOKENS, Unsupported, c_type, row_signature, value_span
 from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
-from rop_eval_table import INTEGERS, result_c_type, test_c
+from rop_eval_table import INTEGERS, test_c
 from rop_model import (RESULT_CASE, Build, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
                        InlineKind, Layout, LayoutField, LayoutRef, LayoutType, PtrKind, ScalarType,
                        SchemaType, Type, WordKind, WrapType)
@@ -251,10 +251,6 @@ def type_rep(t: Type, ctype: str | None) -> Rep:
 
 def op_id(name: str) -> str:
     return "_PyTRACE_OP_" + name.replace(".", "_")
-
-
-def row_op_name(x: Extern) -> str:
-    return f"leaf.{x.name}" if x.kind is RowKind.leaf else x.name
 
 
 def field_id(layout: str, field: str) -> str:
@@ -464,7 +460,7 @@ def row_copy(x: Extern, program: Program) -> RowCopy:
         # A Unit, or an Err token of a row called for its effect, is no value
         cases.append(Rep.NONE if (isinstance(rt, ScalarType) and rt.scalar is Scalar.Unit)
                      or ret == "void"
-                     else type_rep(rt, result_c_type(x, ret, program)))
+                     else type_rep(rt, ret))
     if len(set(out)) > 1 or len(set(slot + [o for o in out if o != "uint64_t"])) > 1:
         raise Unsupported("structs of two types, or a struct and a second payload word")
     return RowCopy(x, tuple(args), tuple(ctypes[:len(params)]), tuple(cases), owned,
@@ -489,7 +485,6 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
     x = copy.x
     conv = CONVENTIONS[x.c.convention]
     ret, all_params = row_signature(x, program.layouts)
-    ret = result_c_type(x, ret, program)
     params, args = [], []
     for k, c in enumerate(copy.ctypes):
         if copy.structs & (1 << k):
@@ -506,10 +501,6 @@ def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
     out_ctype = None
     if len(all_params) > len(copy.ctypes):
         out_ctype = all_params[-1][:-1].strip()
-    elif conv.indexed and cases is not None:
-        # The payload of a case, which the row writes through its last parameter
-        payload = next((c.params[0].type for c in cases if c.params), None)
-        out_ctype = c_type(payload, program.layouts) if payload is not None else None
     lines = ["Py_NO_INLINE static _PyTraceRet",
              f"_PyTraceRow_{index}({', '.join(params) or 'void'})", "{"]
     # The out parameter: the slot for a struct or a second payload word,
@@ -631,7 +622,7 @@ class Entry:
     # Its ensured facts that no value's facts state: what a case's guard
     # establishes, which a witness may name (fact texts)
     provides: tuple[str, ...] = ()
-    # No effects, no feedback, and not a leaf unless a `pure leaf`: equal
+    # No effects and no feedback, and `pure`: equal
     # operands give an equal result (jit.md 3.7), so it folds and CSEs
     pure: bool = False
     # It takes a call's Args: it reads the homes the call names through the
@@ -893,7 +884,7 @@ def versioned_deciders(program: Program) -> dict[Fact, str]:
         decls = program.layouts.facts.get(NAMES.get(f, ""), ())
         if not any(d.reads for d in decls):
             continue
-        rows = [row_op_name(x) for x in program.externs.values()
+        rows = [x.name for x in program.externs.values()
                 if x.test_decides and len(x.test) == 1 and x.test[0].fact == NAMES[f]]
         if len(rows) != 1:
             raise ContractError(f"versioned fact {NAMES[f]} is decided by {len(rows)} rows; "
@@ -962,8 +953,8 @@ def row_inverses(x: Extern, program: Program) -> tuple[tuple[str, int | None, st
     for inv in x.inverses:
         of = program.externs[inv.of]
         ncase = case_names(of).index(inv.case) if inv.case is not None else None
-        via = row_op_name(program.externs[inv.via]) if inv.via is not None else None
-        out.append((row_op_name(of), ncase, via))
+        via = program.externs[inv.via].name if inv.via is not None else None
+        out.append((of.name, ncase, via))
     return tuple(out)
 
 
@@ -1002,7 +993,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         # The free-threaded build compiles tracing out
         if x.kind is RowKind.constant or x.build is Build.free_threaded:
             continue
-        name = row_op_name(x)
+        name = x.name
         effects = x.contract.effect_set
         contract = dict(writes=written_fields(x.contract.effects, index))
         try:
@@ -1022,7 +1013,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
                         witnessed=witnessed, ensures=ensures, provides=provides,
                         sets=allocator_set(program, allocators.get(x.name)),
                         pure=not effects and not x.contract.feedback
-                        and (x.kind is not RowKind.leaf or x.pure),
+                        and x.pure,
                         frame_args=any(is_args(p.type) for p in wired_params(x)),
                         new_frame=row_new_frame(x),
                         dead_frame=row_dead_frame(x),
@@ -1057,7 +1048,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
 @dataclass(frozen=True)
 class ContractTest:
     """A row whose declared contract a test checks by running the row
-    (test_trace_contracts): a leaf or primitive with `test(...) decides`, or
+    (test_trace_contracts): an extern or primitive with `test(...) decides`, or
     one that `ensures` facts.  tests: (fact, operand, type) whose
     conjunction its true result implies, and when decides, is implied by;
     ensures: (case, fact, subject, type), subject an operand or RESULT.
@@ -1085,9 +1076,9 @@ def contract_tests(program: Program) -> list[ContractTest]:
     entries = {e.name: e for e in table(program)[0]}
     rows = []
     for x in program.externs.values():
-        if x.kind not in (RowKind.leaf, RowKind.primitive):
+        if x.kind is RowKind.constant:
             continue
-        e = entries.get(row_op_name(x))
+        e = entries.get(x.name)
         if e is None or e.copy is None or not ((e.tests and e.tests_decide) or e.sufficient or e.ensures):
             continue
         excluded = None

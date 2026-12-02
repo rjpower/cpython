@@ -51,7 +51,11 @@ PY = "py"
 # The field operations, whose second operand is a field (`L.f[%i]`)
 FIELD_OPS = frozenset(("obj.LoadField", "obj.StoreField", "obj.InitField"))
 # Operations that control the graph or publish: statements without a result
-CONTROL = ("cf.", "frame.Publish", "frame.Enter")
+CONTROL_OPS = frozenset(("frame.Publish", "frame.Enter"))
+
+
+def is_control(word: str) -> bool:
+    return word.startswith("cf.") or word in CONTROL_OPS
 # Operators that close type argument lists, split into one-character tokens
 SPLIT = frozenset((lexer.RSHIFT, lexer.GE, lexer.RSHIFTEQUAL))
 WORD_KINDS = frozenset((lexer.IDENTIFIER, lexer.ANNOTATION, *lexer.keywords.values()))
@@ -122,39 +126,10 @@ class Comment:
         self.text = text
 
 
-def _blank_ats(src: str) -> tuple[str, set[int]]:
-    """`src` with each `@` that is not in a comment or string replaced by a
-    space (the C lexer has no such token), and the offsets that held one"""
-    out: list[str] = []
-    ats: set[int] = set()
-    i, n = 0, len(src)
-    while i < n:
-        ch = src[i]
-        if ch == "/" and src.startswith("//", i):
-            j = src.find("\n", i)
-            j = n if j < 0 else j
-            out.append(src[i:j])
-            i = j
-        elif ch == '"':
-            j = src.find('"', i + 1)
-            j = n - 1 if j < 0 else j
-            out.append(src[i:j + 1])
-            i = j + 1
-        elif ch == "@":
-            ats.add(i)
-            out.append(" ")
-            i += 1
-        else:
-            out.append(ch)
-            i += 1
-    return "".join(out), ats
-
-
 def tokenize(src: str, filename: str, comments: list | None = None) -> list[Tok]:
     """The language's tokens of `src`.  Raises RopError at the first byte
     that is neither part of a token nor trivia (space, tab, newline,
     comment).  Comments go to `comments`."""
-    src, ats = _blank_ats(src)
     starts = [0] + [i + 1 for i, ch in enumerate(src) if ch == "\n"]
     out: list[Tok] = []
     covered = 0
@@ -184,9 +159,6 @@ def tokenize(src: str, filename: str, comments: list | None = None) -> list[Tok]
             if comments is not None:
                 comments.append(Comment(t.begin[0], t.end[0], t.text))
             continue
-        if begin - 1 in ats:
-            out.append(Tok("@", "@", SrcSpan(filename, t.begin[0], t.begin[1] - 1,
-                                           t.begin[0], t.begin[1])))
         if t.kind in WORD_KINDS:
             out.append(Tok(ID, t.text, span))
         elif t.kind == lexer.NUMBER:
@@ -348,10 +320,8 @@ class Parser:
             return self.arm()
         if word == "macro":
             return self.macro()
-        if word == "extern":
+        if word == "extern" or word == "pure":
             return self.extern()
-        if word == "leaf" or word == "pure":
-            return self.leaf()
         if word == "layout":
             return self.layout()
         if word == "fact":
@@ -359,7 +329,7 @@ class Parser:
         if word == "const":
             return self.constant()
         raise self.error(f"expected a declaration (enum, family, point, arm, macro, "
-                         f"extern, leaf, pure leaf, layout, fact, const), found '{word or 'end of file'}'")
+                         f"extern, pure extern, layout, fact, const), found '{word or 'end of file'}'")
 
     def constant(self) -> Extern:
         """`const dialect.Name: T c SYM [= N];`: a named C constant
@@ -751,25 +721,12 @@ class Parser:
         return Implication(fact, param)
 
     def extern(self) -> Extern:
-        start = self.take()
-        tok = self.ident("a row kind")
-        if tok.text == RowKind.constant.value:
-            raise self.error("a constant is declared `const name: T c SYMBOL`", tok)
-        if tok.text == "helper":
-            raise self.error("an opaque C function is declared `leaf @row(...)`, or "
-                             "`pure leaf @row(...)` if it folds on constants", tok)
-        if tok.text != RowKind.primitive.value:
-            raise self.error(f"'{tok.text}' is not an extern kind (`extern primitive`; "
-                             "a C function is a `leaf`)", tok)
-        return self.row(start, RowKind.primitive, self.op_name("a row name"), False)
-
-    def leaf(self) -> Extern:
-        """`leaf @row(...)` or `pure leaf @row(...)`"""
+        """`extern dialect.Name(...)` or `pure extern dialect.Name(...)`"""
         start = self.take()
         pure = start.text == "pure"
         if pure:
-            self.expect("leaf")
-        return self.row(start, RowKind.leaf, self.leaf_name(), pure)
+            self.expect("extern")
+        return self.row(start, RowKind.extern, self.op_name("an extern name"), pure)
 
     def row(self, start: Tok, kind: RowKind, name: Tok, pure: bool) -> Extern:
         self.where = name.text
@@ -826,14 +783,10 @@ class Parser:
         """`dialect.Name` of an operation row or macro"""
         tok = self.qname()
         dialect, _, name = tok.text.partition(".")
-        if dialect not in DIALECTS or dialect in ("cf", "call") or not name[:1].isupper():
+        if dialect not in DIALECTS or dialect == "cf" or not name[:1].isupper():
             raise self.error(f"{what} is spelled dialect.Name (val, arith, obj, own, "
-                             f"frame or fb), found '{tok.text}'", tok)
+                             f"frame, fb or call), found '{tok.text}'", tok)
         return tok
-
-    def leaf_name(self) -> Tok:
-        self.expect("@")
-        return self.ident("a leaf row name")
 
     def evidence_item(self) -> EvidenceItem:
         key = self.ident("an evidence key")
@@ -1106,19 +1059,13 @@ class Parser:
         return tuple(args)
 
     def operation(self) -> tuple[Tok, str, tuple[Operand, ...]]:
-        """`dialect.Op operands` or `call.Leaf @row(operands)`: the first
-        token, the model's callee name and the operands"""
+        """`dialect.Op operands`: the first token, the model's callee name
+        and the operands"""
         tok = self.tok
         name = self.qname()
         dialect, _, op = name.text.partition(".")
         if dialect not in DIALECTS:
             raise self.error(f"'{name.text}' is not an operation (dialect.Name)", name)
-        if name.text == "call.Leaf":
-            self.expect("@")
-            row = self.ident("a leaf row name")
-            return tok, row.text, self.args()
-        if dialect == "call":
-            raise self.error("the only operation of dialect call is call.Leaf", name)
         if name.text == "own.TakeRange":
             # `own.TakeRange %o, L.f[%d], a[%first], %n`
             args = [self.expr()]
@@ -1178,7 +1125,7 @@ class Parser:
             raise self.error("expected a statement or a terminator, found "
                              f"'{tok.text or 'end of file'}'")
         word = self.qname_ahead()
-        if word.startswith(CONTROL):
+        if is_control(word):
             return self.control(word, schemas)
         _, callee, args = self.operation()
         if callee in NO_RESULT_OPS:
@@ -1189,7 +1136,7 @@ class Parser:
         return CallTerm(callee, args, self.successors(), tok.span)
 
     def result_operation(self) -> tuple[Tok, str, tuple[Operand, ...]]:
-        if self.at_op() and self.qname_ahead().startswith(CONTROL):
+        if self.at_op() and is_control(self.qname_ahead()):
             raise self.error(f"{self.qname_ahead()} has no result")
         return self.operation()
 

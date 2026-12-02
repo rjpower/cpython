@@ -120,26 +120,26 @@ class TableTests(unittest.TestCase):
                 sorted(rop_check.ROP_DIR.rglob("*.rop")) + [Path(path)])
         self.assertEqual(program.diagnostics, ())
         entries, _, _ = rop_trace_ops.table(program)
-        return next(e for e in entries if e.name in ("val.Probe", "leaf.probe"))
+        return next(e for e in entries if e.name in ("val.Probe",))
 
     @support.subTests("row,requires,ensures,witnessed", [
         # A precondition on an operand
-        ("""extern primitive val.Probe(%v: B) -> Scaled51 effects()
+        ("""extern val.Probe(%v: B) -> Scaled51 effects()
               requires(val.IsInlineInt(v)) c probe as scalar
               evidence(review: "r", contract: "c");""",
          ((F.INLINE_INT, 0, None),), (), ()),
         # A result fact, guaranteed of the result whenever the row gives it
-        ("""extern primitive val.Probe(%t: Bool) -> O effects()
+        ("""extern val.Probe(%t: Bool) -> O effects()
               ensures(result.obj.IsExact(result, bool)) c probe as value
               evidence(review: "r", contract: "c");""",
          (), ((0, F.EXACT, RESULT, "PyBool_Type"),), ()),
         # A case's payload fact, and an operand fact its guard establishes
-        ("""extern primitive val.Probe(%z: F64) cases(hit(%v: O), cold absent())
+        ("""extern val.Probe(%z: F64) cases(hit(%v: O), cold absent())
               effects() ensures(hit.val.IsInlineFloat(v), hit.val.NotNaN(z))
               c probe as bool_out_hit evidence(review: "r", contract: "c");""",
          (), ((0, F.INLINE_FLOAT, RESULT, None), (0, F.NOT_NAN, 0, None)), ()),
         # A fact the trace's facts do not state is carried by a witness
-        ("""leaf @probe(%k: B, %v: B) -> B effects()
+        ("""extern val.Probe(%k: B, %v: B) -> B effects()
               requires(obj.InBounds(k, v)) c probe as borrow
               evidence(review: "r", contract: "c");""",
          (), (), ("obj.InBounds(k, v)",)),
@@ -153,16 +153,16 @@ class TableTests(unittest.TestCase):
     def test_a_home_requirement_is_of_the_slot_value(self):
         # push_plan takes its callable's home by address: its exact-function
         # requirement is of the value the slot holds, which pass 7 proves
-        e = next(e for e in self.entries if e.name == "leaf.push_plan")
+        e = next(e for e in self.entries if e.name == "call.PushPlan")
         self.assertEqual(e.requires, ())
         self.assertEqual([(f, ty) for f, _, ty in e.home_requires],
                          [(F.EXACT, "PyFunction_Type")])
 
     def test_the_ascii_char_requires_compact_ascii(self):
-        e = next(e for e in self.entries if e.name == "leaf.ascii_char")
+        e = next(e for e in self.entries if e.name == "obj.AsciiChar")
         self.assertIn(F.COMPACT_ASCII, [f for f, _, _ in e.requires])
         self.assertEqual(e.witnessed, ("obj.InBounds(k, v)",))
-        test = next(e for e in self.entries if e.name == "leaf.compact_ascii_str")
+        test = next(e for e in self.entries if e.name == "obj.CompactAsciiStr")
         self.assertTrue(test.tests_decide)
         self.assertEqual([f for f, _, _ in test.tests], [F.COMPACT_ASCII])
 
@@ -189,12 +189,12 @@ class TableTests(unittest.TestCase):
     def test_kill_model_from_declarations(self):
         # A field op writes its own field; runs_python writes every field
         self.assertEqual(capi.trace_op("obj.StoreField")[5], [])
-        self.assertIsNone(capi.trace_op("leaf.call_native")[5])
+        self.assertIsNone(capi.trace_op("call.Native")[5])
         self.assertEqual(capi.trace_op("trace.Flush")[5], ["Frame.slots"])
         # own.Close writes nothing (heap facts survive a release)
         self.assertEqual(capi.trace_op("own.Close")[5], [])
         # obj.Allocate's rows give new objects
-        self.assertEqual(capi.trace_op("leaf.alloc_Tuple")[7], 1)
+        self.assertEqual(capi.trace_op("obj.AllocTuple")[7], 1)
         # val.BothInlineInt establishes IsInlineInt of both operands
         self.assertEqual(capi.trace_op("val.BothInlineInt")[9], ((1, 0), (1, 1)))
 
@@ -340,8 +340,8 @@ class ForwardRuleTests(unittest.TestCase):
     def allocations(self):
         return [
             I("trace.Const", imm=2, rep="size"),                            # 0
-            I("leaf.alloc_Tuple", 0, imm=0, snap=0, own="owned"),  # 1
-            I("leaf.alloc_Tuple", 0, imm=0, snap=0, own="owned"),  # 2
+            I("obj.AllocTuple", 0, imm=0, snap=0, own="owned"),  # 1
+            I("obj.AllocTuple", 0, imm=0, snap=0, own="owned"),  # 2
             I("val.AsObject", 1),                                           # 3
             I("val.AsObject", 2),                                           # 4
         ]
@@ -417,7 +417,7 @@ class ForwardRuleTests(unittest.TestCase):
 
     def test_runs_python_kills_every_field(self):
         for call, guards in ((I("trace.Flush"), 1),                 # Frame.slots only
-                             (I("leaf.call_native", 0, 1, 2, 0, snap=0), 2)):
+                             (I("call.Native", 0, 1, 2, 0, snap=0), 2)):
             with self.subTest(op=call["op"]):
                 ins = args2() + [I("trace.Const", imm=1234, rep="i64")]
                 place(ins, version_guard(0, 2))
@@ -880,8 +880,8 @@ class TestFoldTests(unittest.TestCase):
         return row not in ops(out)
 
     def test_a_deciding_row_folds(self):
-        self.assertEqual(capi.trace_op("leaf.exact_int")[12], 1)
-        self.assertTrue(self.folded("val.BothInlineInt", "leaf.exact_int", 0))
+        self.assertEqual(capi.trace_op("val.ExactInt")[12], 1)
+        self.assertTrue(self.folded("val.BothInlineInt", "val.ExactInt", 0))
 
     @support.subTests("guard", ["val.BothInlineInt", "val.BothInlineFloat"])
     def test_sufficient_sets_that_decide_fold(self, guard):
@@ -906,11 +906,11 @@ class TestFoldTests(unittest.TestCase):
             with self.subTest(value=value):
                 ins = [I("trace.Const", imm=backend.HARNESS.object_word(value),
                          rep="word", own="uncounted"),                       # 0
-                       I("leaf.compact_ascii_str", 0),                       # 1
+                       I("obj.CompactAsciiStr", 0),                       # 1
                        I("trace.Result", 1, imm=0), I("trace.Return")]
                 out = optimize(ins)
                 self.assertIsNone(out["verify_after"], out)
-                self.assertEqual("leaf.compact_ascii_str" not in ops(out), folds)
+                self.assertEqual("obj.CompactAsciiStr" not in ops(out), folds)
 
 
 @unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")

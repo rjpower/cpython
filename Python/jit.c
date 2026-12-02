@@ -1023,45 +1023,58 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     return unit;
 }
 
-/* The most hot bytes that the compiled body of one loop of exec would take:
- * the copies (or stubs) of the head words from a backward jump's target to
- * the jump, from the stencil table.  A loop whose body does not fit the L1i
- * runs its copies from beyond it, and each copy predicts its branches on
- * its own: compiled, it runs slower than the interpreter's one copy of each
- * arm.  Returns 0 if the hot bytes cannot be counted (no memory). */
+/* The most hot bytes of a straight run of copies inside a loop of exec: the
+ * copies (or stubs) of consecutive head words between a backward jump's
+ * target and the jump, from a branch target or the word after a branch to
+ * the next branch, from the stencil table.  A run that is entered runs to
+ * its end, so a run longer than the L1i fetches its copies from beyond it
+ * each time, and each copy predicts its branches on its own: compiled, it
+ * runs slower than the interpreter's one copy of each arm.  Returns 0 if
+ * the runs cannot be measured (no memory). */
 static size_t
-loop_body_bytes(PyCodeObject *code, _PyCodeExec *exec)
+loop_run_bytes(PyCodeObject *code, _PyCodeExec *exec)
 {
     const _PyIRWord *words = exec->words;
     uint32_t nwords = exec->nwords;
-    /* before[i]: the hot bytes of the head words before word i */
-    size_t *before = PyMem_RawMalloc((nwords + 1) * sizeof(size_t));
-    if (before == NULL) {
+    /* target[i]: word i is a branch target; loops[i]: the loops that start
+     * at word i less those that end before it */
+    uint8_t *target = PyMem_RawCalloc(nwords + 1, sizeof(uint8_t));
+    int32_t *loops = PyMem_RawCalloc(nwords + 1, sizeof(int32_t));
+    if (target == NULL || loops == NULL) {
+        PyMem_RawFree(target);
+        PyMem_RawFree(loops);
         return 0;
     }
-    size_t hot = 0;
-    for (uint32_t i = 0; i < nwords;) {
-        uint32_t next = i + (uint32_t)_PyIR_WordLength(words[i]);
-        for (uint32_t k = i; k < next && k <= nwords; k++) {
-            before[k] = hot;
+    for (uint32_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
+        int t = static_target(words, i);
+        if (t < 0) {
+            continue;
+        }
+        target[t] = 1;
+        if ((uint32_t)t <= i) {
+            loops[t]++;
+            loops[i + _PyIR_WordLength(words[i])]--;
+        }
+    }
+    int32_t depth = 0;
+    size_t run = 0, most = 0;
+    for (uint32_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
+        depth += loops[i];
+        if (target[i]) {
+            run = 0;
         }
         const _PyJitStencil *st = &_PyJit_StencilTable[IR_HANDLER(words[i])];
-        if (st->name != NULL) {
-            hot += word_has_run(code, exec, i)
+        if (depth > 0 && st->name != NULL) {
+            run += word_has_run(code, exec, i)
                    ? st->parts[_PyJit_PART_HOT].size : STUB_SIZE;
+            most = Py_MAX(most, run);
         }
-        i = next;
-    }
-    before[nwords] = hot;
-    size_t most = 0;
-    for (uint32_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
-        int target = static_target(words, i);
-        if (0 <= target && (uint32_t)target <= i) {
-            size_t body = before[i + _PyIR_WordLength(words[i])] - before[target];
-            most = Py_MAX(most, body);
+        if (static_target(words, i) >= 0) {
+            run = 0;
         }
     }
-    PyMem_RawFree(before);
+    PyMem_RawFree(target);
+    PyMem_RawFree(loops);
     return most;
 }
 
@@ -1092,13 +1105,14 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
     }
     exec->jit_heat = 0;
     PyCodeObject *code = _PyFrame_GetCode(frame);
-    /* Under on, a code whose loop body would not fit the L1i is declined
-     * (V8 declines to optimise a function over a size limit), at its first
+    /* Under on, a code with a straight run of copies in a loop that would
+     * not fit the L1i is declined (V8 declines to optimise a function over a
+     * size limit), at its first
      * compile or at a recompile whose words grew: a stale unit is retired,
      * so that the code runs in the evaluator rather than through its
      * diverted copies */
     if (tstate->interp->ceval.jit == _PyJIT_ON &&
-        loop_body_bytes(code, exec) > _PyJIT_MAX_LOOP_BYTES) {
+        loop_run_bytes(code, exec) > _PyJIT_MAX_RUN_BYTES) {
         if (unit != NULL) {
             _PyJit_Retire(exec);
         }

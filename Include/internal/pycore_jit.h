@@ -97,18 +97,17 @@ enum {
  * (_PyJit_MissReached()), apart from the deopts */
 #define _PyJIT_MAX_MISS_RECOMPILES  1
 
-/* Under on, a code whose compiled loop body would not fit the L1i is
- * declined when it would compile: the hot bytes of the copies (or stubs)
- * between a backward jump and its target, from the stencil table
- * (Python/jit.c, loop_body_bytes()).  The body counts every path through
- * the loop, of which an iteration runs one, so the bound is eight times a
- * 32 KB L1i: it declines a body of straight-line copies that no L1i holds
- * (unpack_sequence's 400 unpacks, 374 KB) but not a parser's long chain of
- * branches whose iterations each run a few (re's _parse and _compile,
- * 138 and 144 KB with the generic arms' sampling inline, 92 and 87 KB with
- * it outlined).  At a 32 KB bound, which declines them, regex_compile runs
- * 3% more instructions and cycles in the evaluator. */
-#define _PyJIT_MAX_LOOP_BYTES   (256 * 1024)
+/* Under on, a code with a straight run of copies in a loop that would not
+ * fit a 32 KB L1i is declined when it would compile: the hot bytes of the
+ * copies (or stubs) between two branches, or a branch target and a branch,
+ * inside a backward jump's target and the jump, from the stencil table
+ * (Python/jit.c, loop_run_bytes()).  Every iteration that enters a run
+ * fetches all of it, so a longer run refetches each copy from the L2: it
+ * declines a body of straight-line copies (unpack_sequence's 400 unpacks,
+ * 208 KB, run compiled at 2.7 times the evaluator's cycles) but not a
+ * parser's long chain of branches whose iterations each run a few short
+ * runs (re's _parse and _compile). */
+#define _PyJIT_MAX_RUN_BYTES   (32 * 1024)
 
 /* The exits from compiled code into the evaluator, by kind
  * (interp->ceval.jit_exits, Python/ceval_evaluator.h) */

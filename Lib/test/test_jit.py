@@ -1909,29 +1909,35 @@ class TestCompilePolicy(JitTestCase):
 
 
     def test_a_loop_over_the_l1i_is_declined(self):
-        # A loop whose compiled body would not fit the L1i is declined at
-        # warm-up: the code keeps no unit.  A small one compiles.  The big
-        # body is well over _PyJIT_MAX_LOOP_BYTES with any toolchain's
-        # Unpack.Tuple.
+        # A loop with a straight run of copies that would not fit the L1i is
+        # declined at warm-up: the code keeps no unit.  A short run
+        # compiles, and so does a long chain of branches whose runs are
+        # short, though its copies together are far over the L1i.  The
+        # straight run is well over _PyJIT_MAX_RUN_BYTES with any
+        # toolchain's Unpack.Tuple.
         out = run("""
             import _testinternalcapi as t
             t.set_jit_warmup(4)
-            def make(n):
-                body = "".join(f"        a{k}, b{k} = x\\n" for k in range(n))
+            def make(n, guard):
+                body = "".join(f"        {guard}a{k}, b{k} = x\\n"
+                               for k in range(n))
                 ns = {}
                 exec(f"def f(seq):\\n    for x in seq:\\n{body}    return a0", ns)
                 return ns["f"]
-            big, small = make(800), make(4)
+            big, small = make(200, ""), make(4, "")
+            branchy = make(800, "if x: ")
             before = t.jit_stats()["declined"]
             for i in range(10):
-                print(big([(1, 2)] * 10), small([(1, 2)] * 10))
+                print(big([(1, 2)] * 10), small([(1, 2)] * 10),
+                      branchy([(1, 2)] * 10))
             print(t.jit_unit(big.__code__) is None,
                   t.jit_unit(small.__code__) is not None,
+                  t.jit_unit(branchy.__code__) is not None,
                   t.jit_stats()["declined"] - before)
         """, "jit=on")
         lines = out.splitlines()
-        self.assertEqual(lines[:10], ["1 1"] * 10)
-        self.assertEqual(lines[-1], "True True 1")
+        self.assertEqual(lines[:10], ["1 1 1"] * 10)
+        self.assertEqual(lines[-1], "True True True 1")
 
     def test_a_loop_that_grows_over_the_l1i_is_retired(self):
         # The body compiles while its unpacks have not run (stubs); once

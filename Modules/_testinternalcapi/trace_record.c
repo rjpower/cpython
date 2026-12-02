@@ -16,14 +16,14 @@ static const char *const tag_names[] = {
 static PyObject *
 fact_tuple(int handler, const _PyTraceFact *f)
 {
-    const _PyRopFamily *family =
-        &_PyRop_Families[_PyRop_Arms[handler - ROP_FIRST_HANDLER].family];
+    char name[16];
     PyObject *type = f->type ? (PyObject *)f->type : Py_None;
     PyObject *shape = f->shape ? PyLong_FromLong(f->shape - 1) : Py_NewRef(Py_None);
     if (shape == NULL) {
         return NULL;
     }
-    return Py_BuildValue("(ssOkN)", family->operands[f->operand].name,
+    return Py_BuildValue("(ssOkN)",
+                         _PyTrace_FactOperandName(handler, f->operand, name, sizeof(name)),
                          tag_names[f->tag], type, (unsigned long)f->type_version,
                          shape);
 }

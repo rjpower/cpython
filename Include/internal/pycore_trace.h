@@ -394,6 +394,12 @@ typedef struct {
     _PyTraceFact facts[_PyTrace_FACTS];
 } _PyTraceLogEntry;
 
+/* The name of operand position of the arm at handler, as a log names a
+ * fact's operand: its family operand's, or args[k] for element k of a
+ * call's argument list.  buf holds size bytes. */
+PyAPI_FUNC(const char *) _PyTrace_FactOperandName(int handler, int position, char *buf,
+                                                  size_t size);
+
 /* A code of the log, held by a strong reference from its first entry
  * until the next recording starts or the thread state is cleared */
 typedef struct {

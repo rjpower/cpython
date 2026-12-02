@@ -251,6 +251,18 @@ tag_of(PyValue v)
     return _PyValue_PointerOwnsCount(v) ? _PyTrace_TAG_OBJECT : _PyTrace_TAG_IMMORTAL;
 }
 
+const char *
+_PyTrace_FactOperandName(int handler, int position, char *buf, size_t size)
+{
+    if (position >= ROP_LOG_CALL_ELEMENT) {
+        PyOS_snprintf(buf, size, "args[%d]", position - ROP_LOG_CALL_ELEMENT);
+        return buf;
+    }
+    const _PyRopFamily *family =
+        &_PyRop_Families[_PyRop_Arms[handler - ROP_FIRST_HANDLER].family];
+    return family->operands[position].name;
+}
+
 /* The facts of the operands that the arm at word logs (_PyRop_ArmLog) */
 static void
 log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
@@ -668,10 +680,9 @@ _PyTrace_WriteLog(FILE *out, const _PyTraceLog *log)
         }
         for (int j = 0; j < e->nfacts; j++) {
             const _PyTraceFact *f = &e->facts[j];
-            int handler = e->arm;
-            const _PyRopFamily *family =
-                &_PyRop_Families[_PyRop_Arms[handler - ROP_FIRST_HANDLER].family];
-            if (fprintf(out, " %s=%s", family->operands[f->operand].name,
+            char name[16];
+            if (fprintf(out, " %s=%s",
+                        _PyTrace_FactOperandName(e->arm, f->operand, name, sizeof(name)),
                         tag_names[f->tag]) < 0) {
                 return -1;
             }

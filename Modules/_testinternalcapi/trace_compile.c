@@ -160,13 +160,13 @@ saved_facts(PyObject *op, PyObject *Py_UNUSED(ignored))
         if (!is_arm(e->arm)) {
             continue;
         }
-        const _PyRopFamily *family =
-            &_PyRop_Families[_PyRop_Arms[e->arm - ROP_FIRST_HANDLER].family];
         for (int i = 0; i < e->nfacts; i++) {
             const _PyTraceFact *f = &e->facts[i];
+            char name[16];
             PyObject *type = f->type ? (PyObject *)f->type : Py_None;
-            PyObject *item = Py_BuildValue("(iissO)", k, i, family->operands[f->operand].name,
-                                           tag_names[f->tag], type);
+            PyObject *item = Py_BuildValue(
+                "(iissO)", k, i, _PyTrace_FactOperandName(e->arm, f->operand, name, sizeof(name)),
+                tag_names[f->tag], type);
             if (item == NULL || PyList_Append(list, item) < 0) {
                 Py_XDECREF(item);
                 Py_CLEAR(list);

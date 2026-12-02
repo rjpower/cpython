@@ -1871,7 +1871,8 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call4_Sample) {
     IR_OUTLINE_HOT_GOTO(Out_Call_Generic_Python);
     rop_Call_Generic_adapt_before_use_call4_Sample:
     adapt_before_use_call4_fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.Classify", _PyRop_ClassifyCall(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), adapt_before_use_call4_fn_v, this_instr));
+    IR_PUBLISH_IP();
+    ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.Classify", _PyRop_ClassifyCall(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), adapt_before_use_call4_fn_v, this_instr));
     if (ret2 == 1) {
         goto rop_Call_Generic_adapt_before_use_call4_Bound;
     }
@@ -3032,7 +3033,8 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex3_Sample) {
     nko = arg12;
     goto rop_CallEx_Generic_Native;
     rop_CallEx_Generic_Python:
-    ret13 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
+    ret13 = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret13 == NULL)) {
         goto rop_CallEx_Generic_Failed;
     }
@@ -3436,7 +3438,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_events_pending1_Pending)
             nko = arg12;
             goto rop_CallEx_Generic_Native;
             rop_CallEx_Generic_Python:
-            ret13 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
+            ret13 = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret13 == NULL)) {
                 goto rop_CallEx_Generic_Failed;
             }
@@ -18708,7 +18711,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_events_pending1_Pending)
             IR_PUBLISH_IP();
             depart1_d = IR_DEPARTED(frame);
             dying = depart1_d;
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
+            _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
             _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
             deliver2_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
             deliver2_old = ((_PyInterpreterFrame *)(caller))->base[deliver2_slot];
@@ -18856,7 +18859,7 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     ((PyThreadState *)(tstate))->current_frame = depart2_caller;
     depart2_d = IR_DEPARTED(frame);
     odying = depart2_d;
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireFrame", _PyRop_RetireFrame(tstate, odying));
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame(tstate, odying));
     _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
     arg3 = ocaller;
     arg4 = or;
@@ -19044,7 +19047,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             ((PyThreadState *)(tstate))->current_frame = depart1_caller;
             depart1_d = IR_DEPARTED(frame);
             dying = depart1_d;
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
+            _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
             _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
             deliver2_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
             deliver2_old = ((_PyInterpreterFrame *)(caller))->base[deliver2_slot];
@@ -22055,7 +22058,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             nko = arg12;
             goto rop_CallEx_Py_Native;
             rop_CallEx_Py_Python:
-            ret13 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
+            ret13 = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret13 == NULL)) {
                 goto rop_CallEx_Py_Failed;
             }
@@ -22206,7 +22210,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             nko = arg12;
             goto rop_CallEx_NonPy_Native;
             rop_CallEx_NonPy_Python:
-            ret13 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
+            ret13 = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret13 == NULL)) {
                 goto rop_CallEx_NonPy_Failed;
             }
@@ -22548,7 +22553,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_events_pending1_Pending)
             nko = arg18;
             goto rop_CallEx_Observed_Native;
             rop_CallEx_Observed_Python:
-            ret19 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
+            ret19 = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
+            ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret19 == NULL)) {
                 goto rop_CallEx_Observed_Failed;
             }

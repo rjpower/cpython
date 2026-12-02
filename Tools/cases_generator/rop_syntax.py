@@ -909,16 +909,21 @@ class Parser:
         effect, tok = self.enum_word(Effect, "an effect")
         fields: tuple[str, ...] = ()
         nodrain = False
+        absorbed = False
         if effect is Effect.releases and self.accept("("):
             self.expect("nodrain")
             self.expect(")")
             nodrain = True
+        elif effect is Effect.allocates and self.accept("("):
+            self.expect("absorbed")
+            self.expect(")")
+            absorbed = True
         elif self.accept("("):
             fields = self.nonempty(")", self.effect_class)
         on: tuple[str, ...] = ()
         if self.accept("on"):
             on = self.names()
-        return EffectDecl(effect, on, tok.span, fields, nodrain)
+        return EffectDecl(effect, on, tok.span, fields, nodrain, absorbed)
 
     def effect_class(self) -> str:
         """`L.f`, `L.*` or `*`, every field"""

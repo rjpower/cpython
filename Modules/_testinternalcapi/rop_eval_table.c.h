@@ -819,7 +819,7 @@ static int rop_leaf_38(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_39(const uint64_t *in, uint64_t *out)
 {
-    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.Classify", _PyRop_ClassifyCall((_PyInstr *)(uintptr_t)in[0], (_PyFbCall *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3]));
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "call.Classify", _PyRop_ClassifyCall((_PyInstr *)(uintptr_t)in[0], (_PyFbCall *)(uintptr_t)in[1], (PyValueBorrow){.bits = in[2]}, (const _PyIRWord *)(uintptr_t)in[3]));
     return (int)r;
 }
 
@@ -1159,7 +1159,7 @@ static int rop_leaf_68(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_69(const uint64_t *in, uint64_t *out)
 {
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireFrame", _PyRop_RetireFrame((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]));
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]));
     if (1) {
         return 0;
     }
@@ -1291,7 +1291,7 @@ static int rop_leaf_80(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_81(const uint64_t *in, uint64_t *out)
 {
-    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonEx", _PyRop_PushPythonEx((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue *)(uintptr_t)in[2], (PyValue){.bits = in[3]}, (PyValue){.bits = in[4]}, (PyValue){.bits = in[5]}, (const _PyIRWord *)(uintptr_t)in[6], (const _PyFbCall *)(uintptr_t)in[7]));
+    _PyInterpreterFrame * r = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (PyValue *)(uintptr_t)in[2], (PyValue){.bits = in[3]}, (PyValue){.bits = in[4]}, (PyValue){.bits = in[5]}, (const _PyIRWord *)(uintptr_t)in[6], (const _PyFbCall *)(uintptr_t)in[7]));
     if (r != NULL) {
         out[0] = (uint64_t)(uintptr_t)(r);
         return 0;
@@ -1611,7 +1611,7 @@ static int rop_leaf_107(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_108(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.BuildList", _PyRop_BuildList((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]));
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.BuildList", _PyRop_BuildList((PyValue *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -1625,7 +1625,7 @@ static int rop_leaf_108(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_109(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(0, "obj.BuildSet", _PyRop_BuildSet((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]));
+    PyValue r = _PyRop_Extern(0, "obj.BuildSet", _PyRop_BuildSet((PyValue *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -1639,7 +1639,7 @@ static int rop_leaf_109(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_110(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(0, "obj.BuildMap", _PyRop_BuildMap((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]));
+    PyValue r = _PyRop_Extern(0, "obj.BuildMap", _PyRop_BuildMap((PyValue *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -1822,7 +1822,7 @@ static int rop_leaf_123(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_124(const uint64_t *in, uint64_t *out)
 {
-    int r = _PyRop_Extern(0, "obj.RaiseArgs", _PyRop_RaiseArgs((PyThreadState *)(uintptr_t)in[0], (void *)((uintptr_t)in[1] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[1]));
+    int r = _PyRop_Extern(0, "obj.RaiseArgs", _PyRop_RaiseArgs((PyThreadState *)(uintptr_t)in[0], (PyValue *)((uintptr_t)in[1] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[1]));
     if (r == 0) {
         return 0;
     }
@@ -1937,7 +1937,7 @@ static int rop_leaf_133(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_134(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(0, "obj.FunctionMake", _PyRop_FunctionMake((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValue){.bits = in[1]}, (void *)((uintptr_t)in[2] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[2], (uint8_t)in[3]));
+    PyValue r = _PyRop_Extern(0, "obj.FunctionMake", _PyRop_FunctionMake((_PyInterpreterFrame *)(uintptr_t)in[0], (PyValue){.bits = in[1]}, (PyValue *)((uintptr_t)in[2] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[2], (uint8_t)in[3]));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -2271,7 +2271,7 @@ static int rop_leaf_160(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_161(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.SliceFromParts", _PyRop_SliceFromParts((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]));
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.SliceFromParts", _PyRop_SliceFromParts((PyValue *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;
@@ -4108,7 +4108,7 @@ static int rop_leaf_314(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_315(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.JoinText", _PyRop_JoinText((void *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]));
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.JoinText", _PyRop_JoinText((PyValue *)((uintptr_t)in[0] + sizeof(int64_t)), *(const Py_ssize_t *)(uintptr_t)in[0]));
     if ((r).bits != 0) {
         out[0] = (uint64_t)(r).bits;
         return 0;

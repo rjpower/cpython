@@ -83,12 +83,18 @@ DRAIN_ROW = "drain_finalizers"
 
 def drains(x: Extern) -> bool:
     """Whether a call of row x is followed by a drain of the finalizer
-    queue (pyjit/design/jit.md 2.5): a runs_python leaf is a drain point,
-    where it returns (ROP_LEAF_DRAIN), so that what the leaf released is
-    finalized before the word goes on.  A trace drains at the same place, so
-    that the frame.Disturbed guard after the call sees what a finalizer
-    wrote."""
-    return Effect.runs_python in x.contract.effect_set and x.name != DRAIN_ROW
+    queue (pyjit/design/jit.md 2.5): a runs_python leaf, and a leaf that
+    releases without releases(nodrain), whose deallocations only queue, is
+    a drain point where it returns (ROP_LEAF_DRAIN), so that what the leaf
+    released is finalized before the word goes on.  A trace tests the queue
+    at the same place, and drains at its exit, so that the frame.Disturbed
+    guard after a call sees what a finalizer wrote."""
+    if x.name == DRAIN_ROW:
+        return False
+    if Effect.runs_python in x.contract.effect_set:
+        return True
+    return x.kind is RowKind.leaf and any(d.effect is Effect.releases and not d.nodrain
+                                          for d in x.contract.effects)
 
 
 # Rule HT-R1: the effects after which something may read the frame's pc

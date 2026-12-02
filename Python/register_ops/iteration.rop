@@ -849,8 +849,9 @@ leaf @close_completed_receiver(%r: O)
     review: "ceval_leaves.h _PyRop_CloseCompletedReceiver: golden87 ceval.c"
             "gen_try_close_completed, then PyValue_XCLOSE.",
     contract: "Consumes r. A cleared plain generator with no other count is freed with no"
-              "callback; anything else is closed.  A deallocation drains what it queued (its"
-              "weakref callbacks), as an inline close does.");
+              "callback; anything else is closed.  A deallocation queues its weakref callbacks,"
+              "which the drain where the row returns runs (ROP_LEAF_DRAIN; a trace's queue"
+              "test).");
 
 // The completion of the generator that ForIter.Gen entered: its return value
 // is closed, and the loop is retired as at any exhaustion, its receiver by

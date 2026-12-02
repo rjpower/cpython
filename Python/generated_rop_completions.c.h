@@ -22,6 +22,7 @@ _PyRop_Complete_ForIter_Complete(
     v = ir_value;
     rcv = IR_HOME_TAKE(home_pair_receiver, B, 0);
     _PyRop_CloseCompletedReceiver(rcv);
+    ROP_LEAF_DRAIN();
     own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
     ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Complete_Tail0_0);
     ROP_TAIL_CLOSE(v, rop_ForIter_Complete_Tail0_1);

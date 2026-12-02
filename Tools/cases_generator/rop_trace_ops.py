@@ -177,8 +177,9 @@ TRACE_OPS = (
     TraceOp("trace.Phi", (A, A), ("entry", "back"), A, imm="not_nan"),
     TraceOp("trace.PollGuard", (), (), Rep.NONE, frozenset({Effect.polls})),
     TraceOp("trace.Exit", (), (), Rep.NONE),
-    # window: 1 stores only the homes of a FRAME row's call window, 0 every
-    # frame's dirty homes (Reentry)
+    # window (_PyTraceFlushKind): 0 stores every frame's dirty homes, 1 only
+    # those of a FRAME row's call window, 2 only the innermost frame's,
+    # before its retirement
     TraceOp("trace.Flush", (), (), Rep.NONE, frozenset({Effect.writes}), imm="window"),
     TraceOp("trace.CStackOk", (), (), Rep.BOOL),
     TraceOp("trace.Link", (), (), Rep.NONE),
@@ -599,19 +600,19 @@ class Reentry(enum.Enum):
     increasing order: the log compiler materializes by it alone."""
     NONE = 0        # pure, reads, writes, allocates, raises, releases(nodrain)
     FRAME = 1       # reads the call's operands through the frame (an Args)
-    DRAINS = 2      # a release that drains the finalizer queue in place
+    DRAINS = 2      # a release whose finalizers are queued: a queue test after
     PYTHON = 3      # runs Python, polls or switches frames
 
 
 def reentry_class(effects: frozenset[Effect], frame_args: bool, nodrain: bool) -> Reentry:
     """The highest class that a row's declarations give it.  A frame
-    reader that also drains in place would need both materializations;
-    no row declares one."""
+    reader that also releases would need both materializations; no row
+    declares one."""
     if effects & {Effect.runs_python, Effect.polls, Effect.switches_frame}:
         return Reentry.PYTHON
     drains = Effect.releases in effects and not nodrain
     if frame_args and drains:
-        raise ValueError("a row that reads the frame and drains in place")
+        raise ValueError("a row that reads the frame and releases")
     if drains:
         return Reentry.DRAINS
     if frame_args:

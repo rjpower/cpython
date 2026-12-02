@@ -889,27 +889,25 @@ _PyRop_FrameUnobserved(PyThreadState *tstate, _PyInterpreterFrame *dying)
     return dying->frame_obj == NULL && tstate->last_profiled_frame != dying;
 }
 
-/* Close the owner in slot p, if any, and NULL the slot; a close that
- * deallocates drains (_PyValue_XCloseDraining()) */
+/* Close the owner in slot p, if any, and NULL the slot */
 static inline Py_ALWAYS_INLINE void
-_PyRop_CloseSlotDraining(PyValue *p)
+_PyRop_CloseSlot(PyValue *p)
 {
     PyValue v = *p;
     if (PyValue_IsNull(v)) {
         return;
     }
     *p = PyValue_NULL;
-    _PyValue_XCloseDraining(v);
+    PyValue_XCLOSE(v);
 }
 
-/* The same for an unobserved frame (_PyRop_FrameUnobserved) whose scratch
- * is vacant, so that only its locals can own values
+/* The retirement of an unobserved frame (_PyRop_FrameUnobserved) whose
+ * scratch is vacant, so that only its locals can own values
  * (_PyEval_RetireThreadFrameWithResult).  The frame is unlinked and nothing
- * sees it, so its owners close in any order, from the bottom, and a close
- * that deallocates drains the queue there, with the caller current and
- * before the result is delivered (_PyValue_XCloseDraining(),
- * pycore_finalizer_queue.h): the normal path is the closes' decrements and
- * tests, as with no queue. */
+ * sees it, so its owners close in any order, from the bottom.  It drains
+ * nothing: what the closes queue runs at Return.Empty's drain point, once
+ * the result is delivered (frame.FinalizersPending,
+ * pycore_finalizer_queue.h). */
 static inline Py_ALWAYS_INLINE void
 _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
@@ -926,24 +924,24 @@ _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
     assert(exec == &_PyIR_InitCleanupExec ||
            discard + 1 == locals + exec->nfixed);
     // The zeroing writes the discard slot for an odd count: close it first
-    _PyRop_CloseSlotDraining(discard);
+    _PyRop_CloseSlot(discard);
     if (nconst) {
         _PyFrame_ZeroConstSlots(consts, nconst);
     }
     for (PyValue *p = locals; p < consts; p++) {
-        _PyRop_CloseSlotDraining(p);
+        _PyRop_CloseSlot(p);
     }
     PyObject *f_locals = dying->f_locals;
     if (f_locals != NULL) {
         dying->f_locals = NULL;
-        _PyObject_DecRefDraining(f_locals);
+        Py_DECREF(f_locals);
     }
     // __init__'s cleanup shim is a trampoline, with no function
     PyObject *funcobj = (PyObject *)dying->f_funcobj;
     if (funcobj != NULL) {
-        _PyObject_DecRefDraining(funcobj);
+        Py_DECREF(funcobj);
     }
-    _PyObject_DecRefDraining((PyObject *)dying->f_executable);
+    Py_DECREF((PyObject *)dying->f_executable);
     _PyThreadState_PopFrame(tstate, dying);
 }
 

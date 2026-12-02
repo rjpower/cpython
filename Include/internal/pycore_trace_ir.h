@@ -48,11 +48,13 @@ extern "C" {
    trace.Flush, and a deallocator reads no home.
 
    Committed homes: trace.Flush stores every dirty home of its snapshot
-   over its slot and sets the frame's instr_ptr to the snapshot's word; a
-   window flush (window 1, before a call of class _PyTRACE_REENTRY_FRAME)
-   lists every home but stores only the dirty homes of the call's window
-   (_PyTraceIR_WindowStores()) and leaves instr_ptr; the others stay
-   dirty.  A
+   over its slot and sets the frame's instr_ptr to the snapshot's word.  Its
+   window (_PyTraceFlushKind) may narrow the stores: a window flush,
+   before a call of class _PyTRACE_REENTRY_FRAME, stores only the dirty
+   homes of the call's window, and a frame flush, before an inlined
+   frame's retirement, only the innermost frame's; either lists every home
+   in its snapshot, stores what _PyTraceIR_FlushStores() names and leaves
+   instr_ptr, and the other homes stay dirty.  A
    home it stored is committed until the trace writes it again: the
    frame's slot holds the value, and the slot's count is the value's
    owner, as a dirty home's is.  Later snapshots list it with the action
@@ -154,12 +156,13 @@ enum {
  * - FRAME: it takes a call's Args and reads the homes the call names
  *   through the frame: the dirty homes of that window are stored before
  *   it (a window trace.Flush), and no other.
- * - DRAINS: a release whose C body drains the finalizer queue where a
- *   close reaches zero, so Python may run there: every frame is flushed
- *   before it, and the frames' disturbed bits are tested after it (not
- *   after a retirement, inside an inlined return).  own.Close is in this
- *   class but machine-lowered: its zero path deallocates without draining
- *   and tests the queue (_PyTrace_Dealloc()).
+ * - DRAINS: releases, whose deallocations run C only and queue the
+ *   finalizers: nothing before it; after it the finalizer queue is tested,
+ *   leaving through the word's continuation, whose exit drains.  own.Close
+ *   is in this class but machine-lowered: its zero path deallocates and
+ *   tests the queue (_PyTrace_Dealloc()).  A release that leaves the drain
+ *   to a later point of its arm declares releases(nodrain) (NONE): a
+ *   frame's retirement, whose arm tests the queue after the deliver.
  * - PYTHON: runs_python, polls or switches_frame: every frame is flushed
  *   before it; after it the finalizer queue is tested and each frame's
  *   disturbed bit, both leaving through the word's continuation, and every
@@ -620,12 +623,18 @@ PyAPI_FUNC(int) _PyTraceIR_CopyFrames(_PyTraceIR *out, const _PyTraceIR *ir);
  * callable's and the call's slot operands */
 PyAPI_FUNC(int) _PyTraceIR_InCallWindow(const _PyIRWord *head, int slot);
 
-/* Whether a window flush whose snapshot is s stores home: a dirty home of
- * the innermost frame in the window of the snapshot's call word.  The
- * snapshot lists every home, as any flush's does; the window decides only
- * the stores */
-PyAPI_FUNC(int) _PyTraceIR_WindowStores(const _PyTraceIR *ir, const _PyTraceSnap *s,
-                                        const _PyTraceHome *home);
+/* trace.Flush's window: the dirty homes of its snapshot that it stores */
+typedef enum {
+    _PyTRACE_FLUSH_ALL,       // every frame's, and the innermost instr_ptr
+    _PyTRACE_FLUSH_WINDOW,    // the innermost frame's in its call word's window
+    _PyTRACE_FLUSH_FRAME,     // the innermost frame's, which retires next
+} _PyTraceFlushKind;
+
+/* Whether a trace.Flush of kind (_PyTraceFlushKind) whose snapshot is s
+ * stores home.  The snapshot lists every home, as any snapshot of the
+ * trace's state does; the kind decides only the stores */
+PyAPI_FUNC(int) _PyTraceIR_FlushStores(const _PyTraceIR *ir, int kind, const _PyTraceSnap *s,
+                                       const _PyTraceHome *home);
 
 /* The action that makes a dirty home's slot word of value v, from its rep
  * and ownership (_PyTRACE_RESTORE_STORE .. DOUBLE) */

@@ -895,9 +895,10 @@ extern primitive frame.Unobserved(%t: Thread, %d: Frame)
     contract: "Reads the frame and the thread: no memory, no failure.");
 
 // The finalizers that the frame's retirement queued, run with the caller
-// current and before the result is delivered: a finalizer that writes the
-// local the call stores to loses to the store, as when it ran inside the
-// release (pyjit/design/jit.md 2.5)
+// current: before the result is delivered (Return.Ordinary, whose finalizer
+// that writes the local the call stores to loses to the store), or after it
+// (Return.Empty, whose trace tests the queue only once the caller is the
+// frame again; pyjit/design/jit.md 2.5)
 leaf @drain_finalizers(%t: Thread)
   -> Unit
   effects(runs_python)
@@ -911,15 +912,13 @@ leaf @drain_finalizers(%t: Thread)
 // locals can own values
 leaf @retire_frame_empty(%t: Thread, %d: DeadFrame)
   -> Unit
-  effects(releases)
+  effects(releases(nodrain))
   c _PyRop_RetireFrameEmpty as unit inline
   evidence(
     review: "P4. ceval_call.h: _PyEval_RetireThreadFrameWithResult without a result.",
     contract: "As retire_frame, over the fixed slots only, which close in any order: nothing sees"
-              "the frame while they close.  A close that deallocates drains the finalizer queue"
-              "there, with the caller current, as an arm's inline close does"
-              "(_PyValue_XCloseDraining): the normal path pays nothing for it, and the drain"
-              "comes before deliver.");
+              "the frame while they close.  Drains nothing: its closes queue finalizers, which"
+              "Return.Empty drains after the deliver (frame.FinalizersPending).");
 
 // The value goes to the caller's return slot (_PyFrame_SetReturnValue),
 // and the caller goes on at its return head.  The slot's old value is
@@ -1233,12 +1232,23 @@ arm py.Return.Empty split select(thread_frame, vacant_scratch)
   %ocaller = obj.LoadField %frame, Frame.previous : Frame
   %odying = frame.Depart %thread, %frame : DeadFrame
   call.Leaf @retire_frame(%thread, %odying) : Unit
-  call.Leaf @drain_finalizers(%thread) : Unit
   cf.Goto ^Deliver(%ocaller, %or)
+// The retirement's finalizers run once the result is delivered, with the
+// caller current: a trace's inlined return has no snapshot before the
+// deliver, and tests the queue here as any guard.  A finalizer can change
+// the caller's tracing, which moves its return head: the drain reads it
+// again
 ^Deliver(%dc: Frame, %dv: O):
   %h = frame.Deliver %dc, %dv : Head
+  frame.FinalizersPending %thread -> cold pending ^Drain, quiet ^Delivered
+^Delivered:
   frame.Publish {} retire [] at py.Return.Delivered
   cf.Exit return(%dc, %h)
+^Drain:
+  call.Leaf @drain_finalizers(%thread) : Unit
+  %dh = obj.LoadField %dc, Frame.return_pc : Head
+  frame.Publish {} retire [] at py.Return.Delivered
+  cf.Exit return(%dc, %dh)
 }
 
 arm py.Return.Generator split select(generator_frame, live_scratch)

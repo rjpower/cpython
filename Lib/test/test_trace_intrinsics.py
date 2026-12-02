@@ -329,5 +329,98 @@ class ListAppendTraceTests(unittest.TestCase):
                 self.assertNotIn("list.Reserve", text)
 
 
+ENUMERATE_PROGRAM = """
+class L(list):
+    pass
+
+def walk(it):
+    out = []
+    for i, x in it:
+        out.append((i, x))
+    return out
+
+def program():
+    out = []
+    data = [3, 1.5, "a", None, [2], 2**70]
+    out.append(walk(enumerate(data * 20)))
+    out.append(walk(enumerate(L(data * 20))))
+    out.append(walk(enumerate(iter(data * 20))))
+    out.append(walk(enumerate(tuple(data * 20))))
+    out.append(walk(enumerate(range(50))))
+    out.append(walk(enumerate(x for x in data)))
+    out.append(walk(enumerate(data * 20, 2**49)))
+    out.append(walk(enumerate(data * 20, 2**50 - 3)))
+    out.append(walk(enumerate(data * 20, 2**62)))
+    out.append(walk(enumerate(data * 20, -7)))
+    # The pair, kept
+    out.append([p for p in enumerate(data * 20)])
+    # The enumerate's own step between the loop's
+    e = enumerate(data * 20)
+    seen = []
+    for i, x in e:
+        seen.append((i, x))
+        if i % 7 == 0:
+            seen.append(next(e, None))
+    out.append(seen)
+    # A list that grows and shrinks under iteration
+    grow = [0]
+    for i, x in enumerate(grow):
+        if len(grow) < 300:
+            grow.append(x + 1)
+    out.append((len(grow), i))
+    shrink = list(range(200))
+    seen = []
+    for i, x in enumerate(shrink):
+        seen.append(x)
+        shrink.pop()
+    out.append(seen)
+    # An exhausted list iterator, and an enumerate of it
+    it = iter([1, 2])
+    list(it)
+    out.append(walk(enumerate(it)))
+    # The items are closed once
+    class Counted:
+        n = 0
+        def __del__(self):
+            Counted.n += 1
+    for i, x in enumerate([Counted() for _ in range(60)]):
+        pass
+    out.append(Counted.n)
+    return out
+
+print(repr(program()))
+"""
+
+
+class EnumerateModeTests(unittest.TestCase):
+    def test_every_mode_gives_the_same_results(self):
+        same_in_every_mode(self, ENUMERATE_PROGRAM)
+
+
+ENUMERATE_LOOP = """
+def loop(xs):
+    s = 0
+    for i, x in enumerate(xs):
+        s += i * x
+    return s
+
+# The word has adapted to ForIter.Slot when the loop is recorded
+t.trace_configure(30)
+print(repr(probe(loop, list(range(100)))["trace"]))
+"""
+
+
+@JIT
+class EnumerateTraceTests(unittest.TestCase):
+    def test_enumerate_loop_builds_no_pair_and_calls_no_step(self):
+        lines = loop_lines(child(ENUMERATE_LOOP))
+        text = "\n".join(ins for _, body in lines for ins in body)
+        self.assertIn("Enumerate.index", text)
+        self.assertIn("ListIter.index", text)
+        for absent in ("obj.AllocTuple", "Tuple.items", "obj.SlotStep", "own.Close"):
+            self.assertNotIn(absent, text)
+        self.assertEqual(calls_of(lines), [])
+
+
 if __name__ == "__main__":
     unittest.main()

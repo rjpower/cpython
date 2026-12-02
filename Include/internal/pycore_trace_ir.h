@@ -661,6 +661,7 @@ typedef struct _PyTraceOptStats {
     uint32_t dead, dead_loads;  // 6: instructions removed, loads among them
     uint32_t nan_checks;        // NaN checks of doubles that never become words
     uint32_t snaps_shared;      // guards that took the previous snapshot
+    uint32_t sunk;              // allocations that no instruction but their fields saw
     uint32_t zone_bytes;        // what the compilation took from its zone
     /* The work (_PyTraceWork) of emission and of each whole-trace pass, by
      * its index in the registry (_PyTrace_Passes) */

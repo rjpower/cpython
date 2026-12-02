@@ -563,6 +563,7 @@ PYTHON_OBJS=	\
 		Python/trace_rc.o \
 		Python/trace_rewrite.o \
 		Python/trace_share.o \
+		Python/trace_sink.o \
 		Python/trace_zone.o \
 		Python/trace_verify.o \
 		Python/trace_x64.o \

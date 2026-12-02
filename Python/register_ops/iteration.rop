@@ -949,14 +949,15 @@ arm py.ForIter.Slot split
   %pair_receiver_v = frame.Use pair.receiver : B
   %is_object = val.IsObject %pair_receiver_v : Bool
   cf.Check %is_object
-  %pair_receiver_v1 = frame.Use pair.receiver : B
-  %has_iternext_value = obj.HasIternextValue %pair_receiver_v1 : Bool
-  cf.Check %has_iternext_value
   %a0 = frame.Use pair.receiver : B
   %exact_enumerate = obj.ExactEnumerate %a0 : Bool
-  cf.Branch %exact_enumerate -> ^Enumerate, ^AnySlot
+  cf.Branch %exact_enumerate -> ^Enumerate, ^Other
 ^Enumerate:
   obj.EnumerateListStep %a0 -> item ^Item, cold other ^AnySlot
+^Other:
+  %has_iternext_value = obj.HasIternextValue %a0 : Bool
+  cf.Check %has_iternext_value
+  cf.Goto ^AnySlot
 ^AnySlot:
   obj.SlotStep %thread, %frame, %a0 -> item ^Item, end ^Exhausted, cold err ^Failed
 ^Item(%iv: O):

@@ -32243,8 +32243,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow pair_receiver_v;
             bool is_object;
-            PyValueBorrow pair_receiver_v1;
-            bool has_iternext_value;
             PyValueBorrow a0;
             bool exact_enumerate2_is_object;
             PyObject * exact_enumerate2_o;
@@ -32254,6 +32252,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             _PyStatusValue ret1;
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+            bool has_iternext_value;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue iv;
@@ -32267,11 +32266,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             pair_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
             is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(pair_receiver_v));
             if (Py_UNLIKELY(!(is_object))) {
-                JUMP_TO_PREDICTED(ForIter_Generic);
-            }
-            pair_receiver_v1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-            has_iternext_value = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.HasIternextValue", _PyRop_HasIternextValue(pair_receiver_v1));
-            if (Py_UNLIKELY(!(has_iternext_value))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
@@ -32290,7 +32284,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             if (exact_enumerate) {
                 goto rop_ForIter_Slot_Enumerate;
             }
-            goto rop_ForIter_Slot_AnySlot;
+            goto rop_ForIter_Slot_Other;
             rop_ForIter_Slot_Enumerate:
             rop_ForIter_Slot_AnySlot:
             IR_PUBLISH_IP();
@@ -32315,6 +32309,12 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             rop_ForIter_Slot_exact_enumerate2_No:
             exact_enumerate = false;
             goto rop_ForIter_Slot_exact_enumerate2_rest;
+            rop_ForIter_Slot_Other:
+            has_iternext_value = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.HasIternextValue", _PyRop_HasIternextValue(a0));
+            if (Py_UNLIKELY(!(has_iternext_value))) {
+                JUMP_TO_PREDICTED(ForIter_Generic);
+            }
+            goto rop_ForIter_Slot_AnySlot;
             rop_ForIter_Slot_Failed:
             PROCESS_ERROR_AT(RAISE, 90, this_instr);
             rop_ForIter_Slot_Exhausted:
@@ -32365,8 +32365,6 @@ IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Other) {
     PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow pair_receiver_v;
     bool is_object;
-    PyValueBorrow pair_receiver_v1;
-    bool has_iternext_value;
     PyValueBorrow a0;
     bool exact_enumerate3_is_object;
     PyObject * exact_enumerate3_o;
@@ -32395,6 +32393,7 @@ IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Other) {
     PyValue enumerate_list_step1_index;
     PyValue old_item;
     PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+    bool has_iternext_value;
     _PyStatusValue ret2;
     PyValue own_pair_receiver = PyValue_NULL;
     PyValue own_pair_cursor = PyValue_NULL;
@@ -32416,7 +32415,7 @@ IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Other) {
     rop_ForIter_Slot_Tail0_0:
     ROP_TAIL_PARK_FIRST(old_item);
     ROP_TAIL_DISPATCH();
-    rop_ForIter_Slot_enumerate_list_step1_Other:
+    rop_ForIter_Slot_AnySlot:
     IR_PUBLISH_IP();
     ret2 = _PyRop_Extern(0, "obj.SlotStep", _PyRop_SlotStep(tstate, frame, a0));
     ROP_LEAF_DRAIN();
@@ -32449,6 +32448,8 @@ IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Other) {
     ROP_TAIL_PARK(ev);
     rop_ForIter_Slot_Tail1_Rest3:
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+    rop_ForIter_Slot_enumerate_list_step1_Other:
+    goto rop_ForIter_Slot_AnySlot;
     rop_ForIter_Slot_Failed:
     PROCESS_ERROR_AT(RAISE, 90, this_instr);
 }
@@ -32470,8 +32471,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Slot_enumerate_list_step1_Other)
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow pair_receiver_v;
             bool is_object;
-            PyValueBorrow pair_receiver_v1;
-            bool has_iternext_value;
             PyValueBorrow a0;
             bool exact_enumerate3_is_object;
             PyObject * exact_enumerate3_o;
@@ -32500,6 +32499,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Slot_enumerate_list_step1_Other)
             PyValue enumerate_list_step1_index;
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+            bool has_iternext_value;
             _PyStatusValue ret2;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
@@ -32518,11 +32518,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Slot_enumerate_list_step1_Other)
             if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
-            pair_receiver_v1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-            has_iternext_value = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.HasIternextValue", _PyRop_HasIternextValue(pair_receiver_v1));
-            if (Py_UNLIKELY(!(has_iternext_value))) {
-                JUMP_TO_PREDICTED(ForIter_Generic);
-            }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
             exact_enumerate3_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(a0));
             if (exact_enumerate3_is_object) {
@@ -32539,7 +32534,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Slot_enumerate_list_step1_Other)
             if (exact_enumerate) {
                 goto rop_ForIter_Slot_Enumerate;
             }
-            goto rop_ForIter_Slot_AnySlot;
+            goto rop_ForIter_Slot_Other;
             rop_ForIter_Slot_Enumerate:
             enumerate_list_step1_e = ((enumobject *)(PyValue_AsKnownObjectBorrow(a0)));
             enumerate_list_step1_sit = ((enumobject *)(enumerate_list_step1_e))->en_sit;
@@ -32599,14 +32594,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Slot_enumerate_list_step1_Other)
             rop_ForIter_Slot_exact_enumerate3_No:
             exact_enumerate = false;
             goto rop_ForIter_Slot_exact_enumerate3_rest;
-            rop_ForIter_Slot_enumerate_list_step1_AllocFailed1:
-            PROCESS_ERROR_AT(RAISE, 85, this_instr);
-            rop_ForIter_Slot_enumerate_list_step1_Other:
-            { rop_in_Cold_ForIter_Slot_enumerate_list_step1_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Slot_enumerate_list_step1_Other);
-              ir_in->a0 = a0;
+            rop_ForIter_Slot_Other:
+            has_iternext_value = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.HasIternextValue", _PyRop_HasIternextValue(a0));
+            if (Py_UNLIKELY(!(has_iternext_value))) {
+                JUMP_TO_PREDICTED(ForIter_Generic);
             }
-            IR_OUTLINE_GOTO(Cold_ForIter_Slot_enumerate_list_step1_Other);
-            rop_ForIter_Slot_AnySlot:
             IR_PUBLISH_IP();
             ret2 = _PyRop_Extern(0, "obj.SlotStep", _PyRop_SlotStep(tstate, frame, a0));
             ROP_LEAF_DRAIN();
@@ -32639,6 +32631,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Slot_enumerate_list_step1_Other)
             ROP_TAIL_PARK(ev);
             rop_ForIter_Slot_Tail1_Rest3:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_ForIter_Slot_enumerate_list_step1_AllocFailed1:
+            PROCESS_ERROR_AT(RAISE, 85, this_instr);
+            rop_ForIter_Slot_enumerate_list_step1_Other:
+            { rop_in_Cold_ForIter_Slot_enumerate_list_step1_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Slot_enumerate_list_step1_Other);
+              ir_in->a0 = a0;
+            }
+            IR_OUTLINE_GOTO(Cold_ForIter_Slot_enumerate_list_step1_Other);
             rop_ForIter_Slot_Failed:
             PROCESS_ERROR_AT(RAISE, 90, this_instr);
         }

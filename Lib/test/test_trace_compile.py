@@ -939,9 +939,9 @@ class VisibleListTests(unittest.TestCase):
         self.check("unpacking, 20, (1, 's')", "Unpack.Tuple")
 
     def test_enumerate_over_a_list(self):
-        # The enumerate's step runs no Python: a call, with no flush and no
-        # drain after it.  The default mode records the loop once its word
-        # is ForIter.Slot.
+        # The enumerate's step is a body in line, and a pair that the loop
+        # unpacks at once is never built: no call, no flush, no drain.  The
+        # default mode records the loop once its word is ForIter.Slot.
         script = "import _testinternalcapi as t\n" + textwrap.dedent(LIST_LOOPS) + \
             textwrap.dedent("""
             enumerating(list(range(3000)))
@@ -952,8 +952,9 @@ class VisibleListTests(unittest.TestCase):
         trace = ast.literal_eval(res.out.decode().splitlines()[-1])
         self.assertIsNotNone(trace)
         self.assertIn("ForIter.Slot", trace)
-        self.assertIn("obj.EnumerateListStep", trace)
-        for absent in ("obj.SlotStep", "frame.DrainFinalizers", "trace.Flush"):
+        self.assertIn("Enumerate.index", trace)
+        for absent in ("obj.SlotStep", "obj.AllocTuple", "Tuple.items", "frame.DrainFinalizers",
+                       "trace.Flush"):
             self.assertNotIn(absent, trace)
 
 

@@ -977,19 +977,6 @@ class TraceTemplateTests(unittest.TestCase):
                 self.assertTrue(self.tpls[arm].calls)
                 self.assertTrue(self.tpls[arm].traceable, self.tpls[arm].reason)
 
-    def test_a_calls_cold_post_action_case_leaves_by_a_continuation(self):
-        # obj.EnumerateListStep runs no Python, and its cold err follows
-        # the enumerate's step; its trace leaves there through a
-        # continuation, as a row that runs Python does
-        t = self.tpls["ForIter.Slot"]
-        self.assertTrue(t.traceable, t.reason)
-        [cases] = [b.ops[-1] for b in t.blocks if b.ops and b.ops[-1].code is
-                   rop_templates.Code.CASES and b.ops[-1].op ==
-                   rop_trace_ops.op_id("obj.EnumerateListStep")]
-        err = rop_templates.term_edges_of(t, cases)[2]
-        self.assertTrue(err.resume)
-        self.assertEqual(err.freq, rop_templates.FREQ[rop_model.Freq.cold])
-
     def test_a_refined_element_is_decoded_like_an_operand(self):
         # PatternClass.Match reads its three parts as homes of the word; what
         # keeps it untraceable is a row with no lowering
@@ -2258,14 +2245,15 @@ class TraceContractTests(unittest.TestCase):
                 self.assertTrue(self.tpls[name].enters)
 
     def test_an_undue_inlines_declaration_is_refused(self):
-        for line, why in [("arm py.Call.ListAppend split", "it does not enter a frame"),
-                          ("arm py.Call.Observed split observes",
-                           "its template is not traceable")]:
+        for line, name, why in [
+                ("arm py.Call.BoundMethod2(args: [a0: Src]) split", "Call.BoundMethod2",
+                 "it does not enter a frame"),
+                ("arm py.Call.Observed split observes", "Call.Observed",
+                 "its template is not traceable")]:
             with self.subTest(line=line):
                 products = edited_products("calls.rop", [(line + "\n", line + " inlines\n")])
-                arm = line.split()[1].removeprefix("py.")
                 with self.assertRaisesRegex(rop_trace_ops.ContractError,
-                                            f"{arm}: declared inlines, but {why}"):
+                                            f"{name}: declared inlines, but {why}"):
                     rop_templates.build_all(products)
 
     def test_a_requirement_no_check_establishes_is_refused(self):

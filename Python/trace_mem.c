@@ -190,7 +190,8 @@ _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 }
 
 /* A load of the field that the allocator of its object set from its size
- * operand (the op table's sets): that operand */
+ * operand (the op table's sets): that operand; a load of a new object's
+ * type: the exact type that its allocator row ensures */
 _PyTraceRef
 _PyTraceRule_InitField(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 {
@@ -204,6 +205,18 @@ _PyTraceRule_InitField(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *arg
         k = _PyTraceV_val_AsObject_of(ir, k).v;
     }
     const _PyTraceIns *o = &ir->ins[k];
+    /* A new object has the exact type its allocator row ensures */
+    if (load.field == _PyTRACE_FIELD_Object_type && _PyTrace_Ops[o->op].fresh) {
+        const _PyTraceOpInfo *info = &_PyTrace_Ops[o->op];
+        for (int i = 0; i < info->nensures; i++) {
+            if (info->ensures[i].ncase == 0 && info->ensures[i].fact == _PyTRACE_FACT_EXACT &&
+                info->ensures[i].subject == _PyTRACE_FACT_RESULT && info->ensures[i].type != NULL) {
+                return _PyTraceEmit_Const(em, _PyTRACE_REP_PTR,
+                                          (int64_t)(uintptr_t)info->ensures[i].type);
+            }
+        }
+        return _PyTRACE_RULE_NEXT;
+    }
     if (_PyTrace_Ops[o->op].sets != load.field || o->nargs < 1) {
         return _PyTRACE_RULE_NEXT;
     }

@@ -268,7 +268,8 @@ enum {
     _PyTRACE_PASS_GUARDS = 1 << 7,      // repeated and proven guards
     _PyTRACE_PASS_NAN = 1 << 8,         // NaN checks only where a double becomes a word
     _PyTRACE_PASS_PEEL = 1 << 9,        // loop peeling: invariant code motion
-    _PyTRACE_PASS_ALL = (1 << 10) - 1,
+    _PyTRACE_PASS_SINK = 1 << 10,       // allocations that nothing but their fields sees
+    _PyTRACE_PASS_ALL = (1 << 11) - 1,
 };
 
 typedef enum {
@@ -299,7 +300,45 @@ extern int _PyTracePass_Refcount(_PyTracePass *p);     // Python/trace_rc.c
 extern int _PyTracePass_Dce(_PyTracePass *p);          // Python/trace_dce.c
 extern int _PyTracePass_Nan(_PyTracePass *p);          // Python/trace_nan.c
 extern int _PyTracePass_Share(_PyTracePass *p);        // Python/trace_share.c
-PyAPI_DATA(const int) _PyTrace_NPasses;
+extern int _PyTracePass_Sink(_PyTracePass *p);         // Python/trace_sink.c
+
+/* A virtual object (Python/trace_sink.c): an allocation, here an op whose
+ * table entry is fresh, that no instruction sees but its own field stores
+ * (obj.InitField), field loads, the collector link writers of its layout
+ * and the close that spends it.  Its stores are all its state, so an
+ * instruction that needs the object (a snapshot that holds it, a call that
+ * takes it) can have it built from them: the stage-4 materialization at an
+ * exit rebuilds it from stores[] by the allocator's row and the stores'
+ * fields.  The pass today sinks only the objects that no such instruction
+ * names. */
+#define _PyTRACE_VIRTUAL_MAX_VIEWS 16
+#define _PyTRACE_VIRTUAL_MAX_STORES 16
+#define _PyTRACE_VIRTUAL_MAX_LOADS 32
+
+typedef struct {
+    uint32_t at;            // the obj.InitField
+    int64_t offset;         // bytes from the object's start
+    uint16_t field;
+    _PyTraceRef value;
+} _PyTraceVirtualStore;
+
+typedef struct {
+    uint32_t alloc;         // the allocator's instruction
+    uint32_t close;         // the own.Close that spends it
+    uint32_t nviews;        // the allocation's word, val.AsObject and obj.AddressAt of it
+    _PyTraceRef view[_PyTRACE_VIRTUAL_MAX_VIEWS];
+    int64_t view_offset[_PyTRACE_VIRTUAL_MAX_VIEWS];
+    uint32_t nstores;
+    _PyTraceVirtualStore stores[_PyTRACE_VIRTUAL_MAX_STORES];
+    uint32_t nloads;        // obj.LoadField that read the object's fields
+    uint32_t loads[_PyTRACE_VIRTUAL_MAX_LOADS];
+    int64_t load_offset[_PyTRACE_VIRTUAL_MAX_LOADS];
+    uint32_t nlinks;        // the collector link writers, which go with it
+    uint32_t links[4];
+} _PyTraceVirtual;
+
+/* Whether the allocation at alloc is virtual: 1 with *v filled, else 0 */
+PyAPI_FUNC(int) _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v);PyAPI_DATA(const int) _PyTrace_NPasses;
 
 /* The passes compilation runs: _PyTRACE_PASS_ALL, or what a test set */
 PyAPI_FUNC(unsigned) _PyTraceOpt_Passes(void);

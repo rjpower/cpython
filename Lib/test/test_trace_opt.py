@@ -57,8 +57,8 @@ def type_named(symbol):
             "PyRangeIter_Type": type(iter(range(0)))}[symbol]
 
 
-LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE, FOLD, CSE, GUARDS, NAN, PEEL = (
-    1, 2, 4, 8, 16, 32, 64, 128, 256, 512)
+LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE, FOLD, CSE, GUARDS, NAN, PEEL, SINK = (
+    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024)
 
 
 def optimize(ins, snaps=(), passes=ALL, kernel=True):
@@ -78,6 +78,75 @@ def as_input(ins):
 
 def ops(out):
     return [d["op"] for d in out["instructions"]]
+
+
+def pair(item="owned"):
+    """A pair of an uncounted word and a second word, built and read at once;
+    the pair takes the owner of the second"""
+    return [
+        I("trace.Const", imm=W, rep="word", own="uncounted"),                  # 0
+        (I("trace.Arg", imm=1, rep="word", own="owned") if item == "owned"
+         else I("trace.Const", imm=W, rep="word", own="uncounted")),           # 1
+        I("trace.Const", imm=2, rep="size"),                                   # 2
+        I("obj.AllocTuple", 2, imm=0, snap=0, own="owned"),                    # 3
+        I("val.AsObject", 3),                                                  # 4
+        I("obj.InitField", 4, 0, field="Tuple.items", imm=0),                  # 5
+        I("obj.InitField", 4, 1, field="Tuple.items", imm=1),                  # 6
+        I("obj.LoadField", 4, field="Tuple.items", imm=1, own="borrowed", keeper=3),   # 7
+        I("trace.Result", 7, imm=0),                                           # 8
+        I("own.Close", 3, snap=1),                                             # 9
+        I("trace.Return"),
+    ]
+
+
+def pair_snaps(item="owned"):
+    # The first exit holds the owner that the pair takes; the close's holds nothing
+    return [dict(word=0, releases=[1]) if item == "owned" else dict(word=0), dict(word=0)]
+
+
+class SinkTests(unittest.TestCase):
+    """A pair that nothing but its own fields sees is never built"""
+
+    def test_a_pair_that_is_built_and_read_is_not_built(self):
+        out = optimize(pair(), pair_snaps())
+        self.assertIsNone(out["verify_before"], out)
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["sunk"], 1)
+        for gone in ("obj.AllocTuple", "obj.InitField", "val.AsObject", "obj.LoadField"):
+            self.assertNotIn(gone, ops(out))
+        # The owner of the item that the tuple held is closed where it was
+        self.assertEqual(ops(out).count("own.Close"), 1)
+
+    def test_the_pass_is_off_with_its_bit(self):
+        out = optimize(pair(), pair_snaps(), ALL & ~SINK)
+        self.assertEqual(out["stats"]["sunk"], 0)
+        self.assertIn("obj.AllocTuple", ops(out))
+
+    def test_uncounted_items_need_no_close(self):
+        out = optimize(pair("uncounted"), pair_snaps("uncounted"))
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["sunk"], 1)
+        self.assertNotIn("own.Close", ops(out))
+
+    def test_a_pair_that_is_stored_stays(self):
+        ins = pair()
+        # The pair is stored into a field of an argument: it is seen
+        ins[9:9] = [I("trace.Arg", imm=2, rep="ptr"),
+                    I("obj.StoreField", 10, 3, field="Tuple.items", imm=0, own="owned")]
+        ins[11] = I("trace.Return")
+        out = optimize(ins[:11] + [ins[11]], pair_snaps())
+        self.assertEqual(out["stats"]["sunk"], 0)
+        self.assertIn("obj.AllocTuple", ops(out))
+
+    def test_a_pair_that_a_snapshot_holds_stays(self):
+        ins = pair()
+        # A guard between the allocation and the close exits holding the owner
+        ins[8:8] = [I("val.IsObject", 7), I("trace.Guard", 8, snap=2)]
+        snaps = pair_snaps() + [dict(word=0, releases=[3])]
+        out = optimize(ins, snaps)
+        self.assertIsNone(out["verify_after"], out)
+        self.assertEqual(out["stats"]["sunk"], 0)
+        self.assertIn("obj.AllocTuple", ops(out))
 
 
 class TableTests(unittest.TestCase):

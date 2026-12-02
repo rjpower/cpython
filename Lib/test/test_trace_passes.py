@@ -69,6 +69,27 @@ def disjoint_writes(n):
     return ins, [dict(word=0)], True
 
 
+def pairs(n):
+    """n pairs, each built, read and closed at once, with a word that the
+    pair takes (the sink pass removes them)"""
+    ins = [I("trace.Const", imm=HARNESS.int_word(1), rep="word", own="uncounted"),
+           I("trace.Const", imm=2, rep="size")]
+    snaps = [dict(word=0)]
+    for _ in range(n):
+        ins.append(I("obj.AllocTuple", 1, imm=0, snap=0, own="owned"))
+        alloc = len(ins) - 1
+        ins.append(I("val.AsObject", alloc))
+        obj = alloc + 1
+        ins.append(I("obj.InitField", obj, 0, field="Tuple.items", imm=0))
+        ins.append(I("obj.InitField", obj, 0, field="Tuple.items", imm=1))
+        ins.append(I("obj.LoadField", obj, field="Tuple.items", imm=1, own="borrowed",
+                     keeper=alloc))
+        ins.append(I("val.Same", len(ins) - 1, 0))
+        ins.append(I("own.Close", alloc, snap=0))
+    ins.append(I("trace.Return"))
+    return ins, snaps, True
+
+
 def held_owners(n):
     """n // 3 owned home loads held across as many guards and their
     snapshots (the frame's spill area holds 512 values)"""
@@ -114,7 +135,7 @@ def live_values(n):
     return ins, [], True
 
 
-SHAPES = [dup_chain, disjoint_writes, held_owners, shared_dag, live_values]
+SHAPES = [dup_chain, disjoint_writes, pairs, held_owners, shared_dag, live_values]
 
 
 def growth(works):

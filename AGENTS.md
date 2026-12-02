@@ -18,9 +18,10 @@ When acting on this repository, apply the policy's core principles:
 ## PyJIT rebuild coordination
 
 Start with [pyjit/README.md](pyjit/README.md), [STATUS](pyjit/STATUS.md),
-[GOAL](pyjit/GOAL.md) and [HANDOFF](pyjit/HANDOFF.md). Follow the stage →
-workstream → experiment hierarchy and [process](pyjit/PROCESS.md). The canonical
-documentation is in this checkout, not historical copies in runtime worktrees.
+[GOAL](pyjit/GOAL.md) and [HANDOFF](pyjit/HANDOFF.md). The
+[roadmap](pyjit/ROADMAP.md) lists the stages and [process](pyjit/PROCESS.md)
+says how a change lands. The canonical documentation is in this checkout, not
+in copies in runtime worktrees.
 
 This project rebuilds and ports extensions; hard backward source/binary
 compatibility is not an admission gate and needs no further approval. Preserve

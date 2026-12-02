@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 
-SCRIPT = Path(__file__).resolve().parents[2] / "issues/checkpoint-closure/measure.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "tools/timing/checkpoint_measure.py"
 spec = importlib.util.spec_from_file_location("checkpoint_measure", SCRIPT)
 measure = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(measure)

@@ -3,8 +3,8 @@
 This page states the contract of handlers and of observation on this
 runtime: how a word reaches its arm, the two compiled evaluators, the points
 and resume labels at which an arm leaves, and what an observer sees.
-[jit.md](jit.md) gives the design (§3.5 speculation, §3.8 points, §5 the
-tiers); [register IR](register-ir.md) gives the words and the body form;
+[register IR](register-ir.md) gives the words, the body form, speculation and
+points; [jit.md](jit.md) gives the tiers;
 [calls and frames](call-and-frame-lifetimes.md) gives the frame and its
 homes. [Status](../STATUS.md) owns qualification.
 
@@ -13,7 +13,7 @@ homes. [Status](../STATUS.md) owns qualification.
 A word's low bits name a handler, an arm `py.Family.Arm` that the generator
 prints from `Python/register_ops/*.rop`. Dispatch is a tail call through a
 static table with `(tstate, frame, next_instr, word)` in registers
-(jit.md §5.3). Specialization patches the handler field of the executing
+([jit.md](jit.md), tail-call convention). Specialization patches the handler field of the executing
 copy and never the operands; monitoring rewrites no word.
 
 An arm declares the exits it may take. Each family declares the exits its
@@ -36,7 +36,7 @@ writes the homes and then closes the retired owners, so the frame is
 coherent when a close reaches zero. A close that reaches zero leaves through
 `close_dispatch`, which drains the finalizer queue, and an arm that ran a
 `runs_python` leaf leaves through `drain_dispatch` when entries are queued
-(jit.md §2.5).
+([finalizer queue](call-and-frame-lifetimes.md#finalizer-queue-and-drain-points)).
 
 ## Points and resume labels
 
@@ -56,7 +56,7 @@ result into `return_slot`, closes the displaced owner, which may drain, and
 only then reads `return_pc`, because a finalizer can change the caller's
 tracing and with it the return head.
 
-An edge is restartable or post-action (jit.md §3.5). A `miss` is
+An edge is restartable or post-action ([register IR](register-ir.md)). A `miss` is
 restartable, so a second evaluator or a JIT can resume before the word. A
 post-action edge ends at a point, which is the only place a tier can leave.
 
@@ -115,7 +115,7 @@ code's observed mark asks for, and moves at the switch word.
   caller's `return_pc` to the switch word (`_PyEval_RedirectFrames`), so the
   caller resumes in the right evaluator when its child returns.
 - The baseline JIT never holds observed code: monitoring retires the code's
-  unit before the walk (jit.md §5.2).
+  unit before the walk ([jit.md](jit.md), hand-offs).
 
 ```mermaid
 flowchart TD
@@ -184,8 +184,8 @@ consumes once for the matching frame.
 
 ## Debugger transfers
 
-`frame.f_lineno = n` is the debugger's transfer; the design is in
-jit.md §2.7. `frame_lineno_set_impl` (`Objects/frameobject.c`) admits a jump
+`frame.f_lineno = n` is the debugger's transfer; the refusal of a jump
+during a call is in [call and frame lifetimes](call-and-frame-lifetimes.md#refused-caller-jumps). `frame_lineno_set_impl` (`Objects/frameobject.c`) admits a jump
 only from an event that allows one, and applies these rules:
 - A running frame that is not this thread's observed frame has a call in
   flight or runs on another thread: the jump is refused with "can't jump
@@ -217,10 +217,9 @@ only from an event that allows one, and applies these rules:
 ## Boundaries
 
 - The tracing JIT records in the observing evaluator and leaves observed
-  code uncompiled (jit.md §6.1, §6.2); it adds no observation contract.
+  code uncompiled ([jit.md](jit.md), recording); it adds no observation contract.
 - Observation is a mode of execution, not an instruction property
   ([lifetimes](lifetimes-and-language-semantics.md#observation-and-re-entry)).
   The normal path pays nothing for it.
-- The [debugger transfer model](debugger-frame-transfers.md) is a sealed
-  historical document: it describes the earlier plans and proofs, not this
-  runtime.
+- The [debugger transfer model](debugger-frame-transfers.md) describes the
+  transfer plans and their proofs.

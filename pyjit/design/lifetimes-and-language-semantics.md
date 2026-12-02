@@ -1,10 +1,12 @@
-# Language requirements and runtime lifetime policy
+# Memory, lifetimes and language semantics
 
-This page separates what Python requires of object lifetime from what this
-runtime chooses. [jit.md](jit.md) §1 states the rule that follows: language
-behaviour is fixed, incidental behaviour is free. §2.5-§2.7 give the
-design; [call and frame lifetimes](call-and-frame-lifetimes.md) states the
-contracts.
+The runtime frees objects by reference counting and breaks cycles with a
+collector. This page separates what Python requires of object lifetime from
+what this runtime chooses, and states the ownership rules that follow.
+[jit.md](jit.md) §1 gives the governing rule: language behaviour is fixed,
+incidental behaviour is free. [Call and frame lifetimes](call-and-frame-lifetimes.md)
+holds the frame and finalizer contracts; [PyValue](pyvalue.md) holds the
+ownership operations.
 
 ## What Python requires
 
@@ -30,14 +32,14 @@ the queue's order, not weakened to hide a failure.
 
 | Topic | Choice | Contract |
 | --- | --- | --- |
-| Release | Python never runs inside a release. A deallocation is decrement, cascade and free; the one exception is a queue that has no memory for an entry, where the finalizer runs the upstream way | [finalizer queue](call-and-frame-lifetimes.md#finalizer-queue-and-drain-points) |
+| Release | Python never runs inside a release. A deallocation is decrement, cascade and free. A finalizer entry that finds no queue memory spills through the object's own links, then a reserve of 64; past that it is lost and reported as an unraisable `MemoryError` | [finalizer queue](call-and-frame-lifetimes.md#finalizer-queue-and-drain-points) |
 | `__del__`, weakref callbacks, `tp_finalize`, legacy `tp_del` | queued in FIFO order; run at the next drain point of the thread that released the object | same |
 | Finalizer count | at most once per object; a resurrecting finalizer keeps the object and its weak references | same |
 | Cyclic collection | runs at polls and `gc.collect()`; its finalizers and callbacks drain in the same pass | same |
 | Writes to a waiting frame's locals | the in-flight operation keeps its operand; the old owner is parked and closed at the frame's next poll or when it retires | [frame locals](call-and-frame-lifetimes.md#frame-locals) |
 | Debugger jump of a caller, or of another thread's running frame | refused with "can't jump during a call" | [refused jumps](call-and-frame-lifetimes.md#refused-caller-jumps) |
 | Thread-state clear | drains after each clear that releases user objects, in upstream's order | [drain points](call-and-frame-lifetimes.md#finalizer-queue-and-drain-points) |
-| Allocation failure | `MemoryError` from whatever allocation fails next, at a generated point | [register IR](register-ir.md#implicit-allocation-failure) |
+| Allocation failure | `MemoryError` from whatever allocation fails next, at a generated point | [register IR](register-ir.md#allocation-and-its-failure) |
 
 The drain point at a word keeps the timing that tests read: `del x` then an
 assertion on the next statement, frame-depth checks inside `__del__`, and
@@ -88,8 +90,55 @@ Observation is a mode of execution, not an instruction property: monitored
 code runs in a second evaluator, and the normal path pays no test (jit.md
 §1, [observer contract](handler-and-observer-contract.md)).
 
-## Scope of this page
+## Strong edges and publication
 
-This page governs new proposals. The golden tags and sealed historical
-reviews stay unchanged. See [interpreter](interpreter.md) for the
-evaluator.
+Every initialized heap field owns its object edge or an immortal value. Inline
+scalars have no edge. Traversal visits the initialized strong fields, masks the
+ownership tags before it touches an object, and skips weak or borrowed
+aliases. The cyclic collector sees container, cell, instance and extension
+payload edges under the same rule.
+
+Initialize storage before tracking or publishing it. Publish the replacement
+and detach the old owner before releasing it. Capture independent owners before
+an allocation or callback if a borrowed table or frame view could change; no
+stale entry pointer survives a resize, a callback's mutation or a retirement.
+
+## Release, reentry and failure
+
+Closing an object can run Python through a weakref callback or finalizer
+(queued, see above). Release order, the primary exception and initialized live
+homes stay observable. A deallocator preserves the exception it entered with
+and reports its own failures as unraisable.
+
+Freeing an exact `int` or `float` box never runs Python and never changes the
+current exception. Allocator hooks (for allocation as well as free) and
+reftracers (`PyRefTracer_SetTracer`) never run Python, never raise and never
+change the current exception. Canonicalizing a value therefore frees its box at
+once. Assert builds check this in `obmalloc.c`, `_PyReftracerTrack` and the box
+free in `_PyValue_Canonicalize`: the exception and frame must be unchanged
+(`_PyReleaseCheck`). Releasing any other object can run Python, so
+revalidation after it stays.
+
+Fallible preparation precedes publication. Failure before commit differs from
+cleanup after commit: do not roll back callbacks or overwrite their progress.
+Keep old and result owners until the caller-state publication point, then
+refresh interpreter and JIT state after callback-capable cleanup. Type caches
+and feedback need a lifetime and invalidation proof; a pointer-kind check or a
+late version comparison cannot save a dangling borrow.
+
+Opaque extension fields, globals and buffers need owned edges and clear,
+traverse and release protocols; a call-local handle never becomes a persistent
+root ([extension API](extension-api.md)).
+
+## Diagnostics
+
+Test refcounts, traversal, cycles, reentry and, where they apply, sanitizers.
+`Python/gc_verify.c` marks everything reachable from the roots after a full
+collection and reports each live object it did not reach (a missing root or
+traverse visit). It frees nothing.
+
+## Known gaps
+
+- Cycle collection runs at polls and `gc.collect()`; no nursery or other
+  collector is planned.
+- Finalizer entries can be lost under memory exhaustion.

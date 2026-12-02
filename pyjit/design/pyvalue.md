@@ -1,13 +1,17 @@
-# PyValue: current representation and ownership
+# PyValue: representation and ownership
 
-PyValue is the canonical eight-byte word in interpreter frames, core containers,
-cells, instance fields and value-native C APIs. This page defines the selected
-representation; [status](../STATUS.md) owns qualification and measurements.
+PyValue is the canonical eight-byte word in interpreter frames, core
+containers, cells, instance fields and value-native C APIs. This page defines
+the representation and its ownership rules. [Status](../STATUS.md) owns
+measurements.
 
-Related specifications: [call/frame lifetimes](call-and-frame-lifetimes.md),
+Related: [value API](value-api.md) (the C interface over this word),
+[call and frame lifetimes](call-and-frame-lifetimes.md),
 [native boundary](native-boundary.md), [extension API](extension-api.md),
-[register IR](register-ir.md) and [language/lifetime policy](lifetimes-and-language-semantics.md).
-Source paths below refer to the selected runtime checkout recorded in status.
+[register IR](register-ir.md), [lifetimes](lifetimes-and-language-semantics.md).
+Source paths are in the golden runtime tree.
+
+## Types and supported profile
 
 ## Types and supported profile
 
@@ -18,35 +22,26 @@ typedef struct { uintptr_t bits; } PyValue;
 typedef struct { uintptr_t bits; } PyValueBorrow;
 ```
 
-The typed ownership contract distinguishes the two forms.
-PyValue represents an owner: a home or an owning C local. PyValueBorrow is a
-C-local view of that owner's exact bits and owns no reference. The separate
-C types prevent implicit conversion from borrow to owner. They do not prove
-arbitrary C aliases or the lifetime of derived PyObject pointers.
+`PyValue` is an owner: a home or an owning C local. `PyValueBorrow` is a
+C-local view of that owner's exact bits and owns no reference. The distinct C
+types stop implicit conversion from borrow to owner; they do not prove the
+lifetime of derived `PyObject *` pointers.
 
-Persistent value-cache metadata uses `_PyValueGuarded`, a separate word type
-that owns no reference and is not a typed borrow. Its bits may outlive the C
-call that recorded them. Only after validating the cache's version and live
-owner proof may a reader call `_PyValueGuarded_Load` to create a transient
-`PyValueBorrow`, then duplicate it into an owner before any callback can retire
-the protecting owner. The runtime shares the existing type
-and helpers in `pycore_value.h` between the C type cache and attribute feedback.
-Historical feedback snapshots copy guarded metadata without loading a borrow.
-This adds no value encoding, owning cache or exception to the C-local borrow rule.
-
-Guarded words also obey the value API's union restriction. Attribute feedback
-stores its guarded word independently from the native pointer/shape union;
-polymorphic snapshot payloads do the same. No raw-bit or tagged-union exception
-was added. The serialized attribute entry uses bytecode magic 64418.
+Cache metadata that outlives a call uses `_PyValueGuarded` (`pycore_value.h`),
+a word type that owns no reference. A reader validates the cache's version and
+live-owner proof, calls `_PyValueGuarded_Load` to get a transient
+`PyValueBorrow`, then duplicates it into an owner before any callback can
+retire the protecting owner. The type cache and attribute feedback share it.
+Feedback stores its guarded word apart from the native pointer/shape union.
 
 `Include/internal/pycore_pyvalue.h` requires the 64-bit GIL private runtime.
-The qualified platform is Linux x86-64 with GCC. Pointers must fit below 2^48;
-allocator pointer-space checks and constructor assertions enforce the selected
-encoding's assumptions. Free-threaded and 32-bit builds are not this profile.
-There is one encoding, without an alternate frame-only or boxed-heap mode.
+The qualified platform is Linux x86-64 with GCC or clang. Pointers must fit
+below 2^48; allocator checks and constructor assertions enforce it. The header
+rejects 32-bit and free-threaded builds. There is one encoding and no boxed
+mode.
 
-Only the representation readers listed in [the value API](value-api.md)
-may interpret these bits directly. Other code uses the typed value APIs.
+Only the representation readers named in the [value API](value-api.md) may
+interpret these bits. Other code uses the typed value APIs.
 
 ## Encoding
 
@@ -165,23 +160,16 @@ running Python or changing the active exception; allocator hooks must honor
 that contract. Closing an arbitrary object may reenter Python and requires the
 normal publication, error-preservation and revalidation rules.
 
-Generic publication uses `_PyValue_Publish`/`_PyValue_Canonicalize` before a
-home store. Generated canonical stores bypass that conversion only with a live
-canonical representation fact and the existing owning publication protocol.
-Local duplication, numeric constructors, guarded exact list/tuple element
-acquisition, canonical literals and plain frame transfers supply bounded facts;
-an opcode name or native VALUE result type is insufficient. Exact container
-reads acquire an owner without a callback before anchor retirement. Their
-checked results use canonical temporary and final stores. Outstanding bounds/anchor
-facts expire on mutation, control flow or callback; the list interval relies on
-the GIL. Unknown chains retain normal publication. `_PyValue_CheckHome` checks
-canonical homes in debug.
+Generic publication uses `_PyValue_Publish` and `_PyValue_Canonicalize` before
+a home store. A generated store skips that conversion only with a live
+canonical-representation fact: local duplication, numeric constructors,
+guarded exact list/tuple element reads, canonical literals and plain frame
+transfers supply one. An opcode name or a native VALUE result type does not.
+`_PyValue_CheckHome` checks canonical homes in assert builds.
 
-Representation, ownership, non-NULL and home readability remain independent.
-A branch join may preserve a terminal result's separately acquired owner while
-losing its common token identity; that weaker fact permits only its first
-publication. It cannot make a private native result canonical, duplicate a C
-alias into another owner, or authorize a stale frame-home read.
+Representation, ownership, non-NULL and home readability are independent
+facts. A fact that survives a branch join may permit one publication; it does
+not make a private native result canonical or authorize a stale home read.
 
 ## Ownership and publication
 
@@ -197,64 +185,36 @@ alias into another owner, or authorize a stale frame-home read.
 | `PyValue_AsObject` | Produce an owned PyObject reference, boxing an inline scalar; may fail. |
 | `PyValue_CLEAR` / `PyValue_XSETREF` | Detach or replace the home before closing its displaced owner. |
 
-The pointer no-count tag means immortal, not mortal borrow. This holds for
-owned and borrowed words because borrowing changes no bits. Static immortals
-always carry the tag; an existing untagged reference may become immortal later.
-Interpreter immortal teardown is the explicit exception to the normal tagged
-immortal invariant. NULL, indices and inline numbers own no heap count.
+The no-count pointer tag means immortal, not mortal borrow. Borrowing changes
+no bits. Static immortals always carry the tag; an untagged reference may
+become immortal later. NULL, indices and inline numbers own no heap count.
 
-A copied C word is not automatically a second owner. Use TAKE/move to transfer
-one owner, or DUP to acquire another. `LOAD_FAST_BORROW` still produces an owning
-temporary; the interpreter may instead read a local in place under its generated
-borrowed-input contract. A borrow is valid only while its owner remains alive.
-Callback-capable code must pin or otherwise prove that lifetime.
+A copied C word is not a second owner. TAKE moves an owner; DUP acquires
+another. A borrow is valid only while its owner lives; callback-capable code
+pins the owner or proves it.
 
-Store and callback order is part of correctness:
+Store and callback order:
 
-1. Prepare the new owner and perform fallible work before mutation.
+1. Prepare the new owner and do fallible work before mutation.
 2. Capture displaced owners, then install output homes without callbacks.
-3. Publish the complete frame/continuation state for that outcome.
-4. Close detached owners, preserving an active error when required.
+3. Publish the complete frame and continuation state for the outcome.
+4. Close detached owners; keep an active error where required.
 5. Revalidate callback-sensitive state; never overwrite a newer redirect.
 
-Python does not guarantee prompt finalization. The implementation still must
-avoid leaks, unbounded retention, stale roots and reuse of uncleared slots.
-Certified empty-scratch return uses local-only thread retirement. General
-return uses outlined full-extent cleanup for retained scratch. Logical
-`NO_HOME` is not a physical NULL, initialization or readability fact; the
-current NULL-control storage policy remains. See the call/frame contract for
-exceptions, frame escape, child overlap and initialized arena storage.
+Python does not guarantee prompt finalization, but the runtime must not leak,
+retain without bound, keep stale roots or reuse uncleared slots. Logical
+`NO_HOME` is not a physical NULL, initialization or readability fact. Frame
+escape, child overlap and the initialized arena are in
+[call and frame lifetimes](call-and-frame-lifetimes.md).
 
-### Dictionary reader callbacks
+### Dictionary readers
 
-Internal dictionary value readers protect their dictionary and query across
-callback-capable lookup, then acquire a found result before retiring those
-input pins. Public readers validate at entry; typed `dict.get` enters the same
-provider below that validation. One lookup/result-acquisition helper requires
-its caller to supply the dictionary/query lifetime, avoiding nested scopes on
-the general path. Callers still owe borrowed inputs their ordinary valid lifetime.
-A cached exact-string hash proves only that hashing needs no callback. In a
-mixed GENERAL table, a stored custom key's equality can execute Python. The
-callback-free shortcut therefore also requires a Unicode-only table under the
-GIL. GetValue and ContainsValue use the same admission rule; free-threaded code
-uses the scoped route without an unlocked table-kind read. The
-[round-57 report](../issues/comprehensions57/report.md) records the isolated
-repair and its qualification, separately from rejected speed changes.
-
-```mermaid
-flowchart TD
-    reader[Validated dictionary and query] --> admit{Cached exact string and Unicode-only table under GIL?}
-    admit -->|yes| direct[Native comparison and result acquisition]
-    admit -->|no| pin[Pin dictionary and query]
-    pin --> lookup[Hash and compare with callbacks allowed]
-    lookup --> acquire[Acquire found result owner]
-    acquire --> release[Release input pins]
-    direct --> done[Return result or membership status]
-    release --> done
-```
-
-Membership has no result owner to acquire. Error paths preserve the active
-exception through cleanup. Cached hashes are not lifetime or effect proofs.
+Internal dictionary value readers pin the dictionary and the query across a
+callback-capable lookup, then acquire the found result before they release the
+pins. A cached exact-string hash shows only that hashing runs no callback: in a
+mixed table a stored key's `__eq__` can run Python. The callback-free shortcut
+therefore also requires a Unicode-only table under the GIL. `GetValue` and
+`ContainsValue` use the same rule. Error paths keep the active exception.
 
 ## Storage and collection
 
@@ -297,26 +257,28 @@ Internal indices are not Python integers. Use TagIndex/UntagIndex only under
 an operation's physical-slot contract. Never feed them into generic language
 value accessors or expose them as a logical user value.
 
+## Attributes and calls
+
+A storage kind does not decide an operation. Normal instance fields, managed
+dictionaries, descriptors, methods, builtin receivers and attribute hooks
+differ. A specialized access guards type version, shape and descriptor
+precedence, and falls back to the generic path when a guard fails.
+
 ## Native and extension boundaries
 
-Value-native methods/slots consume documented owners or typed borrows without
-boxing solely to satisfy an obsolete object ABI. Rebuilt object-form entry
-points use owning, fallible bridges. Scalar object getters return owned boxes;
-there is no borrowed box cache. `_PyValueTemps` and native borrow scopes keep
-bridge objects alive for the documented handler/call lifetime and release them
-on all exits. A native result is canonicalized before it becomes a home.
+Value-native methods and slots take documented owners or borrows and do not
+box to satisfy an object ABI. Rebuilt object-form entry points use owning,
+fallible bridges. Scalar object getters return owned boxes; there is no
+borrowed box cache. A native result is canonicalized before it becomes a home.
 
-Call-scratch arrays are the explicit exception to ordinary home storage: the
+Call-scratch arrays are the one exception to ordinary home storage: the
 `_PyValue_Window*` primitives copy borrowed words for one call while another
-owner keeps them alive, and GC does not traverse that scratch as owners. The
-value API checker requires reads through Borrow, DUP or window primitives.
-A typed borrow cannot escape into a heap field, frame home, global or static.
+owner keeps them alive, and GC does not traverse them as owners. A typed
+borrow never goes into a heap field, frame home, global or static.
 
-The private rebuilt-source ABI exposes the one-word types and value-aware
-container/native interfaces. It is not a stable external bit layout. The
-opaque extension direction and HPy-compatible backend remain separate work;
-no second core representation is introduced. Read the native-boundary and
-extension-API pages for parser, lifetime and error contracts.
+The rebuilt-source ABI is private, not a stable external bit layout. Opaque
+extension handles do not expose these bits ([extension API](extension-api.md));
+parser and lifetime rules are in the [native boundary](native-boundary.md).
 
 ## Observable and reader limits
 
@@ -328,8 +290,5 @@ back-references while preserving decoded values. Bytecode/cache identities
 belong to the current IR/cache format, not to this representation page.
 
 `pycore_debug_offsets.h` exports the value encoding and frame layout through a
-cookie/schema/ABI-checked descriptor. In-tree remote readers validate the target
-layout before reading values. External readers must port to that contract.
-GDB pretty-printer diagnostics remain quarantined; other reader checks stay
-enabled. [Status](../STATUS.md) records their qualification. Source-aware callback
-display remains distinct from compact executable f_lasti.
+descriptor with a cookie, schema and ABI check. In-tree remote readers validate
+the target layout before they read values; external readers must port to it.

@@ -1,184 +1,125 @@
 # Debugger entry and frame transfers
 
-> **Historical.** This page describes mechanisms the runtime no longer
-> has (pending redirects, call anchors, redirected transfers).  The current
-> contracts are in [call and frame lifetimes](call-and-frame-lifetimes.md)
-> and [jit.md](jit.md) §2.6-2.7.  Kept as evidence for the documents that
-> link here.
+A debugger changes a running frame in three ways: it enters the frame as an
+observer, it writes `frame.f_locals`, and it moves the frame with
+`frame.f_lineno = n`. A line number alone cannot create an iterator, restore
+a shadowed local or select a handled exception, so a jump needs a plan that
+proves each of those. A jump without a plan is refused before any mutation.
+The refusals are limits of this implementation, not of Python.
 
-This describes the contract integrated at `4d666e1b482`. Full diagnostics report
-the remaining transfer capabilities and tooling limits. See [status](../STATUS.md), the
-[frame ABI](call-and-frame-lifetimes.md), [observer contract](handler-and-observer-contract.md)
-and [repair evidence](../issues/frame-call-model-20261109/qualification-repairs.md).
-
-Debugger requests are cold transactions over actual register frames. Python
-does not require CPython's reference-release timing. Conversely, a requested
-source position alone cannot create an iterator, restore a shadowed local or
-select a handled exception. Such semantic state needs an explicit transfer plan.
-Current implementation restrictions are admission limits, not Python language
-prohibitions.
+The code is `frame_lineno_set_impl` in `Objects/frameobject.c`, the analysis
+in `Objects/frame_jump.c` (`pycore_frame_jump.h`) and `sys._debugger_entry`
+in `Python/sysmodule.c`. See the [observer
+contract](handler-and-observer-contract.md) for phases and [call and frame
+lifetimes](call-and-frame-lifetimes.md) for the frame ABI.
 
 ## Entry is an observer transaction
 
-Private `sys._debugger_entry(frame, callback)` requires a complete strict active
-ancestor of the current Python frame. The current frame is executing the native
-entry call and may have C-held arguments; it cannot authorize its own ordinary
-instruction-boundary recipe. Inactive frames are rejected before the callback.
+`sys._debugger_entry(frame, callback)` requires `frame` to be a strict,
+complete ancestor of its caller. The caller is inside the native call and may
+hold C arguments, so it cannot be the target. Any other frame raises
+`ValueError` and the callback does not run.
 
-The helper captures the real child, saves the existing observer frame/event and
-suppresses recursive tracing. It invokes the value-native callback with a
-private event discriminator outside the monitoring event domain. It restores
-observer/tracing state on success or error. The helper itself does not change
-frame owners, continuations or redirect generation; its callback may request a
-separately proved redirect. Displaying a caller is separate from
-proving a jump into it.
+The helper saves `observed_frame` and `what_event`, sets the observed frame to
+its caller, sets `what_event` to `_PY_DEBUGGER_ENTRY_EVENT` (outside the
+monitoring range), raises `tstate->tracing` and opens an observer scope with
+phase `_PY_IR_OBSERVER_UNSUPPORTED`. It calls the callback, then restores all
+of it on success and on error. It changes no owner, continuation or redirect
+generation.
 
-Bdb separates trace preparation from entry. It installs frame hooks before
-calling the private transaction, activates tracing inside the suppressed
-dispatch, and performs error/quit cleanup there. Its entry hook can reuse a
-subclass's interaction hook without emitting an instruction event. Nested
-`enterframe` scopes restore their previous value in `finally`. Doctest applies
-its output redirection to entry as well as ordinary trace dispatch. Async Pdb
-prepares its shim before interaction, enters explicitly on each interaction and
-clears async state on all exits; await runs outside the suppressed transaction.
+The callback can read the frame and write `f_locals`, but it cannot jump any
+frame: the target is an ancestor with a call in flight, so the setter raises
+`can't jump during a call`. A jump waits for a later line event of the
+innermost observed frame.
 
-## One analysis and application path
+`Bdb.set_trace` installs frame hooks, then enters. `_dispatch_entry` starts
+tracing inside the suppressed dispatch, runs `user_entry` (by default
+`user_opcode`; no instruction event), and stops tracing if the callback raises
+or quits. `Pdb.set_trace_async` enters once per interaction through
+`_dispatch_async_entry` and awaits outside the transaction.
 
-```mermaid
-flowchart TD
-    request[Requested source line] --> phase[Identify actual frame and observer phase]
-    phase --> identity{Exact real LINE identity?}
-    identity -->|yes| keep[Preserve owners and exception links; commit generation]
-    identity -->|no| analyze[Decode final IR, source metadata and canonical EH]
-    analyze --> needs[Derive VALUE and NULL_ONLY requirements]
-    analyze --> context[Derive handled context and saved-owner origins]
-    analyze --> nulls[Intersect physical NULL facts at ingresses]
-    needs --> plan[Select target, preserve homes and saved bindings]
-    nulls --> plan
-    context --> plan
-    plan --> warning[Warn and reprove after callback-capable preparation]
-    warning --> detach[Detach surplus owners and restore sources without callbacks]
-    detach --> restore[Install saved bindings]
-    restore --> commit[Commit continuation, cursors and redirect generation]
-    commit --> retire[Close detached owners; perform no later frame writes]
-```
+## Writes to `f_locals`
 
-`RegisterResumeAnalysis` owns request-local metadata. It uses the same raw EH
-decoder and canonical validation as code construction: bounded marked varints,
-sorted nonoverlapping ranges, real targets and valid unwind payload homes.
-It indexes source records once and builds forward/reverse sparse edges for
-normal flow, ordinary exceptions and source-callback errors. Reachability walks
-use queues. Allocation products and analysis sizes are bounded before mutation.
-No table is serialized, attached to a code object or consulted by dispatch.
+`FrameLocalsProxy` writes go through `frame_write_home`. A frame with a call
+in flight parks the old owner and sets `disturbed`; other frames release it at
+once. A cell or free variable is set through its cell. A name that is not a
+local goes to `f_extra_locals`. Deleting a local raises `ValueError`. The
+protocol is in [call and frame lifetimes](call-and-frame-lifetimes.md#frame-locals).
 
-Physical requirements use shared read/definition/nullable/outcome contracts.
-Ordinary exception requirements come from the pre-success state and are joined
-after normal definition kills. Source-callback errors use the actual normal
-post-operation outcome. Exception/lasti writes also invalidate whole-code NULL
-facts. Immutable constant homes are already available. A nullable operand cannot
-authorize an aliased nonnullable reader.
+## A jump
 
-For eligible ordinary PRE requests, a forward must-NULL matrix intersects
-reachable ingress facts, including the initial-entry predecessor on a backedge.
-The shared physical query reads COPY/SWAP sources simultaneously, certifies
-STORE_FAST, completed-FOR and audited successful vector-CALL clearing. Named
-scratch retirement clears its input and preserves other homes. It forgets
-unsupported/error/child-tail facts. Constants are initialized values rather than NULL. Backward VALUE and
-NULL_ONLY demands use the same graph, all-alias input checks and actual reader;
-a NULL clear discharges only NULL_ONLY. The strict projection retains the old
-ALL requirements and unions both new lanes. Facts are not owner identities.
+Admission. The setter raises `ValueError` unless a callback is running
+(`what_event >= 0`), the value is an in-range integer and the line is not
+before `co_firstlineno`. The frame must be the thread's innermost observed
+frame (`can't jump during a call`). Allowed events are RESUME, JUMP, BRANCH,
+BRANCH_LEFT, BRANCH_RIGHT, LINE and PY_YIELD; PY_START and the call events
+are refused by name and the rest raise `can only jump from a 'line' trace
+event`. A suspended frame or a PY_YIELD event fails with `jump requires a
+suspended or protected owner recipe`.
 
-A bounded NULL-only Plan requires inherited context, fresh real-LINE PRE, empty
-current/target saved bindings, zero VALUE demands, ALL contained in NULL_ONLY,
-and each needed home both proved and physically NULL at the stopped PC. It
-preserves no missing owner. Warning reproof rebuilds the matrices and Plan.
-The optional matrices have a checked aggregate cold-analysis budget, stricter
-for large requests than the prior single lane. No matrix lives on a frame or
-code object or runs during dispatch.
+Target. The target is the first line at or after `n` that has code. A jump to
+the line of the current real LINE word keeps every owner and exception link,
+sets `return_pc` to `instr_ptr` and increments `f_lineno_generation`.
 
-Handled context is derived separately. INHERITED can contain a caller's handled
-exception. PUSH_EXC_INFO creates a caught node with its actual saved-previous
-owner; matching POP_EXCEPT restores its parent. COPY and SWAP transport value
-origins without inventing another dynamic generation. Conflicting ingress is
-ambiguous. Ordinary and source-error edges participate in this analysis.
+Analysis. `_PyFrameJump_Analyze` builds a `_PyFrameJumpAnalysis` for this
+request and frees it after. Nothing lives on the frame or code object, and
+dispatch never reads it. From the executable words and the validated
+exception table it derives per word:
 
-Saved named-local bindings have a separate column per actual LOCAL_MOVE index.
-LOAD_FAST_AND_CLEAR creates a token for the saved binding, including genuine
-NULL, with a parent from that same local's active chain. COPY duplicates origins
-and SWAP transports them. A matching STORE_FAST restores only the youngest save
-of its destination local. Different locals may restore in either order; normal
-and error paths need not use the same order. Losing every known token home keeps
-the obligation active. Ambiguous joins, lost origins and repeated active producers
-cannot establish an empty column. Request allocation products are checked before
-mutation. These facts come from actual words, not trusted compiler annotations.
+- `required`, `value_required`, `null_required`, `safe`: the temporaries the
+  word reads, as a value or as NULL;
+- `null_states`: homes that are NULL on every path to the word (optimized
+  code, PRE phase only);
+- `context`, `origins`, `parents`: the handled-exception chain. Context 0 is
+  inherited; an `ExceptEnter` word adds a caught node and an `ExceptLeave`
+  word pops it. Conflicting joins fail the proof;
+- `save_tops`, `save_parents`, `save_columns`: one column per named local
+  that a `SaveLocal` word shadows.
 
-`RegisterResumePlan` carries a preserve-home bitmap and saved-local restoration
-actions. Its single application path detaches surplus scratch and displaced
-local owners, installs bindings, commits state, then closes detached owners.
-An actual restored NULL binding is admitted only when each read before a
-guaranteed binding definition uses an unbound-binding check. A physical
-nullable input is not such a check: NULL can mean deletion or absent optional
-self in a handler ABI.
-Warning callbacks can redirect the frame: generation detects that intent and
-cancels the outer request. Otherwise non-OTHER scoped authority is captured
-again before the full plan is reproved. A source-only target deliberately
-selected without cancellation authority cannot gain it during reproof.
-Closing callbacks never encounter subsequent writes from the old transaction.
+Plan. `_PyFrameJump_Plan` returns 1 (plan), 0 (refuse) or -1 (error). The
+setter tries each word on the target line, then, unless the stop is a
+committed edge, each source-observation landing on it as `OTHER`.
 
-A certified nonneutral committed edge binds a copied exact-site context,
-save-column and origin row. The selected normal transfer applies once, then
-shared old-owner cuts remove consumed origins even if the same home contains a
-replacement value or NULL. Token-creating transfers are excluded before this
-step because they update analysis parent tables. This request-owned row is not
-the global meet at the landing. Warning reproof rebuilds the row from a fresh
-scope and analysis.
+Application. The setter warns `assigning None to N unbound locals` for NULL
+named locals the plan does not restore. The handler may run Python: a
+redirect of this frame wins; otherwise the setter reproves analysis, phase and
+plan, and raises `jump owner state changed during warning` on failure. It
+detaches every temporary the plan does not keep and every displaced local,
+binds `None` to unbound locals, installs restored locals and commits
+(`return_pc` and `instr_ptr` at the target, generation incremented, source
+events cleared, source errors invalidated). Only then does it close the
+detached owners, so a closing callback sees complete state.
 
-## Current supported plans
+## Stopped phases and plans
 
-| Phase or state | Current proof and behavior |
+`_PyFrameJump_StoppedState` classifies the stop from the observer context,
+not from the event number.
+| Kind | Stop | Plan may |
+| --- | --- | --- |
+| `PRE_WORD` | A LINE event before the real word runs; no source or error phase | Cancel the word's inputs |
+| `COMMITTED_NEUTRAL` | A JUMP event on the taken edge of an always-jump word with no owning roles | As `COMMITTED` |
+| `COMMITTED` | A committed edge of a word that does not push a frame or suspend, moves no locals and is not `ExceptEnter` or `SaveLocal_Take`; empty context and saves after it | Cancel the inputs the edge consumed, using a request-owned copy of the post-edge row |
+| `OTHER` | Anything else, including source-only landings | Move between words whose required homes already hold |
+
+Supported plans, all with the same handled context at both words:
+| Plan | Condition |
 | --- | --- |
-| Real LINE identity | Requested resolved line equals the actual current LINE wrapper's line; exact observed frame; no source/error, pending-child or suspended phase. Preserve current PC, all owners and exception links; commit generation. Earlier words sharing that line do not restart the expression or scope. |
-| Cancellable PRE operation | A centralized phase factory proves the actual real LINE before its handler. Current expression inputs may be detached when the target needs none; proven saved named locals may be restored from per-local chains. Handled context and independently proved roots must survive. Source-only targets do not acquire this permission. |
-| NULL-only PRE | Ordinary nonsuspending optimized entry, inherited context, empty saved columns, no VALUE requirement, and pathwise plus actual NULL for every NULL_ONLY input. Strict requirements remain included; no owner is invented. |
-| Neutral committed JUMP | A generated positive terminal fact, zero physical IO, non-owning roles and exact selected successor prove the actual site's rows survive unchanged. Scope frame/event/generation, site PC and committed return PC must match. New cancellation/restoration requires inherited context, a save-empty target and no target scratch inputs. |
-| Other certified committed edge | Exact scope, generated publication fact, physical geometry and selected normal successor prove a copied post-edge row. Cancellation requires inherited context, empty stopped and target save columns, and no incoming target scratch owner. It does not use a PRE survivor slice, restore saved bindings or select a source-only destination. |
-| INHERITED context | Existing physical incoming-owner/NULL proof. Bounded FOR-body replay still requires an empty exception table. Ordinary protected try need not create a caught context. |
-| Same CAUGHT context | Backward replay preserves actual saved-previous owners and every parent using its dominance/survival proof. Forward real-PRE transfer additionally requires empty saved columns and a normal-edge-only current-to-target slice. Both exclude preserved-root reads, replacement, pop, child overlap and reentry. Active exception links remain untouched. |
-| Pending ignored Python call | Caller changes its continuation only; overlapping child owners remain intact until successful child completion. Used-result, external and protected child cases still need their own plans. |
-| Other contexts/phases | Refuse before mutation until their owner and semantic actions are proved. |
+| Homes hold | `safe[current]` and `safe[target]`, context 0. |
+| Cancel inputs | `PRE_WORD`, or a committed stop with context 0 and `safe[target]`. The skipped word's inputs are retired. |
+| NULL-only | `PRE_WORD`, context 0, empty save columns, no value demands; each NULL demand is NULL on every path and in the frame now. Nothing is kept or made. |
+| Saved locals | Every save column is empty at the target. A non-empty column at the stop is restored only when the stop may cancel inputs, its tokens form an acyclic chain with each token in a home, and the local is a plain fast local. A restored NULL needs unbound checks on every read before a rebinding. |
+| Backward into a `for` | Context 0, no exception table, the iterator and index slot are the only required homes, and a dynamic-phase and slice proof that the pair survives. Both homes are kept. |
+| Same caught context | Each chain node has a home with the same origin at both words that holds `None` or an exception. Backward needs a dominance proof over the slice. Forward needs `PRE_WORD`, empty save columns and a slice of normal edges. The slice never reads, writes, pops or overlaps a child frame on a kept home. |
 
-Saved-previous owners must be actual None-or-exception values with surviving
-origins. Equal producer PCs do not establish equal dynamic generations. A
-same-caught transfer preserves both the target's exception and a callback-owned
-exception. It does not implement caught exit.
+A refusal raises `jump requires an incoming temporary register owner`.
+## Gaps
 
-## Remaining model work
-
-The shared stopped-state view distinguishes disposable expression inputs from
-saved-local obligations. PRE and certified neutral committed JUMP retain their
-existing restoration and strict survivor proofs. Other certified committed
-edges use the same Plan with the bounded copied post-edge row; consumed inputs
-cannot be recovered through a PRE slice or source-only fallback. Public
-callback names do not choose the stopped phase. Displaced owners retire after
-the whole frame is valid.
-Retained outer-with/loop roots need their own availability proof. Source POST,
-protected source-only destinations, yield-before-suspension and an actually
-suspended frame remain distinct phases with different owner contracts.
-
-Declared terminal providers now commit FOR body and OR_POP outputs before their
-callbacks. The constructor checks the generated per-edge physical mapping and
-old-owner cuts. A fresh value at an old input's home does not restore its
-provenance. This fact does not itself authorize setter SOURCE_POST. That transfer
-needs a stopped-state proof of the provider edge, owner lineage and target
-context; yield and suspended-frame transfers remain separate.
-
-Caught exit needs the target's actual exception-restoration link. A Python
-callback may hold the target's previous context in its own saved-previous cell;
-assigning `tstate->exc_info` directly can overwrite the callback and later
-restore the wrong target exception. Generator exception-state links add another
-storage case. Resolve and prove the actual cell outside child overlap before
-transferring an owner. Upstream's observed callback-clobbering behavior is not
-the contract to reproduce.
-
-The [active plan](../issues/frame-call-model-20261109/plan.md) owns these next
-increments and their proposal, peer review, focused gates and integration.
+- Suspended frames and yield have no plan.
+- A jump into or out of an except block has no plan. Caught exit needs the
+  target's exception-restoration link. A callback may hold the target's
+  previous context in its own saved-previous cell, so writing
+  `tstate->exc_info` could restore the wrong exception.
+- A committed edge that creates a saved-local token or ends in a handled
+  context cannot cancel inputs. A source-only landing never does.
+- Outer `with` and loop roots that a target needs have no availability proof
+  outside the plans above.

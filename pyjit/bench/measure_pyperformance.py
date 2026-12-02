@@ -21,7 +21,7 @@ import time
 
 
 HERE = Path(__file__).resolve().parent
-MEASURE_PATH = HERE.parent / "issues/checkpoint-closure/measure.py"
+MEASURE_PATH = HERE.parent / "tools/timing/checkpoint_measure.py"
 DEFAULT_PYPERF_ROOT = Path("/home/power/.cache/uv/archive-v0/oE61rffWrav46JbH")
 DEFAULT_BENCH_ROOT = Path(
     "/home/power/.cache/uv/archive-v0/xitntS2hDvEA0_ce/pyperformance/data-files/benchmarks")

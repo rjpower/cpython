@@ -27,8 +27,8 @@ def load(name, path):
 
 
 runner = load("backend_bench_runner", BENCH / "run.py")
-capture = load("backend_native_capture", BENCH.parent / "issues/call-model55/capture-native.py")
-measure = load("backend_checkpoint_measure", BENCH.parent / "issues/checkpoint-closure/measure.py")
+capture = load("backend_native_capture", BENCH.parent / "tools/capture_native.py")
+measure = load("backend_checkpoint_measure", BENCH.parent / "tools/timing/checkpoint_measure.py")
 
 
 def config(backend=None, convention=None, ir=None, gotos=None):

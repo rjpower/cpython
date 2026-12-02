@@ -1,3 +1,0 @@
-Traceback (most recent call last):
-  File "<stdin>", line 17, in <module>
-AssertionError: x = (-1)**0.5

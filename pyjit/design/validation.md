@@ -1,66 +1,56 @@
-# Testing and feature admission
+# Validation
 
-Checks must answer the increment's question on the actual runtime. Run cheap
-feedback early and broad qualification on coherent candidates. A source review,
-AST parse or host reference control is useful evidence, not an executed pass
-on the rebuilt interpreter. [Process](../PROCESS.md) owns the work cycle.
+Checks answer the step's question on the real runtime. A source review or a
+host reference run is evidence, not a pass on the rebuilt interpreter.
+[Process](../PROCESS.md) owns the work cycle and [measurement](measurement.md)
+owns timing.
 
 ## Gates
 
-| Stage | Required evidence |
+| Point | Evidence required |
 | --- | --- |
-| Design review | Concrete benefit/hypothesis, scope, semantics, ownership/effects, recovery, migration and success/reject criteria |
-| Focused development | Diff/signature review, affected generators, compile/syntax checks and meaningful tests for changed behavior/error paths |
-| Runnable increment | Real linked candidate and required extensions; focused tests execute the intended generic/specialized/native routes, including failure and callback cases |
-| Code/result review and commit | Independent review of actual source and outcomes; findings fixed; explicit limits and dependency state in the experiment |
-| Coordinator integration | Reviewed commits merged, conflicts/dependencies resolved; build and focused regression checks on the merged tree |
-| Runtime/ABI admission | Release/debug suites and applicable C-extension, traversal/cycle, stress and sanitizer checks for the changed surface; rebuilt artifact identity verified |
-| Performance decision | Correct coherent candidate, matched controls and workload roster, raw measurements, per-workload and aggregate results, memory and relevant phase costs |
+| Design | the benefit, scope, semantics, ownership and effects, recovery and reject criteria |
+| Step (about 30 minutes) | the smoke set on release (JIT off and always) and assert; the trace modes; `lower_all` under the verifier; instruction counts of the eight hot kernels |
+| Merge | the integrator's merge check: release, assert and clang builds; the smoke set; `lower_all` with zero errors; the unit's own test modules; the `PYC_MAGIC_NUMBER` guard |
+| Join | full suites on release, assert and clang with the baseline on and tracing on, on every schedulable CPU, slowest modules first, each run with `--timeout` (release 1200 s, debug 3600 s) |
+| Promotion | the user selects the golden; the join's suites, census and timing are its record |
 
-Documentation-only changes need content, navigation/link and diff review, not a
-native build. Source checkpoints may be committed before the whole dependency
-chain runs; label them unqualified and do not admit an incomplete runtime.
+Correctness gates every row. Performance does not gate a step or a merge, and
+no gate compares identity or digests of generated output; a significant
+performance delta is recorded and read at the join.
+
+## Builds
+
+Release and assert sweeps use a release build with `-O3 -g
+--with-assertions`. The clang build catches attribute errors that gcc misses.
+`Py_DEBUG` builds serve diagnosis and refleak runs. The free-threaded build
+does not compile; the generator checks its macro bodies only.
 
 ## Choose checks for the change
 
-Container/layout/ownership work needs real values, traversal, cycles, weakrefs,
-reentry and error cleanup. Native/ABI work needs actual caller→callee→publication
-routes, owned argument/result lifetimes, OOM and rebuilt module loading. IR/JIT
-work needs guarded fallback, exceptional paths, observation, recovery and code
-lifetime. Generated products must regenerate reproducibly from their producer.
+- Layout, ownership and container work: real values, traversal, cycles,
+  weakrefs, reentry and error cleanup.
+- Native and ABI work: the caller-to-callee-to-publication routes, owned
+  argument and result lifetimes, allocation failure and rebuilt module loading.
+- IR and JIT work: guarded fallback, exceptional paths, observation, exits
+  and recovery, code lifetime.
+- Generated products regenerate reproducibly from their producer.
 
-Broader release/debug suites, C-extension tests, stress and ASan are required
-as applicable before admitting a coherent runtime/ABI change. Declare their
-concrete commands, configuration, exclusions and finite limits in the experiment;
-do not import obsolete tracing-root counters or a fixed historical stress count
-as universal gates. Preserve skips/failures and explain unsupported modules.
+The JIT's own checks are listed in [jit.md](jit.md) (Validation): the
+reference evaluator against the build, template evaluation, machine lowerings,
+log replay, `PYTHON_TRACE` modes, exit fuzzing, finalizer timing, injected
+allocation failure and refleak runs. In assert builds every extern runs
+under its honesty scope ([externs](externs-and-call-backend.md)).
 
-The current qualification runner temporarily excludes the GDB
-`PrettyPrintTests` class at the user's request. Its explicit opt-in restores
-those diagnostics; other GDB groups, debugger-jump checks and LLTrace remain
-enabled. The [qualification policy](../issues/interpreter-round51/qualification-policy.md)
-defines the exact filter. This is a declared coverage gap, not a repair or a
-green full-suite claim; report all remaining failures.
+## Gaps
 
-Reuse unchanged valid evidence explicitly. Rerun affected checks when code,
-configuration or integration changes; do not rerun expensive suites merely to
-accumulate receipts. Fix real failures rather than suppressing diagnostics,
-weakening desired tests or silently dropping workloads.
+- The smoke set misses text tests. `test_register_construct` and
+  `test_register_speculation` run only in the full suites and belong in the
+  smoke set.
+- A build that fails to import `_testinternalcapi` makes tests that need it
+  skip; the merge check imports it first.
 
-## Performance and integration
-
-Elapsed performance and memory decide performance hypotheses. Instructions,
-code size and profiles explain tradeoffs; code size alone is not a rejection
-threshold. Experiments improve selected architectural goals rather than vote
-again on whether a partial JIT or universal values should exist.
-
-Verify source, executable, library/module and compiler/configuration identities.
-The interpreter checkpoint must prove JIT execution is disabled. Follow
-[measurement](measurement.md) for raw vectors, matching, spread and aggregation.
-Preserve regressions; repetition needs a specific unresolved measurement question.
-
-The coordinator validates composition and the merged tree, not just isolated
-components. Serialize shared builds, full suites and quiet timing; do not alter
-products while they execute. Record real worker completion and cleanup. Exact
-commands/locks belong in the experiment and operational tooling, not this wiki
-page. Commit and integration identities belong in results before claiming landed.
+Rerun checks when code, configuration or integration changes; reuse valid
+results otherwise. Fix real failures: do not suppress diagnostics, weaken
+tests or drop workloads. Documentation-only changes need a content, link and
+diff review, not a build.

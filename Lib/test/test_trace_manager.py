@@ -311,6 +311,29 @@ class TestDefaultModeRules(unittest.TestCase):
                 s += k
             return s
 
+        PAIR = (1, 2)
+        PAIR_LIST = [1, 2]
+
+        def unpacks(n, pair):
+            # one receiver type per call; the calls alternate the types
+            a = b = 0
+            for i in range(n):
+                a, b = pair
+            return a + b
+
+        def alternating_receivers(rounds, n=300):
+            # the entry's states over a run, and the linked exits of the
+            # side traces at the end of each round
+            t.trace_configure(10, 4)
+            before = t.trace_aborts().get("thrash", 0)
+            linked = []
+            for _ in range(rounds):
+                unpacks(n, PAIR)
+                unpacks(n, PAIR_LIST)
+                linked.append(t.trace_side_stats()["exits_linked"])
+            entries = [(e[1], e[5]) for e in t.trace_entries(unpacks.__code__)]
+            return entries, t.trace_aborts().get("thrash", 0) - before, linked
+
         def trajectory(fn, n, rounds, t_side=0):
             # the distinct (state, threshold) of fn's backedges that a run
             # passes through, in order, and the thrash retirements
@@ -492,6 +515,19 @@ class TestDefaultModeRules(unittest.TestCase):
         self.assertEqual(last, ((COMPILED, 10),))
         self.assertEqual(sides, [2])
         self.assertGreater(linked, 1000)
+
+    def test_a_loop_that_alternates_receiver_types_is_blacklisted(self):
+        # Each call has one type, so the tree of one call type fails every
+        # iteration of the other's call, through a side trace that links.
+        # The second tree is retired too, and the loop then stays in the
+        # baseline: its round trips do not go on
+        got = run(self.SHAPES, """
+            print(alternating_receivers(40))
+        """, jit="always", trace="on")
+        entries, thrash, linked = got
+        self.assertEqual(entries, [(BLACKLISTED, False)])
+        self.assertEqual(thrash, MAX_RETIREMENTS)
+        self.assertEqual(linked[-1], linked[-20])
 
     def test_every_mode_keeps_a_trace_of_floor_division(self):
         for trace in ("on", "always"):

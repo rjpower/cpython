@@ -43,7 +43,7 @@ class Neg:
         return self.value
 """
 
-MODES = ("always", "exits", "deopt")
+MODES = ("on", "always", "exits", "deopt")
 
 
 def run(source, trace):
@@ -623,6 +623,39 @@ class CallTests(unittest.TestCase):
                 return s
             print(loop(400))
         """, compiles=False)
+
+    def test_constructor_chained_assignment(self):
+        # self.x = x = f(i) copies x's owner into the slot's home (a span
+        # publish that copies); the constructor's loop compiles
+        self.check("""
+            from math import sin
+
+            class Point:
+                __slots__ = ("x", "y", "z")
+                def __init__(self, i):
+                    self.x = x = sin(i)
+                    self.y = y = x * 3
+                    self.z = (x * y) / 2
+
+            class Boxed:
+                __slots__ = ("a", "b")
+                def __init__(self, i):
+                    self.a = a = [i]
+                    self.b = a
+
+            def loop(n):
+                points = [None] * n
+                boxed = [None] * n
+                for i in range(n):
+                    points[i] = Point(i)
+                    boxed[i] = Boxed(i)
+                return points, boxed
+
+            points, boxed = loop(600)
+            print(sum(p.x + p.y + p.z for p in points))
+            print(all(b.a is b.b and b.a == [i] for i, b in enumerate(boxed)))
+            print(sys.getrefcount(boxed[7].a))
+        """)
 
 
 if __name__ == "__main__":

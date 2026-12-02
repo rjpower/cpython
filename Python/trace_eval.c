@@ -315,6 +315,26 @@ eval_publish_items(evaluator *e, const _PyTraceTplOp *op)
     return 0;
 }
 
+/* frame.Publish {d[] = s[]} and {d[] = own.Dup s[]} (expand_move_homes) */
+static void
+eval_move_homes(evaluator *e, const _PyTraceTplOp *op, int copy)
+{
+    int n = (int)e->opd[op->aux];
+    for (int i = 0; i < n; i++) {
+        PyValue *from = eval_span_home(e, op->flags, i);
+        PyValue *to = eval_span_home(e, op->aux, i);
+        uint64_t w;
+        if (copy) {
+            w = _PyTrace_HomeWord(from);
+            _PyTrace_RefDup(w);
+        }
+        else {
+            w = _PyTrace_TakeHomeWord(e->frame, from);
+        }
+        _PyTrace_WriteHomeWord(e->frame, to, w);
+    }
+}
+
 /* The release of a call's temporaries (Python/ceval_call.c), which
    ARGS_SPEND names */
 extern void _PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
@@ -405,6 +425,12 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     if (eval_publish_items(e, op) < 0) {
                         return -1;
                     }
+                    break;
+                case _PyTRACE_TPL_MOVE_HOMES:
+                    eval_move_homes(e, op, 0);
+                    break;
+                case _PyTRACE_TPL_COPY_HOMES:
+                    eval_move_homes(e, op, 1);
                     break;
                 case _PyTRACE_TPL_CLOSE_ITEMS:
                     for (int k = 0; k < e->nitems_old; k++) {

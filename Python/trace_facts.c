@@ -164,7 +164,7 @@ word_facts(_PyTraceFacts *f, uint32_t k, uint64_t bits)
         if (_Py_IsImmortal(o)) {
             establish(f, (_PyTraceRef)k, _PyTRACE_FACT_IMMORTAL, NULL, k);
         }
-        else if ((bits & Py_OWNED_MASK) == 0) {
+        else if (_PyValue_OwnsCountNotNull(w)) {
             establish(f, (_PyTraceRef)k, _PyTRACE_FACT_COUNTED, NULL, k);
         }
     }

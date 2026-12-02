@@ -616,15 +616,16 @@ typedef struct {
 } _PyTraceExitHome;
 
 /* A continuation exit's start (_PyTraceCont): where its payload and its
- * template values are; a RETURNED start's case and payload are the call's
- * result parts */
+ * template values are; a RETURNED start's case and payload are decoded from
+ * the parts the call left (_PyTrace_CallOutcome) */
 typedef struct {
     uint16_t handler, block, op;
     uint8_t start;          // _PyTraceContStart
     uint8_t ncase;          // CASE: the case
-    _PyTraceLoc case_loc;   // RETURNED: the case's result part
-    _PyTraceLoc payload;    // CASE: _PyTRACE_LOC_NONE if it has none;
-                            // RETURNED: the payload's result part
+    uint16_t call_op;       // RETURNED: the op called
+    _PyTraceLoc parts[_PyTRACE_NPARTS];     // RETURNED: where each part is,
+                            // or _PyTRACE_LOC_NONE
+    _PyTraceLoc payload;    // CASE: _PyTRACE_LOC_NONE if it has none
     _PyTraceLoc out;        // RETURNED: the call's out slot's address, whose
                             // word is the second payload, or _PyTRACE_LOC_NONE
     uint32_t nvalues;
@@ -734,19 +735,23 @@ PyAPI_FUNC(const void *) _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFram
  * for the interpreter to drain (jit.md 6.5).  The deallocation runs no
  * Python: the queue never runs an entry inside a release. */
 PyAPI_FUNC(int) _PyTrace_Dealloc(PyObject *op);
-/* A row called out of line took a case other than the one its trace
- * follows: close payload if the case (index) is in owned, the cases whose
- * payload is an owner.  The finalizers that the close queues run at the
- * exit, after the homes are written. */
+/* A row took a case other than the one its trace follows: close payload
+ * if the case (index) is in owned, the cases whose payload is an owner.
+ * The finalizers that the close queues run at the exit, after the homes
+ * are written. */
 PyAPI_FUNC(void) _PyTrace_DropPayload(int64_t index, uint64_t payload, uint32_t owned);
+/* _PyTrace_DropPayload() of the case that a call of op took, decoded from
+ * its result registers r0 and r1 and its result area (a trace's call site) */
+PyAPI_FUNC(void) _PyTrace_DropCall(uint64_t r0, uint64_t r1, const uint64_t *area,
+                                   uint32_t op, uint32_t owned);
 /* own.Dup and own.Close in a build that counts references (Py_REF_DEBUG),
  * where their machine form would not keep the total.  _PyTrace_RefDup gives
  * back its word: the register that held it does not survive the call */
 PyAPI_FUNC(uint64_t) _PyTrace_RefDup(uint64_t word);
 PyAPI_FUNC(int) _PyTrace_RefClose(uint64_t word);
 /* The words of the log compiler's evaluation mode (_PyTrace_EvalTemplate),
- * which holds values as the out-of-line copies take them: a home's word,
- * read or taken, a word written to a home, a known object's address, and
+ * which holds values as the rows' evaluation adapters take them: a home's
+ * word, read or taken, a word written to a home, a known object's address, and
  * the object of an owner word or NULL (_PyValue_ObjectOwnerSteal(), the
  * store of an owner into an owning pointer field) */
 PyAPI_FUNC(uint64_t) _PyTrace_HomeWord(const PyValue *home);

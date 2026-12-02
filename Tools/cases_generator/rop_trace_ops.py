@@ -23,60 +23,78 @@ dialect, a closed catalog here.  It writes three products:
   operands, what each case ensures of its payload or its operands, and what
   a `test` row's true result establishes), the facts' implications, a
   descriptor per
-  field (offset, width, signedness, shape), and the out-of-line copy of
-  each row, MACHINE rows included (the backend calls the others; the log
-  compiler folds and evaluates through all of them): a C function of the
-  row's C parameters that makes the row's C call and returns `{case,
-  payload}` (`_PyTraceRet`).  Each op that is called has the copy's C
-  signature (`_PyTraceCSig`, `copy_csig`), printed from the parameter list
-  that the copy's C text is printed from, through one table of C types
-  (`C_SCALARS`, `BY_VALUE`); the backend's classifier
-  (Python/trace_abi.c) places its arguments and results by it.
+  field (offset, width, signedness, shape), and each called row's call: the
+  C function's address, its C signature (`_PyTraceCSig`, `call_csig`,
+  printed from `c_signature`, the list the prototype is printed from,
+  through one table of C types, `C_SCALARS`, `BY_VALUE`, `RESULT_STRUCTS`),
+  which the backend's classifier (Python/trace_abi.c) places, and each
+  case's outcome (`row_outcomes`): the tests of the C result that select it
+  and the word that is its payload.
 
 `MACHINE` declares the ops that the backend lowers to machine code
 (Python/trace_x64.c has a case for exactly those); every other row with a C
-body is called out of line.  A row whose copy cannot be written (a transfer
-row, a value span, a parameter with no C type) has no lowering, and the
-product lists it.
+body is called, directly, under its own prototype.  A row whose call cannot
+be described (a transfer row, a value span, a parameter with no C type) has
+no lowering, and the product lists it.
 
-How a copy passes what is more than a word:
+What a call leaves, as words (`Part`, `_PyTRACE_PART_*`): its result
+registers (R0, R1: a scalar, or the two words of a pair such as
+`_PyStatusValue`), the words of its result area (M0-M2: what an out
+parameter or a result of three words wrote), and the address of the op's
+out slot (SLOT).  Each case's outcome is at most two tests of those words,
+each at its C width, which hold together exactly when the C function took
+the case, and the word that is its payload, extended from its width.  The
+backend emits the tests of the case a trace follows; `_PyTrace_CallOutcome`
+(Python/trace_ir.c) decodes any case from the words, for an exit and for
+the adapters.
 
-- A struct (a `Recipe<S>`, its layout's C struct) passes by pointer to a
-  slot that the trace owns (`trace.Slot`, bytes of the trace's machine
-  frame, zeroed where it is defined).  A struct operand is `const T *` in
-  the copy, which passes `*a` to the row's C function; the op's `structs`
-  has its bit, and `struct_size` is sizeof(T), the slot the log compiler
-  fills from a recipe the word made (fb.MakeRecipe).  A struct payload is
+In an assert build each call runs under its extern's honesty scope
+(pycore_honesty.h): the table names the events the extern's effects forbid
+(`call_scope`, `_PyTraceOpInfo.scope`), the backend sets the scope around
+the call, and the adapters call through `_PyRop_Extern`.
+
+What is more than a word:
+
+- A struct (a `Recipe<S>`, its layout's C struct) is held in a slot that
+  the trace owns (`trace.Slot`, bytes of the trace's machine frame, zeroed
+  where it is defined); the operand is the slot's address, the op's
+  `structs` has its bit, and `struct_size` is sizeof(T), the slot the log
+  compiler fills from a recipe the word made (fb.MakeRecipe).  The C
+  function takes it by value: a recipe is over two words, so the call
+  passes its words in memory, copied from the slot.  A struct payload is
   written to the op's out slot, its last operand (`out_slot`, `out_size`
-  bytes): the copy passes the slot as the C function's out parameter, the
-  case's payload is the slot's address, and the op writes the layout's
-  fields.  fb.Load of a recipe that is a slot loads the field from it.
-- A span of owners (`Span<O>`, C `_PyRopItems`) is its items: the payload
-  is the items' address when the span holds nothing; a span that holds its
-  container (a count of it, or a staged copy) is one more case after the
-  declared ones, whose payload is the owner of the hold.
+  bytes), which is the C function's out parameter; the case's payload is
+  the slot's address (SLOT).  fb.Load of a recipe that is a slot loads the
+  field from it.
+- A span of owners (`Span<O>`, C `_PyRopItems`, three words: a memory
+  result or an out parameter's, in the result area) is its items: the
+  payload is the items' address when the span holds nothing (its hold word
+  is null); a span that holds its container (a count of it, or a staged
+  copy) is one more case after the declared ones, whose payload is the
+  hold, an owner.
 - A case's second payload word is written to the op's out slot (8 bytes),
-  the first is in rdx; the log compiler loads the second from the slot
+  the C function's out parameter; the log compiler loads it from the slot
   after the call (`out_size` 8, no struct).  Only a followed case reads
   it: a case not followed whose second word is an owner leaves the trace
   through a path the compiler refuses.
+- Any other out parameter (a word) points into the result area (M0).
 
-The log compiler's fold and evaluation mode never call a copy through a
-function-pointer cast.  Each row with a copy has an evaluation adapter,
-`_PyTraceRet _PyTraceEval_N(const uint64_t *args)`, which the op table names
-(`_PyTraceOpInfo.eval`) and which converts operand k, a word `args[k]`, to the
-copy's parameter k and calls the copy with its real signature
-(adapter_lines).  Its operand k has the rep of the table's `args[k]`:
+The log compiler's fold and evaluation mode never call a C function through
+a function-pointer cast.  Each called row has an evaluation adapter,
+`void _PyTraceEval_N(const uint64_t *args, uint64_t *parts)`, which the op
+table names (`_PyTraceOpInfo.eval`), which converts operand k, a word
+`args[k]`, to the C function's parameter k, calls it under its prototype and
+writes the parts it leaves (adapter_lines).  Its operand k has the rep of
+the table's `args[k]`:
 
 - an integer: a cast of the word to the parameter's C type;
 - a pointer: the word as an address, cast to the parameter's pointer type;
 - a double: the word's bits as a double (`_PyTrace_BitsDouble`);
 - a PyValue or PyValueBorrow: the word as `bits`;
-- a struct: the word is the address of its slot, passed as the copy's
-  `const T *`;
+- a struct: the word is the address of its slot, read by value;
 - the out slot, the last operand: the word is the slot's address, passed as
-  the copy's `T *out_slot`;
-- a span is a result only: its adapter returns what the copy returns.
+  the out parameter;
+- a span is a result only.
 """
 
 import enum
@@ -84,11 +102,12 @@ from dataclasses import dataclass
 from typing import TextIO
 
 from generators_common import write_header as write_generated_header
-from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, Effect, Handle, RowKind,
-                         Scalar, SchemaCtor, Wrap)
-from rop_cgen import TOKENS, Unsupported, c_type, c_signature, value_span
+from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Effect, Handle,
+                         RowKind, Scalar, SchemaCtor, Wrap)
+from rop_cgen import (TOKENS, Unsupported, c_type, c_signature, honesty_forbid,
+                      scoped_call, value_span)
 from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
-from rop_eval_table import INTEGERS, test_c
+from rop_eval_table import INTEGERS
 from rop_model import (RESULT_CASE, Build, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
                        InlineKind, Layout, LayoutField, LayoutRef, LayoutType, PtrKind, ScalarType,
                        SchemaType, Type, WordKind, WrapType)
@@ -117,7 +136,7 @@ class Rep(enum.Enum):
 class Lowering(enum.Enum):
     NONE = 0        # not lowered: a trace that holds it does not compile
     MACHINE = 1     # machine code (Python/trace_x64.c)
-    CALL = 2        # the row's out-of-line copy, called in the SysV convention
+    CALL = 2        # a call of the row's C function, in the C convention
 
 
 EFFECT_BITS = {e: 1 << i for i, e in enumerate(Effect)}
@@ -129,7 +148,8 @@ class TraceOp:
     operands' names, one per operand (a field op's index operand, which
     follows the object, has no entry: it is named `index`).  imm: the
     name of its immediate.  test_only: an op of the frameless kernel form
-    that only tests compile."""
+    that only tests compile.  cases: the payload reps of an op with cases
+    (its immediate is the case it follows), else its one result."""
     name: str
     args: tuple[Rep, ...]
     names: tuple[str, ...]
@@ -137,6 +157,7 @@ class TraceOp:
     effects: frozenset[Effect] = frozenset()
     test_only: bool = False
     imm: str | None = None
+    cases: tuple[Rep, ...] = ()
 
 
 A = Rep.ANY
@@ -188,14 +209,15 @@ TRACE_OPS = (
     TraceOp("trace.CStackOk", (), (), Rep.BOOL),
     TraceOp("trace.Link", (), (), Rep.NONE),
     # size bytes of the trace's machine frame, zeroed here: a struct that a
-    # row's copy reads or writes (the module docstring)
+    # row's C function reads or writes (the module docstring)
     TraceOp("trace.Slot", (), (), Rep.PTR, imm="size"),
     TraceOp("trace.Arg", (), (), A, test_only=True, imm="index"),
     TraceOp("trace.Result", (A,), ("value",), Rep.NONE, test_only=True, imm="index"),
     TraceOp("trace.Return", (), (), Rep.NONE, test_only=True),
     # The test externs (Python/trace_abi.c): calls of more than six integer
     # arguments, a double among them, and structs by value, which
-    # test_trace_abi compiles kernels against
+    # test_trace_abi compiles kernels against; a bool result whose register
+    # has its upper bits set, as a payload and as cases (test_trace_backend)
     TraceOp("trace.TestArgs7", (Rep.I64,) * 7, tuple(f"a{k}" for k in range(7)), Rep.I64,
             test_only=True),
     TraceOp("trace.TestArgs8", (Rep.I64,) * 8, tuple(f"a{k}" for k in range(8)), Rep.I64,
@@ -204,6 +226,10 @@ TRACE_OPS = (
             ("a0", "x", *(f"a{k}" for k in range(1, 7))), Rep.F64, test_only=True),
     TraceOp("trace.TestStructs", (Rep.PTR, Rep.PTR, *(Rep.I64,) * 6),
             ("pair", "quad", *(f"a{k}" for k in range(6))), Rep.I64, test_only=True),
+    TraceOp("trace.TestBoolDirty", (Rep.I64,), ("a",), Rep.BOOL, test_only=True),
+    TraceOp("trace.TestBoolCases", (Rep.I64,), ("a",), Rep.NONE, test_only=True,
+            cases=(Rep.NONE, Rep.NONE)),
+    TraceOp("trace.TestDishonest", (Rep.I64,), ("a",), Rep.I64, test_only=True),
 )
 
 # What the trace ops' contracts say beyond their effects: trace.Flush
@@ -235,6 +261,8 @@ MACHINE = frozenset((
     "arith.ModScaled", "arith.LshiftChecked", "arith.RshiftScaled",
     # The truth tests and the bool a test makes (truth.rop, lib/val.rop)
     "val.ExactBool", "val.BoolIsTrue", "val.ExactNone", "val.NotNone", "val.TruthObject",
+    # A macro that is nothing outside a baseline stencil (IR_MARK_DEPARTURE)
+    "frame.MarkDeparture",
 ))
 
 
@@ -276,36 +304,55 @@ def field_id(layout: str, field: str) -> str:
 
 
 @dataclass(frozen=True)
-class BuiltinCopy:
-    """The out-of-line copy of a built-in body op that the backend calls:
-    its C function, the C types of its operands and of its result"""
+class BuiltinCall:
+    """The C function that a built-in body op is called as: its symbol, the
+    C types of its operands and of its result.  conv: the convention whose
+    outcomes select its cases, for an op with cases (a test op's)"""
     name: str
     symbol: str
     ctypes: tuple[str, ...]
     ret: str
+    conv: str | None = None
+    scope: str = "0"        # its honesty scope (call_scope)
 
 
-# The built-in ops lowered to a call of their copy: the interpreter's
-# statement of the op (rop_cgen.call_expr), with the same C function; and
-# the test externs
+# The built-in ops lowered to a call: the interpreter's statement of the op
+# (rop_cgen.call_expr), with the same C function; and the test externs
 I64 = "int64_t"
-BUILTIN_COPIES = {
-    FRAME_ALLOCATE: BuiltinCopy(FRAME_ALLOCATE, "_PyThreadState_PushFrameUnchecked",
+BUILTIN_CALLS = {
+    FRAME_ALLOCATE: BuiltinCall(FRAME_ALLOCATE, "_PyThreadState_PushFrameUnchecked",
                                 ("PyThreadState *", "int64_t"), "_PyInterpreterFrame *"),
-    "trace.TestArgs7": BuiltinCopy("trace.TestArgs7", "_PyTraceTest_Args7", (I64,) * 7, I64),
-    "trace.TestArgs8": BuiltinCopy("trace.TestArgs8", "_PyTraceTest_Args8", (I64,) * 8, I64),
-    "trace.TestMixed": BuiltinCopy("trace.TestMixed", "_PyTraceTest_Mixed",
+    "trace.TestArgs7": BuiltinCall("trace.TestArgs7", "_PyTraceTest_Args7", (I64,) * 7, I64),
+    "trace.TestArgs8": BuiltinCall("trace.TestArgs8", "_PyTraceTest_Args8", (I64,) * 8, I64),
+    "trace.TestMixed": BuiltinCall("trace.TestMixed", "_PyTraceTest_Mixed",
                                    (I64, "double", *(I64,) * 6), "double"),
-    "trace.TestStructs": BuiltinCopy("trace.TestStructs", "_PyTraceTest_Structs",
+    "trace.TestStructs": BuiltinCall("trace.TestStructs", "_PyTraceTest_Structs",
                                      ("_PyTraceTestPair", "_PyTraceTestQuad", *(I64,) * 6), I64),
+    "trace.TestBoolDirty": BuiltinCall("trace.TestBoolDirty", "_PyTraceTest_BoolDirty",
+                                       (I64,), "bool"),
+    "trace.TestBoolCases": BuiltinCall("trace.TestBoolCases", "_PyTraceTest_BoolDirty",
+                                       (I64,), "bool", "bool_cases"),
+    # Allocates when a is not 0, under a scope that forbids it
+    "trace.TestDishonest": BuiltinCall("trace.TestDishonest", "_PyTraceTest_Dishonest",
+                                       (I64,), I64, scope="_PyTRACE_SCOPED | _PyHonesty_ALLOC"),
 }
 
 
-# The structs a copy takes by value: their C members, each a word, in order
+# The structs a call takes by value in registers: their C members, each a
+# word, in order.  A struct over two words (a recipe) is passed in memory,
+# whatever its members.
 BY_VALUE = {
     "_PyTraceTestPair": (("i", "int64_t"), ("x", "double")),
     "_PyTraceTestQuad": (("w[0]", "int64_t"), ("w[1]", "int64_t"), ("w[2]", "int64_t"),
                          ("w[3]", "int64_t")),
+}
+
+# The structs a C function returns: their members, a word each, in order.
+# Two words come back in registers; three are a memory result.
+RESULT_STRUCTS = {
+    "_PyStatusValue": (("status", "int"), ("value", "PyValue")),
+    "_PyRopCaseDouble": (("index", "int64_t"), ("payload", "double")),
+    "_PyRopItems": (("items", "const PyValue *"), ("hold", "PyValue"), ("count", "Py_ssize_t")),
 }
 
 # The C types of scalars in call signatures: (kind, width, signed); a
@@ -322,17 +369,27 @@ C_SCALARS = {
 }
 
 
-def c_scalar(ctype: str) -> str:
-    """A C type's _PyTraceCScalar, as C"""
+def scalar_shape(ctype: str) -> tuple[str, int, bool]:
+    """A C scalar's (kind, width, signed)"""
     if ctype.endswith("*"):
-        return "_PyTRACE_CS_PTR"
+        return ("PTR", 8, False)
+    if ctype not in C_SCALARS:
+        raise Unsupported(f"no C call class for {ctype}")
+    return C_SCALARS[ctype]
+
+
+def c_scalar(ctype: str, structs: frozenset[str] = frozenset()) -> str:
+    """A C type's _PyTraceCScalar, as C; structs: the recipe types, passed
+    by value in memory"""
     if ctype in BY_VALUE:
         members = BY_VALUE[ctype]
         f64 = sum(1 << k for k, (_, t) in enumerate(members) if t == "double")
         return f"_PyTRACE_CS_AGG(sizeof({ctype}), {f64:#x})"
-    if ctype not in C_SCALARS:
-        raise Unsupported(f"no C call class for {ctype}")
-    kind, width, signed = C_SCALARS[ctype]
+    if ctype in structs:
+        return f"_PyTRACE_CS_AGG(sizeof({ctype}), 0)"
+    kind, width, signed = scalar_shape(ctype)
+    if kind == "PTR":
+        return "_PyTRACE_CS_PTR"
     if kind == "F64":
         return "_PyTRACE_CS_F64"
     return f"_PyTRACE_CS_INT({width}, {int(signed)})"
@@ -342,82 +399,124 @@ def c_scalar(ctype: str) -> str:
 MAX_C_ARGS = 8
 
 
-def csig_text(params: list[str], results: list[str]) -> str:
+def result_ctypes(ret: str) -> list[str]:
+    """The C types of a C result's words: none for void, a struct's members"""
+    if ret == "void":
+        return []
+    if ret in RESULT_STRUCTS:
+        return [t for _, t in RESULT_STRUCTS[ret]]
+    scalar_shape(ret)
+    return [ret]
+
+
+def csig_text(params: list[str], ret: str, structs: frozenset[str] = frozenset()) -> str:
     """The _PyTraceCSig of a C function, as C: its parameters' types and
-    its result's (none for void; a struct's words)"""
+    its result's words"""
     if len(params) > MAX_C_ARGS:
         raise Unsupported(f"{len(params)} C arguments, over {MAX_C_ARGS}")
-    res = ", ".join(c_scalar(t) for t in results) or "{0}"
-    args = ", ".join(c_scalar(t) for t in params) or "{0}"
-    return f"{{{len(params)}, {len(results)}, {{{res}}}, {{{args}}}}}"
+    res = ", ".join(c_scalar(t) for t in result_ctypes(ret)) or "{0}"
+    args = ", ".join(c_scalar(t, structs) for t in params) or "{0}"
+    return f"{{{len(params)}, {len(result_ctypes(ret))}, {{{res}}}, {{{args}}}}}"
 
 
-# What every copy returns: _PyTraceRet {int64_t index; uint64_t payload;}
-COPY_RESULT = ["int64_t", "uint64_t"]
-
-
-def by_value_checks() -> list[str]:
-    """Static asserts that each by-value struct is its members, a word
-    each, in order: the classifier reads its words' classes from them"""
+def by_value_checks(recipes: set[str]) -> list[str]:
+    """Static asserts of the structs that calls pass and return by value:
+    each word of a struct in registers is its member, a recipe is passed in
+    memory (over two words, whole words), and a result struct's members are
+    its words, in order"""
     lines = []
-    for ctype, members in BY_VALUE.items():
+    for ctype, members in (*BY_VALUE.items(), *RESULT_STRUCTS.items()):
         lines.append(f"static_assert(sizeof({ctype}) == {8 * len(members)}, "
                      f"\"{ctype}: not {len(members)} words\");")
         for k, (m, t) in enumerate(members):
-            lines.append(f"static_assert(offsetof({ctype}, {m}) == {8 * k} && "
-                         f"sizeof((({ctype} *)0)->{m}) == 8, \"{ctype}.{m}: not word {k}\");")
+            lines.append(f"static_assert(offsetof({ctype}, {m}) == {8 * k}, "
+                         f"\"{ctype}.{m}: not word {k}\");")
+    for ctype in sorted(recipes):
+        lines.append(f"static_assert(sizeof({ctype}) > 16 && sizeof({ctype}) % 8 == 0, "
+                     f"\"{ctype}: not passed in memory as whole words\");")
     return lines
 
 
-def builtin_copy_lines(copy: BuiltinCopy, index: int) -> list[str]:
-    """The C of a built-in op's out-of-line copy: case 0, the result"""
-    params = [f"{c} a{k}" for k, c in enumerate(copy.ctypes)]
-    args = [f"a{k}" for k in range(len(copy.ctypes))]
-    return ["Py_NO_INLINE static _PyTraceRet",
-            f"_PyTraceRow_{index}({', '.join(params)})", "{",
-            f"    {copy.ret} r = {copy.symbol}({', '.join(args)});",
-            f"    return (_PyTraceRet){{0, {payload_c(copy.ret, 'r')}}};", "}"]
-
-
-def adapter_operand(ctype: str, k: int, is_struct: bool) -> str:
-    """The C of the copy's parameter k, from the word args[k]"""
-    word = f"args[{k}]"
-    if is_struct:
-        return f"(const {ctype} *)(uintptr_t){word}"
-    if ctype in BY_VALUE:
-        return f"*(const {ctype} *)(uintptr_t){word}"
-    if ctype in ("PyValue", "PyValueBorrow"):
-        return f"({ctype}){{{word}}}"
-    if ctype == "double":
-        return f"_PyTrace_BitsDouble({word})"
-    if ctype.endswith("*"):
-        return f"({ctype})(uintptr_t){word}"
-    return f"({ctype}){word}"
-
-
-def adapter_lines(copy: RowCopy | BuiltinCopy, index: int) -> list[str]:
-    """The C of the evaluation adapter of copy `index` (the module docstring)"""
-    if isinstance(copy, BuiltinCopy):
-        operands = [adapter_operand(c, k, False) for k, c in enumerate(copy.ctypes)]
-    else:
-        operands = [adapter_operand(c, k, bool(copy.structs & (1 << k)))
-                    for k, c in enumerate(copy.ctypes)]
-        if copy.slot is not None:
-            operands.append(f"({copy.slot} *)(uintptr_t)args[{len(copy.ctypes)}]")
-    body = ", ".join(operands)
-    return ["static _PyTraceRet", f"_PyTraceEval_{index}(const uint64_t *args)", "{",
-            f"    return _PyTraceRow_{index}({body});", "}"]
+class Part(enum.IntEnum):
+    """A word of what a call leaves (_PyTRACE_PART_*): its result
+    registers, the words of its result area (an out parameter's or a memory
+    result's), and the address of its IR out slot"""
+    R0 = 0
+    R1 = 1
+    M0 = 2
+    M1 = 3
+    M2 = 4
+    SLOT = 5
+    NONE = 0xFF
 
 
 @dataclass(frozen=True)
-class RowCopy:
-    """A row's out-of-line copy: its operand reps and C types, the payload
-    rep of each case (NONE for a case without a payload word), and the cases
-    whose payload is an owner (bit i: case i).  structs: bit i, operand i is
-    a struct by pointer (the module docstring); slot: the C type that the
-    copy writes to its out slot, its last operand, or None; second: the
-    case whose second payload word the slot holds, or -1; held: the case
-    that is a span holding its container, or -1."""
+class OutcomeTest:
+    """test (_PyTRACE_CT_*) of part at width"""
+    test: str
+    part: Part
+    width: int
+    signed: bool
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """A case's tests, which hold together exactly when the call took it,
+    and the part that is its payload, extended from width"""
+    tests: tuple[OutcomeTest, ...]
+    payload: Part
+    width: int = 0
+    signed: bool = False
+
+
+class OutKind(enum.Enum):
+    """Where a C function's out parameter points (_PyTRACE_OUT_*)"""
+    NONE = 0
+    SLOT = 1        # the op's IR out slot, its last operand
+    AREA = 2        # the call's result area
+
+
+def part_shape(results: list[str], part: Part) -> tuple[int, bool]:
+    if part in (Part.R0, Part.R1):
+        _, width, signed = scalar_shape(results[part])
+        return width, signed
+    return 8, False
+
+
+def outcome_test(results: list[str], test: str, part: Part) -> OutcomeTest:
+    return OutcomeTest(test, part, *part_shape(results, part))
+
+
+def outcome(results: list[str], tests: list[OutcomeTest], payload: Part) -> Outcome:
+    if payload is Part.NONE:
+        return Outcome(tuple(tests), payload)
+    return Outcome(tuple(tests), payload, *part_shape(results, payload))
+
+
+def builtin_outcomes(call: BuiltinCall) -> tuple[Outcome, ...]:
+    results = result_ctypes(call.ret)
+    if call.conv is None:
+        return (outcome(results, [], Part.R0 if results else Part.NONE),)
+    conv = CONVENTIONS[call.conv]
+    if conv.indexed:
+        return tuple(outcome(results, [outcome_test(results, "INDEX", Part.R0)], Part.R1)
+                     for _ in range(2))
+    return tuple(outcome(results, [outcome_test(results, o.test.name.upper(), Part.R0)],
+                         Part.NONE) for o in conv.outcomes)
+
+
+@dataclass(frozen=True)
+class RowCall:
+    """A row's call: its operand reps and C types, the payload rep of each
+    case (NONE for a case without a payload word), and the cases whose
+    payload is an owner (bit i: case i).  structs: bit i, operand i is a
+    struct (a recipe) that the trace holds in a slot and the call passes by
+    value; slot: the C type of the IR out slot, the op's last operand, that
+    the C function's out parameter writes, or None; second: the case whose
+    second payload word the slot holds, or -1; held: the case that is a span
+    holding its container, or -1.  ret: the C result type; out: the type the
+    out parameter points to, or None; outcomes: each case's tests and
+    payload, the held case last."""
     x: Extern
     args: tuple[Rep, ...]
     ctypes: tuple[str, ...]
@@ -427,6 +526,15 @@ class RowCopy:
     slot: str | None = None
     second: int = -1
     held: int = -1
+    ret: str = "void"
+    out: str | None = None
+    outcomes: tuple[Outcome, ...] = ()
+
+    @property
+    def out_kind(self) -> OutKind:
+        if self.slot is not None:
+            return OutKind.SLOT
+        return OutKind.AREA if self.out is not None else OutKind.NONE
 
 
 def wired_params(x: Extern):
@@ -450,8 +558,7 @@ def is_owner(t: Type) -> bool:
 
 
 def struct_layout(t: Type, program: Program) -> Layout | None:
-    """The layout of a value that a copy passes by pointer to a slot: a
-    Recipe<S>'s"""
+    """The layout of a value that the trace holds in a slot: a Recipe<S>'s"""
     if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Recipe:
         return program.layouts.of_schema_type(t)
     return None
@@ -465,12 +572,12 @@ def case_words(case) -> list:
             and not (isinstance(p.type, SchemaType) and p.type.ctor is SchemaCtor.Ticket)]
 
 
-def held_case(copy: RowCopy) -> tuple[int, int]:
+def held_case(call: RowCall) -> tuple[int, int]:
     """The case of a span that holds its container and the span's case it
     stands for, or (0, 0)"""
-    if copy.held >= 0:
-        return len(copy.cases) - 1, copy.held
-    if not isinstance(copy.x.result, Cases) and copy.x.result.type == SPAN_O:
+    if call.held >= 0:
+        return len(call.cases) - 1, call.held
+    if not isinstance(call.x.result, Cases) and call.x.result.type == SPAN_O:
         return 1, 0
     return 0, 0
 
@@ -482,8 +589,60 @@ def outcome_of(conv, result: Cases, i: int):
     return next((o for o in conv.outcomes if o.case == name), conv.outcomes[i])
 
 
-def row_copy(x: Extern, program: Program) -> RowCopy:
-    """The descriptor of row x's copy, or raises Unsupported"""
+# Where a payload word that the convention names comes from: the out
+# parameter's is the slot's address (a struct) or the area's first word
+PAYLOAD_PART = {CSource.result: Part.R0, CSource.value: Part.R1}
+
+
+def row_outcomes(x: Extern, conv, ret: str, cases: list[Rep], struct_out: bool,
+                 held: int) -> tuple[Outcome, ...]:
+    """Each case's outcome, from the convention's records: the subject is
+    the result's first word (a status_value's status), and a span's case
+    tests the hold word of the items, which the held case after the declared
+    ones gives"""
+    results = result_ctypes(ret)
+    out_part = Part.SLOT if struct_out else Part.M0
+
+    def source(s: CSource) -> Part:
+        if s is CSource.out:
+            return out_part
+        if s not in PAYLOAD_PART:
+            raise Unsupported(f"a payload from {s.name}")
+        return PAYLOAD_PART[s]
+
+    if conv.indexed:
+        payload = Part.R1 if ret in RESULT_STRUCTS else out_part
+        index = [outcome_test(results, "INDEX", Part.R0)]
+        return tuple(outcome(results, index, payload if c.params else Part.NONE)
+                     for c in x.result.cases)
+    if not isinstance(x.result, Cases):
+        if x.result.type == SPAN_O:
+            return (outcome(results, [outcome_test(results, "NULL", Part.M1)], Part.M0),
+                    outcome(results, [outcome_test(results, "NONNULL", Part.M1)], Part.M1))
+        o = conv.outcomes[0]
+        words = payload_words(o.payload)
+        payload = source(words[0]) if words and cases[0] is not Rep.NONE else Part.NONE
+        return (outcome(results, [], payload),)
+    out: list[Outcome] = []
+    held_outcome = None
+    for i in range(len(x.result.cases)):
+        o = outcome_of(conv, x.result, i)
+        tests = [] if o.test is CTest.always else [
+            outcome_test(results, o.test.name.upper(), Part.R0)]
+        words = payload_words(o.payload)
+        payload = source(words[0]) if words and cases[i] is not Rep.NONE else Part.NONE
+        if i == held:
+            held_outcome = outcome(results, tests + [outcome_test(results, "NONNULL", Part.M1)],
+                                   Part.M1)
+            tests = tests + [outcome_test(results, "NULL", Part.M1)]
+        out.append(outcome(results, tests, payload))
+    if held_outcome is not None:
+        out.append(held_outcome)
+    return tuple(out)
+
+
+def row_call(x: Extern, program: Program) -> RowCall:
+    """The descriptor of row x's call, or raises Unsupported"""
     if x.c is None:
         raise Unsupported("no C body")
     conv = CONVENTIONS[x.c.convention]
@@ -559,28 +718,53 @@ def row_copy(x: Extern, program: Program) -> RowCopy:
                      else type_rep(rt, ret))
     if len(set(out)) > 1 or len(set(slot + [o for o in out if o != "uint64_t"])) > 1:
         raise Unsupported("structs of two types, or a struct and a second payload word")
-    return RowCopy(x, tuple(args), tuple(ctypes[:len(params)]), tuple(cases), owned,
-                   structs, out[0] if out else None, second, held)
+    pointee = ctypes[-1][:-1].strip() if len(ctypes) > len(params) else None
+    if pointee is not None and not out and pointee not in RESULT_STRUCTS:
+        # A word that the area holds for the call
+        scalar_shape(pointee)
+    struct_out = bool(out) and out[0] != "uint64_t"
+    outcomes = row_outcomes(x, conv, ret, cases, struct_out, held)
+    return RowCall(x, tuple(args), tuple(ctypes[:len(params)]), tuple(cases), owned,
+                   structs, out[0] if out else None, second, held, ret, pointee, outcomes)
 
 
-def copy_params(copy: RowCopy) -> list[str]:
-    """The C types of a row copy's parameters, one per operand: a struct
-    by pointer, then the out slot"""
-    params = [f"const {c} *" if copy.structs & (1 << k) else c
-              for k, c in enumerate(copy.ctypes)]
-    if copy.slot is not None:
-        params.append(f"{copy.slot} *")
-    return params
+def call_symbol(call: RowCall | BuiltinCall) -> str:
+    return call.symbol if isinstance(call, BuiltinCall) else call.x.c.symbol
 
 
-def copy_csig(copy: RowCopy | BuiltinCopy) -> str:
-    """The _PyTraceCSig of a copy, which is what the backend calls"""
-    params = list(copy.ctypes) if isinstance(copy, BuiltinCopy) else copy_params(copy)
-    return csig_text(params, COPY_RESULT)
+def call_csig(call: RowCall | BuiltinCall) -> str:
+    """The _PyTraceCSig of the C function a call calls: its own signature"""
+    if isinstance(call, BuiltinCall):
+        return csig_text(list(call.ctypes), call.ret)
+    params = list(call.ctypes) + ([f"{call.out} *"] if call.out is not None else [])
+    structs = frozenset(c for k, c in enumerate(call.ctypes) if call.structs & (1 << k))
+    return csig_text(params, call.ret, structs)
 
 
-def payload_c(ctype: str, expr: str) -> str:
-    """A payload word from a C value"""
+def call_scope(call: RowCall | BuiltinCall) -> str:
+    """The honesty scope that a trace sets around the call in an assert
+    build (pycore_honesty.h), as C: _PyTRACE_SCOPED with the events the
+    extern's effects forbid, or 0 for a call with no scope (a constant, a
+    transfer, a built-in but trace.TestDishonest)"""
+    if isinstance(call, BuiltinCall):
+        return call.scope
+    if call.x.kind is RowKind.constant:
+        return "0"
+    forbid = honesty_forbid(call.x)
+    return "0" if forbid is None else f"_PyTRACE_SCOPED | {forbid}"
+
+
+def area_size(call: RowCall | BuiltinCall) -> str:
+    """The bytes of the result area that a call uses, as C"""
+    if isinstance(call, RowCall) and call.out_kind is OutKind.AREA:
+        return f"sizeof({call.out})"
+    if call.ret in RESULT_STRUCTS and len(RESULT_STRUCTS[call.ret]) > 2:
+        return f"sizeof({call.ret})"
+    return "0"
+
+
+def word_c(ctype: str, expr: str) -> str:
+    """A word from a C value"""
     if ctype in ("PyValue", "PyValueBorrow"):
         return f"(uint64_t)({expr}).bits"
     if ctype == "double":
@@ -588,104 +772,76 @@ def payload_c(ctype: str, expr: str) -> str:
     if ctype.endswith("*"):
         return f"(uint64_t)(uintptr_t)({expr})"
     if ctype not in INTEGERS:
-        raise Unsupported(f"a struct payload ({ctype})")
+        raise Unsupported(f"a struct word ({ctype})")
     return f"(uint64_t)({expr})"
 
 
-def copy_lines(copy: RowCopy, program: Program, index: int) -> list[str]:
-    """The C of a row's out-of-line copy"""
-    x = copy.x
-    conv = CONVENTIONS[x.c.convention]
-    ret, all_params = c_signature(x, program.layouts)
-    ctypes = copy_params(copy)
-    params, args = [], []
-    for k, c in enumerate(copy.ctypes):
-        if copy.structs & (1 << k):
-            params.append(f"{ctypes[k]}a{k}")
-            args.append(f"*a{k}")
-        else:
-            params.append(f"{c} a{k}")
-            # A pointer passes as void *: the model's types do not say which
-            # pointers the C functions take as const
-            args.append(f"(void *)a{k}" if c.endswith("*") else f"a{k}")
-    if copy.slot is not None:
-        params.append(f"{ctypes[-1]}out_slot")
-    cases = x.result.cases if isinstance(x.result, Cases) else None
-    out_ctype = None
-    if len(all_params) > len(copy.ctypes):
-        out_ctype = all_params[-1][:-1].strip()
-    lines = ["Py_NO_INLINE static _PyTraceRet",
-             f"_PyTraceRow_{index}({', '.join(params) or 'void'})", "{"]
-    # The out parameter: the slot for a struct or a second payload word,
-    # else a local
-    out = "o"
-    if out_ctype is not None and copy.slot is not None and copy.second < 0:
-        out = "(*out_slot)"
-        args.append("out_slot")
-    elif out_ctype is not None:
-        lines.append(f"    {out_ctype} o;")
-        args.append("&o")
-    if x.kind is RowKind.constant:
-        call = f"(({ret})({x.c.symbol}))"
+def operand_c(ctype: str, k: int, is_struct: bool) -> str:
+    """The C argument of operand k, from the word args[k]"""
+    word = f"args[{k}]"
+    if is_struct or ctype in BY_VALUE:
+        # A struct by value, from the slot whose address the word is
+        return f"*(const {ctype} *)(uintptr_t){word}"
+    if ctype in ("PyValue", "PyValueBorrow"):
+        return f"({ctype}){{{word}}}"
+    if ctype == "double":
+        return f"_PyTrace_BitsDouble({word})"
+    if ctype.endswith("*"):
+        return f"({ctype})(uintptr_t){word}"
+    return f"({ctype}){word}"
+
+
+def adapter_lines(call: RowCall | BuiltinCall, index: int, program: Program) -> list[str]:
+    """The evaluation adapter of call `index`: the operand words to the C
+    function's arguments, the call under its prototype, and the parts it
+    leaves (the module docstring)"""
+    if isinstance(call, BuiltinCall):
+        operands = [operand_c(c, k, False) for k, c in enumerate(call.ctypes)]
+        symbol, ret, constant = call.symbol, call.ret, False
     else:
-        call = f"{x.c.symbol}({', '.join(args)})"
-    if conv.returns is CReturn.void or ret == "void":
-        lines += [f"    {call};", "    return (_PyTraceRet){0, 0};", "}"]
+        operands = [operand_c(c, k, bool(call.structs & (1 << k)))
+                    for k, c in enumerate(call.ctypes)]
+        symbol, ret = call.x.c.symbol, call.ret
+        constant = call.x.kind is RowKind.constant
+    lines = ["static void", f"_PyTraceEval_{index}(const uint64_t *args, uint64_t *parts)", "{"]
+    if isinstance(call, RowCall) and call.out_kind is OutKind.SLOT:
+        n = len(call.ctypes)
+        lines.append(f"    parts[_PyTRACE_PART_SLOT] = args[{n}];")
+        operands.append(f"({call.out} *)(uintptr_t)args[{n}]")
+    elif isinstance(call, RowCall) and call.out_kind is OutKind.AREA:
+        lines.append(f"    static_assert(sizeof({call.out}) <= 3 * sizeof(uint64_t), "
+                     f"\"{call.out}: over the result area\");")
+        operands.append(f"({call.out} *)&parts[_PyTRACE_PART_M0]")
+    call_text = f"(({ret})({symbol}))" if constant else f"{symbol}({', '.join(operands)})"
+    if isinstance(call, RowCall) and not constant:
+        call_text = scoped_call(call.x, call_text)
+    results = result_ctypes(ret)
+    if not results:
+        lines += [f"    {call_text};", "}"]
         return lines
-    lines.append(f"    {ret} r = {call};")
-    if not isinstance(x.result, Cases) and x.result.type == SPAN_O:
-        lines += ["    if (r.hold == NULL) {",
-                  "        return (_PyTraceRet){0, (uint64_t)(uintptr_t)r.items};",
-                  "    }",
-                  "    return (_PyTraceRet){1, (uint64_t)PyValue_FromObjectSteal(r.hold).bits};",
-                  "}"]
-        return lines
-
-    def word(ctype: str, expr: str) -> str:
-        if out == "(*out_slot)" and expr == out:
-            return "(uint64_t)(uintptr_t)out_slot"
-        return payload_c(ctype, expr)
-
-    if conv.indexed:
-        payload = word(out_ctype, out) if out_ctype is not None else "0"
-        lines += [f"    return (_PyTraceRet){{(int64_t)r, {payload}}};", "}"]
-        return lines
-    value_ret = conv.returns in (CReturn.value, CReturn.borrow)
-    subject = "r.status" if conv.returns is CReturn.status_value else "r"
-
-    def source(s: CSource) -> str:
-        if s is CSource.result:
-            return payload_c(ret, "r")
-        if s is CSource.value:
-            return "(uint64_t)r.value.bits"
-        if s is CSource.nonzero:
-            return "(uint64_t)(r != 0)"
-        if s is CSource.out:
-            return word(out_ctype, out)
-        raise AssertionError(s)
-
-    for i, o in enumerate(conv.outcomes):
-        name = o.case or (cases[i].name if cases is not None else "result")
-        position = 0 if cases is None else [c.name for c in cases].index(name)
-        cond = test_c(o.test, subject, value_ret)
-        words = payload_words(o.payload)
-        lines.append(f"    if ({cond}) {{")
-        if position == copy.held:
-            # A span that holds its container is the case after the declared ones
-            lines += ["        if (o.hold != NULL) {",
-                      f"            return (_PyTraceRet){{{len(cases)}, "
-                      "(uint64_t)PyValue_FromObjectSteal(o.hold).bits};",
-                      "        }",
-                      f"        return (_PyTraceRet){{{position}, "
-                      "(uint64_t)(uintptr_t)o.items};"]
-        else:
-            if len(words) == 2:
-                lines.append(f"        *out_slot = {source(words[1])};")
-            payload = source(words[0]) if words else "0"
-            lines.append(f"        return (_PyTraceRet){{{position}, {payload}}};")
-        lines.append("    }")
-    lines += ["    Py_UNREACHABLE();", "}"]
+    lines.append(f"    {ret} r = {call_text};")
+    if ret in RESULT_STRUCTS and len(results) > 2:
+        lines.append("    memcpy(&parts[_PyTRACE_PART_M0], &r, sizeof(r));")
+    elif ret in RESULT_STRUCTS:
+        for k, (m, t) in enumerate(RESULT_STRUCTS[ret]):
+            lines.append(f"    parts[{k}] = {word_c(t, f'r.{m}')};")
+    else:
+        lines.append(f"    parts[_PyTRACE_PART_R0] = {word_c(ret, 'r')};")
+    lines.append("}")
     return lines
+
+
+def outcomes_text(outcomes: tuple[Outcome, ...]) -> str:
+    """An op's _PyTraceCOutcome array, as C"""
+    def test(t: OutcomeTest) -> str:
+        return f"{{_PyTRACE_CT_{t.test}, {int(t.part)}, {t.width}, {int(t.signed)}}}"
+
+    items = []
+    for o in outcomes:
+        tests = ", ".join(test(t) for t in o.tests) or "{0}"
+        items.append(f"{{{len(o.tests)}, {{{tests}}}, {int(o.payload)}, {o.width}, "
+                     f"{int(o.signed)}}}")
+    return "{" + ", ".join(items) + "}"
 
 
 # A row's span of owners (Span<O>, C _PyRopItems)
@@ -732,8 +888,12 @@ class Entry:
     effects: frozenset[Effect]
     lowering: Lowering
     test_only: bool = False
-    copy: int | None = None     # the index of its out-of-line copy
-    csig: str = "{0}"           # its copy's _PyTraceCSig, as C (copy_csig)
+    callee: int | None = None   # the index of its call (its adapter)
+    csig: str = "{0}"           # its C function's _PyTraceCSig, as C (call_csig)
+    outcomes: tuple = ()        # each case's Outcome
+    out_kind: OutKind = OutKind.NONE
+    area: str = "0"             # the bytes of the result area it uses, as C
+    scope: str = "0"            # its call's honesty scope, as C (call_scope)
     owned: int = 0              # bit i: case i's payload is an owner
     # The fields it writes, by their index in `fields`, or ALL_FIELDS.  A
     # field op writes its instruction's field, which the table leaves out.
@@ -785,8 +945,9 @@ class Entry:
     # An allocator row: the init field ("Layout.field") that it sets from
     # its size operand, its layout's `alloc(SYM sets(f))`
     sets: str | None = None
-    # Bit i: operand i is a struct by pointer, of C type `struct`; out: the
-    # C type of its out slot, its last operand (the module docstring)
+    # Bit i: operand i is a struct in a slot, of C type `struct`, passed by
+    # value; out: the C type of its out slot, its last operand (the module
+    # docstring)
     structs: int = 0
     struct: str | None = None
     out: str | None = None
@@ -966,7 +1127,7 @@ def row_requires(x: Extern) -> tuple[tuple, tuple, tuple[str, ...]]:
 
 
 def case_names(x: Extern) -> list[str]:
-    """The row's cases by their position in the table (rop_trace_ops.copy_lines)"""
+    """The row's cases by their position in the table (rop_trace_ops.row_outcomes)"""
     if isinstance(x.result, Cases):
         return [c.name for c in x.result.cases]
     return [RESULT_CASE]
@@ -1119,27 +1280,33 @@ def inverses_text(inverses) -> str:
         for of, ncase, via in inverses) + "}"
 
 
-def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], list[str]]:
-    """The ops, the out-of-line copies, and the rows that have no lowering"""
+def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], list[str]]:
+    """The ops, the calls, and the rows that have no lowering"""
     entries: list[Entry] = []
-    copies: list[RowCopy | BuiltinCopy] = []
+    calls: list[RowCall | BuiltinCall] = []
     refused: list[str] = []
     index = field_index(program)
     allocators = {allocator_name(lay.name): lay for lay in program.layouts.by_name.values()
                   if lay.alloc is not None}
     for op in (*BUILTIN_OPS, *TRACE_OPS):
         lowering = Lowering.MACHINE if op.name in MACHINE else Lowering.NONE
-        copy = None
+        callee = None
         csig = "{0}"
-        if op.name in BUILTIN_COPIES:
+        outcomes = ()
+        scope = "0"
+        if op.name in BUILTIN_CALLS:
             lowering = Lowering.CALL
-            copy = len(copies)
-            copies.append(BUILTIN_COPIES[op.name])
-            csig = copy_csig(BUILTIN_COPIES[op.name])
+            callee = len(calls)
+            calls.append(BUILTIN_CALLS[op.name])
+            csig = call_csig(BUILTIN_CALLS[op.name])
+            outcomes = builtin_outcomes(BUILTIN_CALLS[op.name])
+            scope = BUILTIN_CALLS[op.name].scope
         writes = ALL_FIELDS if Effect.runs_python in op.effects else frozenset(
             index[f] for f in TRACE_WRITES.get(op.name, ()))
-        entries.append(Entry(op.name, op.args, op.names, op.imm, (op.result,), op.effects,
-                             lowering, op.test_only, copy=copy, csig=csig, writes=writes,
+        cases = op.cases or (op.result,)
+        entries.append(Entry(op.name, op.args, op.names, "ncase" if op.cases else op.imm, cases,
+                             op.effects, lowering, op.test_only, callee=callee, csig=csig,
+                             outcomes=outcomes, scope=scope, writes=writes,
                              spends=TRACE_SPENDS.get(op.name, 0),
                              pure=op.name in PURE_BUILTINS,
                              new_frame=op.name == FRAME_ALLOCATE))
@@ -1151,8 +1318,8 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
         effects = x.contract.effect_set
         contract = dict(writes=written_fields(x.contract.effects, index))
         try:
-            copy = row_copy(x, program)
-            csig = copy_csig(copy)
+            call = row_call(x, program)
+            csig = call_csig(call)
         except (Unsupported, KeyError) as e:
             refused.append(f"{name}: {e}")
             entries.append(Entry(name, (), (), None, (Rep.NONE,), effects, Lowering.NONE,
@@ -1175,30 +1342,31 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
                         writes_through=row_writes_through(x, contract["writes"], index),
                         nodrain=any(d.effect is Effect.releases and d.nodrain
                                     for d in x.contract.effects))
-        # A row lowered to machine code keeps its copy: the log compiler
+        # A row lowered to machine code keeps its adapter: the log compiler
         # folds constant operands and evaluates templates through it
         lowering = Lowering.MACHINE if name in MACHINE else Lowering.CALL
         names = tuple(p.name for p in wired_params(x))
-        args = copy.args
-        struct = next((c for k, c in enumerate(copy.ctypes) if copy.structs & (1 << k)), None)
-        if copy.slot is not None:
-            # The out slot: the copy writes its struct's fields there
+        args = call.args
+        struct = next((c for k, c in enumerate(call.ctypes) if call.structs & (1 << k)), None)
+        if call.slot is not None:
+            # The out slot: the C function writes its struct's fields there
             args, names = args + (Rep.PTR,), names + ("out_slot",)
-            if copy.slot != "uint64_t":
-                struct = copy.slot
+            if call.slot != "uint64_t":
+                struct = call.slot
                 lay = next(lay for lay in program.layouts.by_name.values()
-                           if lay.ctype == copy.slot)
+                           if lay.ctype == call.slot)
                 if contract["writes"] is not ALL_FIELDS:
                     contract["writes"] = contract["writes"] | {
                         i for n, i in index.items() if n.partition(".")[0] == lay.name}
-        entries.append(Entry(name, args, names, "ncase" if len(copy.cases) > 1 else None,
-                             copy.cases, effects, lowering, copy=len(copies), csig=csig,
-                             owned=copy.owned,
-                             structs=copy.structs, struct=struct, out=copy.slot,
-                             held=held_case(copy), **contract))
-        copies.append(copy)
+        entries.append(Entry(name, args, names, "ncase" if len(call.cases) > 1 else None,
+                             call.cases, effects, lowering, callee=len(calls), csig=csig,
+                             outcomes=call.outcomes, out_kind=call.out_kind,
+                             area=area_size(call), scope=call_scope(call), owned=call.owned,
+                             structs=call.structs, struct=struct, out=call.slot,
+                             held=held_case(call), **contract))
+        calls.append(call)
     check_names(entries)
-    return entries, copies, refused
+    return entries, calls, refused
 
 
 @dataclass(frozen=True)
@@ -1235,7 +1403,7 @@ def contract_tests(program: Program) -> list[ContractTest]:
         if x.kind is RowKind.constant:
             continue
         e = entries.get(x.name)
-        if e is None or e.copy is None or not ((e.tests and e.tests_decide) or e.sufficient or e.ensures):
+        if e is None or e.callee is None or not ((e.tests and e.tests_decide) or e.sufficient or e.ensures):
             continue
         excluded = None
         if e.spends:
@@ -1592,25 +1760,32 @@ def sets_text(sets: str | None) -> str:
 
 def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     write_generated_header(__file__, sources, out)
-    entries, copies, refused = table(program)
-    out.write("\n/* The structs a copy takes by value: a word per member, whose classes\n"
-              " * the call's signature states (rop_trace_ops.BY_VALUE) */\n")
-    out.write("\n".join(by_value_checks()) + "\n")
-    out.write("\n/* The out-of-line copies of the rows (rop_trace_ops.copy_lines) */\n\n")
-    for i, copy in enumerate(copies):
-        lines = (builtin_copy_lines(copy, i) if isinstance(copy, BuiltinCopy)
-                 else copy_lines(copy, program, i))
-        out.write("\n".join(lines) + "\n\n")
-        out.write("\n".join(adapter_lines(copy, i)) + "\n\n")
-    out.write("const _PyTraceOpInfo _PyTrace_Ops[_PyTRACE_OP_COUNT] = {\n")
+    entries, calls, refused = table(program)
+    recipes = {c for call in calls if isinstance(call, RowCall)
+               for k, c in enumerate(call.ctypes) if call.structs & (1 << k)}
+    out.write("\n/* The structs that calls pass and return by value (rop_trace_ops.BY_VALUE,\n"
+              " * RESULT_STRUCTS) and the recipes they pass in memory */\n")
+    out.write("\n".join(by_value_checks(recipes)) + "\n")
+    out.write("\n/* The evaluation adapters (rop_trace_ops.adapter_lines) and each called\n"
+              " * op's outcomes (rop_trace_ops.row_outcomes) */\n\n")
+    for i, call in enumerate(calls):
+        out.write("\n".join(adapter_lines(call, i, program)) + "\n\n")
+    for e in entries:
+        if e.outcomes:
+            out.write(f"static const _PyTraceCOutcome _PyTraceOutcomes_{e.callee}[] = "
+                      f"{outcomes_text(e.outcomes)};\n")
+    out.write("\nconst _PyTraceOpInfo _PyTrace_Ops[_PyTRACE_OP_COUNT] = {\n")
     nwords = field_words(program)
     for e in entries:
-        call = f"(const void *)_PyTraceRow_{e.copy}" if e.copy is not None else "NULL"
-        eval_ = f"_PyTraceEval_{e.copy}" if e.copy is not None else "NULL"
+        call = (f"(const void *){call_symbol(calls[e.callee])}"
+                if e.lowering is Lowering.CALL else "NULL")
+        eval_ = f"_PyTraceEval_{e.callee}" if e.callee is not None else "NULL"
+        outcomes = f"_PyTraceOutcomes_{e.callee}" if e.outcomes else "NULL"
         out.write(f'    [{op_id(e.name)}] = {{"{e.name}", _PyTRACE_LOWER_{e.lowering.name}, '
                   f'{int(e.test_only)}, {len(e.args)}, {len(e.cases)}, {reps_text(e.args)}, '
                   f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
-                  f'{call}, {eval_}, {e.csig}, '
+                  f'{call}, {eval_}, {e.csig}, {outcomes}, _PyTRACE_OUT_{e.out_kind.name}, '
+                  f'{e.area}, {e.scope}, '
                   f'{len(e.tests)}, {tests_text(e.tests)}, {int(e.tests_decide)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
                   f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {e.dead_frame}, {int(e.nodrain)}, '

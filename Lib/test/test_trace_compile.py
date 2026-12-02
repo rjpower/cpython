@@ -800,10 +800,10 @@ def check_loop(case, call, balance, arm):
 
 
 @JIT
-class CopyTests(unittest.TestCase):
-    """Rows that pass a struct by pointer to a slot, a span that may hold
-    its container, a second payload word and a name compile, give the
-    interpreter's result and keep counts balanced (rop_trace_ops)"""
+class CallTests(unittest.TestCase):
+    """Rows that write a struct to a slot, take one by value, give a span
+    that may hold its container, a second payload word or a name compile,
+    give the interpreter's result and keep counts balanced (rop_trace_ops)"""
 
     def check(self, call, balance, arm):
         check_loop(self, call, balance, arm)

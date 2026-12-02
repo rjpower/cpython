@@ -1939,7 +1939,9 @@ cont_snapshot(compiler *c, int start, int block, int op, int ncase, _PyTraceRef 
         .handler = (uint16_t)(ROP_FIRST_HANDLER + (t - _PyTrace_Templates)),
         .block = (uint16_t)block, .op = (uint16_t)op, .start = (uint8_t)start,
         .ncase = (uint8_t)(ncase < 0 ? 0 : ncase), .payload = payload,
-        .out = w.second ? c->out_slot : _PyTRACE_NO_REF,
+        /* The out slot's address: the exit reads a second payload word
+         * from it, and it is a struct payload itself */
+        .out = start == _PyTRACE_CONT_RETURNED ? c->out_slot : _PyTRACE_NO_REF,
     };
     if (_PyTraceIR_Continue(c->ir, snap, &cont, values, nvalues) < 0) {
         (void)failed(c);

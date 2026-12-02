@@ -22,14 +22,27 @@ test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
     import rop_cgen
     import rop_check
+    import rop_trace_ops
 
 ROOT = Path(test_tools.basepath)
 
 
-def inline_symbols() -> list[str]:
+def load_program():
     program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
     assert not program.diagnostics
-    return [x.c.symbol for x in rop_cgen.inline_rows(program)]
+    return program
+
+
+def inline_symbols() -> list[str]:
+    return [x.c.symbol for x in rop_cgen.inline_rows(load_program())]
+
+
+def trace_called_symbols() -> set[str]:
+    """The C functions that traces call directly: the op table takes their
+    addresses, so each has the one out-of-line instance the call needs"""
+    entries, calls, _ = rop_trace_ops.table(load_program())
+    return {rop_trace_ops.call_symbol(calls[e.callee]) for e in entries
+            if e.lowering is rop_trace_ops.Lowering.CALL}
 
 
 # Arms whose only calls were the deallocations of their closes before a
@@ -144,12 +157,14 @@ class InlineRowBinaryTests(unittest.TestCase):
                 self.assertNotIn("%fs:0x28", body)
 
     def test_no_row_has_an_out_of_line_copy(self):
+        # A row that a trace calls has one instance, the call's target
+        called = trace_called_symbols()
         for symbol in self.symbols:
             with self.subTest(symbol=symbol):
                 names = re.findall(rf" [tT] ({symbol}(?:\.[a-z]+\.\d+|\.\d+)*)$",
                                    self.text, re.M)
                 names = [n for n in names if not n.endswith(".cold")]
-                self.assertEqual(names, [])
+                self.assertLessEqual(len(names), symbol in called, names)
 
 
 @unittest.skipUnless(shutil.which("nm"), "needs nm")

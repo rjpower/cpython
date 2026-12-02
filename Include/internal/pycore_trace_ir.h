@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include "pycore_structs.h"         // _PyIRWord
 #include "pycore_trace_ops.h"       // _PyTraceOpId, _PyTraceFieldId
@@ -132,7 +133,7 @@ typedef enum {
 typedef enum {
     _PyTRACE_LOWER_NONE,    // not lowered: a trace that holds it fails to compile
     _PyTRACE_LOWER_MACHINE, // machine code (Python/trace_x64.c)
-    _PyTRACE_LOWER_CALL,    // the row's out-of-line copy (_PyTraceOpInfo.call)
+    _PyTRACE_LOWER_CALL,    // a call of the row's C function (_PyTraceOpInfo.call)
 } _PyTraceLowering;
 
 /* The effects of rop_catalog.Effect, in its order */
@@ -174,12 +175,70 @@ typedef enum {
     _PyTRACE_REENTRY_PYTHON,
 } _PyTraceReentry;
 
-/* The result of a row's out-of-line copy: the case it took, by position,
- * and the case's payload word (a double as its bits) */
+/* The case a row's call took, by position, and the case's payload word (a
+ * double as its bits), decoded from what the call left
+ * (_PyTrace_CallOutcome) */
 typedef struct {
     int64_t index;
     uint64_t payload;
 } _PyTraceRet;
+
+/* The words a call leaves (pyjit/design/externs-and-call-backend.md 5.6):
+ * its result registers (R0, R1: a scalar, or the two words of a pair), the
+ * words of its result area (M0-M2: what an out parameter or a result of
+ * three words wrote) and the address of the op's out slot (SLOT, its last
+ * operand), indexed by _PyTRACE_PART_* */
+#define _PyTRACE_PART_R0 0
+#define _PyTRACE_PART_R1 1
+#define _PyTRACE_PART_M0 2
+#define _PyTRACE_PART_M1 3
+#define _PyTRACE_PART_M2 4
+#define _PyTRACE_PART_SLOT 5
+#define _PyTRACE_NPARTS 6
+#define _PyTRACE_PART_NONE 0xFF
+
+/* _PyTraceOpInfo.scope: the call sets an honesty scope (pycore_honesty.h);
+ * the low bits are the events it forbids */
+#define _PyTRACE_SCOPED 0x80
+
+/* A test of a part at its C width (the bits above it are undefined) */
+typedef enum {
+    _PyTRACE_CT_TRUE,
+    _PyTRACE_CT_FALSE,
+    _PyTRACE_CT_NONNULL,
+    _PyTRACE_CT_NULL,
+    _PyTRACE_CT_ZERO,
+    _PyTRACE_CT_NONZERO,
+    _PyTRACE_CT_NEGATIVE,
+    _PyTRACE_CT_POSITIVE,
+    _PyTRACE_CT_NONNEGATIVE,
+    _PyTRACE_CT_INDEX,      // the part is the case's position
+} _PyTraceCTestKind;
+
+typedef struct {
+    uint8_t test;           // _PyTraceCTestKind
+    uint8_t part;           // _PyTRACE_PART_*
+    uint8_t width;          // bytes
+    uint8_t is_signed;
+} _PyTraceCTest;
+
+/* A case of a call: its tests, which hold together exactly when the C
+ * function took it (none for an op with one result), and the part that is
+ * its payload, extended from width bytes, or _PyTRACE_PART_NONE */
+typedef struct {
+    uint8_t ntests;
+    _PyTraceCTest tests[2];
+    uint8_t payload;
+    uint8_t width;
+    uint8_t is_signed;
+} _PyTraceCOutcome;
+
+/* Where a C function's out parameter points */
+typedef enum {
+    _PyTRACE_OUT_NONE,
+    _PyTRACE_OUT_SLOT,      // the op's out slot, its last operand
+    _PyTRACE_OUT_AREA,      // the call's result area (M0)
+} _PyTraceOutKind;
 
 /* The C signature of what a trace calls (pyjit/design/
  * externs-and-call-backend.md 3.1), which the generator writes from the
@@ -232,6 +291,12 @@ extern int64_t _PyTraceTest_Args8(int64_t a0, int64_t a1, int64_t a2, int64_t a3
                                   int64_t a4, int64_t a5, int64_t a6, int64_t a7);
 extern double _PyTraceTest_Mixed(int64_t a0, double x, int64_t a1, int64_t a2, int64_t a3,
                                  int64_t a4, int64_t a5, int64_t a6);
+/* x != 0, in al, with every other bit of rax set: a C bool whose upper bits
+ * are undefined (trace.TestBoolDirty, TestBoolCases) */
+extern bool _PyTraceTest_BoolDirty(int64_t x);
+/* a, after creating an object when a is not 0: trace.TestDishonest, whose
+ * scope forbids it */
+extern int64_t _PyTraceTest_Dishonest(int64_t a);
 extern int64_t _PyTraceTest_Structs(_PyTraceTestPair p, _PyTraceTestQuad q, int64_t a0,
                                     int64_t a1, int64_t a2, int64_t a3, int64_t a4,
                                     int64_t a5);
@@ -246,17 +311,27 @@ typedef struct {
     uint8_t cases[_PyTRACE_MAX_CASES];  // _PyTraceRep of each case's payload
     uint8_t owned;          // bit i: case i's payload is an owner
     uint16_t effects;
-    /* The row's copy, a SysV function of the row's C parameters returning
-     * _PyTraceRet: what _PyTRACE_LOWER_CALL calls */
+    /* The row's C function, which _PyTRACE_LOWER_CALL calls */
     const void *call;
-    /* The evaluation adapter of that copy: one signature for every row. It
-     * takes the operands as words (rop_trace_ops.adapter_lines) and calls
-     * the copy with its real C signature; the log compiler's fold and
-     * evaluation mode call it, never the copy */
-    _PyTraceRet (*eval)(const uint64_t *args);
-    /* The C signature of call: the copy's parameters, one per operand,
-     * and _PyTraceRet */
+    /* Its evaluation adapter: one signature for every row.  It takes the
+     * operands as words (rop_trace_ops.adapter_lines), calls the C function
+     * under its prototype and writes the parts the call leaves; the log
+     * compiler's fold and evaluation mode call it, through
+     * _PyTraceFold_CallRow() */
+    void (*eval)(const uint64_t *args, uint64_t *parts);
+    /* The C signature of the C function: a parameter per operand (a struct
+     * by value), then the out parameter, if it has one */
     _PyTraceCSig csig;
+    /* Each case's outcome (ncases of them), or NULL for an op not called */
+    const _PyTraceCOutcome *outcomes;
+    /* Where the out parameter points (_PyTraceOutKind), and the bytes of
+     * the result area the call uses: an out parameter's, or a result of
+     * three words */
+    uint8_t out;
+    uint16_t area;
+    /* The honesty scope of the call in an assert build: _PyTRACE_SCOPED
+     * with the events it forbids (pycore_honesty.h), or 0 for none */
+    uint8_t scope;
     /* The facts of the row's declared test(...), which its true result
      * proves and a log entry's facts decide: each of an operand, EXACT
      * with its type (the log compiler's fold, the optimizer) */
@@ -410,6 +485,10 @@ typedef struct {
 } _PyTraceFieldInfo;
 
 PyAPI_DATA(const _PyTraceOpInfo) _PyTrace_Ops[_PyTRACE_OP_COUNT];
+
+/* The case that op's call took and its payload, from the parts it left
+ * (_PyTRACE_PART_*): -1 if no case's tests hold */
+PyAPI_FUNC(int) _PyTrace_CallOutcome(int op, const uint64_t *parts, _PyTraceRet *ret);
 PyAPI_DATA(const _PyTraceFieldInfo) _PyTrace_Fields[_PyTRACE_FIELD_COUNT];
 PyAPI_DATA(const _PyTraceFactInfo) _PyTrace_Facts[_PyTRACE_FACT_COUNT];
 PyAPI_DATA(const _PyTraceExactInfo) _PyTrace_ExactTypes[_PyTRACE_EXACT_TYPES];

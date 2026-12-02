@@ -20,6 +20,7 @@
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_trace.h"
 #include "pycore_trace_facts.h"
+#include "pycore_honesty.h"
 #include "pycore_trace_target.h"
 #include "pycore_value.h"
 
@@ -1110,7 +1111,7 @@ lower_dup(_PyTraceCodegen *c, _PyTraceRef k, _PyTraceRef v)
          * call gives the word back */
         _PyTraceCallArg arg = value_arg(gpr_loc(dst));
         _PyTraceCallLayout layout;
-        if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefDup, &REF_DUP_SIG, &arg,
+        if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefDup, &REF_DUP_SIG, &arg, NULL,
                                  &layout) < 0) {
             return;
         }
@@ -1140,7 +1141,7 @@ lower_close(_PyTraceCodegen *c, const _PyTraceIns *ins, _PyTraceRef v)
 #ifdef Py_REF_DEBUG
     _PyTraceCallArg arg = value_arg(c->loc[v]);
     _PyTraceCallLayout layout;
-    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefClose, &REF_CLOSE_SIG, &arg,
+    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefClose, &REF_CLOSE_SIG, &arg, NULL,
                              &layout) < 0) {
         return;
     }
@@ -1170,7 +1171,7 @@ _PyTraceTarget_ColdClose(_PyTraceCodegen *c, const _PyTraceColdClose *cc)
     /* The object is in its register, or in r10 when it is spilled */
     _PyTraceCallArg arg = value_arg(gpr_loc(cc->reg));
     _PyTraceCallLayout layout;
-    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_Dealloc, &DEALLOC_SIG, &arg,
+    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_Dealloc, &DEALLOC_SIG, &arg, NULL,
                              &layout) < 0) {
         return;
     }
@@ -1199,13 +1200,154 @@ _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn)
     call_abs(c, fn);
 }
 
-void
-_PyTraceTarget_Outcome(_PyTraceCodegen *c, const _PyTraceCPart *subject, int64_t ncase,
-                       int taken, int label)
+#ifdef Py_HONESTY_SCOPES
+/* mov r11, fs:[disp] (load) or mov fs:[disp], r11: the thread's honesty
+ * scope, at its offset from the thread pointer */
+static void
+fs_r11(_PyTraceCodegen *c, int is_load, int32_t disp)
 {
-    assert(subject->at.where == _PyTRACE_LOC_GPR && subject->width == 8);
-    alu_imm(c, 7, subject->at.reg, (int32_t)ncase);  // cmp r, case
-    jcc(c, taken ? CC_E : CC_NE, label);
+    _PyTraceCodegen_Byte(c, 0x64);
+    rex(c, 1, R11, 0, 0, 0);
+    _PyTraceCodegen_Byte(c, is_load ? 0x8B : 0x89);
+    /* ModRM [SIB], SIB: no base, no index, disp32 */
+    _PyTraceCodegen_Byte(c, (uint8_t)(((R11 & 7) << 3) | 4));
+    _PyTraceCodegen_Byte(c, 0x25);
+    imm32(c, disp);
+}
+
+/* The scope (forbid, name) current for a call, the scope it replaces saved
+ * at [rsp + save]: no register but r11, which no argument is in */
+void
+_PyTraceTarget_ScopeEnter(_PyTraceCodegen *c, uint8_t forbid, const char *name, int32_t save)
+{
+    int32_t at = (int32_t)_PyHonesty_ThreadOffset();
+    int32_t forbid_at = at + (int32_t)offsetof(_PyHonestyScope, forbid);
+    int32_t name_at = at + (int32_t)offsetof(_PyHonestyScope, extern_name);
+    fs_r11(c, 1, forbid_at);
+    store(c, R11, RSP, NO_INDEX, 1, save, 8);
+    fs_r11(c, 1, name_at);
+    store(c, R11, RSP, NO_INDEX, 1, save + 8, 8);
+    /* mov r11d, forbid; mov fs:[forbid_at], r11 (the word's other bytes
+     * are the struct's padding) */
+    _PyTraceCodegen_Byte(c, 0x41);
+    _PyTraceCodegen_Byte(c, (uint8_t)(0xB8 | (R11 & 7)));
+    imm32(c, forbid);
+    fs_r11(c, 0, forbid_at);
+    /* mov r11, name */
+    rex(c, 1, 0, 0, R11, 0);
+    _PyTraceCodegen_Byte(c, (uint8_t)(0xB8 | (R11 & 7)));
+    imm64(c, (uint64_t)(uintptr_t)name);
+    fs_r11(c, 0, name_at);
+}
+
+/* The scope saved at [rsp + save] current again: no register but r11,
+ * which no result is in */
+void
+_PyTraceTarget_ScopeLeave(_PyTraceCodegen *c, int32_t save)
+{
+    int32_t at = (int32_t)_PyHonesty_ThreadOffset();
+    load(c, R11, RSP, NO_INDEX, 1, save, 8, 0);
+    fs_r11(c, 0, at + (int32_t)offsetof(_PyHonestyScope, forbid));
+    load(c, R11, RSP, NO_INDEX, 1, save + 8, 8, 0);
+    fs_r11(c, 0, at + (int32_t)offsetof(_PyHonestyScope, extern_name));
+}
+#endif
+
+/* The condition under which test t holds after the flags of `test r, r`
+ * (or for INDEX, of `cmp r, ncase`) */
+static int
+test_cc(uint8_t test)
+{
+    switch (test) {
+        case _PyTRACE_CT_TRUE:
+        case _PyTRACE_CT_NONNULL:
+        case _PyTRACE_CT_NONZERO:
+            return CC_NE;
+        case _PyTRACE_CT_FALSE:
+        case _PyTRACE_CT_NULL:
+        case _PyTRACE_CT_ZERO:
+        case _PyTRACE_CT_INDEX:
+            return CC_E;
+        case _PyTRACE_CT_NEGATIVE:
+            return CC_S;
+        case _PyTRACE_CT_POSITIVE:
+            return CC_G;
+        case _PyTRACE_CT_NONNEGATIVE:
+            return CC_NS;
+    }
+    Py_UNREACHABLE();
+}
+
+void
+_PyTraceTarget_Test(_PyTraceCodegen *c, const _PyTraceCTest *t, _PyTraceLoc at, int ncase,
+                    int holds, int label)
+{
+    /* A word of the result area is loaded at its width */
+    _PyTraceCPart part = {gpr_loc(R11), _PyTRACE_GPR, t->width, t->is_signed, 0, 0, 1};
+    if (at.where == _PyTRACE_LOC_GPR) {
+        part.at = at;
+    }
+    else {
+        assert(in_memory(at));
+        load(c, R11, RSP, NO_INDEX, 1, memory_disp(c, at), t->width, t->is_signed);
+        part.width = 8;
+    }
+    if (t->test == _PyTRACE_CT_INDEX) {
+        /* cmp r, ncase at the part's width */
+        int r = part.at.reg;
+        assert(part.width == 4 || part.width == 8);
+        rex(c, part.width == 8, 0, 0, r, 0);
+        if (ncase == (int8_t)ncase) {
+            _PyTraceCodegen_Byte(c, 0x83);
+            modrm_rr(c, 7, r);
+            _PyTraceCodegen_Byte(c, (uint8_t)ncase);
+        }
+        else {
+            _PyTraceCodegen_Byte(c, 0x81);
+            modrm_rr(c, 7, r);
+            imm32(c, ncase);
+        }
+    }
+    else {
+        test_part(c, &part);
+    }
+    int cc = test_cc(t->test);
+    jcc(c, holds ? cc : negate(cc), label);
+}
+
+void
+_PyTraceTarget_MovePart(_PyTraceCodegen *c, _PyTraceLoc dst, _PyTraceLoc src, int cls,
+                        int width, int is_signed)
+{
+    if (width >= 8 || cls == _PyTRACE_FPR) {
+        _PyTraceTarget_Move(c, dst, src, cls);
+        return;
+    }
+    /* A narrow integer, extended once: movzx, movsx or movsxd, or mov r32
+     * for an unsigned int */
+    int r = dst.where == _PyTRACE_LOC_GPR ? dst.reg : R10;
+    if (in_memory(src)) {
+        load(c, r, RSP, NO_INDEX, 1, memory_disp(c, src), width, is_signed);
+    }
+    else if (width == 4 && !is_signed) {
+        rex(c, 0, src.reg, 0, r, 0);
+        _PyTraceCodegen_Byte(c, 0x89);
+        modrm_rr(c, src.reg, r);
+    }
+    else if (width == 4) {
+        rex(c, 1, r, 0, src.reg, 0);
+        _PyTraceCodegen_Byte(c, 0x63);
+        modrm_rr(c, r, src.reg);
+    }
+    else {
+        rex(c, is_signed, r, 0, src.reg, width == 1 && src.reg >= 4);
+        _PyTraceCodegen_Byte(c, 0x0F);
+        _PyTraceCodegen_Byte(c, (uint8_t)((is_signed ? 0xBE : 0xB6) | (width == 2)));
+        modrm_rr(c, r, src.reg);
+    }
+    if (r == R10) {
+        store(c, R10, RSP, NO_INDEX, 1, memory_disp(c, dst), 8);
+    }
 }
 
 /* r11 = the pointer of frame i of snapshot s: the root's is the trace's
@@ -2171,6 +2313,10 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
             return;
         case _PyTRACE_OP_trace_Phi:
             return;
+        case _PyTRACE_OP_frame_MarkDeparture:
+            /* IR_MARK_DEPARTURE() marks a baseline stencil's departure; a
+             * trace leaves only by its exits, so it is nothing here */
+            return;
         case _PyTRACE_OP_trace_Guard: {
             int e = _PyTraceCodegen_NewExit(c, ins->snap);
             if (c->failed) {
@@ -2486,7 +2632,8 @@ _PyTraceTarget_ExitHandler(_PyTraceCodegen *c)
         {_PyTRACE_SRC_STACK_ADDR, {0}, state},
     };
     _PyTraceCallLayout layout;
-    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_Exit, &EXIT_SIG, args, &layout) < 0) {
+    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_Exit, &EXIT_SIG, args, NULL,
+                             &layout) < 0) {
         return;
     }
     int target = layout.result[0].at.reg;

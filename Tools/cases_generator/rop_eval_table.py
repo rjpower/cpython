@@ -20,7 +20,7 @@ from typing import TextIO
 from generators_common import write_header
 from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Handle, RowKind,
                          SchemaCtor, Scalar)
-from rop_cgen import TOKENS, Unsupported, c_type, c_signature, value_span
+from rop_cgen import TOKENS, Unsupported, c_type, c_signature, scoped_call, value_span
 from rop_check import Program, enum_c_name
 from rop_model import (Build, Cases, Extern, HandleType, Param, ScalarType, SchemaType,
                        Type, WrapType)
@@ -151,6 +151,10 @@ def test_c(test: CTest, subject: str, value: bool) -> str:
     }[test]
 
 
+# The payload's C type of each case_payload result struct
+RESULT_PAYLOAD_C = {"_PyRopCaseDouble": "double"}
+
+
 def wrapper(x: Extern, program: Program, index: int) -> list[str]:
     """The C wrapper of row x, or raises Unsupported"""
     conv = CONVENTIONS[x.c.convention]
@@ -159,12 +163,16 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
     ret, params = c_signature(x, program.layouts, OPAQUE)
     wires = wired(x, program)
     args = []
+    position = 0
     for k, w in enumerate(wires):
         if w.ctype == "span":
-            args += [f"(void *)((uintptr_t)in[{k}] + sizeof(int64_t))",
+            # The items follow the count, in the type the row takes them in
+            args += [f"({params[position]})((uintptr_t)in[{k}] + sizeof(int64_t))",
                      f"*(const Py_ssize_t *)(uintptr_t)in[{k}]"]
+            position += 2
         else:
             args.append(decode(w.ctype, k))
+            position += 1
     cases = x.result.cases if isinstance(x.result, Cases) else None
     out_ctype = None
     if len(params) > sum(2 if w.ctype == "span" else 1 for w in wires):
@@ -178,7 +186,7 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
         # a `const` row names a C constant expression, not a function
         call = f"(({ret})({x.c.symbol}))"
     else:
-        call = f"{callee(x)}({', '.join(args)})"
+        call = scoped_call(x, f"{callee(x)}({', '.join(args)})")
     if conv.returns is CReturn.void:
         lines.append(f"    {call};")
         subject = None
@@ -204,6 +212,12 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
         if s is CSource.out:
             return encode(out_ctype, "o")
         return "0"
+    if conv.returns is CReturn.case_payload:
+        payload = RESULT_PAYLOAD_C[ret]
+        lines.append("    out[0] = " + encode(payload, "r.payload") + ";")
+        lines.append("    return (int)r.index;")
+        lines.append("}")
+        return lines
     if conv.indexed:
         if out_ctype is not None:
             lines.append("    out[0] = " + encode(out_ctype, "o") + ";")

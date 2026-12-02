@@ -445,7 +445,7 @@ static_assert((FRAME_SUSPENDED_YIELD_FROM_LOCKED) == 3,
 #pragma clang diagnostic error "-Wignored-attributes"
 #endif
 static Py_ALWAYS_INLINE void _PyRop_RecordCallTarget(PyValueBorrow, _PyFbCall *);
-static Py_ALWAYS_INLINE void _PyRop_FrameExecInit(_PyInterpreterFrame *, _PyFbCallee *);
+static Py_ALWAYS_INLINE void _PyRop_FrameExecInit(_PyInterpreterFrame *, const _PyFbCallee *);
 static Py_ALWAYS_INLINE void _PyRop_ReleaseCallable(_PyInterpreterFrame *, PyValue *, const _PyIRWord *);
 static Py_ALWAYS_INLINE void _PyRop_RetireFrame(PyThreadState *, _PyInterpreterFrame *);
 static Py_ALWAYS_INLINE void _PyRop_RetireFrameEmpty(PyThreadState *, _PyInterpreterFrame *);
@@ -801,7 +801,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IterByIndex), bool
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IterSelf), bool (*)(PyValueBorrow)),
               "extern obj.IterSelf: _PyRop_IterSelf has another prototype");
 #ifdef Py_GIL_DISABLED
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListStepsHere), bool (*)(PyListObject *)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListStepsHere), bool (*)(const PyListObject *)),
               "extern obj.StepsHere: _PyRop_ListStepsHere has another prototype");
 #endif
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExactRangeIter), bool (*)(PyValueBorrow)),
@@ -813,7 +813,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExactGeneratorIter
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_HasIternextValue), bool (*)(PyValueBorrow)),
               "extern obj.HasIternextValue: _PyRop_HasIternextValue has another prototype");
 #ifdef Py_GIL_DISABLED
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListItemTryDup), bool (*)(PyListObject *, Py_ssize_t, PyValue *)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListItemTryDup), bool (*)(const PyListObject *, Py_ssize_t, PyValue *)),
               "extern obj.ListItemTryDup: _PyRop_ListItemTryDup has another prototype");
 #endif
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IndexedStep), _PyStatusValue (*)(PyValueBorrow, PyValueBorrow, PyValue *)),
@@ -888,7 +888,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallHasSelf), bool
               "extern frame.HasSelf: _PyRop_CallHasSelf has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallSelfOperand), PyValueBorrow (*)(_PyInterpreterFrame *, const _PyIRWord *)),
               "extern frame.SelfOperand: _PyRop_CallSelfOperand has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyDict_ReadableUnlocked), bool (*)(PyDictObject *)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyDict_ReadableUnlocked), bool (*)(const PyDictObject *)),
               "extern obj.DictReadableUnlocked: _PyDict_ReadableUnlocked has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_BothInlineInt), bool (*)(PyValueBorrow, PyValueBorrow)),
               "extern val.BothInlineInt: PyValue_BothInlineInt has another prototype");
@@ -964,7 +964,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MultiplyWide), PyV
               "extern arith.MultiplyWide: _PyRop_MultiplyWide has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LshiftWide), PyValue (*)(int64_t, int64_t)),
               "extern arith.LshiftWide: _PyRop_LshiftWide has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FloatPower), int (*)(double, double, double *)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FloatPower), _PyRopCaseDouble (*)(double, double)),
               "extern arith.FloatPower: _PyRop_FloatPower has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RecordOperands), void (*)(_PyFbBinary *, PyValueBorrow, PyValueBorrow)),
               "extern fb.RecordOperands: _PyRop_RecordOperands has another prototype");

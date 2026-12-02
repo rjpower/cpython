@@ -168,27 +168,58 @@ class OpSignatureTests(unittest.TestCase):
         program = rop_check.load(sorted(rop_check.ROP_DIR.rglob("*.rop")))
         cls.entries = rop_trace_ops.table(program)[0]
 
-    def test_copies_return_two_words_in_rax_rdx(self):
-        for e in self.entries:
-            if e.lowering is rop_trace_ops.Lowering.CALL:
-                with self.subTest(op=e.name):
-                    layout = classify_op(e.name)
-                    self.assertIsNotNone(layout)
-                    self.assertEqual(layout["result"], ["rax", "rdx"])
-                    self.assertEqual(len({p[3] for p in capi.trace_abi_classify(e.name)["args"]}),
-                                     len(e.args))
+    def called(self):
+        return [e for e in self.entries if e.lowering is rop_trace_ops.Lowering.CALL]
+
+    def test_calls_take_their_c_functions_signatures(self):
+        """Each called op's layout is its C function's: an argument per
+        operand, then the result area's address for an out parameter that
+        is not its slot; a result of three words in memory, else in rax,
+        rdx or xmm0"""
+        for e in self.called():
+            with self.subTest(op=e.name):
+                layout = classify_op(e.name)
+                self.assertIsNotNone(layout)
+                nargs = len(e.args) + (e.out_kind is rop_trace_ops.OutKind.AREA)
+                self.assertEqual(len({p[3] for p in capi.trace_abi_classify(e.name)["args"]}),
+                                 nargs)
+                if layout["memory"]:
+                    self.assertEqual(layout["result"], [("memory", 0), ("memory", 1),
+                                                        ("memory", 2)])
+                else:
+                    self.assertLessEqual(set(layout["result"]), {"rax", "rdx", "xmm0"})
+
+    def test_results(self):
+        self.assertEqual(classify_op("val.IsNone")["result"], ["rax"])
+        self.assertEqual(classify_op("arith.FloatPower")["result"], ["rax", "xmm0"])
+        self.assertEqual(classify_op("obj.OpenIter")["result"], ["rax", "rdx"])
+        self.assertTrue(classify_op("obj.TupleSpan")["memory"])
+        self.assertEqual(classify_op("own.RetireFrame")["result"], [])
 
     def test_rows_over_six_integer_arguments(self):
-        """The rows whose copies take seven or eight integer arguments: the
-        extra ones go to the outgoing area"""
+        """The rows that take seven or eight integer arguments: the extra
+        ones go to the outgoing area"""
         stacked = {}
-        for e in self.entries:
-            if e.lowering is rop_trace_ops.Lowering.CALL and not e.test_only:
+        for e in self.called():
+            if not e.test_only and not e.structs:
                 layout = classify_op(e.name)
                 if layout["slots"]:
                     stacked[e.name] = layout["slots"]
         self.assertEqual(len(stacked), 10, stacked)
         self.assertLessEqual(set(stacked.values()), {1, 2})
+
+    def test_recipes_by_value_in_the_outgoing_area(self):
+        """A recipe operand, held in a slot, is passed by value: over two
+        words, so its words go to the outgoing area"""
+        rows = {e.name: e for e in self.called() if e.structs}
+        self.assertEqual(len(rows), 9, sorted(rows))
+        for name, e in rows.items():
+            with self.subTest(op=name):
+                layout = capi.trace_abi_classify(name)
+                k = e.structs.bit_length() - 1
+                part = next(p for p in layout["args"] if p[3] == k)
+                self.assertEqual(part[0], "stack")
+                self.assertEqual(part[5], 4)
 
     def test_struct_by_value(self):
         layout = classify_op("trace.TestStructs")

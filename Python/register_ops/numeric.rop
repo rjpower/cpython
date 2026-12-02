@@ -185,7 +185,7 @@ macro arith.IntBinary(%op: Enum<Numeric>, %a: Scaled51, %b: Scaled51)
 pure extern arith.FloatPower(%x: F64, %y: F64)
   cases(value(%z: F64), cold refused())
   effects()
-  c _PyRop_FloatPower as case_index
+  c _PyRop_FloatPower as case_payload
   evidence(
     review: "AX. pycore_rop_rows.h: floatobject.c float_pow's cases, as _PyRop_FloatOpAdmits's"
             "NB_POWER tested them.",

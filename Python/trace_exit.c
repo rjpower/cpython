@@ -141,11 +141,19 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
     const _PyTraceExitCont *cont = info->cont;
     uint64_t index = cont->ncase, payload = 0, payload2 = 0;
     if (cont->start == _PyTRACE_CONT_RETURNED) {
-        /* The case and payload that the call returned (_PyTraceRet), and the
-         * word it left at its out slot, a trace-owned region of the trace's
-         * frame, which the exit has not left */
-        index = read_loc(trace, state, cont->case_loc);
-        payload = read_loc(trace, state, cont->payload);
+        /* The case and payload that the call took, from the parts it left,
+         * and the word it left at its out slot, a trace-owned region of the
+         * trace's frame, which the exit has not left */
+        uint64_t parts[_PyTRACE_NPARTS] = {0};
+        for (int k = 0; k < _PyTRACE_NPARTS; k++) {
+            if (cont->parts[k].where != _PyTRACE_LOC_NONE) {
+                parts[k] = read_loc(trace, state, cont->parts[k]);
+            }
+        }
+        _PyTraceRet ret = {-1, 0};
+        (void)_PyTrace_CallOutcome(cont->call_op, parts, &ret);
+        index = (uint64_t)ret.index;
+        payload = ret.payload;
         if (cont->out.where != _PyTRACE_LOC_NONE) {
             payload2 = *(const uint64_t *)(uintptr_t)read_loc(trace, state, cont->out);
         }
@@ -286,6 +294,16 @@ _PyTrace_DropPayload(int64_t index, uint64_t payload, uint32_t owned)
 {
     if (index >= 0 && index < 32 && (owned >> index & 1)) {
         PyValue_XCLOSE((PyValue){payload});
+    }
+}
+
+void
+_PyTrace_DropCall(uint64_t r0, uint64_t r1, const uint64_t *area, uint32_t op, uint32_t owned)
+{
+    uint64_t parts[_PyTRACE_NPARTS] = {r0, r1, area[0], area[1], area[2], 0};
+    _PyTraceRet ret;
+    if (_PyTrace_CallOutcome((int)op, parts, &ret) == 0) {
+        _PyTrace_DropPayload(ret.index, ret.payload, owned);
     }
 }
 

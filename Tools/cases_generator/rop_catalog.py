@@ -547,6 +547,7 @@ class CReturn(enum.Enum):
     handle = "handle"            # the C type of the row's logical handle result
     int_status = "int"
     status_value = "_PyStatusValue"   # {int status; PyValue value;}
+    case_payload = "case_payload"     # {int64_t index; T payload;} (CASE_PAYLOAD_C)
 
 
 class CTest(enum.Enum):
@@ -660,6 +661,9 @@ CONVENTIONS: dict[str, Convention] = {c.name: c for c in (
           COutcome(CTest.null, _RES, (_EXC,), True)),
     # k(): the int is the position of the case among the row's cases
     Convention("case_index", CReturn.int_status, False, (), True),
+    # k(v): a struct of the position of the case and the payload of the case
+    # that has one, which comes back in the result's second word
+    Convention("case_payload", CReturn.case_payload, False, (), True),
     # A status int: 0 is success, negative raised
     _conv("int_zero_ok", CReturn.int_status,
           COutcome(CTest.zero, _RES, (), False),

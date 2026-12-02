@@ -30,6 +30,7 @@
 #include "pycore_rop_metadata.h"  // _PyRop_ArmLog
 #include "pycore_trace.h"
 #include "pycore_trace_ir.h"       // _PyTraceIR
+#include "pycore_trace_pass.h"     // _PyTraceFold_CallRow()
 #include "pycore_trace_zone.h"     // _PyTraceZone
 #include "pycore_tstate.h"        // _PyThreadStateImpl
 #include "pycore_value.h"         // PyValue
@@ -287,7 +288,9 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
         uint64_t word = v.bits;
         for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
             const _PyTraceFactInfo *info = &_PyTrace_Facts[b];
-            if (info->versioned && (_PyTrace_Ops[info->decider].eval(&word).payload & 1)) {
+            _PyTraceRet ret;
+            if (info->versioned && _PyTraceFold_CallRow(info->decider, &word, &ret) == 0 &&
+                (ret.payload & 1)) {
                 f->versioned |= UINT32_C(1) << b;
             }
         }

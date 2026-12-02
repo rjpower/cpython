@@ -434,15 +434,16 @@ hints(Scan *s)
         }
         _PyTrace_Work.steps++;
         _PyTraceCallLayout layout;
+        int to_area = info->out == _PyTRACE_OUT_AREA;
         if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, &info->csig, &layout) < 0 ||
-            info->csig.nargs != ins->nargs) {
+            info->csig.nargs != ins->nargs + to_area || info->outcomes == NULL) {
             continue;
         }
         const _PyTraceRef *operands = _PyTraceIR_Operands(ir, ins);
         for (int i = 0; i < layout.nparts; i++) {
             const _PyTraceCPart *p = &layout.args[i];
             _PyTrace_Work.queries++;
-            if (info->csig.args[p->arg].kind == _PyTRACE_C_AGG ||
+            if (p->arg >= ins->nargs || info->csig.args[p->arg].kind == _PyTRACE_C_AGG ||
                 (p->at.where != _PyTRACE_LOC_GPR && p->at.where != _PyTRACE_LOC_FPR)) {
                 continue;
             }
@@ -452,11 +453,18 @@ hints(Scan *s)
                 s->hint[v] = (int8_t)p->at.reg;
             }
         }
-        /* The payload, a copy's second result part */
-        if (_PyTraceCodegen_HasResult(ins) && layout.nresult == 2 &&
-            layout.result[1].at.where == _PyTRACE_LOC_GPR &&
-            _PyTraceCodegen_Class(ir, (_PyTraceRef)k) == _PyTRACE_GPR) {
-            s->hint[k] = (int8_t)layout.result[1].at.reg;
+        /* The result: the register of its case's payload part */
+        if (!_PyTraceCodegen_HasResult(ins) || layout.result_in_memory) {
+            continue;
+        }
+        const _PyTraceCOutcome *o = &info->outcomes[info->ncases > 1 ? _PyTraceIR_Case(ins) : 0];
+        if (o->payload <= _PyTRACE_PART_R1 && o->payload - _PyTRACE_PART_R0 < layout.nresult) {
+            _PyTraceLoc at = layout.result[o->payload - _PyTRACE_PART_R0].at;
+            int cls = at.where == _PyTRACE_LOC_FPR ? _PyTRACE_FPR : _PyTRACE_GPR;
+            if ((at.where == _PyTRACE_LOC_GPR || at.where == _PyTRACE_LOC_FPR) &&
+                _PyTraceCodegen_Class(ir, (_PyTraceRef)k) == cls) {
+                s->hint[k] = (int8_t)at.reg;
+            }
         }
     }
 }
@@ -684,18 +692,13 @@ _PyTraceAlloc_Enter(_PyTraceCodegen *c, uint32_t k)
 }
 
 void
-_PyTraceCodegen_Define(_PyTraceCodegen *c, _PyTraceRef k, _PyTraceLoc src)
+_PyTraceCodegen_Define(_PyTraceCodegen *c, _PyTraceRef k)
 {
-    int cls = _PyTraceCodegen_Class(c->ir, k);
     _PyTraceLoc l = c->cur[k];
-    if (l.where == _PyTRACE_LOC_GPR || l.where == _PyTRACE_LOC_FPR) {
-        _PyTraceTarget_Move(c, l, src, cls);
-        if (c->loc[k].where == _PyTRACE_LOC_SPILL) {
-            _PyTraceTarget_Move(c, c->loc[k], l, cls);
-        }
-        return;
+    if ((l.where == _PyTRACE_LOC_GPR || l.where == _PyTRACE_LOC_FPR) &&
+        c->loc[k].where == _PyTRACE_LOC_SPILL) {
+        _PyTraceTarget_Move(c, c->loc[k], l, _PyTraceCodegen_Class(c->ir, k));
     }
-    _PyTraceTarget_Move(c, c->loc[k], src, cls);
 }
 
 /* ---- Parallel moves ---------------------------------------------------- */

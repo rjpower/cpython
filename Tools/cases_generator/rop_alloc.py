@@ -15,7 +15,10 @@ gives every use of it an edge to a generated failure block:
 A row declared `allocates` and `raises` is mixed: its declared error case
 is its C function's one failure outcome and carries a failed allocation as
 well as its semantic errors.  A row that cannot fail does not declare
-`allocates`.
+`allocates`, unless the allocation is `allocates(absorbed)`: the C body creates
+objects (a frame object, a code's execution image) and clears its own
+MemoryError, so no case reports it and the extern's honesty scope admits the
+allocation.
 """
 
 from collections.abc import Callable
@@ -40,9 +43,11 @@ Callee = Extern | Macro
 
 
 def allocation_only(contract: Contract) -> bool:
-    """Declared `allocates`, and no effect that raises"""
+    """Declared `allocates`, and no effect that raises.  An allocation that
+    the C body absorbs (`allocates(absorbed)`) has no failure to report."""
     effects = contract.effect_set
-    return Effect.allocates in effects and not effects & RAISING
+    failing = any(e.effect is Effect.allocates and not e.absorbed for e in contract.effects)
+    return failing and not effects & RAISING
 
 
 def raised_outcomes(conv: Convention) -> list[int]:
@@ -55,6 +60,8 @@ def declaration_errors(x: Extern) -> list[str]:
     outcomes are its declared result; a row whose convention reports no
     failure cannot fail, so it does not declare `allocates`"""
     if x.c is None or Effect.allocates not in x.contract.effect_set:
+        return []
+    if all(e.absorbed for e in x.contract.effects if e.effect is Effect.allocates):
         return []
     conv = CONVENTIONS.get(x.c.convention)
     if conv is None:

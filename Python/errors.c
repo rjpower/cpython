@@ -2,6 +2,7 @@
 /* Error handling */
 
 #include "Python.h"
+#include "pycore_honesty.h"      // _PyHonesty_CHECK()
 #include "pycore_audit.h"         // _PySys_Audit()
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_ceval.h"         // _Py_ReachedRecursionLimitWithMargin()
@@ -31,6 +32,9 @@
 void
 _PyErr_SetRaisedException(PyThreadState *tstate, PyObject *exc)
 {
+    if (exc != NULL) {
+        _PyHonesty_CHECK(_PyHonesty_RAISE, "_PyErr_SetRaisedException");
+    }
     PyObject *old_exc = tstate->current_exception;
     tstate->current_exception = exc;
     Py_XDECREF(old_exc);

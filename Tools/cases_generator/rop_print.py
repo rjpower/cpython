@@ -243,7 +243,7 @@ def _freq_word(f: Freq | None, default: Freq) -> str:
 
 def effect_text(e: EffectDecl) -> str:
     return (e.effect.value + (_names(e.fields) if e.fields else "")
-            + ("(nodrain)" if e.nodrain else "")
+            + ("(nodrain)" if e.nodrain else "") + ("(absorbed)" if e.absorbed else "")
             + (f" on {_names(e.on)}" if e.on else ""))
 
 

@@ -141,13 +141,13 @@ PyAPI_FUNC(int) _PyRop_MergeKeywords(PyValueBorrow fn, PyValueBorrow dict, PyVal
  * the homes of d, a count of each.  The items are those of a tuple or list
  * that the arm holds while it publishes: a temporary source taken from its
  * home, a local source in its home (parked if a destination displaces it),
- * or hold, a count of the container (a tuple the row made, or a tuple
- * source too long for one park).  No code runs between the row and the last
+ * or hold, a count of the container as a value (a tuple the row made, or
+ * a tuple source too long for one park), or PyValue_NULL.  No code runs between the row and the last
  * write of the first park, so a list's items stay as the row found them
  * (_PyRop_PublishItems()). */
 typedef struct {
     const PyValue *items;
-    PyObject *hold;
+    PyValue hold;
     Py_ssize_t count;
 } _PyRopItems;
 
@@ -168,7 +168,7 @@ static inline Py_ALWAYS_INLINE _PyRopItems
 _PyRop_TupleSpan(PyTupleObject *t, Py_ssize_t n)
 {
     assert(PyTuple_GET_SIZE(t) == n);
-    return (_PyRopItems){_PyTuple_ITEMS(t), NULL, n};
+    return (_PyRopItems){_PyTuple_ITEMS(t), PyValue_NULL, n};
 }
 
 /* obj.ListSpan: the n items of the list, its own array, nothing held: no
@@ -177,7 +177,7 @@ static inline Py_ALWAYS_INLINE _PyRopItems
 _PyRop_ListSpan(PyListObject *l, Py_ssize_t n)
 {
     assert(PyList_GET_SIZE(l) == n);
-    return (_PyRopItems){_PyList_ITEMS(l), NULL, n};
+    return (_PyRopItems){_PyList_ITEMS(l), PyValue_NULL, n};
 }
 
 /* The items of the exact tuple of more than a park of items v, held by a
@@ -189,7 +189,7 @@ _PyRop_TupleItemsHeld(PyValueBorrow v, Py_ssize_t n)
     PyObject *seq_o = PyValue_AsKnownObjectBorrow(v);
     assert(PyTuple_CheckExact(seq_o) && PyTuple_GET_SIZE(seq_o) == n);
     assert(n > _PY_ROP_PARK);
-    return (_PyRopItems){_PyTuple_ITEMS(seq_o), Py_NewRef(seq_o), n};
+    return (_PyRopItems){_PyTuple_ITEMS(seq_o), PyValue_FromNonNumberSteal(Py_NewRef(seq_o)), n};
 }
 
 /* The rows that unpack an iterable are inline and their out-of-line parts
@@ -204,7 +204,7 @@ _PyRop_StagedItems(PyObject *staged, Py_ssize_t count, _PyRopItems *out)
         return -1;
     }
     assert(PyTuple_GET_SIZE(staged) == count);
-    *out = (_PyRopItems){_PyTuple_ITEMS(staged), staged, count};
+    *out = (_PyRopItems){_PyTuple_ITEMS(staged), PyValue_FromNonNumberSteal(staged), count};
     return 0;
 }
 
@@ -237,7 +237,7 @@ _PyRop_ListCopyItems(PyValueBorrow source, Py_ssize_t n, _PyRopItems *out)
     if (copy == NULL) {
         return PyErr_Occurred() ? -1 : 1;
     }
-    *out = (_PyRopItems){_PyTuple_ITEMS(copy), copy, n};
+    *out = (_PyRopItems){_PyTuple_ITEMS(copy), PyValue_FromNonNumberSteal(copy), n};
     return 0;
 }
 
@@ -298,7 +298,7 @@ _PyValue_RestoreLast(PyValue ref)
 PyAPI_FUNC(void) _PyRop_PublishItemsRest(_PyInterpreterFrame *frame,
                                          const _PyIRWord *head, int first,
                                          int count, int nhead, int fixed,
-                                         const PyValue *items, PyObject *hold,
+                                         const PyValue *items, PyValue hold,
                                          int i, PyValue last);
 
 /* The publish `d[] = v` of a Span<O>: item i goes to home i of d, straight
@@ -316,7 +316,7 @@ static inline Py_ALWAYS_INLINE void
 _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
 {
     assert(v->count == d->count);
-    assert(d->count <= _PY_ROP_PARK || v->hold != NULL);
+    assert(d->count <= _PY_ROP_PARK || !PyValue_IsNull(v->hold));
     PyValue *homes = d->frame->base;
     int i = 0;
     int j = d->first;
@@ -329,7 +329,7 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
             _PyRop_PublishItemsRest(d->frame, d->head, d->first, d->count,
                                     d->nhead, d->fixed, v->items, v->hold,
                                     i, old);
-            v->hold = NULL;
+            v->hold = PyValue_NULL;
             return;
         }
     }
@@ -356,12 +356,12 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
             _PyRop_PublishItemsRest(d->frame, d->head, d->first, d->count,
                                     d->nhead, d->fixed, v->items, v->hold,
                                     i, old);
-            v->hold = NULL;
+            v->hold = PyValue_NULL;
             return;
         }
     }
-    _PyObject_XDecRefDraining(v->hold);
-    v->hold = NULL;
+    _PyValue_XCloseDraining(v->hold);
+    v->hold = PyValue_NULL;
 }
 
 /* The sources of a span operand (at most four), for a call that reads them */
@@ -661,19 +661,18 @@ _PyRop_LshiftWide(int64_t a, int64_t b)
 /* float_pow returns pow(x, y) itself for a positive finite base and a finite
  * exponent unless the result overflows (OverflowError) or underflows to a
  * nonzero subnormal, where errno decides; every other case is special-cased
- * there or raises: 1, the generic arm's. */
-static inline int
-_PyRop_FloatPower(double x, double y, double *out)
+ * there or raises: case 1, the generic arm's.  Case 0 has the power. */
+static inline _PyRopCaseDouble
+_PyRop_FloatPower(double x, double y)
 {
     if (!(x > 0.0 && isfinite(x) && isfinite(y))) {
-        return 1;
+        return (_PyRopCaseDouble){1, 0.0};
     }
     double z = pow(x, y);
     if (!(z == 0.0 || isnormal(z))) {
-        return 1;
+        return (_PyRopCaseDouble){1, 0.0};
     }
-    *out = z;
-    return 0;
+    return (_PyRopCaseDouble){0, z};
 }
 
 /* Text: only the in-place add of two exact strings reaches Binary; the

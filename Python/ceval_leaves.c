@@ -1271,7 +1271,7 @@ _PyRop_RetireSources(const _PyRopSpan *span)
 Py_NO_INLINE void
 _PyRop_PublishItemsRest(_PyInterpreterFrame *frame, const _PyIRWord *head,
                         int first, int count, int nhead, int fixed,
-                        const PyValue *items, PyObject *hold, int i,
+                        const PyValue *items, PyValue hold, int i,
                         PyValue last)
 {
     _PyRopSpan d = {frame, head, first, count, nhead, fixed};
@@ -1294,7 +1294,7 @@ _PyRop_PublishItemsRest(_PyInterpreterFrame *frame, const _PyIRWord *head,
     for (int p = 0; p < parked; p++) {
         PyValue_XCLOSE(park[p]);
     }
-    Py_XDECREF(hold);
+    PyValue_XCLOSE(hold);
     /* The publish is done: the finalizers of what it displaced run */
     _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
 }

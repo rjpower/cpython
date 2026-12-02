@@ -3,5970 +3,3014 @@
 //   Python/register_ops/add.rop, Python/register_ops/attrs.rop, Python/register_ops/calls.rop, Python/register_ops/cells.rop, Python/register_ops/cleanup.rop, Python/register_ops/displays.rop, Python/register_ops/exceptions.rop, Python/register_ops/functions.rop, Python/register_ops/getattr.rop, Python/register_ops/items.rop, Python/register_ops/iteration.rop, Python/register_ops/lib/arith.rop, Python/register_ops/lib/call.rop, Python/register_ops/lib/dict.rop, Python/register_ops/lib/facts.rop, Python/register_ops/lib/fb.rop, Python/register_ops/lib/frame.rop, Python/register_ops/lib/layouts.rop, Python/register_ops/lib/obj.rop, Python/register_ops/lib/thread.rop, Python/register_ops/lib/val.rop, Python/register_ops/names.rop, Python/register_ops/namespaces.rop, Python/register_ops/numeric.rop, Python/register_ops/patterns.rop, Python/register_ops/resume.rop, Python/register_ops/suspend.rop, Python/register_ops/tests.rop, Python/register_ops/text.rop, Python/register_ops/truth.rop, Python/register_ops/values.rop
 // Do not edit!
 
-/* The structs a copy takes by value: a word per member, whose classes
- * the call's signature states (rop_trace_ops.BY_VALUE) */
+/* The structs that calls pass and return by value (rop_trace_ops.BY_VALUE,
+ * RESULT_STRUCTS) and the recipes they pass in memory */
 static_assert(sizeof(_PyTraceTestPair) == 16, "_PyTraceTestPair: not 2 words");
-static_assert(offsetof(_PyTraceTestPair, i) == 0 && sizeof(((_PyTraceTestPair *)0)->i) == 8, "_PyTraceTestPair.i: not word 0");
-static_assert(offsetof(_PyTraceTestPair, x) == 8 && sizeof(((_PyTraceTestPair *)0)->x) == 8, "_PyTraceTestPair.x: not word 1");
+static_assert(offsetof(_PyTraceTestPair, i) == 0, "_PyTraceTestPair.i: not word 0");
+static_assert(offsetof(_PyTraceTestPair, x) == 8, "_PyTraceTestPair.x: not word 1");
 static_assert(sizeof(_PyTraceTestQuad) == 32, "_PyTraceTestQuad: not 4 words");
-static_assert(offsetof(_PyTraceTestQuad, w[0]) == 0 && sizeof(((_PyTraceTestQuad *)0)->w[0]) == 8, "_PyTraceTestQuad.w[0]: not word 0");
-static_assert(offsetof(_PyTraceTestQuad, w[1]) == 8 && sizeof(((_PyTraceTestQuad *)0)->w[1]) == 8, "_PyTraceTestQuad.w[1]: not word 1");
-static_assert(offsetof(_PyTraceTestQuad, w[2]) == 16 && sizeof(((_PyTraceTestQuad *)0)->w[2]) == 8, "_PyTraceTestQuad.w[2]: not word 2");
-static_assert(offsetof(_PyTraceTestQuad, w[3]) == 24 && sizeof(((_PyTraceTestQuad *)0)->w[3]) == 8, "_PyTraceTestQuad.w[3]: not word 3");
+static_assert(offsetof(_PyTraceTestQuad, w[0]) == 0, "_PyTraceTestQuad.w[0]: not word 0");
+static_assert(offsetof(_PyTraceTestQuad, w[1]) == 8, "_PyTraceTestQuad.w[1]: not word 1");
+static_assert(offsetof(_PyTraceTestQuad, w[2]) == 16, "_PyTraceTestQuad.w[2]: not word 2");
+static_assert(offsetof(_PyTraceTestQuad, w[3]) == 24, "_PyTraceTestQuad.w[3]: not word 3");
+static_assert(sizeof(_PyStatusValue) == 16, "_PyStatusValue: not 2 words");
+static_assert(offsetof(_PyStatusValue, status) == 0, "_PyStatusValue.status: not word 0");
+static_assert(offsetof(_PyStatusValue, value) == 8, "_PyStatusValue.value: not word 1");
+static_assert(sizeof(_PyRopCaseDouble) == 16, "_PyRopCaseDouble: not 2 words");
+static_assert(offsetof(_PyRopCaseDouble, index) == 0, "_PyRopCaseDouble.index: not word 0");
+static_assert(offsetof(_PyRopCaseDouble, payload) == 8, "_PyRopCaseDouble.payload: not word 1");
+static_assert(sizeof(_PyRopItems) == 24, "_PyRopItems: not 3 words");
+static_assert(offsetof(_PyRopItems, items) == 0, "_PyRopItems.items: not word 0");
+static_assert(offsetof(_PyRopItems, hold) == 8, "_PyRopItems.hold: not word 1");
+static_assert(offsetof(_PyRopItems, count) == 16, "_PyRopItems.count: not word 2");
+static_assert(sizeof(_PyAttrRecipe) > 16 && sizeof(_PyAttrRecipe) % 8 == 0, "_PyAttrRecipe: not passed in memory as whole words");
 
-/* The out-of-line copies of the rows (rop_trace_ops.copy_lines) */
+/* The evaluation adapters (rop_trace_ops.adapter_lines) and each called
+ * op's outcomes (rop_trace_ops.row_outcomes) */
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_0(PyThreadState * a0, int64_t a1)
+static void
+_PyTraceEval_0(const uint64_t *args, uint64_t *parts)
 {
-    _PyInterpreterFrame * r = _PyThreadState_PushFrameUnchecked(a0, a1);
-    return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
+    _PyInterpreterFrame * r = _PyThreadState_PushFrameUnchecked((PyThreadState *)(uintptr_t)args[0], (int64_t)args[1]);
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_0(const uint64_t *args)
+static void
+_PyTraceEval_1(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_0((PyThreadState *)(uintptr_t)args[0], (int64_t)args[1]);
+    int64_t r = _PyTraceTest_Args7((int64_t)args[0], (int64_t)args[1], (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6]);
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_1(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6)
+static void
+_PyTraceEval_2(const uint64_t *args, uint64_t *parts)
 {
-    int64_t r = _PyTraceTest_Args7(a0, a1, a2, a3, a4, a5, a6);
-    return (_PyTraceRet){0, (uint64_t)(r)};
+    int64_t r = _PyTraceTest_Args8((int64_t)args[0], (int64_t)args[1], (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6], (int64_t)args[7]);
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_1(const uint64_t *args)
+static void
+_PyTraceEval_3(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_1((int64_t)args[0], (int64_t)args[1], (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6]);
+    double r = _PyTraceTest_Mixed((int64_t)args[0], _PyTrace_BitsDouble(args[1]), (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6], (int64_t)args[7]);
+    parts[_PyTRACE_PART_R0] = _PyTrace_DoubleBits(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_2(int64_t a0, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7)
+static void
+_PyTraceEval_4(const uint64_t *args, uint64_t *parts)
 {
-    int64_t r = _PyTraceTest_Args8(a0, a1, a2, a3, a4, a5, a6, a7);
-    return (_PyTraceRet){0, (uint64_t)(r)};
+    int64_t r = _PyTraceTest_Structs(*(const _PyTraceTestPair *)(uintptr_t)args[0], *(const _PyTraceTestQuad *)(uintptr_t)args[1], (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6], (int64_t)args[7]);
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_2(const uint64_t *args)
+static void
+_PyTraceEval_5(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_2((int64_t)args[0], (int64_t)args[1], (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6], (int64_t)args[7]);
+    bool r = _PyTraceTest_BoolDirty((int64_t)args[0]);
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_3(int64_t a0, double a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7)
+static void
+_PyTraceEval_6(const uint64_t *args, uint64_t *parts)
 {
-    double r = _PyTraceTest_Mixed(a0, a1, a2, a3, a4, a5, a6, a7);
-    return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
+    bool r = _PyTraceTest_BoolDirty((int64_t)args[0]);
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_3(const uint64_t *args)
+static void
+_PyTraceEval_7(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_3((int64_t)args[0], _PyTrace_BitsDouble(args[1]), (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6], (int64_t)args[7]);
+    int64_t r = _PyTraceTest_Dishonest((int64_t)args[0]);
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_4(_PyTraceTestPair a0, _PyTraceTestQuad a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7)
+static void
+_PyTraceEval_8(const uint64_t *args, uint64_t *parts)
 {
-    int64_t r = _PyTraceTest_Structs(a0, a1, a2, a3, a4, a5, a6, a7);
-    return (_PyTraceRet){0, (uint64_t)(r)};
+    static_assert(sizeof(int64_t) <= 3 * sizeof(uint64_t), "int64_t: over the result area");
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.AddChecked", _PyValue_AddCheckedScaled((int64_t)args[0], (int64_t)args[1], (int64_t *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_4(const uint64_t *args)
+static void
+_PyTraceEval_9(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_4(*(const _PyTraceTestPair *)(uintptr_t)args[0], *(const _PyTraceTestQuad *)(uintptr_t)args[1], (int64_t)args[2], (int64_t)args[3], (int64_t)args[4], (int64_t)args[5], (int64_t)args[6], (int64_t)args[7]);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxI64", _PyValue_BoxInt64((int64_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_5(int64_t a0, int64_t a1)
+static void
+_PyTraceEval_10(const uint64_t *args, uint64_t *parts)
 {
-    int64_t o;
-    bool r = _PyValue_AddCheckedScaled(a0, a1, &o);
-    if (!r) {
-        return (_PyTraceRet){0, (uint64_t)(o)};
-    }
-    if (r) {
-        return (_PyTraceRet){1, (uint64_t)(o)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "arith.BinaryOpValue", _PyEval_value_binary_op((uint32_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_5(const uint64_t *args)
+static void
+_PyTraceEval_11(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_5((int64_t)args[0], (int64_t)args[1]);
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.AddDoubles", _PyRop_AddDoubles(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1])));
+    parts[_PyTRACE_PART_R0] = _PyTrace_DoubleBits(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_6(int64_t a0)
+static void
+_PyTraceEval_12(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyValue_BoxInt64(a0);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "arith.RunExtension", _PyRop_RunExtension((const _PyFbBinary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_6(const uint64_t *args)
+static void
+_PyTraceEval_13(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_6((int64_t)args[0]);
+    int r = _PyRop_Extern(0, "obj.ValueSetattr", _PyRop_SetAttr((PyValueBorrow){args[0]}, (PyObject *)(uintptr_t)args[1], (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_7(uint32_t a0, PyValueBorrow a1, PyValueBorrow a2)
+static void
+_PyTraceEval_14(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyEval_value_binary_op(a0, a1, a2);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "obj.ValueDelattr", _PyRop_DelAttr((PyValueBorrow){args[0]}, (PyObject *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_7(const uint64_t *args)
+static void
+_PyTraceEval_15(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_7((uint32_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
+    parts[_PyTRACE_PART_SLOT] = args[4];
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifySetattr", _PyAttr_ClassifySetAttr((PyValueBorrow){args[0]}, (_PyInstr *)(uintptr_t)args[1], (_PyFbAttr *)(uintptr_t)args[2], (PyObject *)(uintptr_t)args[3], (_PyAttrRecipe *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_8(double a0, double a1)
+static void
+_PyTraceEval_16(const uint64_t *args, uint64_t *parts)
 {
-    double r = _PyRop_AddDoubles(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ShapeTransitionMissing", _PyAttr_ShapeTransitionMissing((PyObject *)(uintptr_t)args[0], *(const _PyAttrRecipe *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_8(const uint64_t *args)
+static void
+_PyTraceEval_17(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_8(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1]));
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AppendValuesSlot", _PyAttr_AppendValuesSlot((PyValueBorrow){args[0]}, *(const _PyAttrRecipe *)(uintptr_t)args[1]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_9(const _PyFbBinary * a0, PyValueBorrow a1, PyValueBorrow a2)
+static void
+_PyTraceEval_18(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_RunExtension((void *)a0, a1, a2);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    static_assert(sizeof(PyValue) <= 3 * sizeof(uint64_t), "PyValue: over the result area");
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.StoreHintedLocked", _PyRop_StoreHintedLocked((PyValueBorrow){args[0]}, (PyObject *)(uintptr_t)args[1], *(const _PyAttrRecipe *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValue *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_9(const uint64_t *args)
+static void
+_PyTraceEval_19(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_9((const _PyFbBinary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AppendShapeSlot", _PyAttr_AppendShapeSlot((PyValueBorrow){args[0]}, *(const _PyAttrRecipe *)(uintptr_t)args[1]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_10(PyValueBorrow a0, PyObject * a1, PyValueBorrow a2)
+static void
+_PyTraceEval_20(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_SetAttr(a0, (void *)a1, a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookup", _PyRop_SuperLookup((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_10(const uint64_t *args)
+static void
+_PyTraceEval_21(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_10((PyValueBorrow){args[0]}, (PyObject *)(uintptr_t)args[1], (PyValueBorrow){args[2]});
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookupObserved", _PyRop_SuperLookupObserved((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_11(PyValueBorrow a0, PyObject * a1)
+static void
+_PyTraceEval_22(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_DelAttr(a0, (void *)a1);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookupExplicit", _PyRop_SuperLookupExplicit((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_11(const uint64_t *args)
+static void
+_PyTraceEval_23(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_11((PyValueBorrow){args[0]}, (PyObject *)(uintptr_t)args[1]);
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookupExplicitObserved", _PyRop_SuperLookupExplicitObserved((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_12(PyValueBorrow a0, _PyInstr * a1, _PyFbAttr * a2, PyObject * a3, _PyAttrRecipe *out_slot)
+static void
+_PyTraceEval_24(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyAttr_ClassifySetAttr(a0, (void *)a1, (void *)a2, (void *)a3, out_slot);
-    return (_PyTraceRet){(int64_t)r, (uint64_t)(uintptr_t)out_slot};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.SuperBuiltinReady", _PyRop_SuperBuiltinReady((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_12(const uint64_t *args)
+static void
+_PyTraceEval_25(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_12((PyValueBorrow){args[0]}, (_PyInstr *)(uintptr_t)args[1], (_PyFbAttr *)(uintptr_t)args[2], (PyObject *)(uintptr_t)args[3], (_PyAttrRecipe *)(uintptr_t)args[4]);
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookupBuiltin", _PyRop_SuperLookupBuiltin((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}, (PyObject *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_13(PyObject * a0, const _PyAttrRecipe *a1)
+static void
+_PyTraceEval_26(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyAttr_ShapeTransitionMissing((void *)a0, *a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifySuper", _PyRop_ClassifySuper((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (_PyInstr *)(uintptr_t)args[2], (const _PyFbUnary *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_13(const uint64_t *args)
+static void
+_PyTraceEval_27(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_13((PyObject *)(uintptr_t)args[0], (const _PyAttrRecipe *)(uintptr_t)args[1]);
+    parts[_PyTRACE_PART_SLOT] = args[7];
+    PyValue r = _PyRop_Extern(0, "obj.SuperMethod", _PyRop_SuperMethod((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6], (PyValue *)(uintptr_t)args[7]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_14(PyValueBorrow a0, const _PyAttrRecipe *a1)
+static void
+_PyTraceEval_28(const uint64_t *args, uint64_t *parts)
 {
-    _PyAttr_AppendValuesSlot(a0, *a1);
-    return (_PyTraceRet){0, 0};
+    parts[_PyTRACE_PART_SLOT] = args[7];
+    PyValue r = _PyRop_Extern(0, "obj.SuperMethodObserved", _PyRop_SuperMethodObserved((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6], (PyValue *)(uintptr_t)args[7]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_14(const uint64_t *args)
+static void
+_PyTraceEval_29(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_14((PyValueBorrow){args[0]}, (const _PyAttrRecipe *)(uintptr_t)args[1]);
+    parts[_PyTRACE_PART_SLOT] = args[7];
+    PyValue r = _PyRop_Extern(0, "obj.SuperMethodExplicit", _PyRop_SuperMethodExplicit((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6], (PyValue *)(uintptr_t)args[7]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_15(PyValueBorrow a0, PyObject * a1, const _PyAttrRecipe *a2, PyValueBorrow a3)
+static void
+_PyTraceEval_30(const uint64_t *args, uint64_t *parts)
 {
-    PyValue o;
-    bool r = _PyRop_StoreHintedLocked(a0, (void *)a1, *a2, a3, &o);
-    if (r) {
-        return (_PyTraceRet){0, (uint64_t)(o).bits};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    parts[_PyTRACE_PART_SLOT] = args[7];
+    PyValue r = _PyRop_Extern(0, "obj.SuperMethodExplicitObserved", _PyRop_SuperMethodExplicitObserved((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6], (PyValue *)(uintptr_t)args[7]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_15(const uint64_t *args)
+static void
+_PyTraceEval_31(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_15((PyValueBorrow){args[0]}, (PyObject *)(uintptr_t)args[1], (const _PyAttrRecipe *)(uintptr_t)args[2], (PyValueBorrow){args[3]});
+    parts[_PyTRACE_PART_SLOT] = args[4];
+    PyValue r = _PyRop_Extern(0, "obj.SuperLookupBuiltinMethod", _PyRop_SuperLookupBuiltinMethod((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}, (PyObject *)(uintptr_t)args[3], (PyValue *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_16(PyValueBorrow a0, const _PyAttrRecipe *a1)
+static void
+_PyTraceEval_32(const uint64_t *args, uint64_t *parts)
 {
-    _PyAttr_AppendShapeSlot(a0, *a1);
-    return (_PyTraceRet){0, 0};
+    parts[_PyTRACE_PART_SLOT] = args[2];
+    PyValue r = _PyRop_Extern(0, "obj.ValueLookupSpecial", _PyRop_LookupSpecial((PyValueBorrow){args[0]}, (uint32_t)args[1], (PyValue *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_16(const uint64_t *args)
+static void
+_PyTraceEval_33(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_16((PyValueBorrow){args[0]}, (const _PyAttrRecipe *)(uintptr_t)args[1]);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.RecordCallTarget", _PyRop_RecordCallTarget((PyValueBorrow){args[0]}, (_PyFbCall *)(uintptr_t)args[1]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_17(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6)
+static void
+_PyTraceEval_34(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_SuperLookup((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.FrameExecInit", _PyRop_FrameExecInit((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyFbCallee *)(uintptr_t)args[1]));
 }
 
-static _PyTraceRet
-_PyTraceEval_17(const uint64_t *args)
+static void
+_PyTraceEval_35(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_17((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6]);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.ReleaseCallable", _PyRop_ReleaseCallable((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValue *)(uintptr_t)args[1], (const _PyIRWord *)(uintptr_t)args[2]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_18(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6)
+static void
+_PyTraceEval_36(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_SuperLookupObserved((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.InitFrameReady", _PyRop_InitFrameReady((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_18(const uint64_t *args)
+static void
+_PyTraceEval_37(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_18((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6]);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushInit", _PyRop_PushInit((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_19(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6)
+static void
+_PyTraceEval_38(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_SuperLookupExplicit((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "call.NewGenerator", _PyRop_NewGenerator((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_19(const uint64_t *args)
+static void
+_PyTraceEval_39(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_19((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTarget", _PyRop_PythonTarget((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_20(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6)
+static void
+_PyTraceEval_40(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_SuperLookupExplicitObserved((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPython", _PyRop_PushPython((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_20(const uint64_t *args)
+static void
+_PyTraceEval_41(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_20((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6]);
+    PyValue r = _PyRop_Extern(0, "call.Native", _PyRop_CallNative((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_21(PyValueBorrow a0, PyValueBorrow a1)
+static void
+_PyTraceEval_42(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_SuperBuiltinReady(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValue *)(uintptr_t)args[1], (const _PyIRWord *)(uintptr_t)args[2]));
 }
 
-static _PyTraceRet
-_PyTraceEval_21(const uint64_t *args)
+static void
+_PyTraceEval_43(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_21((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
+    int r = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_22(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2, PyObject * a3)
+static void
+_PyTraceEval_44(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_SuperLookupBuiltin(a0, a1, a2, (void *)a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "call.Event", _PyRop_CallEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (const _PyIRWord *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_22(const uint64_t *args)
+static void
+_PyTraceEval_45(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_22((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}, (PyObject *)(uintptr_t)args[3]);
+    PyValue r = _PyRop_Extern(0, "frame.ReturnEvent", _PyRop_ReturnEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValue){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_23(PyValueBorrow a0, PyValueBorrow a1, _PyInstr * a2, const _PyFbUnary * a3)
+static void
+_PyTraceEval_46(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_ClassifySuper(a0, a1, (void *)a2, (void *)a3);
-    return (_PyTraceRet){(int64_t)r, 0};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.GeneratorFrame", _PyRop_GeneratorFrame((_PyInterpreterFrame *)(uintptr_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_23(const uint64_t *args)
+static void
+_PyTraceEval_47(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_23((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (_PyInstr *)(uintptr_t)args[2], (const _PyFbUnary *)(uintptr_t)args[3]);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "call.Classify", _PyRop_ClassifyCall((_PyInstr *)(uintptr_t)args[0], (_PyFbCall *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_24(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6, uint64_t *out_slot)
+static void
+_PyTraceEval_48(const uint64_t *args, uint64_t *parts)
 {
-    PyValue o;
-    PyValue r = _PyRop_SuperMethod((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6, &o);
-    if ((r).bits != 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.RecursionClear", _PyRop_RecursionClear((PyThreadState *)(uintptr_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_24(const uint64_t *args)
+static void
+_PyTraceEval_49(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_24((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6], (uint64_t *)(uintptr_t)args[7]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsType", _PyRop_CalleeIsType((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_25(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6, uint64_t *out_slot)
+static void
+_PyTraceEval_50(const uint64_t *args, uint64_t *parts)
 {
-    PyValue o;
-    PyValue r = _PyRop_SuperMethodObserved((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6, &o);
-    if ((r).bits != 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsStr", _PyRop_CalleeIsStr((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_25(const uint64_t *args)
+static void
+_PyTraceEval_51(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_25((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6], (uint64_t *)(uintptr_t)args[7]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsTuple", _PyRop_CalleeIsTuple((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_26(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6, uint64_t *out_slot)
+static void
+_PyTraceEval_52(const uint64_t *args, uint64_t *parts)
 {
-    PyValue o;
-    PyValue r = _PyRop_SuperMethodExplicit((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6, &o);
-    if ((r).bits != 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsLen", _PyRop_CalleeIsLen((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_26(const uint64_t *args)
+static void
+_PyTraceEval_53(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_26((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6], (uint64_t *)(uintptr_t)args[7]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsIsinstance", _PyRop_CalleeIsIsinstance((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_27(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValueBorrow a4, PyValueBorrow a5, PyObject * a6, uint64_t *out_slot)
+static void
+_PyTraceEval_54(const uint64_t *args, uint64_t *parts)
 {
-    PyValue o;
-    PyValue r = _PyRop_SuperMethodExplicitObserved((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6, &o);
-    if ((r).bits != 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.CalleeIsListAppend", _PyRop_CalleeIsListAppend((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_27(const uint64_t *args)
+static void
+_PyTraceEval_55(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_27((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValueBorrow){args[5]}, (PyObject *)(uintptr_t)args[6], (uint64_t *)(uintptr_t)args[7]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsBuiltinClass", _PyRop_BuiltinClass((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_28(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2, PyObject * a3, uint64_t *out_slot)
+static void
+_PyTraceEval_56(const uint64_t *args, uint64_t *parts)
 {
-    PyValue o;
-    PyValue r = _PyRop_SuperLookupBuiltinMethod(a0, a1, a2, (void *)a3, &o);
-    if ((r).bits != 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsBuiltinO", _PyRop_BuiltinOCallable((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_28(const uint64_t *args)
+static void
+_PyTraceEval_57(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_28((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}, (PyObject *)(uintptr_t)args[3], (uint64_t *)(uintptr_t)args[4]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsBuiltinFast", _PyRop_BuiltinFastCallable((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_29(PyValueBorrow a0, uint32_t a1, uint64_t *out_slot)
+static void
+_PyTraceEval_58(const uint64_t *args, uint64_t *parts)
 {
-    PyValue o;
-    PyValue r = _PyRop_LookupSpecial(a0, a1, &o);
-    if ((r).bits != 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsBuiltinFastKeywords", _PyRop_BuiltinFastKeywordsCallable((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_29(const uint64_t *args)
+static void
+_PyTraceEval_59(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_29((PyValueBorrow){args[0]}, (uint32_t)args[1], (uint64_t *)(uintptr_t)args[2]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsDescriptorO", _PyRop_DescriptorOCallable((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_30(PyValueBorrow a0, _PyFbCall * a1)
+static void
+_PyTraceEval_60(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_RecordCallTarget(a0, (void *)a1);
-    return (_PyTraceRet){0, 0};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsDescriptorNoargs", _PyRop_DescriptorNoargsCallable((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_30(const uint64_t *args)
+static void
+_PyTraceEval_61(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_30((PyValueBorrow){args[0]}, (_PyFbCall *)(uintptr_t)args[1]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsDescriptorFast", _PyRop_DescriptorFastCallable((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_31(_PyInterpreterFrame * a0, _PyFbCallee * a1)
+static void
+_PyTraceEval_62(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_FrameExecInit((void *)a0, (void *)a1);
-    return (_PyTraceRet){0, 0};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.IsDescriptorFastKeywords", _PyRop_DescriptorFastKeywordsCallable((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_31(const uint64_t *args)
+static void
+_PyTraceEval_63(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_31((_PyInterpreterFrame *)(uintptr_t)args[0], (_PyFbCallee *)(uintptr_t)args[1]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.ListReceiver", _PyRop_ListReceiver((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyIRWord *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_32(_PyInterpreterFrame * a0, PyValue * a1, const _PyIRWord * a2)
+static void
+_PyTraceEval_64(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_ReleaseCallable((void *)a0, (void *)a1, (void *)a2);
-    return (_PyTraceRet){0, 0};
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.Type1", _PyRop_CallType1((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_32(const uint64_t *args)
+static void
+_PyTraceEval_65(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_32((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValue *)(uintptr_t)args[1], (const _PyIRWord *)(uintptr_t)args[2]);
+    PyValue r = _PyRop_Extern(0, "call.Str1", _PyRop_CallStr1((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_33(PyThreadState * a0, PyValueBorrow a1)
+static void
+_PyTraceEval_66(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_InitFrameReady((void *)a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "call.Tuple1", _PyRop_CallTuple1((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_33(const uint64_t *args)
+static void
+_PyTraceEval_67(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_33((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
+    PyValue r = _PyRop_Extern(0, "call.Len", _PyRop_CallLen((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_34(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_68(const uint64_t *args, uint64_t *parts)
 {
-    _PyInterpreterFrame * r = _PyRop_PushInit((void *)a0, (void *)a1, (void *)a2, (void *)a3);
-    if (r != NULL) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    if (r == NULL) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "call.Isinstance", _PyRop_CallIsinstance((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_34(const uint64_t *args)
+static void
+_PyTraceEval_69(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_34((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (const _PyIRWord *)(uintptr_t)args[3]);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "call.ListAppend", _PyRop_CallListAppend((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyIRWord *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_35(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_70(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_NewGenerator((void *)a0, (void *)a1, (void *)a2, (void *)a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "call.BuiltinO", _PyRop_CallBuiltinO((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_35(const uint64_t *args)
+static void
+_PyTraceEval_71(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_35((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (const _PyIRWord *)(uintptr_t)args[3]);
+    PyValue r = _PyRop_Extern(0, "call.BuiltinValues", _PyRop_CallBuiltinValues((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_36(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_72(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_PythonTarget((void *)a0, (void *)a1, a2, (void *)a3);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "call.ClassValues", _PyRop_CallClassValues((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_36(const uint64_t *args)
+static void
+_PyTraceEval_73(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_36((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    PyValue r = _PyRop_Extern(0, "call.DescriptorValues", _PyRop_CallDescriptorValues((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_37(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_74(const uint64_t *args, uint64_t *parts)
 {
-    _PyInterpreterFrame * r = _PyRop_PushPython((void *)a0, (void *)a1, (void *)a2, (void *)a3);
-    if (r != NULL) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    if (r == NULL) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "call.DescriptorO", _PyRop_CallDescriptorO((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_37(const uint64_t *args)
+static void
+_PyTraceEval_75(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_37((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (const _PyIRWord *)(uintptr_t)args[3]);
+    PyValue r = _PyRop_Extern(0, "call.DescriptorNoargs", _PyRop_CallDescriptorNoargs((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_38(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_76(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallNative((void *)a0, (void *)a1, a2, (void *)a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyRop_Extern(_PyHonesty_PYTHON, "call.InitResultError", _PyRop_InitResultError((PyValueBorrow){args[0]}));
 }
 
-static _PyTraceRet
-_PyTraceEval_38(const uint64_t *args)
+static void
+_PyTraceEval_77(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_38((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_39(_PyInterpreterFrame * a0, PyValue * a1, const _PyIRWord * a2)
+static void
+_PyTraceEval_78(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_RetireFailedArgs((void *)a0, (void *)a1, (void *)a2);
-    return (_PyTraceRet){0, 0};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.Unobserved", _PyRop_FrameUnobserved((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_39(const uint64_t *args)
+static void
+_PyTraceEval_79(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_39((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValue *)(uintptr_t)args[1], (const _PyIRWord *)(uintptr_t)args[2]);
+    _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending((PyThreadState *)(uintptr_t)args[0]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_40(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
+static void
+_PyTraceEval_80(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_EndPoll((void *)a0, (void *)a1, (void *)a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireFrameEmpty", _PyRop_RetireFrameEmpty((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]));
 }
 
-static _PyTraceRet
-_PyTraceEval_40(const uint64_t *args)
+static void
+_PyTraceEval_81(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_40((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.LeaveActivation", _PyRop_LeaveActivation((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_41(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, const _PyIRWord * a4)
+static void
+_PyTraceEval_82(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_CallEvent((void *)a0, (void *)a1, (void *)a2, a3, (void *)a4);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_41(const uint64_t *args)
+static void
+_PyTraceEval_83(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_41((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (const _PyIRWord *)(uintptr_t)args[4]);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonHeld", _PyRop_PushPythonHeld((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (PyValue){args[3]}, (const _PyIRWord *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_42(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValue a3)
+static void
+_PyTraceEval_84(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_ReturnEvent((void *)a0, (void *)a1, (void *)a2, a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "call.NativeObservedHeld", _PyRop_CallNativeObservedHeld((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValue){args[3]}, (const _PyIRWord *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_42(const uint64_t *args)
+static void
+_PyTraceEval_85(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_42((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValue){args[3]});
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedHeld", _PyRop_RetireFailedHeld((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValue *)(uintptr_t)args[1], (PyValue){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_43(_PyInterpreterFrame * a0)
+static void
+_PyTraceEval_86(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_GeneratorFrame((void *)a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.HoldKwargs", _PyRop_HoldKwargs((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyIRWord *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_43(const uint64_t *args)
+static void
+_PyTraceEval_87(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_43((_PyInterpreterFrame *)(uintptr_t)args[0]);
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedHeldEx", _PyRop_RetireFailedHeldEx((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValue *)(uintptr_t)args[1], (PyValue){args[2]}, (PyValue){args[3]}, (const _PyIRWord *)(uintptr_t)args[4]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_44(_PyInstr * a0, _PyFbCall * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_88(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_ClassifyCall((void *)a0, (void *)a1, a2, (void *)a3);
-    return (_PyTraceRet){(int64_t)r, 0};
+    PyValue r = _PyRop_Extern(0, "call.StarTuple", _PyRop_StarTuple((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_44(const uint64_t *args)
+static void
+_PyTraceEval_89(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_44((_PyInstr *)(uintptr_t)args[0], (_PyFbCall *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    _PyInterpreterFrame * r = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (PyValue){args[3]}, (PyValue){args[4]}, (PyValue){args[5]}, (const _PyIRWord *)(uintptr_t)args[6], (const _PyFbCall *)(uintptr_t)args[7]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_45(PyThreadState * a0)
+static void
+_PyTraceEval_90(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_RecursionClear((void *)a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "call.NativeEx", _PyRop_CallNativeEx((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (PyValue){args[3]}, (PyValue){args[4]}, (const _PyIRWord *)(uintptr_t)args[5]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_45(const uint64_t *args)
+static void
+_PyTraceEval_91(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_45((PyThreadState *)(uintptr_t)args[0]);
+    PyValue r = _PyRop_Extern(0, "call.EventEx", _PyRop_CallEventEx((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValue){args[3]}, (PyValue){args[4]}, (const _PyIRWord *)(uintptr_t)args[5]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_46(PyValueBorrow a0)
+static void
+_PyTraceEval_92(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_CalleeIsType(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "call.NativeObservedEx", _PyRop_CallNativeObservedEx((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValue){args[3]}, (PyValue){args[4]}, (PyValue){args[5]}, (const _PyIRWord *)(uintptr_t)args[6]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_46(const uint64_t *args)
+static void
+_PyTraceEval_93(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_46((PyValueBorrow){args[0]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.KwargsPending", _PyRop_KwargsPending((_PyInterpreterFrame *)(uintptr_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_47(PyValueBorrow a0)
+static void
+_PyTraceEval_94(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_CalleeIsStr(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "call.NewKwargs", _PyRop_NewKwargs((_PyInterpreterFrame *)(uintptr_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_47(const uint64_t *args)
+static void
+_PyTraceEval_95(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_47((PyValueBorrow){args[0]});
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.ClassifyKw", _PyRop_ClassifyCallKw((_PyInstr *)(uintptr_t)args[0], (_PyFbCall *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_48(PyValueBorrow a0)
+static void
+_PyTraceEval_96(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_CalleeIsTuple(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PlanFits", _PyRop_PlanFits((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3], (const _PyFbCall *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_48(const uint64_t *args)
+static void
+_PyTraceEval_97(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_48((PyValueBorrow){args[0]});
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPlan", _PyRop_PushPlan((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (const _PyIRWord *)(uintptr_t)args[3], (const _PyFbCall *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_49(PyThreadState * a0, PyValueBorrow a1)
+static void
+_PyTraceEval_98(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_CalleeIsLen((void *)a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.NotPythonCallable", _PyRop_NotPythonCallable((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_49(const uint64_t *args)
+static void
+_PyTraceEval_99(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_49((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
+    PyValue r = _PyRop_Extern(0, "call.PlanGenerator", _PyRop_PlanGenerator((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (const _PyIRWord *)(uintptr_t)args[3], (const _PyFbCall *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_50(PyThreadState * a0, PyValueBorrow a1)
+static void
+_PyTraceEval_100(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_CalleeIsIsinstance((void *)a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PyCallableEx", _PyRop_PyCallableEx((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_50(const uint64_t *args)
+static void
+_PyTraceEval_101(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_50((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.NotPyCallableEx", _PyRop_NotPyCallableEx((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_51(PyThreadState * a0, PyValueBorrow a1)
+static void
+_PyTraceEval_102(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_CalleeIsListAppend((void *)a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.ClassifyEx", _PyRop_ClassifyCallEx((_PyInstr *)(uintptr_t)args[0], (_PyFbCall *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_51(const uint64_t *args)
+static void
+_PyTraceEval_103(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_51((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.MakeCell", _PyRop_MakeCell((PyValue){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_52(PyValueBorrow a0)
+static void
+_PyTraceEval_104(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_BuiltinClass(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    static_assert(sizeof(PyValue) <= 3 * sizeof(uint64_t), "PyValue: over the result area");
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellGet", _PyRop_CellGet((PyValueBorrow){args[0]}, (PyValue *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_52(const uint64_t *args)
+static void
+_PyTraceEval_105(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_52((PyValueBorrow){args[0]});
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellSwap", _PyRop_CellSwap((PyValueBorrow){args[0]}, (PyValue){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_53(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
+static void
+_PyTraceEval_106(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_BuiltinOCallable((void *)a0, a1, (void *)a2);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CellEmpty", _PyRop_CellEmpty((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_53(const uint64_t *args)
+static void
+_PyTraceEval_107(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_53((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]);
+    _PyRop_Extern(_PyHonesty_PYTHON, "frame.UnboundCell", _PyRop_UnboundCell((_PyInterpreterFrame *)(uintptr_t)args[0], (uint16_t)args[1]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_54(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
+static void
+_PyTraceEval_108(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_BuiltinFastCallable((void *)a0, a1, (void *)a2);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    _PyStatusValue r = _PyRop_Extern(0, "obj.LoadFromDictCell", _PyRop_LoadFromDictCell((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (uint16_t)args[3]));
+    parts[0] = (uint64_t)(r.status);
+    parts[1] = (uint64_t)(r.value).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_54(const uint64_t *args)
+static void
+_PyTraceEval_109(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_54((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.IsStopIteration", _PyRop_IsStopIteration((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_55(PyValueBorrow a0)
+static void
+_PyTraceEval_110(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_BuiltinFastKeywordsCallable(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.StopIterationValue", _PyRop_StopIterationValue((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_55(const uint64_t *args)
+static void
+_PyTraceEval_111(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_55((PyValueBorrow){args[0]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.IsStopAsyncIteration", _PyRop_IsStopAsyncIteration((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_56(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
+static void
+_PyTraceEval_112(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_DescriptorOCallable((void *)a0, a1, (void *)a2);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "frame.EndAsyncForEvent", _PyRop_EndAsyncForEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_56(const uint64_t *args)
+static void
+_PyTraceEval_113(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_56((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]);
+    PyValue r = _PyRop_Extern(0, "frame.WithExitCall", _PyRop_WithExitCall((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_57(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
+static void
+_PyTraceEval_114(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_DescriptorNoargsCallable((void *)a0, a1, (void *)a2);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "frame.WithExitBound", _PyRop_WithExitBound((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_57(const uint64_t *args)
+static void
+_PyTraceEval_115(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_57((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]);
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.TupleTrack", _PyRop_TupleTrack((PyTupleObject *)(uintptr_t)args[0]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_58(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
+static void
+_PyTraceEval_116(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_DescriptorFastCallable((void *)a0, a1, (void *)a2);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "obj.SetAdd", _PyRop_SetAdd((PyValueBorrow){args[0]}, (PyValue){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_58(const uint64_t *args)
+static void
+_PyTraceEval_117(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_58((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]);
+    int r = _PyRop_Extern(0, "obj.DictPut", _PyRop_DictPut((PyValueBorrow){args[0]}, (PyValue){args[1]}, (PyValue){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_59(_PyInterpreterFrame * a0, PyValueBorrow a1, const _PyIRWord * a2)
+static void
+_PyTraceEval_118(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_DescriptorFastKeywordsCallable((void *)a0, a1, (void *)a2);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "obj.ListExtend", _PyRop_ListExtend((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_59(const uint64_t *args)
+static void
+_PyTraceEval_119(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_59((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (const _PyIRWord *)(uintptr_t)args[2]);
+    int r = _PyRop_Extern(0, "obj.SetUnion", _PyRop_SetUnion((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_60(_PyInterpreterFrame * a0, const _PyIRWord * a1)
+static void
+_PyTraceEval_120(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_ListReceiver((void *)a0, (void *)a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "obj.DictOverlay", _PyRop_DictOverlay((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_60(const uint64_t *args)
+static void
+_PyTraceEval_121(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_60((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyIRWord *)(uintptr_t)args[1]);
+    int r = _PyRop_Extern(0, "obj.MergeUnique", _PyRop_MergeKeywords((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_61(PyValueBorrow a0)
+static void
+_PyTraceEval_122(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallType1(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
+    static_assert(sizeof(_PyRopItems) <= 3 * sizeof(uint64_t), "_PyRopItems: over the result area");
+    int r = _PyRop_Extern(0, "obj.UnpackIterable", _PyRop_UnpackIterable((PyValueBorrow){args[0]}, (Py_ssize_t)args[1], (_PyRopItems *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_61(const uint64_t *args)
+static void
+_PyTraceEval_123(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_61((PyValueBorrow){args[0]});
+    _PyRopItems r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.TupleSpan", _PyRop_TupleSpan((PyTupleObject *)(uintptr_t)args[0], (Py_ssize_t)args[1]));
+    memcpy(&parts[_PyTRACE_PART_M0], &r, sizeof(r));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_62(PyValueBorrow a0)
+static void
+_PyTraceEval_124(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallStr1(a0);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyRopItems r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ListSpan", _PyRop_ListSpan((PyListObject *)(uintptr_t)args[0], (Py_ssize_t)args[1]));
+    memcpy(&parts[_PyTRACE_PART_M0], &r, sizeof(r));
 }
 
-static _PyTraceRet
-_PyTraceEval_62(const uint64_t *args)
+static void
+_PyTraceEval_125(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_62((PyValueBorrow){args[0]});
+    _PyRopItems r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.TupleItemsHeld", _PyRop_TupleItemsHeld((PyValueBorrow){args[0]}, (Py_ssize_t)args[1]));
+    memcpy(&parts[_PyTRACE_PART_M0], &r, sizeof(r));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_63(PyValueBorrow a0)
+static void
+_PyTraceEval_126(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallTuple1(a0);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    static_assert(sizeof(_PyRopItems) <= 3 * sizeof(uint64_t), "_PyRopItems: over the result area");
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListCopyItems", _PyRop_ListCopyItems((PyValueBorrow){args[0]}, (Py_ssize_t)args[1], (_PyRopItems *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_63(const uint64_t *args)
+static void
+_PyTraceEval_127(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_63((PyValueBorrow){args[0]});
+    static_assert(sizeof(_PyRopItems) <= 3 * sizeof(uint64_t), "_PyRopItems: over the result area");
+    int r = _PyRop_Extern(0, "obj.UnpackStar", _PyRop_UnpackStar((PyValueBorrow){args[0]}, (uint16_t)args[1], (_PyRopItems *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_64(PyValueBorrow a0)
+static void
+_PyTraceEval_128(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallLen(a0);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyRop_Extern(0, "frame.ReraisePending", _PyRop_ReraisePending((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]));
 }
 
-static _PyTraceRet
-_PyTraceEval_64(const uint64_t *args)
+static void
+_PyTraceEval_129(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_64((PyValueBorrow){args[0]});
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SetOrigin", _PyRop_SetOrigin((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_65(PyValueBorrow a0, PyValueBorrow a1)
+static void
+_PyTraceEval_130(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallIsinstance(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedOperand", _PyRop_RetireFailedOperand((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValue *)(uintptr_t)args[1]));
 }
 
-static _PyTraceRet
-_PyTraceEval_65(const uint64_t *args)
+static void
+_PyTraceEval_131(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_65((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.SwapHandled", _PyRop_SwapHandled((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_66(_PyInterpreterFrame * a0, const _PyIRWord * a1)
+static void
+_PyTraceEval_132(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallListAppend((void *)a0, (void *)a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyRop_Extern(0, "obj.RestoreHandled", _PyRop_RestoreHandled((PyThreadState *)(uintptr_t)args[0], (PyValue){args[1]}));
 }
 
-static _PyTraceRet
-_PyTraceEval_66(const uint64_t *args)
+static void
+_PyTraceEval_133(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_66((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyIRWord *)(uintptr_t)args[1]);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.CheckExceptType", _PyRop_CheckExceptType((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_67(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_134(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallBuiltinO((void *)a0, (void *)a1, a2, (void *)a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExceptionMatches", _PyRop_ExceptionMatches((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_67(const uint64_t *args)
+static void
+_PyTraceEval_135(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_67((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.CheckExceptStarType", _PyRop_CheckExceptStarType((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_68(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_136(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallBuiltinValues((void *)a0, (void *)a1, a2, (void *)a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    parts[_PyTRACE_PART_SLOT] = args[4];
+    PyValue r = _PyRop_Extern(0, "obj.GroupMatch", _PyRop_GroupMatch((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (PyValue){args[3]}, (PyValue *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_68(const uint64_t *args)
+static void
+_PyTraceEval_137(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_68((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    PyValue r = _PyRop_Extern(0, "obj.IntrinsicUnary", _PyRop_IntrinsicUnary((PyThreadState *)(uintptr_t)args[0], (uint32_t)args[1], (PyValue){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_69(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_138(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallClassValues((void *)a0, (void *)a1, a2, (void *)a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "obj.IntrinsicImportStar", _PyRop_IntrinsicImportStar((PyThreadState *)(uintptr_t)args[0], (PyValue){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_69(const uint64_t *args)
+static void
+_PyTraceEval_139(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_69((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    PyValue r = _PyRop_Extern(0, "obj.IntrinsicStopiteration", _PyRop_IntrinsicStopIteration((PyThreadState *)(uintptr_t)args[0], (PyValue){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_70(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_140(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallDescriptorValues((void *)a0, (void *)a1, a2, (void *)a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "obj.IntrinsicBinary", _PyRop_IntrinsicBinary((PyThreadState *)(uintptr_t)args[0], (uint32_t)args[1], (PyValue){args[2]}, (PyValue){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_70(const uint64_t *args)
+static void
+_PyTraceEval_141(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_70((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    PyValue r = _PyRop_Extern(0, "obj.IntrinsicAttr", _PyRop_IntrinsicAttr((PyThreadState *)(uintptr_t)args[0], (uint32_t)args[1], (PyValue){args[2]}, (PyValue){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_71(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_142(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallDescriptorO((void *)a0, (void *)a1, a2, (void *)a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "obj.ValueGetattr", _PyValue_GetAttr((PyValueBorrow){args[0]}, (PyObject *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_71(const uint64_t *args)
+static void
+_PyTraceEval_143(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_71((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    parts[_PyTRACE_PART_SLOT] = args[4];
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetattr", _PyAttr_ClassifyGetAttr((PyValueBorrow){args[0]}, (_PyInstr *)(uintptr_t)args[1], (_PyFbAttr *)(uintptr_t)args[2], (PyObject *)(uintptr_t)args[3], (_PyAttrRecipe *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_72(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_144(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallDescriptorNoargs((void *)a0, (void *)a1, a2, (void *)a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyShapeReady", _PyAttr_PolyShapeReady((_PyInstr *)(uintptr_t)args[0], (const _PyFbAttr *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_72(const uint64_t *args)
+static void
+_PyTraceEval_145(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_72((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    PyValue r = _PyRop_Extern(0, "obj.ValueGetsetRead", _PyAttr_GetSetRead(*(const _PyAttrRecipe *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_73(PyValueBorrow a0)
+static void
+_PyTraceEval_146(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_InitResultError(a0);
-    return (_PyTraceRet){0, 0};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.AttrFrameReady", _PyAttr_FrameReady((PyThreadState *)(uintptr_t)args[0], *(const _PyAttrRecipe *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_73(const uint64_t *args)
+static void
+_PyTraceEval_147(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_73((PyValueBorrow){args[0]});
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushProperty", _PyAttr_PushProperty((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, *(const _PyAttrRecipe *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_74(PyThreadState * a0, _PyInterpreterFrame * a1)
+static void
+_PyTraceEval_148(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_RetireFrame((void *)a0, (void *)a1);
-    return (_PyTraceRet){0, 0};
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushGetattribute", _PyAttr_PushGetattribute((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (PyObject *)(uintptr_t)args[3], *(const _PyAttrRecipe *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_74(const uint64_t *args)
+static void
+_PyTraceEval_149(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_74((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AttrFrameClaimable", _PyAttr_FrameClaimable((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyObject *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_75(PyThreadState * a0, _PyInterpreterFrame * a1)
+static void
+_PyTraceEval_150(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_FrameUnobserved((void *)a0, (void *)a1);
-    if (r) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushAttrFrame", _PyAttr_PushFrame((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (PyObject *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_75(const uint64_t *args)
+static void
+_PyTraceEval_151(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_75((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]);
+    parts[_PyTRACE_PART_SLOT] = args[3];
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyShape", _PyAttr_PolyShape((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyFbAttr *)(uintptr_t)args[1], (PyObject *)(uintptr_t)args[2], (_PyAttrRecipe *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_76(PyThreadState * a0)
+static void
+_PyTraceEval_152(const uint64_t *args, uint64_t *parts)
 {
-    _PyFinalizerQueue_DrainPending((void *)a0);
-    return (_PyTraceRet){0, 0};
+    PyValueBorrow r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ClassmethodFunction", _PyAttr_ClassMethodFunction(*(const _PyAttrRecipe *)(uintptr_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_76(const uint64_t *args)
+static void
+_PyTraceEval_153(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_76((PyThreadState *)(uintptr_t)args[0]);
+    parts[_PyTRACE_PART_SLOT] = args[3];
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyMethod", _PyAttr_PolyMethod((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyFbAttr *)(uintptr_t)args[1], (PyObject *)(uintptr_t)args[2], (_PyAttrRecipe *)(uintptr_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_77(PyThreadState * a0, _PyInterpreterFrame * a1)
+static void
+_PyTraceEval_154(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_RetireFrameEmpty((void *)a0, (void *)a1);
-    return (_PyTraceRet){0, 0};
+    parts[_PyTRACE_PART_SLOT] = args[2];
+    PyValue r = _PyRop_Extern(0, "obj.ValueGetmethod", _PyAttr_GetMethod((PyValueBorrow){args[0]}, (PyObject *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_77(const uint64_t *args)
+static void
+_PyTraceEval_155(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_77((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]);
+    parts[_PyTRACE_PART_SLOT] = args[4];
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetmethod", _PyAttr_ClassifyGetMethod((PyValueBorrow){args[0]}, (_PyInstr *)(uintptr_t)args[1], (_PyFbAttr *)(uintptr_t)args[2], (PyObject *)(uintptr_t)args[3], (_PyAttrRecipe *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_78(PyThreadState * a0, _PyInterpreterFrame * a1)
+static void
+_PyTraceEval_156(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_LeaveActivation((void *)a0, (void *)a1);
-    return (_PyTraceRet){0, 0};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.PolyMethodReady", _PyAttr_PolyMethodReady((_PyInstr *)(uintptr_t)args[0], (const _PyFbAttr *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_78(const uint64_t *args)
+static void
+_PyTraceEval_157(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_78((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]);
+    PyValue r = _PyRop_Extern(0, "obj.Subscript", _PyRop_Subscript((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_79(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_158(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_PythonTargetHeld((void *)a0, (void *)a1, a2, (void *)a3);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "obj.ValueSetItem", _PyRop_SetItem((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_79(const uint64_t *args)
+static void
+_PyTraceEval_159(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_79((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    int r = _PyRop_Extern(0, "obj.ValueDelItem", _PyRop_DelItem((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_80(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, PyValue a3, const _PyIRWord * a4)
+static void
+_PyTraceEval_160(const uint64_t *args, uint64_t *parts)
 {
-    _PyInterpreterFrame * r = _PyRop_PushPythonHeld((void *)a0, (void *)a1, (void *)a2, a3, (void *)a4);
-    if (r != NULL) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    if (r == NULL) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "obj.ValueBinarySlice", _PyRop_BinarySlice((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_80(const uint64_t *args)
+static void
+_PyTraceEval_161(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_80((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (PyValue){args[3]}, (const _PyIRWord *)(uintptr_t)args[4]);
+    int r = _PyRop_Extern(0, "obj.ValueStoreSlice", _PyRop_StoreSlice((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}, (PyValueBorrow){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_81(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValue a3, const _PyIRWord * a4)
+static void
+_PyTraceEval_162(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallNativeObservedHeld((void *)a0, (void *)a1, (void *)a2, a3, (void *)a4);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushGetitem", _PyRop_PushGetItem((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (PyValue){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_81(const uint64_t *args)
+static void
+_PyTraceEval_163(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_81((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValue){args[3]}, (const _PyIRWord *)(uintptr_t)args[4]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.InlineIntKey", PyValue_IsInlineInt((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_82(_PyInterpreterFrame * a0, PyValue * a1, PyValue a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_164(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_RetireFailedHeld((void *)a0, (void *)a1, a2, (void *)a3);
-    return (_PyTraceRet){0, 0};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.CompactAsciiStr", _PyRop_CompactAsciiStr((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_82(const uint64_t *args)
+static void
+_PyTraceEval_165(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_82((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValue *)(uintptr_t)args[1], (PyValue){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.StrInBounds", _PyRop_StrInBounds((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_83(_PyInterpreterFrame * a0, const _PyIRWord * a1)
+static void
+_PyTraceEval_166(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_HoldKwargs((void *)a0, (void *)a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
+    PyValueBorrow r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.AsciiChar", _PyRop_AsciiChar((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_83(const uint64_t *args)
+static void
+_PyTraceEval_167(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_83((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyIRWord *)(uintptr_t)args[1]);
+    PyValueBorrow r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.UnicodeAsciiChar", _PyRop_UnicodeAsciiChar((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_84(_PyInterpreterFrame * a0, PyValue * a1, PyValue a2, PyValue a3, const _PyIRWord * a4)
+static void
+_PyTraceEval_168(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_RetireFailedHeldEx((void *)a0, (void *)a1, a2, a3, (void *)a4);
-    return (_PyTraceRet){0, 0};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.DictSubscriptSlot", _PyRop_DictSubscriptSlot((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_84(const uint64_t *args)
+static void
+_PyTraceEval_169(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_84((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValue *)(uintptr_t)args[1], (PyValue){args[2]}, (PyValue){args[3]}, (const _PyIRWord *)(uintptr_t)args[4]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.DictAssignSlot", _PyRop_DictAssignSlot((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_85(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_170(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_StarTuple((void *)a0, (void *)a1, a2, (void *)a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    static_assert(sizeof(PyValue) <= 3 * sizeof(uint64_t), "PyValue: over the result area");
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.DictFirstProbe", _PyRop_DictFirstProbe((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValue *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_85(const uint64_t *args)
+static void
+_PyTraceEval_171(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_85((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    PyValue r = _PyRop_Extern(0, "obj.ListSlice", _PyRop_ListSlice((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_86(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, PyValue a3, PyValue a4, PyValue a5, const _PyIRWord * a6, const _PyFbCall * a7)
+static void
+_PyTraceEval_172(const uint64_t *args, uint64_t *parts)
 {
-    _PyInterpreterFrame * r = _PyRop_PushPythonEx((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6, (void *)a7);
-    if (r != NULL) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    if (r == NULL) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "obj.DictStore", _PyRop_DictStore((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_86(const uint64_t *args)
+static void
+_PyTraceEval_173(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_86((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (PyValue){args[3]}, (PyValue){args[4]}, (PyValue){args[5]}, (const _PyIRWord *)(uintptr_t)args[6], (const _PyFbCall *)(uintptr_t)args[7]);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetitem", _PyRop_ClassifyGetItem((_PyFbBinary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_87(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, PyValue a3, PyValue a4, const _PyIRWord * a5)
+static void
+_PyTraceEval_174(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallNativeEx((void *)a0, (void *)a1, a2, a3, a4, (void *)a5);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifySetitem", _PyRop_ClassifySetItem((_PyFbBinary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_87(const uint64_t *args)
+static void
+_PyTraceEval_175(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_87((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (PyValue){args[3]}, (PyValue){args[4]}, (const _PyIRWord *)(uintptr_t)args[5]);
+    _PyStatusValue r = _PyRop_Extern(0, "obj.OpenIter", _PyRop_OpenIter((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (uint32_t)args[2]));
+    parts[0] = (uint64_t)(r.status);
+    parts[1] = (uint64_t)(r.value).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_88(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValue a3, PyValue a4, const _PyIRWord * a5)
+static void
+_PyTraceEval_176(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallEventEx((void *)a0, (void *)a1, (void *)a2, a3, a4, (void *)a5);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    parts[_PyTRACE_PART_SLOT] = args[4];
+    _PyStatusValue r = _PyRop_Extern(0, "obj.GenericStep", _PyRop_ForIterStep((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (PyValueBorrow){args[3]}, (PyValue *)(uintptr_t)args[4]));
+    parts[0] = (uint64_t)(r.status);
+    parts[1] = (uint64_t)(r.value).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_88(const uint64_t *args)
+static void
+_PyTraceEval_177(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_88((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValue){args[3]}, (PyValue){args[4]}, (const _PyIRWord *)(uintptr_t)args[5]);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "frame.EnterForGenerator", _PyRop_EnterForGenerator((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_89(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValue a3, PyValue a4, PyValue a5, const _PyIRWord * a6)
+static void
+_PyTraceEval_178(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CallNativeObservedEx((void *)a0, (void *)a1, (void *)a2, a3, a4, a5, (void *)a6);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.ClaimForGenerator", _PyRop_ClaimForGenerator((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_89(const uint64_t *args)
+static void
+_PyTraceEval_179(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_89((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValue){args[3]}, (PyValue){args[4]}, (PyValue){args[5]}, (const _PyIRWord *)(uintptr_t)args[6]);
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.EnterForClaimed", _PyRop_EnterForClaimed((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_90(_PyInterpreterFrame * a0)
+static void
+_PyTraceEval_180(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_KwargsPending((void *)a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "frame.StopIterationEvent", _PyRop_StopIterationEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValue){args[4]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_90(const uint64_t *args)
+static void
+_PyTraceEval_181(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_90((_PyInterpreterFrame *)(uintptr_t)args[0]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.IterByIndex", _PyRop_IterByIndex((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_91(_PyInterpreterFrame * a0)
+static void
+_PyTraceEval_182(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_NewKwargs((void *)a0);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.IterSelf", _PyRop_IterSelf((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_91(const uint64_t *args)
+static void
+_PyTraceEval_183(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_91((_PyInterpreterFrame *)(uintptr_t)args[0]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactRangeIter", _PyRop_ExactRangeIter((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_92(_PyInstr * a0, _PyFbCall * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_184(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_ClassifyCallKw((void *)a0, (void *)a1, a2, (void *)a3);
-    return (_PyTraceRet){(int64_t)r, 0};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.CursorIsVacant", _PyRop_CursorIsVacant((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_92(const uint64_t *args)
+static void
+_PyTraceEval_185(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_92((_PyInstr *)(uintptr_t)args[0], (_PyFbCall *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactGeneratorIter", _PyRop_ExactGeneratorIter((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_93(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, const _PyIRWord * a3, const _PyFbCall * a4)
+static void
+_PyTraceEval_186(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_PlanFits((void *)a0, (void *)a1, a2, (void *)a3, (void *)a4);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.HasIternextValue", _PyRop_HasIternextValue((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_93(const uint64_t *args)
+static void
+_PyTraceEval_187(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_93((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3], (const _PyFbCall *)(uintptr_t)args[4]);
+    parts[_PyTRACE_PART_SLOT] = args[2];
+    _PyStatusValue r = _PyRop_Extern(0, "obj.IndexedStep", _PyRop_IndexedStep((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValue *)(uintptr_t)args[2]));
+    parts[0] = (uint64_t)(r.status);
+    parts[1] = (uint64_t)(r.value).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_94(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, const _PyIRWord * a3, const _PyFbCall * a4)
+static void
+_PyTraceEval_188(const uint64_t *args, uint64_t *parts)
 {
-    _PyInterpreterFrame * r = _PyRop_PushPlan((void *)a0, (void *)a1, (void *)a2, (void *)a3, (void *)a4);
-    if (r != NULL) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    if (r == NULL) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyStatusValue r = _PyRop_Extern(0, "obj.SlotStep", _PyRop_SlotStep((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}));
+    parts[0] = (uint64_t)(r.status);
+    parts[1] = (uint64_t)(r.value).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_94(const uint64_t *args)
+static void
+_PyTraceEval_189(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_94((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (const _PyIRWord *)(uintptr_t)args[3], (const _PyFbCall *)(uintptr_t)args[4]);
+    _PyStatusValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.EnumerateListStep", _PyRop_EnumerateListStep((PyValueBorrow){args[0]}));
+    parts[0] = (uint64_t)(r.status);
+    parts[1] = (uint64_t)(r.value).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_95(PyValueBorrow a0)
+static void
+_PyTraceEval_190(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_NotPythonCallable(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ValidateGenMethod", _PyRop_ValidateGenMethod((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_95(const uint64_t *args)
+static void
+_PyTraceEval_191(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_95((PyValueBorrow){args[0]});
+    PyValue r = _PyRop_Extern(0, "obj.NewIterGenerator", _PyRop_NewIterGenerator((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_96(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue * a2, const _PyIRWord * a3, const _PyFbCall * a4)
+static void
+_PyTraceEval_192(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_PlanGenerator((void *)a0, (void *)a1, (void *)a2, (void *)a3, (void *)a4);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyRop_Extern(0, "own.CloseCompletedReceiver", _PyRop_CloseCompletedReceiver((PyValue){args[0]}));
 }
 
-static _PyTraceRet
-_PyTraceEval_96(const uint64_t *args)
+static void
+_PyTraceEval_193(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_96((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue *)(uintptr_t)args[2], (const _PyIRWord *)(uintptr_t)args[3], (const _PyFbCall *)(uintptr_t)args[4]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SameBool", _PyRop_SameBool((bool)args[0], (bool)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_97(PyValueBorrow a0)
+static void
+_PyTraceEval_194(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_PyCallableEx(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    Py_ssize_t r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FoldFromEnd", _PyRop_FoldFromEnd((Py_ssize_t)args[0], (Py_ssize_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_97(const uint64_t *args)
+static void
+_PyTraceEval_195(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_97((PyValueBorrow){args[0]});
+    static_assert(sizeof(int64_t) <= 3 * sizeof(uint64_t), "int64_t: over the result area");
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SubChecked", _PyRop_SubScaled((int64_t)args[0], (int64_t)args[1], (int64_t *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_98(PyValueBorrow a0)
+static void
+_PyTraceEval_196(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_NotPyCallableEx(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    static_assert(sizeof(int64_t) <= 3 * sizeof(uint64_t), "int64_t: over the result area");
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.MulChecked", _PyRop_MulScaled((int64_t)args[0], (int64_t)args[1], (int64_t *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_98(const uint64_t *args)
+static void
+_PyTraceEval_197(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_98((PyValueBorrow){args[0]});
+    static_assert(sizeof(int64_t) <= 3 * sizeof(uint64_t), "int64_t: over the result area");
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.NegChecked", _PyRop_NegScaled((int64_t)args[0], (int64_t *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_99(_PyInstr * a0, _PyFbCall * a1, PyValueBorrow a2, const _PyIRWord * a3)
+static void
+_PyTraceEval_198(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_ClassifyCallEx((void *)a0, (void *)a1, a2, (void *)a3);
-    return (_PyTraceRet){(int64_t)r, 0};
+    static_assert(sizeof(int64_t) <= 3 * sizeof(uint64_t), "int64_t: over the result area");
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.LshiftChecked", _PyRop_LshiftScaled((int64_t)args[0], (int64_t)args[1], (int64_t *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_99(const uint64_t *args)
+static void
+_PyTraceEval_199(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_99((_PyInstr *)(uintptr_t)args[0], (_PyFbCall *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (const _PyIRWord *)(uintptr_t)args[3]);
+    static_assert(sizeof(int64_t) <= 3 * sizeof(uint64_t), "int64_t: over the result area");
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.RshiftScaled", _PyRop_RshiftScaled((int64_t)args[0], (int64_t)args[1], (int64_t *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_100(PyValue a0)
+static void
+_PyTraceEval_200(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_MakeCell(a0);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    static_assert(sizeof(int64_t) <= 3 * sizeof(uint64_t), "int64_t: over the result area");
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FloorDivChecked", _PyRop_FloorDivScaled((int64_t)args[0], (int64_t)args[1], (int64_t *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_100(const uint64_t *args)
+static void
+_PyTraceEval_201(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_100((PyValue){args[0]});
+    static_assert(sizeof(int64_t) <= 3 * sizeof(uint64_t), "int64_t: over the result area");
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.ModScaled", _PyRop_ModScaled((int64_t)args[0], (int64_t)args[1], (int64_t *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_101(PyValueBorrow a0)
+static void
+_PyTraceEval_202(const uint64_t *args, uint64_t *parts)
 {
-    PyValue o;
-    bool r = _PyRop_CellGet(a0, &o);
-    if (r) {
-        return (_PyTraceRet){0, (uint64_t)(o).bits};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.IntToDouble", _PyRop_IntToDouble((int64_t)args[0]));
+    parts[_PyTRACE_PART_R0] = _PyTrace_DoubleBits(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_101(const uint64_t *args)
+static void
+_PyTraceEval_203(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_101((PyValueBorrow){args[0]});
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SubDoubles", _PyRop_SubDoubles(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1])));
+    parts[_PyTRACE_PART_R0] = _PyTrace_DoubleBits(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_102(PyValueBorrow a0, PyValue a1)
+static void
+_PyTraceEval_204(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CellSwap(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.MulDoubles", _PyRop_MulDoubles(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1])));
+    parts[_PyTRACE_PART_R0] = _PyTrace_DoubleBits(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_102(const uint64_t *args)
+static void
+_PyTraceEval_205(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_102((PyValueBorrow){args[0]}, (PyValue){args[1]});
+    static_assert(sizeof(double) <= 3 * sizeof(uint64_t), "double: over the result area");
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.DivDoubles", _PyRop_DivDoubles(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1]), (double *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_103(PyValueBorrow a0)
+static void
+_PyTraceEval_206(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_CellEmpty(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.NegDouble", _PyRop_NegDouble(_PyTrace_BitsDouble(args[0])));
+    parts[_PyTRACE_PART_R0] = _PyTrace_DoubleBits(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_103(const uint64_t *args)
+static void
+_PyTraceEval_207(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_103((PyValueBorrow){args[0]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.EqDoubles", _PyRop_EqDoubles(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1])));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_104(_PyInterpreterFrame * a0, uint16_t a1)
+static void
+_PyTraceEval_208(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_UnboundCell((void *)a0, a1);
-    return (_PyTraceRet){0, 0};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.LtDoubles", _PyRop_LtDoubles(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1])));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_104(const uint64_t *args)
+static void
+_PyTraceEval_209(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_104((_PyInterpreterFrame *)(uintptr_t)args[0], (uint16_t)args[1]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.LeDoubles", _PyRop_LeDoubles(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1])));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_105(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, uint16_t a3)
+static void
+_PyTraceEval_210(const uint64_t *args, uint64_t *parts)
 {
-    _PyStatusValue r = _PyRop_LoadFromDictCell((void *)a0, (void *)a1, a2, a3);
-    if (r.status > 0) {
-        return (_PyTraceRet){0, (uint64_t)r.value.bits};
-    }
-    if (r.status == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r.status < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.DoubleNonzero", _PyRop_DoubleNonzero(_PyTrace_BitsDouble(args[0])));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_105(const uint64_t *args)
+static void
+_PyTraceEval_211(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_105((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (uint16_t)args[3]);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "arith.ConcatText", _PyRop_ConcatText((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_106(PyValueBorrow a0)
+static void
+_PyTraceEval_212(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_IsStopIteration(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ExtensionApplies", _PyRop_ExtensionApplies((const _PyFbBinary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_106(const uint64_t *args)
+static void
+_PyTraceEval_213(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_106((PyValueBorrow){args[0]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindExtension", _PyRop_FindExtension((_PyFbBinary *)(uintptr_t)args[0], (uint32_t)args[1], (PyValueBorrow){args[2]}, (PyValueBorrow){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_107(PyValueBorrow a0)
+static void
+_PyTraceEval_214(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_StopIterationValue(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsNone", PyValue_IsNone((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_107(const uint64_t *args)
+static void
+_PyTraceEval_215(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_107((PyValueBorrow){args[0]});
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.MarkDeparture", IR_MARK_DEPARTURE());
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_108(PyValueBorrow a0)
+static void
+_PyTraceEval_216(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_IsStopAsyncIteration(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet((_PyFbHeader *)(uintptr_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_108(const uint64_t *args)
+static void
+_PyTraceEval_217(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_108((PyValueBorrow){args[0]});
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Backoff", _PyRop_Backoff((_PyFbHeader *)(uintptr_t)args[0]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_109(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
+static void
+_PyTraceEval_218(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_EndAsyncForEvent((void *)a0, (void *)a1, (void *)a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install((_PyInstr *)(uintptr_t)args[0], (_PyFbHeader *)(uintptr_t)args[1], (int)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_109(const uint64_t *args)
+static void
+_PyTraceEval_219(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_109((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]);
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListAppend", _PyRop_ListAppend((PyValueBorrow){args[0]}, (PyValue){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_110(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2)
+static void
+_PyTraceEval_220(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_WithExitCall(a0, a1, a2);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyRop_Extern(0, "frame.RestoreException", _PyRop_RestoreException((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}));
 }
 
-static _PyTraceRet
-_PyTraceEval_110(const uint64_t *args)
+static void
+_PyTraceEval_221(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_110((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(_PyTrace_BitsDouble(args[0])));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_111(PyValueBorrow a0, PyValueBorrow a1)
+static void
+_PyTraceEval_222(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_WithExitBound(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (bool)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_111(const uint64_t *args)
+static void
+_PyTraceEval_223(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_111((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
+    int r = _PyRop_Extern(0, "frame.Poll", _PyRop_Poll((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_112(PyTupleObject * a0)
+static void
+_PyTraceEval_224(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_TupleTrack((void *)a0);
-    return (_PyTraceRet){0, 0};
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf((const _PyIRWord *)(uintptr_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_112(const uint64_t *args)
+static void
+_PyTraceEval_225(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_112((PyTupleObject *)(uintptr_t)args[0]);
+    PyValueBorrow r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyIRWord *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_113(PyValueBorrow a0, PyValue a1)
+static void
+_PyTraceEval_226(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_SetAdd(a0, a1);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.DictReadableUnlocked", _PyDict_ReadableUnlocked((const PyDictObject *)(uintptr_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_113(const uint64_t *args)
+static void
+_PyTraceEval_227(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_113((PyValueBorrow){args[0]}, (PyValue){args[1]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_114(PyValueBorrow a0, PyValue a1, PyValue a2)
+static void
+_PyTraceEval_228(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_DictPut(a0, a1, a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineFloat", _PyRop_BothInlineFloat((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_114(const uint64_t *args)
+static void
+_PyTraceEval_229(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_114((PyValueBorrow){args[0]}, (PyValue){args[1]}, (PyValue){args[2]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FloatOperands", _PyRop_FloatOperands((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_115(PyValueBorrow a0, PyValueBorrow a1)
+static void
+_PyTraceEval_230(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_ListExtend(a0, a1);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsTaggedIndex", _PyRop_CursorIsIndex((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_115(const uint64_t *args)
+static void
+_PyTraceEval_231(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_115((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
+    int64_t r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntScaled", _PyValue_IntScaled((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_116(PyValueBorrow a0, PyValueBorrow a1)
+static void
+_PyTraceEval_232(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_SetUnion(a0, a1);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FromIntScaled", _PyValue_FromIntScaled((int64_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_116(const uint64_t *args)
+static void
+_PyTraceEval_233(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_116((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
+    Py_ssize_t r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntIndex", _PyRop_IntIndex((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_117(PyValueBorrow a0, PyValueBorrow a1)
+static void
+_PyTraceEval_234(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_DictOverlay(a0, a1);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    double r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsDouble", PyValue_NumberAsDouble((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = _PyTrace_DoubleBits(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_117(const uint64_t *args)
+static void
+_PyTraceEval_235(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_117((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_118(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2)
+static void
+_PyTraceEval_236(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_MergeKeywords(a0, a1, a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyObject * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_118(const uint64_t *args)
+static void
+_PyTraceEval_237(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_118((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
+    PyValueBorrow r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FromObject", PyValue_FromObjectBorrow((PyObject *)(uintptr_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_119(PyValueBorrow a0, Py_ssize_t a1)
+static void
+_PyTraceEval_238(const uint64_t *args, uint64_t *parts)
 {
-    _PyRopItems o;
-    int r = _PyRop_UnpackIterable(a0, a1, &o);
-    if (r == 0) {
-        if (o.hold != NULL) {
-            return (_PyTraceRet){2, (uint64_t)PyValue_FromObjectSteal(o.hold).bits};
-        }
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)o.items};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_119(const uint64_t *args)
+static void
+_PyTraceEval_239(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_119((PyValueBorrow){args[0]}, (Py_ssize_t)args[1]);
+    static_assert(sizeof(PyValue) <= 3 * sizeof(uint64_t), "PyValue: over the result area");
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FloatWord", _PyValue_FloatWord(_PyTrace_BitsDouble(args[0]), (PyValue *)&parts[_PyTRACE_PART_M0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_120(PyTupleObject * a0, Py_ssize_t a1)
+static void
+_PyTraceEval_240(const uint64_t *args, uint64_t *parts)
 {
-    _PyRopItems r = _PyRop_TupleSpan((void *)a0, a1);
-    if (r.hold == NULL) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)r.items};
-    }
-    return (_PyTraceRet){1, (uint64_t)PyValue_FromObjectSteal(r.hold).bits};
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.DoubleWord", PyValue_FromDoubleNotNaN(_PyTrace_BitsDouble(args[0])));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_120(const uint64_t *args)
+static void
+_PyTraceEval_241(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_120((PyTupleObject *)(uintptr_t)args[0], (Py_ssize_t)args[1]);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TruthObject", _PyRop_TruthObject((bool)args[0], (bool)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_121(PyListObject * a0, Py_ssize_t a1)
+static void
+_PyTraceEval_242(const uint64_t *args, uint64_t *parts)
 {
-    _PyRopItems r = _PyRop_ListSpan((void *)a0, a1);
-    if (r.hold == NULL) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)r.items};
-    }
-    return (_PyTraceRet){1, (uint64_t)PyValue_FromObjectSteal(r.hold).bits};
+    Py_ssize_t r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.UntagIndex", PyValue_UntagIndex((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_121(const uint64_t *args)
+static void
+_PyTraceEval_243(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_121((PyListObject *)(uintptr_t)args[0], (Py_ssize_t)args[1]);
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TagIndex", PyValue_TagIndex((Py_ssize_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_122(PyValueBorrow a0, Py_ssize_t a1)
+static void
+_PyTraceEval_244(const uint64_t *args, uint64_t *parts)
 {
-    _PyRopItems r = _PyRop_TupleItemsHeld(a0, a1);
-    if (r.hold == NULL) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)r.items};
-    }
-    return (_PyTraceRet){1, (uint64_t)PyValue_FromObjectSteal(r.hold).bits};
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.None", _PyRop_None());
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_122(const uint64_t *args)
+static void
+_PyTraceEval_245(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_122((PyValueBorrow){args[0]}, (Py_ssize_t)args[1]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntOutsideInline", _PyRop_IntOutsideInline((int64_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_123(PyValueBorrow a0, Py_ssize_t a1)
+static void
+_PyTraceEval_246(const uint64_t *args, uint64_t *parts)
 {
-    _PyRopItems o;
-    int r = _PyRop_ListCopyItems(a0, a1, &o);
-    if (r == 0) {
-        if (o.hold != NULL) {
-            return (_PyTraceRet){3, (uint64_t)PyValue_FromObjectSteal(o.hold).bits};
-        }
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)o.items};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FromInlineInt", PyValue_FromInlineInt((int64_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_123(const uint64_t *args)
+static void
+_PyTraceEval_247(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_123((PyValueBorrow){args[0]}, (Py_ssize_t)args[1]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.OwnerPresent", _PyRop_OwnerPresent((PyValue){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_124(PyValueBorrow a0, uint16_t a1)
+static void
+_PyTraceEval_248(const uint64_t *args, uint64_t *parts)
 {
-    _PyRopItems o;
-    int r = _PyRop_UnpackStar(a0, a1, &o);
-    if (r == 0) {
-        if (o.hold != NULL) {
-            return (_PyTraceRet){2, (uint64_t)PyValue_FromObjectSteal(o.hold).bits};
-        }
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)o.items};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "frame.LoadGlobal", _PyRop_LoadGlobal((_PyInterpreterFrame *)(uintptr_t)args[0], (PyObject *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_124(const uint64_t *args)
+static void
+_PyTraceEval_249(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_124((PyValueBorrow){args[0]}, (uint16_t)args[1]);
+    parts[_PyTRACE_PART_SLOT] = args[4];
+    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGlobal", _PyGlobal_Classify((_PyInterpreterFrame *)(uintptr_t)args[0], (_PyInstr *)(uintptr_t)args[1], (_PyFbGlobal *)(uintptr_t)args[2], (PyObject *)(uintptr_t)args[3], (_PyGlobalRecipe *)(uintptr_t)args[4]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_125(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
+static void
+_PyTraceEval_250(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_ReraisePending((void *)a0, (void *)a1, (void *)a2);
-    return (_PyTraceRet){0, 0};
+    PyValue r = _PyRop_Extern(0, "frame.LoadName", _PyRop_LoadName((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (uint16_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_125(const uint64_t *args)
+static void
+_PyTraceEval_251(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_125((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]);
+    _PyRop_Extern(_PyHonesty_PYTHON, "frame.NoLocals", _PyRop_NoLocals((PyThreadState *)(uintptr_t)args[0]));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_126(_PyInterpreterFrame * a0, PyValueBorrow a1)
+static void
+_PyTraceEval_252(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_SetOrigin((void *)a0, a1);
-    return (_PyTraceRet){0, 0};
+    PyValue r = _PyRop_Extern(0, "frame.LoadBuildClass", _PyRop_LoadBuildClass((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_126(const uint64_t *args)
+static void
+_PyTraceEval_253(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_126((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
+    _PyStatusValue r = _PyRop_Extern(0, "frame.LoadFromDict", _PyRop_LoadFromDict((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (uint16_t)args[3]));
+    parts[0] = (uint64_t)(r.status);
+    parts[1] = (uint64_t)(r.value).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_127(_PyInterpreterFrame * a0, PyValue * a1)
+static void
+_PyTraceEval_254(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_RetireFailedOperand((void *)a0, (void *)a1);
-    return (_PyTraceRet){0, 0};
+    PyValue r = _PyRop_Extern(0, "frame.GlobalOrBuiltinValue", _PyRop_LoadGlobalOrBuiltin((_PyInterpreterFrame *)(uintptr_t)args[0], (uint16_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_127(const uint64_t *args)
+static void
+_PyTraceEval_255(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_127((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValue *)(uintptr_t)args[1]);
+    int r = _PyRop_Extern(0, "frame.StoreName", _PyRop_StoreName((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (uint16_t)args[2], (PyValue){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_128(PyThreadState * a0, PyValueBorrow a1)
+static void
+_PyTraceEval_256(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_SwapHandled((void *)a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "frame.StoreGlobal", _PyRop_StoreGlobal((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (uint16_t)args[2], (PyValue){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_128(const uint64_t *args)
+static void
+_PyTraceEval_257(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_128((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
+    int r = _PyRop_Extern(0, "frame.DeleteName", _PyRop_DeleteName((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (uint16_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_129(PyThreadState * a0, PyValue a1)
+static void
+_PyTraceEval_258(const uint64_t *args, uint64_t *parts)
 {
-    _PyRop_RestoreHandled((void *)a0, a1);
-    return (_PyTraceRet){0, 0};
+    int r = _PyRop_Extern(0, "frame.DeleteGlobal", _PyRop_DeleteGlobal((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (uint16_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_129(const uint64_t *args)
+static void
+_PyTraceEval_259(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_129((PyThreadState *)(uintptr_t)args[0], (PyValue){args[1]});
+    int r = _PyRop_Extern(0, "frame.SetupAnnotations", _PyRop_SetupAnnotations((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_130(PyThreadState * a0, PyValueBorrow a1)
+static void
+_PyTraceEval_260(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_CheckExceptType((void *)a0, a1);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "frame.ImportName", _PyRop_ImportName((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyObject *)(uintptr_t)args[2], (PyValue){args[3]}, (PyValue){args[4]}, (uint32_t)args[5]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_130(const uint64_t *args)
+static void
+_PyTraceEval_261(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_130((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
+    PyValue r = _PyRop_Extern(0, "frame.ImportFrom", _PyRop_ImportFrom((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (uint16_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_131(PyValueBorrow a0, PyValueBorrow a1)
+static void
+_PyTraceEval_262(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_ExceptionMatches(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "arith.MultiplyWide", _PyRop_MultiplyWide((int64_t)args[0], (int64_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_131(const uint64_t *args)
+static void
+_PyTraceEval_263(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_131((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "arith.LshiftWide", _PyRop_LshiftWide((int64_t)args[0], (int64_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_132(PyThreadState * a0, PyValueBorrow a1)
+static void
+_PyTraceEval_264(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_CheckExceptStarType((void *)a0, a1);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyRopCaseDouble r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FloatPower", _PyRop_FloatPower(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1])));
+    parts[0] = (uint64_t)(r.index);
+    parts[1] = _PyTrace_DoubleBits(r.payload);
 }
 
-static _PyTraceRet
-_PyTraceEval_132(const uint64_t *args)
+static void
+_PyTraceEval_265(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_132((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.RecordOperands", _PyRop_RecordOperands((_PyFbBinary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_133(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, PyValue a3, uint64_t *out_slot)
+static void
+_PyTraceEval_266(const uint64_t *args, uint64_t *parts)
 {
-    PyValue o;
-    PyValue r = _PyRop_GroupMatch((void *)a0, (void *)a1, a2, a3, &o);
-    if ((r).bits != 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "arith.UnaryOp", _PyRop_UnaryOp((uint32_t)args[0], (PyValue){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_133(const uint64_t *args)
+static void
+_PyTraceEval_267(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_133((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (PyValue){args[3]}, (uint64_t *)(uintptr_t)args[4]);
+    PyValue r = _PyRop_Extern(0, "obj.AppendText", _PyRop_AppendText((PyValue){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_134(PyThreadState * a0, uint32_t a1, PyValue a2)
+static void
+_PyTraceEval_268(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_IntrinsicUnary((void *)a0, a1, a2);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "obj.ValueLength", _PyRop_ValueLength((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_134(const uint64_t *args)
+static void
+_PyTraceEval_269(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_134((PyThreadState *)(uintptr_t)args[0], (uint32_t)args[1], (PyValue){args[2]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TypeHasFlag", _PyRop_TypeHasFlag((uint32_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_135(PyThreadState * a0, PyValue a1)
+static void
+_PyTraceEval_270(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_IntrinsicImportStar((void *)a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "obj.MatchClass", _PyRop_MatchClass((uint16_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}, (PyValueBorrow){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_135(const uint64_t *args)
+static void
+_PyTraceEval_271(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_135((PyThreadState *)(uintptr_t)args[0], (PyValue){args[1]});
+    PyValue r = _PyRop_Extern(0, "obj.MatchKeys", _PyRop_MatchKeys((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_136(PyThreadState * a0, PyValue a1)
+static void
+_PyTraceEval_272(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_IntrinsicStopIteration((void *)a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.InstrumentationCurrent", _PyRop_InstrumentationCurrent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_136(const uint64_t *args)
+static void
+_PyTraceEval_273(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_136((PyThreadState *)(uintptr_t)args[0], (PyValue){args[1]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.ObservingCurrent", _PyRop_ObservingCurrent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_137(PyThreadState * a0, uint32_t a1, PyValue a2, PyValue a3)
+static void
+_PyTraceEval_274(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_IntrinsicBinary((void *)a0, a1, a2, a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.ResumePolls", _PyRop_ResumePolls((uint32_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_137(const uint64_t *args)
+static void
+_PyTraceEval_275(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_137((PyThreadState *)(uintptr_t)args[0], (uint32_t)args[1], (PyValue){args[2]}, (PyValue){args[3]});
+    int r = _PyRop_Extern(0, "frame.InstrumentIfStale", _PyRop_InstrumentIfStale((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_138(PyThreadState * a0, uint32_t a1, PyValue a2, PyValue a3)
+static void
+_PyTraceEval_276(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_IntrinsicAttr((void *)a0, a1, a2, a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "frame.ObserveIfStale", _PyRop_ObserveIfStale((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_138(const uint64_t *args)
+static void
+_PyTraceEval_277(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_138((PyThreadState *)(uintptr_t)args[0], (uint32_t)args[1], (PyValue){args[2]}, (PyValue){args[3]});
+    int r = _PyRop_Extern(0, "frame.ResumeEvent", _PyRop_ResumeEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (uint32_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_139(PyValueBorrow a0, PyObject * a1)
+static void
+_PyTraceEval_278(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyValue_GetAttr(a0, (void *)a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "obj.GetAwaitable", _PyRop_GetAwaitable((PyValue){args[0]}, (uint32_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_139(const uint64_t *args)
+static void
+_PyTraceEval_279(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_139((PyValueBorrow){args[0]}, (PyObject *)(uintptr_t)args[1]);
+    PyValue r = _PyRop_Extern(0, "obj.GetAiter", _PyEval_GetAIter((PyThreadState *)(uintptr_t)args[0], (PyValue){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_140(PyValueBorrow a0, _PyInstr * a1, _PyFbAttr * a2, PyObject * a3, _PyAttrRecipe *out_slot)
+static void
+_PyTraceEval_280(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyAttr_ClassifyGetAttr(a0, (void *)a1, (void *)a2, (void *)a3, out_slot);
-    return (_PyTraceRet){(int64_t)r, (uint64_t)(uintptr_t)out_slot};
+    PyValue r = _PyRop_Extern(0, "obj.GetAnext", _PyRop_GetANext((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_140(const uint64_t *args)
+static void
+_PyTraceEval_281(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_140((PyValueBorrow){args[0]}, (_PyInstr *)(uintptr_t)args[1], (_PyFbAttr *)(uintptr_t)args[2], (PyObject *)(uintptr_t)args[3], (_PyAttrRecipe *)(uintptr_t)args[4]);
+    int r = _PyRop_Extern(0, "frame.YieldEvent", _PyRop_YieldEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_141(_PyInstr * a0, const _PyFbAttr * a1)
+static void
+_PyTraceEval_282(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyAttr_PolyShapeReady((void *)a0, (void *)a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON, "frame.EnterGenerator", _PyRop_EnterGenerator((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (PyValue){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_141(const uint64_t *args)
+static void
+_PyTraceEval_283(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_141((_PyInstr *)(uintptr_t)args[0], (const _PyFbAttr *)(uintptr_t)args[1]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.ClaimGenerator", _PyRop_ClaimGenerator((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_142(const _PyAttrRecipe *a0, PyValueBorrow a1)
+static void
+_PyTraceEval_284(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyAttr_GetSetRead(*a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    _PyInterpreterFrame * r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.EnterClaimed", _PyRop_EnterClaimed((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (PyValue){args[3]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(uintptr_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_142(const uint64_t *args)
+static void
+_PyTraceEval_285(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_142((const _PyAttrRecipe *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.GeneratorReceiver", _PyRop_GeneratorReceiver((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_143(PyThreadState * a0, const _PyAttrRecipe *a1)
+static void
+_PyTraceEval_286(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyAttr_FrameReady((void *)a0, *a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    parts[_PyTRACE_PART_SLOT] = args[2];
+    _PyStatusValue r = _PyRop_Extern(0, "obj.SendVirtual", _PyRop_SendVirtual((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValue *)(uintptr_t)args[2]));
+    parts[0] = (uint64_t)(r.status);
+    parts[1] = (uint64_t)(r.value).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_143(const uint64_t *args)
+static void
+_PyTraceEval_287(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_143((PyThreadState *)(uintptr_t)args[0], (const _PyAttrRecipe *)(uintptr_t)args[1]);
+    parts[_PyTRACE_PART_SLOT] = args[5];
+    _PyStatusValue r = _PyRop_Extern(0, "frame.SendStep", _PyRop_SendStep((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (PyValue *)(uintptr_t)args[5]));
+    parts[0] = (uint64_t)(r.status);
+    parts[1] = (uint64_t)(r.value).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_144(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, const _PyAttrRecipe *a3)
+static void
+_PyTraceEval_288(const uint64_t *args, uint64_t *parts)
 {
-    _PyInterpreterFrame * r = _PyAttr_PushProperty((void *)a0, (void *)a1, a2, *a3);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    Py_UNREACHABLE();
+    _PyStatusValue r = _PyRop_Extern(0, "frame.SendStopEvent", _PyRop_SendStopEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValue){args[4]}));
+    parts[0] = (uint64_t)(r.status);
+    parts[1] = (uint64_t)(r.value).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_144(const uint64_t *args)
+static void
+_PyTraceEval_289(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_144((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (const _PyAttrRecipe *)(uintptr_t)args[3]);
+    int r = _PyRop_Extern(0, "frame.SendExitEvent", _PyRop_SendExitEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_145(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, PyObject * a3, const _PyAttrRecipe *a4)
+static void
+_PyTraceEval_290(const uint64_t *args, uint64_t *parts)
 {
-    _PyInterpreterFrame * r = _PyAttr_PushGetattribute((void *)a0, (void *)a1, a2, (void *)a3, *a4);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Same", PyValue_Is((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_145(const uint64_t *args)
+static void
+_PyTraceEval_291(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_145((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (PyObject *)(uintptr_t)args[3], (const _PyAttrRecipe *)(uintptr_t)args[4]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.EqualStrings", _PyRop_EqualStrings((uint32_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_146(PyThreadState * a0, PyValueBorrow a1, PyObject * a2)
+static void
+_PyTraceEval_292(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyAttr_FrameClaimable((void *)a0, a1, (void *)a2);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "arith.ValueCompare", _PyRop_RichCompare((uint32_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_146(const uint64_t *args)
+static void
+_PyTraceEval_293(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_146((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyObject *)(uintptr_t)args[2]);
+    int r = _PyRop_Extern(0, "arith.ValueCompareTruth", _PyRop_CompareTruth((uint32_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_147(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, PyObject * a3)
+static void
+_PyTraceEval_294(const uint64_t *args, uint64_t *parts)
 {
-    _PyInterpreterFrame * r = _PyAttr_PushFrame((void *)a0, (void *)a1, a2, (void *)a3);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactAnySet", _PyRop_ExactAnySet((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_147(const uint64_t *args)
+static void
+_PyTraceEval_295(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_147((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (PyObject *)(uintptr_t)args[3]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactAnyDict", _PyRop_ExactAnyDict((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_148(_PyInterpreterFrame * a0, const _PyFbAttr * a1, PyObject * a2, _PyAttrRecipe *out_slot)
+static void
+_PyTraceEval_296(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyAttr_PolyShape((void *)a0, (void *)a1, (void *)a2, out_slot);
-    if (r) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)out_slot};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.ExactSequence", _PyRop_ExactSequence((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_148(const uint64_t *args)
+static void
+_PyTraceEval_297(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_148((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyFbAttr *)(uintptr_t)args[1], (PyObject *)(uintptr_t)args[2], (_PyAttrRecipe *)(uintptr_t)args[3]);
+    int r = _PyRop_Extern(0, "obj.SetContains", _PyRop_SetContains((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_149(const _PyAttrRecipe *a0)
+static void
+_PyTraceEval_298(const uint64_t *args, uint64_t *parts)
 {
-    PyValueBorrow r = _PyAttr_ClassMethodFunction(*a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "obj.DictContains", _PyRop_DictContains((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_149(const uint64_t *args)
+static void
+_PyTraceEval_299(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_149((const _PyAttrRecipe *)(uintptr_t)args[0]);
+    int r = _PyRop_Extern(0, "obj.SequenceContains", _PyRop_SequenceContains((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_150(_PyInterpreterFrame * a0, const _PyFbAttr * a1, PyObject * a2, _PyAttrRecipe *out_slot)
+static void
+_PyTraceEval_300(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyAttr_PolyMethod((void *)a0, (void *)a1, (void *)a2, out_slot);
-    if (r) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)out_slot};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "obj.ValueContains", _PyRop_ValueContains((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_150(const uint64_t *args)
+static void
+_PyTraceEval_301(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_150((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyFbAttr *)(uintptr_t)args[1], (PyObject *)(uintptr_t)args[2], (_PyAttrRecipe *)(uintptr_t)args[3]);
+    PyValue r = _PyRop_Extern(0, "obj.BuildInterpolation", _PyRop_BuildInterpolation((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (uint8_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_151(PyValueBorrow a0, PyObject * a1, uint64_t *out_slot)
+static void
+_PyTraceEval_302(const uint64_t *args, uint64_t *parts)
 {
-    PyValue o;
-    PyValue r = _PyAttr_GetMethod(a0, (void *)a1, &o);
-    if ((r).bits != 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "obj.BuildInterpolationFormat", _PyRop_BuildInterpolationFormat((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}, (uint8_t)args[3]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_151(const uint64_t *args)
+static void
+_PyTraceEval_303(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_151((PyValueBorrow){args[0]}, (PyObject *)(uintptr_t)args[1], (uint64_t *)(uintptr_t)args[2]);
+    PyValue r = _PyRop_Extern(0, "obj.BuildTemplate", _PyRop_BuildTemplate((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_152(PyValueBorrow a0, _PyInstr * a1, _PyFbAttr * a2, PyObject * a3, _PyAttrRecipe *out_slot)
+static void
+_PyTraceEval_304(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyAttr_ClassifyGetMethod(a0, (void *)a1, (void *)a2, (void *)a3, out_slot);
-    return (_PyTraceRet){(int64_t)r, (uint64_t)(uintptr_t)out_slot};
+    PyValue r = _PyRop_Extern(0, "obj.ConvertValue", _PyRop_ConvertValue((uint32_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_152(const uint64_t *args)
+static void
+_PyTraceEval_305(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_152((PyValueBorrow){args[0]}, (_PyInstr *)(uintptr_t)args[1], (_PyFbAttr *)(uintptr_t)args[2], (PyObject *)(uintptr_t)args[3], (_PyAttrRecipe *)(uintptr_t)args[4]);
+    PyValue r = _PyRop_Extern(0, "obj.FormatPlain", _PyRop_FormatPlain((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_153(_PyInstr * a0, const _PyFbAttr * a1)
+static void
+_PyTraceEval_306(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyAttr_PolyMethodReady((void *)a0, (void *)a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    PyValue r = _PyRop_Extern(0, "obj.FormatValue", _PyRop_FormatValue((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-static _PyTraceRet
-_PyTraceEval_153(const uint64_t *args)
+static void
+_PyTraceEval_307(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_153((_PyInstr *)(uintptr_t)args[0], (const _PyFbAttr *)(uintptr_t)args[1]);
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactBool", PyValue_BoolCheck((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_154(PyValueBorrow a0, PyValueBorrow a1)
+static void
+_PyTraceEval_308(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_Subscript(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BoolIsTrue", PyValue_IsTrue((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_154(const uint64_t *args)
+static void
+_PyTraceEval_309(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_154((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactNone", PyValue_IsNone((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_155(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2)
+static void
+_PyTraceEval_310(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_SetItem(a0, a1, a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.NotNone", _PyRop_NotNone((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_155(const uint64_t *args)
+static void
+_PyTraceEval_311(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_155((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.ExactInt", _PyRop_ExactInt((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_156(PyValueBorrow a0, PyValueBorrow a1)
+static void
+_PyTraceEval_312(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_DelItem(a0, a1);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntNonzero", _PyRop_IntNonzero((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_156(const uint64_t *args)
+static void
+_PyTraceEval_313(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_156((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.StrNonempty", _PyRop_StrNonempty((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_157(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2)
+static void
+_PyTraceEval_314(const uint64_t *args, uint64_t *parts)
 {
-    PyValue r = _PyRop_BinarySlice(a0, a1, a2);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "val.ValueTruth", _PyRop_ValueTruth((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_157(const uint64_t *args)
+static void
+_PyTraceEval_315(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_157((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
+    int r = _PyRop_Extern(0, "val.SlotTruth", _PyRop_SlotTruth((PyValueBorrow){args[0]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_158(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2, PyValueBorrow a3)
+static void
+_PyTraceEval_316(const uint64_t *args, uint64_t *parts)
 {
-    int r = _PyRop_StoreSlice(a0, a1, a2, a3);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BranchKeeps", _PyRop_BranchKeeps((uint32_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_158(const uint64_t *args)
+static void
+_PyTraceEval_317(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_158((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}, (PyValueBorrow){args[3]});
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.BeginTruth", _PyRop_BeginTruth((_PyFbUnary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_159(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, PyValue a3)
+static void
+_PyTraceEval_318(const uint64_t *args, uint64_t *parts)
 {
-    _PyInterpreterFrame * r = _PyRop_PushGetItem((void *)a0, (void *)a1, a2, a3);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    Py_UNREACHABLE();
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ValidatePlain", _PyRop_ValidatePlain((_PyFbUnary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_159(const uint64_t *args)
+static void
+_PyTraceEval_319(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_159((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (PyValue){args[3]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ValidateSlot", _PyRop_ValidateSlot((_PyFbUnary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_160(PyValueBorrow a0)
+static void
+_PyTraceEval_320(const uint64_t *args, uint64_t *parts)
 {
-    bool r = PyValue_IsInlineInt(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    int r = _PyRop_Extern(0, "frame.JumpEvent", _PyRop_JumpEvent((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-static _PyTraceRet
-_PyTraceEval_160(const uint64_t *args)
+static void
+_PyTraceEval_321(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_160((PyValueBorrow){args[0]});
+    bool r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.GoesBack", _PyRop_GoesBack((_PyInstr *)(uintptr_t)args[0], (_PyInstr *)(uintptr_t)args[1]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r);
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_161(PyValueBorrow a0)
+static void
+_PyTraceEval_322(const uint64_t *args, uint64_t *parts)
 {
-    bool r = _PyRop_CompactAsciiStr(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
+    _PyRop_Extern(_PyHonesty_PYTHON, "frame.UnboundLocal", _PyRop_UnboundLocal((_PyInterpreterFrame *)(uintptr_t)args[0], (uint16_t)args[1]));
 }
 
-static _PyTraceRet
-_PyTraceEval_161(const uint64_t *args)
+static void
+_PyTraceEval_323(const uint64_t *args, uint64_t *parts)
 {
-    return _PyTraceRow_161((PyValueBorrow){args[0]});
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "obj.AllocTuple", _PyRop_TupleAlloc((Py_ssize_t)args[0]));
+    parts[_PyTRACE_PART_R0] = (uint64_t)(r).bits;
 }
 
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_162(PyValueBorrow a0, PyValueBorrow a1)
-{
-    bool r = _PyRop_StrInBounds(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_162(const uint64_t *args)
-{
-    return _PyTraceRow_162((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_163(PyValueBorrow a0, PyValueBorrow a1)
-{
-    PyValueBorrow r = _PyRop_AsciiChar(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_163(const uint64_t *args)
-{
-    return _PyTraceRow_163((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_164(PyValueBorrow a0, PyValueBorrow a1)
-{
-    PyValueBorrow r = _PyRop_UnicodeAsciiChar(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_164(const uint64_t *args)
-{
-    return _PyTraceRow_164((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_165(PyValueBorrow a0)
-{
-    bool r = _PyRop_DictSubscriptSlot(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_165(const uint64_t *args)
-{
-    return _PyTraceRow_165((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_166(PyValueBorrow a0)
-{
-    bool r = _PyRop_DictAssignSlot(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_166(const uint64_t *args)
-{
-    return _PyTraceRow_166((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_167(PyValueBorrow a0, PyValueBorrow a1)
-{
-    PyValue o;
-    bool r = _PyRop_DictFirstProbe(a0, a1, &o);
-    if (r) {
-        return (_PyTraceRet){0, (uint64_t)(o).bits};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_167(const uint64_t *args)
-{
-    return _PyTraceRow_167((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_168(PyValueBorrow a0, PyValueBorrow a1)
-{
-    PyValue r = _PyRop_ListSlice(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_168(const uint64_t *args)
-{
-    return _PyTraceRow_168((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_169(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2)
-{
-    int r = _PyRop_DictStore(a0, a1, a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_169(const uint64_t *args)
-{
-    return _PyTraceRow_169((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_170(_PyFbBinary * a0, PyValueBorrow a1, PyValueBorrow a2)
-{
-    int r = _PyRop_ClassifyGetItem((void *)a0, a1, a2);
-    return (_PyTraceRet){(int64_t)r, 0};
-}
-
-static _PyTraceRet
-_PyTraceEval_170(const uint64_t *args)
-{
-    return _PyTraceRow_170((_PyFbBinary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_171(_PyFbBinary * a0, PyValueBorrow a1, PyValueBorrow a2)
-{
-    int r = _PyRop_ClassifySetItem((void *)a0, a1, a2);
-    return (_PyTraceRet){(int64_t)r, 0};
-}
-
-static _PyTraceRet
-_PyTraceEval_171(const uint64_t *args)
-{
-    return _PyTraceRow_171((_PyFbBinary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_172(_PyInterpreterFrame * a0, PyValueBorrow a1, uint32_t a2)
-{
-    _PyStatusValue r = _PyRop_OpenIter((void *)a0, a1, a2);
-    if (r.status == 0) {
-        return (_PyTraceRet){0, (uint64_t)r.value.bits};
-    }
-    if (r.status > 0) {
-        return (_PyTraceRet){1, (uint64_t)r.value.bits};
-    }
-    if (r.status < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_172(const uint64_t *args)
-{
-    return _PyTraceRow_172((_PyInterpreterFrame *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (uint32_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_173(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, PyValueBorrow a3, uint64_t *out_slot)
-{
-    PyValue o;
-    _PyStatusValue r = _PyRop_ForIterStep((void *)a0, (void *)a1, a2, a3, &o);
-    if (r.status > 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)r.value.bits};
-    }
-    if (r.status == 0) {
-        return (_PyTraceRet){1, (uint64_t)r.value.bits};
-    }
-    if (r.status < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_173(const uint64_t *args)
-{
-    return _PyTraceRow_173((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (PyValueBorrow){args[3]}, (uint64_t *)(uintptr_t)args[4]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_174(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2)
-{
-    _PyInterpreterFrame * r = _PyRop_EnterForGenerator((void *)a0, (void *)a1, a2);
-    if (r != NULL) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    if (r == NULL) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_174(const uint64_t *args)
-{
-    return _PyTraceRow_174((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_175(PyThreadState * a0, PyValueBorrow a1)
-{
-    bool r = _PyRop_ClaimForGenerator((void *)a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_175(const uint64_t *args)
-{
-    return _PyTraceRow_175((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_176(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2)
-{
-    _PyInterpreterFrame * r = _PyRop_EnterForClaimed((void *)a0, (void *)a1, a2);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_176(const uint64_t *args)
-{
-    return _PyTraceRow_176((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_177(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValue a4)
-{
-    int r = _PyRop_StopIterationEvent((void *)a0, (void *)a1, (void *)a2, a3, a4);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_177(const uint64_t *args)
-{
-    return _PyTraceRow_177((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValue){args[4]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_178(PyValueBorrow a0)
-{
-    bool r = _PyRop_IterByIndex(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_178(const uint64_t *args)
-{
-    return _PyTraceRow_178((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_179(PyValueBorrow a0)
-{
-    bool r = _PyRop_IterSelf(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_179(const uint64_t *args)
-{
-    return _PyTraceRow_179((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_180(PyValueBorrow a0)
-{
-    bool r = _PyRop_ExactRangeIter(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_180(const uint64_t *args)
-{
-    return _PyTraceRow_180((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_181(PyValueBorrow a0)
-{
-    bool r = _PyRop_CursorIsVacant(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_181(const uint64_t *args)
-{
-    return _PyTraceRow_181((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_182(PyValueBorrow a0)
-{
-    bool r = _PyRop_ExactGeneratorIter(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_182(const uint64_t *args)
-{
-    return _PyTraceRow_182((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_183(PyValueBorrow a0)
-{
-    bool r = _PyRop_HasIternextValue(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_183(const uint64_t *args)
-{
-    return _PyTraceRow_183((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_184(PyValueBorrow a0, PyValueBorrow a1, uint64_t *out_slot)
-{
-    PyValue o;
-    _PyStatusValue r = _PyRop_IndexedStep(a0, a1, &o);
-    if (r.status > 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)r.value.bits};
-    }
-    if (r.status == 0) {
-        return (_PyTraceRet){1, (uint64_t)r.value.bits};
-    }
-    if (r.status < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_184(const uint64_t *args)
-{
-    return _PyTraceRow_184((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (uint64_t *)(uintptr_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_185(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2)
-{
-    _PyStatusValue r = _PyRop_SlotStep((void *)a0, (void *)a1, a2);
-    if (r.status == 0) {
-        return (_PyTraceRet){0, (uint64_t)r.value.bits};
-    }
-    if (r.status > 0) {
-        return (_PyTraceRet){1, (uint64_t)r.value.bits};
-    }
-    if (r.status < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_185(const uint64_t *args)
-{
-    return _PyTraceRow_185((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_186(PyValueBorrow a0)
-{
-    _PyStatusValue r = _PyRop_EnumerateListStep(a0);
-    if (r.status > 0) {
-        return (_PyTraceRet){0, (uint64_t)r.value.bits};
-    }
-    if (r.status == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r.status < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_186(const uint64_t *args)
-{
-    return _PyTraceRow_186((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_187(PyValueBorrow a0)
-{
-    bool r = _PyRop_ValidateGenMethod(a0);
-    if (r) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_187(const uint64_t *args)
-{
-    return _PyTraceRow_187((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_188(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2)
-{
-    PyValue r = _PyRop_NewIterGenerator((void *)a0, (void *)a1, a2);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_188(const uint64_t *args)
-{
-    return _PyTraceRow_188((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_189(PyValue a0)
-{
-    _PyRop_CloseCompletedReceiver(a0);
-    return (_PyTraceRet){0, 0};
-}
-
-static _PyTraceRet
-_PyTraceEval_189(const uint64_t *args)
-{
-    return _PyTraceRow_189((PyValue){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_190(bool a0, bool a1)
-{
-    bool r = _PyRop_SameBool(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_190(const uint64_t *args)
-{
-    return _PyTraceRow_190((bool)args[0], (bool)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_191(Py_ssize_t a0, Py_ssize_t a1)
-{
-    Py_ssize_t r = _PyRop_FoldFromEnd(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_191(const uint64_t *args)
-{
-    return _PyTraceRow_191((Py_ssize_t)args[0], (Py_ssize_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_192(int64_t a0, int64_t a1)
-{
-    int64_t o;
-    bool r = _PyRop_SubScaled(a0, a1, &o);
-    if (!r) {
-        return (_PyTraceRet){0, (uint64_t)(o)};
-    }
-    if (r) {
-        return (_PyTraceRet){1, (uint64_t)(o)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_192(const uint64_t *args)
-{
-    return _PyTraceRow_192((int64_t)args[0], (int64_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_193(int64_t a0, int64_t a1)
-{
-    int64_t o;
-    int r = _PyRop_MulScaled(a0, a1, &o);
-    return (_PyTraceRet){(int64_t)r, (uint64_t)(o)};
-}
-
-static _PyTraceRet
-_PyTraceEval_193(const uint64_t *args)
-{
-    return _PyTraceRow_193((int64_t)args[0], (int64_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_194(int64_t a0)
-{
-    int64_t o;
-    bool r = _PyRop_NegScaled(a0, &o);
-    if (!r) {
-        return (_PyTraceRet){0, (uint64_t)(o)};
-    }
-    if (r) {
-        return (_PyTraceRet){1, (uint64_t)(o)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_194(const uint64_t *args)
-{
-    return _PyTraceRow_194((int64_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_195(int64_t a0, int64_t a1)
-{
-    int64_t o;
-    int r = _PyRop_LshiftScaled(a0, a1, &o);
-    return (_PyTraceRet){(int64_t)r, (uint64_t)(o)};
-}
-
-static _PyTraceRet
-_PyTraceEval_195(const uint64_t *args)
-{
-    return _PyTraceRow_195((int64_t)args[0], (int64_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_196(int64_t a0, int64_t a1)
-{
-    int64_t o;
-    int r = _PyRop_RshiftScaled(a0, a1, &o);
-    return (_PyTraceRet){(int64_t)r, (uint64_t)(o)};
-}
-
-static _PyTraceRet
-_PyTraceEval_196(const uint64_t *args)
-{
-    return _PyTraceRow_196((int64_t)args[0], (int64_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_197(int64_t a0, int64_t a1)
-{
-    int64_t o;
-    int r = _PyRop_FloorDivScaled(a0, a1, &o);
-    return (_PyTraceRet){(int64_t)r, (uint64_t)(o)};
-}
-
-static _PyTraceRet
-_PyTraceEval_197(const uint64_t *args)
-{
-    return _PyTraceRow_197((int64_t)args[0], (int64_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_198(int64_t a0, int64_t a1)
-{
-    int64_t o;
-    int r = _PyRop_ModScaled(a0, a1, &o);
-    return (_PyTraceRet){(int64_t)r, (uint64_t)(o)};
-}
-
-static _PyTraceRet
-_PyTraceEval_198(const uint64_t *args)
-{
-    return _PyTraceRow_198((int64_t)args[0], (int64_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_199(int64_t a0)
-{
-    double r = _PyRop_IntToDouble(a0);
-    if (1) {
-        return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_199(const uint64_t *args)
-{
-    return _PyTraceRow_199((int64_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_200(double a0, double a1)
-{
-    double r = _PyRop_SubDoubles(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_200(const uint64_t *args)
-{
-    return _PyTraceRow_200(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_201(double a0, double a1)
-{
-    double r = _PyRop_MulDoubles(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_201(const uint64_t *args)
-{
-    return _PyTraceRow_201(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_202(double a0, double a1)
-{
-    double o;
-    int r = _PyRop_DivDoubles(a0, a1, &o);
-    return (_PyTraceRet){(int64_t)r, _PyTrace_DoubleBits(o)};
-}
-
-static _PyTraceRet
-_PyTraceEval_202(const uint64_t *args)
-{
-    return _PyTraceRow_202(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_203(double a0)
-{
-    double r = _PyRop_NegDouble(a0);
-    if (1) {
-        return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_203(const uint64_t *args)
-{
-    return _PyTraceRow_203(_PyTrace_BitsDouble(args[0]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_204(double a0, double a1)
-{
-    bool r = _PyRop_EqDoubles(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_204(const uint64_t *args)
-{
-    return _PyTraceRow_204(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_205(double a0, double a1)
-{
-    bool r = _PyRop_LtDoubles(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_205(const uint64_t *args)
-{
-    return _PyTraceRow_205(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_206(double a0, double a1)
-{
-    bool r = _PyRop_LeDoubles(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_206(const uint64_t *args)
-{
-    return _PyTraceRow_206(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_207(double a0)
-{
-    bool r = _PyRop_DoubleNonzero(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_207(const uint64_t *args)
-{
-    return _PyTraceRow_207(_PyTrace_BitsDouble(args[0]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_208(PyValueBorrow a0, PyValueBorrow a1)
-{
-    PyValue r = _PyRop_ConcatText(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_208(const uint64_t *args)
-{
-    return _PyTraceRow_208((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_209(const _PyFbBinary * a0, PyValueBorrow a1, PyValueBorrow a2)
-{
-    bool r = _PyRop_ExtensionApplies((void *)a0, a1, a2);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_209(const uint64_t *args)
-{
-    return _PyTraceRow_209((const _PyFbBinary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_210(_PyFbBinary * a0, uint32_t a1, PyValueBorrow a2, PyValueBorrow a3)
-{
-    bool r = _PyRop_FindExtension((void *)a0, a1, a2, a3);
-    if (r) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_210(const uint64_t *args)
-{
-    return _PyTraceRow_210((_PyFbBinary *)(uintptr_t)args[0], (uint32_t)args[1], (PyValueBorrow){args[2]}, (PyValueBorrow){args[3]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_211(PyValueBorrow a0)
-{
-    bool r = PyValue_IsNone(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_211(const uint64_t *args)
-{
-    return _PyTraceRow_211((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_212(void)
-{
-    IR_MARK_DEPARTURE();
-    return (_PyTraceRet){0, 0};
-}
-
-static _PyTraceRet
-_PyTraceEval_212(const uint64_t *args)
-{
-    return _PyTraceRow_212();
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_213(_PyFbHeader * a0)
-{
-    bool r = _PyFb_TickQuiet((void *)a0);
-    if (r) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_213(const uint64_t *args)
-{
-    return _PyTraceRow_213((_PyFbHeader *)(uintptr_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_214(_PyFbHeader * a0)
-{
-    _PyRop_Backoff((void *)a0);
-    return (_PyTraceRet){0, 0};
-}
-
-static _PyTraceRet
-_PyTraceEval_214(const uint64_t *args)
-{
-    return _PyTraceRow_214((_PyFbHeader *)(uintptr_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_215(_PyInstr * a0, _PyFbHeader * a1, int a2)
-{
-    int r = _PyRop_Install((void *)a0, (void *)a1, a2);
-    if (r > 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_215(const uint64_t *args)
-{
-    return _PyTraceRow_215((_PyInstr *)(uintptr_t)args[0], (_PyFbHeader *)(uintptr_t)args[1], (int)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_216(PyValueBorrow a0, PyValue a1)
-{
-    int r = _PyRop_ListAppend(a0, a1);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_216(const uint64_t *args)
-{
-    return _PyTraceRow_216((PyValueBorrow){args[0]}, (PyValue){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_217(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3)
-{
-    _PyRop_RestoreException((void *)a0, (void *)a1, (void *)a2, a3);
-    return (_PyTraceRet){0, 0};
-}
-
-static _PyTraceRet
-_PyTraceEval_217(const uint64_t *args)
-{
-    return _PyTraceRow_217((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_218(double a0)
-{
-    PyValue r = PyValue_FromDouble(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_218(const uint64_t *args)
-{
-    return _PyTraceRow_218(_PyTrace_BitsDouble(args[0]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_219(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, bool a3)
-{
-    int r = _PyRop_BranchEvent((void *)a0, (void *)a1, (void *)a2, a3);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_219(const uint64_t *args)
-{
-    return _PyTraceRow_219((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (bool)args[3]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_220(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
-{
-    int r = _PyRop_Poll((void *)a0, (void *)a1, (void *)a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_220(const uint64_t *args)
-{
-    return _PyTraceRow_220((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_221(const _PyIRWord * a0)
-{
-    bool r = _PyRop_CallHasSelf((void *)a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_221(const uint64_t *args)
-{
-    return _PyTraceRow_221((const _PyIRWord *)(uintptr_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_222(_PyInterpreterFrame * a0, const _PyIRWord * a1)
-{
-    PyValueBorrow r = _PyRop_CallSelfOperand((void *)a0, (void *)a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_222(const uint64_t *args)
-{
-    return _PyTraceRow_222((_PyInterpreterFrame *)(uintptr_t)args[0], (const _PyIRWord *)(uintptr_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_223(PyDictObject * a0)
-{
-    bool r = _PyDict_ReadableUnlocked((void *)a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_223(const uint64_t *args)
-{
-    return _PyTraceRow_223((PyDictObject *)(uintptr_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_224(PyValueBorrow a0, PyValueBorrow a1)
-{
-    bool r = PyValue_BothInlineInt(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_224(const uint64_t *args)
-{
-    return _PyTraceRow_224((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_225(PyValueBorrow a0, PyValueBorrow a1)
-{
-    bool r = _PyRop_BothInlineFloat(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_225(const uint64_t *args)
-{
-    return _PyTraceRow_225((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_226(PyValueBorrow a0, PyValueBorrow a1)
-{
-    bool r = _PyRop_FloatOperands(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_226(const uint64_t *args)
-{
-    return _PyTraceRow_226((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_227(PyValueBorrow a0)
-{
-    bool r = _PyRop_CursorIsIndex(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_227(const uint64_t *args)
-{
-    return _PyTraceRow_227((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_228(PyValueBorrow a0)
-{
-    int64_t r = _PyValue_IntScaled(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_228(const uint64_t *args)
-{
-    return _PyTraceRow_228((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_229(int64_t a0)
-{
-    PyValue r = _PyValue_FromIntScaled(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_229(const uint64_t *args)
-{
-    return _PyTraceRow_229((int64_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_230(PyValueBorrow a0)
-{
-    Py_ssize_t r = _PyRop_IntIndex(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_230(const uint64_t *args)
-{
-    return _PyTraceRow_230((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_231(PyValueBorrow a0)
-{
-    double r = PyValue_NumberAsDouble(a0);
-    if (1) {
-        return (_PyTraceRet){0, _PyTrace_DoubleBits(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_231(const uint64_t *args)
-{
-    return _PyTraceRow_231((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_232(PyValueBorrow a0)
-{
-    bool r = PyValue_IsPointerSpace(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_232(const uint64_t *args)
-{
-    return _PyTraceRow_232((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_233(PyValueBorrow a0)
-{
-    PyObject * r = PyValue_AsKnownObjectBorrow(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_233(const uint64_t *args)
-{
-    return _PyTraceRow_233((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_234(PyObject * a0)
-{
-    PyValueBorrow r = PyValue_FromObjectBorrow((void *)a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_234(const uint64_t *args)
-{
-    return _PyTraceRow_234((PyObject *)(uintptr_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_235(PyValueBorrow a0)
-{
-    bool r = _PyValue_BorrowPresent(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_235(const uint64_t *args)
-{
-    return _PyTraceRow_235((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_236(double a0)
-{
-    PyValue o;
-    bool r = _PyValue_FloatWord(a0, &o);
-    if (r) {
-        return (_PyTraceRet){0, (uint64_t)(o).bits};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_236(const uint64_t *args)
-{
-    return _PyTraceRow_236(_PyTrace_BitsDouble(args[0]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_237(double a0)
-{
-    PyValue r = PyValue_FromDoubleNotNaN(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_237(const uint64_t *args)
-{
-    return _PyTraceRow_237(_PyTrace_BitsDouble(args[0]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_238(bool a0, bool a1)
-{
-    PyValue r = _PyRop_TruthObject(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_238(const uint64_t *args)
-{
-    return _PyTraceRow_238((bool)args[0], (bool)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_239(PyValueBorrow a0)
-{
-    Py_ssize_t r = PyValue_UntagIndex(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_239(const uint64_t *args)
-{
-    return _PyTraceRow_239((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_240(Py_ssize_t a0)
-{
-    PyValue r = PyValue_TagIndex(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_240(const uint64_t *args)
-{
-    return _PyTraceRow_240((Py_ssize_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_241(void)
-{
-    PyValue r = _PyRop_None();
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_241(const uint64_t *args)
-{
-    return _PyTraceRow_241();
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_242(int64_t a0)
-{
-    bool r = _PyRop_IntOutsideInline(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_242(const uint64_t *args)
-{
-    return _PyTraceRow_242((int64_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_243(int64_t a0)
-{
-    PyValue r = PyValue_FromInlineInt(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_243(const uint64_t *args)
-{
-    return _PyTraceRow_243((int64_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_244(PyValue a0)
-{
-    bool r = _PyRop_OwnerPresent(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_244(const uint64_t *args)
-{
-    return _PyTraceRow_244((PyValue){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_245(_PyInterpreterFrame * a0, PyObject * a1)
-{
-    PyValue r = _PyRop_LoadGlobal((void *)a0, (void *)a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_245(const uint64_t *args)
-{
-    return _PyTraceRow_245((_PyInterpreterFrame *)(uintptr_t)args[0], (PyObject *)(uintptr_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_246(_PyInterpreterFrame * a0, _PyInstr * a1, _PyFbGlobal * a2, PyObject * a3, _PyGlobalRecipe *out_slot)
-{
-    int r = _PyGlobal_Classify((void *)a0, (void *)a1, (void *)a2, (void *)a3, out_slot);
-    return (_PyTraceRet){(int64_t)r, (uint64_t)(uintptr_t)out_slot};
-}
-
-static _PyTraceRet
-_PyTraceEval_246(const uint64_t *args)
-{
-    return _PyTraceRow_246((_PyInterpreterFrame *)(uintptr_t)args[0], (_PyInstr *)(uintptr_t)args[1], (_PyFbGlobal *)(uintptr_t)args[2], (PyObject *)(uintptr_t)args[3], (_PyGlobalRecipe *)(uintptr_t)args[4]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_247(PyThreadState * a0, _PyInterpreterFrame * a1, uint16_t a2)
-{
-    PyValue r = _PyRop_LoadName((void *)a0, (void *)a1, a2);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_247(const uint64_t *args)
-{
-    return _PyTraceRow_247((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (uint16_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_248(PyThreadState * a0)
-{
-    _PyRop_NoLocals((void *)a0);
-    return (_PyTraceRet){0, 0};
-}
-
-static _PyTraceRet
-_PyTraceEval_248(const uint64_t *args)
-{
-    return _PyTraceRow_248((PyThreadState *)(uintptr_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_249(PyThreadState * a0, _PyInterpreterFrame * a1)
-{
-    PyValue r = _PyRop_LoadBuildClass((void *)a0, (void *)a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_249(const uint64_t *args)
-{
-    return _PyTraceRow_249((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_250(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, uint16_t a3)
-{
-    _PyStatusValue r = _PyRop_LoadFromDict((void *)a0, (void *)a1, a2, a3);
-    if (r.status > 0) {
-        return (_PyTraceRet){0, (uint64_t)r.value.bits};
-    }
-    if (r.status == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r.status < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_250(const uint64_t *args)
-{
-    return _PyTraceRow_250((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (uint16_t)args[3]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_251(_PyInterpreterFrame * a0, uint16_t a1)
-{
-    PyValue r = _PyRop_LoadGlobalOrBuiltin((void *)a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_251(const uint64_t *args)
-{
-    return _PyTraceRow_251((_PyInterpreterFrame *)(uintptr_t)args[0], (uint16_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_252(PyThreadState * a0, _PyInterpreterFrame * a1, uint16_t a2, PyValue a3)
-{
-    int r = _PyRop_StoreName((void *)a0, (void *)a1, a2, a3);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_252(const uint64_t *args)
-{
-    return _PyTraceRow_252((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (uint16_t)args[2], (PyValue){args[3]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_253(PyThreadState * a0, _PyInterpreterFrame * a1, uint16_t a2, PyValue a3)
-{
-    int r = _PyRop_StoreGlobal((void *)a0, (void *)a1, a2, a3);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_253(const uint64_t *args)
-{
-    return _PyTraceRow_253((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (uint16_t)args[2], (PyValue){args[3]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_254(PyThreadState * a0, _PyInterpreterFrame * a1, uint16_t a2)
-{
-    int r = _PyRop_DeleteName((void *)a0, (void *)a1, a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_254(const uint64_t *args)
-{
-    return _PyTraceRow_254((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (uint16_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_255(PyThreadState * a0, _PyInterpreterFrame * a1, uint16_t a2)
-{
-    int r = _PyRop_DeleteGlobal((void *)a0, (void *)a1, a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_255(const uint64_t *args)
-{
-    return _PyTraceRow_255((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (uint16_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_256(PyThreadState * a0, _PyInterpreterFrame * a1)
-{
-    int r = _PyRop_SetupAnnotations((void *)a0, (void *)a1);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_256(const uint64_t *args)
-{
-    return _PyTraceRow_256((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_257(PyThreadState * a0, _PyInterpreterFrame * a1, PyObject * a2, PyValue a3, PyValue a4, uint32_t a5)
-{
-    PyValue r = _PyRop_ImportName((void *)a0, (void *)a1, (void *)a2, a3, a4, a5);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_257(const uint64_t *args)
-{
-    return _PyTraceRow_257((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyObject *)(uintptr_t)args[2], (PyValue){args[3]}, (PyValue){args[4]}, (uint32_t)args[5]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_258(PyThreadState * a0, _PyInterpreterFrame * a1, PyValue a2, uint16_t a3)
-{
-    PyValue r = _PyRop_ImportFrom((void *)a0, (void *)a1, a2, a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_258(const uint64_t *args)
-{
-    return _PyTraceRow_258((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValue){args[2]}, (uint16_t)args[3]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_259(int64_t a0, int64_t a1)
-{
-    PyValue r = _PyRop_MultiplyWide(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_259(const uint64_t *args)
-{
-    return _PyTraceRow_259((int64_t)args[0], (int64_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_260(int64_t a0, int64_t a1)
-{
-    PyValue r = _PyRop_LshiftWide(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_260(const uint64_t *args)
-{
-    return _PyTraceRow_260((int64_t)args[0], (int64_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_261(double a0, double a1)
-{
-    double o;
-    int r = _PyRop_FloatPower(a0, a1, &o);
-    return (_PyTraceRet){(int64_t)r, _PyTrace_DoubleBits(o)};
-}
-
-static _PyTraceRet
-_PyTraceEval_261(const uint64_t *args)
-{
-    return _PyTraceRow_261(_PyTrace_BitsDouble(args[0]), _PyTrace_BitsDouble(args[1]));
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_262(_PyFbBinary * a0, PyValueBorrow a1, PyValueBorrow a2)
-{
-    _PyRop_RecordOperands((void *)a0, a1, a2);
-    return (_PyTraceRet){0, 0};
-}
-
-static _PyTraceRet
-_PyTraceEval_262(const uint64_t *args)
-{
-    return _PyTraceRow_262((_PyFbBinary *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_263(uint32_t a0, PyValue a1)
-{
-    PyValue r = _PyRop_UnaryOp(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_263(const uint64_t *args)
-{
-    return _PyTraceRow_263((uint32_t)args[0], (PyValue){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_264(PyValue a0, PyValueBorrow a1)
-{
-    PyValue r = _PyRop_AppendText(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_264(const uint64_t *args)
-{
-    return _PyTraceRow_264((PyValue){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_265(PyValueBorrow a0)
-{
-    PyValue r = _PyRop_ValueLength(a0);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_265(const uint64_t *args)
-{
-    return _PyTraceRow_265((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_266(uint32_t a0, PyValueBorrow a1)
-{
-    bool r = _PyRop_TypeHasFlag(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_266(const uint64_t *args)
-{
-    return _PyTraceRow_266((uint32_t)args[0], (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_267(uint16_t a0, PyValueBorrow a1, PyValueBorrow a2, PyValueBorrow a3)
-{
-    PyValue r = _PyRop_MatchClass(a0, a1, a2, a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_267(const uint64_t *args)
-{
-    return _PyTraceRow_267((uint16_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}, (PyValueBorrow){args[3]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_268(PyValueBorrow a0, PyValueBorrow a1)
-{
-    PyValue r = _PyRop_MatchKeys(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_268(const uint64_t *args)
-{
-    return _PyTraceRow_268((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_269(PyThreadState * a0, _PyInterpreterFrame * a1)
-{
-    bool r = _PyRop_InstrumentationCurrent((void *)a0, (void *)a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_269(const uint64_t *args)
-{
-    return _PyTraceRow_269((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_270(PyThreadState * a0, _PyInterpreterFrame * a1)
-{
-    bool r = _PyRop_ObservingCurrent((void *)a0, (void *)a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_270(const uint64_t *args)
-{
-    return _PyTraceRow_270((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_271(uint32_t a0)
-{
-    bool r = _PyRop_ResumePolls(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_271(const uint64_t *args)
-{
-    return _PyTraceRow_271((uint32_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_272(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
-{
-    int r = _PyRop_InstrumentIfStale((void *)a0, (void *)a1, (void *)a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_272(const uint64_t *args)
-{
-    return _PyTraceRow_272((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_273(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
-{
-    int r = _PyRop_ObserveIfStale((void *)a0, (void *)a1, (void *)a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_273(const uint64_t *args)
-{
-    return _PyTraceRow_273((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_274(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, uint32_t a3)
-{
-    int r = _PyRop_ResumeEvent((void *)a0, (void *)a1, (void *)a2, a3);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_274(const uint64_t *args)
-{
-    return _PyTraceRow_274((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (uint32_t)args[3]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_275(PyValue a0, uint32_t a1)
-{
-    PyValue r = _PyRop_GetAwaitable(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_275(const uint64_t *args)
-{
-    return _PyTraceRow_275((PyValue){args[0]}, (uint32_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_276(PyThreadState * a0, PyValue a1)
-{
-    PyValue r = _PyEval_GetAIter((void *)a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_276(const uint64_t *args)
-{
-    return _PyTraceRow_276((PyThreadState *)(uintptr_t)args[0], (PyValue){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_277(PyValueBorrow a0)
-{
-    PyValue r = _PyRop_GetANext(a0);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_277(const uint64_t *args)
-{
-    return _PyTraceRow_277((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_278(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3)
-{
-    int r = _PyRop_YieldEvent((void *)a0, (void *)a1, (void *)a2, a3);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_278(const uint64_t *args)
-{
-    return _PyTraceRow_278((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_279(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, PyValue a3)
-{
-    _PyInterpreterFrame * r = _PyRop_EnterGenerator((void *)a0, (void *)a1, a2, a3);
-    if (r != NULL) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    if (r == NULL) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_279(const uint64_t *args)
-{
-    return _PyTraceRow_279((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (PyValue){args[3]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_280(PyThreadState * a0, PyValueBorrow a1, PyValueBorrow a2)
-{
-    bool r = _PyRop_ClaimGenerator((void *)a0, a1, a2);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_280(const uint64_t *args)
-{
-    return _PyTraceRow_280((PyThreadState *)(uintptr_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_281(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, PyValue a3)
-{
-    _PyInterpreterFrame * r = _PyRop_EnterClaimed((void *)a0, (void *)a1, a2, a3);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(uintptr_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_281(const uint64_t *args)
-{
-    return _PyTraceRow_281((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (PyValue){args[3]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_282(PyValueBorrow a0)
-{
-    bool r = _PyRop_GeneratorReceiver(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_282(const uint64_t *args)
-{
-    return _PyTraceRow_282((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_283(PyValueBorrow a0, PyValueBorrow a1, uint64_t *out_slot)
-{
-    PyValue o;
-    _PyStatusValue r = _PyRop_SendVirtual(a0, a1, &o);
-    if (r.status > 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)r.value.bits};
-    }
-    if (r.status == 0) {
-        return (_PyTraceRet){1, (uint64_t)r.value.bits};
-    }
-    if (r.status < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_283(const uint64_t *args)
-{
-    return _PyTraceRow_283((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (uint64_t *)(uintptr_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_284(PyThreadState * a0, _PyInterpreterFrame * a1, PyValueBorrow a2, PyValueBorrow a3, PyValueBorrow a4, uint64_t *out_slot)
-{
-    PyValue o;
-    _PyStatusValue r = _PyRop_SendStep((void *)a0, (void *)a1, a2, a3, a4, &o);
-    if (r.status > 0) {
-        *out_slot = (uint64_t)(o).bits;
-        return (_PyTraceRet){0, (uint64_t)r.value.bits};
-    }
-    if (r.status == 0) {
-        return (_PyTraceRet){1, (uint64_t)r.value.bits};
-    }
-    if (r.status < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_284(const uint64_t *args)
-{
-    return _PyTraceRow_284((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (PyValueBorrow){args[2]}, (PyValueBorrow){args[3]}, (PyValueBorrow){args[4]}, (uint64_t *)(uintptr_t)args[5]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_285(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2, PyValueBorrow a3, PyValue a4)
-{
-    _PyStatusValue r = _PyRop_SendStopEvent((void *)a0, (void *)a1, (void *)a2, a3, a4);
-    if (r.status == 0) {
-        return (_PyTraceRet){0, (uint64_t)r.value.bits};
-    }
-    if (r.status > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r.status < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_285(const uint64_t *args)
-{
-    return _PyTraceRow_285((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2], (PyValueBorrow){args[3]}, (PyValue){args[4]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_286(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
-{
-    int r = _PyRop_SendExitEvent((void *)a0, (void *)a1, (void *)a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_286(const uint64_t *args)
-{
-    return _PyTraceRow_286((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_287(PyValueBorrow a0, PyValueBorrow a1)
-{
-    bool r = PyValue_Is(a0, a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_287(const uint64_t *args)
-{
-    return _PyTraceRow_287((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_288(uint32_t a0, PyValueBorrow a1, PyValueBorrow a2)
-{
-    bool r = _PyRop_EqualStrings(a0, a1, a2);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_288(const uint64_t *args)
-{
-    return _PyTraceRow_288((uint32_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_289(uint32_t a0, PyValueBorrow a1, PyValueBorrow a2)
-{
-    PyValue r = _PyRop_RichCompare(a0, a1, a2);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_289(const uint64_t *args)
-{
-    return _PyTraceRow_289((uint32_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_290(uint32_t a0, PyValueBorrow a1, PyValueBorrow a2)
-{
-    int r = _PyRop_CompareTruth(a0, a1, a2);
-    if (r > 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_290(const uint64_t *args)
-{
-    return _PyTraceRow_290((uint32_t)args[0], (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_291(PyValueBorrow a0)
-{
-    bool r = _PyRop_ExactAnySet(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_291(const uint64_t *args)
-{
-    return _PyTraceRow_291((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_292(PyValueBorrow a0)
-{
-    bool r = _PyRop_ExactAnyDict(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_292(const uint64_t *args)
-{
-    return _PyTraceRow_292((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_293(PyValueBorrow a0)
-{
-    bool r = _PyRop_ExactSequence(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_293(const uint64_t *args)
-{
-    return _PyTraceRow_293((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_294(PyValueBorrow a0, PyValueBorrow a1)
-{
-    int r = _PyRop_SetContains(a0, a1);
-    if (r > 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_294(const uint64_t *args)
-{
-    return _PyTraceRow_294((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_295(PyValueBorrow a0, PyValueBorrow a1)
-{
-    int r = _PyRop_DictContains(a0, a1);
-    if (r > 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_295(const uint64_t *args)
-{
-    return _PyTraceRow_295((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_296(PyValueBorrow a0, PyValueBorrow a1)
-{
-    int r = _PyRop_SequenceContains(a0, a1);
-    if (r > 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_296(const uint64_t *args)
-{
-    return _PyTraceRow_296((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_297(PyValueBorrow a0, PyValueBorrow a1)
-{
-    int r = _PyRop_ValueContains(a0, a1);
-    if (r > 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_297(const uint64_t *args)
-{
-    return _PyTraceRow_297((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_298(PyValueBorrow a0, PyValueBorrow a1, uint8_t a2)
-{
-    PyValue r = _PyRop_BuildInterpolation(a0, a1, a2);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_298(const uint64_t *args)
-{
-    return _PyTraceRow_298((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (uint8_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_299(PyValueBorrow a0, PyValueBorrow a1, PyValueBorrow a2, uint8_t a3)
-{
-    PyValue r = _PyRop_BuildInterpolationFormat(a0, a1, a2, a3);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_299(const uint64_t *args)
-{
-    return _PyTraceRow_299((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]}, (PyValueBorrow){args[2]}, (uint8_t)args[3]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_300(PyValueBorrow a0, PyValueBorrow a1)
-{
-    PyValue r = _PyRop_BuildTemplate(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_300(const uint64_t *args)
-{
-    return _PyTraceRow_300((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_301(uint32_t a0, PyValueBorrow a1)
-{
-    PyValue r = _PyRop_ConvertValue(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_301(const uint64_t *args)
-{
-    return _PyTraceRow_301((uint32_t)args[0], (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_302(PyValueBorrow a0)
-{
-    PyValue r = _PyRop_FormatPlain(a0);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_302(const uint64_t *args)
-{
-    return _PyTraceRow_302((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_303(PyValueBorrow a0, PyValueBorrow a1)
-{
-    PyValue r = _PyRop_FormatValue(a0, a1);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_303(const uint64_t *args)
-{
-    return _PyTraceRow_303((PyValueBorrow){args[0]}, (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_304(PyValueBorrow a0)
-{
-    bool r = PyValue_BoolCheck(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_304(const uint64_t *args)
-{
-    return _PyTraceRow_304((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_305(PyValueBorrow a0)
-{
-    bool r = PyValue_IsTrue(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_305(const uint64_t *args)
-{
-    return _PyTraceRow_305((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_306(PyValueBorrow a0)
-{
-    bool r = PyValue_IsNone(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_306(const uint64_t *args)
-{
-    return _PyTraceRow_306((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_307(PyValueBorrow a0)
-{
-    bool r = _PyRop_NotNone(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_307(const uint64_t *args)
-{
-    return _PyTraceRow_307((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_308(PyValueBorrow a0)
-{
-    bool r = _PyRop_ExactInt(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_308(const uint64_t *args)
-{
-    return _PyTraceRow_308((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_309(PyValueBorrow a0)
-{
-    bool r = _PyRop_IntNonzero(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_309(const uint64_t *args)
-{
-    return _PyTraceRow_309((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_310(PyValueBorrow a0)
-{
-    bool r = _PyRop_StrNonempty(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_310(const uint64_t *args)
-{
-    return _PyTraceRow_310((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_311(PyValueBorrow a0)
-{
-    int r = _PyRop_ValueTruth(a0);
-    if (r > 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_311(const uint64_t *args)
-{
-    return _PyTraceRow_311((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_312(PyValueBorrow a0)
-{
-    int r = _PyRop_SlotTruth(a0);
-    if (r > 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_312(const uint64_t *args)
-{
-    return _PyTraceRow_312((PyValueBorrow){args[0]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_313(uint32_t a0)
-{
-    bool r = _PyRop_BranchKeeps(a0);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_313(const uint64_t *args)
-{
-    return _PyTraceRow_313((uint32_t)args[0]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_314(_PyFbUnary * a0, PyValueBorrow a1)
-{
-    _PyRop_BeginTruth((void *)a0, a1);
-    return (_PyTraceRet){0, 0};
-}
-
-static _PyTraceRet
-_PyTraceEval_314(const uint64_t *args)
-{
-    return _PyTraceRow_314((_PyFbUnary *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_315(_PyFbUnary * a0, PyValueBorrow a1)
-{
-    bool r = _PyRop_ValidatePlain((void *)a0, a1);
-    if (r) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_315(const uint64_t *args)
-{
-    return _PyTraceRow_315((_PyFbUnary *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_316(_PyFbUnary * a0, PyValueBorrow a1)
-{
-    bool r = _PyRop_ValidateSlot((void *)a0, a1);
-    if (r) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (!r) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_316(const uint64_t *args)
-{
-    return _PyTraceRow_316((_PyFbUnary *)(uintptr_t)args[0], (PyValueBorrow){args[1]});
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_317(PyThreadState * a0, _PyInterpreterFrame * a1, _PyInstr * a2)
-{
-    int r = _PyRop_JumpEvent((void *)a0, (void *)a1, (void *)a2);
-    if (r == 0) {
-        return (_PyTraceRet){0, 0};
-    }
-    if (r > 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    if (r < 0) {
-        return (_PyTraceRet){2, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_317(const uint64_t *args)
-{
-    return _PyTraceRow_317((PyThreadState *)(uintptr_t)args[0], (_PyInterpreterFrame *)(uintptr_t)args[1], (_PyInstr *)(uintptr_t)args[2]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_318(_PyInstr * a0, _PyInstr * a1)
-{
-    bool r = _PyRop_GoesBack((void *)a0, (void *)a1);
-    if (1) {
-        return (_PyTraceRet){0, (uint64_t)(r)};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_318(const uint64_t *args)
-{
-    return _PyTraceRow_318((_PyInstr *)(uintptr_t)args[0], (_PyInstr *)(uintptr_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_319(_PyInterpreterFrame * a0, uint16_t a1)
-{
-    _PyRop_UnboundLocal((void *)a0, a1);
-    return (_PyTraceRet){0, 0};
-}
-
-static _PyTraceRet
-_PyTraceEval_319(const uint64_t *args)
-{
-    return _PyTraceRow_319((_PyInterpreterFrame *)(uintptr_t)args[0], (uint16_t)args[1]);
-}
-
-Py_NO_INLINE static _PyTraceRet
-_PyTraceRow_320(Py_ssize_t a0)
-{
-    PyValue r = _PyRop_TupleAlloc(a0);
-    if ((r).bits != 0) {
-        return (_PyTraceRet){0, (uint64_t)(r).bits};
-    }
-    if ((r).bits == 0) {
-        return (_PyTraceRet){1, 0};
-    }
-    Py_UNREACHABLE();
-}
-
-static _PyTraceRet
-_PyTraceEval_320(const uint64_t *args)
-{
-    return _PyTraceRow_320((Py_ssize_t)args[0]);
-}
+static const _PyTraceCOutcome _PyTraceOutcomes_0[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_1[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_2[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_3[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_4[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_5[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_6[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_7[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_8[] = {{1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 2, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_9[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_10[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_11[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_12[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_13[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_14[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_15[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_16[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_17[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_18[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_19[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_20[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_21[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_22[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_23[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_24[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_25[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_26[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_27[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_28[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_29[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_30[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_31[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_32[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_33[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_34[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_35[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_36[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_37[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_38[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_39[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_40[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_41[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_42[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_43[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_44[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_45[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_46[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_47[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_48[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_49[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_50[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_51[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_52[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_53[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_54[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_55[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_56[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_57[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_58[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_59[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_60[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_61[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_62[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_63[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_64[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_65[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_66[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_67[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_68[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_69[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_70[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_71[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_72[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_73[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_74[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_75[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_76[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_77[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_78[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_79[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_80[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_81[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_82[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_83[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_84[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_85[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_86[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_87[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_88[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_89[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_90[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_91[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_92[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_93[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_94[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_95[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_96[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_97[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_98[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_99[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_100[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_101[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_102[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_103[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_104[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_105[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_106[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_107[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_108[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_109[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_110[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_111[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_112[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_113[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_114[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_115[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_116[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_117[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_118[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_119[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_120[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_121[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_122[] = {{2, {{_PyTRACE_CT_ZERO, 0, 4, 1}, {_PyTRACE_CT_NULL, 3, 8, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}, {2, {{_PyTRACE_CT_ZERO, 0, 4, 1}, {_PyTRACE_CT_NONNULL, 3, 8, 0}}, 3, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_123[] = {{1, {{_PyTRACE_CT_NULL, 3, 8, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_NONNULL, 3, 8, 0}}, 3, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_124[] = {{1, {{_PyTRACE_CT_NULL, 3, 8, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_NONNULL, 3, 8, 0}}, 3, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_125[] = {{1, {{_PyTRACE_CT_NULL, 3, 8, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_NONNULL, 3, 8, 0}}, 3, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_126[] = {{2, {{_PyTRACE_CT_ZERO, 0, 4, 1}, {_PyTRACE_CT_NULL, 3, 8, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}, {2, {{_PyTRACE_CT_ZERO, 0, 4, 1}, {_PyTRACE_CT_NONNULL, 3, 8, 0}}, 3, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_127[] = {{2, {{_PyTRACE_CT_ZERO, 0, 4, 1}, {_PyTRACE_CT_NULL, 3, 8, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}, {2, {{_PyTRACE_CT_ZERO, 0, 4, 1}, {_PyTRACE_CT_NONNULL, 3, 8, 0}}, 3, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_128[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_129[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_130[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_131[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_132[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_133[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_134[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_135[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_136[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_137[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_138[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_139[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_140[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_141[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_142[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_143[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_144[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_145[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_146[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_147[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_148[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_149[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_150[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_151[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 5, 8, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_152[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_153[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 5, 8, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_154[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_155[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_156[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_157[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_158[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_159[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_160[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_161[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_162[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_163[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_164[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_165[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_166[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_167[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_168[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_169[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_170[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_171[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_172[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_173[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_174[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_175[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_176[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_177[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_178[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_179[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_180[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_181[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_182[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_183[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_184[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_185[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_186[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_187[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_188[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_189[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_190[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_191[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_192[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_193[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_194[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_195[] = {{1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 2, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_196[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 2, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_197[] = {{1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 2, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_198[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 2, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_199[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 2, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_200[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 2, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 2, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_201[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 2, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_202[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_203[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_204[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_205[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 2, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_206[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_207[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_208[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_209[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_210[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_211[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_212[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_213[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_214[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_215[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_216[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_217[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_218[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_219[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_220[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_221[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_222[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_223[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_224[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_225[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_226[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_227[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_228[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_229[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_230[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_231[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_232[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_233[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_234[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_235[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_236[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_237[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_238[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_239[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 2, 8, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_240[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_241[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_242[] = {{0, {{0}}, 0, 8, 1}};
+static const _PyTraceCOutcome _PyTraceOutcomes_243[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_244[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_245[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_246[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_247[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_248[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_249[] = {{1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 5, 8, 0}, {1, {{_PyTRACE_CT_INDEX, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_250[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_251[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_252[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_253[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_254[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_255[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_256[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_257[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_258[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_259[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_260[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_261[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_262[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_263[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_264[] = {{1, {{_PyTRACE_CT_INDEX, 0, 8, 1}}, 1, 8, 1}, {1, {{_PyTRACE_CT_INDEX, 0, 8, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_265[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_266[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_267[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_268[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_269[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_270[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_271[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_272[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_273[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_274[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_275[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_276[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_277[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_278[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_279[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_280[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_281[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_282[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_283[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_284[] = {{0, {{0}}, 0, 8, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_285[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_286[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_287[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_288[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 1, 8, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_289[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_290[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_291[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_292[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_293[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_294[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_295[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_296[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_297[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_298[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_299[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_300[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_301[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_302[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_303[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_304[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_305[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_306[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_307[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_308[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_309[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_310[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_311[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_312[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_313[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_314[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_315[] = {{1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_316[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_317[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_318[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_319[] = {{1, {{_PyTRACE_CT_TRUE, 0, 1, 0}}, 255, 0, 0}, {1, {{_PyTRACE_CT_FALSE, 0, 1, 0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_320[] = {{1, {{_PyTRACE_CT_ZERO, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_POSITIVE, 0, 4, 1}}, 255, 0, 0}, {1, {{_PyTRACE_CT_NEGATIVE, 0, 4, 1}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_321[] = {{0, {{0}}, 0, 1, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_322[] = {{0, {{0}}, 255, 0, 0}};
+static const _PyTraceCOutcome _PyTraceOutcomes_323[] = {{1, {{_PyTRACE_CT_NONNULL, 0, 8, 0}}, 0, 8, 0}, {1, {{_PyTRACE_CT_NULL, 0, 8, 0}}, 255, 0, 0}};
 
 const _PyTraceOpInfo _PyTrace_Ops[_PyTRACE_OP_COUNT] = {
-    [_PyTRACE_OP_obj_LoadField] = {"obj.LoadField", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_ANY}, 0x0, _PyTRACE_EFFECT_reads, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_StoreField] = {"obj.StoreField", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, _PyTRACE_EFFECT_writes, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_InitField] = {"obj.InitField", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_ANY}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_AddressAt] = {"obj.AddressAt", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_ANY}, {_PyTRACE_REP_PTR}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_own_Dup] = {"own.Dup", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_own_Close] = {"own.Close", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_releases, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x1, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
-    [_PyTRACE_OP_frame_Allocate] = {"frame.Allocate", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_0, _PyTraceEval_0, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x300000000000000, 0x0}, 0x0, 0, 0, 0, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_Add] = {"arith.Add", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_Sub] = {"arith.Sub", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_Mul] = {"arith.Mul", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_And] = {"arith.And", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_Or] = {"arith.Or", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_Xor] = {"arith.Xor", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_Shl] = {"arith.Shl", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_Shr] = {"arith.Shr", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_Eq] = {"arith.Eq", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_Le] = {"arith.Le", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_Lt] = {"arith.Lt", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_LtU] = {"arith.LtU", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_Ne] = {"arith.Ne", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Const] = {"trace.Const", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Thread] = {"trace.Thread", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_PTR}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Frame] = {"trace.Frame", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_PTR}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Guard] = {"trace.Guard", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_BOOL}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Loop] = {"trace.Loop", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Phi] = {"trace.Phi", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_PollGuard] = {"trace.PollGuard", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_polls, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_trace_Exit] = {"trace.Exit", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Flush] = {"trace.Flush", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, NULL, NULL, {0}, 0, {{0}}, 0, {0x400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_CStackOk] = {"trace.CStackOk", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Link] = {"trace.Link", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Slot] = {"trace.Slot", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_PTR}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Arg] = {"trace.Arg", _PyTRACE_LOWER_MACHINE, 1, 0, 1, {0}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Result] = {"trace.Result", _PyTRACE_LOWER_MACHINE, 1, 1, 1, {_PyTRACE_REP_ANY}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_Return] = {"trace.Return", _PyTRACE_LOWER_MACHINE, 1, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_TestArgs7] = {"trace.TestArgs7", _PyTRACE_LOWER_CALL, 1, 7, 1, {_PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64}, {_PyTRACE_REP_I64}, 0x0, 0, (const void *)_PyTraceRow_1, _PyTraceEval_1, {7, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_TestArgs8] = {"trace.TestArgs8", _PyTRACE_LOWER_CALL, 1, 8, 1, {_PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64}, {_PyTRACE_REP_I64}, 0x0, 0, (const void *)_PyTraceRow_2, _PyTraceEval_2, {8, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_TestMixed] = {"trace.TestMixed", _PyTRACE_LOWER_CALL, 1, 8, 1, {_PyTRACE_REP_I64, _PyTRACE_REP_F64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64}, {_PyTRACE_REP_F64}, 0x0, 0, (const void *)_PyTraceRow_3, _PyTraceEval_3, {8, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_F64, _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_trace_TestStructs] = {"trace.TestStructs", _PyTRACE_LOWER_CALL, 1, 8, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64}, {_PyTRACE_REP_I64}, 0x0, 0, (const void *)_PyTraceRow_4, _PyTraceEval_4, {8, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_AGG(sizeof(_PyTraceTestPair), 0x2), _PyTRACE_CS_AGG(sizeof(_PyTraceTestQuad), 0x0), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_AddChecked] = {"arith.AddChecked", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_I64}, 0x0, 0, (const void *)_PyTraceRow_5, _PyTraceEval_5, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{1, _PyTRACE_FACT_INT_OUTSIDE, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_BoxI64] = {"arith.BoxI64", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates, (const void *)_PyTraceRow_6, _PyTraceEval_6, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_INT_OUTSIDE, 0, NULL, 0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyLong_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_BinaryOpValue] = {"arith.BinaryOpValue", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_7, _PyTraceEval_7, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_arith_AddDoubles] = {"arith.AddDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_F64}, 0x0, 0, (const void *)_PyTraceRow_8, _PyTraceEval_8, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_RunExtension] = {"arith.RunExtension", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_9, _PyTraceEval_9, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ValueSetattr] = {"obj.ValueSetattr", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_10, _PyTraceEval_10, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ValueDelattr] = {"obj.ValueDelattr", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_11, _PyTraceEval_11, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_fb_ClassifySetattr] = {"fb.ClassifySetattr", _PyTRACE_LOWER_CALL, 0, 5, 6, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_12, _PyTraceEval_12, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x60800100002, 0x7f8003ff0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyAttrRecipe), sizeof(_PyAttrRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ShapeTransitionMissing] = {"obj.ShapeTransitionMissing", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_13, _PyTraceEval_13, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 2, 0, {{0}}, 0x2, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_AppendValuesSlot] = {"obj.AppendValuesSlot", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_14, _PyTraceEval_14, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x3e00, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x2, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_StoreHintedLocked] = {"obj.StoreHintedLocked", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_15, _PyTraceEval_15, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x802000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x4, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_AppendShapeSlot] = {"obj.AppendShapeSlot", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_16, _PyTraceEval_16, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x3e00, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x2, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_SuperLookup] = {"obj.SuperLookup", _PyTRACE_LOWER_CALL, 0, 7, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_17, _PyTraceEval_17, {7, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SuperLookupObserved] = {"obj.SuperLookupObserved", _PyTRACE_LOWER_CALL, 0, 7, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_18, _PyTraceEval_18, {7, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SuperLookupExplicit] = {"obj.SuperLookupExplicit", _PyTRACE_LOWER_CALL, 0, 7, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_19, _PyTraceEval_19, {7, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SuperLookupExplicitObserved] = {"obj.SuperLookupExplicitObserved", _PyTRACE_LOWER_CALL, 0, 7, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_20, _PyTraceEval_20, {7, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SuperBuiltinReady] = {"obj.SuperBuiltinReady", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_21, _PyTraceEval_21, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_SuperLookupBuiltin] = {"obj.SuperLookupBuiltin", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_22, _PyTraceEval_22, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_fb_ClassifySuper] = {"fb.ClassifySuper", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_23, _PyTraceEval_23, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_SuperMethod] = {"obj.SuperMethod", _PyTRACE_LOWER_CALL, 0, 8, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_24, _PyTraceEval_24, {8, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SuperMethodObserved] = {"obj.SuperMethodObserved", _PyTRACE_LOWER_CALL, 0, 8, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_25, _PyTraceEval_25, {8, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SuperMethodExplicit] = {"obj.SuperMethodExplicit", _PyTRACE_LOWER_CALL, 0, 8, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_26, _PyTraceEval_26, {8, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SuperMethodExplicitObserved] = {"obj.SuperMethodExplicitObserved", _PyTRACE_LOWER_CALL, 0, 8, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_27, _PyTraceEval_27, {8, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SuperLookupBuiltinMethod] = {"obj.SuperLookupBuiltinMethod", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_28, _PyTraceEval_28, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ValueLookupSpecial] = {"obj.ValueLookupSpecial", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_I64, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_29, _PyTraceEval_29, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_fb_RecordCallTarget] = {"fb.RecordCallTarget", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_30, _PyTraceEval_30, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x7e00000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_FrameExecInit] = {"frame.FrameExecInit", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_31, _PyTraceEval_31, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x3080000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 1, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_own_ReleaseCallable] = {"own.ReleaseCallable", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_32, _PyTraceEval_32, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 1, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_InitFrameReady] = {"call.InitFrameReady", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_33, _PyTraceEval_33, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_PushInit] = {"call.PushInit", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_34, _PyTraceEval_34, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x1ffff80000000000, 0x0}, 0x0, 0, 0, 1, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_NewGenerator] = {"call.NewGenerator", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_35, _PyTraceEval_35, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 2, (const void *)&PyFunction_Type, 1}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_PythonTarget] = {"call.PythonTarget", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_36, _PyTraceEval_36, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_PushPython] = {"call.PushPython", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_37, _PyTraceEval_37, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x1ffffe0000000000, 0x0}, 0x0, 0, 0, 1, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_Native] = {"call.Native", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_38, _PyTraceEval_38, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_own_RetireFailedArgs] = {"own.RetireFailedArgs", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_39, _PyTraceEval_39, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 1, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_frame_EndPoll] = {"frame.EndPoll", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_polls, (const void *)_PyTraceRow_40, _PyTraceEval_40, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_Event] = {"call.Event", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_41, _PyTraceEval_41, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_ReturnEvent] = {"frame.ReturnEvent", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_42, _PyTraceEval_42, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x8, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_GeneratorFrame] = {"call.GeneratorFrame", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_43, _PyTraceEval_43, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_Classify] = {"call.Classify", _PyTRACE_LOWER_CALL, 0, 4, 22, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_44, _PyTraceEval_44, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x608000001e2, 0x7e00000}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_frame_RecursionClear] = {"frame.RecursionClear", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_45, _PyTraceEval_45, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_CalleeIsType] = {"call.CalleeIsType", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_46, _PyTraceEval_46, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_CalleeIsStr] = {"call.CalleeIsStr", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_47, _PyTraceEval_47, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_CalleeIsTuple] = {"call.CalleeIsTuple", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_48, _PyTraceEval_48, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_CalleeIsLen] = {"call.CalleeIsLen", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_49, _PyTraceEval_49, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_CalleeIsIsinstance] = {"call.CalleeIsIsinstance", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_50, _PyTraceEval_50, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_CalleeIsListAppend] = {"call.CalleeIsListAppend", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_51, _PyTraceEval_51, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_IsBuiltinClass] = {"call.IsBuiltinClass", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_52, _PyTraceEval_52, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_IsBuiltinO] = {"call.IsBuiltinO", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_53, _PyTraceEval_53, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_IsBuiltinFast] = {"call.IsBuiltinFast", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_54, _PyTraceEval_54, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_IsBuiltinFastKeywords] = {"call.IsBuiltinFastKeywords", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_55, _PyTraceEval_55, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_IsDescriptorO] = {"call.IsDescriptorO", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_56, _PyTraceEval_56, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_IsDescriptorNoargs] = {"call.IsDescriptorNoargs", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_57, _PyTraceEval_57, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_IsDescriptorFast] = {"call.IsDescriptorFast", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_58, _PyTraceEval_58, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_IsDescriptorFastKeywords] = {"call.IsDescriptorFastKeywords", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_59, _PyTraceEval_59, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_ListReceiver] = {"call.ListReceiver", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_60, _PyTraceEval_60, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_Type1] = {"call.Type1", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x1, 0, (const void *)_PyTraceRow_61, _PyTraceEval_61, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_Str1] = {"call.Str1", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_62, _PyTraceEval_62, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_Tuple1] = {"call.Tuple1", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_63, _PyTraceEval_63, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_Len] = {"call.Len", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_64, _PyTraceEval_64, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_Isinstance] = {"call.Isinstance", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_65, _PyTraceEval_65, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_ListAppend] = {"call.ListAppend", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates, (const void *)_PyTraceRow_66, _PyTraceEval_66, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x6000000, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_BuiltinO] = {"call.BuiltinO", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_67, _PyTraceEval_67, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_BuiltinValues] = {"call.BuiltinValues", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_68, _PyTraceEval_68, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_ClassValues] = {"call.ClassValues", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_69, _PyTraceEval_69, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_DescriptorValues] = {"call.DescriptorValues", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_70, _PyTraceEval_70, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_DescriptorO] = {"call.DescriptorO", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_71, _PyTraceEval_71, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_DescriptorNoargs] = {"call.DescriptorNoargs", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_72, _PyTraceEval_72, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_InitResultError] = {"call.InitResultError", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_73, _PyTraceEval_73, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_own_RetireFrame] = {"own.RetireFrame", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_74, _PyTraceEval_74, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x400000000000000, 0x0}, 0x0, 0, 0, 0, 0, 2, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_Unobserved] = {"frame.Unobserved", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_75, _PyTraceEval_75, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_DrainFinalizers] = {"frame.DrainFinalizers", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_76, _PyTraceEval_76, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_own_RetireFrameEmpty] = {"own.RetireFrameEmpty", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_77, _PyTraceEval_77, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x400000000000000, 0x0}, 0x0, 0, 0, 0, 0, 2, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_GeneratorReturn] = {"frame.GeneratorReturn", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_switches_frame, NULL, NULL, {0}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_GeneratorReturnEmpty] = {"frame.GeneratorReturnEmpty", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_switches_frame, NULL, NULL, {0}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_LeaveActivation] = {"frame.LeaveActivation", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_78, _PyTraceEval_78, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x1f80000000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_PythonTargetHeld] = {"call.PythonTargetHeld", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_79, _PyTraceEval_79, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_PushPythonHeld] = {"call.PushPythonHeld", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_80, _PyTraceEval_80, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x1ffffe0000000000, 0x0}, 0x8, 0, 0, 1, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_NativeObservedHeld] = {"call.NativeObservedHeld", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_81, _PyTraceEval_81, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x8, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_own_RetireFailedHeld] = {"own.RetireFailedHeld", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_82, _PyTraceEval_82, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x4, 0, 0, 1, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_HoldKwargs] = {"call.HoldKwargs", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD}, 0x1, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_83, _PyTraceEval_83, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_own_RetireFailedHeldEx] = {"own.RetireFailedHeldEx", _PyTRACE_LOWER_CALL, 0, 5, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_84, _PyTraceEval_84, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0xc, 0, 0, 1, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_StarTuple] = {"call.StarTuple", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_85, _PyTraceEval_85, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_PushPythonEx] = {"call.PushPythonEx", _PyTRACE_LOWER_CALL, 0, 8, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_86, _PyTraceEval_86, {8, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x1ffffe0000000000, 0x0}, 0x38, 0, 0, 1, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_NativeEx] = {"call.NativeEx", _PyTRACE_LOWER_CALL, 0, 6, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_87, _PyTraceEval_87, {6, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x1c, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_EventEx] = {"call.EventEx", _PyTRACE_LOWER_CALL, 0, 6, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_88, _PyTraceEval_88, {6, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x10, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_NativeObservedEx] = {"call.NativeObservedEx", _PyTRACE_LOWER_CALL, 0, 7, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_89, _PyTraceEval_89, {7, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x38, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_KwargsPending] = {"call.KwargsPending", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_90, _PyTraceEval_90, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_NewKwargs] = {"call.NewKwargs", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates, (const void *)_PyTraceRow_91, _PyTraceEval_91, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x7ff80000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_ClassifyKw] = {"call.ClassifyKw", _PyTRACE_LOWER_CALL, 0, 4, 5, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_92, _PyTraceEval_92, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x60800000002, 0x7e00000}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_PlanFits] = {"call.PlanFits", _PyTRACE_LOWER_CALL, 0, 5, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_93, _PyTraceEval_93, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 2, (const void *)&PyFunction_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_PushPlan] = {"call.PushPlan", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_94, _PyTraceEval_94, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x1ffffe0000000000, 0x0}, 0x0, 0, 0, 1, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 2, (const void *)&PyFunction_Type, 1}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_call_NotPythonCallable] = {"call.NotPythonCallable", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_95, _PyTraceEval_95, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_PlanGenerator] = {"call.PlanGenerator", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_96, _PyTraceEval_96, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 2, (const void *)&PyFunction_Type, 1}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_call_PyCallableEx] = {"call.PyCallableEx", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_97, _PyTraceEval_97, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_NotPyCallableEx] = {"call.NotPyCallableEx", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_98, _PyTraceEval_98, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_call_ClassifyEx] = {"call.ClassifyEx", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_99, _PyTraceEval_99, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x7e00000}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_obj_MakeCell] = {"obj.MakeCell", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_100, _PyTraceEval_100, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_CellGet] = {"obj.CellGet", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_101, _PyTraceEval_101, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyCell_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_CellSwap] = {"obj.CellSwap", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_102, _PyTraceEval_102, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x400000000, 0x0}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyCell_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_CellEmpty] = {"obj.CellEmpty", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_103, _PyTraceEval_103, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x400000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyCell_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_UnboundCell] = {"frame.UnboundCell", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_104, _PyTraceEval_104, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_LoadFromDictCell] = {"obj.LoadFromDictCell", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_105, _PyTraceEval_105, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(2, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_IsStopIteration] = {"obj.IsStopIteration", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_106, _PyTraceEval_106, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_StopIterationValue] = {"obj.StopIterationValue", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x1, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_107, _PyTraceEval_107, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_IsStopAsyncIteration] = {"obj.IsStopAsyncIteration", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_108, _PyTraceEval_108, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_EndAsyncForEvent] = {"frame.EndAsyncForEvent", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_109, _PyTraceEval_109, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_WithExitCall] = {"frame.WithExitCall", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_110, _PyTraceEval_110, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_WithExitBound] = {"frame.WithExitBound", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_111, _PyTraceEval_111, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_TupleTrack] = {"obj.TupleTrack", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_112, _PyTraceEval_112, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_BuildList] = {"obj.BuildList", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_releases, NULL, NULL, {0}, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
-    [_PyTRACE_OP_obj_BuildSet] = {"obj.BuildSet", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, NULL, NULL, {0}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_BuildMap] = {"obj.BuildMap", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, NULL, NULL, {0}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SetAdd] = {"obj.SetAdd", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_113, _PyTraceEval_113, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_DictPut] = {"obj.DictPut", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_114, _PyTraceEval_114, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x6, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ListExtend] = {"obj.ListExtend", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_115, _PyTraceEval_115, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SetUnion] = {"obj.SetUnion", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_116, _PyTraceEval_116, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_DictOverlay] = {"obj.DictOverlay", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_117, _PyTraceEval_117, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_MergeUnique] = {"obj.MergeUnique", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_118, _PyTraceEval_118, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_UnpackIterable] = {"obj.UnpackIterable", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE, _PyTRACE_REP_WORD}, 0x4, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_119, _PyTraceEval_119, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 2, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_TupleSpan] = {"obj.TupleSpan", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, 0x2, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_120, _PyTraceEval_120, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 1, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ListSpan] = {"obj.ListSpan", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, 0x2, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_121, _PyTraceEval_121, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 1, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_TupleItemsHeld] = {"obj.TupleItemsHeld", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, 0x2, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_122, _PyTraceEval_122, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 1, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ListCopyItems] = {"obj.ListCopyItems", _PyTRACE_LOWER_CALL, 0, 2, 4, {_PyTRACE_REP_WORD, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_WORD}, 0x8, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_123, _PyTraceEval_123, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 3, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_UnpackStar] = {"obj.UnpackStar", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE, _PyTRACE_REP_WORD}, 0x4, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_124, _PyTraceEval_124, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(2, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 2, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_RaiseArgs] = {"obj.RaiseArgs", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, NULL, NULL, {0}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_ReraisePending] = {"frame.ReraisePending", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_125, _PyTraceEval_125, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_SetOrigin] = {"frame.SetOrigin", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_126, _PyTraceEval_126, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x7ff80000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_own_RetireFailedOperand] = {"own.RetireFailedOperand", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_127, _PyTraceEval_127, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_SwapHandled] = {"obj.SwapHandled", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_128, _PyTraceEval_128, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x1f80010000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_RestoreHandled] = {"obj.RestoreHandled", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_129, _PyTraceEval_129, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_CheckExceptType] = {"obj.CheckExceptType", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_130, _PyTraceEval_130, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ExceptionMatches] = {"obj.ExceptionMatches", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_131, _PyTraceEval_131, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_CheckExceptStarType] = {"obj.CheckExceptStarType", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_132, _PyTraceEval_132, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_GroupMatch] = {"obj.GroupMatch", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_133, _PyTraceEval_133, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0xc, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_FunctionMake] = {"obj.FunctionMake", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, NULL, NULL, {0}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_IntrinsicUnary] = {"obj.IntrinsicUnary", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_134, _PyTraceEval_134, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x4, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_IntrinsicImportStar] = {"obj.IntrinsicImportStar", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_135, _PyTraceEval_135, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_IntrinsicStopiteration] = {"obj.IntrinsicStopiteration", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_136, _PyTraceEval_136, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_IntrinsicBinary] = {"obj.IntrinsicBinary", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_137, _PyTraceEval_137, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0xc, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_IntrinsicAttr] = {"obj.IntrinsicAttr", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_138, _PyTraceEval_138, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0xc, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ValueGetattr] = {"obj.ValueGetattr", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_139, _PyTraceEval_139, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_fb_ClassifyGetattr] = {"fb.ClassifyGetattr", _PyTRACE_LOWER_CALL, 0, 5, 13, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_140, _PyTraceEval_140, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x60800100002, 0x7f8003ff0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyAttrRecipe), sizeof(_PyAttrRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_PolyShapeReady] = {"fb.PolyShapeReady", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_141, _PyTraceEval_141, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ValueGetsetRead] = {"obj.ValueGetsetRead", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_142, _PyTraceEval_142, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x1, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_AttrFrameReady] = {"frame.AttrFrameReady", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_143, _PyTraceEval_143, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x2, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_PushProperty] = {"frame.PushProperty", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_144, _PyTraceEval_144, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x1ffff80000000000, 0x0}, 0x4, 0, 0, 0, 1, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x8, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_PushGetattribute] = {"frame.PushGetattribute", _PyTRACE_LOWER_CALL, 0, 5, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_145, _PyTraceEval_145, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x1ffff80000000000, 0x0}, 0x4, 0, 0, 0, 1, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x10, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_AttrFrameClaimable] = {"obj.AttrFrameClaimable", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_146, _PyTraceEval_146, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_PushAttrFrame] = {"frame.PushAttrFrame", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_147, _PyTraceEval_147, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x1ffff80000000000, 0x0}, 0x4, 0, 0, 0, 1, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_PolyShape] = {"fb.PolyShape", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_148, _PyTraceEval_148, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x7f8000000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyAttrRecipe), sizeof(_PyAttrRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ClassmethodFunction] = {"obj.ClassmethodFunction", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_149, _PyTraceEval_149, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x1, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_PolyMethod] = {"fb.PolyMethod", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_150, _PyTraceEval_150, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x7f8000000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyAttrRecipe), sizeof(_PyAttrRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ValueGetmethod] = {"obj.ValueGetmethod", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_151, _PyTraceEval_151, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_fb_ClassifyGetmethod] = {"fb.ClassifyGetmethod", _PyTRACE_LOWER_CALL, 0, 5, 6, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_152, _PyTraceEval_152, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x60800100002, 0x7f8003ff0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyAttrRecipe), sizeof(_PyAttrRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_PolyMethodReady] = {"fb.PolyMethodReady", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_153, _PyTraceEval_153, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_Subscript] = {"obj.Subscript", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_154, _PyTraceEval_154, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ValueSetItem] = {"obj.ValueSetItem", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_155, _PyTraceEval_155, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ValueDelItem] = {"obj.ValueDelItem", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_156, _PyTraceEval_156, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ValueBinarySlice] = {"obj.ValueBinarySlice", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_157, _PyTraceEval_157, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ValueStoreSlice] = {"obj.ValueStoreSlice", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_158, _PyTraceEval_158, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SliceFromParts] = {"obj.SliceFromParts", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_releases, NULL, NULL, {0}, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
-    [_PyTRACE_OP_frame_PushGetitem] = {"frame.PushGetitem", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_159, _PyTraceEval_159, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x1ffff80000000000, 0x0}, 0xc, 0, 0, 0, 1, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_InlineIntKey] = {"val.InlineIntKey", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_160, _PyTraceEval_160, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_INLINE_INT, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_CompactAsciiStr] = {"obj.CompactAsciiStr", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_161, _PyTraceEval_161, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_COMPACT_ASCII, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_StrInBounds] = {"obj.StrInBounds", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_162, _PyTraceEval_162, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 2, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyUnicode_Type, 0}, {_PyTRACE_FACT_INLINE_INT, 1, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_AsciiChar] = {"obj.AsciiChar", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_163, _PyTraceEval_163, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_COMPACT_ASCII, 0, NULL, 0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_UnicodeAsciiChar] = {"obj.UnicodeAsciiChar", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_164, _PyTraceEval_164, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyUnicode_Type, 0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_DictSubscriptSlot] = {"obj.DictSubscriptSlot", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_165, _PyTraceEval_165, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_DictAssignSlot] = {"obj.DictAssignSlot", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_166, _PyTraceEval_166, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_DictFirstProbe] = {"obj.DictFirstProbe", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_167, _PyTraceEval_167, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ListSlice] = {"obj.ListSlice", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_168, _PyTraceEval_168, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_DictStore] = {"obj.DictStore", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_169, _PyTraceEval_169, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_fb_ClassifyGetitem] = {"fb.ClassifyGetitem", _PyTRACE_LOWER_CALL, 0, 3, 8, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_170, _PyTraceEval_170, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x608000001e2, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_ClassifySetitem] = {"fb.ClassifySetitem", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_171, _PyTraceEval_171, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x2, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_OpenIter] = {"obj.OpenIter", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_172, _PyTraceEval_172, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(4, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_GenericStep] = {"obj.GenericStep", _PyTRACE_LOWER_CALL, 0, 5, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_173, _PyTraceEval_173, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_EnterForGenerator] = {"frame.EnterForGenerator", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_174, _PyTraceEval_174, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x1ffff90000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_ClaimForGenerator] = {"frame.ClaimForGenerator", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_175, _PyTraceEval_175, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x10000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_EnterForClaimed] = {"frame.EnterForClaimed", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_176, _PyTraceEval_176, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x1ffff90000000000, 0x0}, 0x0, 0, 0, 0, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_StopIterationEvent] = {"frame.StopIterationEvent", _PyTRACE_LOWER_CALL, 0, 5, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_177, _PyTraceEval_177, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x10, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_IterByIndex] = {"obj.IterByIndex", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_178, _PyTraceEval_178, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_ITER_BY_INDEX, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_IterSelf] = {"obj.IterSelf", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_179, _PyTraceEval_179, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_ITER_SELF, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ExactRangeIter] = {"obj.ExactRangeIter", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_180, _PyTraceEval_180, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyRangeIter_Type}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_CursorIsVacant] = {"val.CursorIsVacant", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_181, _PyTraceEval_181, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ExactGeneratorIter] = {"obj.ExactGeneratorIter", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_182, _PyTraceEval_182, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_HasIternextValue] = {"obj.HasIternextValue", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_183, _PyTraceEval_183, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_HAS_ITERNEXT_VALUE, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_IndexedStep] = {"obj.IndexedStep", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_184, _PyTraceEval_184, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SlotStep] = {"obj.SlotStep", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_185, _PyTraceEval_185, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_EnumerateListStep] = {"obj.EnumerateListStep", _PyTRACE_LOWER_CALL, 0, 1, 3, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_186, _PyTraceEval_186, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x400000010000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ValidateGenMethod] = {"obj.ValidateGenMethod", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_187, _PyTraceEval_187, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x600000001e2, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_NewIterGenerator] = {"obj.NewIterGenerator", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_188, _PyTraceEval_188, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_own_CloseCompletedReceiver] = {"own.CloseCompletedReceiver", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_189, _PyTraceEval_189, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x400000000000000, 0x0}, 0x1, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
-    [_PyTRACE_OP_arith_SameBool] = {"arith.SameBool", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_BOOL, _PyTRACE_REP_BOOL}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_190, _PyTraceEval_190, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(1, 0), _PyTRACE_CS_INT(1, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_FoldFromEnd] = {"arith.FoldFromEnd", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_SIZE, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_SIZE}, 0x0, 0, (const void *)_PyTraceRow_191, _PyTraceEval_191, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_SubChecked] = {"arith.SubChecked", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_I64}, 0x0, 0, (const void *)_PyTraceRow_192, _PyTraceEval_192, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{1, _PyTRACE_FACT_INT_OUTSIDE, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_MulChecked] = {"arith.MulChecked", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_NONE}, 0x0, 0, (const void *)_PyTraceRow_193, _PyTraceEval_193, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_NegChecked] = {"arith.NegChecked", _PyTRACE_LOWER_MACHINE, 0, 1, 2, {_PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_I64}, 0x0, 0, (const void *)_PyTraceRow_194, _PyTraceEval_194, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{1, _PyTRACE_FACT_INT_OUTSIDE, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_LshiftChecked] = {"arith.LshiftChecked", _PyTRACE_LOWER_MACHINE, 0, 2, 3, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, 0, (const void *)_PyTraceRow_195, _PyTraceEval_195, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_RshiftScaled] = {"arith.RshiftScaled", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_NONE}, 0x0, 0, (const void *)_PyTraceRow_196, _PyTraceEval_196, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_FloorDivChecked] = {"arith.FloorDivChecked", _PyTRACE_LOWER_MACHINE, 0, 2, 3, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_I64, _PyTRACE_REP_NONE}, 0x0, 0, (const void *)_PyTraceRow_197, _PyTraceEval_197, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{1, _PyTRACE_FACT_INT_OUTSIDE, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_ModScaled] = {"arith.ModScaled", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_NONE}, 0x0, 0, (const void *)_PyTraceRow_198, _PyTraceEval_198, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_IntToDouble] = {"arith.IntToDouble", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_SCALED}, {_PyTRACE_REP_F64}, 0x0, 0, (const void *)_PyTraceRow_199, _PyTraceEval_199, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_SubDoubles] = {"arith.SubDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_F64}, 0x0, 0, (const void *)_PyTraceRow_200, _PyTraceEval_200, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_MulDoubles] = {"arith.MulDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_F64}, 0x0, 0, (const void *)_PyTraceRow_201, _PyTraceEval_201, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_DivDoubles] = {"arith.DivDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_F64, _PyTRACE_REP_NONE}, 0x0, 0, (const void *)_PyTraceRow_202, _PyTraceEval_202, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_NegDouble] = {"arith.NegDouble", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_F64}, {_PyTRACE_REP_F64}, 0x0, 0, (const void *)_PyTraceRow_203, _PyTraceEval_203, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_EqDoubles] = {"arith.EqDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_204, _PyTraceEval_204, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_LtDoubles] = {"arith.LtDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_205, _PyTraceEval_205, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_LeDoubles] = {"arith.LeDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_206, _PyTraceEval_206, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_DoubleNonzero] = {"arith.DoubleNonzero", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_F64}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_207, _PyTraceEval_207, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_ConcatText] = {"arith.ConcatText", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates, (const void *)_PyTraceRow_208, _PyTraceEval_208, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 2, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyUnicode_Type, 0}, {_PyTRACE_FACT_EXACT, 1, (const void *)&PyUnicode_Type, 0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_ExtensionApplies] = {"fb.ExtensionApplies", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_209, _PyTraceEval_209, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_FindExtension] = {"fb.FindExtension", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_210, _PyTraceEval_210, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x8}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_IsNone] = {"val.IsNone", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_211, _PyTraceEval_211, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_MarkDeparture] = {"frame.MarkDeparture", _PyTRACE_LOWER_CALL, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_212, _PyTraceEval_212, {0, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {{0}}}, 0, {{0}}, 0, {0x1f80000000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_Tick] = {"fb.Tick", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_213, _PyTraceEval_213, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_Backoff] = {"fb.Backoff", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_214, _PyTraceEval_214, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_Install] = {"fb.Install", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_215, _PyTraceEval_215, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 1)}}, 0, {{0}}, 0, {0x60000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_own_RetireFailedCall] = {"own.RetireFailedCall", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, NULL, NULL, {0}, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
-    [_PyTRACE_OP_obj_ListAppend] = {"obj.ListAppend", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_releases, (const void *)_PyTraceRow_216, _PyTraceEval_216, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x400000006000000, 0x0}, 0x2, 0, 0, 0, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_RestoreException] = {"frame.RestoreException", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_217, _PyTraceEval_217, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_arith_BoxFloat] = {"arith.BoxFloat", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_F64}, {_PyTRACE_REP_WORD}, 0x1, 0, (const void *)_PyTraceRow_218, _PyTraceEval_218, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyFloat_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_BranchEvent] = {"frame.BranchEvent", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_BOOL}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_219, _PyTraceEval_219, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(1, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_Poll] = {"frame.Poll", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_polls, (const void *)_PyTraceRow_220, _PyTraceEval_220, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_JitWarm] = {"frame.JitWarm", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_runs_python, NULL, NULL, {0}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_HasSelf] = {"frame.HasSelf", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_221, _PyTraceEval_221, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_frame_SelfOperand] = {"frame.SelfOperand", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_222, _PyTraceEval_222, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
-    [_PyTRACE_OP_obj_DictReadableUnlocked] = {"obj.DictReadableUnlocked", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_223, _PyTraceEval_223, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_BothInlineInt] = {"val.BothInlineInt", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_224, _PyTraceEval_224, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 2, {{_PyTRACE_FACT_INLINE_INT, 0, NULL}, {_PyTRACE_FACT_INLINE_INT, 1, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_BothInlineFloat] = {"val.BothInlineFloat", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_225, _PyTraceEval_225, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 2, {{_PyTRACE_FACT_INLINE_FLOAT, 0, NULL}, {_PyTRACE_FACT_INLINE_FLOAT, 1, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_FloatOperands] = {"val.FloatOperands", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_226, _PyTraceEval_226, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 2, {{_PyTRACE_FACT_INLINE_NUMBER, 0, NULL}, {_PyTRACE_FACT_INLINE_NUMBER, 1, NULL}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 4, {{0, 0, (1 << _PyTRACE_FACT_INLINE_FLOAT)}, {0, 1, (1 << _PyTRACE_FACT_INLINE_NUMBER)}, {1, 0, (1 << _PyTRACE_FACT_INLINE_NUMBER)}, {1, 1, (1 << _PyTRACE_FACT_INLINE_FLOAT)}}, 1, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_IsTaggedIndex] = {"val.IsTaggedIndex", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_227, _PyTraceEval_227, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_TAGGED_INDEX, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_IntScaled] = {"val.IntScaled", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_SCALED}, 0x0, 0, (const void *)_PyTraceRow_228, _PyTraceEval_228, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_INLINE_INT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 1, {{_PyTRACE_OP_val_FromIntScaled, 0xff, _PyTRACE_OP_COUNT}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_FromIntScaled] = {"val.FromIntScaled", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_SCALED}, {_PyTRACE_REP_WORD}, 0x1, 0, (const void *)_PyTraceRow_229, _PyTraceEval_229, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_INLINE_INT, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_IntIndex] = {"val.IntIndex", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_SIZE}, 0x0, 0, (const void *)_PyTraceRow_230, _PyTraceEval_230, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_INLINE_INT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_AsDouble] = {"val.AsDouble", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_F64}, 0x0, 0, (const void *)_PyTraceRow_231, _PyTraceEval_231, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_INLINE_NUMBER, 0, NULL, 0}}, 0, 1, {{0, _PyTRACE_FACT_NOT_NAN, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 3, {{_PyTRACE_OP_val_FloatWord, 0x0, _PyTRACE_OP_COUNT}, {_PyTRACE_OP_val_DoubleWord, 0xff, _PyTRACE_OP_COUNT}, {_PyTRACE_OP_val_FromIntScaled, 0xff, _PyTRACE_OP_arith_IntToDouble}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_IsObject] = {"val.IsObject", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_232, _PyTraceEval_232, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_OBJECT, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_AsObject] = {"val.AsObject", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR}, 0x0, 0, (const void *)_PyTraceRow_233, _PyTraceEval_233, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_FromObject] = {"val.FromObject", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD}, 0x0, 0, (const void *)_PyTraceRow_234, _PyTraceEval_234, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_Present] = {"val.Present", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_235, _PyTraceEval_235, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_PRESENT, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_FloatWord] = {"val.FloatWord", _PyTRACE_LOWER_MACHINE, 0, 1, 2, {_PyTRACE_REP_F64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, 0, (const void *)_PyTraceRow_236, _PyTraceEval_236, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 3, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyFloat_Type}, {0, _PyTRACE_FACT_INLINE_FLOAT, 0xff, NULL}, {0, _PyTRACE_FACT_NOT_NAN, 0x0, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_DoubleWord] = {"val.DoubleWord", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_F64}, {_PyTRACE_REP_WORD}, 0x1, 0, (const void *)_PyTraceRow_237, _PyTraceEval_237, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_NOT_NAN, 0, NULL, 0}}, 0, 2, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyFloat_Type}, {0, _PyTRACE_FACT_INLINE_FLOAT, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_TruthObject] = {"val.TruthObject", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_BOOL, _PyTRACE_REP_BOOL}, {_PyTRACE_REP_WORD}, 0x1, 0, (const void *)_PyTraceRow_238, _PyTraceEval_238, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(1, 0), _PyTRACE_CS_INT(1, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyBool_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_UntagIndex] = {"val.UntagIndex", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_SIZE}, 0x0, 0, (const void *)_PyTraceRow_239, _PyTraceEval_239, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_TAGGED_INDEX, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 1, {{_PyTRACE_OP_val_TagIndex, 0xff, _PyTRACE_OP_COUNT}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_TagIndex] = {"val.TagIndex", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_SIZE}, {_PyTRACE_REP_WORD}, 0x1, 0, (const void *)_PyTraceRow_240, _PyTraceEval_240, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_TAGGED_INDEX, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_None] = {"val.None", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_WORD}, 0x1, 0, (const void *)_PyTraceRow_241, _PyTraceEval_241, {0, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {{0}}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_IntOutsideInline] = {"val.IntOutsideInline", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_I64}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_242, _PyTraceEval_242, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, 1, {{_PyTRACE_FACT_INT_OUTSIDE, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_FromInlineInt] = {"val.FromInlineInt", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_I64}, {_PyTRACE_REP_WORD}, 0x1, 0, (const void *)_PyTraceRow_243, _PyTraceEval_243, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_INLINE_INT, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_OwnerPresent] = {"val.OwnerPresent", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_244, _PyTraceEval_244, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_PRESENT, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_LoadGlobal] = {"frame.LoadGlobal", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_245, _PyTraceEval_245, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_fb_ClassifyGlobal] = {"fb.ClassifyGlobal", _PyTRACE_LOWER_CALL, 0, 5, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_246, _PyTraceEval_246, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x120000, 0x380001c000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyGlobalRecipe), sizeof(_PyGlobalRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_LoadName] = {"frame.LoadName", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_247, _PyTraceEval_247, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_NoLocals] = {"frame.NoLocals", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_248, _PyTraceEval_248, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_LoadBuildClass] = {"frame.LoadBuildClass", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_249, _PyTraceEval_249, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_LoadFromDict] = {"frame.LoadFromDict", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_250, _PyTraceEval_250, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(2, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_GlobalOrBuiltinValue] = {"frame.GlobalOrBuiltinValue", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_251, _PyTraceEval_251, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_StoreName] = {"frame.StoreName", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_252, _PyTraceEval_252, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x8, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_StoreGlobal] = {"frame.StoreGlobal", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_253, _PyTraceEval_253, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x8, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_DeleteName] = {"frame.DeleteName", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_254, _PyTraceEval_254, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_DeleteGlobal] = {"frame.DeleteGlobal", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_255, _PyTraceEval_255, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_SetupAnnotations] = {"frame.SetupAnnotations", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_256, _PyTraceEval_256, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_ImportName] = {"frame.ImportName", _PyTRACE_LOWER_CALL, 0, 6, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_257, _PyTraceEval_257, {6, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(4, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x18, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_ImportFrom] = {"frame.ImportFrom", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_258, _PyTraceEval_258, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(2, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x4, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_arith_MultiplyWide] = {"arith.MultiplyWide", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates, (const void *)_PyTraceRow_259, _PyTraceEval_259, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyLong_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_LshiftWide] = {"arith.LshiftWide", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates, (const void *)_PyTraceRow_260, _PyTraceEval_260, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyLong_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_FloatPower] = {"arith.FloatPower", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_F64, _PyTRACE_REP_NONE}, 0x0, 0, (const void *)_PyTraceRow_261, _PyTraceEval_261, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_RecordOperands] = {"fb.RecordOperands", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_262, _PyTraceEval_262, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x8}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_UnaryOp] = {"arith.UnaryOp", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_263, _PyTraceEval_263, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_AppendText] = {"obj.AppendText", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_264, _PyTraceEval_264, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x1, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ValueLength] = {"obj.ValueLength", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_265, _PyTraceEval_265, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyLong_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_val_TypeHasFlag] = {"val.TypeHasFlag", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_266, _PyTraceEval_266, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_MatchClass] = {"obj.MatchClass", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_267, _PyTraceEval_267, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_own_RetireSources] = {"own.RetireSources", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, NULL, NULL, {0}, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
-    [_PyTRACE_OP_obj_MatchKeys] = {"obj.MatchKeys", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_268, _PyTraceEval_268, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_InstrumentationCurrent] = {"frame.InstrumentationCurrent", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_269, _PyTraceEval_269, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_ObservingCurrent] = {"frame.ObservingCurrent", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_270, _PyTraceEval_270, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_ResumePolls] = {"frame.ResumePolls", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_I64}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_271, _PyTraceEval_271, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_InstrumentIfStale] = {"frame.InstrumentIfStale", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_272, _PyTraceEval_272, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_ObserveIfStale] = {"frame.ObserveIfStale", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_273, _PyTraceEval_273, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_ResumeEvent] = {"frame.ResumeEvent", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_274, _PyTraceEval_274, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_GetAwaitable] = {"obj.GetAwaitable", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_275, _PyTraceEval_275, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(4, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x1, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_GetAiter] = {"obj.GetAiter", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_276, _PyTraceEval_276, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_GetAnext] = {"obj.GetAnext", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_277, _PyTraceEval_277, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_YieldEvent] = {"frame.YieldEvent", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_278, _PyTraceEval_278, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_EnterGenerator] = {"frame.EnterGenerator", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_279, _PyTraceEval_279, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x1ffff90000000000, 0x0}, 0x8, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_ClaimGenerator] = {"frame.ClaimGenerator", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_280, _PyTraceEval_280, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x10000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_EnterClaimed] = {"frame.EnterClaimed", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_281, _PyTraceEval_281, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x1ffff90000000000, 0x0}, 0x8, 0, 0, 0, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_GeneratorReceiver] = {"obj.GeneratorReceiver", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_282, _PyTraceEval_282, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_SendVirtual] = {"obj.SendVirtual", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_283, _PyTraceEval_283, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_SendStep] = {"frame.SendStep", _PyTRACE_LOWER_CALL, 0, 6, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_284, _PyTraceEval_284, {6, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_SendStopEvent] = {"frame.SendStopEvent", _PyTRACE_LOWER_CALL, 0, 5, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_285, _PyTraceEval_285, {5, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x10, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_SendExitEvent] = {"frame.SendExitEvent", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_286, _PyTraceEval_286, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_val_Same] = {"val.Same", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_287, _PyTraceEval_287, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_EqualStrings] = {"obj.EqualStrings", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_288, _PyTraceEval_288, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 2, {{_PyTRACE_FACT_EXACT, 1, (const void *)&PyUnicode_Type, 0}, {_PyTRACE_FACT_EXACT, 2, (const void *)&PyUnicode_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_arith_ValueCompare] = {"arith.ValueCompare", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_289, _PyTraceEval_289, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_arith_ValueCompareTruth] = {"arith.ValueCompareTruth", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_290, _PyTraceEval_290, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ExactAnySet] = {"obj.ExactAnySet", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_291, _PyTraceEval_291, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_EXACT_ANY_SET, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ExactAnyDict] = {"obj.ExactAnyDict", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_292, _PyTraceEval_292, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_EXACT_ANY_DICT, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_ExactSequence] = {"obj.ExactSequence", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_293, _PyTraceEval_293, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_SetContains] = {"obj.SetContains", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_294, _PyTraceEval_294, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_DictContains] = {"obj.DictContains", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_295, _PyTraceEval_295, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_SequenceContains] = {"obj.SequenceContains", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_296, _PyTraceEval_296, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ValueContains] = {"obj.ValueContains", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_297, _PyTraceEval_297, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_JoinText] = {"obj.JoinText", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_releases, NULL, NULL, {0}, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
-    [_PyTRACE_OP_obj_BuildInterpolation] = {"obj.BuildInterpolation", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_298, _PyTraceEval_298, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(1, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_BuildInterpolationFormat] = {"obj.BuildInterpolationFormat", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_299, _PyTraceEval_299, {4, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(1, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_BuildTemplate] = {"obj.BuildTemplate", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_300, _PyTraceEval_300, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_ConvertValue] = {"obj.ConvertValue", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_301, _PyTraceEval_301, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_FormatPlain] = {"obj.FormatPlain", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_302, _PyTraceEval_302, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_obj_FormatValue] = {"obj.FormatValue", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_303, _PyTraceEval_303, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_val_ExactBool] = {"val.ExactBool", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_304, _PyTraceEval_304, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyBool_Type}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_BoolIsTrue] = {"val.BoolIsTrue", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_305, _PyTraceEval_305, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyBool_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_ExactNone] = {"val.ExactNone", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_306, _PyTraceEval_306, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&_PyNone_Type}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_NotNone] = {"val.NotNone", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_307, _PyTraceEval_307, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_ExactInt] = {"val.ExactInt", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_308, _PyTraceEval_308, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyLong_Type}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_IntNonzero] = {"val.IntNonzero", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_309, _PyTraceEval_309, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyLong_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_StrNonempty] = {"val.StrNonempty", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyTraceRow_310, _PyTraceEval_310, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyUnicode_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_val_ValueTruth] = {"val.ValueTruth", _PyTRACE_LOWER_CALL, 0, 1, 3, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_311, _PyTraceEval_311, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_val_SlotTruth] = {"val.SlotTruth", _PyTRACE_LOWER_CALL, 0, 1, 3, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_312, _PyTraceEval_312, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_val_BranchKeeps] = {"val.BranchKeeps", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_I64}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_313, _PyTraceEval_313, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_BeginTruth] = {"fb.BeginTruth", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_314, _PyTraceEval_314, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x0, 0x20000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_ValidatePlain] = {"fb.ValidatePlain", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_315, _PyTraceEval_315, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x2, 0x20000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 1, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_fb_ValidateSlot] = {"fb.ValidateSlot", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyTraceRow_316, _PyTraceEval_316, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, 0, {{0}}, 0, {0x2, 0x20000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 1, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_JumpEvent] = {"frame.JumpEvent", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyTraceRow_317, _PyTraceEval_317, {3, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
-    [_PyTRACE_OP_frame_GoesBack] = {"frame.GoesBack", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceRow_318, _PyTraceEval_318, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_UnboundLocal] = {"frame.UnboundLocal", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyTraceRow_319, _PyTraceEval_319, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_frame_RotateHomes] = {"frame.RotateHomes", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, NULL, NULL, {0}, 0, {{0}}, 0, {0x400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
-    [_PyTRACE_OP_obj_AllocTuple] = {"obj.AllocTuple", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_SIZE}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates, (const void *)_PyTraceRow_320, _PyTraceEval_320, {1, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 1, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_Tuple_size, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyTuple_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_LoadField] = {"obj.LoadField", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_ANY}, 0x0, _PyTRACE_EFFECT_reads, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_StoreField] = {"obj.StoreField", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, _PyTRACE_EFFECT_writes, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_InitField] = {"obj.InitField", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_ANY}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_AddressAt] = {"obj.AddressAt", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_ANY}, {_PyTRACE_REP_PTR}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_own_Dup] = {"own.Dup", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_own_Close] = {"own.Close", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_releases, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x1, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
+    [_PyTRACE_OP_frame_Allocate] = {"frame.Allocate", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyThreadState_PushFrameUnchecked, _PyTraceEval_0, {2, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_0, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x300000000000000, 0x0}, 0x0, 0, 0, 0, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_Add] = {"arith.Add", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_Sub] = {"arith.Sub", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_Mul] = {"arith.Mul", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_And] = {"arith.And", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_Or] = {"arith.Or", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_Xor] = {"arith.Xor", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_Shl] = {"arith.Shl", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_Shr] = {"arith.Shr", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_Eq] = {"arith.Eq", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_Le] = {"arith.Le", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_Lt] = {"arith.Lt", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_LtU] = {"arith.LtU", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_Ne] = {"arith.Ne", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Const] = {"trace.Const", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Thread] = {"trace.Thread", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_PTR}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Frame] = {"trace.Frame", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_PTR}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Guard] = {"trace.Guard", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_BOOL}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Loop] = {"trace.Loop", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Phi] = {"trace.Phi", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_ANY, _PyTRACE_REP_ANY}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_PollGuard] = {"trace.PollGuard", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_polls, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_trace_Exit] = {"trace.Exit", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Flush] = {"trace.Flush", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_CStackOk] = {"trace.CStackOk", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Link] = {"trace.Link", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Slot] = {"trace.Slot", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_PTR}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Arg] = {"trace.Arg", _PyTRACE_LOWER_MACHINE, 1, 0, 1, {0}, {_PyTRACE_REP_ANY}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Result] = {"trace.Result", _PyTRACE_LOWER_MACHINE, 1, 1, 1, {_PyTRACE_REP_ANY}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_Return] = {"trace.Return", _PyTRACE_LOWER_MACHINE, 1, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, 0, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_TestArgs7] = {"trace.TestArgs7", _PyTRACE_LOWER_CALL, 1, 7, 1, {_PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64}, {_PyTRACE_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Args7, _PyTraceEval_1, {7, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_1, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_TestArgs8] = {"trace.TestArgs8", _PyTRACE_LOWER_CALL, 1, 8, 1, {_PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64}, {_PyTRACE_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Args8, _PyTraceEval_2, {8, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_2, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_TestMixed] = {"trace.TestMixed", _PyTRACE_LOWER_CALL, 1, 8, 1, {_PyTRACE_REP_I64, _PyTRACE_REP_F64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64}, {_PyTRACE_REP_F64}, 0x0, 0, (const void *)_PyTraceTest_Mixed, _PyTraceEval_3, {8, 1, {_PyTRACE_CS_F64}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_F64, _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_3, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_TestStructs] = {"trace.TestStructs", _PyTRACE_LOWER_CALL, 1, 8, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64, _PyTRACE_REP_I64}, {_PyTRACE_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Structs, _PyTraceEval_4, {8, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_AGG(sizeof(_PyTraceTestPair), 0x2), _PyTRACE_CS_AGG(sizeof(_PyTraceTestQuad), 0x0), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_4, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_TestBoolDirty] = {"trace.TestBoolDirty", _PyTRACE_LOWER_CALL, 1, 1, 1, {_PyTRACE_REP_I64}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyTraceTest_BoolDirty, _PyTraceEval_5, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_5, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_TestBoolCases] = {"trace.TestBoolCases", _PyTRACE_LOWER_CALL, 1, 1, 2, {_PyTRACE_REP_I64}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, 0, (const void *)_PyTraceTest_BoolDirty, _PyTraceEval_6, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_6, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_trace_TestDishonest] = {"trace.TestDishonest", _PyTRACE_LOWER_CALL, 1, 1, 1, {_PyTRACE_REP_I64}, {_PyTRACE_REP_I64}, 0x0, 0, (const void *)_PyTraceTest_Dishonest, _PyTraceEval_7, {1, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_7, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_ALLOC, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_AddChecked] = {"arith.AddChecked", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_I64}, 0x0, 0, NULL, _PyTraceEval_8, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_8, _PyTRACE_OUT_AREA, sizeof(int64_t), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{1, _PyTRACE_FACT_INT_OUTSIDE, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_BoxI64] = {"arith.BoxI64", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates, (const void *)_PyValue_BoxInt64, _PyTraceEval_9, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_9, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_INT_OUTSIDE, 0, NULL, 0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyLong_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_BinaryOpValue] = {"arith.BinaryOpValue", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyEval_value_binary_op, _PyTraceEval_10, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_10, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_arith_AddDoubles] = {"arith.AddDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_F64}, 0x0, 0, NULL, _PyTraceEval_11, {2, 1, {_PyTRACE_CS_F64}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, _PyTraceOutcomes_11, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_RunExtension] = {"arith.RunExtension", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_RunExtension, _PyTraceEval_12, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_12, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ValueSetattr] = {"obj.ValueSetattr", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SetAttr, _PyTraceEval_13, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_13, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ValueDelattr] = {"obj.ValueDelattr", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_DelAttr, _PyTraceEval_14, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_14, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_fb_ClassifySetattr] = {"fb.ClassifySetattr", _PyTRACE_LOWER_CALL, 0, 5, 6, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyAttr_ClassifySetAttr, _PyTraceEval_15, {5, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_15, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x60800100002, 0x7f8003ff0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyAttrRecipe), sizeof(_PyAttrRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ShapeTransitionMissing] = {"obj.ShapeTransitionMissing", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyAttr_ShapeTransitionMissing, _PyTraceEval_16, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_AGG(sizeof(_PyAttrRecipe), 0)}}, _PyTraceOutcomes_16, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 2, 0, {{0}}, 0x2, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_AppendValuesSlot] = {"obj.AppendValuesSlot", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyAttr_AppendValuesSlot, _PyTraceEval_17, {2, 0, {{0}}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_AGG(sizeof(_PyAttrRecipe), 0)}}, _PyTraceOutcomes_17, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x3e00, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x2, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_StoreHintedLocked] = {"obj.StoreHintedLocked", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_StoreHintedLocked, _PyTraceEval_18, {5, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_AGG(sizeof(_PyAttrRecipe), 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_18, _PyTRACE_OUT_AREA, sizeof(PyValue), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x802000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x4, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_AppendShapeSlot] = {"obj.AppendShapeSlot", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyAttr_AppendShapeSlot, _PyTraceEval_19, {2, 0, {{0}}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_AGG(sizeof(_PyAttrRecipe), 0)}}, _PyTraceOutcomes_19, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x3e00, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x2, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_SuperLookup] = {"obj.SuperLookup", _PyTRACE_LOWER_CALL, 0, 7, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SuperLookup, _PyTraceEval_20, {7, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_20, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SuperLookupObserved] = {"obj.SuperLookupObserved", _PyTRACE_LOWER_CALL, 0, 7, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SuperLookupObserved, _PyTraceEval_21, {7, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_21, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SuperLookupExplicit] = {"obj.SuperLookupExplicit", _PyTRACE_LOWER_CALL, 0, 7, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SuperLookupExplicit, _PyTraceEval_22, {7, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_22, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SuperLookupExplicitObserved] = {"obj.SuperLookupExplicitObserved", _PyTRACE_LOWER_CALL, 0, 7, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SuperLookupExplicitObserved, _PyTraceEval_23, {7, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_23, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SuperBuiltinReady] = {"obj.SuperBuiltinReady", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_SuperBuiltinReady, _PyTraceEval_24, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_24, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_SuperLookupBuiltin] = {"obj.SuperLookupBuiltin", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SuperLookupBuiltin, _PyTraceEval_25, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_25, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_fb_ClassifySuper] = {"fb.ClassifySuper", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ClassifySuper, _PyTraceEval_26, {4, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_26, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_SuperMethod] = {"obj.SuperMethod", _PyTRACE_LOWER_CALL, 0, 8, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SuperMethod, _PyTraceEval_27, {8, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_27, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SuperMethodObserved] = {"obj.SuperMethodObserved", _PyTRACE_LOWER_CALL, 0, 8, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SuperMethodObserved, _PyTraceEval_28, {8, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_28, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SuperMethodExplicit] = {"obj.SuperMethodExplicit", _PyTRACE_LOWER_CALL, 0, 8, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SuperMethodExplicit, _PyTraceEval_29, {8, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_29, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SuperMethodExplicitObserved] = {"obj.SuperMethodExplicitObserved", _PyTRACE_LOWER_CALL, 0, 8, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SuperMethodExplicitObserved, _PyTraceEval_30, {8, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_30, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SuperLookupBuiltinMethod] = {"obj.SuperLookupBuiltinMethod", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SuperLookupBuiltinMethod, _PyTraceEval_31, {5, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_31, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ValueLookupSpecial] = {"obj.ValueLookupSpecial", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_I64, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_LookupSpecial, _PyTraceEval_32, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_32, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_fb_RecordCallTarget] = {"fb.RecordCallTarget", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyRop_RecordCallTarget, _PyTraceEval_33, {2, 0, {{0}}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_33, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x7e00000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_FrameExecInit] = {"frame.FrameExecInit", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyRop_FrameExecInit, _PyTraceEval_34, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_34, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x3080000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 1, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_own_ReleaseCallable] = {"own.ReleaseCallable", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyRop_ReleaseCallable, _PyTraceEval_35, {3, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_35, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 1, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_InitFrameReady] = {"call.InitFrameReady", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_InitFrameReady, _PyTraceEval_36, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_36, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_PushInit] = {"call.PushInit", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyRop_PushInit, _PyTraceEval_37, {4, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_37, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x1ffff80000000000, 0x0}, 0x0, 0, 0, 1, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_NewGenerator] = {"call.NewGenerator", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_NewGenerator, _PyTraceEval_38, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_38, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 2, (const void *)&PyFunction_Type, 1}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_PythonTarget] = {"call.PythonTarget", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_PythonTarget, _PyTraceEval_39, {4, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_39, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_PushPython] = {"call.PushPython", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyRop_PushPython, _PyTraceEval_40, {4, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_40, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x1ffffe0000000000, 0x0}, 0x0, 0, 0, 1, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_Native] = {"call.Native", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallNative, _PyTraceEval_41, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_41, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_own_RetireFailedArgs] = {"own.RetireFailedArgs", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyRop_RetireFailedArgs, _PyTraceEval_42, {3, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_42, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 1, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_frame_EndPoll] = {"frame.EndPoll", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_polls, (const void *)_PyRop_EndPoll, _PyTraceEval_43, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_43, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_Event] = {"call.Event", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallEvent, _PyTraceEval_44, {5, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_44, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_ReturnEvent] = {"frame.ReturnEvent", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ReturnEvent, _PyTraceEval_45, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_45, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x8, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_GeneratorFrame] = {"call.GeneratorFrame", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_GeneratorFrame, _PyTraceEval_46, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_46, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_Classify] = {"call.Classify", _PyTRACE_LOWER_CALL, 0, 4, 22, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates, (const void *)_PyRop_ClassifyCall, _PyTraceEval_47, {4, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_47, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x608000001e2, 0x7e00000}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_frame_RecursionClear] = {"frame.RecursionClear", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_RecursionClear, _PyTraceEval_48, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_48, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_CalleeIsType] = {"call.CalleeIsType", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_CalleeIsType, _PyTraceEval_49, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_49, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_CalleeIsStr] = {"call.CalleeIsStr", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_CalleeIsStr, _PyTraceEval_50, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_50, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_CalleeIsTuple] = {"call.CalleeIsTuple", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_CalleeIsTuple, _PyTraceEval_51, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_51, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_CalleeIsLen] = {"call.CalleeIsLen", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_CalleeIsLen, _PyTraceEval_52, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_52, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_CalleeIsIsinstance] = {"call.CalleeIsIsinstance", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_CalleeIsIsinstance, _PyTraceEval_53, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_53, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_CalleeIsListAppend] = {"call.CalleeIsListAppend", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_CalleeIsListAppend, _PyTraceEval_54, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_54, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_IsBuiltinClass] = {"call.IsBuiltinClass", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_BuiltinClass, _PyTraceEval_55, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_55, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_IsBuiltinO] = {"call.IsBuiltinO", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_BuiltinOCallable, _PyTraceEval_56, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_56, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_IsBuiltinFast] = {"call.IsBuiltinFast", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_BuiltinFastCallable, _PyTraceEval_57, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_57, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_IsBuiltinFastKeywords] = {"call.IsBuiltinFastKeywords", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_BuiltinFastKeywordsCallable, _PyTraceEval_58, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_58, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_IsDescriptorO] = {"call.IsDescriptorO", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_DescriptorOCallable, _PyTraceEval_59, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_59, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_IsDescriptorNoargs] = {"call.IsDescriptorNoargs", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_DescriptorNoargsCallable, _PyTraceEval_60, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_60, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_IsDescriptorFast] = {"call.IsDescriptorFast", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_DescriptorFastCallable, _PyTraceEval_61, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_61, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_IsDescriptorFastKeywords] = {"call.IsDescriptorFastKeywords", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_DescriptorFastKeywordsCallable, _PyTraceEval_62, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_62, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_ListReceiver] = {"call.ListReceiver", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ListReceiver, _PyTraceEval_63, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_63, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_Type1] = {"call.Type1", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x1, 0, (const void *)_PyRop_CallType1, _PyTraceEval_64, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_64, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_Str1] = {"call.Str1", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallStr1, _PyTraceEval_65, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_65, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_Tuple1] = {"call.Tuple1", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallTuple1, _PyTraceEval_66, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_66, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_Len] = {"call.Len", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallLen, _PyTraceEval_67, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_67, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_Isinstance] = {"call.Isinstance", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallIsinstance, _PyTraceEval_68, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_68, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_ListAppend] = {"call.ListAppend", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates, (const void *)_PyRop_CallListAppend, _PyTraceEval_69, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_69, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x6000000, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_BuiltinO] = {"call.BuiltinO", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallBuiltinO, _PyTraceEval_70, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_70, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_BuiltinValues] = {"call.BuiltinValues", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallBuiltinValues, _PyTraceEval_71, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_71, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_ClassValues] = {"call.ClassValues", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallClassValues, _PyTraceEval_72, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_72, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_DescriptorValues] = {"call.DescriptorValues", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallDescriptorValues, _PyTraceEval_73, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_73, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_DescriptorO] = {"call.DescriptorO", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallDescriptorO, _PyTraceEval_74, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_74, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_DescriptorNoargs] = {"call.DescriptorNoargs", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallDescriptorNoargs, _PyTraceEval_75, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_75, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_InitResultError] = {"call.InitResultError", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyRop_InitResultError, _PyTraceEval_76, {1, 0, {{0}}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_76, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_own_RetireFrame] = {"own.RetireFrame", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_releases, (const void *)_PyRop_RetireFrame, _PyTraceEval_77, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_77, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x400000000000000, 0x0}, 0x0, 0, 0, 0, 0, 2, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_Unobserved] = {"frame.Unobserved", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_FrameUnobserved, _PyTraceEval_78, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_78, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_DrainFinalizers] = {"frame.DrainFinalizers", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_runs_python, (const void *)_PyFinalizerQueue_DrainPending, _PyTraceEval_79, {1, 0, {{0}}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_79, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_own_RetireFrameEmpty] = {"own.RetireFrameEmpty", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_releases, (const void *)_PyRop_RetireFrameEmpty, _PyTraceEval_80, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_80, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x400000000000000, 0x0}, 0x0, 0, 0, 0, 0, 2, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_GeneratorReturn] = {"frame.GeneratorReturn", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_switches_frame, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_GeneratorReturnEmpty] = {"frame.GeneratorReturnEmpty", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_switches_frame, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_LeaveActivation] = {"frame.LeaveActivation", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyRop_LeaveActivation, _PyTraceEval_81, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_81, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x1f80000000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_PythonTargetHeld] = {"call.PythonTargetHeld", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_PythonTargetHeld, _PyTraceEval_82, {4, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_82, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_PushPythonHeld] = {"call.PushPythonHeld", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyRop_PushPythonHeld, _PyTraceEval_83, {5, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_83, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x1ffffe0000000000, 0x0}, 0x8, 0, 0, 1, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_NativeObservedHeld] = {"call.NativeObservedHeld", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallNativeObservedHeld, _PyTraceEval_84, {5, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_84, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x8, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_own_RetireFailedHeld] = {"own.RetireFailedHeld", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyRop_RetireFailedHeld, _PyTraceEval_85, {4, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_85, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x4, 0, 0, 1, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_HoldKwargs] = {"call.HoldKwargs", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD}, 0x1, _PyTRACE_EFFECT_reads, (const void *)_PyRop_HoldKwargs, _PyTraceEval_86, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_86, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_own_RetireFailedHeldEx] = {"own.RetireFailedHeldEx", _PyTRACE_LOWER_CALL, 0, 5, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyRop_RetireFailedHeldEx, _PyTraceEval_87, {5, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_87, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0xc, 0, 0, 1, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_StarTuple] = {"call.StarTuple", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_StarTuple, _PyTraceEval_88, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_88, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_PushPythonEx] = {"call.PushPythonEx", _PyTRACE_LOWER_CALL, 0, 8, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_PushPythonEx, _PyTraceEval_89, {8, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_89, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x38, 0, 0, 1, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_NativeEx] = {"call.NativeEx", _PyTRACE_LOWER_CALL, 0, 6, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallNativeEx, _PyTraceEval_90, {6, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_90, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x1c, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_EventEx] = {"call.EventEx", _PyTRACE_LOWER_CALL, 0, 6, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallEventEx, _PyTraceEval_91, {6, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_91, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x10, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_NativeObservedEx] = {"call.NativeObservedEx", _PyTRACE_LOWER_CALL, 0, 7, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CallNativeObservedEx, _PyTraceEval_92, {7, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_92, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x38, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_KwargsPending] = {"call.KwargsPending", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_KwargsPending, _PyTraceEval_93, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_93, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_NewKwargs] = {"call.NewKwargs", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates, (const void *)_PyRop_NewKwargs, _PyTraceEval_94, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_94, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x7ff80000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_ClassifyKw] = {"call.ClassifyKw", _PyTRACE_LOWER_CALL, 0, 4, 5, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_ClassifyCallKw, _PyTraceEval_95, {4, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_95, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x60800000002, 0x7e00000}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_PlanFits] = {"call.PlanFits", _PyTRACE_LOWER_CALL, 0, 5, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_PlanFits, _PyTraceEval_96, {5, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_96, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 2, (const void *)&PyFunction_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_PushPlan] = {"call.PushPlan", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyRop_PushPlan, _PyTraceEval_97, {5, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_97, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x1ffffe0000000000, 0x0}, 0x0, 0, 0, 1, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 2, (const void *)&PyFunction_Type, 1}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_call_NotPythonCallable] = {"call.NotPythonCallable", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_NotPythonCallable, _PyTraceEval_98, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_98, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_PlanGenerator] = {"call.PlanGenerator", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_PlanGenerator, _PyTraceEval_99, {5, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_99, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 2, (const void *)&PyFunction_Type, 1}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_call_PyCallableEx] = {"call.PyCallableEx", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_PyCallableEx, _PyTraceEval_100, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_100, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_NotPyCallableEx] = {"call.NotPyCallableEx", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_NotPyCallableEx, _PyTraceEval_101, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_101, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_call_ClassifyEx] = {"call.ClassifyEx", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_ClassifyCallEx, _PyTraceEval_102, {4, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_102, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x7e00000}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_obj_MakeCell] = {"obj.MakeCell", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_releases, (const void *)_PyRop_MakeCell, _PyTraceEval_103, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_103, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_CellGet] = {"obj.CellGet", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads, (const void *)_PyRop_CellGet, _PyTraceEval_104, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_104, _PyTRACE_OUT_AREA, sizeof(PyValue), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyCell_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_CellSwap] = {"obj.CellSwap", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_CellSwap, _PyTraceEval_105, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_105, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x400000000, 0x0}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyCell_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_CellEmpty] = {"obj.CellEmpty", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_CellEmpty, _PyTraceEval_106, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_106, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x400000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyCell_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_UnboundCell] = {"frame.UnboundCell", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyRop_UnboundCell, _PyTraceEval_107, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, _PyTraceOutcomes_107, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_LoadFromDictCell] = {"obj.LoadFromDictCell", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_LoadFromDictCell, _PyTraceEval_108, {4, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(2, 0)}}, _PyTraceOutcomes_108, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_IsStopIteration] = {"obj.IsStopIteration", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_IsStopIteration, _PyTraceEval_109, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_109, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_StopIterationValue] = {"obj.StopIterationValue", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x1, _PyTRACE_EFFECT_reads, (const void *)_PyRop_StopIterationValue, _PyTraceEval_110, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_110, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_IsStopAsyncIteration] = {"obj.IsStopAsyncIteration", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_IsStopAsyncIteration, _PyTraceEval_111, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_111, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_EndAsyncForEvent] = {"frame.EndAsyncForEvent", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_EndAsyncForEvent, _PyTraceEval_112, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_112, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_WithExitCall] = {"frame.WithExitCall", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_WithExitCall, _PyTraceEval_113, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_113, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_WithExitBound] = {"frame.WithExitBound", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_WithExitBound, _PyTraceEval_114, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_114, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_TupleTrack] = {"obj.TupleTrack", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyRop_TupleTrack, _PyTraceEval_115, {1, 0, {{0}}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_115, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_BuildList] = {"obj.BuildList", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_releases, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
+    [_PyTRACE_OP_obj_BuildSet] = {"obj.BuildSet", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_BuildMap] = {"obj.BuildMap", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SetAdd] = {"obj.SetAdd", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SetAdd, _PyTraceEval_116, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_116, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_DictPut] = {"obj.DictPut", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_DictPut, _PyTraceEval_117, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_117, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x6, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ListExtend] = {"obj.ListExtend", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ListExtend, _PyTraceEval_118, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_118, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SetUnion] = {"obj.SetUnion", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SetUnion, _PyTraceEval_119, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_119, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_DictOverlay] = {"obj.DictOverlay", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_DictOverlay, _PyTraceEval_120, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_120, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_MergeUnique] = {"obj.MergeUnique", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_MergeKeywords, _PyTraceEval_121, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_121, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_UnpackIterable] = {"obj.UnpackIterable", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE, _PyTRACE_REP_WORD}, 0x4, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_UnpackIterable, _PyTraceEval_122, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_122, _PyTRACE_OUT_AREA, sizeof(_PyRopItems), _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 2, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_TupleSpan] = {"obj.TupleSpan", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, 0x2, _PyTRACE_EFFECT_reads, (const void *)_PyRop_TupleSpan, _PyTraceEval_123, {2, 3, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_123, _PyTRACE_OUT_NONE, sizeof(_PyRopItems), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 1, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ListSpan] = {"obj.ListSpan", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, 0x2, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ListSpan, _PyTraceEval_124, {2, 3, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_124, _PyTRACE_OUT_NONE, sizeof(_PyRopItems), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 1, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_TupleItemsHeld] = {"obj.TupleItemsHeld", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, 0x2, _PyTRACE_EFFECT_reads, (const void *)_PyRop_TupleItemsHeld, _PyTraceEval_125, {2, 3, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_125, _PyTRACE_OUT_NONE, sizeof(_PyRopItems), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 1, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ListCopyItems] = {"obj.ListCopyItems", _PyTRACE_LOWER_CALL, 0, 2, 4, {_PyTRACE_REP_WORD, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_WORD}, 0x8, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyRop_ListCopyItems, _PyTraceEval_126, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_126, _PyTRACE_OUT_AREA, sizeof(_PyRopItems), _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 3, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_UnpackStar] = {"obj.UnpackStar", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE, _PyTRACE_REP_WORD}, 0x4, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_UnpackStar, _PyTraceEval_127, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(2, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_127, _PyTRACE_OUT_AREA, sizeof(_PyRopItems), _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 2, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_RaiseArgs] = {"obj.RaiseArgs", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_ReraisePending] = {"frame.ReraisePending", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ReraisePending, _PyTraceEval_128, {3, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_128, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_SetOrigin] = {"frame.SetOrigin", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyRop_SetOrigin, _PyTraceEval_129, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_129, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x7ff80000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_own_RetireFailedOperand] = {"own.RetireFailedOperand", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyRop_RetireFailedOperand, _PyTraceEval_130, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_130, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_SwapHandled] = {"obj.SwapHandled", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_SwapHandled, _PyTraceEval_131, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_131, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x1f80010000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_RestoreHandled] = {"obj.RestoreHandled", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_RestoreHandled, _PyTraceEval_132, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_132, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_CheckExceptType] = {"obj.CheckExceptType", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyRop_CheckExceptType, _PyTraceEval_133, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_133, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ExceptionMatches] = {"obj.ExceptionMatches", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ExceptionMatches, _PyTraceEval_134, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_134, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_CheckExceptStarType] = {"obj.CheckExceptStarType", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyRop_CheckExceptStarType, _PyTraceEval_135, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_135, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_GroupMatch] = {"obj.GroupMatch", _PyTRACE_LOWER_CALL, 0, 5, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_GroupMatch, _PyTraceEval_136, {5, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_136, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0xc, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_FunctionMake] = {"obj.FunctionMake", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_IntrinsicUnary] = {"obj.IntrinsicUnary", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_IntrinsicUnary, _PyTraceEval_137, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_137, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x4, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_IntrinsicImportStar] = {"obj.IntrinsicImportStar", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_IntrinsicImportStar, _PyTraceEval_138, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_138, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_IntrinsicStopiteration] = {"obj.IntrinsicStopiteration", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_IntrinsicStopIteration, _PyTraceEval_139, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_139, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_IntrinsicBinary] = {"obj.IntrinsicBinary", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_IntrinsicBinary, _PyTraceEval_140, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_140, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0xc, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_IntrinsicAttr] = {"obj.IntrinsicAttr", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_IntrinsicAttr, _PyTraceEval_141, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_141, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0xc, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ValueGetattr] = {"obj.ValueGetattr", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyValue_GetAttr, _PyTraceEval_142, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_142, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_fb_ClassifyGetattr] = {"fb.ClassifyGetattr", _PyTRACE_LOWER_CALL, 0, 5, 13, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyAttr_ClassifyGetAttr, _PyTraceEval_143, {5, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_143, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x60800100002, 0x7f8003ff0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyAttrRecipe), sizeof(_PyAttrRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_PolyShapeReady] = {"fb.PolyShapeReady", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyAttr_PolyShapeReady, _PyTraceEval_144, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_144, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ValueGetsetRead] = {"obj.ValueGetsetRead", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyAttr_GetSetRead, _PyTraceEval_145, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_AGG(sizeof(_PyAttrRecipe), 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_145, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x1, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_AttrFrameReady] = {"frame.AttrFrameReady", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyAttr_FrameReady, _PyTraceEval_146, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_AGG(sizeof(_PyAttrRecipe), 0)}}, _PyTraceOutcomes_146, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x2, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_PushProperty] = {"frame.PushProperty", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyAttr_PushProperty, _PyTraceEval_147, {4, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_AGG(sizeof(_PyAttrRecipe), 0)}}, _PyTraceOutcomes_147, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x1ffff80000000000, 0x0}, 0x4, 0, 0, 0, 1, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x8, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_PushGetattribute] = {"frame.PushGetattribute", _PyTRACE_LOWER_CALL, 0, 5, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyAttr_PushGetattribute, _PyTraceEval_148, {5, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_AGG(sizeof(_PyAttrRecipe), 0)}}, _PyTraceOutcomes_148, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x1ffff80000000000, 0x0}, 0x4, 0, 0, 0, 1, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x10, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_AttrFrameClaimable] = {"obj.AttrFrameClaimable", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyAttr_FrameClaimable, _PyTraceEval_149, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_149, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_PushAttrFrame] = {"frame.PushAttrFrame", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyAttr_PushFrame, _PyTraceEval_150, {4, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_150, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x1ffff80000000000, 0x0}, 0x4, 0, 0, 0, 1, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_PolyShape] = {"fb.PolyShape", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyAttr_PolyShape, _PyTraceEval_151, {4, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_151, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x7f8000000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyAttrRecipe), sizeof(_PyAttrRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ClassmethodFunction] = {"obj.ClassmethodFunction", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyAttr_ClassMethodFunction, _PyTraceEval_152, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_AGG(sizeof(_PyAttrRecipe), 0)}}, _PyTraceOutcomes_152, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x1, sizeof(_PyAttrRecipe), 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_PolyMethod] = {"fb.PolyMethod", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyAttr_PolyMethod, _PyTraceEval_153, {4, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_153, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x7f8000000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyAttrRecipe), sizeof(_PyAttrRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ValueGetmethod] = {"obj.ValueGetmethod", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyAttr_GetMethod, _PyTraceEval_154, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_154, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_fb_ClassifyGetmethod] = {"fb.ClassifyGetmethod", _PyTRACE_LOWER_CALL, 0, 5, 6, {_PyTRACE_REP_WORD, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyAttr_ClassifyGetMethod, _PyTraceEval_155, {5, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_155, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x60800100002, 0x7f8003ff0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyAttrRecipe), sizeof(_PyAttrRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_PolyMethodReady] = {"fb.PolyMethodReady", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyAttr_PolyMethodReady, _PyTraceEval_156, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_156, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_Subscript] = {"obj.Subscript", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_Subscript, _PyTraceEval_157, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_157, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ValueSetItem] = {"obj.ValueSetItem", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SetItem, _PyTraceEval_158, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_158, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ValueDelItem] = {"obj.ValueDelItem", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_DelItem, _PyTraceEval_159, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_159, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ValueBinarySlice] = {"obj.ValueBinarySlice", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_BinarySlice, _PyTraceEval_160, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_160, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ValueStoreSlice] = {"obj.ValueStoreSlice", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_StoreSlice, _PyTraceEval_161, {4, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_161, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SliceFromParts] = {"obj.SliceFromParts", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_releases, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
+    [_PyTRACE_OP_frame_PushGetitem] = {"frame.PushGetitem", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, (const void *)_PyRop_PushGetItem, _PyTraceEval_162, {4, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_162, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x1ffff80000000000, 0x0}, 0xc, 0, 0, 0, 1, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_InlineIntKey] = {"val.InlineIntKey", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)PyValue_IsInlineInt, _PyTraceEval_163, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_163, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_INLINE_INT, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_CompactAsciiStr] = {"obj.CompactAsciiStr", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_CompactAsciiStr, _PyTraceEval_164, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_164, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_COMPACT_ASCII, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_StrInBounds] = {"obj.StrInBounds", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_StrInBounds, _PyTraceEval_165, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_165, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 2, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyUnicode_Type, 0}, {_PyTRACE_FACT_INLINE_INT, 1, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_AsciiChar] = {"obj.AsciiChar", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_AsciiChar, _PyTraceEval_166, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_166, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_COMPACT_ASCII, 0, NULL, 0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_UnicodeAsciiChar] = {"obj.UnicodeAsciiChar", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_UnicodeAsciiChar, _PyTraceEval_167, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_167, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyUnicode_Type, 0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_DictSubscriptSlot] = {"obj.DictSubscriptSlot", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_DictSubscriptSlot, _PyTraceEval_168, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_168, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_DictAssignSlot] = {"obj.DictAssignSlot", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_DictAssignSlot, _PyTraceEval_169, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_169, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_DictFirstProbe] = {"obj.DictFirstProbe", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads, (const void *)_PyRop_DictFirstProbe, _PyTraceEval_170, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_170, _PyTRACE_OUT_AREA, sizeof(PyValue), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ListSlice] = {"obj.ListSlice", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ListSlice, _PyTraceEval_171, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_171, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_DictStore] = {"obj.DictStore", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_DictStore, _PyTraceEval_172, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_172, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_fb_ClassifyGetitem] = {"fb.ClassifyGetitem", _PyTRACE_LOWER_CALL, 0, 3, 8, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_ClassifyGetItem, _PyTraceEval_173, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_173, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x608000001e2, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_ClassifySetitem] = {"fb.ClassifySetitem", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_ClassifySetItem, _PyTraceEval_174, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_174, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x2, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_OpenIter] = {"obj.OpenIter", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_OpenIter, _PyTraceEval_175, {3, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(4, 0)}}, _PyTraceOutcomes_175, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_GenericStep] = {"obj.GenericStep", _PyTRACE_LOWER_CALL, 0, 5, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ForIterStep, _PyTraceEval_176, {5, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_176, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_EnterForGenerator] = {"frame.EnterForGenerator", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises, (const void *)_PyRop_EnterForGenerator, _PyTraceEval_177, {3, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_177, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x1ffff90000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_ClaimForGenerator] = {"frame.ClaimForGenerator", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_ClaimForGenerator, _PyTraceEval_178, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_178, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x10000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_EnterForClaimed] = {"frame.EnterForClaimed", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_EnterForClaimed, _PyTraceEval_179, {3, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_179, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x1ffff90000000000, 0x0}, 0x0, 0, 0, 0, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_StopIterationEvent] = {"frame.StopIterationEvent", _PyTRACE_LOWER_CALL, 0, 5, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_StopIterationEvent, _PyTraceEval_180, {5, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_180, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x10, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_IterByIndex] = {"obj.IterByIndex", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_IterByIndex, _PyTraceEval_181, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_181, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_ITER_BY_INDEX, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_IterSelf] = {"obj.IterSelf", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_IterSelf, _PyTraceEval_182, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_182, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_ITER_SELF, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ExactRangeIter] = {"obj.ExactRangeIter", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ExactRangeIter, _PyTraceEval_183, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_183, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyRangeIter_Type}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_CursorIsVacant] = {"val.CursorIsVacant", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_184, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_184, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ExactGeneratorIter] = {"obj.ExactGeneratorIter", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ExactGeneratorIter, _PyTraceEval_185, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_185, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_HasIternextValue] = {"obj.HasIternextValue", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_HasIternextValue, _PyTraceEval_186, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_186, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_HAS_ITERNEXT_VALUE, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_IndexedStep] = {"obj.IndexedStep", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_IndexedStep, _PyTraceEval_187, {3, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_187, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SlotStep] = {"obj.SlotStep", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SlotStep, _PyTraceEval_188, {3, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_188, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_EnumerateListStep] = {"obj.EnumerateListStep", _PyTRACE_LOWER_CALL, 0, 1, 3, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases, (const void *)_PyRop_EnumerateListStep, _PyTraceEval_189, {1, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_189, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x400000010000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ValidateGenMethod] = {"obj.ValidateGenMethod", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_ValidateGenMethod, _PyTraceEval_190, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_190, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x600000001e2, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_NewIterGenerator] = {"obj.NewIterGenerator", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_NewIterGenerator, _PyTraceEval_191, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_191, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_own_CloseCompletedReceiver] = {"own.CloseCompletedReceiver", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_releases, (const void *)_PyRop_CloseCompletedReceiver, _PyTraceEval_192, {1, 0, {{0}}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_192, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0x400000000000000, 0x0}, 0x1, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
+    [_PyTRACE_OP_arith_SameBool] = {"arith.SameBool", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_BOOL, _PyTRACE_REP_BOOL}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_193, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(1, 0), _PyTRACE_CS_INT(1, 0)}}, _PyTraceOutcomes_193, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_FoldFromEnd] = {"arith.FoldFromEnd", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_SIZE, _PyTRACE_REP_SIZE}, {_PyTRACE_REP_SIZE}, 0x0, 0, NULL, _PyTraceEval_194, {2, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_194, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_SubChecked] = {"arith.SubChecked", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_I64}, 0x0, 0, NULL, _PyTraceEval_195, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_195, _PyTRACE_OUT_AREA, sizeof(int64_t), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{1, _PyTRACE_FACT_INT_OUTSIDE, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_MulChecked] = {"arith.MulChecked", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_NONE}, 0x0, 0, NULL, _PyTraceEval_196, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_196, _PyTRACE_OUT_AREA, sizeof(int64_t), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_NegChecked] = {"arith.NegChecked", _PyTRACE_LOWER_MACHINE, 0, 1, 2, {_PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_I64}, 0x0, 0, NULL, _PyTraceEval_197, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_197, _PyTRACE_OUT_AREA, sizeof(int64_t), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{1, _PyTRACE_FACT_INT_OUTSIDE, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_LshiftChecked] = {"arith.LshiftChecked", _PyTRACE_LOWER_MACHINE, 0, 2, 3, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, 0, NULL, _PyTraceEval_198, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_198, _PyTRACE_OUT_AREA, sizeof(int64_t), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_RshiftScaled] = {"arith.RshiftScaled", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_NONE}, 0x0, 0, NULL, _PyTraceEval_199, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_199, _PyTRACE_OUT_AREA, sizeof(int64_t), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_FloorDivChecked] = {"arith.FloorDivChecked", _PyTRACE_LOWER_MACHINE, 0, 2, 3, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_I64, _PyTRACE_REP_NONE}, 0x0, 0, NULL, _PyTraceEval_200, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_200, _PyTRACE_OUT_AREA, sizeof(int64_t), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{1, _PyTRACE_FACT_INT_OUTSIDE, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_ModScaled] = {"arith.ModScaled", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_SCALED, _PyTRACE_REP_NONE}, 0x0, 0, NULL, _PyTraceEval_201, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_201, _PyTRACE_OUT_AREA, sizeof(int64_t), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_IntToDouble] = {"arith.IntToDouble", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_SCALED}, {_PyTRACE_REP_F64}, 0x0, 0, NULL, _PyTraceEval_202, {1, 1, {_PyTRACE_CS_F64}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_202, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_SubDoubles] = {"arith.SubDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_F64}, 0x0, 0, NULL, _PyTraceEval_203, {2, 1, {_PyTRACE_CS_F64}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, _PyTraceOutcomes_203, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_MulDoubles] = {"arith.MulDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_F64}, 0x0, 0, NULL, _PyTraceEval_204, {2, 1, {_PyTRACE_CS_F64}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, _PyTraceOutcomes_204, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_DivDoubles] = {"arith.DivDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 2, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_F64, _PyTRACE_REP_NONE}, 0x0, 0, NULL, _PyTraceEval_205, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_205, _PyTRACE_OUT_AREA, sizeof(double), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_NegDouble] = {"arith.NegDouble", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_F64}, {_PyTRACE_REP_F64}, 0x0, 0, NULL, _PyTraceEval_206, {1, 1, {_PyTRACE_CS_F64}, {_PyTRACE_CS_F64}}, _PyTraceOutcomes_206, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_EqDoubles] = {"arith.EqDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_207, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, _PyTraceOutcomes_207, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_LtDoubles] = {"arith.LtDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_208, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, _PyTraceOutcomes_208, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_LeDoubles] = {"arith.LeDoubles", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_209, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, _PyTraceOutcomes_209, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_DoubleNonzero] = {"arith.DoubleNonzero", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_F64}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_210, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_F64}}, _PyTraceOutcomes_210, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_ConcatText] = {"arith.ConcatText", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates, (const void *)_PyRop_ConcatText, _PyTraceEval_211, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_211, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 2, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyUnicode_Type, 0}, {_PyTRACE_FACT_EXACT, 1, (const void *)&PyUnicode_Type, 0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_ExtensionApplies] = {"fb.ExtensionApplies", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ExtensionApplies, _PyTraceEval_212, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_212, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_FindExtension] = {"fb.FindExtension", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_FindExtension, _PyTraceEval_213, {4, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_213, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x8}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_IsNone] = {"val.IsNone", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)PyValue_IsNone, _PyTraceEval_214, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_214, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_MarkDeparture] = {"frame.MarkDeparture", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, NULL, _PyTraceEval_215, {0, 0, {{0}}, {{0}}}, _PyTraceOutcomes_215, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x1f80000000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_Tick] = {"fb.Tick", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyFb_TickQuiet, _PyTraceEval_216, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_216, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_Backoff] = {"fb.Backoff", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyRop_Backoff, _PyTraceEval_217, {1, 0, {{0}}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_217, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_Install] = {"fb.Install", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_Install, _PyTraceEval_218, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 1)}}, _PyTraceOutcomes_218, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x60000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_own_RetireFailedCall] = {"own.RetireFailedCall", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
+    [_PyTRACE_OP_obj_ListAppend] = {"obj.ListAppend", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_releases, (const void *)_PyRop_ListAppend, _PyTraceEval_219, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_219, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x400000006000000, 0x0}, 0x2, 0, 0, 0, 0, 0, 1, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_RestoreException] = {"frame.RestoreException", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_RestoreException, _PyTraceEval_220, {4, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_220, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_arith_BoxFloat] = {"arith.BoxFloat", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_F64}, {_PyTRACE_REP_WORD}, 0x1, 0, (const void *)PyValue_FromDouble, _PyTraceEval_221, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64}}, _PyTraceOutcomes_221, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyFloat_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_BranchEvent] = {"frame.BranchEvent", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_BOOL}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_BranchEvent, _PyTraceEval_222, {4, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(1, 0)}}, _PyTraceOutcomes_222, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_Poll] = {"frame.Poll", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python | _PyTRACE_EFFECT_polls, (const void *)_PyRop_Poll, _PyTraceEval_223, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_223, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_JitWarm] = {"frame.JitWarm", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_runs_python, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_HasSelf] = {"frame.HasSelf", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyRop_CallHasSelf, _PyTraceEval_224, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_224, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_frame_SelfOperand] = {"frame.SelfOperand", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_CallSelfOperand, _PyTraceEval_225, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_225, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 1, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_FRAME},
+    [_PyTRACE_OP_obj_DictReadableUnlocked] = {"obj.DictReadableUnlocked", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyDict_ReadableUnlocked, _PyTraceEval_226, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_226, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_BothInlineInt] = {"val.BothInlineInt", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_227, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_227, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 2, {{_PyTRACE_FACT_INLINE_INT, 0, NULL}, {_PyTRACE_FACT_INLINE_INT, 1, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_BothInlineFloat] = {"val.BothInlineFloat", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_228, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_228, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 2, {{_PyTRACE_FACT_INLINE_FLOAT, 0, NULL}, {_PyTRACE_FACT_INLINE_FLOAT, 1, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_FloatOperands] = {"val.FloatOperands", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_229, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_229, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 2, {{_PyTRACE_FACT_INLINE_NUMBER, 0, NULL}, {_PyTRACE_FACT_INLINE_NUMBER, 1, NULL}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 4, {{0, 0, (1 << _PyTRACE_FACT_INLINE_FLOAT)}, {0, 1, (1 << _PyTRACE_FACT_INLINE_NUMBER)}, {1, 0, (1 << _PyTRACE_FACT_INLINE_NUMBER)}, {1, 1, (1 << _PyTRACE_FACT_INLINE_FLOAT)}}, 1, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_IsTaggedIndex] = {"val.IsTaggedIndex", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_230, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_230, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_TAGGED_INDEX, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_IntScaled] = {"val.IntScaled", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_SCALED}, 0x0, 0, NULL, _PyTraceEval_231, {1, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_231, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_INLINE_INT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 1, {{_PyTRACE_OP_val_FromIntScaled, 0xff, _PyTRACE_OP_COUNT}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_FromIntScaled] = {"val.FromIntScaled", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_SCALED}, {_PyTRACE_REP_WORD}, 0x1, 0, NULL, _PyTraceEval_232, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_232, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_INLINE_INT, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_IntIndex] = {"val.IntIndex", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_SIZE}, 0x0, 0, NULL, _PyTraceEval_233, {1, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_233, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_INLINE_INT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_AsDouble] = {"val.AsDouble", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_F64}, 0x0, 0, NULL, _PyTraceEval_234, {1, 1, {_PyTRACE_CS_F64}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_234, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_INLINE_NUMBER, 0, NULL, 0}}, 0, 1, {{0, _PyTRACE_FACT_NOT_NAN, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 3, {{_PyTRACE_OP_val_FloatWord, 0x0, _PyTRACE_OP_COUNT}, {_PyTRACE_OP_val_DoubleWord, 0xff, _PyTRACE_OP_COUNT}, {_PyTRACE_OP_val_FromIntScaled, 0xff, _PyTRACE_OP_arith_IntToDouble}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_IsObject] = {"val.IsObject", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_235, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_235, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_OBJECT, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_AsObject] = {"val.AsObject", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR}, 0x0, 0, NULL, _PyTraceEval_236, {1, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_236, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_FromObject] = {"val.FromObject", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD}, 0x0, 0, (const void *)PyValue_FromObjectBorrow, _PyTraceEval_237, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_237, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_Present] = {"val.Present", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_238, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_238, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_PRESENT, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_FloatWord] = {"val.FloatWord", _PyTRACE_LOWER_MACHINE, 0, 1, 2, {_PyTRACE_REP_F64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, 0, NULL, _PyTraceEval_239, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_F64, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_239, _PyTRACE_OUT_AREA, sizeof(PyValue), _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 3, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyFloat_Type}, {0, _PyTRACE_FACT_INLINE_FLOAT, 0xff, NULL}, {0, _PyTRACE_FACT_NOT_NAN, 0x0, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_DoubleWord] = {"val.DoubleWord", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_F64}, {_PyTRACE_REP_WORD}, 0x1, 0, NULL, _PyTraceEval_240, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_F64}}, _PyTraceOutcomes_240, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_NOT_NAN, 0, NULL, 0}}, 0, 2, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyFloat_Type}, {0, _PyTRACE_FACT_INLINE_FLOAT, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_TruthObject] = {"val.TruthObject", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_BOOL, _PyTRACE_REP_BOOL}, {_PyTRACE_REP_WORD}, 0x1, 0, NULL, _PyTraceEval_241, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(1, 0), _PyTRACE_CS_INT(1, 0)}}, _PyTraceOutcomes_241, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyBool_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_UntagIndex] = {"val.UntagIndex", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_SIZE}, 0x0, 0, NULL, _PyTraceEval_242, {1, 1, {_PyTRACE_CS_INT(8, 1)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_242, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_TAGGED_INDEX, 0, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 1, {{_PyTRACE_OP_val_TagIndex, 0xff, _PyTRACE_OP_COUNT}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_TagIndex] = {"val.TagIndex", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_SIZE}, {_PyTRACE_REP_WORD}, 0x1, 0, NULL, _PyTraceEval_243, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_243, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_TAGGED_INDEX, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_None] = {"val.None", _PyTRACE_LOWER_MACHINE, 0, 0, 1, {0}, {_PyTRACE_REP_WORD}, 0x1, 0, NULL, _PyTraceEval_244, {0, 1, {_PyTRACE_CS_INT(8, 0)}, {{0}}}, _PyTraceOutcomes_244, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_IntOutsideInline] = {"val.IntOutsideInline", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_I64}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyRop_IntOutsideInline, _PyTraceEval_245, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_245, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_INT_OUTSIDE, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_FromInlineInt] = {"val.FromInlineInt", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_I64}, {_PyTRACE_REP_WORD}, 0x1, 0, (const void *)PyValue_FromInlineInt, _PyTraceEval_246, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_246, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_INLINE_INT, 0xff, NULL}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_OwnerPresent] = {"val.OwnerPresent", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_247, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_247, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_PRESENT, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_LoadGlobal] = {"frame.LoadGlobal", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_LoadGlobal, _PyTraceEval_248, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_248, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_fb_ClassifyGlobal] = {"fb.ClassifyGlobal", _PyTRACE_LOWER_CALL, 0, 5, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyGlobal_Classify, _PyTraceEval_249, {5, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_249, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x120000, 0x380001c000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, sizeof(_PyGlobalRecipe), sizeof(_PyGlobalRecipe), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_LoadName] = {"frame.LoadName", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_LoadName, _PyTraceEval_250, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, _PyTraceOutcomes_250, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_NoLocals] = {"frame.NoLocals", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyRop_NoLocals, _PyTraceEval_251, {1, 0, {{0}}, {_PyTRACE_CS_PTR}}, _PyTraceOutcomes_251, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_LoadBuildClass] = {"frame.LoadBuildClass", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_LoadBuildClass, _PyTraceEval_252, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_252, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_LoadFromDict] = {"frame.LoadFromDict", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_LoadFromDict, _PyTraceEval_253, {4, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(2, 0)}}, _PyTraceOutcomes_253, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_GlobalOrBuiltinValue] = {"frame.GlobalOrBuiltinValue", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_LoadGlobalOrBuiltin, _PyTraceEval_254, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, _PyTraceOutcomes_254, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_StoreName] = {"frame.StoreName", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_StoreName, _PyTraceEval_255, {4, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_255, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x8, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_StoreGlobal] = {"frame.StoreGlobal", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_StoreGlobal, _PyTraceEval_256, {4, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_256, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x8, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_DeleteName] = {"frame.DeleteName", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_DeleteName, _PyTraceEval_257, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, _PyTraceOutcomes_257, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_DeleteGlobal] = {"frame.DeleteGlobal", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_DeleteGlobal, _PyTraceEval_258, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, _PyTraceOutcomes_258, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_SetupAnnotations] = {"frame.SetupAnnotations", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SetupAnnotations, _PyTraceEval_259, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_259, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_ImportName] = {"frame.ImportName", _PyTRACE_LOWER_CALL, 0, 6, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ImportName, _PyTraceEval_260, {6, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(4, 0)}}, _PyTraceOutcomes_260, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x18, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_ImportFrom] = {"frame.ImportFrom", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ImportFrom, _PyTraceEval_261, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(2, 0)}}, _PyTraceOutcomes_261, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x4, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_arith_MultiplyWide] = {"arith.MultiplyWide", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates, (const void *)_PyRop_MultiplyWide, _PyTraceEval_262, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_262, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyLong_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_LshiftWide] = {"arith.LshiftWide", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_SCALED, _PyTRACE_REP_SCALED}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates, (const void *)_PyRop_LshiftWide, _PyTraceEval_263, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_263, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyLong_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_FloatPower] = {"arith.FloatPower", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_F64, _PyTRACE_REP_F64}, {_PyTRACE_REP_F64, _PyTRACE_REP_NONE}, 0x0, 0, (const void *)_PyRop_FloatPower, _PyTraceEval_264, {2, 2, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_F64}, {_PyTRACE_CS_F64, _PyTRACE_CS_F64}}, _PyTraceOutcomes_264, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_RecordOperands] = {"fb.RecordOperands", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_RecordOperands, _PyTraceEval_265, {3, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_265, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x8}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_UnaryOp] = {"arith.UnaryOp", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_UnaryOp, _PyTraceEval_266, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_266, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_AppendText] = {"obj.AppendText", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_AppendText, _PyTraceEval_267, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_267, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x1, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ValueLength] = {"obj.ValueLength", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ValueLength, _PyTraceEval_268, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_268, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyLong_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_val_TypeHasFlag] = {"val.TypeHasFlag", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_TypeHasFlag, _PyTraceEval_269, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_269, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_MatchClass] = {"obj.MatchClass", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_MatchClass, _PyTraceEval_270, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_270, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_own_RetireSources] = {"own.RetireSources", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
+    [_PyTRACE_OP_obj_MatchKeys] = {"obj.MatchKeys", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_MatchKeys, _PyTraceEval_271, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_271, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_InstrumentationCurrent] = {"frame.InstrumentationCurrent", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_InstrumentationCurrent, _PyTraceEval_272, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_272, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_ObservingCurrent] = {"frame.ObservingCurrent", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ObservingCurrent, _PyTraceEval_273, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_273, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_ResumePolls] = {"frame.ResumePolls", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_I64}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyRop_ResumePolls, _PyTraceEval_274, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(4, 0)}}, _PyTraceOutcomes_274, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_InstrumentIfStale] = {"frame.InstrumentIfStale", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_InstrumentIfStale, _PyTraceEval_275, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_275, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_ObserveIfStale] = {"frame.ObserveIfStale", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ObserveIfStale, _PyTraceEval_276, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_276, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_ResumeEvent] = {"frame.ResumeEvent", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ResumeEvent, _PyTraceEval_277, {4, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0)}}, _PyTraceOutcomes_277, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_GetAwaitable] = {"obj.GetAwaitable", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_GetAwaitable, _PyTraceEval_278, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(4, 0)}}, _PyTraceOutcomes_278, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x1, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_GetAiter] = {"obj.GetAiter", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyEval_GetAIter, _PyTraceEval_279, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_279, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x2, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_GetAnext] = {"obj.GetAnext", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_GetANext, _PyTraceEval_280, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_280, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_YieldEvent] = {"frame.YieldEvent", _PyTRACE_LOWER_CALL, 0, 4, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_YieldEvent, _PyTraceEval_281, {4, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_281, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_EnterGenerator] = {"frame.EnterGenerator", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_raises, (const void *)_PyRop_EnterGenerator, _PyTraceEval_282, {4, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_282, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x1ffff90000000000, 0x0}, 0x8, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_ClaimGenerator] = {"frame.ClaimGenerator", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_ClaimGenerator, _PyTraceEval_283, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_283, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x10000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_EnterClaimed] = {"frame.EnterClaimed", _PyTRACE_LOWER_CALL, 0, 4, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_PTR}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_EnterClaimed, _PyTraceEval_284, {4, 1, {_PyTRACE_CS_PTR}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_284, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x1ffff90000000000, 0x0}, 0x8, 0, 0, 0, 1, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_GeneratorReceiver] = {"obj.GeneratorReceiver", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_GeneratorReceiver, _PyTraceEval_285, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_285, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_SendVirtual] = {"obj.SendVirtual", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SendVirtual, _PyTraceEval_286, {3, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_286, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_SendStep] = {"frame.SendStep", _PyTRACE_LOWER_CALL, 0, 6, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_PTR}, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x3, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SendStep, _PyTraceEval_287, {6, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}}, _PyTraceOutcomes_287, _PyTRACE_OUT_SLOT, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, sizeof(uint64_t), 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_SendStopEvent] = {"frame.SendStopEvent", _PyTRACE_LOWER_CALL, 0, 5, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SendStopEvent, _PyTraceEval_288, {5, 2, {_PyTRACE_CS_INT(4, 1), _PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_288, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x10, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_SendExitEvent] = {"frame.SendExitEvent", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SendExitEvent, _PyTraceEval_289, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_289, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_val_Same] = {"val.Same", _PyTRACE_LOWER_MACHINE, 0, 2, 1, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_290, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_290, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_EqualStrings] = {"obj.EqualStrings", _PyTRACE_LOWER_CALL, 0, 3, 1, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_EqualStrings, _PyTraceEval_291, {3, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_291, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 2, {{_PyTRACE_FACT_EXACT, 1, (const void *)&PyUnicode_Type, 0}, {_PyTRACE_FACT_EXACT, 2, (const void *)&PyUnicode_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_arith_ValueCompare] = {"arith.ValueCompare", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_RichCompare, _PyTraceEval_292, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_292, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_arith_ValueCompareTruth] = {"arith.ValueCompareTruth", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_CompareTruth, _PyTraceEval_293, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_293, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ExactAnySet] = {"obj.ExactAnySet", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ExactAnySet, _PyTraceEval_294, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_294, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_EXACT_ANY_SET, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ExactAnyDict] = {"obj.ExactAnyDict", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ExactAnyDict, _PyTraceEval_295, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_295, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_EXACT_ANY_DICT, 0, NULL}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_ExactSequence] = {"obj.ExactSequence", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ExactSequence, _PyTraceEval_296, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_296, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_SetContains] = {"obj.SetContains", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SetContains, _PyTraceEval_297, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_297, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_DictContains] = {"obj.DictContains", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_DictContains, _PyTraceEval_298, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_298, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_SequenceContains] = {"obj.SequenceContains", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SequenceContains, _PyTraceEval_299, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_299, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ValueContains] = {"obj.ValueContains", _PyTRACE_LOWER_CALL, 0, 2, 3, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ValueContains, _PyTraceEval_300, {2, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_300, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_JoinText] = {"obj.JoinText", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_releases, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x400400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_DRAINS},
+    [_PyTRACE_OP_obj_BuildInterpolation] = {"obj.BuildInterpolation", _PyTRACE_LOWER_CALL, 0, 3, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_BuildInterpolation, _PyTraceEval_301, {3, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(1, 0)}}, _PyTraceOutcomes_301, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_BuildInterpolationFormat] = {"obj.BuildInterpolationFormat", _PyTRACE_LOWER_CALL, 0, 4, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_WORD, _PyTRACE_REP_I64}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_BuildInterpolationFormat, _PyTraceEval_302, {4, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(1, 0)}}, _PyTraceOutcomes_302, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_BuildTemplate] = {"obj.BuildTemplate", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_BuildTemplate, _PyTraceEval_303, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_303, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_ConvertValue] = {"obj.ConvertValue", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_I64, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ConvertValue, _PyTraceEval_304, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(4, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_304, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_FormatPlain] = {"obj.FormatPlain", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_FormatPlain, _PyTraceEval_305, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_305, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_obj_FormatValue] = {"obj.FormatValue", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_WORD, _PyTRACE_REP_WORD}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_FormatValue, _PyTraceEval_306, {2, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_306, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyUnicode_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_val_ExactBool] = {"val.ExactBool", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, NULL, _PyTraceEval_307, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_307, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyBool_Type}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_BoolIsTrue] = {"val.BoolIsTrue", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_308, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_308, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyBool_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_ExactNone] = {"val.ExactNone", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_309, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_309, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&_PyNone_Type}}, 1, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_NotNone] = {"val.NotNone", _PyTRACE_LOWER_MACHINE, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, 0, NULL, _PyTraceEval_310, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_310, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_ExactInt] = {"val.ExactInt", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_ExactInt, _PyTraceEval_311, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_311, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyLong_Type}}, 1, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_IntNonzero] = {"val.IntNonzero", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_IntNonzero, _PyTraceEval_312, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_312, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyLong_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_StrNonempty] = {"val.StrNonempty", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_BOOL}, 0x0, _PyTRACE_EFFECT_reads, (const void *)_PyRop_StrNonempty, _PyTraceEval_313, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_313, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_EXACT, 0, (const void *)&PyUnicode_Type, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_val_ValueTruth] = {"val.ValueTruth", _PyTRACE_LOWER_CALL, 0, 1, 3, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_ValueTruth, _PyTraceEval_314, {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_314, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_val_SlotTruth] = {"val.SlotTruth", _PyTRACE_LOWER_CALL, 0, 1, 3, {_PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_SlotTruth, _PyTraceEval_315, {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_315, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_val_BranchKeeps] = {"val.BranchKeeps", _PyTRACE_LOWER_CALL, 0, 1, 1, {_PyTRACE_REP_I64}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyRop_BranchKeeps, _PyTraceEval_316, {1, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_INT(4, 0)}}, _PyTraceOutcomes_316, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_BeginTruth] = {"fb.BeginTruth", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_writes, (const void *)_PyRop_BeginTruth, _PyTraceEval_317, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_317, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x20000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_ValidatePlain] = {"fb.ValidatePlain", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_ValidatePlain, _PyTraceEval_318, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_318, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x2, 0x20000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 1, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_fb_ValidateSlot] = {"fb.ValidateSlot", _PyTRACE_LOWER_CALL, 0, 2, 2, {_PyTRACE_REP_PTR, _PyTRACE_REP_WORD}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, (const void *)_PyRop_ValidateSlot, _PyTraceEval_319, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}}, _PyTraceOutcomes_319, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x2, 0x20000}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 1, {{_PyTRACE_FACT_OBJECT, 1, NULL, 0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_JumpEvent] = {"frame.JumpEvent", _PyTRACE_LOWER_CALL, 0, 3, 3, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_NONE, _PyTRACE_REP_NONE, _PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_raises | _PyTRACE_EFFECT_runs_python, (const void *)_PyRop_JumpEvent, _PyTraceEval_320, {3, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_320, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | 0, 0, {{0}}, 0, {0xffffffffffffffff, 0xffffffffffffffff}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 1, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_PYTHON},
+    [_PyTRACE_OP_frame_GoesBack] = {"frame.GoesBack", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_PTR}, {_PyTRACE_REP_BOOL}, 0x0, 0, (const void *)_PyRop_GoesBack, _PyTraceEval_321, {2, 1, {_PyTRACE_CS_INT(1, 0)}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}}, _PyTraceOutcomes_321, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 1, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_UnboundLocal] = {"frame.UnboundLocal", _PyTRACE_LOWER_CALL, 0, 2, 1, {_PyTRACE_REP_PTR, _PyTRACE_REP_I64}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_allocates | _PyTRACE_EFFECT_raises, (const void *)_PyRop_UnboundLocal, _PyTraceEval_322, {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0)}}, _PyTraceOutcomes_322, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_frame_RotateHomes] = {"frame.RotateHomes", _PyTRACE_LOWER_NONE, 0, 0, 1, {0}, {_PyTRACE_REP_NONE}, 0x0, _PyTRACE_EFFECT_reads | _PyTRACE_EFFECT_writes, NULL, NULL, {0}, NULL, _PyTRACE_OUT_NONE, 0, 0, 0, {{0}}, 0, {0x400000000000, 0x0}, 0x0, 0, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_COUNT, 0, {{0}}, 0, 0, {{0}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
+    [_PyTRACE_OP_obj_AllocTuple] = {"obj.AllocTuple", _PyTRACE_LOWER_CALL, 0, 1, 2, {_PyTRACE_REP_SIZE}, {_PyTRACE_REP_WORD, _PyTRACE_REP_NONE}, 0x1, _PyTRACE_EFFECT_allocates, (const void *)_PyRop_TupleAlloc, _PyTraceEval_323, {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 1)}}, _PyTraceOutcomes_323, _PyTRACE_OUT_NONE, 0, _PyTRACE_SCOPED | _PyHonesty_PYTHON, 0, {{0}}, 0, {0x0, 0x0}, 0x0, 1, 0, 0, 0, 0, 0, 0, _PyTRACE_FIELD_Tuple_size, 0, {{0}}, 0, 1, {{0, _PyTRACE_FACT_EXACT, 0xff, (const void *)&PyTuple_Type}}, 0x0, 0, 0, 0, 0, 0, {{0}}, 0, {{0}}, 0, _PyTRACE_REENTRY_NONE},
 };
 
 /* What each fact of a value implies (lib/facts.rop), itself included,

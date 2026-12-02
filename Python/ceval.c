@@ -1403,6 +1403,7 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
 {
     _Py_EnsureTstateNotNULL(tstate);
     check_invalid_reentrancy();
+    _PyHonesty_CHECK(_PyHonesty_PYTHON, "the evaluator's entry");
     CALL_STAT_INC(pyeval_calls);
 
     if (_Py_EnterRecursiveCallTstate(tstate, "")) {

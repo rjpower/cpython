@@ -553,12 +553,14 @@ kind_fact(int kind)
 /* Per-operand admission (jit.md 6.8): a test row with sufficient(...) sets,
  * one of which the logged operands satisfy, is admitted by a kind guard per
  * operand, its logged tag's, whose fact implies (lib/facts.rop) what the set
- * requires of it.  An operand whose facts the trace knows gets none.  The
- * set then holds by facts, so the guard rule drops the joint guard, and the
- * row's joint test is dead: val.FloatOperands of two inline floats becomes
- * two float guards, or one when the other operand is a known float.  Of the
- * sets the log satisfies, the one that needs the fewest guards.  Before the
- * word's effects only, as require() admits.  0, or -1 */
+ * requires of it and is one the sets name for that operand.  An operand
+ * whose facts the trace knows gets none.  The set then holds by facts, so
+ * the guard rule drops the joint guard, and the row's joint test is dead:
+ * val.FloatOperands of two inline floats becomes two float guards, or one
+ * when the other operand is a known float.  An inline int, which no set
+ * names, keeps the joint test, which admits an int or a float there.  Of
+ * the sets the log satisfies, the one that needs the fewest guards.  Before
+ * the word's effects only, as require() admits.  0, or -1 */
 static int
 admit_operands(compiler *c, _PyTraceRef cond)
 {
@@ -574,6 +576,12 @@ admit_operands(compiler *c, _PyTraceRef cond)
     uint32_t at = c->ir->nins;
     int best_guards = nargs + 1;
     int need[_PyTRACE_MAX_ARGS] = {0};
+    uint32_t named[_PyTRACE_MAX_ARGS] = {0};
+    for (int i = 0; i < info->nsufficient; i++) {
+        if (info->sufficient[i].arg < nargs) {
+            named[info->sufficient[i].arg] |= info->sufficient[i].facts;
+        }
+    }
     for (int i = 0; i < info->nsufficient;) {
         int set = info->sufficient[i].set, ok = 1, guards = 0;
         int set_need[_PyTRACE_MAX_ARGS] = {0};
@@ -586,7 +594,8 @@ admit_operands(compiler *c, _PyTraceRef cond)
                 }
                 const _PyTraceFact *f = logged_fact_of(c, args[arg]);
                 int fact = kind_fact(f == NULL ? _PyTRACE_KIND_ANY : tag_kind(f->tag));
-                if (fact < 0 || !(_PyTrace_Facts[fact].implies & _PyTRACE_FACT_BIT(b))) {
+                if (fact < 0 || !(named[arg] & _PyTRACE_FACT_BIT(fact)) ||
+                    !(_PyTrace_Facts[fact].implies & _PyTRACE_FACT_BIT(b))) {
                     ok = 0;
                     break;
                 }

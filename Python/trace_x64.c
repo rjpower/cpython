@@ -1612,6 +1612,15 @@ lower_val(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
         }
         case _PyTRACE_OP_val_BothInlineFloat: {
             _PyTraceV_val_BothInlineFloat v = _PyTraceV_val_BothInlineFloat_of(ir, k);
+            if (v.a == v.b) {
+                /* One word's kind (a float guard): v - OFFSET < INT_BASE -
+                 * OFFSET, unsigned, as flags for the guard */
+                move_loc(c, (_PyTraceLoc){_PyTRACE_LOC_GPR, R10, 0}, c->loc[v.a], 0);
+                alu_imm64(c, 5, R10, Py_DOUBLE_OFFSET);
+                alu_imm64(c, 7, R10, Py_INT_BASE - Py_DOUBLE_OFFSET);
+                test_done(c, k, CC_B);
+                return;
+            }
             int no = new_label(c);
             inline_float_test(c, v.a, no);
             inline_float_test(c, v.b, no);

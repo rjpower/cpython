@@ -361,9 +361,10 @@ class FloatPathTests(unittest.TestCase):
         self.assertNotIn("val.FloatWord", ops_of(entries, "Binary"))
 
     def test_mixed_operands_take_their_exits(self):
-        # A trace compiled for floats meets an int and a big int, and one
-        # compiled for an int and a float meets floats and ints: each guard
-        # exits and the interpreter's result comes back
+        # A trace compiled for floats meets an int and a big int: a float
+        # guard exits.  One compiled for an int and a float keeps the joint
+        # test, which admits an int or a float, and meets floats and ints.
+        # The interpreter's result comes back each time
         got = run(textwrap.dedent(FLOAT_LOOPS) + textwrap.dedent("""
             def mixed(first, then):
                 f = make("def loop(n, xs, ys):\\n s = None\\n for i in range(n):\\n"
@@ -382,8 +383,7 @@ class FloatPathTests(unittest.TestCase):
         self.assertEqual(b, 1.5 + 2**80)
         self.assertEqual(c, 3.75)
         self.assertEqual(d, 5)
-        self.assertIn("val.BothInlineInt", c_ops)
-        self.assertNotIn("val.FloatOperands", c_ops)
+        self.assertIn("val.FloatOperands", c_ops)
 
 
 @JIT

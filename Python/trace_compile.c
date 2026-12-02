@@ -208,8 +208,9 @@ typedef struct {
     int npending;
     uint16_t wrote[MAX_PENDING];    // the slots the word writes
     int nwrote;
-    /* The old values of a span's homes that the word's PUBLISH_ITEMS read,
-     * in element order, which its CLOSE_ITEMS closes */
+    /* The values that the word's PUBLISH_ITEMS (the old values of a span's
+     * homes) and TAKE_HOMES (their owners) keep, in element order, which its
+     * CLOSE_ITEMS closes */
     _PyTraceRef items_old[MAX_PENDING];
     int nitems_old;
     int effect;             // the word had an effect: a guard now is post-action
@@ -1336,6 +1337,68 @@ expand_publish_items(compiler *c, const _PyTraceTplOp *op)
             return -1;
         }
         set_home(c, slot, dup);
+        c->effect = 1;
+    }
+    return 0;
+}
+
+/* frame.Publish {d[] = s[]} and {d[] = own.Dup s[]}: the pairs in order, as
+ * _PyRop_MoveInOrder and _PyRop_CopyHomes.  A destination is vacant when its
+ * pair runs.  A move takes the source's owner and clears its home; a copy
+ * writes a second owner and the source keeps its own. */
+static int
+expand_move_homes(compiler *c, const _PyTraceTplOp *op, int copy)
+{
+    int n = (int)c->opd[op->aux];
+    for (int i = 0; i < n; i++) {
+        int from = span_slot(c, op->flags, i);
+        int to = span_slot(c, op->aux, i);
+        _PyTraceRef r = read_slot(c, from, 0);
+        if (failed(c)) {
+            return -1;
+        }
+        if (copy) {
+            if (!uncounted(c, r)) {
+                r = emit_node(c, _PyTraceB_own_Dup(r), _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED,
+                              _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+                if (failed(c)) {
+                    return -1;
+                }
+            }
+        }
+        else {
+            if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+                return refuse(c, "a move of a home the trace does not own");
+            }
+            set_home(c, from, konst(c, _PyTRACE_REP_WORD, 0));
+        }
+        set_home(c, to, r);
+        c->effect = 1;
+    }
+    return 0;
+}
+
+/* The owners of a span's homes, taken in order and kept for CLOSE_ITEMS:
+ * every home is cleared before any close runs (_PyRop_CloseSpan) */
+static int
+expand_take_homes(compiler *c, const _PyTraceTplOp *op)
+{
+    int n = (int)c->opd[op->aux];
+    for (int i = 0; i < n; i++) {
+        int slot = span_slot(c, op->aux, i);
+        _PyTraceRef r = read_slot(c, slot, 0);
+        if (failed(c)) {
+            return -1;
+        }
+        if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+            return refuse(c, "a take of a home the trace does not own");
+        }
+        if (c->nitems_old == MAX_PENDING) {
+            return refuse(c, "a span of more than %d homes", MAX_PENDING);
+        }
+        c->items_old[c->nitems_old++] = r;
+        pending_add(c, r);
+        set_home(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
         c->effect = 1;
     }
     return 0;
@@ -3398,6 +3461,15 @@ expand_from(compiler *c, int block)
                     break;
                 case _PyTRACE_TPL_PUBLISH_ITEMS:
                     status = expand_publish_items(c, op);
+                    break;
+                case _PyTRACE_TPL_MOVE_HOMES:
+                    status = expand_move_homes(c, op, 0);
+                    break;
+                case _PyTRACE_TPL_COPY_HOMES:
+                    status = expand_move_homes(c, op, 1);
+                    break;
+                case _PyTRACE_TPL_TAKE_HOMES:
+                    status = expand_take_homes(c, op);
                     break;
                 case _PyTRACE_TPL_CLOSE_ITEMS:
                     status = expand_close_items(c);

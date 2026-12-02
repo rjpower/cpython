@@ -34,7 +34,7 @@ Paths are relative to the runtime tree.
   failure edge; no trace exit allocates. Computed NaNs are two immortal
   floats.
 
-State at `pyjit/golden` (`01d58ee70f3`, tag `pyjit-golden-20261202-extern95`):
+State at `pyjit/golden` (`cc56133d72a`, tag `pyjit-golden-20261202-docs95`):
 `PYTHON_TRACE` is on by default; across the 29 benchmark kernels 94 loops
 compile and 23 are refused. [Status](../STATUS.md) owns timings.
 
@@ -845,18 +845,17 @@ build compiles them.
 
 ## Next steps
 
-The next round's plan is pending review. Candidates:
+The next round's plan is pending review; [status](../STATUS.md#next-steps)
+gives the order. In design terms:
 
-1. Recordings that survive a return (return aborts are the largest abort
-   cause, 298).
-2. Calls inlined in traces: more call sites and a general return.
-3. Backlog #802: the ten rows with more than six arguments, blocked by
+1. Coverage: compile polymorphic call sites as a type switch over observed
+   callees; let a recording that returns seed a side or function-entry trace;
+   trace class instantiation and `Binary.Generic` with a Python dunder method.
+2. Inlined calls without frames: scalar-replace the callee frame and
+   materialise it only at exits and at calls that observe it.
+3. Trace code generation: inline lowerings for the iteration and container
+   protocols, guard before dup, fused float check and unbox, constant-index
+   folding, registers across back edges, one poll per iteration.
+4. Backlog #802: the ten rows with more than six arguments, blocked by
    `own.RetireSources`, the recorder at `CallEx.Py` and `CallEx.NonPy`'s
    `^Prepared` edge.
-
-Smaller steps: hoist or machine-lower `call.CalleeBound`; fold `IsInstanceOf`
-on known types; const `Frame` and `Thread` handles; honesty checks in baseline
-stencils; remove nbody's double reload.
-
-Deferred by decision: extension ports, until the API settles; the
-interpreter's placement-driven timing outliers.

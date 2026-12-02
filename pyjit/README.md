@@ -5,8 +5,8 @@ interpreter, reference counting with cyclic collection, a copy-and-patch
 baseline JIT and a tracing JIT. Both JITs compile from one set of register
 families, written in `.rop` files. Extensions are rebuilt and ported.
 
-The selected runtime is `pyjit/golden` at `01d58ee70f3` (tag
-`pyjit-golden-20261202-extern95`, round tj95). The [status](STATUS.md) has its
+The selected runtime is `pyjit/golden` at `cc56133d72a` (tag
+`pyjit-golden-20261202-docs95`, round tj95). The [status](STATUS.md) has its
 state and numbers; the [goal](GOAL.md) says what the project is for.
 
 ## Where things are

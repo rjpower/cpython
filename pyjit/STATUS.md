@@ -2,8 +2,11 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `01d58ee70f3`, 2026-12-02** (tag
-`pyjit-golden-20261202-extern95`; round tj95, stage 3). It fast-forwards from
+**Selected: `pyjit/golden` at `cc56133d72a`, 2026-12-02** (tag
+`pyjit-golden-20261202-docs95`). It is extern95 (`01d58ee70f3`, tag
+`pyjit-golden-20261202-extern95`; round tj95, stage 3) with the runtime
+tree's documentation brought up to date; the code is unchanged, so
+extern95's measurements stand. It fast-forwards from
 hoist95 (`1de3e678f2c`, tag `pyjit-golden-20261201-hoist95`) and see95
 (`40a050776ab`, tag `pyjit-golden-20261201-see95`). Earlier goldens are tags
 (`pyjit-golden-*`).
@@ -88,15 +91,28 @@ placement (relink with padding) before blaming code.
 
 ## Next steps
 
-The next round's plan is pending review. Candidates:
-1. Recordings that survive a return.
-2. Calls inlined in traces.
-3. Backlog #802: the ten over-six-argument rows and their three blockers.
+The next round's plan is pending review. A disassembly analysis of six
+kernels (nbody, spectral_norm, float, richards, deltablue, raytrace) sets its
+order:
+
+1. Coverage. Recordings end at polymorphic call sites, at returns from short
+   loops (298 in the census), at class instantiation (the `__init__` shim's
+   `py.Move.Copy`) and at `Binary.Generic` with a Python dunder method.
+   richards, deltablue and raytrace spend 0 to 1.6% of cycles in traces and
+   25 to 36% of instructions in the baseline's call and return stubs.
+2. Inlined calls without frames. An inlined callee still pushes, initialises
+   and retires a real frame (19% of spectral_norm's cycles; 28 to 40% of
+   float's loop instructions). Scalar-replace it.
+3. Trace code generation: inline lowerings for `enumerate`, list step and
+   append, `range`, `array` stores and `math.sqrt`; guard before dup; fused
+   float check and unbox; constant-index folding; registers across back
+   edges; one poll per iteration.
+4. Backlog #802: the ten over-six-argument rows and their three blockers.
 
 Smaller: hoist or machine-lower `call.CalleeBound`; fold `IsInstanceOf` on
 known types; const Frame and Thread handles; honesty checks in the baseline's
-stencils; remove nbody's double reload; add `test_register_construct` and
-`test_register_speculation` to the smoke set.
+stencils; add `test_register_construct` and `test_register_speculation` to
+the smoke set.
 
 Deferred by decision: extension ports (until the API settles) and the
 interpreter's placement-driven timing outliers.

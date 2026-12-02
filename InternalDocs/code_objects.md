@@ -8,23 +8,32 @@ as the values of the constants they access) or context information such as
 the source code location, which is useful for debuggers and other tools.
 
 The final field of the `PyCodeObject` C struct is an array of indeterminate
-length, `code->co_words`, that holds the instructions in the register IR of
-[`Include/internal/pycore_ir.h`](../Include/internal/pycore_ir.h): one 64-bit
-word per instruction, followed by the code object's feedback table (one entry
-per instruction that collects feedback).  `co_code` returns the words as
-bytes, and instruction offsets everywhere count words.
+length, `co_code_adaptive`, that holds the stack bytecode: 16-bit code units
+of an 8-bit opcode and an 8-bit argument, with inline cache entries after
+the instructions that have them. `co_code` returns these bytes. The
+opcode numbers are pinned in
+[`stack_ops.py`](../Tools/cases_generator/stack_ops.py), and `.pyc` files
+hold this form.
+
+The interpreter does not run the stack bytecode. At the first call,
+`_PyCode_GetExec()` lowers it to the register IR of
+[`Include/internal/pycore_ir.h`](../Include/internal/pycore_ir.h) and stores
+the result in `code->_co_ir`. The IR is one 64-bit word per instruction,
+followed by the code's feedback table (one entry per instruction that
+collects feedback). `_PyCode_GetExec()` then copies the words and the
+feedback entries into the executing copy, `code->_co_exec`, which
+specialization and instrumentation rewrite. See
+[the interpreter](interpreter.md#lowering-and-the-executing-copy).
 
 Code objects are typically produced by the bytecode [compiler](compiler.md),
 although they are often written to disk by one process and read back in by another.
 The disk version of a code object is serialized using the
 [marshal](https://docs.python.org/dev/library/marshal.html) protocol.
-The assembler, [`Python/assemble.c`](../Python/assemble.c), emits the words.
-When a code object first runs, `_PyCode_GetExec()` copies them, with the
-feedback entries that the table describes, into the executing copy
-(`code->_co_exec`), which specialisation and instrumentation rewrite.
+The assembler, [`Python/assemble.c`](../Python/assemble.c), emits the stack
+bytecode.
 
 Code objects are nominally immutable.
-Some fields (including `_co_exec` and fields for runtime
+Some fields (including `_co_ir`, `_co_exec` and fields for runtime
 information such as `_co_monitoring`) are mutable, but mutable fields are
 not included when code objects are hashed or compared.
 

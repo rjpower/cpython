@@ -16,6 +16,10 @@ In CPython, the compilation from source code to bytecode involves several steps:
    [Python/flowgraph.c](../Python/flowgraph.c).
 5. Emit bytecode based on the Control Flow Graph
    [Python/assemble.c](../Python/assemble.c).
+6. At the first call of the code object, lower its stack bytecode to the
+   register IR that the interpreter runs
+   [Python/regcfg.c](../Python/regcfg.c),
+   [Python/ir_assemble.c](../Python/ir_assemble.c).
 
 This document outlines how these steps of the process work.
 
@@ -449,8 +453,44 @@ The result of `_PyAST_Compile()` is a `PyCodeObject` which is defined in
 [Include/cpython/code.h](../Include/cpython/code.h).
 And with that you now have executable Python bytecode!
 
-The code objects (byte code) are executed in `_PyEval_EvalFrameDefault()`
-in [Python/ceval.c](../Python/ceval.c).
+The code object holds stack bytecode, which is what `co_code` and `.pyc`
+files contain. The interpreter does not run it directly. The first call
+lowers it to a register IR (next section), and the evaluator in
+[Python/ceval.c](../Python/ceval.c) runs that.
+
+
+The register CFG
+================
+
+The first call of a code object runs `_PyCode_GetExec()` in
+[Python/ir.c](../Python/ir.c), which calls `_PyIR_LowerCode()`. This decodes
+`co_code` into a flowgraph with `_PyCfg_LowerCode()` in
+[Python/flowgraph.c](../Python/flowgraph.c), folds truth tests, decides which
+local loads borrow (`optimize_load_fast()`), and hands
+the blocks, in layout order, to `_PyRegCfg_Build()` in
+[Python/regcfg.c](../Python/regcfg.c). The representation is described in
+[`pycore_regcfg.h`](../Include/internal/pycore_regcfg.h). Building has
+three steps:
+
+1. **Conversion.** Each stack instruction becomes a register operation over
+   virtual registers. A value at stack position *k* that crosses a block edge
+   or reaches an exception handler lives in the canonical register for *k*, so
+   predecessors agree without phi nodes. Every other push gets a fresh
+   register that is defined once and lives within one region, a chain of
+   blocks that fall through.
+2. **Passes**, run once each in this order (Python/regcfg_passes.c): copy
+   propagation, store elimination, truth folding, call keyword names, null
+   elision and call input roles. Debug builds verify the CFG after each pass.
+3. **Compaction.** Liveness analysis assigns each register a frame slot.
+   Compaction shares a slot only between registers that are never live at
+   once, keeps the inputs of a window-style operation in consecutive slots,
+   and checks that the unwinder finds or releases every live temporary at
+   each exception edge.
+
+The assembler in [Python/ir_assemble.c](../Python/ir_assemble.c) then encodes
+the operations as [IR words](interpreter.md#instruction-words), with the
+exception table, the feedback table and the recovery recipes. The result is
+the code object's `_PyCodeIR`.
 
 Important files
 ===============
@@ -516,7 +556,13 @@ Important files
     Converts the AST expression node back into a string (for string annotations).
 
   * [Python/ceval.c](../Python/ceval.c):
-    Executes byte code (aka, eval loop).
+    The evaluator's driver and error handling. The handlers are generated
+    from [Python/register_ops](../Python/register_ops).
+
+  * [Python/ir.c](../Python/ir.c), [Python/regcfg.c](../Python/regcfg.c),
+    [Python/regcfg_passes.c](../Python/regcfg_passes.c),
+    [Python/ir_assemble.c](../Python/ir_assemble.c):
+    Lower a code object's stack bytecode to the register IR at its first call.
 
   * [Python/symtable.c](../Python/symtable.c):
     Generates a symbol table from AST.

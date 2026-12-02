@@ -41,7 +41,7 @@ Program Execution
 
 - [The Bytecode Interpreter](interpreter.md)
 
-- [Stack references (PyValue)](values.md)
+- [Values and ownership (PyValue)](values.md)
 
 - [Garbage Collector Design](garbage_collector.md)
 

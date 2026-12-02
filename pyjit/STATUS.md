@@ -2,27 +2,30 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `1de3e678f2c`, 2026-12-01** (tag
-`pyjit-golden-20261201-hoist95`).  This is round tj95's second stage,
-hoist and unbox, on the first (`40a050776ab`, tag
-`pyjit-golden-20261201-see95`: visible container bodies, facts through
-`own.Dup`, refcounts by facts, the thrash backoff, the baseline's decline
-by straight runs).  Floats are guarded per operand by declared facts, a
-known float unboxes in three instructions, and NaN is checked only where
-a double becomes a word.  Loops are peeled by a second walk of the log,
-so invariant guards and loads leave the loop.  Against see95 in the same
-session (all-29, two rounds, CPU 15): the default mode 0.994, the
-interpreter 1.006; nbody 0.731 (0.748 of its instructions per loop),
-float 0.954, spectral_norm 0.974 (0.851).  94 loops compile on the 29
-kernels (92), 23 are refused (25).  Full suites pass on release, assert
-and clang with tracing on.  Known limit: a NaN box that fails at an exit
-(jit.md §6.5, §8.1 item 11).  Readouts: loom artifacts
-`tj95-stage1-readout` and `tj95-stage2-readout`.
+**Selected: `pyjit/golden` at `01d58ee70f3`, 2026-12-02** (tag
+`pyjit-golden-20261202-extern95`).  This is round tj95's third stage,
+externs and the call backend, on hoist95 (`1de3e678f2c`, tag
+`pyjit-golden-20261201-hoist95`: per-operand float guards, NaN checked
+only where a double becomes a word, loop peeling) and see95
+(`40a050776ab`, tag `pyjit-golden-20261201-see95`).  Every leaf is an
+`extern dialect.Name` with a C prototype checked at build time; traces
+call externs directly under their own C signatures through one SysV call
+sequence; calls flush by re-entry class; a register manager with
+per-op constraints, a constant pool and holds across calls allocates
+trace registers; assert builds check each extern's declared effects at
+run time; `len`, `isinstance`, `abs`, `min` and `max` run one bound body
+in every tier.  Computed NaNs are two immortal floats, so no trace exit
+allocates.  Against hoist95 in the same session (all-29, two rounds, CPU
+15): the default mode 1.002, the interpreter 1.012 (its outliers are code
+placement); nbody 0.965 (0.954 of its instructions per loop),
+spectral_norm 0.945 (0.919).  The census is unchanged: 94 loops compile,
+23 are refused.  Full suites pass on release, assert and clang with
+tracing on.  Readouts: loom artifacts `tj95-stage1-readout`,
+`tj95-stage2-readout` and `tj95-stage3-readout`.
 
-**Next: stage 3, [externs and the call
-backend](design/externs-and-call-backend.md)**, in its eight steps, each
-checked by the half-hour sample; and exits that never allocate (jit.md
-§8.1 item 11).
+**Next: the next round's plan, for review.**  Candidates: recordings that
+survive a return (the largest abort cause), calls inlined in traces, and
+the blockers of the ten rows with more than six arguments (backlog #802).
 
 **Timing control: golden87, 2026-11-23.** `684a98eb30e` (`pyjit/round87-golden`,
 tag `pyjit-golden-20261123-contract87`, pushed) is

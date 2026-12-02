@@ -2818,7 +2818,7 @@ enum { CALL_CASE_EXACT, CALL_CASE_BOUND_EXACT, CALL_CASE_INIT,
        CALL_CASE_BOUND_GENERAL,
        CALL_CASE_TYPE_1, CALL_CASE_STR_1, CALL_CASE_TUPLE_1,
        CALL_CASE_BUILTIN_CLASS, CALL_CASE_BUILTIN_O, CALL_CASE_BUILTIN_FAST,
-       CALL_CASE_BUILTIN_FAST_KEYWORDS, CALL_CASE_LEN, CALL_CASE_ISINSTANCE,
+       CALL_CASE_BUILTIN_FAST_KEYWORDS, CALL_CASE_BOUND_1, CALL_CASE_BOUND_2,
        CALL_CASE_LIST_APPEND, CALL_CASE_DESCRIPTOR_O, CALL_CASE_DESCRIPTOR_FAST,
        CALL_CASE_DESCRIPTOR_FAST_KEYWORDS, CALL_CASE_DESCRIPTOR_NOARGS,
        CALL_CASE_OTHER };
@@ -2896,44 +2896,47 @@ call_classify_bound_general(_PyFbCall *fb, PyFunctionObject *func)
     return true;
 }
 
-/* The old specialize_c_call: a builtin function by its call flags.  nargs
- * counts the arguments that the callee receives; whether the word's operands
- * fit a fixed-length arm is that arm's declared admission (_PyRop_ArmAdmits). */
+/* A builtin function with a binding of nargs arguments (rop_bind), called
+ * with no self, where the word admits the bound arm: the entry holds the
+ * binding and its definition, which the arm's guard compares.  Else -1. */
 static int
-call_classify_c_function(PyObject *callable, int nargs, _PyIRWord word)
+call_classify_bound(_PyFbCall *fb, PyObject *callable, int nargs, int self_present,
+                    _PyIRWord word)
 {
-    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (self_present || (nargs != 1 && nargs != 2)) {
+        return -1;
+    }
+    const _PyRopBinding *b = _PyRop_FindBinding(((PyCFunctionObject *)callable)->m_ml,
+                                                nargs);
+    if (b == NULL ||
+        !_PyRop_ArmAdmits(nargs == 1 ? ROP_HANDLER_Call_Bound1 : ROP_HANDLER_Call_Bound2,
+                          word)) {
+        return -1;
+    }
+    fb->bound.binding = b;
+    fb->bound.def = b->def;
+    return nargs == 1 ? CALL_CASE_BOUND_1 : CALL_CASE_BOUND_2;
+}
+
+/* The old specialize_c_call: a builtin function by its call flags.  nargs
+ * counts the arguments that the callee receives. */
+static int
+call_classify_c_function(PyObject *callable, int nargs)
+{
     if (PyCFunction_GET_FUNCTION(callable) == NULL) {
         return CALL_CASE_OTHER;
     }
     switch (PyCFunction_GET_FLAGS(callable) & _Py_METH_CALL_FLAGS) {
         case METH_O:
-            if (nargs != 1) {
-                return CALL_CASE_OTHER;
-            }
-            return callable == interp->callable_cache.len &&
-                   _PyRop_ArmAdmits(ROP_HANDLER_Call_Len, word)
-                ? CALL_CASE_LEN : CALL_CASE_BUILTIN_O;
+            return nargs == 1 ? CALL_CASE_BUILTIN_O : CALL_CASE_OTHER;
         case METH_FASTCALL:
-            return nargs == 2 && callable == interp->callable_cache.isinstance &&
-                   _PyRop_ArmAdmits(ROP_HANDLER_Call_Isinstance, word)
-                ? CALL_CASE_ISINSTANCE : CALL_CASE_BUILTIN_FAST;
+            return CALL_CASE_BUILTIN_FAST;
         case METH_FASTCALL | METH_KEYWORDS:
         case METH_VALUE | METH_KEYWORDS:
             return CALL_CASE_BUILTIN_FAST_KEYWORDS;
         case METH_VALUE:
         case METH_VALUE | METH_NOARGS:
         case METH_VALUE | METH_O:
-            // len() and isinstance() are METH_VALUE since core Clinic emits
-            // values; every other value builtin calls the value vectorcall
-            if (nargs == 1 && callable == interp->callable_cache.len &&
-                _PyRop_ArmAdmits(ROP_HANDLER_Call_Len, word)) {
-                return CALL_CASE_LEN;
-            }
-            if (nargs == 2 && callable == interp->callable_cache.isinstance &&
-                _PyRop_ArmAdmits(ROP_HANDLER_Call_Isinstance, word)) {
-                return CALL_CASE_ISINSTANCE;
-            }
             return CALL_CASE_BUILTIN_FAST;
         default:
             return CALL_CASE_OTHER;
@@ -3082,7 +3085,8 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
     }
     int oparg = (int)IR_C(word) - _PyIR_CallHasSelf(word);
     if (PyCFunction_CheckExact(callable)) {
-        return call_classify_c_function(callable, nargs, word);
+        int bound = call_classify_bound(fb, callable, nargs, self_present, word);
+        return bound >= 0 ? bound : call_classify_c_function(callable, nargs);
     }
     if (Py_IS_TYPE(callable, &PyMethodDescr_Type)) {
         return call_classify_descriptor(

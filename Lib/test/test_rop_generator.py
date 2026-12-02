@@ -1000,7 +1000,7 @@ class TraceTemplateTests(unittest.TestCase):
         elements = [o for o in t.operands if o.position == position]
         self.assertEqual([(o.kind, o.bits, o.part) for o in elements], [("HOME", 12, 0)] * 3)
         self.assertEqual(len({o.offset for o in elements}), 3)
-        for arm in ("BuildText.Template", "BuildText.Interpolation", "Call.Isinstance"):
+        for arm in ("BuildText.Template", "BuildText.Interpolation", "Call.Bound2"):
             with self.subTest(arm=arm):
                 self.assertNotIn("element", self.tpls[arm].reason)
 
@@ -2287,8 +2287,12 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
                     self.assertTrue(all(e.settle is not rop_templates.Settle.NONE
                                         for e in edges))
                     if edges[0].settle is rop_templates.Settle.FACTS:
-                        cond = (defs[term.args[0][1]]
+                        cond = (defs.get(term.args[0][1])
                                 if term.code is rop_templates.Code.BRANCH else term)
+                        if cond is None or cond.op == "_PyTRACE_OP_arith_Eq":
+                            # A type test of a logged operand: an exact-type
+                            # test macro's result (rop_templates.type_tested)
+                            continue
                         self.assertTrue(self.entries[cond.op].tests_decide)
 
     def test_an_edge_with_no_settlement_is_refused(self):
@@ -2359,9 +2363,9 @@ class ArmSignatureTests(unittest.TestCase):
 
     def test_the_signature_names_the_elements_and_the_types(self):
         arms = self.products.program.arms
-        (args,) = arms["Call.Isinstance"].signature
+        (args,) = arms["Call.Bound2"].signature
         self.assertEqual(args.operand, "args")
-        self.assertEqual([e.name for e in args.elements], ["inst", "cls"])
+        self.assertEqual([e.name for e in args.elements], ["a0", "a1"])
         (parts,) = arms["BuildText.Template"].signature
         self.assertEqual([(e.name, e.test.builtin.name) for e in parts.elements],
                          [("strings", "tuple"), ("interpolations", "tuple")])
@@ -2375,9 +2379,8 @@ class ArmSignatureTests(unittest.TestCase):
         # The printer writes the signature back
         line = next(l for l in rop_print.print_file(rop_syntax.parse(
             (ROOT / "Python" / "register_ops" / "calls.rop").read_text(), "calls.rop"
-        )).splitlines() if l.startswith("arm py.Call.Isinstance("))
-        self.assertTrue(line.startswith("arm py.Call.Isinstance(args: [inst: Src, cls: Src])"),
-                        line)
+        )).splitlines() if l.startswith("arm py.Call.Bound2("))
+        self.assertTrue(line.startswith("arm py.Call.Bound2(args: [a0: Src, a1: Src])"), line)
 
     def test_an_over_long_refinement_is_refused(self):
         # PatternClass's span count is a 12-bit field
@@ -2392,10 +2395,10 @@ class ArmSignatureTests(unittest.TestCase):
         # A row that neither spends the list nor reads only its self slot
         # gets the element values
         found = self.diagnostics(
-            "calls.rop", "  %x = frame.Use obj : B\n  call.Len %x",
+            "calls.rop", "  %x0 = frame.Use a0 : B\n  call.Bound1 %binding, %x0",
             "  %fv = frame.Use fn : B\n"
             "  %pt = call.PythonTarget %thread, %frame, %fv, args : Bool\n"
-            "  %x = frame.Use obj : B\n  call.Len %x")
+            "  %x0 = frame.Use a0 : B\n  call.Bound1 %binding, %x0")
         self.assertEqual(found, ["call.PythonTarget receives args, which the arm refines: pass "
                                  "the element values it reads, not the list"])
         # The retirements spend it, and the self-slot rows read the slot only
@@ -2403,9 +2406,9 @@ class ArmSignatureTests(unittest.TestCase):
 
     def test_an_element_is_borrowed(self):
         found = self.diagnostics(
-            "calls.rop", "  %x = frame.Use obj : B\n  call.Len %x",
-            "  %x = own.Take obj : O\n  call.Len %x")
-        self.assertTrue(any("obj" in m and "element" in m for m in found), found)
+            "calls.rop", "  %x0 = frame.Use a0 : B\n  call.Bound1 %binding, %x0",
+            "  %x0 = own.Take a0 : O\n  call.Bound1 %binding, %x0")
+        self.assertTrue(any("a0" in m and "element" in m for m in found), found)
 
     def test_a_type_must_fit_its_operand(self):
         found = self.diagnostics("displays.rop", "(container: Src<list>)",
@@ -2440,10 +2443,10 @@ class ArmSignatureTests(unittest.TestCase):
                 self.assertEqual([l for l in typed if l not in asserts], untyped)
 
     def test_an_element_is_read_from_its_place_in_the_list(self):
-        low = self.products.lowered["Call.Isinstance"]
+        low = self.products.lowered["Call.Bound2"]
         self.assertIn("assert((_PyIR_CallSlotOperands(ir_word) - _PyIR_CallHasSelf(ir_word))"
                       " == 2);", low.body)
-        self.assertIn("PyValue *const home_cls = &IR_SLOT(_PyIR_CallOperand(this_instr, "
+        self.assertIn("PyValue *const home_a1 = &IR_SLOT(_PyIR_CallOperand(this_instr, "
                       "_PyIR_CallHasSelf(ir_word) + 1));", low.decls)
         body = "\n".join(self.products.lowered["PatternClass.Match"].body)
         self.assertIn("assert(IR_B(ir_word) == 3);", body)
@@ -2455,9 +2458,9 @@ class ArmSignatureTests(unittest.TestCase):
         cases = dict(re.findall(r"((?:\s*case ROP_HANDLER_\w+:\n)+)\s*return ([^;]+);", text))
         by_arm = {name: test for block, test in cases.items()
                   for name in re.findall(r"ROP_HANDLER_(\w+)", block)}
-        self.assertEqual(by_arm["Call_Len"],
+        self.assertEqual(by_arm["Call_Bound1"],
                          "(_PyIR_CallSlotOperands(word) - _PyIR_CallHasSelf(word)) == 1")
-        self.assertEqual(by_arm["Call_Isinstance_TT"],
+        self.assertEqual(by_arm["Call_Bound2_TT"],
                          "(_PyIR_CallSlotOperands(word) - _PyIR_CallHasSelf(word)) == 2")
         self.assertEqual(by_arm["BuildText_InterpolationFormat"], "IR_B(word) == 3")
         self.assertEqual(by_arm["SuperMethod_Builtin"].count("== 3"), 1)

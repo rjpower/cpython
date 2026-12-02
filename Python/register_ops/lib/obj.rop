@@ -142,6 +142,25 @@ macro obj.ExactList(%v: B)
   cf.Exit false
 }
 
+macro obj.ExactType(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(v, type)) decides
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %of_v = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject type : Obj<Type>
+  %exact = arith.Eq %of_v, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
 macro obj.ExactStr(%v: B)
   -> Bool
   effects(reads(Object.type))

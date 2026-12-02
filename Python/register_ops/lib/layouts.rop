@@ -142,6 +142,11 @@ layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_
       cast(Object, "funcobject.c: func_code is always a code object (func_set_code checks)");
 }
 
+// A builtin function: its method definition, which a binding is keyed by
+layout CFunction : Object c PyCFunctionObject exact(builtin_function) dealloc custom(meth_dealloc) {
+  ml: Ptr<Raw> init c m_ml;
+}
+
 layout Method : Object c PyMethodObject exact(method) dealloc owns(func, self) {
   func: Own<Ptr<Object>> init c im_func;
   self: V init c im_self;
@@ -230,6 +235,11 @@ layout ValueGuarded c _PyValueGuarded {
 layout BindPlan c _PyBindPlan {
 }
 
+// A binding of a module's function (pycore_rop_bind.h), which call.Bound<n>
+// calls through
+layout Binding c _PyRopBinding {
+}
+
 layout Callee c _PyFbCallee {
   nslots: U16 mutable c nslots;
   // The callee takes this many operands, from this one (1: past a NULL self)
@@ -296,8 +306,13 @@ layout CallEntry c _PyFbCall entry(Call) {
   func_version: U32 mutable c func_version;
   type_version: U32 mutable c type_version;
   // A general call's plan, or an exact call's callee
-  plan: Inline<BindPlan> mutable c plan alias(callee);
+  plan: Inline<BindPlan> mutable c plan alias(callee, bound);
   callee: Inline<Callee> mutable c callee;
+  // A bound builtin's binding and its function's method definition, which
+  // call.Classify writes together and py.Call.Bound<n>'s guard compares (a
+  // trace reads both when it compiles)
+  binding: Ptr<Binding> mutable c bound.binding;
+  bound_def: Ptr<Raw> mutable c bound.def;
   // What the generic arms saw called (_PyFbCallTarget)
   target: U32 mutable c seen.key;
   count: U32 mutable c seen.count;

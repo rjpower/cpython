@@ -24,7 +24,7 @@ from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CRe
 from rop_check import (ElementRef, arm_elements, operand_tests, refined_lists,
                        is_span_of_sources, graph_calls)
 from rop_check import COLD_EXITS, FRAME_ALLOCATE, FRAME_DEPARTED, TAKE_RANGE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
-from rop_model import (makes_call, GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
+from rop_model import (makes_call, Contract, GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        flat_stmts, reachable, successors, Build, free_threaded_entry,
                        Cases, Debt, Each, Edge, Encoding, Exit, Family, Operand, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Param, Placement, Publish,
@@ -112,13 +112,18 @@ def honesty_forbid(x: Extern) -> str | None:
     may raise if it `raises`, has an Err case, allocates or runs Python, and
     may allocate if it raises, as it builds the exception and its message.  A
     transfer row leaves the word and switches frames: no scope."""
-    effects = x.contract.effect_set
     transfer = x.c is not None and CONVENTIONS[x.c.convention].transfer
-    if transfer or Effect.switches_frame in effects:
+    if transfer or Effect.switches_frame in x.contract.effect_set:
         return None
-    python = bool(effects & {Effect.runs_python, Effect.polls}) or x.contract.drains
-    raises = (python or bool(effects & {Effect.allocates, Effect.raises})
-              or has_err_case(x))
+    return honesty_mask(x.contract, has_err_case(x))
+
+
+def honesty_mask(contract: Contract, err: bool) -> str:
+    """The events that a callee with this contract forbids (honesty_forbid):
+    a binding's adapter is under its binding macro's"""
+    effects = contract.effect_set
+    python = bool(effects & {Effect.runs_python, Effect.polls}) or contract.drains
+    raises = python or bool(effects & {Effect.allocates, Effect.raises}) or err
     forbid = [f"_PyHonesty_{name}" for name, allowed in
               (("PYTHON", python), ("ALLOC", raises), ("RAISE", raises)) if not allowed]
     return " | ".join(forbid) or "0"
@@ -2441,13 +2446,18 @@ class MacroFunction(ArmLowerer):
     (the classifiers of Python/specialize.c): field, feedback and compare
     operations, branches and exits, with no operand homes or frame.  A
     `-> T` macro returns its result; a macro with cases hit(%r: T) and
-    absent() returns whether it hit, with r in *out."""
+    absent() returns whether it hit, with r in *out.  A binding macro
+    (rop_bind), with cases value(%z: O) and refused(), is its adapter: it
+    returns the case's index, value's word in *out, and calls the rows its
+    body calls under their honesty scopes."""
 
     def __init__(self, program: Program, macro: Macro) -> None:
         super().__init__(program, macro, {}, {}, {}, outline_cold=False)
         self.prefix = "L"
         # The C type of the hit case's value, returned through *out
         self.hit: str | None = None
+        # The adapter of a binding macro: value(%z) is case 0, refused() 1
+        self.adapter = False
 
     def function(self) -> list[str]:
         m = self.arm
@@ -2467,11 +2477,15 @@ class MacroFunction(ArmLowerer):
             params.append(f"{ctype}{'' if ctype.endswith('*') else ' '}{p.name}")
         if isinstance(m.result, Returns):
             ret = c_type(m.result.type, lays)
+        elif [(k.name, len(k.params)) for k in m.result.cases] == [("value", 1),
+                                                                    ("refused", 0)]:
+            ret, self.adapter = "int", True
+            params.append(f"{c_type(m.result.cases[0].params[0].type, lays)} *out")
         else:
             cases = {k.name: k.params for k in m.result.cases}
             if set(cases) != {"hit", "absent"} or len(cases["hit"]) != 1 or cases["absent"]:
                 raise Unsupported(f"{m.name}: a C function has the cases hit(%r) and "
-                                  "absent()")
+                                  "absent(), or value(%z) and refused()")
             ret, self.hit = "bool", c_type(cases["hit"][0].type, lays)
             params.append(f"{self.hit} *out")
         for label in self.info.order:
@@ -2499,12 +2513,20 @@ class MacroFunction(ArmLowerer):
                 + [f"    {line}" for line in self.drop_unused_labels(self.lines)] + ["}"])
 
     def lower_call(self, t: CallTerm) -> None:
-        raise Unsupported(f"{self.arm.name}: {t.callee} in a C function, which has no frame")
+        if not self.adapter:
+            raise Unsupported(f"{self.arm.name}: {t.callee} in a C function, which has no "
+                              "frame")
+        super().lower_call(t)
 
     def lower_exit(self, t: Exit) -> None:
         """A `-> T` macro returns its result; hit(%r) returns true with r in
-        *out, absent() returns false"""
-        if self.hit is None and t.kind == RESULT_CASE:
+        *out, absent() returns false; an adapter returns its case's index"""
+        if self.adapter and t.kind == "value":
+            self.emit(f"*out = {self.expr(t.args[0])};")
+            self.emit("return 0;")
+        elif self.adapter and t.kind == "refused":
+            self.emit("return 1;")
+        elif self.hit is None and t.kind == RESULT_CASE:
             self.emit(f"return {self.expr(t.args[0])};")
         elif self.hit is not None and t.kind == "hit":
             self.emit(f"*out = {self.expr(t.args[0])};")

@@ -21,7 +21,7 @@ from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, TestKind, Wrap)
-from rop_model import (ADAPTS_COUNTER, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Build, Call,
+from rop_model import (ADAPTS_COUNTER, Admission, Bind, BindParam, ModuleDecl, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Build, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
@@ -193,6 +193,8 @@ class Parser:
         self.cpos = 0
         self.pos = 0
         self.where = "file"
+        # The dialects, and a module file's own name after `module NAME;`
+        self.dialects = set(DIALECTS)
 
     # Comments: the lines before a token that no earlier token took
 
@@ -328,8 +330,48 @@ class Parser:
             return self.fact_decl()
         if word == "const":
             return self.constant()
+        if word == "module":
+            return self.module()
+        if word == "bind":
+            return self.bind()
         raise self.error(f"expected a declaration (enum, family, point, arm, macro, "
-                         f"extern, pure extern, layout, fact, const), found '{word or 'end of file'}'")
+                         f"extern, pure extern, layout, fact, const, module, bind), found "
+                         f"'{word or 'end of file'}'")
+
+    def module(self) -> ModuleDecl:
+        """`module NAME;`, the first declaration of a module file: NAME is
+        the dialect of its declarations"""
+        start = self.take()
+        name = self.ident("a module name")
+        self.expect(";")
+        if name.text in DIALECTS or name.text == PY:
+            raise self.error(f"module {name.text} is a dialect of the root", name)
+        self.dialects.add(name.text)
+        return ModuleDecl(name.text, start.span)
+
+    def bind(self) -> Bind:
+        """`bind "ml_name"(p: Any, q: Exact<T>, ...) -> module.Target;`"""
+        start = self.take()
+        if self.tok.kind != STR:
+            raise self.error("expected the bound function's name as a string")
+        function = self.take().text
+        self.expect("(")
+        params = self.comma_list(")", self.bind_param)
+        self.expect("->")
+        target = self.op_name("a binding's target")
+        self.expect(";")
+        return Bind(function, params, target.text, start.span)
+
+    def bind_param(self) -> BindParam:
+        name = self.ident("a parameter")
+        self.expect(":")
+        admission, tok = self.enum_word(Admission, "an admission (Any, Exact<T>)")
+        exact = None
+        if admission is Admission.exact:
+            self.expect("<")
+            exact = self.builtin_type()
+            self.expect(">")
+        return BindParam(name.text, admission, exact, name.span)
 
     def constant(self) -> Extern:
         """`const dialect.Name: T c SYM [= N];`: a named C constant
@@ -783,7 +825,7 @@ class Parser:
         """`dialect.Name` of an operation row or macro"""
         tok = self.qname()
         dialect, _, name = tok.text.partition(".")
-        if dialect not in DIALECTS or dialect == "cf" or not name[:1].isupper():
+        if dialect not in self.dialects or dialect == "cf" or not name[:1].isupper():
             raise self.error(f"{what} is spelled dialect.Name (val, arith, obj, own, "
                              f"frame, fb or call), found '{tok.text}'", tok)
         return tok
@@ -1040,7 +1082,7 @@ class Parser:
     def at_op(self, ahead: int = 0) -> bool:
         i = self.pos + ahead
         a, b, c = (self.toks[min(i + k, len(self.toks) - 1)] for k in range(3))
-        return (a.kind == ID and a.text in DIALECTS and b.text == "."
+        return (a.kind == ID and a.text in self.dialects and b.text == "."
                 and c.kind == ID and c.text[:1].isupper())
 
     def at_let(self) -> bool:
@@ -1069,7 +1111,7 @@ class Parser:
         tok = self.tok
         name = self.qname()
         dialect, _, op = name.text.partition(".")
-        if dialect not in DIALECTS:
+        if dialect not in self.dialects:
             raise self.error(f"'{name.text}' is not an operation (dialect.Name)", name)
         if name.text == "own.TakeRange":
             # `own.TakeRange %o, L.f[%d], a[%first], %n`
@@ -1315,7 +1357,7 @@ class Parser:
         percent = self.accept("%")
         name = self.qname()
         parts = name.text.split(".")
-        if percent is None and parts[0] in DIALECTS and len(parts) > 1 and parts[1][:1].isupper():
+        if percent is None and parts[0] in self.dialects and len(parts) > 1 and parts[1][:1].isupper():
             raise self.error(f"operation {name.text} where an operand is expected "
                              "(an operation is its own statement)", name)
         return Name(name.text, name.span)

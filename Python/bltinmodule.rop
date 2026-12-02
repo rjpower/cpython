@@ -1,0 +1,154 @@
+// The builtins module's bindings (pyjit/design/externs-and-call-backend.md
+// §6): each `bind` names a function of builtin_methods (bltinmodule.c) and
+// the body that a call of it with these positional arguments runs.  A body
+// states the fast cases; `refused` runs the generic call, which computes
+// the language's answer, raises its exceptions and runs any Python.  The
+// generator makes the binding macro, its adapter and its template
+// (Tools/cases_generator/rop_bind.py); the function's C wrapper calls the
+// adapter first.
+
+module builtins;
+
+// len of an exact list or tuple; anything else is the generic call's
+// (__len__)
+macro builtins.Len(%x: B)
+  cases(value(%n: Size), refused())
+  effects(reads(Object.type, List.size, Tuple.size))
+  feedback()
+{
+^entry:
+  %is_list = obj.ExactList %x : Bool
+  cf.Branch %is_list -> ^List, ^NotList
+^List:
+  %l = obj.As %x, List : Obj<List>
+  %list_size = obj.LoadField %l, List.size : Size
+  cf.Exit value(%list_size)
+^NotList:
+  %is_tuple = obj.ExactTuple %x : Bool
+  cf.Branch %is_tuple -> ^Tuple, ^Refused
+^Tuple:
+  %t = obj.As %x, Tuple : Obj<Tuple>
+  %tuple_size = obj.LoadField %t, Tuple.size : Size
+  cf.Exit value(%tuple_size)
+^Refused:
+  cf.Exit refused
+}
+
+// Whether the type of x is t or a subtype of it (PyType_IsSubtype over the
+// type's mro): an instance check that consults no __class__
+extern builtins.IsInstanceOf(%x: B, %t: Obj<Type>)
+  -> Bool
+  effects(reads)
+  c _PyRop_IsInstanceOfType as bool
+  evidence(
+    review: "abstract.c object_isinstance: PyObject_TypeCheck(inst, cls) is true before"
+            "__class__ is read; PyType_IsSubtype reads the mro and runs no Python.",
+    contract: "Reads the value's type and the mro: no memory, no failure, no Python.");
+
+// isinstance(x, c) of an exact type c: true when x's type is c or a subtype
+// of it.  The false case reads x's __class__, which may run Python: the
+// generic call's.  An exact type has no __instancecheck__ but type's own.
+macro builtins.Isinstance(%x: B, %c: B)
+  cases(value(%t: Bool), refused())
+  effects(reads)
+  feedback()
+  requires(obj.IsExact(c, type))
+{
+^entry:
+  %ct = obj.As %c, Type : Obj<Type>
+  %sub = builtins.IsInstanceOf %x, %ct : Bool
+  cf.Branch %sub -> ^True, ^Refused
+^True:
+  cf.Exit value(true)
+^Refused:
+  cf.Exit refused
+}
+
+// abs of an inline int (abs(-2**50) leaves int51: refused) or an inline
+// float
+macro builtins.Abs(%x: B)
+  cases(int(%s: Scaled51), float(%d: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  %is_int = val.BothInlineInt %x, %x : Bool
+  cf.Branch %is_int -> ^Int, ^NotInt
+^Int:
+  %s = val.IntScaled %x : Scaled51
+  arith.AbsChecked %s -> fits ^IntAbs, cold overflow ^Refused
+^IntAbs(%a: Scaled51):
+  cf.Exit int(%a)
+^NotInt:
+  %is_float = val.BothInlineFloat %x, %x : Bool
+  cf.Branch %is_float -> ^Float, ^Refused
+^Float:
+  %d = val.AsDouble %x : F64
+  %abs = arith.AbsDouble %d : F64
+  cf.Exit float(%abs)
+^Refused:
+  cf.Exit refused
+}
+
+// min(a, b) of two inline ints or two inline floats, as min_max compares
+// them; mixed kinds are the generic call's
+macro builtins.Min2(%a: B, %b: B)
+  cases(int(%s: Scaled51), float(%d: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  %ints = val.BothInlineInt %a, %b : Bool
+  cf.Branch %ints -> ^Ints, ^NotInts
+^Ints:
+  %sa = val.IntScaled %a : Scaled51
+  %sb = val.IntScaled %b : Scaled51
+  %smin = arith.MinScaled %sa, %sb : Scaled51
+  cf.Exit int(%smin)
+^NotInts:
+  %floats = val.BothInlineFloat %a, %b : Bool
+  cf.Branch %floats -> ^Floats, ^Refused
+^Floats:
+  %da = val.AsDouble %a : F64
+  %db = val.AsDouble %b : F64
+  %dmin = arith.MinDoubles %da, %db : F64
+  cf.Exit float(%dmin)
+^Refused:
+  cf.Exit refused
+}
+
+// max(a, b), as min(a, b)
+macro builtins.Max2(%a: B, %b: B)
+  cases(int(%s: Scaled51), float(%d: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  %ints = val.BothInlineInt %a, %b : Bool
+  cf.Branch %ints -> ^Ints, ^NotInts
+^Ints:
+  %sa = val.IntScaled %a : Scaled51
+  %sb = val.IntScaled %b : Scaled51
+  %smax = arith.MaxScaled %sa, %sb : Scaled51
+  cf.Exit int(%smax)
+^NotInts:
+  %floats = val.BothInlineFloat %a, %b : Bool
+  cf.Branch %floats -> ^Floats, ^Refused
+^Floats:
+  %da = val.AsDouble %a : F64
+  %db = val.AsDouble %b : F64
+  %dmax = arith.MaxDoubles %da, %db : F64
+  cf.Exit float(%dmax)
+^Refused:
+  cf.Exit refused
+}
+
+bind "len"(x: Any) -> builtins.Len;
+
+bind "isinstance"(x: Any, c: Exact<type>) -> builtins.Isinstance;
+
+bind "abs"(x: Any) -> builtins.Abs;
+
+bind "min"(a: Any, b: Any) -> builtins.Min2;
+
+bind "max"(a: Any, b: Any) -> builtins.Max2;

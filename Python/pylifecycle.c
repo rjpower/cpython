@@ -863,36 +863,8 @@ pycore_init_builtins(PyThreadState *tstate)
     }
     interp->builtins = Py_NewRef(builtins_dict);
 
-    // No reference is retained for these four functions. The builtins dict
-    // keeps them alive, and from the copy below builtins_copy does too, so a
-    // later "del builtins.isinstance" cannot free them. The callable caches
-    // compare by identity only; all and any become immortal below.
-    PyValue isinstance_v;
-    if (_PyDict_GetValue((PyDictObject *)builtins_dict, _PyValue_FromObjectKnown(&_Py_ID(isinstance)),
-                        &isinstance_v) <= 0) {
-        goto error;
-    }
-    PyObject *isinstance = _PyValue_AsObjectAt(isinstance_v, BOX_SITE_DICT);
-    PyValue_CLOSE(isinstance_v);
-    if (isinstance == NULL) {
-        goto error;
-    }
-    interp->callable_cache.isinstance = isinstance;
-    Py_DECREF(isinstance);
-
-    PyValue len_v;
-    if (_PyDict_GetValue((PyDictObject *)builtins_dict, _PyValue_FromObjectKnown(&_Py_ID(len)),
-                        &len_v) <= 0) {
-        goto error;
-    }
-    PyObject *len = _PyValue_AsObjectAt(len_v, BOX_SITE_DICT);
-    PyValue_CLOSE(len_v);
-    if (len == NULL) {
-        goto error;
-    }
-    interp->callable_cache.len = len;
-    Py_DECREF(len);
-
+    // No reference is retained for all and any: the builtins dict keeps
+    // them alive, and they become immortal below.
     PyValue all_v;
     if (_PyDict_GetValue((PyDictObject *)builtins_dict, _PyValue_FromObjectKnown(&_Py_ID(all)),
                         &all_v) <= 0) {

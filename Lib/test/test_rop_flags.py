@@ -236,7 +236,7 @@ class ReleaseDeclarationTests(unittest.TestCase):
         # An arm that releases a Local operand's old binding may run its
         # finalizer, and says so (rop_verify's per-class release rule)
         with tempfile.TemporaryDirectory() as d:
-            for path in rop_check.source_files():
+            for path in rop_check.ROP_DIR.rglob("*.rop"):
                 text = path.read_text()
                 if path.name == "values.rop":
                     # Named writes, so the bare-writes rule (which a row

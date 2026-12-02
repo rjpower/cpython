@@ -55,6 +55,7 @@
 #include "pycore_ir.h"            // _PyIR_FbEntry()
 #include "pycore_object.h"
 #include "pycore_pystate.h"        // _PyInterpreterState_GET()
+#include "pycore_rop_bind.h"      // _PyRopBinding
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*, _PyRop_Arms
 #include "pycore_trace.h"
 #include "pycore_trace_ir.h"
@@ -100,7 +101,7 @@ _PyTrace_InlinesCall(int handler)
 #define LOC_MACRO(loc) ((int)((loc) & 0xFFF))
 /* The loop's entry and header: no log entry */
 #define LOC_HEADER UINT32_MAX
-static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && ROP_NUM_ARMS <= 1 << 9,
+static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && _PyTRACE_TPL_NTEMPLATES <= 1 << 9,
               "a location holds an entry and a template");
 
 /* ---- The compiler's state --------------------------------------------- */
@@ -1891,6 +1892,11 @@ static uint16_t
 cont_snapshot(compiler *c, int start, int block, int op, int ncase, _PyTraceRef payload)
 {
     const _PyTraceTpl *t = c->tpl;
+    if (t - _PyTrace_Templates >= ROP_NUM_ARMS) {
+        /* A continuation names its template by the arm's handler */
+        (void)refuse(c, "a continuation in a binding's template");
+        return _PyTRACE_NO_SNAP;
+    }
     if (t->nblocks > MAX_CONT_BLOCKS) {
         (void)refuse(c, "a continuation in a template of %u blocks", (unsigned)t->nblocks);
         return _PyTRACE_NO_SNAP;
@@ -2806,13 +2812,41 @@ settle(compiler *c, int first, int n)
  * else -1, which the log's own case settles or nothing does */
 static int fact_holds(const _PyTraceFact *f, int fact, uintptr_t type);
 
+/* A type test of a logged operand (an exact-type test macro's arith.Eq of
+ * the operand's Object.type and a constant type): 1 or 0 by the logged
+ * type, else -1 (rop_templates.type_tested) */
+static int
+logged_type_test(compiler *c, _PyTraceRef cond)
+{
+    if (c->ir->ins[cond].op != _PyTRACE_OP_arith_Eq) {
+        return -1;
+    }
+    _PyTraceV_arith_Eq eq = _PyTraceV_arith_Eq_of(c->ir, cond);
+    if (c->ir->ins[eq.a].op != _PyTRACE_OP_obj_LoadField || !is_const(c, eq.b)) {
+        return -1;
+    }
+    _PyTraceV_obj_LoadField load = _PyTraceV_obj_LoadField_of(c->ir, eq.a);
+    if (load.field != _PyTRACE_FIELD_Object_type || load.index != _PyTRACE_NO_REF) {
+        return -1;
+    }
+    _PyTraceRef subject = load.obj;
+    if (c->ir->ins[subject].op == _PyTRACE_OP_val_AsObject) {
+        subject = _PyTraceV_val_AsObject_of(c->ir, subject).v;
+    }
+    const _PyTraceFact *f = logged_fact_of(c, subject);
+    if (f == NULL || f->type == 0) {
+        return -1;
+    }
+    return f->type == (uintptr_t)const_value(c, eq.b);
+}
+
 static int
 logged_test(compiler *c, _PyTraceRef cond)
 {
     const _PyTraceIns *ins = &c->ir->ins[cond];
     const _PyTraceOpInfo *test = test_of(ins->op);
     if (test == NULL) {
-        return -1;
+        return logged_type_test(c, cond);
     }
     const _PyTraceRef *args = _PyTraceIR_Operands(c->ir, ins);
     int all = 1;
@@ -3725,6 +3759,47 @@ generic_template(int handler)
     return NULL;
 }
 
+/* A bound arm's template for the binding that the word's entry holds
+ * (rop_bind.bound_variant): the arm with the binding's body in place of its
+ * call.Bound<n>.  The entry's binding and definition are read now, as the
+ * template reads them, so its guard on the callee's definition is the
+ * binding's.  t itself when the arm is not bound or the variant is not
+ * traceable: it calls the body through the binding.  A word that adapted
+ * after the log holds another arm's entry: refused. */
+static const _PyTraceTpl *
+bound_template(compiler *c, const _PyTraceTpl *t)
+{
+    int handler = ROP_FIRST_HANDLER + (int)(t - _PyTrace_Templates);
+    const _PyIRWord *w = &c->words[c->entry->word];
+    const _PyFbCall *fb = NULL;
+    for (int i = 0; i < _PyTRACE_TPL_NBOUND; i++) {
+        if (_PyTrace_BoundTemplates[i].handler != handler) {
+            continue;
+        }
+        if (fb == NULL) {
+            if ((int)IR_HANDLER(w[0]) != handler) {
+                (void)refuse(c, "the bound word adapted after the log");
+                return NULL;
+            }
+            for (int j = 0; j < t->noperands && fb == NULL; j++) {
+                const _PyTraceTplOperand *o = TPL_OPERAND(t, j);
+                if (o->kind == _PyTRACE_TPLOPD_FB) {
+                    uint32_t k = (uint32_t)field_bits(w, o->offset, o->bits);
+                    fb = (const _PyFbCall *)_PyIR_FbEntry(c->words, k);
+                }
+            }
+            if (fb == NULL || fb->bound.binding == NULL) {
+                return t;
+            }
+        }
+        if (_PyTrace_BoundTemplates[i].binding == fb->bound.binding->id) {
+            const _PyTraceTpl *v = &_PyTrace_Templates[_PyTrace_BoundTemplates[i].slot];
+            return v->traceable ? v : t;
+        }
+    }
+    return t;
+}
+
 /* The template to expand for the logged word: its arm's, or for a generic
  * arm the first candidate, in the adaptation's order (those that call
  * last), that admits it, else the generic arm's own.  A word whose arm's
@@ -3753,7 +3828,7 @@ template_for_entry(compiler *c, int quiet)
             const _PyTraceTpl *cand = template_of(_PyTrace_TplCandidates[t->cands + i]);
             if (cand != NULL && cand->traceable && !cand->backedge && cand->calls == calls &&
                 admits(c, cand)) {
-                return cand;
+                return bound_template(c, cand);
             }
         }
     }
@@ -3771,7 +3846,7 @@ template_for_entry(compiler *c, int quiet)
         return NULL;
     }
     if (t->traceable) {
-        return t;
+        return bound_template(c, t);
     }
     if (quiet) {
         return NULL;

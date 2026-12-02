@@ -725,15 +725,17 @@ class CallGenericTests(unittest.TestCase):
             return len(x)
         force(f, "CALL", "Call.Generic")
         warm(f, "ab")
-        self.assertIn("Call.Len", word_names(f.__code__))
+        # len is bound (Python/bltinmodule.rop): the site runs its body
+        self.assertIn("Call.Bound1", word_names(f.__code__))
+        self.assertEqual(f("abc"), 3)
 
     def test_an_arm_is_admitted_only_at_its_lengths(self):
-        # Call.Len reads one argument (its signature, `args: [obj: Src]`):
+        # Call.Bound1 reads one argument (its signature, `args: [a0: Src]`):
         # neither a forced word nor the classifier puts it at a site of two
         def f(g, x, y):
             return g(x, y)
         with self.assertRaisesRegex(ValueError, "does not admit"):
-            force(f, "CALL", "Call.Len")
+            force(f, "CALL", "Call.Bound1")
 
         def s(b):
             return str(b, "ascii")
@@ -987,7 +989,7 @@ class ObservationTests(unittest.TestCase):
         warm(sample)
         names = word_names(sample.__code__)
         for arm in ("Call.Exact", "Call.BoundExact", "Call.Init",
-                    "Call.Len", "Return.Empty"):
+                    "Call.Bound1", "Return.Empty"):
             self.assertIn(arm, names)
         self.assertIn("Return.GeneratorEmpty", word_names(generator.__code__))
         monitor = Monitor(self)

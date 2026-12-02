@@ -12,7 +12,7 @@ from typing import Iterable
 
 from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, TestKind
 from rop_facts import fact_text
-from rop_model import (ADAPTS_COUNTER, OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
+from rop_model import (ADAPTS_COUNTER, Admission, Bind, ModuleDecl, OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Operand, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
                        Implication,
@@ -445,7 +445,18 @@ def _test_line(test, decides: bool) -> str:
     return f"  test({', '.join(_fact(f) for f in test)})" + (" decides" if decides else "")
 
 
+def _bind_param(p) -> str:
+    if p.admission is Admission.exact:
+        return f"{p.name}: Exact<{p.exact.name}>"
+    return f"{p.name}: {p.admission.value}"
+
+
 def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
+    if isinstance(d, ModuleDecl):
+        return [f"module {d.name};"]
+    if isinstance(d, Bind):
+        params = ", ".join(_bind_param(p) for p in d.params)
+        return [f'bind "{d.function}"({params}) -> {d.target};']
     if isinstance(d, EnumDecl):
         return [f"enum {d.name}{_names(d.members)};"]
     if isinstance(d, Family):

@@ -1145,7 +1145,49 @@ class FactDecl:
         return self.fact
 
 
-Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern, Layout, FactDecl]
+@dataclass(frozen=True, slots=True)
+class ModuleDecl:
+    """`module NAME;`: the file is a module file, whose declarations are all
+    `NAME.*`, and whose `bind`s bind the module's functions (§6 of
+    pyjit/design/externs-and-call-backend.md)"""
+    name: str
+    span: SrcSpan = _span()
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+
+class Admission(enum.Enum):
+    """What a bound function's parameter admits: every word (`Any`), or an
+    object of an exact type (`Exact<T>`)"""
+    any = "Any"
+    exact = "Exact"
+
+
+@dataclass(frozen=True, slots=True)
+class BindParam:
+    name: str
+    admission: Admission
+    # Exact<T>: the builtin type T
+    exact: BuiltinType | None = None
+    span: SrcSpan = _span()
+
+
+@dataclass(frozen=True, slots=True)
+class Bind:
+    """`bind "ml_name"(p: Kind, ...) -> target;`: a call of the module's
+    function of that name with these positional arguments and no keywords
+    runs target when every argument is admitted"""
+    function: str
+    params: tuple[BindParam, ...]
+    target: str
+    span: SrcSpan = _span()
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+    @property
+    def name(self) -> str:
+        return f'bind "{self.function}"'
+
+
+Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern, Layout, FactDecl, ModuleDecl, Bind]
 
 
 @dataclass(frozen=True, slots=True)

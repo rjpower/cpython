@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import enum
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TextIO
 
+import rop_bind
 import rop_check
 import rop_layouts
 import rop_record
@@ -175,7 +176,7 @@ class Settle(enum.IntEnum):
     CHECKED = 3     # a check before it made its condition true
     TRAIL = 4       # the case trail the word logged
     EXIT = 5        # the arm exits it reaches, by the following word
-    FACTS = 6       # a test declared `decides`, of logged operands
+    FACTS = 6       # a test declared `decides`, or a type test, of logged operands
 
 
 @dataclass
@@ -268,6 +269,10 @@ class Template:
     # The witnessed requirements of rows on hot paths that no check in the
     # arm establishes (Builder.find_witnesses): the generator refuses them
     unwitnessed: list[str] = field(default_factory=list)
+    # A bound arm's template for one binding (rop_bind): the binding's id,
+    # and the template's index past the arms'
+    binding: int | None = None
+    index: int | None = None
 
 
 class Pool:
@@ -483,7 +488,9 @@ class Builder:
                 offset = 64 * (1 + self.low.enc.words + j // 4) + 16 + 12 * (j % 4)
             op = Operand("HOME", position, offset, 12, 0, 2, 0)
         else:
-            op = Operand("CALL_HOME", position, e.index, 12, 0, 2, 0)
+            # Its position is the logged one (rop_record.CALL_ELEMENT): the
+            # elements of one list are distinct operands of the log
+            op = Operand("CALL_HOME", rop_record.CALL_ELEMENT + e.index, e.index, 12, 0, 2, 0)
         self.operand_index[(name, 0)] = len(self.tpl.operands)
         self.tpl.operands.append(op)
         return self.operand_index[(name, 0)]
@@ -1484,6 +1491,9 @@ def settle_source(tpl, term, edges, b, inp, static, root, defs, keys, checked) -
         return Settle.EXIT
     # A test whose declared facts decide it, of operands the log records:
     # necessary facts alone would choose a path that may exit every time
+    if term.code is Code.BRANCH and term.args[0][0] is Arg.VALUE and \
+            type_tested(tpl, term.args[0][1], defs, root, inp):
+        return Settle.FACTS
     cond = defs.get(term.args[0][1]) if term.code is Code.BRANCH else term
     if cond is not None and cond.code in (Code.OP, Code.CASES) and cond.op in inp.tests:
         facts = inp.tests[cond.op]
@@ -1492,6 +1502,46 @@ def settle_source(tpl, term, edges, b, inp, static, root, defs, keys, checked) -
                          for a in subjects):
             return Settle.FACTS
     return Settle.NONE
+
+
+def type_tested(tpl: Template, v: int, defs: dict[int, Op], root: dict[int, int],
+                inp: ContractInput) -> bool:
+    """Whether Bool v is a type test of a logged operand (an exact-type test
+    macro's result: `arith.Eq` of the operand's Object.type and a constant
+    type), or false where the macro found no object: the logged type decides
+    it (trace_compile.c logged_test)"""
+    eq, load = rop_trace_ops.op_id("arith.Eq"), rop_trace_ops.op_id("obj.LoadField")
+    sources = {(Arg.VALUE, v)}
+    if v not in defs:
+        # A macro's result: the values that the edges into its block bind
+        sources = set()
+        for b in tpl.blocks:
+            for e in term_edges_of(tpl, b.ops[-1]) if b.ops else ():
+                if e.block == NO_BLOCK:
+                    continue
+                params = tpl.blocks[e.block].params
+                for p, a in zip(params[len(params) - len(e.args):], e.args):
+                    if p == v:
+                        sources.add(a)
+        if not sources:
+            return False
+    tested = False
+    for kind, x in sources:
+        if kind is Arg.CONST:
+            continue
+        op = defs.get(x) if kind is Arg.VALUE else None
+        if op is None or op.code is not Code.OP or op.op != eq:
+            return False
+        (k0, a), (k1, c) = op.args[0], op.args[1]
+        field = defs.get(a) if k0 is Arg.VALUE else None
+        const = defs.get(c) if k1 is Arg.VALUE else None
+        if (field is None or field.op != load or field.aux != "_PyTRACE_FIELD_Object_type"
+                or const is None or const.code is not Code.CONST
+                or field.args[0][0] is not Arg.VALUE
+                or root.get(field.args[0][1]) not in inp.logged):
+            return False
+        tested = True
+    return tested
 
 
 def after_python(tpl: Template, inp: ContractInput) -> set[int]:
@@ -1593,12 +1643,13 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
     calls = frozenset(rop_trace_ops.op_id(n) for n, e in table.items()
                       if e.lowering is rop_trace_ops.Lowering.CALL)
     out: list[Template] = []
-    for name in products.lowered:
-        arm = program.arms[name]
-        b = Builder(products, table, pool, arm)
-        tpl = b.build()
+    inp = ContractInput(program, frozenset(), tests, pure, python, calls)
+
+    def build(arm: Arm, built: Arm) -> Template:
+        """The template of built, which is arm or its binding variant"""
+        tpl = Builder(products, table, pool, built).build()
         tpl.backedge = Select.interruptible in arm.select
-        low = products.lowered[name]
+        low = products.lowered[arm.name]
         tpl.size = 1 + low.words if low.payload is None and low.spans is None else 0
         logged = frozenset(o.position for o in rop_record.logged_operands(program, arm))
         if arm.observes or arm.completion is not None:
@@ -1610,19 +1661,40 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
             tpl.reason = ""
         else:
             strings = {v: k for k, v in pool.strings.items()}
-            why = check_traceable(tpl, ContractInput(program, logged, tests, pure, python, calls),
-                                  strings)
+            why = check_traceable(tpl, replace(inp, logged=logged), strings)
             tpl.reason = why or ""
         tpl.traceable = not tpl.reason
         if tpl.traceable and tpl.unwitnessed:
             raise rop_trace_ops.ContractError("; ".join(tpl.unwitnessed))
+        return tpl
+
+    for name in products.lowered:
+        arm = program.arms[name]
+        tpl = build(arm, arm)
         tpl.candidates = [f"ROP_HANDLER_{c.replace('.', '_')}"
                           for c in rop_record.candidate_arms(program, arm, products.lowered)]
         out.append(tpl)
+    # Each bound arm's template for each binding of its arity: the arm with
+    # the binding macro in place of its call.Bound<n>
+    variants = []
+    for name in products.lowered:
+        arm = program.arms[name]
+        for b in program.bound:
+            variant = rop_bind.bound_variant(arm, b)
+            if variant is None:
+                continue
+            tpl = build(arm, variant)
+            tpl.arm = f"{arm.name}.{b.bind.function}"
+            tpl.binding = b.index
+            tpl.index = len(variants)
+            variants.append(tpl)
     # A candidate's admission facts, which the log compiler checks against
     # the generic word's logged facts
     named = {c for t in out for c in t.candidates}
+    out += variants
     for tpl in out:
+        if tpl.binding is not None:
+            continue
         if f"ROP_HANDLER_{tpl.arm.replace('.', '_')}" not in named:
             continue
         arm = program.arms[tpl.arm]
@@ -1947,7 +2019,17 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
               ("_PyTraceTplWitness", "_PyTrace_TplWitnesses")]
     for ctype, name in tables:
         out.write(f"extern const {ctype} {name}[];\n")
-    out.write("extern const _PyTraceTpl _PyTrace_Templates[ROP_NUM_ARMS];\n\n"
+    # The bound arms' templates for each binding follow the arms'
+    # (rop_bind.bound_variant); _PyTrace_BoundTemplates names each by its
+    # arm and binding
+    bound = [t for t in tpls if t.binding is not None]
+    out.write(f"#define _PyTRACE_TPL_NBOUND {len(bound)}\n"
+              "#define _PyTRACE_TPL_NTEMPLATES (ROP_NUM_ARMS + _PyTRACE_TPL_NBOUND)\n\n"
+              "/* A bound arm's template for one binding */\n"
+              "typedef struct {\n    uint16_t handler;\n    uint16_t binding;\n"
+              "    uint16_t slot;\n} _PyTraceBoundTpl;\n\n")
+    out.write("extern const _PyTraceTpl _PyTrace_Templates[_PyTRACE_TPL_NTEMPLATES];\n"
+              "extern const _PyTraceBoundTpl _PyTrace_BoundTemplates[];\n\n"
               "#ifdef _PyTRACE_TPL_TABLES\n\n")
     out.write("const char *const _PyTrace_TplStrings[] = {\n")
     for s in pool.strings:
@@ -1971,10 +2053,14 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     table_of("uint16_t", "_PyTrace_TplCandidates", cands)
     table_of("_PyTraceTplAdmit", "_PyTrace_TplAdmits", admits)
     table_of("_PyTraceTplWitness", "_PyTrace_TplWitnesses", witnesses)
-    out.write("const _PyTraceTpl _PyTrace_Templates[ROP_NUM_ARMS] = {\n")
+    table_of("_PyTraceBoundTpl", "_PyTrace_BoundTemplates",
+             [f"{{{t.handler}, {t.binding}, ROP_NUM_ARMS + {t.index}}}" for t in bound])
+    out.write("const _PyTraceTpl _PyTrace_Templates[_PyTRACE_TPL_NTEMPLATES] = {\n")
     for t, h in heads:
         walked = walked_template(t)
-        out.write(f"    [{t.handler} - ROP_FIRST_HANDLER] = {{\"{t.arm}\", {int(t.traceable)}, "
+        slot = (f"{t.handler} - ROP_FIRST_HANDLER" if t.binding is None
+                else f"ROP_NUM_ARMS + {t.index}")
+        out.write(f"    [{slot}] = {{\"{t.arm}\", {int(t.traceable)}, "
                   f"{int(t.backedge)}, {int(t.calls)}, {int(t.enters)}, {int(t.decided)}, "
                   f"{t.member if walked else 0xFF}, "
                   f"{t.member_value}, {pool.string(t.reason)}, {t.size}, "
@@ -1989,8 +2075,8 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     for tag, (op, n) in info["kind_guards"].items():
         out.write(f"#define _PyTRACE_TPL_GUARD_{tag} {op}\n"
                   f"#define _PyTRACE_TPL_GUARD_{tag}_ARGS {n}\n")
-    n = sum(t.traceable for t in tpls)
-    out.write(f"\n/* {n} of {len(tpls)} arms are traceable */\n")
+    n = sum(t.traceable for t in tpls if t.binding is None)
+    out.write(f"\n/* {n} of {len(tpls) - len(bound)} arms are traceable */\n")
     out.write(f"#define _PyTRACE_TPL_TRACEABLE {n}\n")
 
 
@@ -2011,4 +2097,4 @@ def walked_template(t: Template) -> bool:
 def traceable_table(products) -> list[tuple[str, bool, str]]:
     """(arm, traceable, reason) of each lowered arm, for the metadata"""
     tpls, _, _ = build_all(products)
-    return [(t.arm, t.traceable, t.reason) for t in tpls]
+    return [(t.arm, t.traceable, t.reason) for t in tpls if t.binding is None]

@@ -31,7 +31,7 @@ from rop_catalog import (CALLEE_TAKERS, HEAD_FLAG_ENUMS, HOME_HANDLES, HOME_PERM
                          Effect, ExcRole, ExitKind, FieldKind, FrameRole, Handle, PcRole,
                          Region, RowKind, Scalar, Schema, SchemaCtor, Select, Slot, TestKind,
                          Wrap)
-from rop_model import (ADAPTS_COUNTER, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (ADAPTS_COUNTER, Bind, ModuleDecl, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
                        EnumType, Exit, Operand, Extern, FactUse, Family, Goto, Graph,
@@ -49,6 +49,7 @@ from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_REC
                          STORE_FIELD, TYPE_OBJECT, INLINE_VALUES, FIELD_OPS, Layouts)
 from rop_print import element_params, exit_label, expr_text, test_text, type_text
 import rop_alloc
+import rop_bind
 from rop_alloc import ALLOC_PENDING, allocation_only
 import rop_syntax
 
@@ -61,9 +62,14 @@ FACT_FILES = tuple(ROP_DIR / "lib" / f"{name}.rop"
                    for name in ("facts", "val", "arith", "obj", "thread", "fb", "dict"))
 
 
+# The module files, each beside its module's C (rop_bind)
+MODULE_FILES = (ROOT / "Python" / "bltinmodule.rop",)
+
+
 def source_files(root: Path = ROP_DIR) -> list[Path]:
-    """Every `.rop` file under `root`, sorted: the families' files and lib/"""
-    return sorted(root.rglob("*.rop"))
+    """Every `.rop` file under `root` (the families' files and lib/) and the
+    module files, sorted"""
+    return sorted([*root.rglob("*.rop"), *MODULE_FILES])
 
 
 def T(h: Handle) -> HandleType:
@@ -355,6 +361,8 @@ class Program:
     # The facts at each point of each arm's and macro's graph, as the
     # verifier proved them (rop_verify.load fills it); the lowering reads them
     facts: Mapping[str, rop_facts.GraphFacts] = field(default_factory=dict)
+    # The module files' bound functions (rop_bind), in binding id order
+    bound: tuple["rop_bind.BoundFunction", ...] = ()
 
     @property
     def pending(self) -> tuple[str, ...]:
@@ -698,7 +706,13 @@ def load(paths: Iterable[Path]) -> Program:
             files.append(rop_syntax.parse_file(path))
         except RopError as e:
             return Program((), {}, {}, {}, {}, {}, {}, {}, {}, (e.diagnostic,))
-    return check(files)
+    # The module files' binding macros join the program as parsed source
+    try:
+        bound, texts = rop_bind.binding_source(tuple(files))
+        bindings = [rop_syntax.parse(text, name) for name, text in texts]
+    except RopError as e:
+        return Program((), {}, {}, {}, {}, {}, {}, {}, {}, (e.diagnostic,))
+    return replace(check(files + bindings), bound=bound)
 
 
 def collect(c: Checker) -> None:
@@ -712,7 +726,7 @@ def collect(c: Checker) -> None:
                              f"at {layouts[d.name].span}")
                 layouts.setdefault(d.name, d)
                 continue
-            if isinstance(d, FactDecl):
+            if isinstance(d, (FactDecl, ModuleDecl, Bind)):
                 continue
             if isinstance(d, EnumDecl):
                 table: dict[str, Any] = c.enums

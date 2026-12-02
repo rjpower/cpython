@@ -465,7 +465,7 @@ extern call.GeneratorFrame(%f: Frame)
 // Adaptation evidence (specialize.c): the call specializer in collecting
 // mode fills the site's entry and answers with the arm the call stands for
 extern call.Classify(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
-  cases(exact(), bound_exact(), init(), generator(), plan(), plan_generator(), bound_general(), type_1(), str_1(), tuple_1(), builtin_class(), builtin_o(), builtin_fast(), builtin_fast_keywords(), len(), isinstance(), list_append(), descriptor_o(), descriptor_fast(), descriptor_fast_keywords(), descriptor_noargs(), other())
+  cases(exact(), bound_exact(), init(), generator(), plan(), plan_generator(), bound_general(), type_1(), str_1(), tuple_1(), builtin_class(), builtin_o(), builtin_fast(), builtin_fast_keywords(), bound_1(), bound_2(), list_append(), descriptor_o(), descriptor_fast(), descriptor_fast_keywords(), descriptor_noargs(), other())
   effects(reads, writes(CallEntry.*, Type.version, HeapType.*, Function.version, Code.*), allocates(absorbed))
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyCall as case_index
@@ -474,9 +474,11 @@ extern call.Classify(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
             "attr_classify): CALL_PY_EXACT_ARGS, CALL_BOUND_METHOD_EXACT_ARGS,"
             "CALL_ALLOC_AND_ENTER_INIT, CALL_PY_GENERATOR and CALL_PY_GENERAL are the first five"
             "cases, the native specializations follow (CALL_TYPE_1 to"
-            "CALL_METHOD_DESCRIPTOR_FAST), anything else is other.",
+            "CALL_METHOD_DESCRIPTOR_FAST), with bound_1 and bound_2 for a builtin function"
+            "whose definition has a binding of that arity (rop_bind), anything else is other.",
     contract: "Writes the site's entry (func_version, type_version, the type's init cache, the"
-              "binding plan) and sets no handler.  No Python runs."
+              "binding plan, or the binding and its definition) and sets no handler.  No Python"
+              "runs."
               "Writes: the site's entry (memset, func_version, type_version, plan, callee), the callee type's version tag, the type's cached __init__ (_PyType_CacheInitForSpecialization), a function version and the lowering of the callee's code (prepare_function_exec).");
 
 // The native callees (bytecodes.c of golden87 684a98eb30e, CALL_TYPE_1 to
@@ -534,23 +536,40 @@ extern call.CalleeIsTuple(%fn: B)
     review: "Item 4. ceval.c: the callable is the type `tuple` (_GUARD_CALLABLE_TUPLE_1).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern call.CalleeIsLen(%t: Thread, %fn: B)
+// fn is exactly a builtin function whose method definition is def, the one
+// the site's binding is of (call.Classify writes the two together; an entry
+// it cleared holds none)
+extern call.CalleeBound(%fn: B, %def: Obj<Raw>)
   -> Bool
-  effects(reads)
-  c _PyRop_CalleeIsLen as bool
+  effects(reads(Object.type, CFunction.ml))
+  c _PyRop_CalleeBound as bool
   evidence(
-    review: "Item 4. ceval.c: the callable is the interpreter's cached `len`"
-            "(_GUARD_CALLABLE_LEN).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+    review: "methodobject.c: a builtin_function's m_ml is set when it is made and never"
+            "changes; PyCFunction_Type is the exact type of the functions a module defines.",
+    contract: "Reads the word, the type and m_ml: no memory, no failure.");
 
-extern call.CalleeIsIsinstance(%t: Thread, %fn: B)
-  -> Bool
+// A bound function's body on its arguments (rop_bind): value(z), or refused()
+// when the generic call is to compute the language's answer.  The binding's
+// adapter is the body's C; its effects are within these
+extern call.Bound1(%b: Obj<Binding>, %a0: B)
+  cases(value(%z: O), refused())
   effects(reads)
-  c _PyRop_CalleeIsIsinstance as bool
+  c _PyRop_CallBound1 as case_index
   evidence(
-    review: "Item 4. ceval.c: the callable is the interpreter's cached `isinstance`"
-            "(_GUARD_CALLABLE_ISINSTANCE).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+    review: "pycore_rop_bind.h _PyRop_CallBound1: the binding's adapter, the binding macro's C"
+            "function (rop_bind), on the borrowed argument.",
+    contract: "The bodies read and run no Python, poll nothing and raise nothing; a refusal"
+              "changes nothing. value's word is a new owner.");
+
+extern call.Bound2(%b: Obj<Binding>, %a0: B, %a1: B)
+  cases(value(%z: O), refused())
+  effects(reads)
+  c _PyRop_CallBound2 as case_index
+  evidence(
+    review: "pycore_rop_bind.h _PyRop_CallBound2: the binding's adapter on the two borrowed"
+            "arguments.",
+    contract: "The bodies read and run no Python, poll nothing and raise nothing; a refusal"
+              "changes nothing. value's word is a new owner.");
 
 extern call.CalleeIsListAppend(%t: Thread, %fn: B)
   -> Bool
@@ -670,24 +689,6 @@ extern call.Tuple1(%x: B)
     review: "Item 4. ceval.c: _CALL_TUPLE_1.",
     contract: "The argument is borrowed; the result is a new owner. Callbacks: __iter__, __next__.");
 
-extern call.Len(%x: B)
-  cases(ok(%z: O), err(%e: Err))
-  effects(allocates, runs_python, raises)
-  c _PyRop_CallLen as value_or_null
-  evidence(
-    review: "Item 4. ceval.c: _CALL_LEN.",
-    contract: "The argument is borrowed; the result is a new owner, inline when it fits."
-              "Callbacks: __len__.");
-
-extern call.Isinstance(%x: B, %c: B)
-  cases(ok(%z: O), err(%e: Err))
-  effects(runs_python, raises)
-  c _PyRop_CallIsinstance as value_or_null
-  evidence(
-    review: "Item 4. ceval.c: _CALL_ISINSTANCE.",
-    contract: "The instance and the class are borrowed; the result is True or False. Callbacks:"
-              "__instancecheck__, __class__.");
-
 extern call.ListAppend(%f: Frame, a: Args)
   -> O
   effects(allocates, writes(List.*))
@@ -775,8 +776,8 @@ macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
       builtin_o ^NBuiltinO,
       builtin_fast ^NBuiltinFast,
       builtin_fast_keywords ^NBuiltinFastKeywords,
-      len ^NLen,
-      isinstance ^NIsinstance,
+      bound_1 ^NBound1,
+      bound_2 ^NBound2,
       list_append ^NListAppend,
       descriptor_o ^NDescriptorO,
       descriptor_fast ^NDescriptorFast,
@@ -819,12 +820,12 @@ macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
       cold changed ^Changed,
       same ^Run,
       blocked ^Run
-^NLen:
-  %clen = fb.Candidate py.Call.Len : Candidate<Call>
-  fb.Install %site, %f, %clen -> cold changed ^Changed, same ^Run, blocked ^Run
-^NIsinstance:
-  %cisinstance = fb.Candidate py.Call.Isinstance : Candidate<Call>
-  fb.Install %site, %f, %cisinstance -> cold changed ^Changed, same ^Run, blocked ^Run
+^NBound1:
+  %cbound1 = fb.Candidate py.Call.Bound1 : Candidate<Call>
+  fb.Install %site, %f, %cbound1 -> cold changed ^Changed, same ^Run, blocked ^Run
+^NBound2:
+  %cbound2 = fb.Candidate py.Call.Bound2 : Candidate<Call>
+  fb.Install %site, %f, %cbound2 -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NListAppend:
   %clist_append = fb.Candidate py.Call.ListAppend : Candidate<Call>
   fb.Install %site, %f, %clist_append -> cold changed ^Changed, same ^Run, blocked ^Run
@@ -1994,47 +1995,50 @@ arm py.Call.BuiltinFastKeywords split
   cf.Exit redirect(%ps)
 }
 
-arm py.Call.Len(args: [obj: Src]) split
-  effects(writes, reads, runs_python, raises, allocates, releases on (dst))
-  feedback()
-  exits(next, raise, miss)
+// A builtin function bound to a body of its module (rop_bind): the callable
+// is the function the site's binding is of, the call has no self, and the
+// bound body runs on the arguments in their homes.  A refusal misses: the
+// generic arm makes the call, and the function's wrapper runs the generic
+// path.
+arm py.Call.Bound1(args: [a0: Src]) split
+  effects(writes(Frame.slots), reads, releases on (dst))
+  feedback(read(entry.bound_def), read(entry.binding))
+  exits(next, miss)
 {
 ^entry:
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
-  %callee_is_len = call.CalleeIsLen %thread, %fn_v : Bool
-  cf.Check %callee_is_len
-  %x = frame.Use obj : B
-  call.Len %x -> ok ^Result, cold err ^Failed
+  %def = fb.Load %fb, bound_def : Obj<Raw>
+  %callee_bound = call.CalleeBound %fn_v, %def : Bool
+  cf.Check %callee_bound
+  %binding = fb.Load %fb, binding : Obj<Binding>
+  %x0 = frame.Use a0 : B
+  call.Bound1 %binding, %x0 -> value ^Result, refused miss
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
-^Failed(%e: Err):
-  %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
-  cf.Raise py.Call.Failed, %saved
 }
 
-arm py.Call.Isinstance(args: [inst: Src, cls: Src]) split over(locals: TT; rest)
-  effects(writes, reads, runs_python, raises, releases on (dst))
-  feedback()
-  exits(next, raise, miss)
+arm py.Call.Bound2(args: [a0: Src, a1: Src]) split over(locals: TT; rest)
+  effects(writes(Frame.slots), reads, releases on (dst))
+  feedback(read(entry.bound_def), read(entry.binding))
+  exits(next, miss)
 {
 ^entry:
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
-  %callee_is_isinstance = call.CalleeIsIsinstance %thread, %fn_v : Bool
-  cf.Check %callee_is_isinstance
-  %x = frame.Use inst : B
-  %c = frame.Use cls : B
-  call.Isinstance %x, %c -> ok ^Result, cold err ^Failed
+  %def = fb.Load %fb, bound_def : Obj<Raw>
+  %callee_bound = call.CalleeBound %fn_v, %def : Bool
+  cf.Check %callee_bound
+  %binding = fb.Load %fb, binding : Obj<Binding>
+  %x0 = frame.Use a0 : B
+  %x1 = frame.Use a1 : B
+  call.Bound2 %binding, %x0, %x1 -> value ^Result, refused miss
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
-^Failed(%e: Err):
-  %saved = own.RetireFailedArgs %frame, fn, args, %e : Err
-  cf.Raise py.Call.Failed, %saved
 }
 
 arm py.Call.ListAppend split

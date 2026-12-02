@@ -15,8 +15,10 @@ extern "C" {
 #include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
 #include "pycore_interpframe.h"   // _PyFrame_TakeHome()
 #include "pycore_list.h"          // _PyList_ITEMS()
+#include "pycore_methodobject.h"  // PyCFunctionObject
 #include "pycore_value.h"         // PyValue
 #include "pycore_opcode_utils.h"  // NUM_COMMON_CONSTANTS
+#include "pycore_rop_bind.h"      // _PyRop_CallBound1()
 #include "pycore_rop_metadata.h"  // ROP_RELATION_LT and the other declared enums
 #include "pycore_pystate.h"       // _PyInterpreterState_GET()
 #include "pycore_runtime_structs.h" // _PY_NSMALLPOSINTS
@@ -461,6 +463,30 @@ _PyRop_NegScaled(int64_t a, int64_t *out)
 }
 
 static inline Py_ALWAYS_INLINE int
+_PyRop_AbsScaled(int64_t a, int64_t *out)
+{
+    if (a >= 0) {
+        *out = a;
+        return 0;
+    }
+    return __builtin_sub_overflow((int64_t)0, a, out) ? 1 : 0;
+}
+
+/* min and max of two ints as builtin min_max compares them: the second
+ * replaces the first only when it compares less (greater) */
+static inline Py_ALWAYS_INLINE int64_t
+_PyRop_MinScaled(int64_t a, int64_t b)
+{
+    return b < a ? b : a;
+}
+
+static inline Py_ALWAYS_INLINE int64_t
+_PyRop_MaxScaled(int64_t a, int64_t b)
+{
+    return b > a ? b : a;
+}
+
+static inline Py_ALWAYS_INLINE int
 _PyRop_LshiftScaled(int64_t a, int64_t b, int64_t *out)
 {
     if (b < 0) {
@@ -561,6 +587,25 @@ static inline Py_ALWAYS_INLINE double
 _PyRop_NegDouble(double x)
 {
     return -x;
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_AbsDouble(double x)
+{
+    return fabs(x);
+}
+
+/* A NaN compares false: the first operand stays */
+static inline Py_ALWAYS_INLINE double
+_PyRop_MinDoubles(double x, double y)
+{
+    return y < x ? y : x;
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_MaxDoubles(double x, double y)
+{
+    return y > x ? y : x;
 }
 
 static inline Py_ALWAYS_INLINE bool
@@ -838,6 +883,35 @@ static inline bool
 _PyRop_EqualityRelation(int relation)
 {
     return relation == ROP_RELATION_EQ || relation == ROP_RELATION_NE;
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_SizeInline(Py_ssize_t n, PyValue *out)
+{
+    if (!_PyValue_IntFitsInline((int64_t)n)) {
+        return false;
+    }
+    *out = PyValue_FromInlineInt((int64_t)n);
+    return true;
+}
+
+/* call.CalleeBound: fn is exactly a builtin function of definition def */
+static inline bool
+_PyRop_CalleeBound(PyValueBorrow fn, const void *def)
+{
+    if (!PyValue_IsObject(fn)) {
+        return false;
+    }
+    PyObject *o = PyValue_AsKnownObjectBorrow(fn);
+    return Py_IS_TYPE(o, &PyCFunction_Type) &&
+           (const void *)((PyCFunctionObject *)o)->m_ml == def;
+}
+
+/* isinstance's true case: the value's type is t or a subtype of it */
+static inline bool
+_PyRop_IsInstanceOfType(PyValueBorrow x, const PyTypeObject *t)
+{
+    return PyType_IsSubtype(PyValue_TYPE(x), (PyTypeObject *)t);
 }
 
 static inline bool

@@ -188,3 +188,60 @@ pure extern arith.DoubleNonzero(%a: F64)
   evidence(
     review: "AX. pycore_rop_rows.h: float_bool's d != 0.0.",
     contract: "A compare of a double: no memory, no failure.");
+
+// The absolute value: fits(s), or overflow() for -2**50, whose absolute
+// value 2**50 is not an int51
+pure extern arith.AbsChecked(%a: Scaled51)
+  cases(fits(%s: Scaled51), cold overflow())
+  effects()
+  c _PyRop_AbsScaled as case_index
+  evidence(
+    review: "pycore_rop_rows.h _PyRop_AbsScaled: the scaled word itself when it is not negative,"
+            "else __builtin_sub_overflow(0, a), as long_abs of an int51.",
+    contract: "Pure: no memory, no failure. 0: *out is the scaled absolute value; 1: it is"
+              "outside int51.");
+
+// The absolute value of a double: its sign bit cleared (NaN keeps its payload)
+pure extern arith.AbsDouble(%a: F64)
+  -> F64
+  effects()
+  c _PyRop_AbsDouble as scalar
+  evidence(
+    review: "pycore_rop_rows.h _PyRop_AbsDouble: fabs, as float_abs.",
+    contract: "Arithmetic on a double: no memory, no failure.");
+
+// min(a, b) and max(a, b) of two ints or two doubles, as builtin min_max
+// compares them: b if b < a (b > a) else a.  A NaN compares false, so a NaN a
+// is the result, and -0.0 and 0.0 keep their order of arguments.
+pure extern arith.MinScaled(%a: Scaled51, %b: Scaled51)
+  -> Scaled51
+  effects()
+  c _PyRop_MinScaled as scalar
+  evidence(
+    review: "bltinmodule.c min_max: the first item, replaced by a later one that compares less.",
+    contract: "A compare and a select: no memory, no failure.");
+
+pure extern arith.MaxScaled(%a: Scaled51, %b: Scaled51)
+  -> Scaled51
+  effects()
+  c _PyRop_MaxScaled as scalar
+  evidence(
+    review: "bltinmodule.c min_max: the first item, replaced by a later one that compares"
+            "greater.",
+    contract: "A compare and a select: no memory, no failure.");
+
+pure extern arith.MinDoubles(%a: F64, %b: F64)
+  -> F64
+  effects()
+  c _PyRop_MinDoubles as scalar
+  evidence(
+    review: "bltinmodule.c min_max with float_richcompare: b if b < a else a.",
+    contract: "A compare and a select of doubles: no memory, no failure.");
+
+pure extern arith.MaxDoubles(%a: F64, %b: F64)
+  -> F64
+  effects()
+  c _PyRop_MaxDoubles as scalar
+  evidence(
+    review: "bltinmodule.c min_max with float_richcompare: b if b > a else a.",
+    contract: "A compare and a select of doubles: no memory, no failure.");

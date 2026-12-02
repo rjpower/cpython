@@ -35,7 +35,7 @@ import rop_layouts
 from rop_layouts import Layouts
 from generators_common import root_relative_path, write_header
 from handler_table import first_arm, handler_ids
-from rop_cgen import (ColdRegion, Lowering, Unsupported, has_build_bodies, inline_rows, lower_arm,
+from rop_cgen import (ColdRegion, honesty_mask, Lowering, Unsupported, has_build_bodies, inline_rows, lower_arm,
                       macro_functions, pending_blockers, c_signature, span_params,
                       span_wrapper, value_span)
 from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind, RowKind,
@@ -425,7 +425,8 @@ def write_prototype_checks(out: TextIO, program: Program) -> None:
 
 
 # The headers that declare the C types of the macros runtime C calls
-MACRO_INCLUDES = ("pycore_attr_recipe.h", "pycore_global_recipe.h", "pycore_honesty.h")
+MACRO_INCLUDES = ("pycore_attr_recipe.h", "pycore_global_recipe.h", "pycore_honesty.h",
+                  "pycore_rop_rows.h")
 
 
 def write_macros(out: TextIO, p: Products, sources: list[str]) -> None:
@@ -445,6 +446,32 @@ def write_macros(out: TextIO, p: Products, sources: list[str]) -> None:
     for line in lines:
         out.write(line + "\n")
     out.write("#endif /* !Py_INTERNAL_ROP_MACROS_H */\n")
+
+
+def write_bindings(out: TextIO, p: Products, sources: list[str]) -> None:
+    """Each module's table of bindings (pycore_rop_bind.h), which the module
+    registers: a function's name, arity, binding id and adapter, the binding
+    macro's C function in pycore_rop_macros.h"""
+    write_header(__file__, sources, out)
+    out.write('\n#include "pycore_rop_bind.h"\n#include "pycore_rop_macros.h"\n')
+    modules: dict[str, list] = {}
+    for b in p.program.bound:
+        modules.setdefault(b.module, []).append(b)
+    for module, bound in modules.items():
+        out.write(f"\nstatic _PyRopBinding _PyRop_Bindings_{module}[] = {{\n")
+        for b in bound:
+            out.write(f'    {{.name = "{b.bind.function}", .arity = {b.arity}, .id = {b.index}, '
+                      f".adapter = {{.a{b.arity} = {b.adapter}}}}},\n")
+        out.write("};\n")
+        # The wrapper's call of each adapter, under its honesty scope
+        for b in bound:
+            m = p.program.macros[b.macro]
+            params = ", ".join(f"PyValueBorrow {q.name}" for q in m.params)
+            args = ", ".join(q.name for q in m.params)
+            mask = honesty_mask(m.contract, False)
+            out.write(f"\nstatic inline int\n{b.adapter}_Scoped({params}, PyValue *out)\n{{\n"
+                      f'    return _PyRop_Extern({mask}, "{b.macro}", {b.adapter}({args}, out));\n'
+                      "}\n")
 
 
 def write_spans(out: TextIO, p: Products, sources: list[str]) -> None:
@@ -1109,6 +1136,8 @@ def write_metadata(out: TextIO, p: Products, sources: list[str]) -> None:
               '              "the arms\' handler ids fit the handler field");\n')
     out.write(f"#define ROP_NUM_FAMILIES {len(families)}\n")
     out.write(f"#define ROP_NUM_ARMS {len(prog.arms)}\n")
+    out.write("/* The module files' bindings (rop_bind): each has a trace template */\n")
+    out.write(f"#define ROP_NUM_BINDINGS {len(prog.bound)}\n")
     out.write("static_assert(ROP_FIRST_HANDLER + ROP_NUM_HANDLERS == IR_NUM_HANDLERS,\n"
               '              "the handler count is the word kinds and the arms");\n\n')
     out.write("/* Family numbers, in name order */\nenum {\n")
@@ -1224,6 +1253,9 @@ def write_arm_log(out: TextIO, p: Products) -> None:
  * in the image of the head and operand words), whether the arm guards its
  * shape, and how many case-trail edges (IR_LOG_CASE) the arm has */
 #define ROP_LOG_OPERANDS {rop_record.LOG_OPERANDS}
+/* An operand at position ROP_LOG_CALL_ELEMENT + k is element k of the
+ * call's argument list, its home read from the call word */
+#define ROP_LOG_CALL_ELEMENT {rop_record.CALL_ELEMENT}
 typedef struct {{
     uint8_t position, offset, bits, shape;
 }} _PyRopLogOperand;
@@ -1368,6 +1400,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--eval-table", help="the reference evaluator's table of the build")
     parser.add_argument("--macros", help="the macros that runtime C calls")
     parser.add_argument("--spans", help="the gathers of the leaves that take value spans")
+    parser.add_argument("--bindings", help="the module files' tables of bindings")
     parser.add_argument("--trace-templates", help="the tracing JIT's templates")
     parser.add_argument("--trace-ops", help="the tracing JIT's op and field ids")
     parser.add_argument("--trace-views", help="the tracing JIT's operand views and builders")
@@ -1390,6 +1423,7 @@ def main(argv: list[str] | None = None) -> int:
                            ("metadata", write_metadata),
                            ("stencil_decls", write_stencil_decls),
                            ("macros", write_macros),
+                           ("bindings", write_bindings),
                            ("spans", write_spans)):
         target = getattr(args, option)
         if target:

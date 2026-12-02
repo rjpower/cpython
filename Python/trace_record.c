@@ -267,8 +267,15 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
         _PyTraceFact *f = &e->facts[e->nfacts++];
         *f = (_PyTraceFact){0};
         f->operand = op->position;
-        uint64_t bits = word[op->offset / 64] >> (op->offset % 64);
-        int slot = (int)(bits & ((UINT64_C(1) << op->bits) - 1));
+        int slot;
+        if (op->position >= ROP_LOG_CALL_ELEMENT) {
+            slot = _PyIR_CallOperand(word, _PyIR_CallHasSelf(word[0]) +
+                                           op->position - ROP_LOG_CALL_ELEMENT);
+        }
+        else {
+            uint64_t bits = word[op->offset / 64] >> (op->offset % 64);
+            slot = (int)(bits & ((UINT64_C(1) << op->bits) - 1));
+        }
         if (slot >= nslots) {
             /* An optional operand that the word leaves out */
             f->tag = _PyTrace_TAG_ABSENT;

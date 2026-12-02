@@ -226,6 +226,17 @@ typedef struct {
 static_assert(sizeof(_PyFbCallee) == sizeof(_PyBindPlan),
               "the callee's facts share the plan's storage");
 
+/* A bound call's binding and its function's method definition
+ * (pycore_rop_bind.h), written together: py.Call.Bound<n> guards that the
+ * callable's definition is def, then calls the binding */
+typedef struct {
+    const struct _PyRopBinding *binding;
+    const PyMethodDef *def;
+} _PyFbBound;
+
+static_assert(sizeof(_PyFbBound) <= sizeof(_PyBindPlan),
+              "the binding shares the plan's storage");
+
 /* What the generic call arms (Call.Generic, CallKw.Generic) saw called at a
  * site, kept apart from the fields above: a specialised arm that misses runs
  * the generic arm on the same entry and still needs them.
@@ -263,6 +274,7 @@ typedef struct {
     union {
         _PyBindPlan plan;
         _PyFbCallee callee;
+        _PyFbBound bound;
     };
     _PyFbCallTarget seen;           // the generic arms' record; kept by a respecialisation
 } _PyFbCall;

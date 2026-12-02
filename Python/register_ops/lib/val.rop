@@ -203,6 +203,16 @@ pure extern val.IntOutsideInline(%v: I64)
     review: "pycore_value.h: !_PyValue_IntFitsInline(v), the test of PyValue_FromInt64.",
     contract: "A comparison: no memory, no failure.");
 
+// A size as an int: hit(z), inline, within int51; absent past it
+pure extern val.SizeInline(%n: Size)
+  cases(hit(%z: O), cold absent())
+  effects()
+  c _PyRop_SizeInline as bool_out_hit
+  evidence(
+    review: "pycore_rop_rows.h _PyRop_SizeInline: _PyValue_IntFitsInline, then"
+            "PyValue_FromInlineInt, PyValue_FromInt64's inline path.",
+    contract: "An inline word: no memory, no count, no failure.");
+
 pure extern val.FromInlineInt(%v: I64)
   -> O
   effects()

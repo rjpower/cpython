@@ -324,18 +324,6 @@ _PyRop_CalleeIsTuple(PyValueBorrow fn)
 }
 
 static inline bool
-_PyRop_CalleeIsLen(PyThreadState *tstate, PyValueBorrow fn)
-{
-    return _PyValue_NamesObject(fn, tstate->interp->callable_cache.len);
-}
-
-static inline bool
-_PyRop_CalleeIsIsinstance(PyThreadState *tstate, PyValueBorrow fn)
-{
-    return _PyValue_NamesObject(fn, tstate->interp->callable_cache.isinstance);
-}
-
-static inline bool
 _PyRop_CalleeIsListAppend(PyThreadState *tstate, PyValueBorrow fn)
 {
     return _PyValue_NamesObject(fn, tstate->interp->callable_cache.list_append);
@@ -517,31 +505,6 @@ _PyRop_CallTuple1(PyValueBorrow arg)
 {
     PyObject *result = _PyValue_SequenceTuple(arg);
     return result == NULL ? PyValue_NULL : PyValue_FromObjectSteal(result);
-}
-
-static inline Py_ALWAYS_INLINE PyValue
-_PyRop_CallLen(PyValueBorrow arg)
-{
-    Py_ssize_t length = _PyValue_Size(arg);
-    if (length < 0) {
-        return PyValue_NULL;
-    }
-    // The length is inline when it fits in int51
-    return PyValue_FromInt64(length);
-}
-
-static inline Py_ALWAYS_INLINE PyValue
-_PyRop_CallIsinstance(PyValueBorrow instance, PyValueBorrow cls)
-{
-    // An instance of cls itself is the common answer
-    int retval = 1;
-    if (!_PyValue_NamesObject(cls, (PyObject *)PyValue_TYPE(instance))) {
-        retval = _PyValue_IsInstance(instance, cls);
-    }
-    if (retval < 0) {
-        return PyValue_NULL;
-    }
-    return retval ? PyValue_True : PyValue_False;
 }
 
 static inline PyValue

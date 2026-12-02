@@ -25,7 +25,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
 
 from rop_catalog import AccessMode, FieldKind, Handle, Wrap
-from rop_check import CANDIDATE, Program, group_parts
+from rop_bind import BOUND_OPS
+from rop_check import CANDIDATE, Program, arm_elements, group_parts
 from rop_expand import Origin, flatten
 from rop_facts import SHAPE_IS
 from rop_model import (makes_call, ADAPTS_COUNTER, Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq, Guard,
@@ -34,6 +35,11 @@ from rop_model import (makes_call, ADAPTS_COUNTER, Arm, Block, Branch, CallTerm,
 
 # The most operands an entry logs (_PyTrace_FACTS in pycore_trace.h)
 LOG_OPERANDS = 2
+
+# The position of element k of a call's argument list (`args: [a0: Src]`)
+# is CALL_ELEMENT + k: the recorder reads its home from the call word
+# (_PyIR_CallOperand), past the self slot when the word has one
+CALL_ELEMENT = 0x80
 
 # The rows whose result is a view of their first operand: a fact of the view
 # is a fact of the operand
@@ -172,10 +178,35 @@ def same_operands(program: Program, a: str, b: str) -> bool:
     return a == b or [(p.name, str(p.type)) for p in pa] == [(p.name, str(p.type)) for p in pb]
 
 
+def bound_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
+    """The arguments of a bound arm's call.Bound<n> (rop_bind): the
+    binding's body tests them in the binding's template, which the log
+    compiler expands in the arm's place"""
+    calls = [b.term for b in arm.graph.blocks
+             if isinstance(b.term, CallTerm) and b.term.callee in BOUND_OPS.values()]
+    if not calls:
+        return ()
+    operand_of = operand_roots(arm)
+    elements = arm_elements(arm)
+    out = []
+    for a in calls[0].args[1:]:
+        e = elements.get(operand_of(a.name)) if isinstance(a, Name) else None
+        if e is None:
+            raise RecordError(f"{arm.name}: a bound call's argument {a} is not an element "
+                              "of the call's argument list")
+        out.append(LoggedOperand(operand_of(a.name), CALL_ELEMENT + e.index, 0, 0, False))
+    return tuple(out)
+
+
 def logged_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
-    """The operands whose facts the recorder logs for arm, in operand order"""
+    """The operands whose facts the recorder logs for arm, in operand order.
+    A bound arm logs its call's arguments: its own tests are of the callable,
+    which its guards check."""
+    bound = bound_operands(program, arm)
     members = candidate_arms(program, arm)
-    if members:
+    if bound:
+        out = bound
+    elif members:
         union: dict[int, LoggedOperand] = {}
         for name in members:
             for o in tested_operands(program, program.arms[name]):

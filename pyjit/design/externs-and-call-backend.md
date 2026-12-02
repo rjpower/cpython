@@ -7,26 +7,17 @@ backend part answers one question: where the trace backend's calling
 convention and register manager are, how they are abstracted, and what in
 them is x86-64 specific.
 
-Code paths are relative to the integration worktree at `c3d1702aaf4`.
-Evidence paths are relative to the build directory's
-`pyjit-link-wave1/register-semantics59/tj95`
-(`../tj94/...` is the previous round's directory). `jit.md` is
-`pyjit/design/jit.md`. Statements about LuaJIT, V8, Win64 and AAPCS64 are
+Code paths are relative to the repository root. Evidence paths are relative
+to the build directory's evidence tree. `jit.md` is `pyjit/design/jit.md`. Statements about LuaJIT, V8, Win64 and AAPCS64 are
 from memory and marked *(memory)*. Gains are marked *estimate* unless
 measured. Counts of rows and conventions come from
 `Python/generated_trace_ops.c.h` (`bx/tools/copies.py`).
 
 ## Summary
 
-- **The backend was one x86-64 file.** `Python/trace_x64.c` (2,997
-  lines) held a target-neutral allocator and exit description, a SysV call
-  sequence, the encoder and instruction selection. The allocator gave each
-  value one location for its whole life and spilled every double that
-  crossed a call. Calls went through generated C copies that returned
-  `{case, payload}` in `rax:rdx`. The ABI was written in about a dozen
-  places, two of them outside that file.
-- **Only the trace backend writes an ABI by hand**, two of them: the C
-  convention for its calls, and the tail-call form for its entry and exits.
+- **The trace backend writes two ABIs by hand**: the C convention for its
+  calls, and the tail-call form for its entry and exits. No other code in
+  the backend names an argument register.
 - **The split.** `trace_backend.c` (the driver, the frame, the call
   sequence, exits, placement), `trace_alloc.c` (liveness and the
   constrained linear scan), `trace_abi.c` (the ABI classifier) and
@@ -53,156 +44,50 @@ measured. Counts of rows and conventions come from
   remains. Materialization (flushes, window stores, queue tests) is one step
   of the log compiler, keyed by a generated re-entry class.
 - **Bindings.** Builtins only: `Python/bltinmodule.rop` binds `len`,
-  `isinstance` (true case only), `abs` and two-argument `min` and `max`. A
-  builtin's C wrapper forwards to the bound body. `math` and extension
-  modules have a described place and are not built.
-- **Migration.** Eight steps in stage 3, the register manager included;
-  the first seven are built and step 8, the bindings, is the plan.
-  Every step is checked by a sample that runs in about half an hour (§7);
+  `isinstance` (true case only), `abs` and two-argument `min` and `max`. The
+  generator makes a binding macro, a C adapter and one trace template per
+  bound arm from each `bind`. A builtin's C wrapper forwards to the
+  adapter. `math` and extension modules have a described place and are not
+  built.
+- **Migration.** Eight steps in stage 3, the register manager included; all
+  are built. Every step is checked by a sample that runs in about half an hour (§7);
   the full suites run once, at the stage's join. Minor code differences are
   acceptable.
 
-## 1. The backend before the split
+## 1. The trace backend
 
-Line numbers in this section are those of `trace_x64.c` before the split.
+### 1.1 Exits
 
-### 1.1 What is neutral and what is not
+A guard jumps to a stub that stores its exit number in the trace's frame and
+jumps to the trace's handler. The handler stores all registers in the exit
+state on the frame, calls `_PyTrace_Exit` through the call sequence (§3.6)
+and tail-calls what it returns. `_PyTrace_Exit` reads each value by its
+`_PyTraceLoc`, a saved register or a spill slot (`Python/trace_exit.c`).
+Each exit carries its own copy of the locations of its homes, frames,
+releases and continuation values.
 
-| Part | Lines in `trace_x64.c` | Nature |
-|---|---|---|
-| Register names, pools, argument lists | 54-79 | x86-64; SysV (`SYSV_ARGS`, `CALLER_SAVED_GPRS`, `CALLEE_SAVED`); the tail form (`TAIL_ARGS`) |
-| Buffer, labels, fixups, CFI rows | 81-266 | neutral, except that a fixup is a rel32 field |
-| Encoder | 268-528 | x86-64 |
-| Locations, `use_gpr`, `def_reg`, `move_loc` | 530-635 | neutral in shape; r10, r11, xmm14, xmm15 as scratch |
-| Parallel moves | 637-686 | neutral; a cycle parks in r11 or xmm15 |
-| Liveness (`intervals`) | 729-791 | neutral |
-| Linear scan (`allocate`) | 793-934 | neutral algorithm with SysV facts in it |
-| Exit sites, stress checks | 936-989 | neutral sites; x86-64 checks |
-| Instruction selection (`lower_*`) | 991-2461 | x86-64 |
-| `save_caller_saved`, `lower_call` | 1245-1268, 1344-1404 | SysV |
-| Prologue, epilogue, exit stubs and handler | 2463-2564 | x86-64 and the tail form |
-| Unwind rows (`write_frame`) | 2566-2593 | neutral glue over `jit_unwind.c` |
-| Exit metadata, the trace's block, placement, the driver | 2595-2995 | neutral, except the frame's alignment (2944-2948) and rel32 resolution (2809-2821) |
+### 1.2 Reach
 
-About 1,000 of the 2,997 lines are target-neutral; they live in an x86-64
-file because there has been one target.
+A call is a rel32 fixup, and placement refuses a target out of reach. Code
+memory lies within 2 GiB of libpython's text (`Python/jit_memory.c`), so
+every runtime target reaches. jit.md §6.10 says traces call through the
+support image's PLT when out of reach; the backend has no such path (§6.8).
 
-### 1.2 The allocator
-
-- **A forward linear scan** (Poletto and Sarkar) over SSA order (793-934).
-  An interval runs from the definition to the last use or snapshot
-  reference; a value defined before the loop and used in it lives to the
-  backedge (729-791).
-- **One location per interval**: a register or a spill slot for the value's
-  whole life (9-14). Nothing is split.
-- **Pools**: twelve GPRs and fourteen XMM registers (62-64); r10, r11, xmm14
-  and xmm15 are the emitter's scratch; rsp and rbp are reserved.
-- **Calls.** A GPR value whose interval crosses a call takes a callee-saved
-  register or a slot (867, 881). A double that crosses a call gets no
-  register (871) and is spilled for its whole life (887), because SysV has
-  no callee-saved XMM register; every use reloads it into scratch
-  (`use_xmm`, 557-567). The tracing analysis counts 178 spill accesses per
-  nbody pair (`../tj94/pa/report.md` §1.1).
-- **Pressure.** When no register is free, the active interval that ends
-  last gives up its register and is spilled for its whole life (888-911).
-- **Constants** are values with intervals. `lower_const` materializes one
-  at its definition into its register or slot (1459-1482), and a constant
-  defined before the loop holds that place through the loop (784-790). So
-  nbody's type-pointer compare reads `0x1a0(%rsp)` every iteration
-  (`../tj94/pa/report.md` §1.1). Only a use of a constant that fits in 32
-  bits becomes an immediate (`const_imm32`, 1018-1030).
-- **No constraints.** No op can ask for a fixed register. `idiv` and
-  variable shifts shuffle with `xchg` and `push` inside their lowering
-  (1072-1083, 1802-1815, 1916-1929). The `push` at 1807 and 1916 moves rsp
-  without a CFI row, so an unwinder is 8 bytes off for a few instructions.
-- **No hints.** A call's arguments always go through a parallel move (1371)
-  and its result is copied out of rdx (1396-1403). A result never shares an
-  operand's register (797), which costs a `mov` before most two-address
-  instructions (`alu`, 1035-1059).
-- **Cost.** Linear: the active set is bounded by the register count, and
-  spilled intervals expire through buckets by end position (807-860).
-
-### 1.3 Calls
-
-- **The copy.** Every row that is not machine-lowered is called through
-  `_PyTraceRow_N`, a `Py_NO_INLINE` C function of the row's C parameters. It
-  calls the row's C symbol, tests the C result by the row's convention and
-  returns `_PyTraceRet {index, payload}` (`Include/internal/pycore_trace_ir.h`:
-  145-148; `Tools/cases_generator/rop_trace_ops.py`:487-592).
-- **The call site** (`lower_call`, 1344-1404): doubles go to xmm0 and up,
-  everything else to `rdi, rsi, rdx, rcx, r8, r9` (1354-1362); then a
-  parallel move, `call rel32` (1372), `cmp rax, case` (1375), a call to
-  `_PyTrace_DropPayload` when an unfollowed case's payload is an owner
-  (1382-1390), and the payload from rdx, through `movq` for a double
-  (1396-1403). A typed call thus costs two calls, the outcome test twice,
-  and a trip of every double through an integer register.
-- **Six integer arguments.** A row with more is refused (1356). The op table
-  marks 10 such rows as called (`super_lookup*`, `super_method*`,
-  `push_python_ex`, `call_native_observed_ex`), so their loops never
-  compile. The count of double arguments is not checked (1359); no row has
-  more than two.
-- **Reach.** A call is a rel32 fixup (462-467), and placement refuses a
-  target out of reach (2809-2818). Code memory lies within 2 GiB of
-  libpython's text (`Python/jit_memory.c`:16-19), so every runtime target
-  reaches. jit.md §6.10 says traces call through the support image's PLT when
-  out of reach; the backend has no such path.
-
-### 1.4 Exits
-
-A guard jumps to a stub that stores its exit number at `[rsp + 16]` and
-jumps to the trace's handler (2511-2522). The handler stores all 16 GPRs and
-16 XMM registers in the exit state on the trace's frame, calls
-`_PyTrace_Exit` with five arguments placed by hand in `rdi..r8`, and
-tail-calls what it returns (2533-2563). `_PyTrace_Exit` reads each value by
-its `_PyTraceLoc`, a saved register or a spill slot
-(`Python/trace_exit.c`:47-58). Each exit carries its own copy of the
-locations of its homes, frames, releases and continuation values
-(`exit_infos`, 2700-2741).
-
-### 1.5 Where the ABI is implicit
-
-1. The argument registers and the six-argument limit (67, 1356).
-2. The callee-saved set as a macro (63), the caller-saved set as a list
-   (65), and "every XMM register is clobbered" as the `!crosses` test (871,
-   887).
-3. The copies' return in `rax:rdx` (1375, 1396), and the exit's reading of
-   a returned continuation from `gpr[0]` and `gpr[2]`, which are rax and rdx
-   by hardware number (`Python/trace_exit.c`:147-148).
-4. The exit state: `gpr[16]` and `xmm[16]` by hardware number
-   (`Include/internal/pycore_trace.h`:691-698).
-5. The backend's own calls: `_PyTrace_Exit` (2546-2551), `_PyTrace_Dealloc`
-   with a hand-written save of every caller-saved register (1245-1268,
-   1332-1336), `_PyTrace_DropPayload` (1385-1388), and under `Py_REF_DEBUG`
-   `_PyTrace_RefDup` and `_PyTrace_RefClose` (1279-1283, 1305-1306).
-6. The tail form's argument registers and saved set (69-74, 2465-2469,
-   2489-2490, 2552-2558).
-7. The frame: tstate at `[rsp]`, the frame at `[rsp + 8]`, the exit number
-   at `[rsp + 16]`, spills from 32 (20-26, 155), 16-byte alignment at calls
-   (2944-2948).
-8. The unwind rows name registers by hardware number (2480), where DWARF
-   numbers them differently (`Include/internal/pycore_jit_unwind.h`:47-52).
-   The two agree for rbx and r12-r15, the only registers pushed, so the
-   frame is right by coincidence.
-9. Narrow results. The copies normalize every C result, so the trace never
-   sees a `bool` in `al` with undefined upper bits. 130 of the 273 called
-   rows return `bool` or `int`.
-
-### 1.6 Which tiers write an ABI by hand
+### 1.3 Which tiers write an ABI by hand
 
 - **The interpreter** is C. Its arms are functions in `Py_IR_TAIL_CC`, whose
-  form the compiler chooses (`Python/ceval_tail.h`:55-70).
+  form the compiler chooses (`Python/ceval_tail.h`).
 - **The baseline's stencils** are the arms compiled again by the C compiler
-  (`Tools/jit/stencils.py`:1-18). Their target-specific part is the object
-  format and the relocation kinds the reader accepts (50-67); no calling
-  convention is written by hand.
+  (`Tools/jit/stencils.py`). Their target-specific part is the object
+  format and the relocation kinds the reader accepts; no calling convention
+  is written by hand.
 - **The trace backend** writes two: the C convention at every call, and the
-  tail form at its entry (2488-2490) and at the handler's tail call
-  (2552-2558), which must match the form the compiler chose for the
-  interpreter (`_Py_IR_TAIL_FORM`).
+  tail form at its entry and at the handler's tail call, which must match
+  the form the compiler chose for the interpreter (`_Py_IR_TAIL_FORM`).
 
 Only the trace backend needs a hand-written ABI. The JIT is gated to Linux
-x86-64 (`Include/internal/pycore_jit_memory.h`:30-34), and `jit_unwind.c`
-already has an AArch64 branch (82-100).
+x86-64 (`Include/internal/pycore_jit_memory.h`), and `jit_unwind.c` already
+has an AArch64 branch.
 
 ## 2. The target split
 
@@ -226,16 +111,16 @@ already has an AArch64 branch (82-100).
 The seams follow what changes together: allocation policy, ABIs,
 instructions, and the trace's frame and exits.
 
-| File | Holds | From |
-|---|---|---|
-| `Python/trace_backend.c` | `_PyTrace_Compile`; the frame layout; the lowering loop; the call sequence (§5.4); exit sites and metadata; cold paths; the trace's block; placement | `trace_x64.c` 81-266, 936-989, 1344-1404, 2595-2995 |
-| `Python/trace_alloc.c` | liveness, constants, holds, the constrained scan, hints, parallel moves | `trace_x64.c` 530-934 |
-| `Python/trace_abi.c` | `_PyTraceAbi_Classify`; the test externs that `test_trace_abi` calls | new |
-| `Python/trace_x64.c` | the register file; the SysV and tail ABI tables; the constraints table; the encoder; instruction selection; prologue, stubs, handler; patching | the rest |
-| `Include/internal/pycore_trace_target.h` | the interface | new |
+| File | Holds |
+|---|---|
+| `Python/trace_backend.c` | `_PyTrace_Compile`; the frame layout; the lowering loop; the call sequence (§5.4); exit sites and metadata; cold paths; the trace's block; placement |
+| `Python/trace_alloc.c` | liveness, constants, holds, the constrained scan, hints, parallel moves |
+| `Python/trace_abi.c` | `_PyTraceAbi_Classify`; the test externs that `test_trace_abi` calls |
+| `Python/trace_x64.c` | the register file; the SysV and tail ABI tables; the constraints table; the encoder; instruction selection; prologue, stubs, handler; patching |
+| `Include/internal/pycore_trace_target.h` | the interface |
 
-`trace_x64.c` keeps about 2,700 lines, the constraint table and encoder among them. `trace_exit.c` stays neutral and
-reads the exit state's sizes from the header.
+`trace_x64.c` holds the constraint table and the encoder. `trace_exit.c` is
+neutral and reads the exit state's sizes from the header.
 
 The interface is shaped so that a port adds a target file and an ABI table,
 and the ABI fields it needs, such as Win64's shadow space or AAPCS64's
@@ -338,13 +223,13 @@ for the backedge, `CountPass` for a peeled header's count, `StressCheck`
 for the stress modes, `ColdClose` for the cold paths and `Constants` for
 the pool after the exits.
 
-- `_PyTraceCodegen` is the neutral half of the `compiler` struct (107-153):
+- `_PyTraceCodegen` is the neutral half of the `compiler` struct:
   buffer, labels, fixups, CFI rows, exit sites, cold paths, locations and
   the frame layout.
 - `_PyTraceLoc` has `_PyTRACE_LOC_CONST` (an exit reads a constant from
   the trace's constant table, §4.3) and `_PyTRACE_LOC_ARG` (call layouts
   only). `_PyTRACE_LOC_FPR` names a floating-point register.
-- The exit state's arrays become `gpr[_PyTRACE_TARGET_NGPR]` and
+- The exit state's arrays are `gpr[_PyTRACE_TARGET_NGPR]` and
   `fpr[_PyTRACE_TARGET_NFPR]` (16 and 16 on x86-64). A returned continuation
   records where each of the call's six result parts is (`parts`, §5.4) and
   which op was called (`call_op`) in `_PyTraceExitCont`; `trace_exit.c`
@@ -367,10 +252,10 @@ mapping C types with one table:
 | `bool`, `uint8_t` | INT 1 |
 | a pointer | PTR 8 |
 | `double` | F64 8 |
-| `PyValue`, `PyValueBorrow` (`Include/pytypedefs.h`:21, 26) | INT 8: a struct of one `uintptr_t` |
+| `PyValue`, `PyValueBorrow` (`Include/pytypedefs.h`) | INT 8: a struct of one `uintptr_t` |
 | `case_payload`, `{int64_t index; T payload;}` | a pair: INT 8 and T |
 | `_PyStatusValue`, `{int status; PyValue value;}` | a pair: INT 4 and INT 8 |
-| `_PyRopItems` (`Include/internal/pycore_rop_rows.h`:146-150) | three words: a memory result (§5.5) |
+| `_PyRopItems` (`Include/internal/pycore_rop_rows.h`) | three words: a memory result (§5.5) |
 | a recipe struct by value | AGG: `sizeof(T)` and its double-only words (§5.5) |
 
 Static asserts in the generated header check each struct the table names:
@@ -409,7 +294,7 @@ half of an `I64`, so neither needs an extension before a call.
   to 16, from one linear pre-pass over the called ops; the frame's other
   offsets move up by it. A trace with no stack arguments has an area of
   size 0.
-- rsp stays 16-byte aligned from the prologue to every call (2944-2948). With
+- rsp stays 16-byte aligned from the prologue to every call. With
   fixed-register constraints (§4.6) no code pushes inside the body.
 - Variadic signatures are refused; no extern is variadic.
 
@@ -435,11 +320,11 @@ XMM register. The allocator reads this from `preserved`, not from code.
 
 - **The tail form is a second ABI table.** `_PyTraceTarget_TailAbi` has the
   four argument registers of `Py_IR_TAIL_CC` in the build's form
-  (`ceval_tail.h`:55-70): r12-r15 under `preserve_none`, rdi, rsi, rdx and rcx
+  (`ceval_tail.h`): r12-r15 under `preserve_none`, rdi, rsi, rdx and rcx
   under `no_callee_saved_registers` and SysV. Its `preserved` set is empty in
   the first two forms and SysV's in the third.
 - **The prologue** saves `TailAbi.preserved ∩ allocatable` and reads its two
-  arguments from `TailAbi.args`, in place of `saves_registers` (2465-2469):
+  arguments from `TailAbi.args`:
   five pushes in the SysV form, none under gcc 15's form. A kernel, which C
   calls, uses `CAbi`.
 - **The exit handler** calls `_PyTrace_Exit` through the call sequence with
@@ -449,7 +334,7 @@ XMM register. The allocator reads this from `preserved`, not from code.
   `_PyTrace_RefDup`, `_PyTrace_RefClose`) are called the same way. No call
   in the backend names an argument register.
 - **A cold close** saves only the caller-saved registers live at its site,
-  which the allocator records (1245-1268).
+  which the allocator records.
 
 ### 3.7 Agreement by construction
 
@@ -554,7 +439,7 @@ for exits after the call.
   rcx. For each register that a constraint clobbers, the backend keeps a
   prefix count of clobbering positions, and a value may take that register
   only if no clobber lies strictly inside its interval: on x86-64, three
-  arrays of n counts. Calls keep their own prefix count (805-823). The
+  arrays of n counts. Calls keep their own prefix count. The
   lowerings then need no `xchg` or `push`.
 - **Hints.** A call's result values prefer the layout's result registers;
   a value whose interval ends as argument k of a call prefers that
@@ -567,7 +452,7 @@ for exits after the call.
 Liveness, the hold pre-pass and each prefix count are one walk; hints are
 O(1) per use; the scan's work per position is bounded by the register
 count. The allocator stays linear, and the scaling test
-(`InternalDocs/trace_passes.md`:284-294) keeps covering it.
+(`InternalDocs/trace_passes.md`) keeps covering it.
 
 ### 4.8 Against LuaJIT and V8
 
@@ -616,12 +501,12 @@ used as any op with cases (jit.md §3.5): `arith.FloatPower %x, %y -> value
   `spends`, `requires`, `ensures`, `test` and `sufficient` as rows state them,
   and evidence.
 - `leaf`, `pure leaf` and `extern primitive` are this one form; the model
-  treats them as one class (`Extern`, `rop_model.py`:966). `call.Leaf`, the
+  treats them as one class (`Extern`, `rop_model.py`). `call.Leaf`, the
   `@name` space and the trace's `leaf.` prefix go, and about 700 `call.Leaf`
-  uses become op calls. `pure` keeps its rule (`check_pure_extern`).
+  uses are op calls. `pure` keeps its rule (`check_pure_extern`).
 - There is no marker for an opaque call. Whether a row is an extern or a
   macro is in its declaration; whether it becomes machine code, inline C or
-  a call is the backend's choice (`MACHINE`, `rop_trace_ops.py`:199-221). A
+  a call is the backend's choice (`MACHINE`, `rop_trace_ops.py`). A
   dump shows the extern's name and its effects.
 - Ownership is in the type: a `B` operand is borrowed for the call, an `O`
   operand is spent on every case, an `O` result is a new owner.
@@ -629,7 +514,7 @@ used as any op with cases (jit.md §3.5): `arith.FloatPower %x, %y -> value
   `writes(List.size, List.items) for (ok)` happens only on `ok`, and a trace
   kills the facts of the case it follows. `switches_frame` stays on transfer
   rows; an extern never switches frames.
-- Conventions stay data (`rop_catalog.py`:578-748), with one added:
+- Conventions stay data (`rop_catalog.py`), with one added:
   `case_payload`, a C function returning `struct {int64_t index; T
   payload;}`. The op table gains each case's outcome test from the
   convention's `COutcome` records: the test, the result part it reads, and
@@ -661,9 +546,9 @@ generator writes it into the op table (`_PyTraceOpInfo.reentry`):
   flush or a full one. A `DRAINS` or `PYTHON` call needs a full flush, with
   no home written after it.
 - Allocation is not re-entry: it schedules a collection and never runs one
-  (`_Py_ScheduleGC`, `Python/gc.c`:1991). A draining release needs no flush:
+  (`_Py_ScheduleGC`, `Python/gc.c`). A draining release needs no flush:
   a deallocator runs C and queues finalizers, and the trace tests the queue
-  after the call, as after an `own.Close` that reached zero (1323-1342).
+  after the call, as after an `own.Close` that reached zero.
 - An inlined frame's retirement, `own.RetireFrameEmpty`, is
   `releases(nodrain)`, so it is `NONE`: the trace flushes the dying frame's
   homes, the retirement queues its finalizers, and after `frame.Deliver`
@@ -740,7 +625,7 @@ that address the thread-local scope relative to `fs` (`_PyHonesty_ThreadOffset`,
 assumes static TLS). Exits read its words as spill locations.
 
 `op->symbol` is the extern's C address. For a `static inline` body
-(`_PyValue_AddCheckedScaled`, `Include/internal/pycore_value.h`:426), taking
+(`_PyValue_AddCheckedScaled`, `Include/internal/pycore_value.h`), taking
 its address in the op table's translation unit makes the C compiler emit
 one out-of-line instance there, and a row that a trace calls has only that
 instance.
@@ -834,7 +719,7 @@ frame, a second outcome test, the payload through rdx and a `movq`, and a
 load at every use of every crossing double. nbody's trace makes ten such
 calls per outer iteration (`vc/dump-nbody-after.txt`). *Estimate*: with
 the register manager, 5-10% of nbody's instructions
-(`../tj94/pa/report.md` §5, item 7).
+(`pa/report.md` §5, item 7).
 
 ### 5.8 Prototypes and honesty
 
@@ -877,98 +762,170 @@ the register manager, 5-10% of nbody's instructions
 ```
 module builtins;
 
-// len of an exact list or tuple; anything else is the generic call's
+// len of an exact list or tuple, inline, or of another container whose size
+// SizeOf reads; anything else is the generic call's (__len__)
 macro builtins.Len(%x: B)
-  cases(value(%n: Size), cold refused())
-  effects(reads(List.size, Tuple.size))
+  cases(value(%n: Size), refused())
+  effects(reads)
+  feedback()
 { ... }
 
 bind "len"(x: Any) -> builtins.Len;
+bind "isinstance"(x: Any, c: Exact<type>) -> builtins.Isinstance;
 ```
 
-- The name is the `ml_name` of an entry of `builtin_methods`. A call with
-  keywords never binds.
-- Each parameter has an admission kind (§6.2). The target is an extern or a
-  macro over the admitted types; its value cases are results, and every
-  other case without an `Err` payload is `refused`.
+- `bind "ml_name"(p: Kind, ...) -> target;` The name is the `ml_name` of an
+  entry of `builtin_methods`. A call with keywords never binds.
+- **The kinds** (§6.2) are `Any` and `Exact<T>`. The target is an extern or a
+  macro of the module whose parameters are the admitted types. Its value
+  cases are results, one value each; every other case has no payload and is
+  `refused`. A target with an `Err` case is refused by the checker; none of
+  the five raises.
 - **Refused means generic.** A refused case is restartable: the word runs
   the generic call, which computes the language's answer, raises the
   language's exception and runs any Python. A binding states only fast
-  cases. Its target must not run Python, poll or switch frames.
-- `Python/bltinmodule.rop` is a module file: it begins `module builtins;`,
-  declares only `builtins.*` names, uses root names freely and joins the one
-  checked program. The root never names it.
+  cases. Its target may not declare `runs_python`, `polls` or
+  `switches_frame`, and may not release in a way that drains.
+- **A module file** begins `module NAME;` and declares only `NAME.*` names.
+  It uses root names freely and joins the one checked program. The root
+  never names a module's declarations. `Python/bltinmodule.rop` is the
+  builtins module's.
+- **The checker refuses** a `bind` outside a module file, a target or
+  operation of another module, a second binding of one name and arity, an
+  arity other than 1 or 2, a target that runs Python, and an `Exact<T>`
+  that the target does not decide.
 
 ### 6.2 Admission and results
 
 | Kind | Admits | Gives |
 |---|---|---|
 | `Any` | every word | `B` |
-| `Float` | an inline float, or an inline int converted exactly | `F64` |
-| `Int` | an inline int | `Scaled51` |
-| `Exact<T>` | an object of exact type `T` | `Obj<L>` |
+| `Exact<T>` | an object of exact type `T` | `B`, with the fact `obj.IsExact(p, T)` proved before the target |
 
-A result is boxed by its type (`F64` by `obj.FloatResult`, `Scaled51` and
-`Size` as an inline int, `Bool` as `True` or `False`, `O` as it is). In a
-trace the `inverse` rules remove a box that the next unbox undoes (jit.md
-§6.8).
+`Float` and `Int` kinds wait for a binding that wants them: each of the
+five targets takes `Any` and branches inside. A result is boxed by its type
+(`F64` by `obj.FloatResult`, `Scaled51` and `Size` as an inline int, `Bool`
+by `val.TruthObject`, `O` as it is, `B` by `own.Dup`). In a trace the
+`inverse` rules remove a box that the next unbox undoes (jit.md §6.8).
 
-### 6.3 The registry, the arm and the tiers
+### 6.3 What the generator writes
 
-- A binding is keyed by its `PyMethodDef`. The builtins' table registers at
-  startup, after the builtins module exists.
-- `call.Classify` (`calls.rop`:467) looks the callee up when it adapts a
-  call site, for an exact `builtin_function_or_method` and no keywords. On a
-  hit it writes the binding into `CallEntry.binding` (a new field,
-  `lib/layouts.rop`:295) and selects `py.Call.Bound<n>`.
-- `py.Call.Bound1..3` guard that the self slot is absent and that the callee
-  is bound (`obj.CalleeBound`: a type compare and an `m_ml` compare, which
-  stage 2's LICM hoists), then run `call.Bound %b(%x...) -> value ^Done,
-  refused miss, cold err ^Failed`, then publish and retire as a call does.
-- From each `bind` the generator makes a **binding macro** (`Any`
-  parameters; cases `value(%z: O)`, `refused()`, and `err` if the target
-  raises) that admits each argument, calls the target and boxes the result.
-  From it come **the adapter**, `int adapter(PyThreadState *, PyValueBorrow
-  fn, PyValueBorrow a0, ..., PyValue *out)`, which the interpreter and the
-  baseline call once per bound call, and **the template**, which the log
-  compiler expands in place of `call.Bound` with a constant binding: the
-  admission tests fold on logged facts, the target is in-line primitives or
-  a direct typed call, and the box folds against the next unbox. The
-  generator checks the template against the log contract (jit.md §6.3).
+From each `bind`, `rop_bind.py` writes four things.
 
-### 6.4 The first builtins
+- **The binding macro**, `MODULE.Bind<Target>` (`builtins.BindLen`). It is
+  `.rop` text parsed into the program before checking, so the checker and
+  the verifier hold it like any macro. Its parameters are `Any`; its cases
+  are `value(%z: O)` and `refused()`; its effects are the target's. The
+  body is the admission tests (a miss goes to `refused`), the target call
+  and the box of each value case.
+- **The adapter**, the binding macro as a C function:
+  `int _PyRop_Bind_<module>_<name>(PyValueBorrow a0, ..., PyValue *out)`. It
+  returns the case index, 0 for `value` with `*out` set and 1 for
+  `refused`. It takes no thread and no callable: no builtin binding reads
+  either. A module binding that needs its module state adds the callable.
+  In an assert build the adapter runs under the target's honesty scope
+  (§5.8).
+- **The table**, `Python/generated_rop_bindings.h` for builtins: one
+  `_PyRopBinding` per binding, static in the module's C.
+- **The templates**: one per (bound arm, binding) of the binding's arity.
+  The arm's `call.Bound<n>` is replaced by the binding macro, flattened as
+  an arm's macros are (`rop_bind.bound_variant`). The templates follow the
+  arms in `_PyTrace_Templates`, and `_PyTrace_BoundTemplates` names each
+  by handler, binding id and slot. They are built with the rest of the
+  generated code, so the walker keeps one template per word.
+
+### 6.4 The registry and the arms
+
+```
+typedef struct _PyRopBinding {
+    const char *name;               // the PyMethodDef's ml_name
+    const PyMethodDef *def;         // set at registration
+    uint8_t arity;
+    uint16_t id;                    // its number; its templates' key
+    union { int (*a1)(PyValueBorrow, PyValue *); int (*a2)(...); } adapter;
+} _PyRopBinding;
+```
+
+- `_PyRop_RegisterBindings(builtin_methods, table, n)`, in
+  `Python/rop_bind.c`, runs at builtin initialization after the builtins
+  module exists. It matches each entry by `ml_name`, sets its `def` and adds
+  it to the process registry, a short array. The defs are static and shared
+  by interpreters, so registration is idempotent. `_PyRop_FindBinding(def,
+  nargs)` scans it, and only when a site adapts.
+- `CallEntry` has `binding: Ptr<Binding>` and `bound_def: Ptr<Raw>`, in the
+  union with `plan` and `callee`. `call.Classify` writes both, and a
+  respecialization's clear removes both together.
+- `call.Classify` has the cases `bound_1` and `bound_2`: an exact
+  `builtin_function_or_method` whose `m_ml` has a binding of the call's
+  arity, no self slot, no keywords. It installs `py.Call.Bound1` or
+  `py.Call.Bound2`. There is no `Bound3`: no binding of three arguments
+  exists, and an entry logs two operands.
+- `py.Call.Bound<n>`: `frame.SelfAbsent` and `cf.Check`; `%def = fb.Load %fb,
+  bound_def`; `call.CalleeBound %fn, %def` and `cf.Check`; `%b = fb.Load %fb,
+  binding`; `call.Bound<n> %b, %a... -> value ^Result, refused miss`; then
+  publish and retire as a call does. `call.CalleeBound` is a row, an extern
+  that tests that the callee has the exact type `builtin_function_or_method`
+  and its `m_ml` is `def`. A cleared entry fails it. Its failure is a miss
+  through `cf.Check`, so it needs no logged fact of the callable.
+- `call.Bound<n>` is an extern, `c _PyRop_CallBound<n> as case_index`, that
+  calls `b->adapter`. Its declared effects cover every binding of its arity,
+  and the generator checks each binding macro's effects against them.
+
+### 6.5 The tiers
+
+- **Interpreter and baseline.** The arm's C calls `_PyRop_CallBound<n>`, an
+  indirect call to the adapter. The baseline's stencil is that C.
+- **Trace.** The log compiler reads `CallEntry.binding` when it compiles
+  (feedback is read once) and expands the binding's template in place of the
+  arm's. The recorder logs the arguments of a bound arm as call elements
+  (position `ROP_LOG_CALL_ELEMENT + k`, the home read from the call word),
+  and not the callable, which the guard checks. The binding's admission
+  branches are exact-type tests of logged operands, which settle by the
+  logged type (the settle rule, jit.md §6.3): the walker guards the type
+  compare and takes the logged edge. For `len(list)`, the trace is a guard
+  and a size load. A refused case is a miss: an exit before the word. A word
+  that adapted after the log is refused, and so is a continuation inside a
+  binding's template; none arises, because the bodies call nothing that runs
+  Python.
+- **The C wrapper** forwards: `builtin_len_impl` calls the adapter and takes
+  `PyObject_Size` only on `refused`. `abs`, `isinstance` and two-argument
+  `min` and `max` do the same. The generic call, the adapter and the trace
+  run one body.
+
+### 6.6 The builtins
 
 | Builtin | Admission | Target | Trace code for the fast case |
 |---|---|---|---|
-| `len(x)` | `Any` | `builtins.Len`: `List.size` of an exact list, `Tuple.size` of an exact tuple; else refused | a type guard, often folded, and a load |
-| `isinstance(x, c)` | `Any`, `Exact<type>` | `builtins.Isinstance`: `true` when the type of `x` is `c` or a subtype (`@is_subtype`); otherwise refused | a type compare, or a call |
-| `abs(x)` | `Any` | `builtins.Abs`: an inline int by `arith.NegChecked` (overflow refused); an inline float by `arith.AbsDouble` (new, machine-lowered) | a sign test and a negation, or a mask |
-| `min(a, b)`, `max(a, b)` | `Any`, `Any` | `builtins.Min2`, `Max2`: on two inline ints or two inline floats, `b` if `b < a` (`b > a`) else `a`, as `min_max` compares (`bltinmodule.c`:2359); mixed kinds refused | a compare and a select |
+| `len(x)` | `Any` | `builtins.Len`: `List.size` of an exact list, `Tuple.size` of an exact tuple, `builtins.SizeOf` of a set, frozenset, dict, str or bytes; else refused | a type guard, often folded, and a load; a call for `SizeOf` |
+| `isinstance(x, c)` | `Any`, `Exact<type>` | `builtins.Isinstance`: `true` when `builtins.IsInstanceOf` finds the type of `x` is `c` or a subtype; otherwise refused | a type compare, or a call |
+| `abs(x)` | `Any` | `builtins.Abs`: an inline int by `arith.AbsChecked` (overflow refused); an inline float by `arith.AbsDouble` (machine-lowered) | a sign test and a negation, or a mask |
+| `min(a, b)`, `max(a, b)` | `Any`, `Any` | `builtins.Min2`, `builtins.Max2`: on two inline ints or two inline floats, `b` if `b < a` (`b > a`) else `a`, as `min_max` compares; mixed kinds refused | a compare and a select |
 
 - `isinstance`'s false case is refused: deciding it needs the instance's
   `__class__`, which may run Python. `Exact<type>` rules out metaclasses, so
   no `__instancecheck__` applies.
 - `min` and `max` bind only for two positional arguments.
-- The bindings replace `py.Call.Len`, `py.Call.Isinstance` and their leaves
-  (`calls.rop`:537-690, 1987-2028).
+- `py.Call.Len` and `py.Call.Isinstance`, with their rows and leaves, their
+  `call.Classify` cases and their `callable_cache` entries, do not exist.
 
-**The measured cost of `len`** (`xd/micro/`, a release build,
-`PYTHON_JIT=on PYTHON_TRACE=on`, instructions per iteration from 1M and 3M
-iterations): `y = len(l)` takes 211 against 82 for `y = l`, so the call costs
-about 130 with the global read. Its trace (`xd/micro/dump-len.txt`) runs
-`call.CalleeIsLen`, a flush, `call.Len`, the drain and the `disturbed` guard.
-Bound, the call is a guard and a load: about 5 instructions plus the global
-read (*estimate*), which stage 2 hoists.
+**The cost of `len`** is measured in `xd/micro/` on a release build with
+`PYTHON_JIT=on PYTHON_TRACE=on`, in instructions per iteration from 1M and
+3M iterations. Without a binding, `y = len(l)` takes 211 against 82 for
+`y = l`: the call costs about 130 with the global read. Bound, the call is a
+guard and a load, about 5 instructions plus the global read (*estimate*),
+which stage 2's hoisting moves out of the loop. Instruction counts of the
+eight kernels are flat, except raytrace -0.4%, richards +0.6% and deltablue
++1.5%; the last two pay for the interpreter's indirect adapter call.
 
-### 6.5 One body
+### 6.7 Next steps
 
-A builtin's C wrapper forwards to the bound body. `builtin_len_impl`
-(`bltinmodule.c`:2214) calls the binding macro's generated C first and
-takes the generic path (`PyObject_Size`) only on `refused`; `abs`,
-`isinstance`, `min` and `max` do the same. The generic call, the adapter and
-the trace run one body.
+- Machine-lower `call.CalleeBound`, or hoist it: it is a call today, and
+  its two loads and compares are loop-invariant.
+- Fold `builtins.IsInstanceOf` where the trace knows the types.
+- Replace the interpreter's indirect adapter call, the source of the
+  richards and deltablue counts.
 
-### 6.6 Room for modules
+### 6.8 Room for modules
 
 Not built in stage 3:
 
@@ -985,24 +942,24 @@ Not built in stage 3:
   `_PyTraceTarget_Call` emits `call rel32`. A shared module's functions may
   lie out of reach of code memory. Then `_PyTraceTarget_Call` decides near or
   far at emission, since the reservation's bounds are known
-  (`jit_memory.c`:16-19). A far call is an indirect call through r11 on
+  (`jit_memory.c`). A far call is an indirect call through r11 on
   x86-64 (`mov r11, imm64; call r11`, 13 bytes) or goes through a per-trace
   table of far targets; the choice is made then.
 - Extensions built outside the tree stay on `METH_VALUE` or vectorcall until
   the public extension API settles.
 
-### 6.7 Binding checks
+### 6.9 Binding checks
 
-For each binding a generated test runs the corpus of `test_trace_contracts`
-(ints at and past the inline edges; floats with NaN, `-0.0` and infinities;
-bools, str, containers and their subclasses; objects with `__len__`,
-`__index__` and `__float__`), calling the builtin generically and through the
-adapter (`_testinternalcapi.call_binding`). A value from the adapter equals
-the generic result (the same object for `O`, the same bits for floats); a
-refusal changes nothing; a raise matches the generic exception type; every
-case is reached, or the test fails for want of corpus. Trace tests run loops
-over the bound builtins with mixed kinds under `PYTHON_TRACE=always` and
-`exits`.
+`test_rop_bind` checks the grammar and the generated code. For each binding,
+a differential test runs the corpus of `test_trace_contracts` (ints at and
+past the inline edges; floats with NaN, `-0.0` and infinities; bools, str,
+containers and their subclasses; objects with `__len__`, `__index__` and
+`__float__`), calling the builtin generically and through the adapter
+(`_testinternalcapi.call_binding`). A value from the adapter equals the
+generic result (the same object for `O`, the same bits for floats); a
+refusal changes nothing; every case is reached, or the test fails for want
+of corpus. Loops over the bound builtins whose argument kinds change run
+under every `PYTHON_JIT` and `PYTHON_TRACE` mode.
 
 ## 7. Migration
 
@@ -1017,7 +974,7 @@ Sizes follow jit.md §8: S 2-4, M 4-8, L 8-16 agent-hours.
 | 5 | **Direct typed calls**: outcome tests in the op table; `case_payload`; all 279 rows called directly, structs by value in the outgoing area and held spans through the three-word result; narrow results; the copies deleted | M | 2, 4 | one call and one outcome test per call site |
 | 6 | **Register manager**: constraints and their assert check; rematerialized constants and `_PyTRACE_LOC_CONST`; holds; fixed registers for `idiv` and shifts; hints; reuse | M-L | 2 | fewer spills, reloads and moves in most traces |
 | 7 | **Honesty scopes** and their contract tests | S | 4 | none; assert builds only |
-| 8 | **Bindings for builtins**: `module` and `bind`; binding macros, adapters, templates; `call.Bound`; the startup registry; `CallEntry.binding`; `call.Classify`'s bound case; `py.Call.Bound1..3`; `bltinmodule.rop`; the forwarding wrappers; `py.Call.Len`, `py.Call.Isinstance` and their leaves deleted | L | 4, 7 (5 for trace quality) | shorter traces for the bound calls |
+| 8 | **Bindings for builtins**: `module` and `bind`; binding macros, adapters, templates; `call.Bound1` and `call.Bound2`; the startup registry; `CallEntry.binding`; `call.Classify`'s bound cases; `py.Call.Bound1` and `py.Call.Bound2`; `bltinmodule.rop`; the forwarding wrappers; `py.Call.Len`, `py.Call.Isinstance` and their leaves deleted | L | 4, 7 (5 for trace quality) | shorter traces for the bound calls |
 
 **Order and parallelism.** Steps 1, 3 and 4 run in parallel: they own the
 backend files, `trace_compile.c`, and the generator with the `.rop`
@@ -1056,7 +1013,7 @@ code differences from the base are acceptable.
 | 5 | `test_trace_backend`: each direct-call extern against its C over the reference pools, including the nine struct-by-value rows and the six held-span rows in both cases; a test extern returning `bool` with rax's upper bits set (inline assembly in `_testinternalcapi`); a continuation exit after a `case_payload` call reads the layout's registers |
 | 6 | `test_trace_backend`: doubles across calls keep their values; exits after a call read slots; constants at exits; `idiv` and shifts with live values in rax, rcx, rdx; the register check across the trace tests; the scaling test |
 | 7 | `test_trace_contracts` under the scopes; a dishonest test extern is caught |
-| 8 | the differential tests and trace tests of §6.7; `test_builtin` with `PYTHON_JIT` `off`, `on` and `always` |
+| 8 | `test_rop_bind` and the differential and trace tests of §6.9; `test_builtin` with `PYTHON_JIT` `off`, `on` and `always` |
 
 ## 8. Alternatives considered
 
@@ -1111,7 +1068,7 @@ code differences from the base are acceptable.
    only they need (§2.2).
 5. **The 10 rows over six integer arguments are callable in stage 3**,
    through stack arguments (step 2). Their loops wait on #802 (§5.5).
-6. **Far calls wait for a shared module** (§6.6).
+6. **Far calls wait for a shared module** (§6.8).
 7. **Earlier decisions stand**: one extern form; no marker for opaque calls;
    bindings for builtins only (`len`, `isinstance` with its true case only,
    `abs`, two-argument `min` and `max`); polling waits for the next backedge

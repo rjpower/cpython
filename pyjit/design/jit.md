@@ -995,8 +995,9 @@ violations instead of aborting.  An undeclared release is not detected,
 because only finalizable objects reach the queue.
 
 `own.RetireFrame` and `call.Classify` allocate and absorb the failure, so
-they declare `allocates(absorbed)`.  `call.PushPythonEx` runs Python
-through a `str` subclass's `__eq__`, so it declares `runs_python`.
+they declare `allocates(absorbed)`.  `call.PushPython` and
+`call.PushPythonEx` bind a keyword default, which compares keys, and a key's
+`__eq__` can run Python, so both declare `runs_python`.
 
 **Const prototypes.**  A layout parameter of an extern's C prototype is
 `const L *` unless the extern's `writes` name a field of `L` (or `L.*`).
@@ -2096,6 +2097,13 @@ only (§3.2):
 - all facts holding makes a test true only for a `decides` row;
 - otherwise the case comes from the log, or the arm is refused.
 
+**The settle rule.**  A branch on an exact-type test of a logged operand
+settles by the logged type: the walker guards the type compare and takes
+the logged edge.  A logged fact's operand is a family operand or a call
+element `args[k]`, which the arms of bound builtins log (the logged type
+is the argument's).  This settles the admission tests of a binding's
+template (§6.6) and the type tests of `Binary.Text`.
+
 **Cold post-action cases.**  A cold post-action edge needs a path out of
 line.  The template check admits one after a row that runs Python and in a
 call's cases, because those edges leave the trace through a continuation
@@ -2392,6 +2400,13 @@ with real frames, as LuaJIT keeps callee slots in its own stack.
   The other `frame.Enter` sites (`py.CallEx`, `py.GetAttr.Property`,
   `py.GetItem.Getitem`, `py.ForIter.Generic` and the rest) run
   residually.
+- **Bound builtins.**  `len`, `isinstance`, `abs` and two-argument `min`
+  and `max` are bound to bodies written in `.rop`.  A site that calls one
+  runs `py.Call.Bound1` or `py.Call.Bound2`, and the trace expands the
+  binding's template in place of the call: a type guard, a load or a
+  compare, with no call.  The recorder logs the arguments as call elements
+  (§6.3).  The design is in [externs and the call
+  backend](externs-and-call-backend.md) §6.
 - **The callee guard.**  The log's callee must be the function named by
   the site's feedback entry; otherwise the call runs residually.  The trace
   guards that function's version at the push.  An `__init__` call also
@@ -3303,7 +3318,7 @@ place.  The next steps follow.
 | 7 | **Rules generated from the `.rop`** | The classes of pure and test rows that the rules read come from the facts declared in `.rop`, in place of hand-written classes over the op table. | M (Sonnet, Opus review) | — | new rows get rules without edits |
 | 8 | **Heap dead-store elimination and narrowing** | Elimination of stores that no exit, call or finalizer can observe, which §6.7 keeps; then range analysis and overflow-check removal.  Each is a pass in the registry (§6.8). | M each (Opus) | — | gains on integer and object-writing loops |
 | 9 | **Closing at another loop's trace** | A recording that reaches the header of another loop with a trace closes with a link to it.  A side recording from the exit of a module-level loop ends where its code leaves the loop's region, not at the length cap. | S-M (Sonnet) | — | traces that cross loops; no long recordings after a loop ends |
-| 10 | **Externs and the call backend** | Bindings for builtins, on the one `extern` form, the effect-driven re-entry classes, direct typed calls, the split backend and the register manager.  Open: the ten rows over six integer arguments compile in no loop (#802: `own.RetireSources` has no lowering, the `py.CallEx.Py` recorder aborts, `py.CallEx.NonPy`'s `^Prepared` edge is unsettled); `Frame` and `Thread` handles are not const in prototypes; honesty scopes do not check the baseline's stencils; one split value is reloaded twice when a slot-reading use precedes a register use (nbody).  Design: [externs and the call backend](externs-and-call-backend.md). | L (step 8 remains) | — | cheap native calls; `len`, `isinstance`, `abs`, `min`, `max` in traces; later `math` and extension modules |
+| 10 | **Externs and the call backend** | Bindings for builtins, the one `extern` form, the effect-driven re-entry classes, direct typed calls, the split backend and the register manager are built.  Open: the ten rows over six integer arguments compile in no loop (#802: `own.RetireSources` has no lowering, the `py.CallEx.Py` recorder aborts, `py.CallEx.NonPy`'s `^Prepared` edge is unsettled); `Frame` and `Thread` handles are not const in prototypes; honesty scopes do not check the baseline's stencils; one split value is reloaded twice when a slot-reading use precedes a register use (nbody); `call.CalleeBound` is a call, to be machine-lowered or hoisted; `builtins.IsInstanceOf` does not fold with known types; the interpreter calls a binding's adapter indirectly (richards +0.6%, deltablue +1.5% instructions).  Design: [externs and the call backend](externs-and-call-backend.md). | L | — | cheap native calls; `len`, `isinstance`, `abs`, `min`, `max` in traces; later `math` and extension modules |
 | 11 | **The NaN edge in place** | `arith.BoxFloat` cannot fail, so the cold NaN edge of a float result compiles in place of an exit: the result is the immortal float, and the trace goes on. | S (Sonnet) | — | no exit on a NaN result |
 | 12 | **`val.DoubleWord` as the full conversion** | `val.DoubleWord` takes any double, a NaN included, and lowers to the two-way box; `val.FloatWord` and the pass `nan` (§6.8) fold into it. | S-M (Opus) | 11 | one box form for doubles |
 

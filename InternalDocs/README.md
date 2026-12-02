@@ -43,6 +43,10 @@ Program Execution
 
 - [Values and ownership (PyValue)](values.md)
 
+- [The JIT compilers](jit.md)
+
+- [The trace compiler's passes](trace_passes.md)
+
 - [Garbage Collector Design](garbage_collector.md)
 
 - [Exception Handling](exception_handling.md)

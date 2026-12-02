@@ -172,26 +172,133 @@ _PyTraceCodegen_MovesToPhis(_PyTraceCodegen *c, int backedge)
 
 /* ---- The call sequence ------------------------------------------------- */
 
-/* A row called out of line: its operands in the C convention's argument
- * registers, a guard on the case it follows, then its payload from the
- * second result part */
+uint32_t
+_PyTraceCodegen_CallArea(const _PyTraceCSig *sig, const _PyTraceCallLayout *layout)
+{
+    /* The stack arguments, then the eightbytes of structs in registers,
+     * which are staged there so that no register argument's source is
+     * overwritten before it moves */
+    uint32_t words = layout->nslots;
+    for (int i = 0; i < layout->nparts; i++) {
+        const _PyTraceCPart *p = &layout->args[i];
+        if (sig->args[p->arg].kind == _PyTRACE_C_AGG && p->at.where != _PyTRACE_LOC_ARG) {
+            words++;
+        }
+    }
+    return (uint32_t)_Py_SIZE_ROUND_UP(8 * words, _PyTraceTarget_CAbi.stack_align);
+}
+
+/* Argument a into dst, of class cls */
+static void
+place_arg(_PyTraceCodegen *c, _PyTraceLoc dst, int cls, const _PyTraceCallArg *a)
+{
+    switch (a->kind) {
+        case _PyTRACE_SRC_VALUE:
+            _PyTraceTarget_Move(c, dst, a->loc, cls);
+            break;
+        case _PyTRACE_SRC_IMM:
+            _PyTraceTarget_LoadImm(c, dst, a->imm);
+            break;
+        case _PyTRACE_SRC_STACK:
+        case _PyTRACE_SRC_STACK_ADDR:
+            _PyTraceTarget_StackWord(c, dst, (int32_t)a->imm, a->kind == _PyTRACE_SRC_STACK_ADDR);
+            break;
+    }
+}
+
+int
+_PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig,
+                     const _PyTraceCallArg *args, _PyTraceCallLayout *layout)
+{
+    if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, sig, layout) < 0) {
+        _PyTraceCodegen_Error(c, "a C signature the convention cannot pass");
+        return -1;
+    }
+    if (layout->result_in_memory) {
+        _PyTraceCodegen_Error(c, "a C result in memory, which no call has a slot for");
+        return -1;
+    }
+    uint32_t area = _PyTraceCodegen_CallArea(sig, layout);
+    if (area > c->out_bytes) {
+        _PyTraceCodegen_Error(c, "a call needs %u bytes of the outgoing area, which has %u",
+                              area, c->out_bytes);
+        return -1;
+    }
+    /* The outgoing area first: storing it reads the arguments' sources and
+     * writes no register but the target's scratch */
+    _PyTraceLoc staged[_PyTRACE_MAX_C_PARTS];
+    uint32_t next_stage = layout->nslots;
+    for (int i = 0; i < layout->nparts; i++) {
+        const _PyTraceCPart *p = &layout->args[i];
+        const _PyTraceCallArg *a = &args[p->arg];
+        if (sig->args[p->arg].kind == _PyTRACE_C_AGG) {
+            /* A struct's words, from its address */
+            assert(a->kind == _PyTRACE_SRC_VALUE);
+            uint32_t slot = p->at.where == _PyTRACE_LOC_ARG ? p->at.spill : next_stage++;
+            _PyTraceTarget_CopyWords(c, slot, a->loc, p->word, p->words);
+            staged[i] = (_PyTraceLoc){_PyTRACE_LOC_ARG, 0, (uint16_t)slot};
+        }
+        else if (p->at.where == _PyTRACE_LOC_ARG) {
+            place_arg(c, p->at, p->cls, a);
+        }
+    }
+    /* The register arguments that are values: one parallel move */
+    _PyTraceMove moves[_PyTRACE_MAX_C_PARTS];
+    int n = 0;
+    for (int i = 0; i < layout->nparts; i++) {
+        const _PyTraceCPart *p = &layout->args[i];
+        const _PyTraceCallArg *a = &args[p->arg];
+        if (p->at.where != _PyTRACE_LOC_ARG && sig->args[p->arg].kind != _PyTRACE_C_AGG &&
+            a->kind == _PyTRACE_SRC_VALUE) {
+            moves[n++] = (_PyTraceMove){p->at, a->loc, p->cls};
+        }
+    }
+    _PyTraceAlloc_ParallelMove(c, moves, n);
+    /* Then the register arguments that read no register: immediates, the
+     * frame's words, and the staged eightbytes of structs */
+    for (int i = 0; i < layout->nparts; i++) {
+        const _PyTraceCPart *p = &layout->args[i];
+        const _PyTraceCallArg *a = &args[p->arg];
+        if (p->at.where == _PyTRACE_LOC_ARG) {
+            continue;
+        }
+        if (sig->args[p->arg].kind == _PyTRACE_C_AGG) {
+            _PyTraceTarget_Move(c, p->at, staged[i], p->cls);
+        }
+        else if (a->kind != _PyTRACE_SRC_VALUE) {
+            place_arg(c, p->at, p->cls, a);
+        }
+    }
+    _PyTraceTarget_Call(c, fn);
+    return c->failed ? -1 : 0;
+}
+
+/* void _PyTrace_DropPayload(int64_t index, uint64_t payload, uint32_t owned) */
+static const _PyTraceCSig DROP_PAYLOAD_SIG = {
+    3, 0, {{0}}, {_PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(4, 0)}};
+
+/* A row called out of line, through its copy: its operands are the copy's
+ * arguments, one each; a guard on the case it follows; then its payload,
+ * the copy's second result part */
 static void
 lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 {
-    const _PyTraceAbi *abi = &_PyTraceTarget_CAbi;
     /* Every row alike: its operands in order, whatever their names */
-    const _PyTraceRef *args = _PyTraceIR_Operands(c->ir, ins);
+    const _PyTraceRef *operands = _PyTraceIR_Operands(c->ir, ins);
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-    _PyTraceMove moves[_PyTRACE_MAX_ARGS];
-    int next[_PyTRACE_NCLASSES] = {0};
+    const _PyTraceCSig *sig = &info->csig;
+    if (sig->nargs != ins->nargs || sig->nresult != 2) {
+        _PyTRACE_FAIL(c, "%%%u: %s's C signature is not its copy's", k, info->name);
+    }
+    _PyTraceCallArg args[_PyTRACE_MAX_C_ARGS];
     for (int i = 0; i < ins->nargs; i++) {
-        int cls = _PyTraceCodegen_Class(c->ir, args[i]);
-        if (next[cls] == abi->nargs[cls]) {
-            _PyTRACE_FAIL(c, "%%%u: %s takes more than %d %s operands", k, info->name,
-                          abi->nargs[cls], cls == _PyTRACE_FPR ? "double" : "integer");
+        int cls = _PyTraceCodegen_Class(c->ir, operands[i]);
+        uint8_t kind = sig->args[i].kind;
+        if (kind != _PyTRACE_C_AGG && cls != (kind == _PyTRACE_C_F64 ? _PyTRACE_FPR : _PyTRACE_GPR)) {
+            _PyTRACE_FAIL(c, "%%%u: %s's operand %d is not of its C argument's class", k,
+                          info->name, i);
         }
-        _PyTraceLoc dst = _PyTraceLoc_Reg(cls, abi->args[cls][next[cls]++]);
-        moves[i] = (_PyTraceMove){dst, c->loc[args[i]], (uint8_t)cls};
+        args[i] = (_PyTraceCallArg){_PyTRACE_SRC_VALUE, c->loc[operands[i]], 0};
     }
     int e = -1;
     if (info->ncases > 1) {
@@ -201,24 +308,47 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         }
         _PyTraceTarget_StressCheck(c, e);
     }
-    _PyTraceAlloc_ParallelMove(c, moves, ins->nargs);
-    _PyTraceTarget_Call(c, info->call);
+    _PyTraceCallLayout layout;
+    if (_PyTraceCodegen_Call(c, info->call, sig, args, &layout) < 0) {
+        return;
+    }
+    const _PyTraceCPart *index = &layout.result[0], *payload = &layout.result[1];
     if (e >= 0) {
         int64_t ncase = _PyTraceIR_Case(ins);
+        int exit = c->exits[e].label;
         /* Another case's payload may be an owner, which the exit drops; a
          * continuation exit reads the case and payload from the result
          * parts itself */
         uint32_t others = info->owned & ~(1u << ncase);
         if (_PyTraceCodegen_ReturnedCont(c->ir, ins->snap)) {
             others = 0;
+            c->exits[e].parts[0] = index->at;
+            c->exits[e].parts[1] = payload->at;
         }
-        _PyTraceTarget_Outcome(c, ncase, others, c->exits[e].label);
+        if (others == 0) {
+            _PyTraceTarget_Outcome(c, index, ncase, 0, exit);
+        }
+        else {
+            int hit = _PyTraceCodegen_NewLabel(c);
+            _PyTraceTarget_Outcome(c, index, ncase, 1, hit);
+            _PyTraceCallArg drop[3] = {
+                {_PyTRACE_SRC_VALUE, index->at, 0},
+                {_PyTRACE_SRC_VALUE, payload->at, 0},
+                {_PyTRACE_SRC_IMM, {0}, (int64_t)others},
+            };
+            _PyTraceCallLayout drop_layout;
+            if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_DropPayload, &DROP_PAYLOAD_SIG,
+                                     drop, &drop_layout) < 0) {
+                return;
+            }
+            _PyTraceTarget_Jump(c, exit);
+            _PyTraceCodegen_Bind(c, hit);
+        }
     }
     if (!_PyTraceCodegen_HasResult(ins)) {
         return;
     }
-    _PyTraceLoc payload = _PyTraceLoc_Reg(_PyTRACE_GPR, abi->results[_PyTRACE_GPR][1]);
-    _PyTraceTarget_Move(c, c->loc[k], payload, _PyTraceCodegen_Class(c->ir, k));
+    _PyTraceTarget_Move(c, c->loc[k], payload->at, _PyTraceCodegen_Class(c->ir, k));
 }
 
 static void
@@ -234,6 +364,30 @@ lower(_PyTraceCodegen *c, _PyTraceRef k)
         _PyTRACE_FAIL(c, "%%%u: %s is not lowered", k, info->name);
     }
     _PyTraceTarget_Lower(c, k);
+}
+
+/* The outgoing area: the largest that a called row's layout needs.  The
+ * backend's own calls take no stack arguments. */
+static uint32_t
+outgoing_area(_PyTraceCodegen *c)
+{
+    const _PyTraceIR *ir = c->ir;
+    uint32_t area = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyTraceOpInfo *info = &_PyTrace_Ops[ir->ins[k].op];
+        if (info->lowering != _PyTRACE_LOWER_CALL) {
+            continue;
+        }
+        _PyTraceCallLayout layout;
+        if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, &info->csig, &layout) < 0) {
+            _PyTraceCodegen_Error(c, "%%%u: %s has a C signature the convention cannot pass",
+                                  k, info->name);
+            return 0;
+        }
+        uint32_t need = _PyTraceCodegen_CallArea(&info->csig, &layout);
+        area = need > area ? need : area;
+    }
+    return area;
 }
 
 /* The exits' stubs, then the handler they go to */
@@ -327,7 +481,8 @@ exits_size(const _PyTraceIR *ir, int *max_exits)
 
 /* A continuation exit's start, with the locations of what it reads */
 static int
-exit_cont(_PyTraceCodegen *c, const _PyTraceSnap *s, _PyTraceExitInfo *x)
+exit_cont(_PyTraceCodegen *c, const _PyTraceExitSite *site, const _PyTraceSnap *s,
+          _PyTraceExitInfo *x)
 {
     if (s->kind != _PyTRACE_SNAP_CONT) {
         return 0;
@@ -348,9 +503,9 @@ exit_cont(_PyTraceCodegen *c, const _PyTraceSnap *s, _PyTraceExitInfo *x)
     }
     if (cont->start == _PyTRACE_CONT_RETURNED) {
         /* The call's result parts, which the exit handler saved */
-        const uint8_t *results = _PyTraceTarget_CAbi.results[_PyTRACE_GPR];
-        xc->case_loc = _PyTraceLoc_Reg(_PyTRACE_GPR, results[0]);
-        xc->payload = _PyTraceLoc_Reg(_PyTRACE_GPR, results[1]);
+        assert(site->parts[0].where == _PyTRACE_LOC_GPR);
+        xc->case_loc = site->parts[0];
+        xc->payload = site->parts[1];
     }
     xc->values = TAKE(c, cont->nvalues, _PyTraceLoc);
     xc->index = TAKE(c, cont->nvalues, uint16_t);
@@ -412,7 +567,8 @@ exit_infos(_PyTraceCodegen *c)
         x->releases = TAKE(c, s->nreleases, _PyTraceLoc);
         if ((x->frames == NULL && s->nframes != 0) ||
             (x->homes == NULL && s->nhomes != 0) ||
-            (x->releases == NULL && s->nreleases != 0) || exit_cont(c, s, x) < 0) {
+            (x->releases == NULL && s->nreleases != 0) ||
+            exit_cont(c, &c->exits[e], s, x) < 0) {
             return -1;
         }
         /* The root's pointer is the trace's frame, which the exit has */
@@ -622,7 +778,8 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
             t->stress_state->seed = 0x9E3779B9u;
             t->stress_state->countdown = 1 + (anchor % 7);
         }
-        uint32_t fixed = (uint32_t)_PyTraceCodegen_SpillDisp(c.nspills);
+        c.out_bytes = outgoing_area(&c);
+        uint32_t fixed = (uint32_t)_PyTraceCodegen_SpillDisp(&c, c.nspills);
         c.slots_off = _Py_SIZE_ROUND_UP(fixed, 16);
         for (uint32_t k = 0; k < n; k++) {
             if (ir->ins[k].op == _PyTRACE_OP_trace_Slot) {

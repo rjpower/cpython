@@ -147,6 +147,61 @@ typedef struct {
     uint64_t payload;
 } _PyTraceRet;
 
+/* The C signature of what a trace calls (pyjit/design/
+ * externs-and-call-backend.md 3.1), which the generator writes from the
+ * callee's prototype; _PyTraceAbi_Classify() (pycore_trace_target.h) maps it
+ * to registers and stack slots. */
+typedef enum {
+    _PyTRACE_C_INT,         // an integer of width bytes
+    _PyTRACE_C_PTR,         // a pointer
+    _PyTRACE_C_F64,         // a double
+    _PyTRACE_C_AGG,         // a struct by value (an argument only)
+} _PyTraceCKind;
+
+typedef struct {
+    uint8_t kind;           // _PyTraceCKind
+    uint8_t width;          // bytes: an integer's, 8 for a pointer or a double
+    uint8_t is_signed;
+    uint16_t size;          // an AGG: its bytes
+    uint8_t f64_words;      // an AGG: bit k, its eightbyte k holds only doubles
+} _PyTraceCScalar;
+
+#define _PyTRACE_CS_INT(width, is_signed) {_PyTRACE_C_INT, (width), (is_signed), 0, 0}
+#define _PyTRACE_CS_PTR {_PyTRACE_C_PTR, 8, 0, 0, 0}
+#define _PyTRACE_CS_F64 {_PyTRACE_C_F64, 8, 1, 0, 0}
+#define _PyTRACE_CS_AGG(size, f64_words) {_PyTRACE_C_AGG, 0, 0, (size), (f64_words)}
+
+#define _PyTRACE_MAX_C_ARGS 8
+
+typedef struct {
+    uint8_t nargs;
+    uint8_t nresult;        // 0: void; 1: a scalar; 2 or 3: the words of a struct
+    _PyTraceCScalar result[3];
+    _PyTraceCScalar args[_PyTRACE_MAX_C_ARGS];
+} _PyTraceCSig;
+
+/* The test externs (Python/trace_abi.c): C functions of the call shapes
+ * that Lib/test/test_trace_abi.py compiles kernels against, through the
+ * test-only ops trace.TestArgs7, TestArgs8, TestMixed and TestStructs */
+typedef struct {
+    int64_t i;
+    double x;
+} _PyTraceTestPair;
+
+typedef struct {
+    int64_t w[4];
+} _PyTraceTestQuad;
+
+extern int64_t _PyTraceTest_Args7(int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                                  int64_t a4, int64_t a5, int64_t a6);
+extern int64_t _PyTraceTest_Args8(int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                                  int64_t a4, int64_t a5, int64_t a6, int64_t a7);
+extern double _PyTraceTest_Mixed(int64_t a0, double x, int64_t a1, int64_t a2, int64_t a3,
+                                 int64_t a4, int64_t a5, int64_t a6);
+extern int64_t _PyTraceTest_Structs(_PyTraceTestPair p, _PyTraceTestQuad q, int64_t a0,
+                                    int64_t a1, int64_t a2, int64_t a3, int64_t a4,
+                                    int64_t a5);
+
 typedef struct {
     const char *name;       // "val.IntScaled", "leaf.box_i64", "trace.Guard"
     uint8_t lowering;       // _PyTraceLowering
@@ -165,6 +220,9 @@ typedef struct {
      * the copy with its real C signature; the log compiler's fold and
      * evaluation mode call it, never the copy */
     _PyTraceRet (*eval)(const uint64_t *args);
+    /* The C signature of call: the copy's parameters, one per operand,
+     * and _PyTraceRet */
+    _PyTraceCSig csig;
     /* The facts of the row's declared test(...), which its true result
      * proves and a log entry's facts decide: each of an operand, EXACT
      * with its type (the log compiler's fold, the optimizer) */

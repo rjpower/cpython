@@ -100,8 +100,36 @@ const _PyTraceAbi _PyTraceTarget_TailAbi = {
     .stack_align = 16,
 };
 
-#define C_ARG(i) (_PyTraceTarget_CAbi.args[_PyTRACE_GPR][i])
 #define TAIL_ARG(i) (_PyTraceTarget_TailAbi.args[_PyTRACE_GPR][i])
+
+/* The signatures of the runtime helpers the target calls
+ * (pycore_trace.h) */
+/* int _PyTrace_Dealloc(PyObject *op) */
+static const _PyTraceCSig DEALLOC_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR}};
+#ifdef Py_REF_DEBUG
+/* uint64_t _PyTrace_RefDup(uint64_t word) */
+static const _PyTraceCSig REF_DUP_SIG = {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}};
+/* int _PyTrace_RefClose(uint64_t word) */
+static const _PyTraceCSig REF_CLOSE_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0)}};
+#endif
+/* const void *_PyTrace_Exit(PyThreadState *, _PyInterpreterFrame *,
+ *                           _PyCompiledTrace *, uint32_t exit,
+ *                           _PyTraceExitState *) */
+static const _PyTraceCSig EXIT_SIG = {
+    5, 1, {_PyTRACE_CS_PTR},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_PTR}};
+
+static _PyTraceCallArg
+value_arg(_PyTraceLoc loc)
+{
+    return (_PyTraceCallArg){_PyTRACE_SRC_VALUE, loc, 0};
+}
+
+static _PyTraceLoc
+gpr_loc(int reg)
+{
+    return _PyTraceLoc_Reg(_PyTRACE_GPR, reg);
+}
 
 enum {
     CC_O, CC_NO, CC_B, CC_AE, CC_E, CC_NE, CC_BE, CC_A,
@@ -340,6 +368,21 @@ jmp(_PyTraceCodegen *c, int label)
     rel32_to(c, label, 0);
 }
 
+/* test r, r at the width of a call's result part, whose bits above it are
+ * undefined */
+static void
+test_part(_PyTraceCodegen *c, const _PyTraceCPart *p)
+{
+    assert(p->at.where == _PyTRACE_LOC_GPR);
+    int r = p->at.reg;
+    if (p->width == 2) {
+        _PyTraceCodegen_Byte(c, 0x66);
+    }
+    rex(c, p->width == 8, r, 0, r, p->width == 1 && r >= 4);
+    _PyTraceCodegen_Byte(c, p->width == 1 ? 0x84 : 0x85);
+    modrm_rr(c, r, r);
+}
+
 static void
 call_abs(_PyTraceCodegen *c, const void *target)
 {
@@ -425,7 +468,7 @@ use_gpr(_PyTraceCodegen *c, _PyTraceRef v, int scratch)
         return l.reg;
     }
     assert(l.where == _PyTRACE_LOC_SPILL);
-    load(c, scratch, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(l.spill), 8, 0);
+    load(c, scratch, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, l.spill), 8, 0);
     return scratch;
 }
 
@@ -437,7 +480,7 @@ use_xmm(_PyTraceCodegen *c, _PyTraceRef v, int scratch)
         return l.reg;
     }
     assert(l.where == _PyTRACE_LOC_SPILL);
-    MOVSD_LOAD(c, scratch, RSP, _PyTraceCodegen_SpillDisp(l.spill));
+    MOVSD_LOAD(c, scratch, RSP, _PyTraceCodegen_SpillDisp(c, l.spill));
     return scratch;
 }
 
@@ -461,11 +504,25 @@ def_done(_PyTraceCodegen *c, _PyTraceRef k, int reg)
         return;
     }
     if (c->ir->ins[k].rep == _PyTRACE_REP_F64) {
-        MOVSD_STORE(c, reg, RSP, _PyTraceCodegen_SpillDisp(l.spill));
+        MOVSD_STORE(c, reg, RSP, _PyTraceCodegen_SpillDisp(c, l.spill));
     }
     else {
-        store(c, reg, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(l.spill), 8);
+        store(c, reg, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, l.spill), 8);
     }
+}
+
+/* A location in memory: a spill slot, or an outgoing slot of a call */
+static int
+in_memory(_PyTraceLoc l)
+{
+    return l.where == _PyTRACE_LOC_SPILL || l.where == _PyTRACE_LOC_ARG;
+}
+
+static int32_t
+memory_disp(_PyTraceCodegen *c, _PyTraceLoc l)
+{
+    return l.where == _PyTRACE_LOC_ARG ? 8 * (int32_t)l.spill
+                                       : _PyTraceCodegen_SpillDisp(c, l.spill);
 }
 
 void
@@ -485,26 +542,69 @@ _PyTraceTarget_Move(_PyTraceCodegen *c, _PyTraceLoc dst, _PyTraceLoc src, int cl
     }
     if (cls == _PyTRACE_FPR) {
         int s = src.where == _PyTRACE_LOC_FPR ? src.reg : XMM_SCRATCH_A;
-        if (src.where == _PyTRACE_LOC_SPILL) {
-            MOVSD_LOAD(c, s, RSP, _PyTraceCodegen_SpillDisp(src.spill));
+        if (in_memory(src)) {
+            MOVSD_LOAD(c, s, RSP, memory_disp(c, src));
         }
         if (dst.where == _PyTRACE_LOC_FPR) {
             movsd_rr(c, dst.reg, s);
         }
         else {
-            MOVSD_STORE(c, s, RSP, _PyTraceCodegen_SpillDisp(dst.spill));
+            MOVSD_STORE(c, s, RSP, memory_disp(c, dst));
         }
         return;
     }
     int s = src.where == _PyTRACE_LOC_GPR ? src.reg : R10;
-    if (src.where == _PyTRACE_LOC_SPILL) {
-        load(c, s, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(src.spill), 8, 0);
+    if (in_memory(src)) {
+        load(c, s, RSP, NO_INDEX, 1, memory_disp(c, src), 8, 0);
     }
     if (dst.where == _PyTRACE_LOC_GPR) {
         mov_rr(c, dst.reg, s);
     }
     else {
-        store(c, s, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(dst.spill), 8);
+        store(c, s, RSP, NO_INDEX, 1, memory_disp(c, dst), 8);
+    }
+}
+
+void
+_PyTraceTarget_LoadImm(_PyTraceCodegen *c, _PyTraceLoc dst, int64_t imm)
+{
+    if (dst.where == _PyTRACE_LOC_GPR) {
+        mov_imm(c, dst.reg, imm);
+        return;
+    }
+    mov_imm(c, R10, imm);
+    store(c, R10, RSP, NO_INDEX, 1, memory_disp(c, dst), 8);
+}
+
+void
+_PyTraceTarget_StackWord(_PyTraceCodegen *c, _PyTraceLoc dst, int32_t disp, int address)
+{
+    int r = dst.where == _PyTRACE_LOC_GPR ? dst.reg : R10;
+    if (address) {
+        lea(c, r, RSP, NO_INDEX, 1, disp);
+    }
+    else {
+        load(c, r, RSP, NO_INDEX, 1, disp, 8, 0);
+    }
+    if (r == R10) {
+        store(c, R10, RSP, NO_INDEX, 1, memory_disp(c, dst), 8);
+    }
+}
+
+void
+_PyTraceTarget_CopyWords(_PyTraceCodegen *c, uint32_t slot, _PyTraceLoc ptr, int word,
+                         int nwords)
+{
+    int p = R11;
+    if (ptr.where == _PyTRACE_LOC_GPR) {
+        p = ptr.reg;
+    }
+    else {
+        load(c, R11, RSP, NO_INDEX, 1, memory_disp(c, ptr), 8, 0);
+    }
+    for (int w = 0; w < nwords; w++) {
+        load(c, R10, p, NO_INDEX, 1, 8 * (word + w), 8, 0);
+        store(c, R10, RSP, NO_INDEX, 1, 8 * ((int32_t)slot + w), 8);
     }
 }
 
@@ -754,7 +854,7 @@ lower_store_field(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         load(c, old, R10, NO_INDEX, 1, 0, 8, 0);
         store(c, rv, R10, NO_INDEX, 1, 0, a.width);
         if (spilled) {
-            store(c, old, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(l.spill), 8);
+            store(c, old, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, l.spill), 8);
             load(c, old, RSP, NO_INDEX, 1, (int32_t)c->state_off, 8, 0);
         }
         return;
@@ -876,11 +976,15 @@ lower_dup(_PyTraceCodegen *c, _PyTraceRef k, _PyTraceRef v)
 #ifdef Py_REF_DEBUG
         /* v's interval may end here, in a register the call clobbers: the
          * call gives the word back */
-        mov_rr(c, C_ARG(0), dst);
-        call_abs(c, (const void *)_PyTrace_RefDup);
+        _PyTraceCallArg arg = value_arg(gpr_loc(dst));
+        _PyTraceCallLayout layout;
+        if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefDup, &REF_DUP_SIG, &arg,
+                                 &layout) < 0) {
+            return;
+        }
         (void)count_op;
         (void)skip_uncounted;
-        mov_rr(c, dst, RAX);
+        _PyTraceTarget_Move(c, gpr_loc(dst), layout.result[0].at, _PyTRACE_GPR);
 #else
         int done = _PyTraceCodegen_NewLabel(c);
         skip_uncounted(c, count_test_of(c, v), dst, done);
@@ -902,9 +1006,13 @@ lower_close(_PyTraceCodegen *c, const _PyTraceIns *ins, _PyTraceRef v)
         return;
     }
 #ifdef Py_REF_DEBUG
-    mov_rr(c, C_ARG(0), use_gpr(c, v, R10));
-    call_abs(c, (const void *)_PyTrace_RefClose);
-    rr(c, 0x85, RAX, RAX);
+    _PyTraceCallArg arg = value_arg(c->loc[v]);
+    _PyTraceCallLayout layout;
+    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefClose, &REF_CLOSE_SIG, &arg,
+                             &layout) < 0) {
+        return;
+    }
+    test_part(c, &layout.result[0]);
     jcc(c, CC_NE, c->exits[e].label);
 #else
     int r = use_gpr(c, v, R10);
@@ -926,18 +1034,21 @@ void
 _PyTraceTarget_ColdClose(_PyTraceCodegen *c, const _PyTraceColdClose *cc)
 {
     _PyTraceCodegen_Bind(c, cc->label);
-    if (cc->reg == R10) {
-        /* A spilled object, loaded in r10: r10 survives no call */
-        mov_rr(c, R11, R10);
-    }
     save_caller_saved(c, 0);
-    mov_rr(c, C_ARG(0), cc->reg == R10 ? R11 : cc->reg);
-    call_abs(c, (const void *)_PyTrace_Dealloc);
-    mov_rr(c, R11, RAX);
+    /* The object is in its register, or in r10 when it is spilled */
+    _PyTraceCallArg arg = value_arg(gpr_loc(cc->reg));
+    _PyTraceCallLayout layout;
+    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_Dealloc, &DEALLOC_SIG, &arg,
+                             &layout) < 0) {
+        return;
+    }
+    /* Whether the finalizer queue has entries, kept in r11 while the
+     * registers come back */
+    _PyTraceCPart pending = layout.result[0];
+    _PyTraceTarget_Move(c, gpr_loc(R11), pending.at, _PyTRACE_GPR);
+    pending.at = gpr_loc(R11);
     save_caller_saved(c, 1);
-    rex(c, 0, R11, 0, R11, 0);
-    _PyTraceCodegen_Byte(c, 0x85);
-    modrm_rr(c, R11, R11);                    // test r11d, r11d
+    test_part(c, &pending);
     jcc(c, CC_NE, c->exits[cc->exit].label);
     jmp(c, cc->back);
 }
@@ -957,21 +1068,12 @@ _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn)
 }
 
 void
-_PyTraceTarget_Outcome(_PyTraceCodegen *c, int64_t ncase, uint32_t others, int exit)
+_PyTraceTarget_Outcome(_PyTraceCodegen *c, const _PyTraceCPart *subject, int64_t ncase,
+                       int taken, int label)
 {
-    alu_imm(c, 7, RAX, (int32_t)ncase);  // cmp rax, case
-    if (others == 0) {
-        jcc(c, CC_NE, exit);
-        return;
-    }
-    int hit = _PyTraceCodegen_NewLabel(c);
-    jcc(c, CC_E, hit);
-    mov_rr(c, C_ARG(0), RAX);
-    mov_rr(c, C_ARG(1), RDX);
-    mov_imm(c, C_ARG(2), others);
-    call_abs(c, (const void *)_PyTrace_DropPayload);
-    jmp(c, exit);
-    _PyTraceCodegen_Bind(c, hit);
+    assert(subject->at.where == _PyTRACE_LOC_GPR && subject->width == 8);
+    alu_imm(c, 7, subject->at.reg, (int32_t)ncase);  // cmp r, case
+    jcc(c, taken ? CC_E : CC_NE, label);
 }
 
 /* r11 = the pointer of frame i of snapshot s: the root's is the trace's
@@ -980,7 +1082,7 @@ static void
 load_snap_frame(_PyTraceCodegen *c, const _PyTraceSnap *s, uint32_t i)
 {
     if (i == 0) {
-        load(c, R11, RSP, NO_INDEX, 1, _PyTRACE_FRAME_FRAME, 8, 0);
+        load(c, R11, RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8, 0);
         return;
     }
     int r = use_gpr(c, c->ir->frames[s->frames + i].frame, R11);
@@ -1047,7 +1149,7 @@ lower_const(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         /* mov qword [rsp + slot], simm32 */
         rex(c, 1, 0, 0, RSP, 0);
         _PyTraceCodegen_Byte(c, 0xC7);
-        mem(c, 0, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(l.spill));
+        mem(c, 0, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, l.spill));
         imm32(c, (int32_t)value);
         return;
     }
@@ -1106,13 +1208,13 @@ bool_join(_PyTraceCodegen *c, _PyTraceRef k, int no)
     else {
         rex(c, 1, 0, 0, RSP, 0);
         _PyTraceCodegen_Byte(c, 0xC7);
-        mem(c, 0, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(l.spill));
+        mem(c, 0, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, l.spill));
         imm32(c, 1);
         jmp(c, done);
         _PyTraceCodegen_Bind(c, no);
         rex(c, 1, 0, 0, RSP, 0);
         _PyTraceCodegen_Byte(c, 0xC7);
-        mem(c, 0, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(l.spill));
+        mem(c, 0, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, l.spill));
         imm32(c, 0);
     }
     _PyTraceCodegen_Bind(c, done);
@@ -1792,13 +1894,14 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
         case _PyTRACE_OP_trace_Frame: {
             int dst = def_reg(c, k);
             load(c, dst, RSP, NO_INDEX, 1,
-                 ins->op == _PyTRACE_OP_trace_Thread ? _PyTRACE_FRAME_TSTATE
-                                                     : _PyTRACE_FRAME_FRAME, 8, 0);
+                 _PyTraceCodegen_FrameDisp(c, ins->op == _PyTRACE_OP_trace_Thread
+                                              ? _PyTRACE_FRAME_TSTATE : _PyTRACE_FRAME_FRAME),
+                 8, 0);
             def_done(c, k, dst);
             return;
         }
         case _PyTRACE_OP_trace_Arg:
-            load(c, R11, RSP, NO_INDEX, 1, _PyTRACE_FRAME_TSTATE, 8, 0);
+            load(c, R11, RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
             if (ins->rep == _PyTRACE_REP_F64) {
                 int x = def_reg(c, k);
                 MOVSD_LOAD(c, x, R11, (int32_t)(8 * _PyTraceV_trace_Arg_of(ir, k).index));
@@ -1813,7 +1916,7 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
             return;
         case _PyTRACE_OP_trace_Result: {
             _PyTraceV_trace_Result v = _PyTraceV_trace_Result_of(ir, k);
-            load(c, R11, RSP, NO_INDEX, 1, _PyTRACE_FRAME_FRAME, 8, 0);
+            load(c, R11, RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8, 0);
             if (ir->ins[v.value].rep == _PyTRACE_REP_F64) {
                 MOVSD_STORE(c, use_xmm(c, v.value, XMM_SCRATCH_A), R11, (int32_t)(8 * v.index));
             }
@@ -1859,7 +1962,7 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
                 return;
             }
             _PyTraceTarget_StressCheck(c, e);
-            load(c, R11, RSP, NO_INDEX, 1, _PyTRACE_FRAME_TSTATE, 8, 0);
+            load(c, R11, RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
             /* test qword [r11 + eval_breaker], events mask */
             rex(c, 1, 0, 0, R11, 0);
             _PyTraceCodegen_Byte(c, 0xF7);
@@ -1885,7 +1988,7 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
         case _PyTRACE_OP_trace_CStackOk: {
             /* rsp - RESIDUAL_STACK > the thread's soft limit: a residual
                call's activation has room (_Py_ReachedRecursionLimit) */
-            load(c, R11, RSP, NO_INDEX, 1, _PyTRACE_FRAME_TSTATE, 8, 0);
+            load(c, R11, RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
             lea(c, R10, RSP, NO_INDEX, 1, -RESIDUAL_STACK);
             rex(c, 1, R10, 0, R11, 0);
             _PyTraceCodegen_Byte(c, 0x3B);      // cmp r10, [r11 + c_stack_soft_limit]
@@ -2079,8 +2182,8 @@ _PyTraceTarget_Prologue(_PyTraceCodegen *c)
         (uint32_t)(_PyTRACE_TARGET_ENTRY_BYTES + 8 * c->npushes + c->frame_size));
     /* The entry's first two arguments: tstate and frame, or in and out */
     const uint8_t *args = _PyTraceCodegen_EntryAbi(c)->args[_PyTRACE_GPR];
-    store(c, args[0], RSP, NO_INDEX, 1, _PyTRACE_FRAME_TSTATE, 8);
-    store(c, args[1], RSP, NO_INDEX, 1, _PyTRACE_FRAME_FRAME, 8);
+    store(c, args[0], RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8);
+    store(c, args[1], RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8);
 }
 
 /* Restore rsp and the saved registers; the caller then returns or jumps.
@@ -2111,7 +2214,7 @@ _PyTraceTarget_ExitStub(_PyTraceCodegen *c, int exit, int handler)
 {
     /* mov dword [rsp + FRAME_EXIT], exit */
     _PyTraceCodegen_Byte(c, 0xC7);
-    mem(c, 0, RSP, NO_INDEX, 1, _PyTRACE_FRAME_EXIT);
+    mem(c, 0, RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_EXIT));
     imm32(c, exit);
     jmp(c, handler);
 }
@@ -2123,7 +2226,7 @@ void
 _PyTraceTarget_ExitHandler(_PyTraceCodegen *c)
 {
     if (c->kernel) {
-        load(c, RAX, RSP, NO_INDEX, 1, _PyTRACE_FRAME_EXIT, 4, 0);
+        load(c, RAX, RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_EXIT), 4, 0);
         alu_imm(c, 0, RAX, 1);
         epilogue(c);
         _PyTraceCodegen_Byte(c, 0xC3);
@@ -2141,25 +2244,35 @@ _PyTraceTarget_ExitHandler(_PyTraceCodegen *c)
     for (int x = 0; x < _PyTRACE_TARGET_NFPR; x++) {
         MOVSD_STORE(c, x, RSP, fpr + 8 * x);
     }
-    lea(c, R11, RSP, NO_INDEX, 1, _PyTRACE_FRAME_SPILLS);
+    lea(c, R11, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, 0));
     store(c, R11, RSP, NO_INDEX, 1, state + (int32_t)offsetof(_PyTraceExitState, spills), 8);
-    load(c, C_ARG(0), RSP, NO_INDEX, 1, _PyTRACE_FRAME_TSTATE, 8, 0);
-    load(c, C_ARG(1), RSP, NO_INDEX, 1, _PyTRACE_FRAME_FRAME, 8, 0);
-    mov_imm(c, C_ARG(2), (int64_t)(uintptr_t)c->trace);
-    load(c, C_ARG(3), RSP, NO_INDEX, 1, _PyTRACE_FRAME_EXIT, 4, 0);
-    lea(c, C_ARG(4), RSP, NO_INDEX, 1, state);
-    call_abs(c, (const void *)_PyTrace_Exit);
+    _PyTraceCallArg args[5] = {
+        {_PyTRACE_SRC_STACK, {0}, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE)},
+        {_PyTRACE_SRC_STACK, {0}, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME)},
+        {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)c->trace},
+        {_PyTRACE_SRC_STACK, {0}, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_EXIT)},
+        {_PyTRACE_SRC_STACK_ADDR, {0}, state},
+    };
+    _PyTraceCallLayout layout;
+    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_Exit, &EXIT_SIG, args, &layout) < 0) {
+        return;
+    }
+    int target = layout.result[0].at.reg;
+    for (int i = 0; i < _PyTraceTarget_TailAbi.nargs[_PyTRACE_GPR]; i++) {
+        assert(TAIL_ARG(i) != target);
+    }
     load(c, TAIL_ARG(1), RSP, NO_INDEX, 1,
          state + (int32_t)offsetof(_PyTraceExitState, out_frame), 8, 0);
     load(c, TAIL_ARG(2), RSP, NO_INDEX, 1,
          state + (int32_t)offsetof(_PyTraceExitState, out_next), 8, 0);
     load(c, TAIL_ARG(3), RSP, NO_INDEX, 1,
          state + (int32_t)offsetof(_PyTraceExitState, out_word), 8, 0);
-    load(c, TAIL_ARG(0), RSP, NO_INDEX, 1, _PyTRACE_FRAME_TSTATE, 8, 0);
+    load(c, TAIL_ARG(0), RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
     epilogue(c);
-    /* jmp rax: the code _PyTrace_Exit() returned */
+    /* jmp to the code _PyTrace_Exit() returned */
+    rex(c, 0, 0, 0, target, 0);
     _PyTraceCodegen_Byte(c, 0xFF);
-    modrm_rr(c, 4, _PyTraceTarget_CAbi.results[_PyTRACE_GPR][0]);
+    modrm_rr(c, 4, target);
     cfi(c, _PyTRACE_CFI_RESTORE, 0, 0);
 }
 

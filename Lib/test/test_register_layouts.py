@@ -774,7 +774,7 @@ class FeedbackEntryTests(unittest.TestCase):
         cls.program = program
 
     def signature(self, row: str) -> list[str]:
-        return rop_cgen.row_signature(self.program.externs[row], self.program.layouts)[1]
+        return rop_cgen.c_signature(self.program.externs[row], self.program.layouts)[1]
 
     def test_a_feedback_write_row_gets_a_mutable_entry(self):
         self.assertIn("_PyFbCall *", self.signature("fb.RecordCallTarget"))

@@ -710,6 +710,98 @@ _PyTraceB_trace_Return(void)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_Return, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
 }
 
+typedef struct { _PyTraceRef a0; _PyTraceRef a1; _PyTraceRef a2; _PyTraceRef a3; _PyTraceRef a4; _PyTraceRef a5; _PyTraceRef a6; } _PyTraceV_trace_TestArgs7;
+static inline _PyTraceV_trace_TestArgs7
+_PyTraceV_trace_TestArgs7_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_trace_TestArgs7, 7, 7);
+    return (_PyTraceV_trace_TestArgs7){x[0], x[1], x[2], x[3], x[4], x[5], x[6]};
+}
+static inline _PyTraceV_trace_TestArgs7
+_PyTraceV_trace_TestArgs7_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_trace_TestArgs7_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_trace_TestArgs7
+_PyTraceV_trace_TestArgs7_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_trace_TestArgs7_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_trace_TestArgs7(_PyTraceRef a0, _PyTraceRef a1, _PyTraceRef a2, _PyTraceRef a3, _PyTraceRef a4, _PyTraceRef a5, _PyTraceRef a6)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_TestArgs7, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 7}, .args = {a0, a1, a2, a3, a4, a5, a6}};
+}
+
+typedef struct { _PyTraceRef a0; _PyTraceRef a1; _PyTraceRef a2; _PyTraceRef a3; _PyTraceRef a4; _PyTraceRef a5; _PyTraceRef a6; _PyTraceRef a7; } _PyTraceV_trace_TestArgs8;
+static inline _PyTraceV_trace_TestArgs8
+_PyTraceV_trace_TestArgs8_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_trace_TestArgs8, 8, 8);
+    return (_PyTraceV_trace_TestArgs8){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
+}
+static inline _PyTraceV_trace_TestArgs8
+_PyTraceV_trace_TestArgs8_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_trace_TestArgs8_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_trace_TestArgs8
+_PyTraceV_trace_TestArgs8_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_trace_TestArgs8_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_trace_TestArgs8(_PyTraceRef a0, _PyTraceRef a1, _PyTraceRef a2, _PyTraceRef a3, _PyTraceRef a4, _PyTraceRef a5, _PyTraceRef a6, _PyTraceRef a7)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_TestArgs8, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 8}, .args = {a0, a1, a2, a3, a4, a5, a6, a7}};
+}
+
+typedef struct { _PyTraceRef a0; _PyTraceRef x; _PyTraceRef a1; _PyTraceRef a2; _PyTraceRef a3; _PyTraceRef a4; _PyTraceRef a5; _PyTraceRef a6; } _PyTraceV_trace_TestMixed;
+static inline _PyTraceV_trace_TestMixed
+_PyTraceV_trace_TestMixed_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_trace_TestMixed, 8, 8);
+    return (_PyTraceV_trace_TestMixed){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
+}
+static inline _PyTraceV_trace_TestMixed
+_PyTraceV_trace_TestMixed_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_trace_TestMixed_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_trace_TestMixed
+_PyTraceV_trace_TestMixed_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_trace_TestMixed_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_trace_TestMixed(_PyTraceRef a0, _PyTraceRef x, _PyTraceRef a1, _PyTraceRef a2, _PyTraceRef a3, _PyTraceRef a4, _PyTraceRef a5, _PyTraceRef a6)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_TestMixed, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 8}, .args = {a0, x, a1, a2, a3, a4, a5, a6}};
+}
+
+typedef struct { _PyTraceRef pair; _PyTraceRef quad; _PyTraceRef a0; _PyTraceRef a1; _PyTraceRef a2; _PyTraceRef a3; _PyTraceRef a4; _PyTraceRef a5; } _PyTraceV_trace_TestStructs;
+static inline _PyTraceV_trace_TestStructs
+_PyTraceV_trace_TestStructs_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_trace_TestStructs, 8, 8);
+    return (_PyTraceV_trace_TestStructs){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
+}
+static inline _PyTraceV_trace_TestStructs
+_PyTraceV_trace_TestStructs_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_trace_TestStructs_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_trace_TestStructs
+_PyTraceV_trace_TestStructs_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_trace_TestStructs_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_trace_TestStructs(_PyTraceRef pair, _PyTraceRef quad, _PyTraceRef a0, _PyTraceRef a1, _PyTraceRef a2, _PyTraceRef a3, _PyTraceRef a4, _PyTraceRef a5)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_TestStructs, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 8}, .args = {pair, quad, a0, a1, a2, a3, a4, a5}};
+}
+
 typedef struct { _PyTraceRef a; _PyTraceRef b; int64_t ncase; } _PyTraceV_arith_AddChecked;
 static inline _PyTraceV_arith_AddChecked
 _PyTraceV_arith_AddChecked_from(const _PyTraceIns *ins, const _PyTraceRef *x)

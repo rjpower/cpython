@@ -38,6 +38,7 @@
 #include "pycore_rop_metadata.h"    // _PyRop_Arms
 #include "pycore_trace.h"
 #include "pycore_trace_pass.h"      // _PyTraceFold_CallRow()
+#include "pycore_trace_target.h"    // _PyTraceAbi_Classify()
 #include "pycore_trace_zone.h"
 #include "pycore_value.h"           // PyValue_AsObject()
 
@@ -1053,6 +1054,135 @@ trace_eval_row(PyObject *module, PyObject *args)
     return res;
 }
 
+/* A scalar of a C signature from ("int", width, signed), ("ptr",), ("f64",)
+   or ("agg", size, f64_words) */
+static int
+c_scalar(PyObject *spec, _PyTraceCScalar *out)
+{
+    const char *kind;
+    int a = 0, b = 0;
+    if (!PyArg_ParseTuple(spec, "s|ii", &kind, &a, &b)) {
+        return -1;
+    }
+    if (strcmp(kind, "int") == 0) {
+        *out = (_PyTraceCScalar)_PyTRACE_CS_INT((uint8_t)a, (uint8_t)b);
+    }
+    else if (strcmp(kind, "ptr") == 0) {
+        *out = (_PyTraceCScalar)_PyTRACE_CS_PTR;
+    }
+    else if (strcmp(kind, "f64") == 0) {
+        *out = (_PyTraceCScalar)_PyTRACE_CS_F64;
+    }
+    else if (strcmp(kind, "agg") == 0) {
+        *out = (_PyTraceCScalar)_PyTRACE_CS_AGG((uint16_t)a, (uint8_t)b);
+    }
+    else {
+        PyErr_Format(PyExc_ValueError, "unknown C kind %s", kind);
+        return -1;
+    }
+    return 0;
+}
+
+static int
+c_scalars(PyObject *seq, _PyTraceCScalar *out, int max, uint8_t *n)
+{
+    Py_ssize_t len = PySequence_Size(seq);
+    if (len < 0) {
+        return -1;
+    }
+    if (len > max) {
+        PyErr_Format(PyExc_ValueError, "more than %d C scalars", max);
+        return -1;
+    }
+    for (Py_ssize_t i = 0; i < len; i++) {
+        PyObject *item = PySequence_GetItem(seq, i);
+        if (item == NULL) {
+            return -1;
+        }
+        int r = c_scalar(item, &out[i]);
+        Py_DECREF(item);
+        if (r < 0) {
+            return -1;
+        }
+    }
+    *n = (uint8_t)len;
+    return 0;
+}
+
+/* A part of a layout: (where, register or slot, class, argument, word,
+   words); where is "gpr", "fpr", "stack" or "memory" (a result written
+   through the caller's pointer) */
+static PyObject *
+c_part(const _PyTraceCPart *p)
+{
+    static const char *const WHERE[] = {"memory", "gpr", "fpr", "spill", "stack"};
+    int n = p->at.where == _PyTRACE_LOC_ARG ? p->at.spill : p->at.reg;
+    return Py_BuildValue("(siiiii)", WHERE[p->at.where], n, (int)p->cls, (int)p->arg,
+                         (int)p->word, (int)p->words);
+}
+
+/* trace_abi_classify(spec) -> {"args": parts, "result": parts, "memory":
+   bool, "slots": n, "stack_bytes": n} or None if the C convention cannot
+   pass it.  spec: an op's name, for the C signature of what the backend
+   calls (its copy), or (args, result), each a sequence of C scalars */
+static PyObject *
+trace_abi_classify(PyObject *module, PyObject *spec)
+{
+    _PyTraceCSig sig = {0};
+    if (PyUnicode_Check(spec)) {
+        const char *name = PyUnicode_AsUTF8(spec);
+        if (name == NULL) {
+            return NULL;
+        }
+        int op = _PyTrace_OpNamed(name);
+        if (op < 0) {
+            PyErr_Format(PyExc_ValueError, "no op %s", name);
+            return NULL;
+        }
+        sig = _PyTrace_Ops[op].csig;
+    }
+    else {
+        PyObject *args, *result;
+        if (!PyArg_ParseTuple(spec, "OO", &args, &result) ||
+            c_scalars(args, sig.args, _PyTRACE_MAX_C_ARGS, &sig.nargs) < 0 ||
+            c_scalars(result, sig.result, 3, &sig.nresult) < 0) {
+            return NULL;
+        }
+    }
+    _PyTraceCallLayout layout;
+    if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, &sig, &layout) < 0) {
+        Py_RETURN_NONE;
+    }
+    PyObject *args = PyTuple_New(layout.nparts);
+    PyObject *result = PyTuple_New(layout.nresult);
+    if (args == NULL || result == NULL) {
+        Py_XDECREF(args);
+        Py_XDECREF(result);
+        return NULL;
+    }
+    for (int i = 0; i < layout.nparts; i++) {
+        PyObject *part = c_part(&layout.args[i]);
+        if (part == NULL) {
+            Py_DECREF(args);
+            Py_DECREF(result);
+            return NULL;
+        }
+        PyTuple_SET_ITEM(args, i, part);
+    }
+    for (int i = 0; i < layout.nresult; i++) {
+        PyObject *part = c_part(&layout.result[i]);
+        if (part == NULL) {
+            Py_DECREF(args);
+            Py_DECREF(result);
+            return NULL;
+        }
+        PyTuple_SET_ITEM(result, i, part);
+    }
+    return Py_BuildValue("{sNsNsOsisi}", "args", args, "result", result,
+                         "memory", layout.result_in_memory ? Py_True : Py_False,
+                         "slots", (int)layout.nslots, "stack_bytes", (int)layout.stack_bytes);
+}
+
 /* trace_stress_mode() -> the stress mode's name */
 static PyObject *
 trace_stress_mode(PyObject *module, PyObject *Py_UNUSED(ignored))
@@ -1078,6 +1208,7 @@ static PyMethodDef test_methods[] = {
     {"trace_word_object", trace_word_object, METH_O},
     {"trace_eval_row", trace_eval_row, METH_VARARGS},
     {"trace_stress_mode", trace_stress_mode, METH_NOARGS},
+    {"trace_abi_classify", trace_abi_classify, METH_O},
     {NULL},
 };
 

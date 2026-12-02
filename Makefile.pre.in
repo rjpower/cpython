@@ -538,6 +538,7 @@ PYTHON_OBJS=	\
 		Python/structmember.o \
 		Python/symtable.o \
 		Python/sysmodule.o \
+		Python/trace_abi.o \
 		Python/trace_alloc.o \
 		Python/trace_backend.o \
 		Python/trace_compile.o \

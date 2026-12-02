@@ -597,7 +597,10 @@ typedef struct {
     uint16_t spill;         // spill slot
 } _PyTraceLoc;
 
-enum { _PyTRACE_LOC_NONE, _PyTRACE_LOC_GPR, _PyTRACE_LOC_FPR, _PyTRACE_LOC_SPILL };
+/* _PyTRACE_LOC_ARG is a call layout's slot of the outgoing area, [sp + 8 *
+ * spill] at the call (pycore_trace_target.h); no value or exit has one */
+enum { _PyTRACE_LOC_NONE, _PyTRACE_LOC_GPR, _PyTRACE_LOC_FPR, _PyTRACE_LOC_SPILL,
+       _PyTRACE_LOC_ARG };
 
 /* A dirty home an exit writes */
 typedef struct {

@@ -1700,7 +1700,9 @@ def add_alloc_edges(c: Checker) -> None:
         for span, message in errors:
             c.report(span, name, message)
         c.macros[name] = replace(m, graph=graph)
-        if (allocation_only(m.contract)
+        # A free-threaded body has the contract of the macro; it may leave
+        # the allocation to the generic path
+        if (allocation_only(m.contract) and m.build is not Build.free_threaded
                 and not rop_alloc.has_implicit_edge(graph)):
             c.report(m.contract.span, name, f"{name} declares allocates, but nothing in "
                      "its body can fail to allocate")

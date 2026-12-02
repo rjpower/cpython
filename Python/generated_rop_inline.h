@@ -122,6 +122,18 @@ static_assert(sizeof(((_PyListIterObject *)0)->it_seq) == sizeof(PyListObject *)
               "layout ListIter.seq: _PyListIterObject.it_seq is not the size of PyListObject *");
 static_assert(_Generic(((_PyListIterObject *)0)->it_seq, PyListObject *: 1, const PyListObject *: 1, default: 0),
               "layout ListIter.seq: _PyListIterObject.it_seq is not PyListObject *");
+static_assert(sizeof(((_PyListIterObject *)0)->it_index) == sizeof(Py_ssize_t),
+              "layout ListIter.index: _PyListIterObject.it_index is not the size of Py_ssize_t");
+static_assert(_Generic(((_PyListIterObject *)0)->it_index, Py_ssize_t: 1, default: 0),
+              "layout ListIter.index: _PyListIterObject.it_index is not Py_ssize_t");
+static_assert(sizeof(((enumobject *)0)->en_index) == sizeof(int64_t),
+              "layout Enumerate.index: enumobject.en_index is not the size of int64_t");
+static_assert(_Generic(((enumobject *)0)->en_index, int64_t: 1, default: 0),
+              "layout Enumerate.index: enumobject.en_index is not int64_t");
+static_assert(sizeof(((enumobject *)0)->en_sit) == sizeof(PyObject *),
+              "layout Enumerate.sit: enumobject.en_sit is not the size of PyObject *");
+static_assert(_Generic(((enumobject *)0)->en_sit, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout Enumerate.sit: enumobject.en_sit is not PyObject *");
 static_assert(sizeof(((_PyTupleIterObject *)0)->it_seq) == sizeof(PyTupleObject *),
               "layout TupleIter.seq: _PyTupleIterObject.it_seq is not the size of PyTupleObject *");
 static_assert(_Generic(((_PyTupleIterObject *)0)->it_seq, PyTupleObject *: 1, const PyTupleObject *: 1, default: 0),
@@ -471,7 +483,6 @@ static Py_ALWAYS_INLINE int _PyRop_UnpackIterable(PyValueBorrow, Py_ssize_t, _Py
 static Py_ALWAYS_INLINE _PyRopItems _PyRop_TupleItemsHeld(PyValueBorrow, Py_ssize_t);
 static Py_ALWAYS_INLINE int _PyRop_ListCopyItems(PyValueBorrow, Py_ssize_t, _PyRopItems *);
 static Py_ALWAYS_INLINE int _PyRop_UnpackStar(PyValueBorrow, uint16_t, _PyRopItems *);
-static Py_ALWAYS_INLINE _PyStatusValue _PyRop_EnumerateListStep(PyValueBorrow);
 static Py_ALWAYS_INLINE PyValue PyValue_FromDouble(double);
 #ifdef __clang__
 #pragma clang diagnostic pop

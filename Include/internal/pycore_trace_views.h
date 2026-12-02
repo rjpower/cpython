@@ -5444,29 +5444,6 @@ _PyTraceB_obj_SlotStep(_PyTraceRef t, _PyTraceRef f, _PyTraceRef it, int64_t nca
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_SlotStep, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, it}};
 }
 
-typedef struct { _PyTraceRef it; int64_t ncase; } _PyTraceV_obj_EnumerateListStep;
-static inline _PyTraceV_obj_EnumerateListStep
-_PyTraceV_obj_EnumerateListStep_from(const _PyTraceIns *ins, const _PyTraceRef *x)
-{
-    _PyTraceView_Check(ins, _PyTRACE_OP_obj_EnumerateListStep, 1, 1);
-    return (_PyTraceV_obj_EnumerateListStep){x[0], ins->imm};
-}
-static inline _PyTraceV_obj_EnumerateListStep
-_PyTraceV_obj_EnumerateListStep_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
-{
-    return _PyTraceV_obj_EnumerateListStep_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyTraceV_obj_EnumerateListStep
-_PyTraceV_obj_EnumerateListStep_of(const _PyTraceIR *ir, uint32_t k)
-{
-    return _PyTraceV_obj_EnumerateListStep_in(ir, &ir->ins[k]);
-}
-static inline _PyTraceNode
-_PyTraceB_obj_EnumerateListStep(_PyTraceRef it, int64_t ncase)
-{
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_EnumerateListStep, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {it}};
-}
-
 typedef struct { _PyTraceRef v; int64_t ncase; } _PyTraceV_obj_ValidateGenMethod;
 static inline _PyTraceV_obj_ValidateGenMethod
 _PyTraceV_obj_ValidateGenMethod_from(const _PyTraceIns *ins, const _PyTraceRef *x)

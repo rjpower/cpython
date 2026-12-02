@@ -15,6 +15,7 @@
 #include "pycore_long.h"
 #include "pycore_object.h"
 #include "pycore_pystate.h"
+#include "pycore_enumobject.h"
 #include "pycore_range.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_rop_rows.h"

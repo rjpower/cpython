@@ -711,7 +711,7 @@ CALLED = (
     'call.IsDescriptorNoargs', 'call.IsDescriptorO', 'call.NotPyCallableEx',
     'call.NotPythonCallable', 'call.PyCallableEx', 'frame.GoesBack', 'obj.CompactAsciiStr',
     'obj.DictAssignSlot', 'obj.DictFirstProbe', 'obj.DictSubscriptSlot',
-    'obj.EnumerateListStep', 'obj.ExactAnyDict', 'obj.ExactAnySet',
+    'obj.ExactAnyDict', 'obj.ExactAnySet',
     'obj.ExactGeneratorIter', 'obj.ExactRangeIter', 'obj.ExactSequence',
     'obj.GeneratorReceiver', 'obj.HasIternextValue', 'obj.IterByIndex', 'obj.IterSelf',
     'obj.StrInBounds', 'obj.SuperBuiltinReady', 'val.ExactInt', 'val.InlineIntKey',

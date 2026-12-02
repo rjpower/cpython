@@ -2,11 +2,11 @@
 
 #include "Python.h"
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
+#include "pycore_enumobject.h"    // enumobject
 #include "pycore_long.h"          // _PyLong_GetOne()
 #include "pycore_long_value.h"    // _PyValue_IntAsSsize_t()
 #include "pycore_modsupport.h"    // _PyArg_NoKwnames()
 #include "pycore_object.h"        // _PyObject_GC_TRACK()
-#include "pycore_rop_rows.h"      // _PyEnum_IteratesList()
 #include "pycore_unicodeobject.h" // _PyUnicode_EqualToASCIIString
 #include "pycore_tuple.h"         // _PyTuple_Recycle()
 #include "pycore_value.h"         // PyValue_XCLOSE()
@@ -26,15 +26,6 @@ class enumerate "enumobject *" "&PyEnum_Type"
 class reversed "reversedobject *" "&PyReversed_Type"
 [clinic start generated code]*/
 /*[clinic end generated code: output=da39a3ee5e6b4b0d input=d2dfdf1a88c88975]*/
-
-typedef struct {
-    PyObject_HEAD
-    Py_ssize_t en_index;           /* current index of enumeration */
-    PyObject* en_sit;              /* secondary iterator of enumeration */
-    PyObject* en_result;           /* result tuple  */
-    PyObject* en_longindex;        /* index for sequences >= PY_SSIZE_T_MAX */
-    PyObject* one;                 /* borrowed reference */
-} enumobject;
 
 #define _enumobject_CAST(op)    ((enumobject *)(op))
 
@@ -272,13 +263,6 @@ done:
 }
 
 _Py_VALUE_THUNK_ITERNEXT(enum_next, enum_next_value)
-
-int
-_PyEnum_IteratesList(PyObject *op)
-{
-    assert(Py_IS_TYPE(op, &PyEnum_Type));
-    return Py_IS_TYPE(_enumobject_CAST(op)->en_sit, &PyListIter_Type);
-}
 
 static PyObject *
 enum_reduce(PyObject *op, PyObject *Py_UNUSED(ignored))

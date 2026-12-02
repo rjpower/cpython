@@ -115,8 +115,19 @@ layout Tuple : Object c PyTupleObject exact(tuple) dealloc owns(items) alloc(_Py
   items: Inline<Array<V>> init c ob_item;
 }
 
+// The list is NULL once the iterator is exhausted; the index is the next
+// item's
 layout ListIter : Object c _PyListIterObject exact(list_iterator) dealloc owns(seq) {
   seq: Own<Ptr<List>> mutable c it_seq;
+  index: Size mutable c it_index;
+}
+
+// An enumerate steps the iterator in sit and counts from index; en_result,
+// the pair that its C step recycles, and en_longindex, the count past
+// PY_SSIZE_T_MAX, are the C step's alone
+layout Enumerate : Object c enumobject exact(enumerate) dealloc custom(enum_dealloc) {
+  index: I64 mutable c en_index;
+  sit: Ptr<Object> init c en_sit;
 }
 
 layout TupleIter : Object c _PyTupleIterObject exact(tuple_iterator) dealloc owns(seq) {

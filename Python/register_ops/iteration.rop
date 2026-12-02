@@ -428,28 +428,96 @@ extern obj.SlotStep(%t: Thread, %f: Frame, %it: B)
     review: "FI. _PyForIter_VirtualIteratorNextInline, the value-slot branch.",
     contract: "item: a new owner of the item; end: the completion value; err: set.");
 
-// The step of an enumerate over a list iterator, the loop of
-// `for i, x in enumerate(a_list)`: the list iterator's step and the
-// (index, item) pair, which is the enumerate's own tuple again when nothing
-// else holds it.  other() for any other iterator, and at the end, both of
-// which leave the step to obj.SlotStep: nothing changes there, and an
-// exhausted list iterator ends again.  It runs no Python: the pair's old
-// items and the spent list close with their finalizers queued for the next
-// drain point.
-extern obj.EnumerateListStep(%it: B)
-  cases(item(%v: O), other(), cold err(%e: Err))
-  effects(reads(List.size, List.items, Tuple.items), writes(Tuple.items), allocates,
-      releases(nodrain), raises)
-  requires(val.IsObject(it))
-  c _PyRop_EnumerateListStep as status_optional inline
-  evidence(
-    review: "FI. enumobject.c enum_next_value over listiter_next_value, for an exact enumerate"
-            "whose en_sit is an exact list iterator (_PyEnum_IteratesList): an int index, a"
-            "tuple made or recycled (_PyTuple_Recycle writes its items), PyValue_XCLOSE of the"
-            "displaced owners and Py_DECREF of the spent list, which queue finalizers and run"
-            "none (pycore_finalizer_queue.h).  Its only error is MemoryError.",
-    contract: "item: a new owner of the pair; other: nothing done, or the end; err: MemoryError"
-              "set.");
+// An exact enumerate (the type's own object, with en_sit)
+macro obj.ExactEnumerate(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(v, enumerate)) decides
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject enumerate : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
+// An object that is exactly a list iterator (an enumerate's en_sit)
+macro obj.ExactListIterObject(%o: Obj<Object>)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(o, list_iterator)) decides
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject list_iterator : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+}
+
+// The step of an exact enumerate over an exact list iterator, the loop of
+// `for i, x in enumerate(a_list)`: the list iterator's step and a new
+// (index, item) pair.  other() leaves what is not this step to
+// obj.SlotStep, which also ends the loop: an exhausted list iterator, a
+// count past int51 or PY_SSIZE_T_MAX.  It writes the two counts only when it
+// gives the pair, after its one failure, the allocation.  The enumerate's own
+// recycled pair is not used: a trace that unpacks the pair at once needs no
+// tuple (Python/trace_sink.c), and the interpreter makes one as the list
+// iterator would.
+macro obj.EnumerateListStep(%it: B)
+  cases(item(%pair: O), cold other())
+  effects(reads(Object.type, Enumerate.index, Enumerate.sit, ListIter.seq, ListIter.index, List.size,
+      List.items), writes(Enumerate.index, ListIter.index, GcLinks.*), allocates)
+  feedback()
+  requires(obj.IsExact(it, enumerate))
+gil {
+^entry:
+  %e = obj.As %it, Enumerate : Obj<Enumerate>
+  %sit = obj.LoadField %e, Enumerate.sit : Obj<Object>
+  %exact_list_iter = obj.ExactListIterObject %sit : Bool
+  cf.Branch %exact_list_iter -> ^Iter, cold ^Other
+^Iter:
+  %li = obj.As %sit, ListIter : Obj<ListIter>
+  %seq = obj.LoadField %li, ListIter.seq : Obj<List>
+  %exhausted = arith.Eq %seq, 0 : Bool
+  cf.Branch %exhausted -> cold ^Other, ^Live
+^Live:
+  %i = obj.LoadField %li, ListIter.index : Size
+  %size = obj.LoadField %seq, List.size : Size
+  %in = arith.LtU %i, %size : Bool
+  cf.Branch %in -> ^Count, cold ^Other
+^Count:
+  %n = obj.LoadField %e, Enumerate.index : I64
+  %outside_inline = val.IntOutsideInline %n : Bool
+  cf.Branch %outside_inline -> cold ^Other, ^Step
+^Step:
+  %t = obj.Allocate Tuple, 2 : O
+  %tv = obj.As %t, Tuple : Obj<Tuple>
+  %word = obj.LoadField %seq, List.items[%i] : B
+  %x = own.Dup %word : O
+  %j = arith.Add %i, 1 : Size
+  obj.StoreField %li, ListIter.index, %j : Unit
+  %m = arith.Add %n, 1 : I64
+  obj.StoreField %e, Enumerate.index, %m : Unit
+  %index = val.FromInlineInt %n : O
+  obj.InitField %tv, Tuple.items[0], %index
+  obj.InitField %tv, Tuple.items[1], %x
+  obj.TupleTrack %tv : Unit
+  cf.Exit item(%t)
+^Other:
+  cf.Exit other
+}
+free_threaded {
+^entry:
+  cf.Exit other
+}
 
 // The type defines __iter__ as a generator function of one argument, and the
 // iterator is that generator, made at once with the source as its argument
@@ -885,7 +953,10 @@ arm py.ForIter.Slot split
   %has_iternext_value = obj.HasIternextValue %pair_receiver_v1 : Bool
   cf.Check %has_iternext_value
   %a0 = frame.Use pair.receiver : B
-  obj.EnumerateListStep %a0 -> item ^Item, other ^AnySlot, cold err ^Failed
+  %exact_enumerate = obj.ExactEnumerate %a0 : Bool
+  cf.Branch %exact_enumerate -> ^Enumerate, ^AnySlot
+^Enumerate:
+  obj.EnumerateListStep %a0 -> item ^Item, cold other ^AnySlot
 ^AnySlot:
   obj.SlotStep %thread, %frame, %a0 -> item ^Item, end ^Exhausted, cold err ^Failed
 ^Item(%iv: O):

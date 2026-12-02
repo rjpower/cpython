@@ -1616,6 +1616,15 @@ lower_val(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
         }
         case _PyTRACE_OP_val_BothInlineFloat: {
             _PyTraceV_val_BothInlineFloat v = _PyTraceV_val_BothInlineFloat_of(ir, k);
+            if (v.a == v.b) {
+                /* One word's kind (a float guard): v - OFFSET < INT_BASE -
+                 * OFFSET, unsigned, as flags for the guard */
+                move_loc(c, (_PyTraceLoc){_PyTRACE_LOC_GPR, R10, 0}, c->loc[v.a], 0);
+                alu_imm64(c, 5, R10, Py_DOUBLE_OFFSET);
+                alu_imm64(c, 7, R10, Py_INT_BASE - Py_DOUBLE_OFFSET);
+                test_done(c, k, CC_B);
+                return;
+            }
             int no = new_label(c);
             inline_float_test(c, v.a, no);
             inline_float_test(c, v.b, no);
@@ -1703,8 +1712,27 @@ lower_val(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
             break;
         case _PyTRACE_OP_val_AsDouble: {
             /* An inline float's bits less the offset, or an inline int's
-             * value converted */
+             * value converted: by v's facts where it is lowered, the one
+             * case they prove alone (jit.md 4.6) */
+            _PyTraceRef v = _PyTraceV_val_AsDouble_of(ir, k).v;
             int x = def_reg(c, k);
+            if (_PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT),
+                                  c->at)) {
+                mov_imm(c, R11, -(int64_t)Py_DOUBLE_OFFSET);
+                rr(c, 0x01, use_gpr(c, v, R10), R11);
+                movq_to_xmm(c, x, R11);
+                def_done(c, k, x);
+                return;
+            }
+            if (_PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT),
+                                  c->at)) {
+                move_loc(c, (_PyTraceLoc){_PyTRACE_LOC_GPR, R10, 0}, c->loc[v], 0);
+                shift_imm(c, 4, R10, Py_INT_SHIFT);
+                shift_imm(c, 7, R10, Py_INT_SHIFT);
+                sse_rr(c, 0xF2, 1, 0x2A, x, R10);   // cvtsi2sd x, r10
+                def_done(c, k, x);
+                return;
+            }
             int is_int = new_label(c), done = new_label(c);
             move_loc(c, (_PyTraceLoc){_PyTRACE_LOC_GPR, R10, 0},
                      c->loc[_PyTraceV_val_AsDouble_of(ir, k).v], 0);

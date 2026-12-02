@@ -553,6 +553,89 @@ snapshot(compiler *c, _PyTraceSnapKind kind, uint32_t word)
 static uint16_t cont_snapshot(compiler *c, int start, int block, int op, int ncase,
                               _PyTraceRef payload);
 
+static const _PyTraceFact *logged_fact_of(compiler *c, _PyTraceRef r);
+static int tag_kind(int tag);
+static int kind_guard(compiler *c, _PyTraceRef r, int kind, uint32_t word);
+
+/* The fact a kind guard establishes (lib/facts.rop), or -1 */
+static int
+kind_fact(int kind)
+{
+    switch (kind) {
+        case _PyTRACE_KIND_INT: return _PyTRACE_FACT_INLINE_INT;
+        case _PyTRACE_KIND_FLOAT: return _PyTRACE_FACT_INLINE_FLOAT;
+        case _PyTRACE_KIND_INDEX: return _PyTRACE_FACT_TAGGED_INDEX;
+        case _PyTRACE_KIND_OBJECT: return _PyTRACE_FACT_OBJECT;
+    }
+    return -1;
+}
+
+/* Per-operand admission (jit.md 6.8): a test row with sufficient(...) sets,
+ * one of which the logged operands satisfy, is admitted by a kind guard per
+ * operand, its logged tag's, whose fact implies (lib/facts.rop) what the set
+ * requires of it and is one the sets name for that operand.  An operand
+ * whose facts the trace knows gets none.  The set then holds by facts, so
+ * the guard rule drops the joint guard, and the row's joint test is dead:
+ * val.FloatOperands of two inline floats becomes two float guards, or one
+ * when the other operand is a known float.  An inline int, which no set
+ * names, keeps the joint test, which admits an int or a float there.  Of
+ * the sets the log satisfies, the one that needs the fewest guards.  Before
+ * the word's effects only, as require() admits.  0, or -1 */
+static int
+admit_operands(compiler *c, _PyTraceRef cond)
+{
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[c->ir->ins[cond].op];
+    int nargs = c->ir->ins[cond].nargs;
+    if (info->nsufficient == 0 || c->effect || nargs > _PyTRACE_MAX_ARGS) {
+        return 0;
+    }
+    /* Emission may move the operand pool */
+    _PyTraceRef args[_PyTRACE_MAX_ARGS];
+    memcpy(args, _PyTraceIR_Operands(c->ir, &c->ir->ins[cond]), nargs * sizeof(args[0]));
+    const _PyTraceFacts *facts = _PyTraceEmit_Facts(c->em);
+    uint32_t at = c->ir->nins;
+    int best_guards = nargs + 1;
+    int need[_PyTRACE_MAX_ARGS] = {0};
+    uint32_t named[_PyTRACE_MAX_ARGS] = {0};
+    for (int i = 0; i < info->nsufficient; i++) {
+        if (info->sufficient[i].arg < nargs) {
+            named[info->sufficient[i].arg] |= info->sufficient[i].facts;
+        }
+    }
+    for (int i = 0; i < info->nsufficient;) {
+        int set = info->sufficient[i].set, ok = 1, guards = 0;
+        int set_need[_PyTRACE_MAX_ARGS] = {0};
+        for (; i < info->nsufficient && info->sufficient[i].set == set; i++) {
+            int arg = info->sufficient[i].arg;
+            for (int b = 0; ok && arg < nargs && b < _PyTRACE_FACT_COUNT; b++) {
+                if (!(info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) ||
+                    _PyTraceFacts_Decide(facts, b, NULL, args[arg], at) == 1) {
+                    continue;
+                }
+                const _PyTraceFact *f = logged_fact_of(c, args[arg]);
+                int fact = kind_fact(f == NULL ? _PyTRACE_KIND_ANY : tag_kind(f->tag));
+                if (fact < 0 || !(named[arg] & _PyTRACE_FACT_BIT(fact)) ||
+                    !(_PyTrace_Facts[fact].implies & _PyTRACE_FACT_BIT(b))) {
+                    ok = 0;
+                    break;
+                }
+                guards += set_need[arg] == 0;
+                set_need[arg] = tag_kind(f->tag);
+            }
+        }
+        if (ok && guards < best_guards) {
+            best_guards = guards;
+            memcpy(need, set_need, sizeof(need));
+        }
+    }
+    for (int a = 0; best_guards <= nargs && a < nargs; a++) {
+        if (need[a] != 0 && kind_guard(c, args[a], need[a], c->entry->word) < 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 /* Guard that Bool cond is want; the guard resumes before the word, or with
    cont inside it, from the template op being expanded */
 static int
@@ -574,6 +657,9 @@ guard_with(compiler *c, _PyTraceRef cond, int want, int cont)
             return refuse(c, "no memory");
         }
         return 0;
+    }
+    if (want && !cont && admit_operands(c, cond) < 0) {
+        return -1;
     }
     if (c->effect && !cont) {
         return refuse(c, "a guard after the word's effects needs an out-of-line path");

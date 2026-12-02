@@ -11,10 +11,11 @@ for the edge itself; that the counts of a boxed operand balance; and that
 the operator's arm holds no out-of-line call on the fast path.
 """
 
+import ast
 import textwrap
 import unittest
 
-from test.support import import_helper
+from test.support import import_helper, script_helper
 
 _testinternalcapi = import_helper.import_module("_testinternalcapi")
 if not hasattr(_testinternalcapi, "trace_compile_last"):
@@ -273,6 +274,149 @@ class FoldTests(unittest.TestCase):
                 self.assertEqual(len(made), 1, trace)
                 self.assertEqual(len(summed), 1, trace)
                 self.assertIn(f"{total} {made[0]},", summed[0])
+
+
+FLOAT_LOOPS = """
+import sys
+import _testinternalcapi as t
+
+def lines(dump):
+    out = []
+    for line in dump.splitlines():
+        if line.startswith(" "):
+            head, _, body = line.strip().partition(": ")
+            out.append((head, body.split("; ") if body else []))
+    return out
+
+def names(body):
+    return [ins.split(" = ")[-1].split(" ")[0] for ins in body]
+
+def entries(fn, args):
+    # The trace's entries of fn(*args): [(header, [op names])]
+    fn(*args)
+    out = t.trace_compile_last()
+    if out is None or out["trace"] is None:
+        return None
+    return [(head, names(body)) for head, body in lines(out["trace"])]
+
+def items_add(n, xs, ys):
+    s = None
+    for i in range(n):
+        s = xs[0] + ys[0]
+    return s
+
+def chain(n, xs, ys, c, out):
+    for i in range(n):
+        out[0] = xs[0] * ys[0] + c
+    return out[0]
+
+def sub(n, xs, ys):
+    r = None
+    for i in range(n):
+        r = xs[0] - ys[0]
+    return r
+"""
+
+
+def ops_of(entries, family):
+    "The op names of the entries whose arm is of family"
+    return [op for head, ops in entries if f" py.{family}." in f" {head}" for op in ops]
+
+
+@JIT
+class FloatPathTests(unittest.TestCase):
+    """The direct float path (jit.md 6.8): per-operand float guards,
+    val.AsDouble by facts, and the NaN check only where a double becomes a
+    word"""
+
+    def entries(self, call):
+        return run(textwrap.dedent(FLOAT_LOOPS) + f"print(repr(entries({call})))")
+
+    def test_one_guard_per_operand(self):
+        entries = self.entries("items_add, (20, [1.5], [2.25])")
+        self.assertIsNotNone(entries)
+        ops = ops_of(entries, "Add")
+        self.assertEqual(ops.count("val.BothInlineFloat"), 2, entries)
+        self.assertEqual(ops.count("trace.Guard"), 2, entries)
+        self.assertNotIn("val.FloatOperands", ops)
+
+    def test_known_float_operand_has_no_guard(self):
+        # The product is a known float and c a float phi: the add guards
+        # nothing
+        entries = self.entries("chain, (20, [1.5], [2.0], 0.25, [None])")
+        self.assertIsNotNone(entries)
+        add = ops_of(entries, "Add")
+        self.assertNotIn("trace.Guard", add, entries)
+        self.assertNotIn("val.FloatOperands", add)
+        product = ops_of(entries, "Binary")
+        self.assertEqual(product.count("val.BothInlineFloat"), 2, entries)
+        self.assertNotIn("val.FloatOperands", product)
+
+    def test_chain_checks_nan_once_at_its_box(self):
+        entries = self.entries("chain, (20, [1.5], [2.0], 0.25, [None])")
+        self.assertIsNotNone(entries)
+        body = [op for head, ops in entries if head != "entry" for op in ops]
+        self.assertEqual(body.count("val.FloatWord"), 1, entries)
+        self.assertEqual(ops_of(entries, "Add").count("val.FloatWord"), 1, entries)
+        self.assertNotIn("val.FloatWord", ops_of(entries, "Binary"))
+
+    def test_mixed_operands_take_their_exits(self):
+        # A trace compiled for floats meets an int and a big int: a float
+        # guard exits.  One compiled for an int and a float keeps the joint
+        # test, which admits an int or a float, and meets floats and ints.
+        # The interpreter's result comes back each time
+        got = run(textwrap.dedent(FLOAT_LOOPS) + textwrap.dedent("""
+            def mixed(first, then):
+                f = make("def loop(n, xs, ys):\\n s = None\\n for i in range(n):\\n"
+                         "  s = xs[0] + ys[0]\\n return s\\n")
+                f(20, *first)
+                ops = [op for _, body in lines(t.trace_compile_last()["trace"])
+                       for op in names(body)]
+                return f(5, *then), ops
+            print(repr([mixed(([1.5], [2.25]), ([2], [2.25])),
+                        mixed(([1.5], [2.25]), ([1.5], [2**80])),
+                        mixed(([2], [2.25]), ([1.5], [2.25])),
+                        mixed(([2], [2.25]), ([2], [3]))]))
+        """))
+        (a, _), (b, _), (c, c_ops), (d, _) = got
+        self.assertEqual(a, 4.25)
+        self.assertEqual(b, 1.5 + 2**80)
+        self.assertEqual(c, 3.75)
+        self.assertEqual(d, 5)
+        self.assertIn("val.FloatOperands", c_ops)
+
+
+@JIT
+class FloatNaNTests(unittest.TestCase):
+    """A NaN that a trace computes is the interpreter's NaN, boxed where it
+    becomes a word"""
+
+    SOURCE = FLOAT_LOOPS + """
+import math
+def describe(r):
+    return (type(r).__name__, math.isnan(r), r == r, r != r, math.copysign(1.0, r))
+inf = float("inf")
+want_sub = describe(inf - inf)
+want_chain = describe(inf * 0.0 + 1.0)
+n = int(sys.argv[1])
+sub(n, [1.5], [0.25])
+chain(n, [1.5], [2.0], 0.25, [None])
+got = []
+for k in range(3):
+    got.append(describe(sub(n, [inf], [inf])) == want_sub)
+    got.append(describe(chain(n, [inf], [0.0], 1.0, [None])) == want_chain)
+    got.append(sub(n, [2.5], [0.5]) == 2.0)
+print(repr(got))
+"""
+
+    def test_nan_boxes_as_the_interpreter_does(self):
+        for trace, n in (("always", 20), ("on", 2000)):
+            with self.subTest(trace=trace):
+                res = script_helper.assert_python_ok(
+                    "-c", textwrap.dedent(self.SOURCE), str(n),
+                    PYTHON_JIT="on", PYTHON_TRACE=trace, __isolated=False)
+                got = ast.literal_eval(res.out.decode().splitlines()[-1])
+                self.assertEqual(got, [True] * 9)
 
 
 if __name__ == "__main__":

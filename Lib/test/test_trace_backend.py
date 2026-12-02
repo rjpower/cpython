@@ -192,6 +192,37 @@ class KernelTests(unittest.TestCase):
             self.assertEqual(status, 1)         # exit 0
             self.assertEqual(out[0], sum(range(n)))
 
+    def test_as_double_lowers_by_facts(self):
+        """val.AsDouble of a word whose facts prove an inline float is the
+        decode alone, with no int branch; of an inline number it keeps the
+        branch (jit.md 4.6)"""
+        def build(test, as_double):
+            # out[0] = the double of in[0], or 0.0; test guards in[0] first
+            ins = [I("trace.Arg", imm=0, rep="word"),
+                   I(test, 0, 0),
+                   I("trace.Guard", 1, snap=0),
+                   I("val.AsDouble", 0) if as_double
+                   else I("trace.Const", imm=0.0, rep="f64"),
+                   I("trace.Result", 3, imm=0),
+                   I("trace.Return")]
+            t = kernel(ins, [dict(word=0)])
+            return t, capi.trace_code_info(t)["size"]
+
+        sizes = {}
+        for test in ("val.BothInlineFloat", "val.FloatOperands"):
+            t, with_unbox = build(test, True)
+            _, without = build(test, False)
+            sizes[test] = with_unbox - without
+            for x in (1.5, -0.0, math.inf, -1e-310):
+                with self.subTest(test=test, x=x):
+                    status, out, _ = run_kernel(t, HARNESS.float_word(x))
+                    self.assertEqual(status, 0)
+                    self.assertEqual(f64(out[0]), x)
+                    self.assertEqual(math.copysign(1, f64(out[0])), math.copysign(1, x))
+        # The int branch alone is a compare, two jumps, two shifts and a
+        # conversion
+        self.assertLess(sizes["val.BothInlineFloat"] + 20, sizes["val.FloatOperands"], sizes)
+
     def test_doubles_in_xmm(self):
         "A loop carrying a double: out[0] = x added n times, as bits"
         ins = [
@@ -975,19 +1006,38 @@ class FrameTraceTests(unittest.TestCase):
         self.assertEqual(result, (10, None))
         self.assertEqual(capi.trace_code_info(t)["exits"][0], 1)
 
-    def test_a_double_that_may_be_nan_is_not_stored(self):
-        """A snapshot stores a double only if the trace proves it is not
-        NaN, so an exit never allocates a box"""
-        ins, snaps, _, _ = loop_trace([
-            I("trace.Const", imm=math.inf, rep="f64"),
-            I("trace.Const", imm=-math.inf, rep="f64"),
-            I("arith.AddDoubles", 3, 4),
-        ])
+    NAN_SUM = [
+        I("trace.Const", imm=math.inf, rep="f64"),
+        I("trace.Const", imm=-math.inf, rep="f64"),
+        I("arith.AddDoubles", 3, 4),
+    ]
+
+    def test_an_exit_at_a_word_boxes_a_nan_home(self):
+        """A double that may be NaN is checked where it becomes a word: an
+        exit before a word boxes a NaN home as the float arms box a NaN
+        result"""
+        result, t = self.run_h(self.NAN_SUM)
+        want = math.inf + -math.inf
+        self.assertEqual(result[0], 10)
+        self.assertIs(type(result[1]), float)
+        self.assertTrue(math.isnan(result[1]))
+        self.assertEqual(math.copysign(1, result[1]), math.copysign(1, want))
+
+    def test_a_double_that_may_be_nan_is_not_stored_inside_a_word(self):
+        """A snapshot that goes on inside a word (RAISE, CONT) stores a
+        double only if the trace proves it is not NaN: its restore must not
+        allocate"""
+        ins, snaps, _, _ = loop_trace(self.NAN_SUM)
+        self.assertIsNone(capi.trace_verify(ins, snaps, False))
+        for s in snaps:
+            s["kind"] = "raise"
         msg = capi.trace_verify(ins, snaps, False)
         self.assertIsNotNone(msg)
         self.assertIn("a double that may be NaN", msg)
         # A constant that is not NaN is proven by its bits
         ins, snaps, _, _ = loop_trace([I("trace.Const", imm=2.5, rep="f64")])
+        for s in snaps:
+            s["kind"] = "raise"
         self.assertIsNone(capi.trace_verify(ins, snaps, False))
 
     def test_borrowed_object_duplicated(self):

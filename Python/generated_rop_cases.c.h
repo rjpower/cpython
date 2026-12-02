@@ -8623,39 +8623,38 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     PyValue own_y = PyValue_NULL;
     double float_binary3_product;
     double float_binary3_difference;
-    PyValue ret16;
+    PyValue float_result2_box_float;
     bool int_admits5_counts;
     bool int_admits5_nonzero;
-    int64_t out17;
-    int ret18;
-    int64_t out19;
-    int ret20;
-    PyValue ret21;
+    int64_t out16;
+    int ret17;
+    int64_t out18;
+    int ret19;
+    PyValue ret20;
     int64_t int_binary4_xor;
     int64_t int_binary4_or;
     int64_t int_binary4_and;
-    int64_t out22;
-    int ret23;
-    int64_t out24;
-    int ret25;
-    PyValue ret26;
-    _PyRopSrcs srcs27;
-    int64_t out28;
-    int ret29;
-    PyValue ret30;
-    int64_t out31;
+    int64_t out21;
+    int ret22;
+    int64_t out23;
+    int ret24;
+    PyValue ret25;
+    _PyRopSrcs srcs26;
+    int64_t out27;
+    int ret28;
+    PyValue ret29;
+    int64_t out30;
     int64_t s;
     int64_t w;
     PyValue box_i64;
     PyValue product;
     PyValue shifted;
     double v;
-    PyValue float_result;
     PyValue inline_result;
     PyValue z;
     PyValue binary_at_origin1_value;
-    PyValue float_result2_box_float;
     PyValue float_result2_z;
+    PyValue float_result;
     double float_binary3_z;
     int64_t int_binary4_s;
     int64_t int_binary4_w;
@@ -8881,20 +8880,20 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     int_binary4_admits = int_admits5_nonzero;
     goto rop_Binary_Generic_int_admits5_rest;
     rop_Binary_Generic_int_binary4_Rshift:
-    ret18 = _PyRop_RshiftScaled(a, b, &out17);
-    if (ret18 == 0) {
-        int_binary4_s = out17;
+    ret17 = _PyRop_RshiftScaled(a, b, &out16);
+    if (ret17 == 0) {
+        int_binary4_s = out16;
         goto rop_Binary_Generic_int_binary4_Fits;
     }
     rop_Binary_Generic_int_binary4_Refused:
     goto rop_Binary_Generic_Slots;
     rop_Binary_Generic_int_binary4_Lshift:
-    ret20 = _PyRop_LshiftScaled(a, b, &out19);
-    if (Py_UNLIKELY(ret20 == 2)) {
+    ret19 = _PyRop_LshiftScaled(a, b, &out18);
+    if (Py_UNLIKELY(ret19 == 2)) {
         goto rop_Binary_Generic_int_binary4_Refused;
     }
-    if (ret20 == 0) {
-        int_binary4_s = out19;
+    if (ret19 == 0) {
+        int_binary4_s = out18;
         goto rop_Binary_Generic_int_binary4_Fits;
     }
     { rop_in_Cold_Binary_Generic_int_binary4_Shifted *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary4_Shifted);
@@ -8915,31 +8914,31 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     int_binary4_s = int_binary4_and;
     goto rop_Binary_Generic_int_binary4_Fits;
     rop_Binary_Generic_int_binary4_Mod:
-    ret23 = _PyRop_ModScaled(a, b, &out22);
-    if (Py_UNLIKELY(ret23 == 1)) {
+    ret22 = _PyRop_ModScaled(a, b, &out21);
+    if (Py_UNLIKELY(ret22 == 1)) {
         goto rop_Binary_Generic_int_binary4_Refused;
     }
-    int_binary4_s = out22;
+    int_binary4_s = out21;
     goto rop_Binary_Generic_int_binary4_Fits;
     rop_Binary_Generic_int_binary4_FloorDiv:
-    ret25 = _PyRop_FloorDivScaled(a, b, &out24);
-    if (Py_UNLIKELY(ret25 == 2)) {
+    ret24 = _PyRop_FloorDivScaled(a, b, &out23);
+    if (Py_UNLIKELY(ret24 == 2)) {
         goto rop_Binary_Generic_int_binary4_Refused;
     }
-    if (ret25 == 0) {
-        int_binary4_s = out24;
+    if (ret24 == 0) {
+        int_binary4_s = out23;
         goto rop_Binary_Generic_int_binary4_Fits;
     }
-    int_binary4_w = out24;
+    int_binary4_w = out23;
     rop_Binary_Generic_int_binary4_Overflow:
     { rop_in_Cold_Binary_Generic_int_binary4_Overflow *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary4_Overflow);
       ir_in->int_binary4_w = int_binary4_w;
     }
     IR_OUTLINE_GOTO(Cold_Binary_Generic_int_binary4_Overflow);
     rop_Binary_Generic_int_binary4_Mul:
-    ret29 = _PyRop_MulScaled(a, b, &out28);
-    if (ret29 == 0) {
-        int_binary4_s = out28;
+    ret28 = _PyRop_MulScaled(a, b, &out27);
+    if (ret28 == 0) {
+        int_binary4_s = out27;
         goto rop_Binary_Generic_int_binary4_Fits;
     }
     { rop_in_Cold_Binary_Generic_int_binary4_Product *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary4_Product);
@@ -8948,11 +8947,11 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     }
     IR_OUTLINE_GOTO(Cold_Binary_Generic_int_binary4_Product);
     rop_Binary_Generic_int_binary4_Sub:
-    if (Py_UNLIKELY(_PyRop_SubScaled(a, b, &out31))) {
-        int_binary4_w = out31;
+    if (Py_UNLIKELY(_PyRop_SubScaled(a, b, &out30))) {
+        int_binary4_w = out30;
         goto rop_Binary_Generic_int_binary4_Overflow;
     }
-    int_binary4_s = out31;
+    int_binary4_s = out30;
     goto rop_Binary_Generic_int_binary4_Fits;
 }
 #undef IR_SHARED_REGION
@@ -9038,39 +9037,38 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary6_Sample) {
     PyValue own_y = PyValue_NULL;
     double float_binary3_product;
     double float_binary3_difference;
-    PyValue ret16;
+    PyValue float_result2_box_float;
     bool int_admits5_counts;
     bool int_admits5_nonzero;
-    int64_t out17;
-    int ret18;
-    int64_t out19;
-    int ret20;
-    PyValue ret21;
+    int64_t out16;
+    int ret17;
+    int64_t out18;
+    int ret19;
+    PyValue ret20;
     int64_t int_binary4_xor;
     int64_t int_binary4_or;
     int64_t int_binary4_and;
-    int64_t out22;
-    int ret23;
-    int64_t out24;
-    int ret25;
-    PyValue ret26;
-    _PyRopSrcs srcs27;
-    int64_t out28;
-    int ret29;
-    PyValue ret30;
-    int64_t out31;
+    int64_t out21;
+    int ret22;
+    int64_t out23;
+    int ret24;
+    PyValue ret25;
+    _PyRopSrcs srcs26;
+    int64_t out27;
+    int ret28;
+    PyValue ret29;
+    int64_t out30;
     int64_t s;
     int64_t w;
     PyValue box_i64;
     PyValue product;
     PyValue shifted;
     double v;
-    PyValue float_result;
     PyValue inline_result;
     PyValue z;
     PyValue binary_at_origin1_value;
-    PyValue float_result2_box_float;
     PyValue float_result2_z;
+    PyValue float_result;
     double float_binary3_z;
     int64_t int_binary4_s;
     int64_t int_binary4_w;
@@ -9419,39 +9417,38 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     PyValue own_y = PyValue_NULL;
     double float_binary3_product;
     double float_binary3_difference;
-    PyValue ret16;
+    PyValue float_result2_box_float;
     bool int_admits5_counts;
     bool int_admits5_nonzero;
-    int64_t out17;
-    int ret18;
-    int64_t out19;
-    int ret20;
-    PyValue ret21;
+    int64_t out16;
+    int ret17;
+    int64_t out18;
+    int ret19;
+    PyValue ret20;
     int64_t int_binary4_xor;
     int64_t int_binary4_or;
     int64_t int_binary4_and;
-    int64_t out22;
-    int ret23;
-    int64_t out24;
-    int ret25;
-    PyValue ret26;
-    _PyRopSrcs srcs27;
-    int64_t out28;
-    int ret29;
-    PyValue ret30;
-    int64_t out31;
+    int64_t out21;
+    int ret22;
+    int64_t out23;
+    int ret24;
+    PyValue ret25;
+    _PyRopSrcs srcs26;
+    int64_t out27;
+    int ret28;
+    PyValue ret29;
+    int64_t out30;
     int64_t s;
     int64_t w;
     PyValue box_i64;
     PyValue product;
     PyValue shifted;
     double v;
-    PyValue float_result;
     PyValue inline_result;
     PyValue z;
     PyValue binary_at_origin1_value;
-    PyValue float_result2_box_float;
     PyValue float_result2_z;
+    PyValue float_result;
     double float_binary3_z;
     int64_t int_binary4_s;
     int64_t int_binary4_w;
@@ -9505,8 +9502,8 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     rop_Binary_Generic_Tail1_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Binary_Generic_binary_at_origin1_Failed:
-    srcs27 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&srcs27);
+    srcs26 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs26);
     PROCESS_ERROR_AT(RAISE, 24, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_Slots)
@@ -9590,39 +9587,38 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result2_NaN) {
     PyValue own_y = PyValue_NULL;
     double float_binary3_product;
     double float_binary3_difference;
-    PyValue ret16;
+    PyValue float_result2_box_float;
     bool int_admits5_counts;
     bool int_admits5_nonzero;
-    int64_t out17;
-    int ret18;
-    int64_t out19;
-    int ret20;
-    PyValue ret21;
+    int64_t out16;
+    int ret17;
+    int64_t out18;
+    int ret19;
+    PyValue ret20;
     int64_t int_binary4_xor;
     int64_t int_binary4_or;
     int64_t int_binary4_and;
-    int64_t out22;
-    int ret23;
-    int64_t out24;
-    int ret25;
-    PyValue ret26;
-    _PyRopSrcs srcs27;
-    int64_t out28;
-    int ret29;
-    PyValue ret30;
-    int64_t out31;
+    int64_t out21;
+    int ret22;
+    int64_t out23;
+    int ret24;
+    PyValue ret25;
+    _PyRopSrcs srcs26;
+    int64_t out27;
+    int ret28;
+    PyValue ret29;
+    int64_t out30;
     int64_t s;
     int64_t w;
     PyValue box_i64;
     PyValue product;
     PyValue shifted;
     double v;
-    PyValue float_result;
     PyValue inline_result;
     PyValue z;
     PyValue binary_at_origin1_value;
-    PyValue float_result2_box_float;
     PyValue float_result2_z;
+    PyValue float_result;
     double float_binary3_z;
     int64_t int_binary4_s;
     int64_t int_binary4_w;
@@ -9660,16 +9656,9 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result2_NaN) {
     inline_result = float_result;
     goto rop_Binary_Generic_Inline;
     rop_Binary_Generic_float_result2_NaN:
-    IR_PUBLISH_IP();
-    ret16 = PyValue_FromDouble(v);
-    if (Py_UNLIKELY(PyValue_IsNull(ret16))) {
-        goto rop_Binary_Generic_float_result2_AllocFailed1;
-    }
-    float_result2_box_float = ret16;
+    float_result2_box_float = PyValue_FromDouble(v);
     float_result2_z = float_result2_box_float;
     goto rop_Binary_Generic_float_result2_Done;
-    rop_Binary_Generic_float_result2_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 22, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
 #endif
@@ -9752,39 +9741,38 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary4_Shifted) {
     PyValue own_y = PyValue_NULL;
     double float_binary3_product;
     double float_binary3_difference;
-    PyValue ret16;
+    PyValue float_result2_box_float;
     bool int_admits5_counts;
     bool int_admits5_nonzero;
-    int64_t out17;
-    int ret18;
-    int64_t out19;
-    int ret20;
-    PyValue ret21;
+    int64_t out16;
+    int ret17;
+    int64_t out18;
+    int ret19;
+    PyValue ret20;
     int64_t int_binary4_xor;
     int64_t int_binary4_or;
     int64_t int_binary4_and;
-    int64_t out22;
-    int ret23;
-    int64_t out24;
-    int ret25;
-    PyValue ret26;
-    _PyRopSrcs srcs27;
-    int64_t out28;
-    int ret29;
-    PyValue ret30;
-    int64_t out31;
+    int64_t out21;
+    int ret22;
+    int64_t out23;
+    int ret24;
+    PyValue ret25;
+    _PyRopSrcs srcs26;
+    int64_t out27;
+    int ret28;
+    PyValue ret29;
+    int64_t out30;
     int64_t s;
     int64_t w;
     PyValue box_i64;
     PyValue product;
     PyValue shifted;
     double v;
-    PyValue float_result;
     PyValue inline_result;
     PyValue z;
     PyValue binary_at_origin1_value;
-    PyValue float_result2_box_float;
     PyValue float_result2_z;
+    PyValue float_result;
     double float_binary3_z;
     int64_t int_binary4_s;
     int64_t int_binary4_w;
@@ -9820,11 +9808,11 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary4_Shifted) {
     ROP_TAIL_DISPATCH();
     rop_Binary_Generic_int_binary4_Shifted:
     IR_PUBLISH_IP();
-    ret21 = _PyRop_LshiftWide(a, b);
-    if (Py_UNLIKELY(PyValue_IsNull(ret21))) {
+    ret20 = _PyRop_LshiftWide(a, b);
+    if (Py_UNLIKELY(PyValue_IsNull(ret20))) {
         goto rop_Binary_Generic_AllocFailed3;
     }
-    shifted = ret21;
+    shifted = ret20;
     inline_result = shifted;
     goto rop_Binary_Generic_Inline;
     rop_Binary_Generic_AllocFailed3:
@@ -9911,39 +9899,38 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary4_Overflow) {
     PyValue own_y = PyValue_NULL;
     double float_binary3_product;
     double float_binary3_difference;
-    PyValue ret16;
+    PyValue float_result2_box_float;
     bool int_admits5_counts;
     bool int_admits5_nonzero;
-    int64_t out17;
-    int ret18;
-    int64_t out19;
-    int ret20;
-    PyValue ret21;
+    int64_t out16;
+    int ret17;
+    int64_t out18;
+    int ret19;
+    PyValue ret20;
     int64_t int_binary4_xor;
     int64_t int_binary4_or;
     int64_t int_binary4_and;
-    int64_t out22;
-    int ret23;
-    int64_t out24;
-    int ret25;
-    PyValue ret26;
-    _PyRopSrcs srcs27;
-    int64_t out28;
-    int ret29;
-    PyValue ret30;
-    int64_t out31;
+    int64_t out21;
+    int ret22;
+    int64_t out23;
+    int ret24;
+    PyValue ret25;
+    _PyRopSrcs srcs26;
+    int64_t out27;
+    int ret28;
+    PyValue ret29;
+    int64_t out30;
     int64_t s;
     int64_t w;
     PyValue box_i64;
     PyValue product;
     PyValue shifted;
     double v;
-    PyValue float_result;
     PyValue inline_result;
     PyValue z;
     PyValue binary_at_origin1_value;
-    PyValue float_result2_box_float;
     PyValue float_result2_z;
+    PyValue float_result;
     double float_binary3_z;
     int64_t int_binary4_s;
     int64_t int_binary4_w;
@@ -9979,11 +9966,11 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary4_Overflow) {
     rop_Binary_Generic_int_binary4_Overflow:
     w = int_binary4_w;
     IR_PUBLISH_IP();
-    ret26 = _PyValue_BoxInt64(w);
-    if (Py_UNLIKELY(PyValue_IsNull(ret26))) {
+    ret25 = _PyValue_BoxInt64(w);
+    if (Py_UNLIKELY(PyValue_IsNull(ret25))) {
         goto rop_Binary_Generic_AllocFailed1;
     }
-    box_i64 = ret26;
+    box_i64 = ret25;
     inline_result = box_i64;
     goto rop_Binary_Generic_Inline;
     rop_Binary_Generic_AllocFailed1:
@@ -10070,39 +10057,38 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary4_Product) {
     PyValue own_y = PyValue_NULL;
     double float_binary3_product;
     double float_binary3_difference;
-    PyValue ret16;
+    PyValue float_result2_box_float;
     bool int_admits5_counts;
     bool int_admits5_nonzero;
-    int64_t out17;
-    int ret18;
-    int64_t out19;
-    int ret20;
-    PyValue ret21;
+    int64_t out16;
+    int ret17;
+    int64_t out18;
+    int ret19;
+    PyValue ret20;
     int64_t int_binary4_xor;
     int64_t int_binary4_or;
     int64_t int_binary4_and;
-    int64_t out22;
-    int ret23;
-    int64_t out24;
-    int ret25;
-    PyValue ret26;
-    _PyRopSrcs srcs27;
-    int64_t out28;
-    int ret29;
-    PyValue ret30;
-    int64_t out31;
+    int64_t out21;
+    int ret22;
+    int64_t out23;
+    int ret24;
+    PyValue ret25;
+    _PyRopSrcs srcs26;
+    int64_t out27;
+    int ret28;
+    PyValue ret29;
+    int64_t out30;
     int64_t s;
     int64_t w;
     PyValue box_i64;
     PyValue product;
     PyValue shifted;
     double v;
-    PyValue float_result;
     PyValue inline_result;
     PyValue z;
     PyValue binary_at_origin1_value;
-    PyValue float_result2_box_float;
     PyValue float_result2_z;
+    PyValue float_result;
     double float_binary3_z;
     int64_t int_binary4_s;
     int64_t int_binary4_w;
@@ -10138,11 +10124,11 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary4_Product) {
     ROP_TAIL_DISPATCH();
     rop_Binary_Generic_int_binary4_Product:
     IR_PUBLISH_IP();
-    ret30 = _PyRop_MultiplyWide(a, b);
-    if (Py_UNLIKELY(PyValue_IsNull(ret30))) {
+    ret29 = _PyRop_MultiplyWide(a, b);
+    if (Py_UNLIKELY(PyValue_IsNull(ret29))) {
         goto rop_Binary_Generic_AllocFailed2;
     }
-    product = ret30;
+    product = ret29;
     inline_result = product;
     goto rop_Binary_Generic_Inline;
     rop_Binary_Generic_AllocFailed2:
@@ -10230,39 +10216,38 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_int_binary4_Product)
             PyValue own_y = PyValue_NULL;
             double float_binary3_product;
             double float_binary3_difference;
-            PyValue ret16;
+            PyValue float_result2_box_float;
             bool int_admits5_counts;
             bool int_admits5_nonzero;
-            int64_t out17;
-            int ret18;
-            int64_t out19;
-            int ret20;
-            PyValue ret21;
+            int64_t out16;
+            int ret17;
+            int64_t out18;
+            int ret19;
+            PyValue ret20;
             int64_t int_binary4_xor;
             int64_t int_binary4_or;
             int64_t int_binary4_and;
-            int64_t out22;
-            int ret23;
-            int64_t out24;
-            int ret25;
-            PyValue ret26;
-            _PyRopSrcs srcs27;
-            int64_t out28;
-            int ret29;
-            PyValue ret30;
-            int64_t out31;
+            int64_t out21;
+            int ret22;
+            int64_t out23;
+            int ret24;
+            PyValue ret25;
+            _PyRopSrcs srcs26;
+            int64_t out27;
+            int ret28;
+            PyValue ret29;
+            int64_t out30;
             int64_t s;
             int64_t w;
             PyValue box_i64;
             PyValue product;
             PyValue shifted;
             double v;
-            PyValue float_result;
             PyValue inline_result;
             PyValue z;
             PyValue binary_at_origin1_value;
-            PyValue float_result2_box_float;
             PyValue float_result2_z;
+            PyValue float_result;
             double float_binary3_z;
             int64_t int_binary4_s;
             int64_t int_binary4_w;
@@ -14593,7 +14578,6 @@ IR_OUTLINED_FN(Cold_Add_Float_TTT_NaN) {
     double s;
     PyValue out1;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue ret2;
     PyValue box_float;
     PyValue z;
     { const rop_in_Cold_Add_Float_TTT_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Add_Float_TTT_NaN);
@@ -14608,16 +14592,9 @@ IR_OUTLINED_FN(Cold_Add_Float_TTT_NaN) {
     _PyValue_CheckHome(*home_dst);
     IR_OUTLINE_DISPATCH();
     rop_Add_Float_TTT_NaN:
-    IR_PUBLISH_IP();
-    ret2 = PyValue_FromDouble(s);
-    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
-        goto rop_Add_Float_TTT_AllocFailed1;
-    }
-    box_float = ret2;
+    box_float = PyValue_FromDouble(s);
     z = box_float;
     goto rop_Add_Float_TTT_Finish;
-    rop_Add_Float_TTT_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 1, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_TTT_NaN)
 #endif
@@ -14641,7 +14618,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_TTT_NaN)
             double s;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
             PyValue box_float;
             PyValue z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
@@ -14698,7 +14674,6 @@ IR_OUTLINED_FN(Cold_Add_Float_NaN) {
     PyValue out1;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue ret2;
     PyValue box_float;
     PyValue z;
     { const rop_in_Cold_Add_Float_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Add_Float_NaN);
@@ -14722,16 +14697,9 @@ IR_OUTLINED_FN(Cold_Add_Float_NaN) {
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Add_Float_NaN:
-    IR_PUBLISH_IP();
-    ret2 = PyValue_FromDouble(s);
-    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
-        goto rop_Add_Float_AllocFailed1;
-    }
-    box_float = ret2;
+    box_float = PyValue_FromDouble(s);
     z = box_float;
     goto rop_Add_Float_Finish;
-    rop_Add_Float_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 1, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_NaN)
 #endif
@@ -14756,7 +14724,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_NaN)
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
             PyValue box_float;
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -35737,12 +35704,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN) {
     double float_binary2_sum;
     PyValue out1;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue ret2;
-    double v;
-    PyValue float_result;
-    PyValue z;
     PyValue float_result1_box_float;
+    double v;
+    PyValue z;
     PyValue float_result1_z;
+    PyValue float_result;
     { const rop_in_Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN);
       v = ir_in->v;
     }
@@ -35757,16 +35723,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN) {
     _PyValue_CheckHome(*home_dst);
     IR_OUTLINE_DISPATCH();
     rop_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN:
-    IR_PUBLISH_IP();
-    ret2 = PyValue_FromDouble(v);
-    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
-        goto rop_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_AllocFailed1;
-    }
-    float_result1_box_float = ret2;
+    float_result1_box_float = PyValue_FromDouble(v);
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_Done;
-    rop_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 22, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN)
 #endif
@@ -35790,12 +35749,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN)
             double float_binary2_sum;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -35853,12 +35811,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN) {
     PyValue out1;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue ret2;
-    double v;
-    PyValue float_result;
-    PyValue z;
     PyValue float_result1_box_float;
+    double v;
+    PyValue z;
     PyValue float_result1_z;
+    PyValue float_result;
     { const rop_in_Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN);
       v = ir_in->v;
     }
@@ -35878,16 +35835,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN) {
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN:
-    IR_PUBLISH_IP();
-    ret2 = PyValue_FromDouble(v);
-    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
-        goto rop_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_AllocFailed1;
-    }
-    float_result1_box_float = ret2;
+    float_result1_box_float = PyValue_FromDouble(v);
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_Done;
-    rop_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 22, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN)
 #endif
@@ -35912,12 +35862,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN)
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -35980,12 +35929,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN) {
     PyValue out1;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue ret2;
-    double v;
-    PyValue float_result;
-    PyValue z;
     PyValue float_result1_box_float;
+    double v;
+    PyValue z;
     PyValue float_result1_z;
+    PyValue float_result;
     { const rop_in_Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN);
       v = ir_in->v;
     }
@@ -36009,16 +35957,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN) {
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Binary_Float_NB_INPLACE_ADD_float_result1_NaN:
-    IR_PUBLISH_IP();
-    ret2 = PyValue_FromDouble(v);
-    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
-        goto rop_Binary_Float_NB_INPLACE_ADD_float_result1_AllocFailed1;
-    }
-    float_result1_box_float = ret2;
+    float_result1_box_float = PyValue_FromDouble(v);
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_INPLACE_ADD_float_result1_Done;
-    rop_Binary_Float_NB_INPLACE_ADD_float_result1_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 22, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN)
 #endif
@@ -36043,12 +35984,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN)
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             float_operands = _PyRop_FloatOperands(l, r);
@@ -36106,12 +36046,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN)
             double float_binary2_difference;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -36169,12 +36108,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN) {
     PyValue out1;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue ret2;
-    double v;
-    PyValue float_result;
-    PyValue z;
     PyValue float_result1_box_float;
+    double v;
+    PyValue z;
     PyValue float_result1_z;
+    PyValue float_result;
     { const rop_in_Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN);
       v = ir_in->v;
     }
@@ -36192,16 +36130,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN) {
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN:
-    IR_PUBLISH_IP();
-    ret2 = PyValue_FromDouble(v);
-    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
-        goto rop_Binary_Float_NB_SUBTRACT_LLL_float_result1_AllocFailed1;
-    }
-    float_result1_box_float = ret2;
+    float_result1_box_float = PyValue_FromDouble(v);
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_SUBTRACT_LLL_float_result1_Done;
-    rop_Binary_Float_NB_SUBTRACT_LLL_float_result1_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 22, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN)
 #endif
@@ -36226,12 +36157,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN)
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -36285,12 +36215,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN)
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             float_operands = _PyRop_FloatOperands(l, r);
@@ -36349,12 +36278,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN)
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             float_operands = _PyRop_FloatOperands(l, r);
@@ -36419,12 +36347,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN) {
     double float_binary2_product;
     PyValue out1;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue ret2;
-    double v;
-    PyValue float_result;
-    PyValue z;
     PyValue float_result1_box_float;
+    double v;
+    PyValue z;
     PyValue float_result1_z;
+    PyValue float_result;
     { const rop_in_Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN);
       v = ir_in->v;
     }
@@ -36437,16 +36364,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN) {
     _PyValue_CheckHome(*home_dst);
     IR_OUTLINE_DISPATCH();
     rop_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN:
-    IR_PUBLISH_IP();
-    ret2 = PyValue_FromDouble(v);
-    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
-        goto rop_Binary_Float_NB_MULTIPLY_TLL_float_result1_AllocFailed1;
-    }
-    float_result1_box_float = ret2;
+    float_result1_box_float = PyValue_FromDouble(v);
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_MULTIPLY_TLL_float_result1_Done;
-    rop_Binary_Float_NB_MULTIPLY_TLL_float_result1_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 22, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN)
 #endif
@@ -36470,12 +36390,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN)
             double float_binary2_product;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -36523,12 +36442,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN)
             double float_binary2_product;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -36585,12 +36503,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN) {
     double float_binary2_product;
     PyValue out1;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue ret2;
-    double v;
-    PyValue float_result;
-    PyValue z;
     PyValue float_result1_box_float;
+    double v;
+    PyValue z;
     PyValue float_result1_z;
+    PyValue float_result;
     { const rop_in_Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN);
       v = ir_in->v;
     }
@@ -36604,16 +36521,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN) {
     _PyValue_CheckHome(*home_dst);
     IR_OUTLINE_DISPATCH();
     rop_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN:
-    IR_PUBLISH_IP();
-    ret2 = PyValue_FromDouble(v);
-    if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
-        goto rop_Binary_Float_NB_MULTIPLY_TTL_float_result1_AllocFailed1;
-    }
-    float_result1_box_float = ret2;
+    float_result1_box_float = PyValue_FromDouble(v);
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_MULTIPLY_TTL_float_result1_Done;
-    rop_Binary_Float_NB_MULTIPLY_TTL_float_result1_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 22, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN)
 #endif
@@ -36637,12 +36547,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN)
             double float_binary2_product;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -36692,12 +36601,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN)
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             float_operands = _PyRop_FloatOperands(l, r);
@@ -36756,12 +36664,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN)
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret2;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             float_operands = _PyRop_FloatOperands(l, r);
@@ -36827,12 +36734,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN) {
     int ret2;
     PyValue out3;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue ret4;
-    double v;
-    PyValue float_result;
-    PyValue z;
     PyValue float_result1_box_float;
+    double v;
+    PyValue z;
     PyValue float_result1_z;
+    PyValue float_result;
     double float_binary2_z;
     { const rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN);
       v = ir_in->v;
@@ -36847,16 +36753,9 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN) {
     _PyValue_CheckHome(*home_dst);
     IR_OUTLINE_DISPATCH();
     rop_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN:
-    IR_PUBLISH_IP();
-    ret4 = PyValue_FromDouble(v);
-    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
-        goto rop_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_AllocFailed1;
-    }
-    float_result1_box_float = ret4;
+    float_result1_box_float = PyValue_FromDouble(v);
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_Done;
-    rop_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 22, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
 #endif
@@ -36881,12 +36780,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             int ret2;
             PyValue out3;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret4;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             double float_binary2_z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -36923,78 +36821,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             IR_OUTLINE_GOTO(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    double v;
-} rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN;
-static_assert(sizeof(rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN);
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN) {
-    // Binary.Float_NB_TRUE_DIVIDE: the cold region from rop_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN
-    int opcode = ROP_HANDLER_Binary_Float_NB_TRUE_DIVIDE;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 2;
-    PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow l;
-    PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow r;
-    bool float_operands;
-    double a;
-    double b;
-    double out1;
-    int ret2;
-    PyValue out3;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue ret4;
-    double v;
-    PyValue float_result;
-    PyValue z;
-    PyValue float_result1_box_float;
-    PyValue float_result1_z;
-    double float_binary2_z;
-    { const rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN);
-      v = ir_in->v;
-    }
-    goto rop_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN;
-    rop_Binary_Float_NB_TRUE_DIVIDE_float_result1_Done:
-    float_result = float_result1_z;
-    z = float_result;
-    if (!(ir_word & IR_F_LOCAL_B)) {
-        IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
-    }
-    if (!(ir_word & IR_F_LOCAL_C)) {
-        IR_HOME_WRITE(home_y, C, 0, PyValue_NULL);
-    }
-    old_dst = IR_HOME_LOAD(home_dst, A, 0);
-    IR_HOME_WRITE(home_dst, A, 0, z);
-    _PyValue_CheckHome(*home_dst);
-    ROP_TAIL_CLOSE(old_dst, rop_Binary_Float_NB_TRUE_DIVIDE_Tail0_0);
-    IR_OUTLINE_DISPATCH();
-    rop_Binary_Float_NB_TRUE_DIVIDE_Tail0_0:
-    IR_PUBLISH_IP();
-    ROP_TAIL_PARK_FIRST(old_dst);
-    ROP_TAIL_DISPATCH();
-    rop_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN:
-    IR_PUBLISH_IP();
-    ret4 = PyValue_FromDouble(v);
-    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
-        goto rop_Binary_Float_NB_TRUE_DIVIDE_float_result1_AllocFailed1;
-    }
-    float_result1_box_float = ret4;
-    float_result1_z = float_result1_box_float;
-    goto rop_Binary_Float_NB_TRUE_DIVIDE_float_result1_Done;
-    rop_Binary_Float_NB_TRUE_DIVIDE_float_result1_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 22, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN)
-#endif
-
         TARGET(Binary_Float_NB_TRUE_DIVIDE) {
             // Binary.Float_NB_TRUE_DIVIDE (shared)
             int opcode = ROP_HANDLER_Binary_Float_NB_TRUE_DIVIDE;
@@ -37016,12 +36842,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN)
             PyValue out3;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret4;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             double float_binary2_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -37061,10 +36886,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN)
             rop_Binary_Float_NB_TRUE_DIVIDE_float_binary2_Refused:
             JUMP_TO_PREDICTED(Binary_Generic);
             rop_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN:
-            { rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN);
+            { rop_in_Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN);
               ir_in->v = v;
             }
-            IR_OUTLINE_GOTO(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN);
+            IR_OUTLINE_GOTO(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN);
         }
 
         TARGET(Binary_Float_NB_INPLACE_TRUE_DIVIDE) {
@@ -37088,12 +36913,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN)
             PyValue out3;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret4;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             double float_binary2_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -37133,10 +36957,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN)
             rop_Binary_Float_NB_INPLACE_TRUE_DIVIDE_float_binary2_Refused:
             JUMP_TO_PREDICTED(Binary_Generic);
             rop_Binary_Float_NB_INPLACE_TRUE_DIVIDE_float_result1_NaN:
-            { rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN);
+            { rop_in_Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN);
               ir_in->v = v;
             }
-            IR_OUTLINE_GOTO(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN);
+            IR_OUTLINE_GOTO(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN);
         }
 
         TARGET(Binary_Float_NB_POWER) {
@@ -37160,12 +36984,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN)
             PyValue out3;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret4;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             double float_binary2_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -37205,10 +37028,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN)
             rop_Binary_Float_NB_POWER_float_binary2_Refused:
             JUMP_TO_PREDICTED(Binary_Generic);
             rop_Binary_Float_NB_POWER_float_result1_NaN:
-            { rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN);
+            { rop_in_Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN);
               ir_in->v = v;
             }
-            IR_OUTLINE_GOTO(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN);
+            IR_OUTLINE_GOTO(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN);
         }
 
         TARGET(Binary_Float_NB_INPLACE_POWER) {
@@ -37232,12 +37055,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN)
             PyValue out3;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue ret4;
-            double v;
-            PyValue float_result;
-            PyValue z;
             PyValue float_result1_box_float;
+            double v;
+            PyValue z;
             PyValue float_result1_z;
+            PyValue float_result;
             double float_binary2_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -37277,10 +37099,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN)
             rop_Binary_Float_NB_INPLACE_POWER_float_binary2_Refused:
             JUMP_TO_PREDICTED(Binary_Generic);
             rop_Binary_Float_NB_INPLACE_POWER_float_result1_NaN:
-            { rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN);
+            { rop_in_Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN);
               ir_in->v = v;
             }
-            IR_OUTLINE_GOTO(Cold_Binary_Float_NB_TRUE_DIVIDE_float_result1_NaN);
+            IR_OUTLINE_GOTO(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN);
         }
 
         TARGET(Binary_Text) {
@@ -37554,16 +37376,15 @@ IR_OUTLINED_FN(Cold_Unary_Generic_float_result1_NaN) {
     PyValue out2;
     PyValue xo;
     PyValue ret3;
+    PyValue float_result1_box_float;
     PyValue ret4;
-    PyValue ret5;
     int64_t n;
     int64_t w;
     PyValue box_i64;
-    PyValue float_result;
     PyValue r;
     PyValue z;
-    PyValue float_result1_box_float;
     PyValue float_result1_z;
+    PyValue float_result;
     { const rop_in_Cold_Unary_Generic_float_result1_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unary_Generic_float_result1_NaN);
       negated = ir_in->negated;
     }
@@ -37586,16 +37407,9 @@ IR_OUTLINED_FN(Cold_Unary_Generic_float_result1_NaN) {
     r = float_result;
     goto rop_Unary_Generic_Inline;
     rop_Unary_Generic_float_result1_NaN:
-    IR_PUBLISH_IP();
-    ret4 = PyValue_FromDouble(negated);
-    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
-        goto rop_Unary_Generic_float_result1_AllocFailed1;
-    }
-    float_result1_box_float = ret4;
+    float_result1_box_float = PyValue_FromDouble(negated);
     float_result1_z = float_result1_box_float;
     goto rop_Unary_Generic_float_result1_Done;
-    rop_Unary_Generic_float_result1_AllocFailed1:
-    PROCESS_ERROR_AT(RAISE, 199, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Unary_Generic_float_result1_NaN)
 #endif
@@ -37623,16 +37437,15 @@ IR_OUTLINED_FN(Cold_Unary_Generic_Overflow) {
     PyValue out2;
     PyValue xo;
     PyValue ret3;
+    PyValue float_result1_box_float;
     PyValue ret4;
-    PyValue ret5;
     int64_t n;
     int64_t w;
     PyValue box_i64;
-    PyValue float_result;
     PyValue r;
     PyValue z;
-    PyValue float_result1_box_float;
     PyValue float_result1_z;
+    PyValue float_result;
     { const rop_in_Cold_Unary_Generic_Overflow *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unary_Generic_Overflow);
       w = ir_in->w;
     }
@@ -37652,11 +37465,11 @@ IR_OUTLINED_FN(Cold_Unary_Generic_Overflow) {
     ROP_TAIL_DISPATCH();
     rop_Unary_Generic_Overflow:
     IR_PUBLISH_IP();
-    ret5 = _PyValue_BoxInt64(w);
-    if (Py_UNLIKELY(PyValue_IsNull(ret5))) {
+    ret4 = _PyValue_BoxInt64(w);
+    if (Py_UNLIKELY(PyValue_IsNull(ret4))) {
         goto rop_Unary_Generic_AllocFailed1;
     }
-    box_i64 = ret5;
+    box_i64 = ret4;
     r = box_i64;
     goto rop_Unary_Generic_Inline;
     rop_Unary_Generic_AllocFailed1:
@@ -37689,16 +37502,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unary_Generic_Overflow)
             PyValue out2;
             PyValue xo;
             PyValue ret3;
+            PyValue float_result1_box_float;
             PyValue ret4;
-            PyValue ret5;
             int64_t n;
             int64_t w;
             PyValue box_i64;
-            PyValue float_result;
             PyValue r;
             PyValue z;
-            PyValue float_result1_box_float;
             PyValue float_result1_z;
+            PyValue float_result;
             match_entry_0 = ((uint32_t)IR_C(ir_word) == ROP_UNARYOP_NEGATIVE);
             if (match_entry_0) {
                 goto rop_Unary_Generic_Negative;

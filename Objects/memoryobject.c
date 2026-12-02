@@ -2054,7 +2054,7 @@ convert_zd:
 convert_zu:
     return value_from_uint64(zu);
 convert_double:
-    return PyValue_FromDouble(d[0]);
+    return PyValue_FromStoredDouble(d[0]);
 convert_double_complex:
     return _PyValue_FromObjectResult(PyComplex_FromDoubles(d[0], d[1]));
 convert_bool:

@@ -832,17 +832,73 @@ class InlineFloatTest(unittest.TestCase):
                 self.assertIs(type(value), float)
                 # NaN keeps object identity: its id is an address.
                 self.assertLess(id(value), 2**48)
+        # A computed NaN is the immortal NaN of its sign, so two NaN results
+        # of one sign are one object (an incidental identity: upstream makes
+        # a new float for each).
         a, b = float_ops(inf, inf)[1], float_ops(inf, inf)[1]
-        self.assertIsNot(a, b)
-        self.assertIs(a, a)
-        self.assertIn(a, [a])
-        self.assertNotIn(a, [b])
+        self.assertIs(a, b)
+        self.assertIn(a, [b])
         d = {a: 1}
-        self.assertIn(a, d)
-        self.assertNotIn(b, d)
-        self.assertEqual(d[a], 1)
-        self.assertEqual(len({a, b}), 2)
+        self.assertEqual(d[b], 1)
+        self.assertEqual(len({a, b}), 1)
+        self.assertIsNot(a, float("nan"))
         self.assertTrue(math.isnan(f(0.0, inf, 0)[3] * inf))
+
+    def test_computed_nans_are_two_immortals(self):
+        # Every NaN result of arithmetic is the default quiet NaN of its
+        # sign, in every tier, and making it never allocates.
+        _testcapi = import_helper.import_module("_testcapi")
+        inf = math.inf
+        def f(a, b):
+            return a - b, -(a - b), a * 0.0
+        def sub(a, b):
+            return a - b
+        warm(f, 1.5, 2.5)
+        warm(sub, 1.5, 2.5)
+        payload = bits_float(0x7FF8_0000_DEAD_BEEF)
+        signalling = bits_float(0xFFF0_0000_0000_0001)
+        positive = abs(inf - inf)
+        negative = -positive
+        self.assertEqual(float_bits(positive), 0x7FF8_0000_0000_0000)
+        self.assertEqual(float_bits(negative), 0xFFF8_0000_0000_0000)
+        results = [*f(inf, inf), float_ops(inf, -inf)[0], *float_ops(payload, 1.5),
+                   *float_ops(signalling, 1.5), -payload, abs(signalling),
+                   math.copysign(payload, -1.0), math.fabs(signalling),
+                   divmod(payload, 1.0)[0], float.fromhex("-nan")]
+        for value in results:
+            with self.subTest(bits=hex(float_bits(value))):
+                self.assertIs(value, positive if math.copysign(1.0, value) > 0
+                              else negative)
+        gc.collect()  # Empty the free lists.
+        _testcapi.set_nomemory(0)
+        try:
+            value = sub(inf, inf)
+        finally:
+            _testcapi.remove_mem_hooks()
+        self.assertTrue(math.isnan(value))
+
+    def test_stored_nans_keep_their_bits(self):
+        # A NaN read back from binary storage is a copy: a new float with
+        # its payload, so distinct stored NaNs stay distinct.  So are the NaNs
+        # of float(str) and of the C API.
+        import array, marshal, pickle
+        bits = 0x7FF8_0000_DEAD_BEEF
+        nan = bits_float(bits)
+        packed = struct.pack("<d", nan)
+        copies = [array.array("d", packed)[0],
+                  memoryview(packed).cast("d")[0],
+                  marshal.loads(marshal.dumps(nan)),
+                  *(pickle.loads(pickle.dumps(nan, proto))
+                    for proto in range(1, pickle.HIGHEST_PROTOCOL + 1))]
+        for value in copies:
+            with self.subTest(value=value):
+                self.assertIsNot(value, nan)
+                self.assertEqual(float_bits(value), bits)
+        self.assertIsNot(float("nan"), float("nan"))
+        x, y = marshal.loads(marshal.dumps([float("nan"), float("nan")], 2))
+        self.assertIsNot(x, y)
+        self.assertEqual(len(set(marshal.loads(marshal.dumps(
+            {float("nan"), float("nan")})))), 2)
 
     def test_nan_operand(self):
         nan = float("nan")
@@ -869,8 +925,11 @@ class InlineFloatTest(unittest.TestCase):
                 kept, local, negated = keep(nan)
                 self.assertEqual(float_bits(kept), float_bits(nan))
                 self.assertEqual(float_bits(local), float_bits(nan))
-                self.assertEqual(float_bits(negated), float_bits(-nan))
                 self.assertIs(kept, nan)
+                # Negation is arithmetic: its NaN is the default one of the
+                # flipped sign (an incidental payload change).
+                self.assertEqual(float_bits(negated),
+                                 (~float_bits(nan) & 2**63) | 0x7FF8_0000_0000_0000)
                 # Arithmetic on a NaN gives the bits the unspecialized
                 # operation gives.
                 for i, op in enumerate((operator.add, operator.sub,

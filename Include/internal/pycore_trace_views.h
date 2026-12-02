@@ -5663,12 +5663,12 @@ _PyTraceB_frame_RestoreException(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_RestoreException, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 4}, .args = {t, f, at, e}};
 }
 
-typedef struct { _PyTraceRef z; int64_t ncase; } _PyTraceV_arith_BoxFloat;
+typedef struct { _PyTraceRef z; } _PyTraceV_arith_BoxFloat;
 static inline _PyTraceV_arith_BoxFloat
 _PyTraceV_arith_BoxFloat_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
     _PyTraceView_Check(ins, _PyTRACE_OP_arith_BoxFloat, 1, 1);
-    return (_PyTraceV_arith_BoxFloat){x[0], ins->imm};
+    return (_PyTraceV_arith_BoxFloat){x[0]};
 }
 static inline _PyTraceV_arith_BoxFloat
 _PyTraceV_arith_BoxFloat_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
@@ -5681,9 +5681,9 @@ _PyTraceV_arith_BoxFloat_of(const _PyTraceIR *ir, uint32_t k)
     return _PyTraceV_arith_BoxFloat_in(ir, &ir->ins[k]);
 }
 static inline _PyTraceNode
-_PyTraceB_arith_BoxFloat(_PyTraceRef z, int64_t ncase)
+_PyTraceB_arith_BoxFloat(_PyTraceRef z)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_arith_BoxFloat, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {z}};
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_arith_BoxFloat, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {z}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef at; _PyTraceRef taken; int64_t ncase; } _PyTraceV_frame_BranchEvent;

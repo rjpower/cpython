@@ -151,7 +151,7 @@ enum {
 /* What a call may do to the trace's state, from its declared effects
  * (rop_trace_ops.reentry_class; pyjit/design/externs-and-call-backend.md
  * 5.2), in increasing order.  The log compiler materializes by the class
- * alone (trace_compile.c emit_call, after_call):
+ * alone (trace_expand.c after_call):
  * - NONE: pure, reads, writes, allocates, raises or releases(nodrain):
  *   nothing before or after; the facts its declared writes name die.
  * - FRAME: it takes a call's Args and reads the homes the call names

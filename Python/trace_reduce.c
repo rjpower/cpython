@@ -31,17 +31,6 @@ _PyTrace_TemplateReason(int handler, int *calls)
     return t == NULL ? "no arm" : _PyTrace_TplStrings[t->reason];
 }
 
-/* The call arms whose callee the compiler inlines: their push is a
- * frame.Push* macro the template expands, and frame.Enter enters the
- * callee as a level of the trace */
-int
-_PyTrace_InlinesCall(int handler)
-{
-    return handler == ROP_HANDLER_Call_Exact || handler == ROP_HANDLER_Call_BoundExact ||
-           handler == ROP_HANDLER_Call_PyGeneral || handler == ROP_HANDLER_CallKw_Plan ||
-           handler == ROP_HANDLER_Call_Init;
-}
-
 /* Whether candidate t of a generic word stands in for it on the logged
  * path (§6.3, trace-local specialization): its member and the slot classes
  * it fixes are the word's, it reads no feedback (its admission is by tag
@@ -313,10 +302,11 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
     for (int i = 0; i < c->rd.plan->nresidual; i++) {
         residual |= c->rd.plan->residual[i] == c->w.k;
     }
-    if (r >= 0 && after->event == _PyTrace_EVENT_ENTER && _PyTrace_InlinesCall(e->arm) &&
-        c->act.depth + 1 < MAX_LEVELS && !residual) {
-        /* An inlined call: the word's own template pushes and enters the
-         * callee, whose words follow */
+    if (r >= 0 && after->event == _PyTrace_EVENT_ENTER &&
+        _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].inlines && c->act.depth + 1 < MAX_LEVELS &&
+        !residual) {
+        /* An inlined call (its arm declares `inlines`): the word's own
+         * template pushes and enters the callee, whose words follow */
         const _PyTraceTpl *own = template_of(e->arm);
         if (own != NULL && own->traceable) {
             c->w.tpl = own;

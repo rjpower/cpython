@@ -4,7 +4,7 @@ unlinking, and reclamation.
 
 Recording is the recorder's (Python/trace_record.c): a loop that the counter
 starts is recorded for real, and its closed log is compiled
-(Python/trace_compile.c) and installed, or refused with the cause
+(Python/trace_loop.c) and installed, or refused with the cause
 "refused".  The traces that these tests link are compiled by the backend
 (trace_compile): one that exits to the loop header at once, so that the
 loop goes on as it would without it, and its exits count the entries.

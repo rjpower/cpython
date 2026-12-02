@@ -3,7 +3,7 @@
 Recording starts at the trace manager's backedge counter.  Each case runs a
 program in a child process under PYTHON_JIT=always PYTHON_TRACE=always,
 where every threshold is 1: a loop is recorded at its first backedge.  A
-closed log that compiles (Python/trace_compile.c) installs its trace, which
+closed log that compiles (Python/trace_loop.c) installs its trace, which
 ends the loop's recordings; any other end records the loop again, the
 threshold growing, until the fourth end blacklists it.  The child writes every log with -X trace_log=DIR, and the
 test reads the logs of the function that it names.  Which iteration a

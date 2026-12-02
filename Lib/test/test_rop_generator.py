@@ -49,7 +49,7 @@ family py.F(dst: Dst, x: Src)
 
 point py.F.Done(current, next_head, clear) keep() spent(x) defs(dst);
 
-extern primitive val.IsInt(%v: B)
+extern val.IsInt(%v: B)
   -> Bool
   effects()
   test(val.IsInlineInt(v))
@@ -112,11 +112,11 @@ arm py.Leak.Owner split
 
 
 INLINE = SHARED.replace(
-    "extern primitive val.IsInt(%v: B)\n  -> Bool\n  effects()\n  test(val.IsInlineInt(v))\n"
+    "extern val.IsInt(%v: B)\n  -> Bool\n  effects()\n  test(val.IsInlineInt(v))\n"
     "  c PyValue_IsInlineInt as bool\n",
-    "leaf @is_int(%v: B)\n  -> Bool\n  effects()\n  test(val.IsInlineInt(v))\n"
+    "extern obj.IsInt(%v: B)\n  -> Bool\n  effects()\n  test(val.IsInlineInt(v))\n"
     "  c PyValue_IsInlineInt as bool inline\n").replace(
-    "%is_int = val.IsInt %v : Bool", "%is_int = call.Leaf @is_int(%v) : Bool")
+    "%is_int = val.IsInt %v : Bool", "%is_int = obj.IsInt %v : Bool")
 
 
 class LayoutOrderTests(unittest.TestCase):
@@ -169,16 +169,16 @@ class InlineRowTests(unittest.TestCase):
         text = self.generated(SHARED)
         self.assertNotIn("_Outlined", "".join(text.values()))
 
-    def test_a_primitive_row_cannot_be_inline(self):
+    def test_a_transfer_row_cannot_be_inline(self):
         bad = SHARED.replace("c PyValue_IsInlineInt as bool\n",
-                             "c PyValue_IsInlineInt as bool inline\n")
+                             "c PyValue_IsInlineInt as transfer inline\n")
         program = rop_check.check([rop_syntax.parse(bad, "t.rop"), LAYOUTS, *FACTS])
         self.assertTrue(any("cannot be inline" in d.message
                             for d in program.diagnostics), program.diagnostics)
 
 
 LEAF_WRITES = SHARED + """
-leaf @poke(%v: B)
+extern obj.Poke(%v: B)
   -> Unit
   effects(WRITES)
   c _poke as unit
@@ -195,7 +195,7 @@ def declaration_diagnostics(text: str) -> list[str]:
 
 
 class WritesDeclarationTests(unittest.TestCase):
-    def leaf(self, writes: str, contract: str = "c") -> list[str]:
+    def extern(self, writes: str, contract: str = "c") -> list[str]:
         return declaration_diagnostics(
             LEAF_WRITES.replace("WRITES", writes).replace("CONTRACT", contract))
 
@@ -212,21 +212,21 @@ class WritesDeclarationTests(unittest.TestCase):
         self.assertEqual(declaration_diagnostics(
             SHARED.replace("writes(*), releases)", "writes(Frame.slots), releases)")), [])
 
-    def test_an_opaque_leaf_names_its_fields(self):
-        self.assertEqual(self.leaf("writes(List.size, Frame.slots)"), [])
-        found = self.leaf("writes")
+    def test_an_opaque_extern_names_its_fields(self):
+        self.assertEqual(self.extern("writes(List.size, Frame.slots)"), [])
+        found = self.extern("writes")
         self.assertEqual(len(found), 1, found)
         self.assertIn("a bare writes means every field: name the fields it writes, or "
                       "declare writes(*)", found[0])
 
-    def test_an_opaque_leaf_may_write_any_field_with_a_reason(self):
-        found = self.leaf("writes(*)")
+    def test_an_opaque_extern_may_write_any_field_with_a_reason(self):
+        found = self.extern("writes(*)")
         self.assertEqual(len(found), 1, found)
         self.assertIn("writes(*) needs its reason in the contract evidence", found[0])
-        self.assertEqual(self.leaf("writes(*)", "writes(*): a watcher may run Python."), [])
+        self.assertEqual(self.extern("writes(*)", "writes(*): a watcher may run Python."), [])
 
     def test_a_row_that_runs_python_may_leave_writes_bare(self):
-        self.assertEqual(self.leaf("runs_python, writes"), [])
+        self.assertEqual(self.extern("runs_python, writes"), [])
 
 
 class FailClosedTests(unittest.TestCase):
@@ -404,7 +404,7 @@ family py.U(exc: Src)
 
 point py.U.Raised(current, site, pending) keep(exc) spent() defs();
 
-leaf @retire_failed_operand(%t: Thread, e: Src)
+extern own.RetireFailedOperand(%t: Thread, e: Src)
   cases(err(%x: Err))
   effects(runs_python, raises)
   c RESTORE as raised
@@ -418,7 +418,7 @@ arm py.U.Restore split
   exits(unwind)
 {
 ^entry:
-  call.Leaf @retire_failed_operand(%thread, exc) -> err ^Failed
+  own.RetireFailedOperand %thread, exc -> err ^Failed
 ^Failed(%e: Err):
   cf.Exit unwind(py.U.Raised, %e)
 }
@@ -431,7 +431,7 @@ family py.F(dsts: Span<Dst>, x: Src)
 
 point py.F.Done(current, next_head, clear) keep(x) spent() defs(dsts);
 
-leaf @split(%v: B, %n: Size)
+extern obj.Split(%v: B, %n: Size)
   -> Span<O>
   effects()
   c _PyRop_Split as handle
@@ -447,7 +447,7 @@ arm py.F.Split shared
 ^entry:
   %n = val.Count dsts : Size
   %x_v = frame.Use x : B
-  %v = call.Leaf @split(%x_v, %n) : Span<O>
+  %v = obj.Split %x_v, %n : Span<O>
   frame.Publish {dsts[] = %v} retire [old dsts] at py.F.Done
   cf.Exit next
 }
@@ -455,7 +455,7 @@ arm py.F.Split shared
 
 
 WRAPPED = """\
-extern primitive val.IsInt(%v: B)
+extern val.IsInt(%v: B)
   -> Bool
   effects()
   test(val.IsInlineInt(v))
@@ -638,7 +638,7 @@ class ColdRegionTests(unittest.TestCase):
                                r"->return_pc;\n\s*h = \1_head;")
         self.assertNotIn("_PyRop_Deliver(", body)
 
-    def test_leaf_drains_where_it_returns(self):
+    def test_extern_drains_where_it_returns(self):
         # A runs_python leaf drains the finalizer queue right after it
         # returns, before the arm's outcome tests and publication, in the
         # interpreter as in a trace (ROP_LEAF_DRAIN)
@@ -722,7 +722,7 @@ arm py.F.A split
         self.assertIn("^Rest outline:", printed(parsed, arm))
 
     def test_a_cold_case_prints_as_parsed(self):
-        source = ("""extern primitive val.Split(%a: I64)
+        source = ("""extern val.Split(%a: I64)
   cases(fits(%s: I64), cold big(%w: I64))
   effects()
   c _PyRop_Split as bool_out;
@@ -806,10 +806,10 @@ class PathLogTests(unittest.TestCase):
         info = rop_expand.flatten(self.program, self.program.arms["IterOpen.Generic"])
         for label, _ in self.trails("IterOpen.Generic"):
             self.assertEqual(info.origin[label].chain, ())
-        self.assertIn("dict_first_probe", trailed)
+        self.assertIn("obj.DictFirstProbe", trailed)
 
     def test_payload_field_trails(self):
-        # A branch on a field of the recipe leaf.poly_method found at run
+        # A branch on a field of the recipe fb.PolyMethod found at run
         # time: obj.ReceiverValid's on values_layout logs its edge, after
         # the leaf's own case edges, which do not reach a common exit
         info = rop_expand.flatten(self.program, self.program.arms["GetMethod.PolyMethod"])
@@ -923,8 +923,13 @@ macro frame.Relink(%t: Thread, %f: Frame, %h: Head)
         text = (ROOT / "Python" / "trace_compile.c").read_text()
         for head in ("\nretire_level(", "\nframe_rule(", "\nenter_callee("):
             body = c_definition(text, head)
-            for name in ("_PyTRACE_OP_leaf_", "_PyTraceB_leaf_",
-                         "_PyTRACE_FIELD_Thread_current_frame",
+            # The field accesses and the frame allocation are the primitives
+            # the bookkeeping builds from; any other extern named is a row
+            named = set(re.findall(r"_PyTRACE_OP_\w+|_PyTraceB_\w+", body))
+            with self.subTest(function=head.strip()):
+                self.assertEqual({n for n in named if not n.endswith(
+                    ("_LoadField", "_StoreField", "_InitField", "_frame_Allocate"))}, set())
+            for name in ("_PyTRACE_FIELD_Thread_current_frame",
                          "_PyTRACE_FIELD_Thread_recursion_remaining"):
                 with self.subTest(function=head.strip(), name=name):
                     self.assertNotIn(name, body)
@@ -973,14 +978,14 @@ class TraceTemplateTests(unittest.TestCase):
                 self.assertTrue(self.tpls[arm].traceable, self.tpls[arm].reason)
 
     def test_a_calls_cold_post_action_case_leaves_by_a_continuation(self):
-        # leaf.enumerate_list_step runs no Python, and its cold err follows
+        # obj.EnumerateListStep runs no Python, and its cold err follows
         # the enumerate's step; its trace leaves there through a
         # continuation, as a row that runs Python does
         t = self.tpls["ForIter.Slot"]
         self.assertTrue(t.traceable, t.reason)
         [cases] = [b.ops[-1] for b in t.blocks if b.ops and b.ops[-1].code is
                    rop_templates.Code.CASES and b.ops[-1].op ==
-                   rop_trace_ops.op_id("leaf.enumerate_list_step")]
+                   rop_trace_ops.op_id("obj.EnumerateListStep")]
         err = rop_templates.term_edges_of(t, cases)[2]
         self.assertTrue(err.resume)
         self.assertEqual(err.freq, rop_templates.FREQ[rop_model.Freq.cold])
@@ -989,7 +994,7 @@ class TraceTemplateTests(unittest.TestCase):
         # PatternClass.Match reads its three parts as homes of the word; what
         # keeps it untraceable is a row with no lowering
         t = self.tpls["PatternClass.Match"]
-        self.assertEqual(t.reason, "leaf.retire_sources has no lowering")
+        self.assertEqual(t.reason, "own.RetireSources has no lowering")
         position = [p.operand for p in self.products.program.encodings["PatternClass"].placements
                     ].index("parts")
         elements = [o for o in t.operands if o.position == position]
@@ -1055,7 +1060,7 @@ class TraceTemplateTests(unittest.TestCase):
         tpl = self.tpls["AttrWrite.Generic"]
         self.assertTrue(tpl.traceable, tpl.reason)
         ticks = [(b, op) for b in tpl.blocks for op in b.ops
-                 if op.code is rop_templates.Code.CASES and op.op == "_PyTRACE_OP_leaf_tick"]
+                 if op.code is rop_templates.Code.CASES and op.op == "_PyTRACE_OP_fb_Tick"]
         self.assertEqual(len(ticks), 1)
         b, op = ticks[0]
         quiet, due = rop_templates.term_edges_of(tpl, op)
@@ -1279,7 +1284,7 @@ def printed(parsed: "rop_model.SourceFile", decl) -> str:
 MEMBERS = """\
 enum Op(A, B, C);
 family py.F(x: Src, op: Enum<Op>) exits(next, miss);
-extern primitive val.OpOk(%op: Enum<Op>, %v: B)
+extern val.OpOk(%op: Enum<Op>, %v: B)
   -> Bool
   effects()
   c op_ok_c as bool
@@ -1380,7 +1385,7 @@ ENVIRONMENT = """\
 family py.F(dst: Dst, x: Src)
   exits(next, miss) generic(Any);
 
-leaf @probe(%t: Thread, %f: Frame, %s: Site, %h: Head)
+extern obj.Probe(%t: Thread, %f: Frame, %s: Site, %h: Head)
   -> Bool
   effects(reads)
   c probe_c as bool
@@ -1394,7 +1399,7 @@ arm py.F.Probe shared
   exits(next, miss)
 {
 ^entry:
-  %probe = call.Leaf @probe(%thread, %frame, %site, %next_head) : Bool
+  %probe = obj.Probe %thread, %frame, %site, %next_head : Bool
   cf.Check %probe
   cf.Exit next
 }
@@ -1413,7 +1418,7 @@ arm py.F.Any shared
 LOCALS = """\
 enum Op(A, B, C);
 family py.F(dst: Dst, x: Src, y: Src, op: Enum<Op>) exits(next, miss);
-extern primitive val.OpOk(%op: Enum<Op>, %v: B)
+extern val.OpOk(%op: Enum<Op>, %v: B)
   -> Bool
   effects()
   c op_ok_c as bool
@@ -1433,12 +1438,12 @@ MATCH = """\
 enum Op(A, B, C);
 enum Other(C, D);
 family py.F(x: Src, op: Enum<Op>) exits(next, miss);
-extern primitive val.IsA(%v: B)
+extern val.IsA(%v: B)
   -> Bool
   effects()
   c is_a_c as bool
   evidence(review: "r", contract: "c");
-extern primitive val.IsB(%v: B)
+extern val.IsB(%v: B)
   -> Bool
   effects()
   c is_b_c as bool
@@ -1565,28 +1570,28 @@ class MatchTests(unittest.TestCase):
 
 
 INVERSE = """\
-extern primitive val.Box(%s: Scaled51)
+extern val.Box(%s: Scaled51)
   -> O
   effects()
   c box_c as value
   evidence(review: "r", contract: "c");
-extern primitive val.Pick(%z: F64)
+extern val.Pick(%z: F64)
   cases(hit(%v: O), cold absent())
   effects()
   c pick_c as bool_out_hit
   evidence(review: "r", contract: "c");
-extern primitive arith.Widen(%a: Scaled51)
+extern arith.Widen(%a: Scaled51)
   -> F64
   effects()
   c widen_c as scalar
   evidence(review: "r", contract: "c");
-extern primitive val.Unbox(%v: B)
+extern val.Unbox(%v: B)
   -> Scaled51
   effects()
   UNBOX
   c unbox_c as scalar
   evidence(review: "r", contract: "c");
-extern primitive val.Double(%v: B)
+extern val.Double(%v: B)
   -> F64
   effects()
   inverse(val.Pick.hit, val.Box -> arith.Widen)
@@ -1646,7 +1651,7 @@ class InverseTests(unittest.TestCase):
 
 
 SUFFICIENT = """\
-extern primitive val.Mixed(%a: B, %b: B)
+extern val.Mixed(%a: B, %b: B)
   -> Bool
   effects()
   TEST
@@ -1729,8 +1734,8 @@ class VersionedFactTests(unittest.TestCase):
     def test_each_is_logged_through_the_row_that_decides_it(self):
         F = rop_trace_ops.Fact
         self.assertEqual(rop_trace_ops.versioned_deciders(self.program),
-                         {F.ITER_SELF: "leaf.iter_self", F.ITER_BY_INDEX: "leaf.iter_by_index",
-                          F.HAS_ITERNEXT_VALUE: "leaf.has_iternext_value"})
+                         {F.ITER_SELF: "obj.IterSelf", F.ITER_BY_INDEX: "obj.IterByIndex",
+                          F.HAS_ITERNEXT_VALUE: "obj.HasIternextValue"})
 
 
 class HasLengthTests(unittest.TestCase):
@@ -1894,7 +1899,7 @@ INDEXED = """\
 family py.F(dst: Dst, x: Src, fb: Fb<Attr>)
   exits(next, miss);
 
-leaf @classify(%v: B, %f: Fb<Attr>)
+extern obj.Classify(%v: B, %f: Fb<Attr>)
   cases(first(%r: Recipe<Attr>), second(), none())
   effects(reads)
   c classify_c as case_index
@@ -1909,7 +1914,7 @@ arm py.F.Sort shared
 {
 ^entry:
   %x_v = frame.Use x : B
-  call.Leaf @classify(%x_v, %fb) -> first ^A, second ^B, cold none ^C
+  obj.Classify %x_v, %fb -> first ^A, second ^B, cold none ^C
 ^A(%r: Recipe<Attr>):
   cf.Exit next
 ^B:
@@ -1994,9 +1999,14 @@ class GeneratedAddIntTests(unittest.TestCase):
         self.assertEqual(body.count("IR_PUBLISH_IP();"), 1)
         self.assertEqual(body[body.index("IR_PUBLISH_IP();") + 1][:25],
                          "ret1 = _PyRop_Poll(tstate")
-        # A block reached both after a row that may set the pc and without
-        # an escape point: the arm publishes on entry, as before
-        self.assertTrue(self.products.lowered["Resume.Poll"].publish_entry)
+        # The instrumentation check is a pc escape on the fast path: the
+        # arm publishes there, before it, not on entry
+        low = self.products.lowered["Resume.Poll"]
+        self.assertFalse(low.publish_entry)
+        body = [line.strip() for line in low.body]
+        self.assertEqual(body.count("IR_PUBLISH_IP();"), 1)
+        self.assertEqual(body[body.index("IR_PUBLISH_IP();") + 1][:40],
+                         "instrumentation_current = _PyRop_Instrum")
 
     def test_the_poll_is_cold(self):
         # Rule HT-R3: an event is rare beside the words that test for one,
@@ -2020,7 +2030,8 @@ class GeneratedAddIntTests(unittest.TestCase):
         self.assertNotIn("frame->instr_ptr = next_instr;", add)
         poll = text[text.index("TARGET(Resume_Poll)"):]
         poll = poll[:poll.index("TARGET(", 10)]
-        self.assertIn("frame->instr_ptr = next_instr;", poll)
+        self.assertNotIn("frame->instr_ptr = next_instr;", poll)
+        self.assertIn("IR_PUBLISH_IP();", poll)
 
     def test_value_api_only(self):
         for low in self.products.lowered.values():
@@ -2164,7 +2175,7 @@ class AdaptationRoleTests(unittest.TestCase):
         self.assertEqual({rop_record.is_adaptation(self.program.macros[n]) for n in adapting},
                          {"run"})
         self.assertEqual({n for n in self.program.externs
-                          if rop_templates.counter_only(self.program, n)}, {"tick", "backoff"})
+                          if rop_templates.counter_only(self.program, n)}, {"fb.Tick", "fb.Backoff"})
 
     def test_an_undeclared_adaptation_is_refused(self):
         msgs = edited_diagnostics("add.rop", self.ADD,
@@ -2181,14 +2192,14 @@ class AdaptationRoleTests(unittest.TestCase):
         self.assertTrue(any(m.startswith("fb.AdaptBeforeUseAdd: adapts(quiet: run)")
                             for m in msgs), msgs)
 
-    def test_a_counter_leaf_declares_it(self):
+    def test_a_counter_extern_declares_it(self):
         tick = "  feedback(read(counter), write(counter))\n  adapts(counter)\n"
         msgs = edited_diagnostics("call.rop", tick, "  feedback(read(counter), write(counter))\n")
-        self.assertIn("tick: a leaf whose feedback is the word's counter alone schedules "
+        self.assertIn("fb.Tick: an extern whose feedback is the word's counter alone schedules "
                       "adaptation: declare adapts(counter)", msgs)
         msgs = edited_diagnostics("call.rop", tick, tick.replace(
             "read(counter), write(counter)", "read(counter), write(entry)"))
-        self.assertTrue(any(m.startswith("tick: adapts(counter) is a leaf's") for m in msgs), msgs)
+        self.assertTrue(any(m.startswith("fb.Tick: adapts(counter) is an extern's") for m in msgs), msgs)
 
 
 class TraceContractTests(unittest.TestCase):
@@ -2235,16 +2246,16 @@ class TraceContractTests(unittest.TestCase):
         # The bound comes from a leaf's case: the verifier proves it, but no
         # check the trace can carry establishes it
         products = edited_products("items.rop", [
-            ("""  %str_in_bounds = call.Leaf @str_in_bounds(%l, %i) : Bool
+            ("""  %str_in_bounds = obj.StrInBounds %l, %i : Bool
   cf.Check %str_in_bounds
-  %item = call.Leaf @ascii_char(%l, %i) : B""",
-             """  call.Leaf @str_in_bounds_probe(%l, %i) -> yes ^Within, cold no ^Raced
+  %item = obj.AsciiChar %l, %i : B""",
+             """  obj.StrInBoundsProbe %l, %i -> yes ^Within, cold no ^Raced
 ^Raced:
   cf.Miss
 ^Within:
-  %item = call.Leaf @ascii_char(%l, %i) : B"""),
+  %item = obj.AsciiChar %l, %i : B"""),
             ("// The cached one-character string of an ASCII character", """\
-leaf @str_in_bounds_probe(%v: B, %k: B)
+extern obj.StrInBoundsProbe(%v: B, %k: B)
   cases(yes(), no())
   effects(reads)
   requires(obj.IsExact(v, str), val.IsInlineInt(k))
@@ -2255,7 +2266,7 @@ leaf @str_in_bounds_probe(%v: B, %k: B)
 // The cached one-character string of an ASCII character"""),
         ])
         with self.assertRaisesRegex(rop_trace_ops.ContractError,
-                                    "ascii_char: requires obj.InBounds"):
+                                    "obj.AsciiChar: requires obj.InBounds"):
             rop_templates.build_all(products)
 
     def test_every_hot_edge_declares_its_settlement(self):
@@ -2378,19 +2389,19 @@ class ArmSignatureTests(unittest.TestCase):
         # A row that neither spends the list nor reads only its self slot
         # gets the element values
         found = self.diagnostics(
-            "calls.rop", "  %x = frame.Use obj : B\n  call.Leaf @call_len(%x)",
+            "calls.rop", "  %x = frame.Use obj : B\n  call.Len %x",
             "  %fv = frame.Use fn : B\n"
-            "  %pt = call.Leaf @python_target(%thread, %frame, %fv, args) : Bool\n"
-            "  %x = frame.Use obj : B\n  call.Leaf @call_len(%x)")
-        self.assertEqual(found, ["python_target receives args, which the arm refines: pass "
+            "  %pt = call.PythonTarget %thread, %frame, %fv, args : Bool\n"
+            "  %x = frame.Use obj : B\n  call.Len %x")
+        self.assertEqual(found, ["call.PythonTarget receives args, which the arm refines: pass "
                                  "the element values it reads, not the list"])
         # The retirements spend it, and the self-slot rows read the slot only
         self.assertEqual(self.diagnostics("calls.rop", "", ""), [])
 
     def test_an_element_is_borrowed(self):
         found = self.diagnostics(
-            "calls.rop", "  %x = frame.Use obj : B\n  call.Leaf @call_len(%x)",
-            "  %x = own.Take obj : O\n  call.Leaf @call_len(%x)")
+            "calls.rop", "  %x = frame.Use obj : B\n  call.Len %x",
+            "  %x = own.Take obj : O\n  call.Len %x")
         self.assertTrue(any("obj" in m and "element" in m for m in found), found)
 
     def test_a_type_must_fit_its_operand(self):
@@ -2500,7 +2511,7 @@ class TestDecidesTests(unittest.TestCase):
         self.assertEqual(undecided, {"val.FloatOperands"})
         # A row whose tests the trace's facts cannot state (a bound) has no
         # test facts in the table, whether or not it decides them
-        relational = {"leaf.str_in_bounds"}
+        relational = {"obj.StrInBounds"}
         for name, e in self.entries.items():
             if not e.tests and name not in relational:
                 with self.subTest(op=name):
@@ -2556,9 +2567,9 @@ class TraceOpNamesTests(unittest.TestCase):
         self.assertEqual(self.entries["arith.AddChecked"].names, ("a", "b"))
         self.assertEqual(self.entries["val.FloatWord"].names, ("z",))
         for name, e in self.entries.items():
-            if not name.startswith(("leaf.", "val.", "arith.")) or not e.args:
+            if not e.args:
                 continue
-            row = self.program.externs.get(name.removeprefix("leaf."))
+            row = self.program.externs.get(name)
             if row is None:
                 continue
             with self.subTest(op=name):
@@ -2581,11 +2592,11 @@ class TraceOpNamesTests(unittest.TestCase):
         """new_frame from a declared NewFrame result; dead_frame, the
         DeadFrame operand (from 1) that the row does not borrow"""
         flags = {name: (self.entries[name].new_frame, self.entries[name].dead_frame)
-                 for name in ("frame.Allocate", "leaf.push_getitem", "leaf.retire_frame",
-                              "leaf.retire_frame_empty", "frame.Unobserved")}
-        self.assertEqual(flags, {"frame.Allocate": (True, 0), "leaf.push_getitem": (True, 0),
-                                 "leaf.retire_frame": (False, 2),
-                                 "leaf.retire_frame_empty": (False, 2),
+                 for name in ("frame.Allocate", "frame.PushGetitem", "own.RetireFrame",
+                              "own.RetireFrameEmpty", "frame.Unobserved")}
+        self.assertEqual(flags, {"frame.Allocate": (True, 0), "frame.PushGetitem": (True, 0),
+                                 "own.RetireFrame": (False, 2),
+                                 "own.RetireFrameEmpty": (False, 2),
                                  "frame.Unobserved": (False, 0)})
 
     def test_row_view(self):
@@ -2701,9 +2712,9 @@ class BuildBodyTests(unittest.TestCase):
         names = {e.name for e in rop_trace_ops.table(self.program)[0]}
         for row in self.FT_ROWS:
             with self.subTest(row=row):
-                self.assertNotIn(rop_trace_ops.row_op_name(self.program.externs[row]), names)
+                self.assertNotIn(self.program.externs[row].name, names)
 
-    def test_the_gil_templates_call_no_list_leaf(self):
+    def test_the_gil_templates_call_no_list_extern(self):
         tpls, _, _ = rop_templates.build_all(self.products)
         entries = {rop_trace_ops.op_id(e.name): e.name
                    for e in rop_trace_ops.table(self.program)[0]}
@@ -2714,9 +2725,9 @@ class BuildBodyTests(unittest.TestCase):
                 called = {entries.get(op.op) for b in tpl.blocks for op in b.ops
                           if op.code is rop_templates.Code.OP}
                 self.assertFalse(called & {"obj.ListSpan", "obj.TupleSpan"})
-                self.assertFalse({n for n in called if n and n.startswith("leaf.")}
-                                 - {"leaf.list_copy_items", "leaf.tuple_items_held",
-                                    "leaf.unpack_iterable"})
+                self.assertFalse({n for n in called if n and ("List" in n or "Tuple" in n)}
+                                 - {"obj.ListCopyItems", "obj.TupleItemsHeld",
+                                    "obj.UnpackIterable"})
 
 
 class TraceCopyTests(unittest.TestCase):
@@ -2740,13 +2751,13 @@ class TraceCopyTests(unittest.TestCase):
         return "\n".join(rop_trace_ops.copy_lines(c, self.program, i))
 
     def test_struct_payload_is_its_out_slot(self):
-        e = self.entries["leaf.poly_method"]
+        e = self.entries["fb.PolyMethod"]
         self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
         self.assertEqual(e.names[-1], "out_slot")
         self.assertEqual(e.args[-1], rop_trace_ops.Rep.PTR)
         self.assertEqual((e.struct, e.out), ("_PyAttrRecipe", "_PyAttrRecipe"))
         self.assertEqual(e.cases, (rop_trace_ops.Rep.PTR, rop_trace_ops.Rep.NONE))
-        c = self.copy("poly_method")
+        c = self.copy("fb.PolyMethod")
         self.assertIn("_PyAttrRecipe *out_slot)", c)
         self.assertIn("return (_PyTraceRet){0, (uint64_t)(uintptr_t)out_slot};", c)
         # The copy writes the recipe's fields
@@ -2754,39 +2765,39 @@ class TraceCopyTests(unittest.TestCase):
         self.assertIn(index["AttrRecipe.type_version"], e.writes)
 
     def test_struct_operand_is_a_pointer(self):
-        e = self.entries["leaf.value_getset_read"]
+        e = self.entries["obj.ValueGetsetRead"]
         self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
         self.assertEqual(e.structs, 0b1)
         self.assertIsNone(e.out)
-        c = self.copy("value_getset_read")
+        c = self.copy("obj.ValueGetsetRead")
         self.assertIn("(const _PyAttrRecipe *a0, PyValueBorrow a1)", c)
         self.assertIn("_PyAttr_GetSetRead(*a0, a1)", c)
 
     def test_span_that_holds_is_the_case_after_the_declared(self):
-        e = self.entries["leaf.list_copy_items"]
+        e = self.entries["obj.ListCopyItems"]
         self.assertEqual(e.cases, (rop_trace_ops.Rep.PTR, rop_trace_ops.Rep.NONE,
                                    rop_trace_ops.Rep.NONE, rop_trace_ops.Rep.WORD))
         self.assertEqual(e.owned, 0b1000)
         self.assertEqual(e.held, (3, 0))
-        self.assertEqual(self.entries["leaf.tuple_items_held"].held, (1, 0))
-        c = self.copy("list_copy_items")
+        self.assertEqual(self.entries["obj.TupleItemsHeld"].held, (1, 0))
+        c = self.copy("obj.ListCopyItems")
         self.assertIn("return (_PyTraceRet){3, (uint64_t)PyValue_FromObjectSteal(o.hold).bits};",
                       c)
         self.assertIn("return (_PyTraceRet){0, (uint64_t)(uintptr_t)o.items};", c)
 
     def test_second_payload_word_is_in_the_out_slot(self):
-        e = self.entries["leaf.indexed_step"]
+        e = self.entries["obj.IndexedStep"]
         self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
         self.assertEqual((e.struct, e.out), (None, "uint64_t"))
         self.assertEqual(e.names, ("it", "c", "out_slot"))
-        c = self.copy("indexed_step")
+        c = self.copy("obj.IndexedStep")
         self.assertIn("*out_slot = (uint64_t)(o).bits;", c)
         self.assertIn("return (_PyTraceRet){0, (uint64_t)r.value.bits};", c)
 
     def test_names_and_sites_have_c_types(self):
-        for row, ctype in (("value_setattr", "PyObject * a1"), ("poll", "_PyInstr * a2")):
+        for row, ctype in (("obj.ValueSetattr", "PyObject * a1"), ("frame.Poll", "_PyInstr * a2")):
             with self.subTest(row=row):
-                self.assertIs(self.entries[f"leaf.{row}"].lowering,
+                self.assertIs(self.entries[row].lowering,
                               rop_trace_ops.Lowering.CALL)
                 self.assertIn(ctype, self.copy(row))
 
@@ -2799,6 +2810,6 @@ class TraceCopyTests(unittest.TestCase):
         self.assertEqual(count("two payload words"), 0)
         # A span of homes (the retiring leaves, rotate_homes) has no C type
         self.assertEqual(sorted(r.split(":")[0] for r in self.refused if "no C type" in r),
-                         ["leaf.retire_failed_call", "leaf.retire_sources",
-                          "leaf.rotate_homes"])
+                         ["frame.RotateHomes", "own.RetireFailedCall",
+                          "own.RetireSources"])
         self.assertEqual(count("a value span"), 7)

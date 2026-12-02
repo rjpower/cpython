@@ -1,4 +1,4 @@
-leaf @concat_text(%a: B, %b: B)
+extern arith.ConcatText(%a: B, %b: B)
   -> O
   effects(allocates)
   requires(obj.IsExact(a, str), obj.IsExact(b, str))
@@ -11,7 +11,7 @@ leaf @concat_text(%a: B, %b: B)
 
 // Extended rows: a descriptor of two exact types and an action, in the entry
 
-leaf @extension_applies(%f: Fb<Binary>, %a: B, %b: B)
+extern fb.ExtensionApplies(%f: Fb<Binary>, %a: B, %b: B)
   -> Bool
   effects(reads)
   feedback(read(entry.descr))
@@ -24,7 +24,7 @@ leaf @extension_applies(%f: Fb<Binary>, %a: B, %b: B)
 // Adaptation policy (addendum section 2)
 // Finds the registered descriptor for two exact types and stores it in the
 // entry: hit when one matches.
-leaf @find_extension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
+extern fb.FindExtension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
   cases(hit(), absent())
   effects(reads, writes(BinaryEntry.descr))
   feedback(write(entry.descr))
@@ -53,7 +53,7 @@ macro frame.DefaultEvalFrame(%t: Thread)
 
 // InitResult
 
-leaf @is_none(%v: B)
+extern val.IsNone(%v: B)
   -> Bool
   effects()
   c PyValue_IsNone as bool
@@ -66,7 +66,7 @@ leaf @is_none(%v: B)
 // Compiled code may still run in the departing frame's unit after the frame
 // drops its code: the mark keeps the unit until the thread's next frame
 // switch (Python/jit.c, _PyJit_Reclaim())
-leaf @mark_departure()
+extern frame.MarkDeparture()
   -> Unit
   effects(writes(Thread.*))
   c IR_MARK_DEPARTURE as unit
@@ -82,7 +82,7 @@ leaf @mark_departure()
 // True (quiet) when the counter has not triggered, and then advances it; a
 // shared or absent entry never triggers and is not written.  The sample
 // runs once per backoff interval: its path is cold, out of the arm's copies.
-leaf @tick<K>(%f: Fb<K>)
+extern fb.Tick<K>(%f: Fb<K>)
   cases(quiet(), cold due())
   effects(reads, writes(Raw.*))
   feedback(read(counter), write(counter))
@@ -96,7 +96,7 @@ leaf @tick<K>(%f: Fb<K>)
               "quiet and never written."
               "Writes: the entry header's backoff counter (_PyFb_TickQuiet, _PyFb_AdvanceCounter); the header has no declared layout, so Raw.* stands for it.");
 
-leaf @backoff<K>(%f: Fb<K>)
+extern fb.Backoff<K>(%f: Fb<K>)
   -> Unit
   effects(writes(Raw.*))
   feedback(write(counter))
@@ -112,7 +112,7 @@ leaf @backoff<K>(%f: Fb<K>)
 // it in the entry; `changed` carries the proof that the word now selects a
 // different arm.  A shared entry, a lost race with instrumentation and a
 // word that already selects the arm give blocked or same.
-leaf @install<K>(%at: Site, %f: Fb<K>, %c: Candidate<K>)
+extern fb.Install<K>(%at: Site, %f: Fb<K>, %c: Candidate<K>)
   cases(changed(%t: Ticket<K>), same(), blocked())
   effects(reads, writes(Raw.*, Code.*))
   feedback(read(entry), write(entry), write(handler))
@@ -130,7 +130,7 @@ leaf @install<K>(%at: Site, %f: Fb<K>, %c: Candidate<K>)
 // call runs parks the old value on the frame object, and a temporary cannot
 // change.
 
-leaf @retire_failed_call(s: Span<Src>, %e: Err)
+extern own.RetireFailedCall(s: Span<Src>, %e: Err)
   -> Err
   effects(writes(Frame.slots), releases(nodrain))
   spends(s)
@@ -143,7 +143,7 @@ leaf @retire_failed_call(s: Span<Src>, %e: Err)
               "Drains nothing: its closes queue finalizers for a later drain point."
               "Writes: the temporaries' homes, emptied by _PyFrame_TakeHome (_PyRop_RetireFailedSrcs).");
 
-leaf @list_append(%list: B, %item: O)
+extern obj.ListAppend(%list: B, %item: O)
   -> Unit
   effects(writes(List.*), allocates, releases(nodrain))
   c _PyRop_ListAppend as int_zero_ok
@@ -158,7 +158,7 @@ leaf @list_append(%list: B, %item: O)
 // The pending exception becomes a new reference to the exception in its home,
 // then the RERAISE event fires; always leaves the word with it pending.  The
 // owner of the home stays with the arm.
-leaf @restore_exception(%t: Thread, %f: Frame, %at: Site, %e: B)
+extern frame.RestoreException(%t: Thread, %f: Frame, %at: Site, %e: B)
   cases(err(%x: Err))
   effects(runs_python, raises)
   c _PyRop_RestoreException as raised
@@ -230,7 +230,7 @@ macro fb.AdmittedHintSlot(%f: Fb<Attr>)
 }
 
 // The float of an admitted result: for NaN, the immortal NaN of its sign
-leaf @box_float(%z: F64)
+pure extern arith.BoxFloat(%z: F64)
   -> O
   effects()
   ensures(result.obj.IsExact(result, float))
@@ -242,7 +242,7 @@ leaf @box_float(%z: F64)
 // The branch event of an observed word: BRANCH_RIGHT where the jump is
 // taken, BRANCH_LEFT where it falls through.  The callbacks run Python,
 // may fail, and may move the frame.
-leaf @branch_event(%t: Thread, %f: Frame, %at: Site, %taken: Bool)
+extern frame.BranchEvent(%t: Thread, %f: Frame, %at: Site, %taken: Bool)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
@@ -256,7 +256,7 @@ leaf @branch_event(%t: Thread, %f: Frame, %at: Site, %taken: Bool)
 // _CHECK_PERIODIC: signals, the GC and other pending events.  After a
 // monitoring change the frame may move to the other evaluator: the word runs
 // again there (the route is the switch word).
-leaf @poll(%t: Thread, %f: Frame, %at: Site)
+extern frame.Poll(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, polls)
   c _PyRop_Poll as int_redirect
@@ -268,7 +268,7 @@ leaf @poll(%t: Thread, %f: Frame, %at: Site)
 // natively and the frame goes on where the unit stopped (redirect);
 // otherwise the jump goes on at its target.  The forms and stubs run no
 // event.  A transfer row: the callee performs the exit.
-leaf @jit_warm(%target: Head)
+extern frame.JitWarm(%target: Head)
   cases(jump(%h: Head), redirect(%r: Route))
   effects(runs_python)
   requires(jit_on(thread))
@@ -280,7 +280,7 @@ leaf @jit_warm(%target: Head)
 
 // The call word has a self operand, which may be NULL at run time: its
 // IR_F_NO_SELF flag is clear and it is not a CALL_FUNCTION_EX word
-extern primitive frame.HasSelf(a: Args)
+pure extern frame.HasSelf(a: Args)
   -> Bool
   effects()
   c _PyRop_CallHasSelf as bool
@@ -290,7 +290,7 @@ extern primitive frame.HasSelf(a: Args)
 
 // The home of the call's self operand, operand 0 of a word that has one:
 // NULL for a class attribute that is not a method
-extern primitive frame.SelfOperand(%f: Frame, a: Args)
+extern frame.SelfOperand(%f: Frame, a: Args)
   -> Maybe<B>
   effects(reads)
   c _PyRop_CallSelfOperand as borrow

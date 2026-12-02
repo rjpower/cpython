@@ -47,7 +47,7 @@ def first(fn, *args):
     t.trace_configure(-1, 1)
     last = t.trace_compile_last()
     INLINED.append(any(push in (last["trace"] or "")
-                       for push in ("frame.Allocate", "leaf.push_plan", "leaf.push_init")))
+                       for push in ("frame.Allocate", "call.PushPlan", "call.PushInit")))
     return r
 """
 

@@ -18,14 +18,14 @@ macro frame.GlobalAtOrigin(%n: Name)
   feedback()
 {
 ^entry:
-  call.Leaf @load_global(%frame, %n) -> ok ^Check, cold err ^Failed
+  frame.LoadGlobal %frame, %n -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
-leaf @load_global(%f: Frame, %n: Name)
+extern frame.LoadGlobal(%f: Frame, %n: Name)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_LoadGlobal as value_or_null
@@ -38,7 +38,7 @@ leaf @load_global(%f: Frame, %n: Name)
 // Evidence (specialize.c): the site's name in the frame's globals and
 // builtins.  The case is the arm that the name calls for; the recipe is the
 // entry the classification wrote.
-leaf @classify_global(%fr: Frame, %at: Site, %f: Fb<Global>, %n: Name)
+extern fb.ClassifyGlobal(%fr: Frame, %at: Site, %f: Fb<Global>, %n: Name)
   cases(module(%r: Recipe<Global>), builtin(%r: Recipe<Global>), none())
   effects(reads, writes(GlobalEntry.*, DictKeys.version, Dict.watcher_tag))
   feedback(read(entry), write(entry))
@@ -162,20 +162,20 @@ macro fb.AdaptBeforeUseGlobal(%f: Fb<Global>, %n: Name)
   adapts(quiet: run)
 {
 ^entry:
-  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+  fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
-  call.Leaf @classify_global(%frame, %site, %f, %n) ->
+  fb.ClassifyGlobal %frame, %site, %f, %n ->
       module ^LModule,
       builtin ^LBuiltin,
       none ^Other
 ^LModule(%rModule: Recipe<Global>):
   %cModule = fb.Candidate py.GlobalRead.Module, %rModule : Candidate<Global>
-  call.Leaf @install(%site, %f, %cModule) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cModule -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LBuiltin(%rBuiltin: Recipe<Global>):
   %cBuiltin = fb.Candidate py.GlobalRead.Builtin, %rBuiltin : Candidate<Global>
-  call.Leaf @install(%site, %f, %cBuiltin) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %cBuiltin -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
-  call.Leaf @backoff(%f) : Unit
+  fb.Backoff %f : Unit
   cf.Exit run
 ^Changed(%t: Ticket<Global>):
   cf.Exit changed(%t)

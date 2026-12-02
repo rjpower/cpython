@@ -4,17 +4,17 @@
 // Do not edit!
 
 #ifndef ROP_SPAN_DEFINITIONS
-PyAPI_FUNC(PyValue) _PyRopSpan_build_list(const _PyRopSpan * a0);
-PyAPI_FUNC(PyValue) _PyRopSpan_build_set(const _PyRopSpan * a0);
-PyAPI_FUNC(PyValue) _PyRopSpan_build_map(const _PyRopSpan * a0);
-PyAPI_FUNC(int) _PyRopSpan_raise_args(PyThreadState * a0, const _PyRopSpan * a1);
-PyAPI_FUNC(PyValue) _PyRopSpan_function_make(_PyInterpreterFrame * a0, PyValue a1, const _PyRopSpan * a2, uint8_t a3);
-PyAPI_FUNC(PyValue) _PyRopSpan_slice_from_parts(const _PyRopSpan * a0);
-PyAPI_FUNC(PyValue) _PyRopSpan_join_text(const _PyRopSpan * a0);
+PyAPI_FUNC(PyValue) _PyRopSpan_obj_BuildList(const _PyRopSpan * a0);
+PyAPI_FUNC(PyValue) _PyRopSpan_obj_BuildSet(const _PyRopSpan * a0);
+PyAPI_FUNC(PyValue) _PyRopSpan_obj_BuildMap(const _PyRopSpan * a0);
+PyAPI_FUNC(int) _PyRopSpan_obj_RaiseArgs(PyThreadState * a0, const _PyRopSpan * a1);
+PyAPI_FUNC(PyValue) _PyRopSpan_obj_FunctionMake(_PyInterpreterFrame * a0, PyValue a1, const _PyRopSpan * a2, uint8_t a3);
+PyAPI_FUNC(PyValue) _PyRopSpan_obj_SliceFromParts(const _PyRopSpan * a0);
+PyAPI_FUNC(PyValue) _PyRopSpan_obj_JoinText(const _PyRopSpan * a0);
 #else
 
 Py_NO_INLINE PyValue
-_PyRopSpan_build_list(const _PyRopSpan * a0)
+_PyRopSpan_obj_BuildList(const _PyRopSpan * a0)
 {
     PyValue vals[a0->count + 1];
     _PyEval_rop_take_items(a0, vals);
@@ -22,7 +22,7 @@ _PyRopSpan_build_list(const _PyRopSpan * a0)
 }
 
 Py_NO_INLINE PyValue
-_PyRopSpan_build_set(const _PyRopSpan * a0)
+_PyRopSpan_obj_BuildSet(const _PyRopSpan * a0)
 {
     PyValue vals[a0->count + 1];
     _PyEval_rop_take_items(a0, vals);
@@ -30,7 +30,7 @@ _PyRopSpan_build_set(const _PyRopSpan * a0)
 }
 
 Py_NO_INLINE PyValue
-_PyRopSpan_build_map(const _PyRopSpan * a0)
+_PyRopSpan_obj_BuildMap(const _PyRopSpan * a0)
 {
     PyValue vals[a0->count + 1];
     _PyEval_rop_take_items(a0, vals);
@@ -38,7 +38,7 @@ _PyRopSpan_build_map(const _PyRopSpan * a0)
 }
 
 Py_NO_INLINE int
-_PyRopSpan_raise_args(PyThreadState * a0, const _PyRopSpan * a1)
+_PyRopSpan_obj_RaiseArgs(PyThreadState * a0, const _PyRopSpan * a1)
 {
     PyValue vals[a1->count + 1];
     _PyEval_rop_take_items(a1, vals);
@@ -46,7 +46,7 @@ _PyRopSpan_raise_args(PyThreadState * a0, const _PyRopSpan * a1)
 }
 
 Py_NO_INLINE PyValue
-_PyRopSpan_function_make(_PyInterpreterFrame * a0, PyValue a1, const _PyRopSpan * a2, uint8_t a3)
+_PyRopSpan_obj_FunctionMake(_PyInterpreterFrame * a0, PyValue a1, const _PyRopSpan * a2, uint8_t a3)
 {
     PyValue vals[a2->count + 1];
     _PyEval_rop_take_items(a2, vals);
@@ -54,7 +54,7 @@ _PyRopSpan_function_make(_PyInterpreterFrame * a0, PyValue a1, const _PyRopSpan 
 }
 
 Py_NO_INLINE PyValue
-_PyRopSpan_slice_from_parts(const _PyRopSpan * a0)
+_PyRopSpan_obj_SliceFromParts(const _PyRopSpan * a0)
 {
     PyValue vals[a0->count + 1];
     _PyEval_rop_take_items(a0, vals);
@@ -62,7 +62,7 @@ _PyRopSpan_slice_from_parts(const _PyRopSpan * a0)
 }
 
 Py_NO_INLINE PyValue
-_PyRopSpan_join_text(const _PyRopSpan * a0)
+_PyRopSpan_obj_JoinText(const _PyRopSpan * a0)
 {
     PyValue vals[a0->count + 1];
     _PyEval_rop_take_items(a0, vals);

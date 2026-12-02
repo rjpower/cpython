@@ -31,7 +31,7 @@ point py.A.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
 
 point py.A.Failed(current, site, pending) keep(x, y) spent() defs();
 
-leaf @box(%a: B, %b: B)
+extern obj.Box(%a: B, %b: B)
   -> O
   effects(allocates)
   ensures(result.obj.IsExact(result, int))
@@ -40,7 +40,7 @@ leaf @box(%a: B, %b: B)
     review: "r",
     contract: "c");
 
-leaf @hash(%a: B, %b: B)
+extern obj.Hash(%a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises)
   c HASH as value_or_null
@@ -54,7 +54,7 @@ macro obj.Boxed(%a: B, %b: B)
   feedback()
 {
 ^entry:
-  %z = call.Leaf @box(%a, %b) : O
+  %z = obj.Box %a, %b : O
   cf.Exit %z
 }
 
@@ -67,7 +67,7 @@ arm py.A.Box shared
 ^entry:
   %l = frame.Use x : B
   %r = frame.Use y : B
-  %z = call.Leaf @box(%l, %r) : O
+  %z = obj.Box %l, %r : O
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.A.Done
   cf.Exit next
 }
@@ -94,7 +94,7 @@ arm py.A.Hash shared
 ^entry:
   %l = frame.Use x : B
   %r = frame.Use y : B
-  call.Leaf @hash(%l, %r) -> ok ^Done, cold err ^Failed
+  obj.Hash %l, %r -> ok ^Done, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.A.Failed, %e
 ^Done(%z: O):
@@ -141,7 +141,7 @@ class AllocationTest(unittest.TestCase):
         self.assertEqual(self.found, [])
 
     def test_effective_declarations(self):
-        box = self.program.externs["box"]
+        box = self.program.externs["obj.Box"]
         self.assertIsInstance(box.result, Cases)
         self.assertEqual([(c.name, c.freq) for c in box.result.cases],
                          [("result", Freq.normal), (ALLOC_FAILED, Freq.cold)])
@@ -152,7 +152,7 @@ class AllocationTest(unittest.TestCase):
         arm = self.program.arms["A.Box"]
         block, edge = failure_edge(arm)
         self.assertIsNotNone(edge)
-        self.assertEqual(block.term.callee, "box")
+        self.assertEqual(block.term.callee, "obj.Box")
         self.assertIs(edge.freq, Freq.cold)
         self.assertIs(edge.label.resume, Resume.post_action)
         self.assertEqual(edge.label.point, "A.AllocFailed")
@@ -186,7 +186,7 @@ class AllocationTest(unittest.TestCase):
         self.assertEqual(fail.term.kind, ALLOC_FAILED)
 
     def test_mixed_row_keeps_its_edge(self):
-        hash_row = self.program.externs["hash"]
+        hash_row = self.program.externs["obj.Hash"]
         self.assertEqual([c.name for c in hash_row.result.cases], ["ok", "err"])
         arm = self.program.arms["A.Hash"]
         self.assertEqual(failure_edge(arm), (None, None))
@@ -203,7 +203,7 @@ class AllocationTest(unittest.TestCase):
 
     def test_edge_dump(self):
         lines = rop_verify.edge_lines(self.program)
-        self.assertIn("A.Box entry: call.Leaf @box alloc_failed -> ^AllocFailed1 cold "
+        self.assertIn("A.Box entry: obj.Box alloc_failed -> ^AllocFailed1 cold "
                       "post-action at A.AllocFailed implicit", lines)
 
     def test_c_lowering(self):
@@ -240,7 +240,7 @@ class RuleTest(unittest.TestCase):
 
     def test_infallible_row_declares_no_allocates(self):
         self.check("c BOX as value_or_null", "c BOX as value",
-                   "box: box declares allocates, but convention value reports no "
+                   "obj.Box: obj.Box declares allocates, but convention value reports no "
                    "failure: a row that cannot fail does not declare allocates")
 
     def test_allocation_only_row_has_one_failure(self):
@@ -248,35 +248,35 @@ class RuleTest(unittest.TestCase):
   effects(allocates)
   ensures(result.obj.IsExact(result, int))""", """  cases(ok(%z: O), err(%e: Err))
   effects(allocates)""",
-                   "box: box is allocation-only: convention value_or_null has 1 "
+                   "obj.Box: obj.Box is allocation-only: convention value_or_null has 1 "
                    "outcomes besides its failure, and the row declares 2 cases")
 
     def test_declared_failure_case(self):
         self.check("cases(ok(%z: O), err(%e: Err))\n  effects(allocates, raises)",
                    "cases(ok(%z: O), alloc_failed(%e: Err))\n  effects(allocates, raises)",
-                   "hash: case alloc_failed is the generated failure of an "
+                   "obj.Hash: case alloc_failed is the generated failure of an "
                    "allocation-only row or macro; declare allocates")
 
     def test_macro_that_does_not_allocate(self):
-        self.check("""  %z = call.Leaf @box(%a, %b) : O
+        self.check("""  %z = obj.Box %a, %b : O
   cf.Exit %z""", """  %z = own.Dup %a : O
   cf.Exit %z""",
                    "obj.Boxed: obj.Boxed declares allocates, but nothing in its body "
                    "can fail to allocate")
 
     def test_macro_holds_no_owner(self):
-        self.check("""  %z = call.Leaf @box(%a, %b) : O
+        self.check("""  %z = obj.Box %a, %b : O
   cf.Exit %z""", """  %d = own.Dup %a : O
-  %z = call.Leaf @box(%a, %b) : O
+  %z = obj.Box %a, %b : O
   cf.Exit %z""",
                    "obj.Boxed: ownership: d is held where an allocation can fail; "
                    "a macro cannot release it there")
 
     def test_nothing_published_before(self):
-        self.check("""  %z = call.Leaf @box(%l, %r) : O
+        self.check("""  %z = obj.Box %l, %r : O
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.A.Done
   cf.Exit next""", """  frame.Publish {dst = null} retire [old dst] at py.A.Done
-  %z = call.Leaf @box(%l, %r) : O
+  %z = obj.Box %l, %r : O
   cf.Exit next""", "A.Box: points: an allocation can fail after dst is published")
 
 

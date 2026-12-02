@@ -4,11 +4,10 @@ The evaluator runs an arm's graph, with the macros expanded as the C
 lowering expands them (rop_expand.flatten), over a `WordState`: the word's
 operands, its homes and its feedback entry.  It has three parts.
 
-- Models: `MODELS` maps a `.rop` row name to the Python statement of what
-  that primitive computes.  Signatures, types and effects are the checked
-  program's; a model states only the computation.  A primitive with no
-  model, and every leaf (`call.Leaf @row`), is called in the build
-  through a `Leaves` implementation.
+- Models: `MODELS` maps a `.rop` extern name to the Python statement of
+  what it computes.  Signatures, types and effects are the checked
+  program's; a model states only the computation.  An extern with no
+  model is called in the build through a `Leaves` implementation.
 - Memory: `RealMemory` reads and writes the process's memory with ctypes,
   `Overlay` keeps writes apart.  An object's reference count is the real
   count: `own.Dup` and `own.Close` change it.
@@ -968,13 +967,13 @@ def element_size(kind) -> int:
 
 
 def check_models(program: Program) -> list[str]:
-    "Models that name no primitive row"
-    return [f"model {n} names no primitive row" for n in MODELS
-            if n not in program.externs or program.externs[n].kind is not RowKind.primitive]
+    "Models that name no extern"
+    return [f"model {n} names no extern" for n in MODELS
+            if n not in program.externs or program.externs[n].kind is not RowKind.extern]
 
 
-def unmodelled_primitives(program: Program) -> list[str]:
-    "The primitive rows that the build's C function computes"
+def unmodelled_externs(program: Program) -> list[str]:
+    "The externs that the build's C function computes"
     return sorted(n for n, x in program.externs.items()
-                  if x.kind is RowKind.primitive and n not in MODELS
+                  if x.kind is RowKind.extern and n not in MODELS
                   and x.build is None)

@@ -22,7 +22,7 @@ point py.BuildText.Failed(current, site, pending) keep() spent(parts) defs();
 
 point py.BuildText.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
-leaf @join_text(%parts: Span<O>)
+extern obj.JoinText(%parts: Span<O>)
   -> O
   effects(writes(Frame.slots), allocates, releases(nodrain))
   ensures(result.obj.IsExact(result, str))
@@ -36,7 +36,7 @@ leaf @join_text(%parts: Span<O>)
               "Drains nothing: its closes queue finalizers for a later drain point."
               "Writes: the items' homes (_PyRop_JoinText); the new string is unpublished.");
 
-leaf @build_interpolation(%value: B, %text: B, %flags: U8)
+extern obj.BuildInterpolation(%value: B, %text: B, %flags: U8)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_BuildInterpolation as value_or_null
@@ -46,7 +46,7 @@ leaf @build_interpolation(%value: B, %text: B, %flags: U8)
     contract: "Both are borrowed. The value may be an inline number: the interpolation holds its"
               "box. NULL with an exception set on failure.");
 
-leaf @build_interpolation_format(%value: B, %text: B, %format: B, %flags: U8)
+extern obj.BuildInterpolationFormat(%value: B, %text: B, %format: B, %flags: U8)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_BuildInterpolationFormat as value_or_null
@@ -56,7 +56,7 @@ leaf @build_interpolation_format(%value: B, %text: B, %format: B, %flags: U8)
     contract: "All three are borrowed. The value may be an inline number: the interpolation holds"
               "its box. NULL with an exception set on failure.");
 
-leaf @build_template(%strings: B, %interpolations: B)
+extern obj.BuildTemplate(%strings: B, %interpolations: B)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_BuildTemplate as value_or_null
@@ -74,7 +74,7 @@ arm py.BuildText.Join shared select(join)
 {
 ^entry:
   %owned = own.Take parts : Span<O>
-  %join_text = call.Leaf @join_text(%owned) : O
+  %join_text = obj.JoinText %owned : O
   cf.Goto ^Finish(%join_text)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.BuildText.Done
@@ -89,12 +89,12 @@ arm py.BuildText.Interpolation(parts: [value: Src, text: Src<str>]) shared selec
 ^entry:
   %v = frame.Use value : B
   %s = frame.Use text : B
-  call.Leaf @build_interpolation(%v, %s, %flags) -> ok ^Finish, cold err ^Failed
+  obj.BuildInterpolation %v, %s, %flags -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  %saved = own.RetireFailedCall parts, %e : Err
   cf.Raise py.BuildText.Failed, %saved
 ^Finish(%z: O):
-  call.Leaf @retire_sources(parts) : Unit
+  own.RetireSources parts : Unit
   frame.Publish {dst = %z} retire [old dst] at py.BuildText.Done
   cf.Exit next
 }
@@ -108,12 +108,12 @@ arm py.BuildText.InterpolationFormat(parts: [value: Src, text: Src<str>, format:
   %v = frame.Use value : B
   %s = frame.Use text : B
   %f = frame.Use format : B
-  call.Leaf @build_interpolation_format(%v, %s, %f, %flags) -> ok ^Finish, cold err ^Failed
+  obj.BuildInterpolationFormat %v, %s, %f, %flags -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  %saved = own.RetireFailedCall parts, %e : Err
   cf.Raise py.BuildText.Failed, %saved
 ^Finish(%z: O):
-  call.Leaf @retire_sources(parts) : Unit
+  own.RetireSources parts : Unit
   frame.Publish {dst = %z} retire [old dst] at py.BuildText.Done
   cf.Exit next
 }
@@ -126,12 +126,12 @@ arm py.BuildText.Template(parts: [strings: Src<tuple>, interpolations: Src<tuple
 ^entry:
   %s = frame.Use strings : B
   %i = frame.Use interpolations : B
-  call.Leaf @build_template(%s, %i) -> ok ^Finish, cold err ^Failed
+  obj.BuildTemplate %s, %i -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
+  %saved = own.RetireFailedCall parts, %e : Err
   cf.Raise py.BuildText.Failed, %saved
 ^Finish(%z: O):
-  call.Leaf @retire_sources(parts) : Unit
+  own.RetireSources parts : Unit
   frame.Publish {dst = %z} retire [old dst] at py.BuildText.Done
   cf.Exit next
 }
@@ -145,7 +145,7 @@ point py.Convert.Failed(current, site, pending) keep() spent(value) defs();
 
 point py.Convert.Done(current, next_head, clear) keep() spent(value) defs(dst);
 
-leaf @convert_value(%kind: Enum<ConvertKind>, %v: B)
+extern obj.ConvertValue(%kind: Enum<ConvertKind>, %v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, str))
@@ -162,7 +162,7 @@ macro frame.ConvertAtOrigin(%kind: Enum<ConvertKind>, %a0: B)
   feedback()
 {
 ^entry:
-  call.Leaf @convert_value(%kind, %a0) -> ok ^Check, cold err ^Failed
+  obj.ConvertValue %kind, %a0 -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -181,7 +181,7 @@ arm py.Convert.Text shared
   frame.Publish {dst = %z} retire [spent value, old dst] at py.Convert.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([value], %e) : Err
+  %saved = own.RetireFailedCall [value], %e : Err
   cf.Raise py.Convert.Failed, %saved
 }
 
@@ -202,7 +202,7 @@ point py.FormatSpec.Failed(current, site, pending) keep() spent(value, spec) def
 
 point py.FormatSpec.Done(current, next_head, clear) keep() spent(value, spec) defs(dst);
 
-leaf @format_plain(%v: B)
+extern obj.FormatPlain(%v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, str))
@@ -213,7 +213,7 @@ leaf @format_plain(%v: B)
     contract: "v is borrowed on every path; the result is a new owner, or NULL with an exception"
               "set. A __format__ may run Python.");
 
-leaf @format_value(%v: B, %s: B)
+extern obj.FormatValue(%v: B, %s: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, str))
@@ -229,7 +229,7 @@ macro frame.FormatPlainAtOrigin(%a0: B)
   feedback()
 {
 ^entry:
-  call.Leaf @format_plain(%a0) -> ok ^Check, cold err ^Failed
+  obj.FormatPlain %a0 -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -242,7 +242,7 @@ macro frame.FormatValueAtOrigin(%a0: B, %a1: B)
   feedback()
 {
 ^entry:
-  call.Leaf @format_value(%a0, %a1) -> ok ^Check, cold err ^Failed
+  obj.FormatValue %a0, %a1 -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -261,7 +261,7 @@ arm py.Format.Simple shared
   frame.Publish {dst = %z} retire [spent value, old dst] at py.Format.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([value], %e) : Err
+  %saved = own.RetireFailedCall [value], %e : Err
   cf.Raise py.Format.Failed, %saved
 }
 
@@ -278,6 +278,6 @@ arm py.FormatSpec.Value shared
   frame.Publish {dst = %z} retire [spent spec, spent value, old dst] at py.FormatSpec.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([spec, value], %e) : Err
+  %saved = own.RetireFailedCall [spec, value], %e : Err
   cf.Raise py.FormatSpec.Failed, %saved
 }

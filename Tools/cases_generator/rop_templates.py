@@ -111,7 +111,7 @@ class Arg(enum.IntEnum):
     SITE = 7        # the word's address
     NULL = 8
     NOINDEX = 9     # a field op of an array field without an index: the member itself
-    HOME = 10       # the address of home operand index: a retiring leaf's home or
+    HOME = 10       # the address of home operand index: a retiring extern's home or
                     # a callee taker's callable (continuations only)
     NEXT = 11       # the next word's address (next_head)
     NAME = 12       # the code's name at immediate operand index (a Name, _PyRop_NameAt)
@@ -312,7 +312,7 @@ def result_kinds(x) -> dict[str, int]:
 
 
 def counter_only(program: Program, callee: str) -> bool:
-    """Whether a leaf declares `adapts(counter)` (@tick): it schedules
+    """Whether an extern declares `adapts(counter)` (@tick): it schedules
     adaptation and adapts nothing"""
     x = program.externs.get(callee)
     return x is not None and x.contract.adapts == ADAPTS_COUNTER
@@ -320,8 +320,8 @@ def counter_only(program: Program, callee: str) -> bool:
 
 def adaptation_ticks(program: Program, fg: FlatGraph) -> set[str]:
     """The flat blocks of an adaptation macro's expansion that end in a call
-    of a counter-only leaf.  A trace keeps the word's schedule: it ticks
-    the counter as the interpreter does, and the leaf's cold case (due)
+    of a counter-only extern.  A trace keeps the word's schedule: it ticks
+    the counter as the interpreter does, and the extern's cold case (due)
     leaves before the word, whose generic arm then samples and may adapt.
     The adaptation itself is never compiled (jit.md §6.3)"""
     out: set[str] = set()
@@ -665,7 +665,7 @@ class Builder:
             return [Op(Code.CONST, dst=dst, args=[self.const("1")], rep=rep)]
         if callee == "obj.Unlock":
             return []
-        if (callee == "retire_failed_call" and isinstance(args[0], SpanLit)
+        if (callee == "own.RetireFailedCall" and isinstance(args[0], SpanLit)
                 and all(self.is_home(a) for a in args[0].items)):
             return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(a.name)) for a in args[0].items])]
         x = self.program.externs.get(callee)
@@ -677,7 +677,7 @@ class Builder:
         return [self.row_op(Code.OP, x, args, dst, rep)]
 
     def row_op(self, code: Code, x, args, dst: int, rep: str) -> Op:
-        name = rop_trace_ops.row_op_name(x)
+        name = x.name
         entry = self.table.get(name)
         if entry is None or entry.lowering is rop_trace_ops.Lowering.NONE:
             return self.unsupported(f"{name} has no lowering")
@@ -699,8 +699,8 @@ class Builder:
                     # through the frame (_PyTraceOpInfo.frame_args)
                     ops.append((Arg.SITE, 0))
                 elif frame_args and self.is_home(a):
-                    # The callable of a leaf that spends its home
-                    # (rop_catalog.CALLEE_TAKERS, RETIRING_LEAVES)
+                    # The callable of an extern that spends its home
+                    # (rop_catalog.CALLEE_TAKERS, RETIRING_EXTERNS)
                     ops.append((Arg.HOME, self.operand(a.name)))
                 else:
                     ops.append(self.arg(a))
@@ -1136,7 +1136,7 @@ class Builder:
 
     def note_row(self, op: Op, label: str, index: int, callee: str, args) -> None:
         x = self.program.externs.get(callee)
-        if x is None or op.op != rop_trace_ops.op_id(rop_trace_ops.row_op_name(x)):
+        if x is None or op.op != rop_trace_ops.op_id(x.name):
             return
         facts = [f for f in x.contract.requires if f.fact not in rop_trace_ops.FACTS]
         if facts:
@@ -1565,7 +1565,7 @@ def kind_guards(program: Program, table) -> dict[str, tuple[str, int]]:
     for tag, fact in KIND_GUARD_FACTS:
         best = None
         for x in program.externs.values():
-            name = rop_trace_ops.row_op_name(x)
+            name = x.name
             if (not x.test_decides or name not in table
                     or table[name].lowering is not rop_trace_ops.Lowering.MACHINE):
                 continue
@@ -1653,7 +1653,7 @@ def admission_decided(program: Program, arm: Arm) -> bool:
     (LOGGED_FACTS, the template's admits) select the candidate; the others
     (a bound, a str's layout) stay its runtime guards, as does a check of a
     computed value that declares no fact.  A check of an operand with no
-    deciding facts (a leaf type test that declares none, or facts only
+    deciding facts (an extern type test that declares none, or facts only
     necessary) leaves the candidate unselectable by facts, and the generic
     word stays."""
     if admission_alternatives(program, arm) is None:
@@ -1677,7 +1677,7 @@ def admission_decided(program: Program, arm: Arm) -> bool:
                 return False
             continue
         # A check that declares no fact: a test of the word's operand that
-        # says nothing of it (a leaf type test) leaves the admission
+        # says nothing of it (an extern type test) leaves the admission
         # undecided; one of a value it computed (a divisor's range) is a
         # runtime guard
         if any(isinstance(a, Name) and operand_of(a.name) in homes for a in call.args):
@@ -1996,7 +1996,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
 
 # The row of the block that runs a call of any callable as a nested
 # activation: a residual call (trace_compile.c) starts there
-RESIDUAL_ROW = "_PyTRACE_OP_leaf_call_native"
+RESIDUAL_ROW = "_PyTRACE_OP_call_Native"
 
 
 def walked_template(t: Template) -> bool:

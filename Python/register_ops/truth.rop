@@ -35,7 +35,7 @@ point py.BranchNone.Fell(current, next_head, clear) keep() spent(value) defs();
 
 // Tests of the admitted kinds
 
-extern primitive val.ExactBool(%v: B)
+extern val.ExactBool(%v: B)
   -> Bool
   effects(reads(Object.type))
   test(obj.IsExact(v, bool)) decides
@@ -45,7 +45,7 @@ extern primitive val.ExactBool(%v: B)
             "obj.IsExact(v, bool).",
     contract: "A comparison of the word and the type: no memory, no failure.");
 
-extern primitive val.BoolIsTrue(%v: B)
+pure extern val.BoolIsTrue(%v: B)
   -> Bool
   effects()
   requires(obj.IsExact(v, bool))
@@ -54,7 +54,7 @@ extern primitive val.BoolIsTrue(%v: B)
     review: "Reviewed P5. bytecodes.c _POP_JUMP_IF_TRUE: PyValue_IsTrue of a bool.",
     contract: "A comparison of the word with True: no memory, no failure.");
 
-extern primitive val.ExactNone(%v: B)
+pure extern val.ExactNone(%v: B)
   -> Bool
   effects()
   test(obj.IsExact(v, NoneType)) decides
@@ -64,7 +64,7 @@ extern primitive val.ExactNone(%v: B)
             "obj.IsExact(v, NoneType).",
     contract: "A comparison of the word with None: no memory, no failure.");
 
-extern primitive val.NotNone(%v: B)
+pure extern val.NotNone(%v: B)
   -> Bool
   effects()
   c _PyRop_NotNone as bool
@@ -72,7 +72,7 @@ extern primitive val.NotNone(%v: B)
     review: "Reviewed P5. bytecodes.c _TRUTH_NONE_OR_PLAIN: None is false.",
     contract: "A comparison of the word with None: no memory, no failure.");
 
-leaf @exact_int(%v: B)
+extern val.ExactInt(%v: B)
   -> Bool
   effects(reads(Object.type))
   test(obj.IsExact(v, int)) decides
@@ -82,7 +82,7 @@ leaf @exact_int(%v: B)
             "type int. Establishes obj.IsExact(v, int), of an inline int by its encoding.",
     contract: "Reads the word and, for an object, its type: no memory, no failure.");
 
-leaf @int_nonzero(%v: B)
+extern val.IntNonzero(%v: B)
   -> Bool
   effects(reads)
   requires(obj.IsExact(v, int))
@@ -105,7 +105,7 @@ macro obj.ListNonempty(%v: B)
   cf.Exit %nonempty
 }
 
-leaf @str_nonempty(%v: B)
+extern val.StrNonempty(%v: B)
   -> Bool
   effects(reads)
   requires(obj.IsExact(v, str))
@@ -193,7 +193,7 @@ macro fb.SlotApplies(%f: Fb<Truth>, %v: B)
 }
 
 // The truth of any value: yes, no, or the exception
-leaf @value_truth(%v: B)
+extern val.ValueTruth(%v: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_ValueTruth as int_truth
@@ -202,7 +202,7 @@ leaf @value_truth(%v: B)
             "the type's nb_bool, mp_length and sq_length.",
     contract: "The operand is borrowed on every path. Callbacks: __bool__ or __len__.");
 
-leaf @slot_truth(%v: B)
+extern val.SlotTruth(%v: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SlotTruth as int_truth
@@ -230,7 +230,7 @@ macro arith.BranchTaken(%mode: Enum<BranchMode>, %t: Bool)
   cf.Exit %inverse
 }
 
-pure leaf @branch_keeps(%mode: Enum<BranchMode>)
+pure extern val.BranchKeeps(%mode: Enum<BranchMode>)
   -> Bool
   effects()
   c _PyRop_BranchKeeps as bool
@@ -241,7 +241,7 @@ pure leaf @branch_keeps(%mode: Enum<BranchMode>)
 // Adaptation (addendum section 2)
 
 // Records the operand's type version in the entry, as specialize_truth begins
-leaf @begin_truth(%f: Fb<Truth>, %v: B)
+extern fb.BeginTruth(%f: Fb<Truth>, %v: B)
   -> Unit
   effects(writes(TruthEntry.type_version))
   feedback(write(entry.type_version))
@@ -253,7 +253,7 @@ leaf @begin_truth(%f: Fb<Truth>, %v: B)
 
 // A heap type with no __bool__ or __len__ (its version is then the guard), or
 // a type whose slots decide: hit stores the validated version in the entry
-leaf @validate_plain(%f: Fb<Truth>, %v: B)
+extern fb.ValidatePlain(%f: Fb<Truth>, %v: B)
   cases(hit(), absent())
   effects(reads, writes(TruthEntry.*, Type.version))
   feedback(write(entry.type_version))
@@ -265,7 +265,7 @@ leaf @validate_plain(%f: Fb<Truth>, %v: B)
     contract: "No Python. May assign a type version. hit: the entry holds it."
               "Writes: the entry's type_version and the type's version tag (_PyType_Validate, assign_version_tag).");
 
-leaf @validate_slot(%f: Fb<Truth>, %v: B)
+extern fb.ValidateSlot(%f: Fb<Truth>, %v: B)
   cases(hit(), absent())
   effects(reads, writes(TruthEntry.*, Type.version))
   feedback(write(entry.type_version))
@@ -284,7 +284,7 @@ macro frame.TruthAtOrigin(%a0: B)
   feedback()
 {
 ^entry:
-  call.Leaf @value_truth(%a0) -> yes ^Yes, no ^No, cold err ^Failed
+  val.ValueTruth %a0 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -305,7 +305,7 @@ macro frame.SlotTruthAtOrigin(%a0: B)
   feedback()
 {
 ^entry:
-  call.Leaf @slot_truth(%a0) -> yes ^Yes, no ^No, cold err ^Failed
+  val.SlotTruth %a0 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -329,10 +329,10 @@ macro fb.AdaptBeforeUseTruth(%f: Fb<Truth>, v: Src)
 ^entry:
   cf.Goto ^Tick
 ^Tick:
-  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+  fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
   %v_v = frame.Use v : B
-  call.Leaf @begin_truth(%f, %v_v) : Unit
+  fb.BeginTruth %f, %v_v : Unit
   cf.Goto ^TryBool
 ^TryBool:
   %v_v1 = frame.Use v : B
@@ -340,7 +340,7 @@ macro fb.AdaptBeforeUseTruth(%f: Fb<Truth>, v: Src)
   cf.Branch %exact_bool -> ^PickBool, ^TryInt
 ^TryInt:
   %v_v2 = frame.Use v : B
-  %exact_int = call.Leaf @exact_int(%v_v2) : Bool
+  %exact_int = val.ExactInt %v_v2 : Bool
   cf.Branch %exact_int -> ^PickInt, ^TryFloat
 ^TryFloat:
   %v_vf = frame.Use v : B
@@ -364,36 +364,36 @@ macro fb.AdaptBeforeUseTruth(%f: Fb<Truth>, v: Src)
   cf.Branch %is_object -> ^TryPlain, ^Backoff
 ^TryPlain:
   %v_v7 = frame.Use v : B
-  call.Leaf @validate_plain(%f, %v_v7) -> hit ^PickPlain, absent ^TrySlot
+  fb.ValidatePlain %f, %v_v7 -> hit ^PickPlain, absent ^TrySlot
 ^TrySlot:
   %v_v8 = frame.Use v : B
-  call.Leaf @validate_slot(%f, %v_v8) -> hit ^PickSlot, absent ^Backoff
+  fb.ValidateSlot %f, %v_v8 -> hit ^PickSlot, absent ^Backoff
 ^PickBool:
   %c_bool = fb.Candidate py.Truth.Bool : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_bool) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_bool -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickInt:
   %c_int = fb.Candidate py.Truth.Int : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_int) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_int -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickFloat:
   %c_float = fb.Candidate py.Truth.Float : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_float) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_float -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickList:
   %c_list = fb.Candidate py.Truth.List : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_list) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_list -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickNone:
   %c_none = fb.Candidate py.Truth.None : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_none) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_none -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickStr:
   %c_str = fb.Candidate py.Truth.Str : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_str) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_str -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickPlain:
   %c_plain = fb.Candidate py.Truth.Plain : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_plain) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_plain -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickSlot:
   %c_slot = fb.Candidate py.Truth.Slot : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_slot) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_slot -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Backoff:
-  call.Leaf @backoff(%f) : Unit
+  fb.Backoff %f : Unit
   cf.Exit run
 ^Changed(%tk: Ticket<Truth>):
   cf.Exit changed(%tk)
@@ -408,13 +408,13 @@ macro fb.AdaptBeforeUseBranchTruth(%f: Fb<Truth>, v: Src, %mode: Enum<BranchMode
   adapts(quiet: run)
 {
 ^entry:
-  %branch_keeps = call.Leaf @branch_keeps(%mode) : Bool
+  %branch_keeps = val.BranchKeeps %mode : Bool
   cf.Branch %branch_keeps -> ^Run, ^Tick
 ^Tick:
-  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+  fb.Tick %f -> quiet ^Run, cold due ^Sample
 ^Sample:
   %v_v = frame.Use v : B
-  call.Leaf @begin_truth(%f, %v_v) : Unit
+  fb.BeginTruth %f, %v_v : Unit
   cf.Goto ^TryBool
 ^TryBool:
   %v_v1 = frame.Use v : B
@@ -422,7 +422,7 @@ macro fb.AdaptBeforeUseBranchTruth(%f: Fb<Truth>, v: Src, %mode: Enum<BranchMode
   cf.Branch %exact_bool -> ^PickBool, ^TryInt
 ^TryInt:
   %v_v2 = frame.Use v : B
-  %exact_int = call.Leaf @exact_int(%v_v2) : Bool
+  %exact_int = val.ExactInt %v_v2 : Bool
   cf.Branch %exact_int -> ^PickInt, ^TryFloat
 ^TryFloat:
   %v_vf = frame.Use v : B
@@ -446,36 +446,36 @@ macro fb.AdaptBeforeUseBranchTruth(%f: Fb<Truth>, v: Src, %mode: Enum<BranchMode
   cf.Branch %is_object -> ^TryPlain, ^Backoff
 ^TryPlain:
   %v_v7 = frame.Use v : B
-  call.Leaf @validate_plain(%f, %v_v7) -> hit ^PickPlain, absent ^TrySlot
+  fb.ValidatePlain %f, %v_v7 -> hit ^PickPlain, absent ^TrySlot
 ^TrySlot:
   %v_v8 = frame.Use v : B
-  call.Leaf @validate_slot(%f, %v_v8) -> hit ^PickSlot, absent ^Backoff
+  fb.ValidateSlot %f, %v_v8 -> hit ^PickSlot, absent ^Backoff
 ^PickBool:
   %c_bool = fb.Candidate py.BranchTruth.Bool : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_bool) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_bool -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickInt:
   %c_int = fb.Candidate py.BranchTruth.Int : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_int) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_int -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickFloat:
   %c_float = fb.Candidate py.BranchTruth.Float : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_float) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_float -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickList:
   %c_list = fb.Candidate py.BranchTruth.List : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_list) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_list -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickNone:
   %c_none = fb.Candidate py.BranchTruth.None : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_none) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_none -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickStr:
   %c_str = fb.Candidate py.BranchTruth.Str : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_str) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_str -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickPlain:
   %c_plain = fb.Candidate py.BranchTruth.Plain : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_plain) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_plain -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickSlot:
   %c_slot = fb.Candidate py.BranchTruth.Slot : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_slot) -> cold changed ^Changed, same ^Run, blocked ^Run
+  fb.Install %site, %f, %c_slot -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Backoff:
-  call.Leaf @backoff(%f) : Unit
+  fb.Backoff %f : Unit
   cf.Exit run
 ^Changed(%tk: Ticket<Truth>):
   cf.Exit changed(%tk)
@@ -516,9 +516,9 @@ arm py.Truth.Int inline
   %nonzero = arith.Ne %s, 0 : Bool
   cf.Goto ^Truth(%nonzero)
 ^Boxed:
-  %exact_int = call.Leaf @exact_int(%v) : Bool
+  %exact_int = val.ExactInt %v : Bool
   cf.Check %exact_int
-  %int_nonzero = call.Leaf @int_nonzero(%v) : Bool
+  %int_nonzero = val.IntNonzero %v : Bool
   cf.Goto ^Truth(%int_nonzero)
 ^Truth(%hit: Bool):
   %truth_object = val.TruthObject %hit, %invert : O
@@ -593,7 +593,7 @@ arm py.Truth.Str inline
   %v = frame.Use value : B
   %exact_str = obj.ExactStr %v : Bool
   cf.Check %exact_str
-  %str_nonempty = call.Leaf @str_nonempty(%v) : Bool
+  %str_nonempty = val.StrNonempty %v : Bool
   %truth_object = val.TruthObject %str_nonempty, %invert : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):
@@ -642,7 +642,7 @@ arm py.Truth.Slot shared
   frame.Publish {dst = %z} retire [spent value, old dst] at py.Truth.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([value], %e) : Err
+  %saved = own.RetireFailedCall [value], %e : Err
   cf.Raise py.Truth.Failed, %saved
 }
 
@@ -668,7 +668,7 @@ arm py.Truth.Generic shared
   frame.Publish {dst = %z} retire [spent value, old dst] at py.Truth.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([value], %e) : Err
+  %saved = own.RetireFailedCall [value], %e : Err
   cf.Raise py.Truth.Failed, %saved
 }
 
@@ -708,9 +708,9 @@ arm py.BranchTruth.Int inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE) over(l
   %nonzero = arith.Ne %s, 0 : Bool
   cf.Goto ^Test(%nonzero)
 ^Boxed:
-  %exact_int = call.Leaf @exact_int(%v) : Bool
+  %exact_int = val.ExactInt %v : Bool
   cf.Check %exact_int
-  %int_nonzero = call.Leaf @int_nonzero(%v) : Bool
+  %int_nonzero = val.IntNonzero %v : Bool
   cf.Goto ^Test(%int_nonzero)
 ^Test(%hit: Bool):
   %branch_taken = arith.BranchTaken %mode, %hit : Bool
@@ -796,7 +796,7 @@ arm py.BranchTruth.Str inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   %v = frame.Use value : B
   %exact_str = obj.ExactStr %v : Bool
   cf.Check %exact_str
-  %str_nonempty = call.Leaf @str_nonempty(%v) : Bool
+  %str_nonempty = val.StrNonempty %v : Bool
   cf.Goto ^Test(%str_nonempty)
 ^Test(%hit: Bool):
   %branch_taken = arith.BranchTaken %mode, %hit : Bool
@@ -857,7 +857,7 @@ arm py.BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   frame.Publish {} retire [spent value] at py.BranchTruth.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([value], %e) : Err
+  %saved = own.RetireFailedCall [value], %e : Err
   cf.Raise py.BranchTruth.Failed, %saved
 }
 
@@ -881,7 +881,7 @@ arm py.BranchTruth.Generic shared
   %branch_taken = arith.BranchTaken %mode, %hit : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
-  %branch_keeps = call.Leaf @branch_keeps(%mode) : Bool
+  %branch_keeps = val.BranchKeeps %mode : Bool
   cf.Branch %branch_keeps -> ^Kept, ^Dropped
 ^Kept:
   frame.Publish {} retire [] at py.BranchTruth.Kept
@@ -893,7 +893,7 @@ arm py.BranchTruth.Generic shared
   frame.Publish {} retire [spent value] at py.BranchTruth.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([value], %e) : Err
+  %saved = own.RetireFailedCall [value], %e : Err
   cf.Raise py.BranchTruth.Failed, %saved
 }
 
@@ -938,11 +938,11 @@ arm py.BranchTruth.Observed split observes
   %branch_taken = arith.BranchTaken %mode, %hit : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
-  %branch_keeps = call.Leaf @branch_keeps(%mode) : Bool
+  %branch_keeps = val.BranchKeeps %mode : Bool
   cf.Branch %branch_keeps -> ^Kept, ^Dropped
 ^Kept:
   frame.Publish {} retire [] at py.BranchTruth.Kept
-  call.Leaf @branch_event(%thread, %frame, %site, true) ->
+  frame.BranchEvent %thread, %frame, %site, true ->
       ok ^KeptJump,
       cold moved ^KeptMoved,
       cold err ^KeptEventFailed
@@ -954,7 +954,7 @@ arm py.BranchTruth.Observed split observes
   cf.Raise py.BranchTruth.KeptEvent, %kee
 ^Dropped:
   frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
-  call.Leaf @branch_event(%thread, %frame, %site, true) ->
+  frame.BranchEvent %thread, %frame, %site, true ->
       ok ^Jump,
       cold moved ^Moved,
       cold err ^EventFailed
@@ -962,7 +962,7 @@ arm py.BranchTruth.Observed split observes
   cf.Exit branch(%target)
 ^Fall:
   frame.Publish {} retire [spent value] at py.BranchTruth.Fell
-  call.Leaf @branch_event(%thread, %frame, %site, false) ->
+  frame.BranchEvent %thread, %frame, %site, false ->
       ok ^Next,
       cold moved ^Moved,
       cold err ^EventFailed
@@ -973,7 +973,7 @@ arm py.BranchTruth.Observed split observes
 ^EventFailed(%ee: Err):
   cf.Raise py.BranchTruth.Event, %ee
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call([value], %e) : Err
+  %saved = own.RetireFailedCall [value], %e : Err
   cf.Raise py.BranchTruth.Failed, %saved
 }
 
@@ -991,7 +991,7 @@ arm py.BranchNone.Observed split observes
   cf.Branch %same_bool -> ^Taken, ^Fall
 ^Taken:
   frame.Publish {} retire [spent value] at py.BranchNone.Jumped
-  call.Leaf @branch_event(%thread, %frame, %site, true) ->
+  frame.BranchEvent %thread, %frame, %site, true ->
       ok ^Jump,
       cold moved ^Moved,
       cold err ^EventFailed
@@ -999,7 +999,7 @@ arm py.BranchNone.Observed split observes
   cf.Exit branch(%target)
 ^Fall:
   frame.Publish {} retire [spent value] at py.BranchNone.Fell
-  call.Leaf @branch_event(%thread, %frame, %site, false) ->
+  frame.BranchEvent %thread, %frame, %site, false ->
       ok ^Next,
       cold moved ^Moved,
       cold err ^EventFailed
@@ -1021,7 +1021,7 @@ point py.Jump.PollFailed(current, site, pending) keep() spent() defs();
 point py.Jump.EventFailed(current, site, pending) keep() spent() defs();
 
 // The word's JUMP event, which a callback may raise from or move the frame
-leaf @jump_event(%t: Thread, %f: Frame, %at: Site)
+extern frame.JumpEvent(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
@@ -1033,7 +1033,7 @@ leaf @jump_event(%t: Thread, %f: Frame, %at: Site)
               "run.");
 
 // Whether the jump goes back: only a backedge polls before its event
-pure leaf @goes_back(%at: Site, %to: Head)
+pure extern frame.GoesBack(%at: Site, %to: Head)
   -> Bool
   effects()
   c _PyRop_GoesBack as bool
@@ -1073,7 +1073,7 @@ arm py.Jump.Poll inline select(interruptible, jit_off)
 ^entry:
   frame.EventsPending %thread -> cold pending ^Poll, quiet ^Go
 ^Poll:
-  call.Leaf @poll(%thread, %frame, %site) -> ok ^Go, cold moved ^PollSwitched, cold err ^Failed
+  frame.Poll %thread, %frame, %site -> ok ^Go, cold moved ^PollSwitched, cold err ^Failed
 ^Go:
   cf.Exit jump(%target)
 ^Failed(%e: Err):
@@ -1090,9 +1090,9 @@ arm py.Jump.Warm split select(interruptible, jit_on)
 ^entry:
   frame.EventsPending %thread -> cold pending ^Poll, quiet ^Go
 ^Poll:
-  call.Leaf @poll(%thread, %frame, %site) -> ok ^Go, cold moved ^PollSwitched, cold err ^Failed
+  frame.Poll %thread, %frame, %site -> ok ^Go, cold moved ^PollSwitched, cold err ^Failed
 ^Go:
-  call.Leaf @jit_warm(%target) -> jump ^Warmed, redirect ^Ran
+  frame.JitWarm %target -> jump ^Warmed, redirect ^Ran
 ^Warmed(%h: Head):
   cf.Exit jump(%h)
 ^Ran(%r: Route):
@@ -1109,19 +1109,19 @@ arm py.Jump.Observed split observes
   exits(jump, raise, redirect)
 {
 ^entry:
-  %goes_back = call.Leaf @goes_back(%site, %target) : Bool
+  %goes_back = frame.GoesBack %site, %target : Bool
   cf.Branch %goes_back -> ^Back, ^Event
 ^Back:
   frame.EventsPending %thread -> cold pending ^Poll, quiet ^Event
 ^Poll:
-  call.Leaf @poll(%thread, %frame, %site) ->
+  frame.Poll %thread, %frame, %site ->
       ok ^Event,
       cold moved ^PollSwitched,
       cold err ^PollFailed
 ^PollFailed(%pe: Err):
   cf.Raise py.Jump.PollFailed, %pe
 ^Event:
-  call.Leaf @jump_event(%thread, %frame, %site) -> ok ^Go, cold moved ^Moved, cold err ^EventFailed
+  frame.JumpEvent %thread, %frame, %site -> ok ^Go, cold moved ^Moved, cold err ^EventFailed
 ^Go:
   cf.Exit jump(%target)
 ^Moved(%r: Route):

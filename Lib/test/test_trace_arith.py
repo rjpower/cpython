@@ -217,11 +217,10 @@ class FastPathTests(unittest.TestCase):
                 self.assertTrue(ops)
                 self.assertEqual([name for name, lowering in ops if lowering != "machine"],
                                  [])
-                self.assertFalse([name for name, _ in ops if name.startswith("leaf.")])
 
     def test_called_operators_are_visible(self):
         # ** calls its primitive, not a generic leaf
-        want = {"**": "leaf.float_power"}
+        want = {"**": "arith.FloatPower"}
         cases = [(op, typical, 0, "Binary") for op, _, typical, _, _ in BINARY
                  if op in want]
         for (op, typical, _, _), ops in zip(cases, self.arms(cases)):
@@ -229,8 +228,8 @@ class FastPathTests(unittest.TestCase):
                 self.assertIsNotNone(ops)
                 names = [name for name, _ in ops]
                 self.assertIn(want[op], names)
-                self.assertEqual([n for n in names if n.startswith("leaf.")
-                                  and n != want[op]], [])
+                self.assertEqual([n for n, lowering in ops
+                                  if lowering != "machine" and n != want[op]], [])
 
     def test_truth_and_negation_call_nothing(self):
         # No loop around a probe: its recording would be the last log

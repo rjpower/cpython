@@ -21,7 +21,7 @@
 /* The rows of Convert and Format (Python/register_ops/text.rop): the value
  * is borrowed, the result a new owner or NULL with an exception set. */
 PyValue
-_PyRop_ConvertValue(int kind, PyValueBorrow v)
+_PyRop_ConvertValue(uint32_t kind, PyValueBorrow v)
 {
     PyObject *res_o = kind == 0 ? (_PyValue_Str)(v)
                     : kind == 1 ? (_PyValue_Repr)(v)
@@ -58,8 +58,8 @@ _PyRop_ValueLength(PyValueBorrow v)
     return PyValue_FromInt64(len);
 }
 
-int
-_PyRop_TypeHasFlag(int kind, PyValueBorrow v)
+bool
+_PyRop_TypeHasFlag(uint32_t kind, PyValueBorrow v)
 {
     unsigned long flag = kind == 0 ? Py_TPFLAGS_MAPPING : Py_TPFLAGS_SEQUENCE;
     return (PyValue_TYPE(v)->tp_flags & flag) != 0;
@@ -67,7 +67,7 @@ _PyRop_TypeHasFlag(int kind, PyValueBorrow v)
 
 /* The subject, the class and the tuple of attribute names */
 PyValue
-_PyRop_MatchClass(int count, PyValueBorrow subject, PyValueBorrow type,
+_PyRop_MatchClass(uint16_t count, PyValueBorrow subject, PyValueBorrow type,
                   PyValueBorrow names)
 {
     assert(PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(names)));
@@ -96,7 +96,7 @@ _PyRop_MatchKeys(PyValueBorrow subject, PyValueBorrow keys)
 
 /* lhs op rhs for BINARY_OP's operation oparg; both operands are borrowed. */
 PyValue
-_PyEval_value_binary_op(int oparg, PyValueBorrow lhs, PyValueBorrow rhs)
+_PyEval_value_binary_op(uint32_t oparg, PyValueBorrow lhs, PyValueBorrow rhs)
 {
     return _PyValue_BinaryOps[oparg](lhs, rhs);
 }
@@ -237,7 +237,7 @@ _PyRop_GetANext(PyValueBorrow aiter_b)
 
 PyValue
 _PyRop_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                uint32_t index)
+                uint16_t index)
 {
     return _PyEval_LoadName(tstate, frame, _PyRop_NameAt(frame, index));
 }
@@ -266,7 +266,7 @@ _PyRop_LoadBuildClass(PyThreadState *tstate, _PyInterpreterFrame *frame)
 }
 
 PyValue
-_PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint32_t index)
+_PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint16_t index)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
     return value_load_global(frame->f_globals, frame->f_builtins, name);
@@ -275,7 +275,7 @@ _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint32_t index)
 /* A NULL value deletes: _PyEval_StoreName's convention */
 int
 _PyRop_StoreName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 uint32_t index, PyValue v)
+                 uint16_t index, PyValue v)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
     int error = _PyEval_StoreName(tstate, PyValue_Borrow(v), name,
@@ -286,14 +286,14 @@ _PyRop_StoreName(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 int
 _PyRop_DeleteName(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  uint32_t index)
+                  uint16_t index)
 {
     return _PyRop_StoreName(tstate, frame, index, PyValue_NULL);
 }
 
 int
 _PyRop_StoreGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   uint32_t index, PyValue v)
+                   uint16_t index, PyValue v)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
     int err = PyDict_SetValue(frame->f_globals, PyValue_FromObjectBorrow(name),
@@ -304,7 +304,7 @@ _PyRop_StoreGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 int
 _PyRop_DeleteGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    uint32_t index)
+                    uint16_t index)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
     int err = PyDict_PopValue(frame->f_globals, PyValue_FromObjectBorrow(name),
@@ -319,7 +319,7 @@ _PyRop_DeleteGlobal(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 PyValue
 _PyRop_ImportFrom(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyValue module, uint32_t index)
+                  PyValue module, uint16_t index)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
     // The module may be a number, if __import__ returned one
@@ -454,7 +454,7 @@ _PyRop_HoldKwargs(_PyInterpreterFrame *frame, const _PyIRWord *head)
 
 PyValue
 _PyRop_CallEventEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   _PyInstr *site, PyValue fo, PyValue tup, _PyInstr *head)
+                   _PyInstr *site, PyValue fo, PyValue tup, const _PyIRWord *head)
 {
     PyObject *callargs = rop_ex_callargs(tup);
     PyValue first = PyValue_NULL;
@@ -477,7 +477,7 @@ _PyRop_PythonTargetHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 _PyInterpreterFrame *
 _PyRop_PushPythonHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      PyValue *fn, PyValue fo, _PyInstr *head)
+                      PyValue *fn, PyValue fo, const _PyIRWord *head)
 {
     _PyInterpreterFrame *child = _PyRop_PushPython(tstate, frame, &fo, head);
     PyValue_XCLOSE(fo);

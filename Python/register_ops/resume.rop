@@ -21,7 +21,7 @@ point py.Resume.EventFailed(current, site, pending) keep() spent() defs();
 
 // Whether the code's instrumentation is current and no event is pending:
 // the eval breaker equals the code's instrumentation version
-extern primitive frame.InstrumentationCurrent(%t: Thread, %f: Frame)
+extern frame.InstrumentationCurrent(%t: Thread, %f: Frame)
   -> Bool
   effects(reads)
   c _PyRop_InstrumentationCurrent as bool
@@ -32,7 +32,7 @@ extern primitive frame.InstrumentationCurrent(%t: Thread, %f: Frame)
 
 // The same for the observing evaluator: the code also carries the observed
 // mark (_PyCode_OBSERVED_MARK), which the eval breaker never holds
-extern primitive frame.ObservingCurrent(%t: Thread, %f: Frame)
+extern frame.ObservingCurrent(%t: Thread, %f: Frame)
   -> Bool
   effects(reads)
   c _PyRop_ObservingCurrent as bool
@@ -42,7 +42,7 @@ extern primitive frame.ObservingCurrent(%t: Thread, %f: Frame)
 
 // Whether the kind of resume point polls: not the delegation loops or a
 // generator expression's start
-pure leaf @resume_polls(%kind: Enum<ResumeKind>)
+pure extern frame.ResumePolls(%kind: Enum<ResumeKind>)
   -> Bool
   effects()
   c _PyRop_ResumePolls as bool
@@ -56,7 +56,7 @@ pure leaf @resume_polls(%kind: Enum<ResumeKind>)
 // instruments here.  If the code is observed, the frame goes on in the
 // observing evaluator, where the word runs again: the redirect names the
 // switch word (Python/ceval_evaluator.h).
-leaf @instrument_if_stale(%t: Thread, %f: Frame, %at: Site)
+extern frame.InstrumentIfStale(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, writes)
   c _PyRop_InstrumentIfStale as int_redirect
@@ -69,7 +69,7 @@ leaf @instrument_if_stale(%t: Thread, %f: Frame, %at: Site)
 
 // The same for the observing evaluator, which a code object without the
 // observed mark leaves
-leaf @observe_if_stale(%t: Thread, %f: Frame, %at: Site)
+extern frame.ObserveIfStale(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, writes)
   c _PyRop_ObserveIfStale as int_redirect
@@ -78,7 +78,7 @@ leaf @observe_if_stale(%t: Thread, %f: Frame, %at: Site)
     contract: "As instrument_if_stale. A positive status names the switch word in return_pc.");
 
 // The PY_START event of a frame's start, the PY_RESUME of any other resume
-leaf @resume_event(%t: Thread, %f: Frame, %at: Site, %kind: Enum<ResumeKind>)
+extern frame.ResumeEvent(%t: Thread, %f: Frame, %at: Site, %kind: Enum<ResumeKind>)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
@@ -99,17 +99,17 @@ arm py.Resume.Poll shared select(jit_off)
   %instrumentation_current = frame.InstrumentationCurrent %thread, %frame : Bool
   cf.Branch %instrumentation_current -> ^Current, ^Stale
 ^Stale:
-  call.Leaf @instrument_if_stale(%thread, %frame, %site) ->
+  frame.InstrumentIfStale %thread, %frame, %site ->
       ok ^Current,
       cold moved ^Moved,
       cold err ^InstrumentFailed
 ^Current:
-  %resume_polls = call.Leaf @resume_polls(%kind) : Bool
+  %resume_polls = frame.ResumePolls %kind : Bool
   cf.Branch %resume_polls -> ^Due, ^Done
 ^Due:
   frame.EventsPending %thread -> cold pending ^Pending, quiet ^Done
 ^Pending:
-  call.Leaf @poll(%thread, %frame, %site) -> ok ^Done, cold moved ^Moved, cold err ^PollFailed
+  frame.Poll %thread, %frame, %site -> ok ^Done, cold moved ^Moved, cold err ^PollFailed
 ^Done:
   cf.Exit next
 ^Moved(%r: Route):
@@ -130,19 +130,19 @@ arm py.Resume.Warm split select(jit_on)
   %instrumentation_current = frame.InstrumentationCurrent %thread, %frame : Bool
   cf.Branch %instrumentation_current -> ^Current, ^Stale
 ^Stale:
-  call.Leaf @instrument_if_stale(%thread, %frame, %site) ->
+  frame.InstrumentIfStale %thread, %frame, %site ->
       ok ^Current,
       cold moved ^Moved,
       cold err ^InstrumentFailed
 ^Current:
-  %resume_polls = call.Leaf @resume_polls(%kind) : Bool
+  %resume_polls = frame.ResumePolls %kind : Bool
   cf.Branch %resume_polls -> ^Due, ^Warm
 ^Due:
   frame.EventsPending %thread -> cold pending ^Pending, quiet ^Warm
 ^Pending:
-  call.Leaf @poll(%thread, %frame, %site) -> ok ^Warm, cold moved ^Moved, cold err ^PollFailed
+  frame.Poll %thread, %frame, %site -> ok ^Warm, cold moved ^Moved, cold err ^PollFailed
 ^Warm:
-  call.Leaf @jit_warm(%next_head) -> jump ^Warmed, redirect ^Ran
+  frame.JitWarm %next_head -> jump ^Warmed, redirect ^Ran
 ^Warmed(%h: Head):
   cf.Exit jump(%h)
 ^Ran(%r: Route):
@@ -166,19 +166,19 @@ arm py.Resume.Observed split observes gates
   %observing_current = frame.ObservingCurrent %thread, %frame : Bool
   cf.Branch %observing_current -> ^Current, ^Stale
 ^Stale:
-  call.Leaf @observe_if_stale(%thread, %frame, %site) ->
+  frame.ObserveIfStale %thread, %frame, %site ->
       ok ^Current,
       cold moved ^Moved,
       cold err ^InstrumentFailed
 ^Current:
-  %resume_polls = call.Leaf @resume_polls(%kind) : Bool
+  %resume_polls = frame.ResumePolls %kind : Bool
   cf.Branch %resume_polls -> ^Due, ^Event
 ^Due:
   frame.EventsPending %thread -> cold pending ^Pending, quiet ^Event
 ^Pending:
-  call.Leaf @poll(%thread, %frame, %site) -> ok ^Event, cold moved ^Moved, cold err ^PollFailed
+  frame.Poll %thread, %frame, %site -> ok ^Event, cold moved ^Moved, cold err ^PollFailed
 ^Event:
-  call.Leaf @resume_event(%thread, %frame, %site, %kind) ->
+  frame.ResumeEvent %thread, %frame, %site, %kind ->
       ok ^Done,
       cold moved ^Moved,
       cold err ^EventFailed

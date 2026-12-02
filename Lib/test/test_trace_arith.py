@@ -20,7 +20,7 @@ _testinternalcapi = import_helper.import_module("_testinternalcapi")
 if not hasattr(_testinternalcapi, "trace_compile_last"):
     raise unittest.SkipTest("tracing is compiled out")
 
-from test.test_trace_compile import JIT, child, lines_of
+from test.test_trace_compile import JIT, child, loop_lines
 
 INT_EDGES = ("0", "1", "-1", "3", "-7", "2**50 - 1", "-2**50", "2**49", "63", "64",
              "2**80", "-2**80", "True")
@@ -267,7 +267,7 @@ class FoldTests(unittest.TestCase):
         for trace, product, total in ((int_trace, "arith.MulChecked", "arith.AddChecked"),
                                       (float_trace, "arith.MulDoubles", "arith.AddDoubles")):
             with self.subTest(product=product):
-                body = [ins for _, line in lines_of(trace) for ins in line]
+                body = [ins for _, line in loop_lines(trace) for ins in line]
                 made = [ins.split(" = ")[0] for ins in body if f"= {product} " in ins]
                 summed = [ins for ins in body if f"= {total} " in ins]
                 self.assertEqual(len(made), 1, trace)

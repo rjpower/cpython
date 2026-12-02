@@ -216,7 +216,8 @@ def lines_of(dump):
 
 
 def loop_body(dump):
-    """The instructions of the collapsed dump after the loop's entry"""
+    """The instructions of the collapsed dump's words: those of a peeled
+    iteration and of the loop"""
     return [ins for head, body in lines_of(dump) if head != "entry" for ins in body]
 
 
@@ -224,24 +225,23 @@ def preamble(dump):
     return [ins for head, body in lines_of(dump) if head == "entry" for ins in body]
 
 
+def loop_lines(dump):
+    """The collapsed dump's lines after the loop's header (the last entry
+    line: trace.Loop and the phis), which a peeled iteration precedes"""
+    lines = lines_of(dump)
+    last = max(i for i, (head, _) in enumerate(lines) if head == "entry")
+    return lines[last + 1:]
+
+
 def phis(dump):
-    """{slot: the phi's text} of each loop-carried home: a phi's entry value
-    is the load of its home (obj.LoadField Frame.slots, #slot), or of an
-    unboxed phi the unbox of that load"""
-    pre = preamble(dump)
-    loads = {}
-    for ins in pre:
-        m = re.match(r"%(\d+) = obj\.LoadField Frame\.slots %\d+(?: #(\d+))?$", ins)
-        if m:
-            loads[m.group(1)] = int(m.group(2) or 0)
-        m = re.match(r"%(\d+) = val\.(?:IntScaled|AsDouble|UntagIndex) %(\d+)$", ins)
-        if m and m.group(2) in loads:
-            loads[m.group(1)] = loads[m.group(2)]
+    """{slot: the phi's text} of each loop-carried home: the home that the
+    loop's snapshots give the phi (s<slot>=%phi)"""
     out = {}
-    for ins in pre:
-        m = re.match(r"%\d+ = trace\.Phi %(\d+), %\d+", ins)
+    for ins in preamble(dump):
+        m = re.match(r"%(\d+) = trace\.Phi ", ins)
         if m:
-            out[loads[m.group(1)]] = ins
+            home = re.search(r"(?<![.\w])s(\d+)[=~]%" + m.group(1) + r"\b", dump)
+            out[int(home.group(1))] = ins
     return out
 
 
@@ -298,10 +298,12 @@ class SimpleLoopTests(unittest.TestCase):
         heads = [head.partition(" as ")[0] for head, _ in lines_of(out["trace"])]
         self.assertEqual(heads[0], "entry")
         words = [f"e{k} w{word} py.{arm}" for k, (word, arm) in enumerate(out["entries"])]
-        # Each entry that gave instructions has one line, in log order
-        entries = heads[1:]
-        self.assertEqual(entries, [w for w in words if w in entries])
-        self.assertEqual(len(entries), len(set(entries)))
+        # The peeled iteration, then the loop's header and the loop: in each,
+        # every entry that gave instructions has one line, in log order
+        header = heads.index("entry", 1)
+        for entries in (heads[1:header], heads[header + 1:]):
+            self.assertEqual(entries, [w for w in words if w in entries])
+            self.assertEqual(len(entries), len(set(entries)))
 
     def test_full_dump_names_macro_chains(self):
         out = probe("list_walk(list(range(20)))")

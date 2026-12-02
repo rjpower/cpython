@@ -13,9 +13,16 @@
 
    A loop compiles in two walks of the log.  The first finds the homes that
    the iteration reads before it writes them and the homes it writes.  The
-   second loads those homes and guards their logged kinds before trace.Loop,
-   puts a phi for each written home after it, expands the iteration, and
-   closes the loop at the backedge word with trace.PollGuard.
+   second loads those homes and guards their logged kinds, expands the
+   iteration once (the peeled iteration), gives each written home's value
+   the phi's rep and kind as the backedge does, emits trace.Loop with a phi
+   for each written home, expands the iteration again, and closes the loop
+   at the backedge word with trace.PollGuard.  The emitter's tables carry
+   across trace.Loop, so the loop's instructions that the peeled iteration
+   already computed, invariantly, are not emitted again: the loop keeps only
+   what varies (jit.md 6.8, LuaJIT's loop optimization).  A loop whose
+   iteration is longer than _PyTRACE_PEEL_MAX_INS, or compiled without the
+   peel pass, is not peeled: trace.Loop and its phis follow the loads.
 
    A side trace's log (jit.md 6.11) starts at its parent's exit word and
    ends where the next word is the root's header.  It compiles in the same
@@ -91,6 +98,8 @@ _PyTrace_InlinesCall(int handler)
 #define LOC_ENTRY(loc) ((int)((loc) >> 21))
 #define LOC_TEMPLATE(loc) (&_PyTrace_Templates[((loc) >> 12) & 0x1FF])
 #define LOC_MACRO(loc) ((int)((loc) & 0xFFF))
+/* The loop's entry and header: no log entry */
+#define LOC_HEADER UINT32_MAX
 static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && ROP_NUM_ARMS <= 1 << 9,
               "a location holds an entry and a template");
 
@@ -133,6 +142,11 @@ typedef struct {
 
 #define MAX_LEVELS (_PyTrace_MAX_DEPTH + 1)
 
+/* The longest iteration, in the first walk's instructions, that a loop
+ * peels: peeling doubles the iteration's code (see the cap's measurements in
+ * InternalDocs/trace_passes.md) */
+#define _PyTRACE_PEEL_MAX_INS 4000
+
 typedef struct {
     _PyTraceZone *zone;     // the compilation's memory, the levels' homes too
     const _PyTraceLog *log;
@@ -140,6 +154,12 @@ typedef struct {
     const _PyIRWord *words;
     int nslots;
     int analysis;           // the first walk, into a scratch trace
+    int peeling;            // the second walk's peeled iteration
+    /* The walk's enters so far, and the logical frame of each enter of the
+     * peeled iteration, which the loop's same enter shares */
+    uint32_t nenters;
+    uint16_t *peel_lframes;
+    uint32_t npeel_lframes, peel_lframes_cap;
     int side;               // a side trace's log
     uint32_t start;         // the word the trace starts at, where its entry
                             // guards resume
@@ -2023,6 +2043,38 @@ frame_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n, int64
     return 0;
 }
 
+static int
+same_lframe(const _PyTraceLFrame *a, const _PyTraceLFrame *b)
+{
+    return a->code == b->code && a->caller == b->caller && a->kind == b->kind &&
+           a->budget == b->budget && a->exc == b->exc && a->return_slot == b->return_slot &&
+           a->call_word == b->call_word && a->ret_word == b->ret_word &&
+           a->nlocals == b->nlocals;
+}
+
+/* The logical frame of the walk's next enter: in a peeled loop, the loop's
+ * enter runs the activation of the peeled iteration's enter in the same
+ * place, and shares its logical frame */
+static int
+enter_lframe(compiler *c, const _PyTraceLFrame *lf)
+{
+    uint32_t n = c->nenters++;
+    if (c->ir->peeled && !c->peeling && n < c->npeel_lframes &&
+        same_lframe(&c->ir->lframes[c->peel_lframes[n]], lf)) {
+        return c->peel_lframes[n];
+    }
+    int lframe = _PyTraceIR_LFrame(c->ir, lf);
+    if (lframe >= 0 && c->peeling) {
+        if (_PyTraceZone_Reserve(c->zone, (void **)&c->peel_lframes, &c->peel_lframes_cap,
+                                 c->npeel_lframes, 1, sizeof(uint16_t)) < 0) {
+            c->ir->error = 1;
+            return -1;
+        }
+        c->peel_lframes[c->npeel_lframes++] = (uint16_t)lframe;
+    }
+    return lframe;
+}
+
 /* A new innermost level for frame f running code, whose slots the trace
  * has not touched; bound: the slots are in memory (a binder filled them).
  * Its logical frame is a callee of the innermost one's, of kind, with its
@@ -2034,7 +2086,7 @@ push_level(compiler *c, _PyTraceRef f, PyCodeObject *code, int bound,
            uint16_t return_slot)
 {
     int code_index = _PyTraceIR_Code(c->ir, code);
-    int lframe = code_index < 0 ? -1 : _PyTraceIR_LFrame(c->ir, &(_PyTraceLFrame){
+    int lframe = code_index < 0 ? -1 : enter_lframe(c, &(_PyTraceLFrame){
         .code = (uint16_t)code_index, .caller = c->lv[c->depth].lframe,
         .kind = (uint8_t)kind, .budget = 1, .exc = _PyTRACE_EXC_THREAD,
         .return_slot = return_slot, .call_word = call_word, .ret_word = ret_word,
@@ -3213,8 +3265,67 @@ expand_from(compiler *c, int block)
     }
 }
 
+/* Whether a loop-carried home's phi is of an unboxed rep: its word is of
+ * that rep's kind at the entry and the iteration leaves a value of that rep
+ * in it (jit.md 4.6); the rep, or NULL for a word phi */
+static const _PyTraceRepInfo *
+phi_rep(compiler *c, int slot)
+{
+    const _PyTraceRepInfo *ri = _PyTraceIR_RepOfKind(tag_kind(c->tag[slot]));
+    return ri != NULL && c->back_rep[slot] == ri->rep ? ri : NULL;
+}
+
+/* At the peeled iteration's end: the value each loop-carried home takes
+ * into its phi (in c->phi until the phis exist), in the phi's rep and with
+ * the kind the entry guarded, as the backedge converts a back value */
+static int
+carry_entries(compiler *c)
+{
+    for (int slot = 0; slot < c->nslots; slot++) {
+        c->phi[slot] = _PyTRACE_NO_REF;
+        if (!c->written[slot] || c->cleared[slot]) {
+            continue;
+        }
+        _PyTraceRef v = c->home[slot];
+        const _PyTraceRepInfo *ri = phi_rep(c, slot);
+        if (ri != NULL) {
+            if (c->ir->ins[v].rep == _PyTRACE_REP_WORD) {
+                if (kind_of(c, v) != ri->kind &&
+                    kind_guard(c, v, ri->kind, c->entry->word) < 0) {
+                    return -1;
+                }
+                v = emit_pure(c, ri->unbox, _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, 0, 0, &v, 1);
+            }
+            if (failed(c)) {
+                return -1;
+            }
+            if (c->ir->ins[v].rep != ri->rep) {
+                return refuse(c, "slot %d's value at the peeled iteration's end is not of "
+                              "its phi's rep", slot);
+            }
+            c->phi[slot] = v;
+            continue;
+        }
+        v = word_of(c, v);
+        int kind = tag_kind(c->tag[slot]);
+        if (kind != _PyTRACE_KIND_ANY && kind_of(c, v) != kind &&
+            kind_guard(c, v, kind, c->entry->word) < 0) {
+            return -1;
+        }
+        if (failed(c)) {
+            return -1;
+        }
+        if (!uncounted(c, v) && c->ir->ins[v].own != _PyTRACE_OWN_OWNED) {
+            return refuse(c, "slot %d carries a borrow into the loop", slot);
+        }
+        c->phi[slot] = v;
+    }
+    return 0;
+}
+
 /* The backedge word: the loop's poll (trace.PollGuard) and, at the log's
- * end, the phis' backedge values with the kind guards they need */
+ * end, the phis' backedge values with the kind guards they need, or at the
+ * peeled iteration's end their entry values */
 static int
 expand_backedge(compiler *c, int last)
 {
@@ -3233,11 +3344,21 @@ expand_backedge(compiler *c, int last)
         return 0;
     }
     for (int slot = 0; slot < c->nslots; slot++) {
-        _PyTraceRef phi = c->phi[slot];
         if (c->cleared[slot] && !(is_const(c, c->home[slot]) &&
                                   const_value(c, c->home[slot]) == 0)) {
             return refuse(c, "slot %d is not NULL at the iteration's end", slot);
         }
+    }
+    if (c->peeling) {
+        if (carry_entries(c) < 0) {
+            return -1;
+        }
+        uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, c->entry->word);
+        emit_node(c, _PyTraceB_trace_PollGuard(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap);
+        return failed(c) ? -1 : 0;
+    }
+    for (int slot = 0; slot < c->nslots; slot++) {
+        _PyTraceRef phi = c->phi[slot];
         if (phi == _PyTRACE_NO_REF) {
             continue;
         }
@@ -3818,11 +3939,13 @@ reset_frame_state(compiler *c)
     c->tpl = NULL;
 }
 
-/* The second walk: the loads and kind guards of the homes the loop reads
- * or writes, trace.Loop, a phi per written home, then the iteration */
+/* A loop's entry: the loads and kind guards of the homes the loop reads or
+ * writes, and the unbox of each home of an unboxed phi or that the loop only
+ * reads */
 static int
-emit_loop(compiler *c)
+emit_entry(compiler *c)
 {
+    c->ir->loc = LOC_HEADER;
     c->thread = emit_node(c, _PyTraceB_trace_Thread(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
                           _PyTRACE_NO_SNAP);
     c->frame = emit_node(c, _PyTraceB_trace_Frame(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
@@ -3857,29 +3980,95 @@ emit_loop(compiler *c)
             }
         }
     }
+    return 0;
+}
+
+/* trace.Loop and a phi per loop-carried home, whose entry value is
+ * entry[slot]: it takes the home's count, and the slot is dirty from here
+ * on (the backedge value replaces the second operand) */
+static int
+emit_header(compiler *c, const _PyTraceRef *entry)
+{
+    c->ir->loc = LOC_HEADER;
     emit_node(c, _PyTraceB_trace_Loop(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
               _PyTRACE_NO_SNAP);
     for (int slot = 0; slot < c->nslots; slot++) {
+        if (c->cleared[slot] && c->flushes) {
+            /* NULL at the header, and dirty there: the backedge comes from
+             * an iteration whose flush may have stored a value in the slot
+             * that its end cleared in the trace only */
+            set_home(c, slot, c->home[slot]);
+        }
         if (!c->written[slot] || c->cleared[slot]) {
             continue;
         }
-        /* The entry value takes the home's count; the slot is dirty from
-         * here on (the backedge value replaces the second operand) */
-        _PyTraceRef entry = c->home[slot];
-        const _PyTraceIns *e = &c->ir->ins[entry];
+        _PyTraceRef v = entry[slot];
+        const _PyTraceIns *e = &c->ir->ins[v];
+        /* A word phi owns its word unless its kind, the one fact it
+         * carries, is an inline number's (as the kind guard makes the entry
+         * load uncounted) */
+        uint8_t own = e->own;
+        if (e->rep == _PyTRACE_REP_WORD) {
+            int kind = kind_of(c, v);
+            own = kind == _PyTRACE_KIND_INT || kind == _PyTRACE_KIND_FLOAT ||
+                  kind == _PyTRACE_KIND_INDEX ? _PyTRACE_OWN_UNCOUNTED : _PyTRACE_OWN_OWNED;
+        }
         /* A double phi claims not NaN, which its entry's unbox and its
          * back value's FloatWord guard prove (the verifier checks both) */
-        _PyTraceRef phi = emit_node(c, _PyTraceB_trace_Phi(entry, entry,
-                                                           e->rep == _PyTRACE_REP_F64),
-                                    e->rep, e->own,
-                                    _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        _PyTraceRef phi = emit_node(c, _PyTraceB_trace_Phi(v, v, e->rep == _PyTRACE_REP_F64),
+                                    e->rep, own, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         if (failed(c)) {
             return -1;
         }
         c->phi[slot] = phi;
         set_home(c, slot, phi);
     }
+    return 0;
+}
+
+/* The second walk of a loop not peeled: the entry, trace.Loop, a phi per
+ * written home, then the iteration */
+static int
+emit_loop(compiler *c)
+{
+    if (emit_entry(c) < 0 || emit_header(c, c->home) < 0) {
+        return -1;
+    }
     return walk(c);
+}
+
+/* The second walk of a peeled loop: the entry; the peeled iteration, from
+ * the entry's homes, the written ones dirty from the start; the phis'
+ * entry values; trace.Loop and the phis; the iteration again */
+static int
+emit_peeled(compiler *c)
+{
+    if (emit_entry(c) < 0) {
+        return -1;
+    }
+    /* A written home's load took the slot's count: exits write it back
+     * until the iteration writes the home */
+    for (int slot = 0; slot < c->nslots; slot++) {
+        if (c->written[slot] && !c->cleared[slot]) {
+            set_home(c, slot, c->home[slot]);
+        }
+    }
+    c->ir->peeled = 1;
+    _PyTraceEmit_Peel(c->em);
+    c->peeling = 1;
+    c->nenters = 0;
+    int status = walk(c);
+    c->peeling = 0;
+    c->nenters = 0;
+    if (status < 0 || emit_header(c, c->phi) < 0 || walk(c) < 0) {
+        return -1;
+    }
+    _PyTraceRef x = _PyTraceEmit_Hoisted(c->em);
+    if (x != _PyTRACE_NO_REF) {
+        return refuse(c, "the loop writes the field of %%%u, which it took from the "
+                      "peeled iteration", (unsigned)x);
+    }
+    return 0;
 }
 
 /* The second walk of a side log: the loads of the homes it reads or
@@ -4045,6 +4234,8 @@ compile_log(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size,
         c.ir = &scratch_check;
         goto fail;
     }
+    int peel = !c.side && (_PyTraceOpt_Passes() & _PyTRACE_PASS_PEEL) &&
+               ir->nins <= _PyTRACE_PEEL_MAX_INS;
 
     /* The second walk, into the trace */
     ir = _PyTraceIR_New(zone, 0);
@@ -4059,7 +4250,7 @@ compile_log(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size,
     root_lframe(&c);
     reset_frame_state(&c);
     uint64_t work = _PyTraceWork_Total();
-    status = c.side ? emit_side(&c) : emit_loop(&c);
+    status = c.side ? emit_side(&c) : peel ? emit_peeled(&c) : emit_loop(&c);
     if (status == 0) {
         c.em->stats.emit_work = (uint32_t)(_PyTraceWork_Total() - work);
         ir->opt = c.em->stats;
@@ -4151,10 +4342,15 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
         uint32_t loc = ir->locs != NULL ? ir->locs[k] : 0;
-        int e = LOC_ENTRY(loc), l = LOC_MACRO(loc);
-        const _PyTraceTpl *t = LOC_TEMPLATE(loc);
-        if (k <= loop || ir->ins[k].op == _PyTRACE_OP_trace_Phi) {
-            e = -1;
+        int e = -1, l = 0;
+        const _PyTraceTpl *t = NULL;
+        /* The entry, trace.Loop and the phis; a peeled iteration prints by
+         * its log entries */
+        if (loc != LOC_HEADER && (ir->peeled || k > loop) &&
+            ir->ins[k].op != _PyTRACE_OP_trace_Phi) {
+            e = LOC_ENTRY(loc);
+            l = LOC_MACRO(loc);
+            t = LOC_TEMPLATE(loc);
         }
         if (e != entry || full) {
             if (k && fputc('\n', out) == EOF) {

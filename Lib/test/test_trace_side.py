@@ -147,7 +147,10 @@ class SideTraceTests(unittest.TestCase):
         """)
         result, d, ntraces = got
         self.assertEqual(result, (500, 1000))
-        self.assertEqual(ntraces, 2)
+        # The root and the side trace of the branch it did not record; the
+        # root's peeled iteration may grow its own when the loop enters it
+        # on the other branch
+        self.assertIn(ntraces, (2, 3))
         # Half the iterations take the side trace: two links each
         self.assertGreaterEqual(d["exits_linked"], 990)
         self.assertLessEqual(d["exits_to_copy"], 1)
@@ -311,7 +314,10 @@ class LimitTests(unittest.TestCase):
         """)
         ok, depths, deepest_counts = got
         self.assertTrue(ok)
-        self.assertEqual(depths, list(range(9)))
+        # A chain of side traces to the depth limit; the root's peeled
+        # iteration and its loop may each grow the first
+        self.assertEqual(sorted(set(depths)), list(range(9)))
+        self.assertIn(len(depths), (9, 10))
         # The deepest trace's exits grow nothing
         self.assertEqual(set(deepest_counts), {0})
 

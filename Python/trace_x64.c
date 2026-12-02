@@ -2223,6 +2223,17 @@ emit_moves_to_phis(compiler *c, int backedge)
 
 static void epilogue(compiler *c);
 
+/* One pass of a root's loop header: inc dword [rip + iterations] */
+static void
+count_pass(compiler *c)
+{
+    if (c->trace->iterations != NULL) {
+        byte(c, 0xFF);
+        byte(c, 0x05);
+        rel32_to(c, -1, (uintptr_t)c->trace->iterations);
+    }
+}
+
 static void
 lower(compiler *c, _PyTraceRef k)
 {
@@ -2285,12 +2296,7 @@ lower(compiler *c, _PyTraceRef k)
         case _PyTRACE_OP_trace_Loop:
             emit_moves_to_phis(c, 0);
             bind(c, c->loop_label);
-            if (c->trace->iterations != NULL) {
-                /* inc dword [rip + iterations]: one pass of the header */
-                byte(c, 0xFF);
-                byte(c, 0x05);
-                rel32_to(c, -1, (uintptr_t)c->trace->iterations);
-            }
+            count_pass(c);
             return;
         case _PyTRACE_OP_trace_Phi:
             return;
@@ -2997,6 +3003,10 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     }
     if (!c.failed) {
         prologue(&c);
+        /* A peeled loop's first pass of the header is its entry */
+        if (ir->peeled) {
+            count_pass(&c);
+        }
         for (uint32_t k = 0; k < n && !c.failed; k++) {
             c.at = k;
             lower(&c, (_PyTraceRef)k);

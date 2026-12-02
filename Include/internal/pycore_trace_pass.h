@@ -266,7 +266,8 @@ enum {
     _PyTRACE_PASS_FOLD = 1 << 5,        // constant arithmetic, tests from facts
     _PyTRACE_PASS_CSE = 1 << 6,         // pure CSE
     _PyTRACE_PASS_GUARDS = 1 << 7,      // repeated and proven guards
-    _PyTRACE_PASS_ALL = (1 << 8) - 1,
+    _PyTRACE_PASS_PEEL = 1 << 8,        // loop peeling: invariant code motion
+    _PyTRACE_PASS_ALL = (1 << 9) - 1,
 };
 
 typedef enum {
@@ -337,7 +338,19 @@ PyAPI_FUNC(int) _PyTracePasses_RunOne(_PyTraceIR **ir, const char *name,
  *
  * The emitter keeps, as it appends: FACTS, ROOTS and WRITES of the trace
  * so far; the pure instructions by hash (CSE); and per field access the
- * value its last load or store left (load CSE and forwarding). */
+ * value its last load or store left (load CSE and forwarding).
+ *
+ * A peeled loop (jit.md 6.8): the builder marks the start of the peeled
+ * iteration (_PyTraceEmit_Peel), emits it, then trace.Loop and the same
+ * iteration again.  At trace.Loop the emitter decides once which values of
+ * the trace so far are invariant: those of the entry before the peeled
+ * iteration; constants; pure ops of invariant operands (by word root); and
+ * loads, taking no owner, of invariant operands that no write of the peeled
+ * iteration may reach.  The loop repeats the peeled iteration's writes, so
+ * no write of the loop reaches them either.  In the loop, a rule's answer
+ * from before trace.Loop is taken only if it is invariant; otherwise the
+ * loop emits its own instruction.  The loads such answers read are checked
+ * against the loop's writes once it is emitted (_PyTraceEmit_Hoisted). */
 
 #define _PyTRACE_DROPPED ((_PyTraceRef)0xFFFE)
 #define _PyTRACE_RULE_NEXT ((_PyTraceRef)0xFFFD)
@@ -355,6 +368,11 @@ typedef struct {
     uint8_t used, dead;
 } _PyTraceMemEntry;
 
+/* An instruction before a peeled loop's trace.Loop: invariant, and read by
+ * a value the loop took */
+#define _PyTRACE_INV_YES 1
+#define _PyTRACE_INV_READ 2
+
 typedef struct _PyTraceEmitter {
     _PyTraceIR *ir;
     unsigned passes;            // the mask
@@ -367,6 +385,16 @@ typedef struct _PyTraceEmitter {
     uint32_t cse_cap, cse_used;
     _PyTraceMemEntry *mem;      // open addressing by access
     uint32_t mem_cap, mem_used;
+    /* A peeled loop: the peeled iteration's first instruction, or
+     * UINT32_MAX; from trace.Loop, by instruction before it, _PyTRACE_INV_*
+     * bits */
+    uint32_t peel;
+    uint8_t *inv;
+    /* The loads before trace.Loop that values the loop took read, and the
+     * walk that finds them */
+    _PyTraceRef *hoisted;
+    uint32_t nhoisted, hoisted_cap;
+    _PyTraceRef *stack;
     _PyTraceOptStats stats;
 } _PyTraceEmitter;
 
@@ -403,6 +431,11 @@ PyAPI_FUNC(_PyTraceRef) _PyTraceEmit(_PyTraceEmitter *em, const _PyTraceIns *pro
 /* The operands-only rules on proto: their answer, or NO_REF */
 PyAPI_FUNC(_PyTraceRef) _PyTraceEmit_Try(_PyTraceEmitter *em, const _PyTraceIns *proto,
                                          const _PyTraceRef *args);
+/* The peeled iteration starts at the next instruction (see above) */
+PyAPI_FUNC(void) _PyTraceEmit_Peel(_PyTraceEmitter *em);
+/* After the loop: a load before trace.Loop that a value the loop took reads,
+ * and that a write of the loop may reach, or NO_REF */
+PyAPI_FUNC(_PyTraceRef) _PyTraceEmit_Hoisted(const _PyTraceEmitter *em);
 /* The constant v of rep */
 PyAPI_FUNC(_PyTraceRef) _PyTraceEmit_Const(_PyTraceEmitter *em, uint8_t rep, int64_t v);
 /* The truth of Bool cond that the guard rule elides a guard by: 1, 0, or

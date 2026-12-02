@@ -41,6 +41,8 @@ const _PyTracePassInfo _PyTrace_Passes[] = {
      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0, NULL, "loads_cse"},
     {"forward", _PyTRACE_PASS_FORWARD, _PyTRACE_FORM_RULES, _PyTRACE_COST_NLOGN,
      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0, NULL, "loads_forwarded"},
+    {"peel", _PyTRACE_PASS_PEEL, _PyTRACE_FORM_RULES, _PyTRACE_COST_NLOGN,
+     _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0, NULL, "hoisted"},
     {"refcount", _PyTRACE_PASS_REFCOUNT, _PyTRACE_FORM_TRACE, _PyTRACE_COST_NLOGN,
      _PyTRACE_AN_ROOTS | _PyTRACE_AN_FACTS | _PyTRACE_AN_USES | _PyTRACE_AN_WRITES, 0,
      _PyTracePass_Refcount, "dups closes pairs"},

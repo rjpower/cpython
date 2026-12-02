@@ -8,7 +8,10 @@
    came in between (WRITES, whose alias rule is _PyTraceIR_MayAlias()).  A
    load that takes the home's owner is the trace's one count and is never
    replaced.  trace.Loop drops what the loads know: a store later in the
-   body changes a field for the next iteration.
+   body changes a field for the next iteration.  In a peeled loop a load
+   from before trace.Loop stays known where it is invariant: no write of
+   the peeled iteration, and so none of the loop, may reach it
+   (trace_fold.c).  A stored value never crosses trace.Loop.
 
    A store that gives the field's old owner, where the trace knows the
    load (borrowed or uncounted) the field still holds, names it as its
@@ -74,7 +77,8 @@ mem_slot(_PyTraceEmitter *em, const _PyTraceAccess *a)
 
 /* What the field of access a holds as the trace knows it: the value of the
  * last load or store of it with no write that may reach it since (and none
- * from before the loop), or NO_REF; *stored: a store left it */
+ * from before the loop but an invariant load), or NO_REF; *stored: a store
+ * left it */
 static _PyTraceRef
 mem_lookup(_PyTraceEmitter *em, const _PyTraceAccess *a, int *stored)
 {
@@ -85,7 +89,8 @@ mem_lookup(_PyTraceEmitter *em, const _PyTraceAccess *a, int *stored)
     if (!e->used || e->dead) {
         return _PyTRACE_NO_REF;
     }
-    if (em->loop != UINT32_MAX && e->at < em->loop) {
+    if (em->loop != UINT32_MAX && e->at < em->loop &&
+        !(em->inv != NULL && e->value == e->at && (em->inv[e->at] & _PyTRACE_INV_YES))) {
         e->dead = 1;
         return _PyTRACE_NO_REF;
     }

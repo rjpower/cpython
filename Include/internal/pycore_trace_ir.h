@@ -478,6 +478,7 @@ typedef struct _PyTraceOptStats {
     uint32_t loads_cse;         // 3: loads that an earlier load gave
     uint32_t loads_forwarded;   // 4: loads that an earlier store gave
     uint32_t guards_elided;     // guards an earlier guard proves
+    uint32_t hoisted;           // values a peeled loop took from its peeled iteration
     uint32_t dups, closes;      // 5: refcount ops on uncounted values
     uint32_t pairs;             // 5: own.Dup/own.Close pairs cancelled
     uint32_t dead, dead_loads;  // 6: instructions removed, loads among them
@@ -530,6 +531,10 @@ typedef struct _PyTraceIR {
     /* The frameless form that tests compile: int fn(const uint64_t *in,
      * uint64_t *out), with trace.Arg, trace.Result and trace.Return */
     int kernel;
+    /* The loop is peeled: the iteration runs once before trace.Loop
+     * (jit.md 6.8), and the trace counts that pass of the header at its
+     * entry */
+    int peeled;
     /* A build step ran out of memory or past _PyTRACE_MAX_INS */
     int error;
 } _PyTraceIR;

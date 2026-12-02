@@ -18,7 +18,9 @@
      fact's definition makes the next load of it new, the compare new, and
      the guard stay;
    - load CSE and forwarding (Python/trace_mem.c).
-   Pure values and facts survive trace.Loop; what loads know does not.
+   Pure values and facts survive trace.Loop; what loads know does not,
+   unless the loop is peeled: then the loop takes a value from before
+   trace.Loop, pure or loaded, only where it is invariant (below).
 
    Tracing is compiled out where the JIT is not supported. */
 
@@ -431,6 +433,110 @@ rule_inverse(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
     return _PyTRACE_RULE_NEXT;
 }
 
+/* ---- Invariants of a peeled loop -------------------------------------- */
+
+/* At trace.Loop, which instructions before it are invariant: one walk in
+ * order, so each operand is decided before its users */
+static int
+loop_invariants(_PyTraceEmitter *em)
+{
+    const _PyTraceIR *ir = em->ir;
+    uint32_t loop = em->loop;
+    em->inv = _PyTraceZone_Alloc(ir->zone, loop + 1);
+    em->stack = _PyTraceZone_Alloc(ir->zone, (loop + 1) * sizeof(_PyTraceRef));
+    if (em->inv == NULL || em->stack == NULL) {
+        return -1;
+    }
+    memset(em->inv, 0, loop + 1);
+    for (uint32_t k = 0; k < loop; k++) {
+        _PyTrace_Work.steps++;
+        const _PyTraceIns *ins = &ir->ins[k];
+        if (k < em->peel || ins->op == _PyTRACE_OP_trace_Const ||
+            ins->op == _PyTRACE_OP_trace_Thread || ins->op == _PyTRACE_OP_trace_Frame) {
+            em->inv[k] = _PyTRACE_INV_YES;
+            continue;
+        }
+        int load = ins->op == _PyTRACE_OP_obj_LoadField && ins->own != _PyTRACE_OWN_OWNED;
+        if (!load && !_PyTrace_Ops[ins->op].pure) {
+            continue;
+        }
+        const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
+        int inv = 1;
+        for (int i = 0; inv && i < ins->nargs; i++) {
+            inv = em->inv[_PyTraceRoots_Word(&em->roots, args[i])] & _PyTRACE_INV_YES;
+        }
+        if (inv && load) {
+            /* The loop's writes are the peeled iteration's */
+            _PyTraceAccess a = _PyTraceIR_Access(ir, k);
+            inv = _PyTraceWrites_Between(&em->writes, &a, em->peel - 1, loop, UINT32_MAX,
+                                         NULL) == UINT32_MAX;
+        }
+        em->inv[k] = inv ? _PyTRACE_INV_YES : 0;
+    }
+    return 0;
+}
+
+/* Whether the loop may take value r from before trace.Loop: it is
+ * invariant.  The loads of the peeled iteration that it reads are noted
+ * for _PyTraceEmit_Hoisted, each once; 1, 0, or -1 out of memory */
+static int
+loop_takes(_PyTraceEmitter *em, _PyTraceRef r)
+{
+    if (!(em->inv[r] & _PyTRACE_INV_YES)) {
+        return 0;
+    }
+    if (r < em->peel || (em->inv[r] & _PyTRACE_INV_READ)) {
+        return 1;
+    }
+    const _PyTraceIR *ir = em->ir;
+    em->inv[r] |= _PyTRACE_INV_READ;
+    uint32_t n = 0;
+    em->stack[n++] = r;
+    while (n > 0) {
+        _PyTraceRef x = em->stack[--n];
+        const _PyTraceIns *ins = &ir->ins[x];
+        _PyTrace_Work.steps++;
+        if (ins->op == _PyTRACE_OP_obj_LoadField) {
+            if (_PyTraceZone_Reserve(ir->zone, (void **)&em->hoisted, &em->hoisted_cap,
+                                     em->nhoisted, 1, sizeof(_PyTraceRef)) < 0) {
+                return -1;
+            }
+            em->hoisted[em->nhoisted++] = x;
+        }
+        const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
+        for (int i = 0; i < ins->nargs; i++) {
+            _PyTraceRef a = _PyTraceRoots_Word(&em->roots, args[i]);
+            if (a < em->peel || (em->inv[a] & _PyTRACE_INV_READ)) {
+                continue;
+            }
+            /* Each value is pushed once, so loop entries suffice */
+            em->inv[a] |= _PyTRACE_INV_READ;
+            em->stack[n++] = a;
+        }
+    }
+    return 1;
+}
+
+void
+_PyTraceEmit_Peel(_PyTraceEmitter *em)
+{
+    em->peel = em->ir->nins;
+}
+
+_PyTraceRef
+_PyTraceEmit_Hoisted(const _PyTraceEmitter *em)
+{
+    for (uint32_t i = 0; i < em->nhoisted; i++) {
+        _PyTraceRef x = em->hoisted[i];
+        _PyTraceAccess a = _PyTraceIR_Access(em->ir, x);
+        if (_PyTraceWrites_Between(&em->writes, &a, em->loop, UINT32_MAX, UINT32_MAX,
+                                   NULL) != UINT32_MAX) {
+            return x;
+        }
+    }
+    return _PyTRACE_NO_REF;
+}
+
 /* In order: mandatory lowering, then the passes as jit.md 6.8 numbers them */
 const _PyTraceRule _PyTrace_Rules[] = {
     {_PyTRACE_RULE_ANY_PURE, 0, 1, rule_evaluate, "evaluate"},
@@ -460,6 +566,7 @@ _PyTraceEmit_New(_PyTraceIR *ir, unsigned passes)
     em->ir = ir;
     em->passes = passes;
     em->loop = UINT32_MAX;
+    em->peel = UINT32_MAX;
     _PyTraceRoots_Begin(&em->roots, ir);
     (void)_PyTraceFacts_Init(&em->facts, ir);
     _PyTraceWrites_Begin(&em->writes, ir, &em->roots, 0);
@@ -500,6 +607,19 @@ run_rules(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args, int operan
             em->depth++;
             r = rule->fn(em, proto, args);
             em->depth--;
+            /* A peeled loop takes only invariant values from before it */
+            if (em->inv != NULL && r < em->loop) {
+                int takes = loop_takes(em, r);
+                if (takes < 0) {
+                    return _PyTRACE_NO_REF;
+                }
+                if (!takes) {
+                    r = _PyTRACE_RULE_NEXT;
+                }
+                else if (r >= em->peel) {
+                    em->stats.hoisted++;
+                }
+            }
         }
         if (r != _PyTRACE_RULE_RETRY) {
             return r;
@@ -526,6 +646,10 @@ append(_PyTraceEmitter *em, const _PyTraceIns *proto, const _PyTraceRef *args)
         _PyTraceMem_Note(em, r) < 0) {
         goto nomem;
     }
+    if (proto->op == _PyTRACE_OP_trace_Loop && em->peel != UINT32_MAX &&
+        loop_invariants(em) < 0) {
+        goto nomem;
+    }
     if ((em->passes & _PyTRACE_PASS_CSE) && cseable(proto)) {
         if (em->cse_used * 2 >= em->cse_cap && cse_grow(em) < 0) {
             goto nomem;
@@ -535,6 +659,11 @@ append(_PyTraceEmitter *em, const _PyTraceIns *proto, const _PyTraceRef *args)
         if (*slot == _PyTRACE_NO_REF) {
             *slot = r;
             em->cse_used++;
+        }
+        else if (em->inv != NULL && *slot < em->loop) {
+            /* The loop did not take the peeled value: its own serves the
+             * rest of the loop */
+            *slot = r;
         }
     }
     return r;

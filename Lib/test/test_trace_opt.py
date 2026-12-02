@@ -57,7 +57,8 @@ def type_named(symbol):
             "PyRangeIter_Type": type(iter(range(0)))}[symbol]
 
 
-LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE, FOLD, CSE, GUARDS = 1, 2, 4, 8, 16, 32, 64, 128
+LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE, FOLD, CSE, GUARDS, PEEL = (
+    1, 2, 4, 8, 16, 32, 64, 128, 256)
 
 
 def optimize(ins, snaps=(), passes=ALL, kernel=True):
@@ -798,10 +799,13 @@ for name, argsrc in {loops!r}:
 print(repr(rows))
 """
 
-# The cumulative pass masks of the per-pass counts
-_EMIT = FOLD | CSE | GUARDS
-PASS_STEPS = [("none", 0), ("fold", FOLD), ("CSE", FOLD | CSE), ("guards", _EMIT),
-              ("load CSE", _EMIT | LOAD_CSE), ("forwarding", _EMIT | LOAD_CSE | FORWARD),
+# The cumulative pass masks of the per-pass counts.  Peeling emits the
+# iteration twice, so every step peels and the passes reduce the doubled
+# trace.
+_EMIT = PEEL | FOLD | CSE | GUARDS
+PASS_STEPS = [("peel", PEEL), ("fold", PEEL | FOLD), ("CSE", PEEL | FOLD | CSE),
+              ("guards", _EMIT), ("load CSE", _EMIT | LOAD_CSE),
+              ("forwarding", _EMIT | LOAD_CSE | FORWARD),
               ("refcount", _EMIT | LOAD_CSE | FORWARD | REFCOUNT),
               ("DCE", _EMIT | LOAD_CSE | FORWARD | REFCOUNT | DCE), ("sharing", ALL)]
 

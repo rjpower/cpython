@@ -408,6 +408,7 @@ _PyTraceRw_Commit(_PyTracePass *p)
         return NULL;
     }
     out->opt = ir->opt;
+    out->peeled = ir->peeled;
     return out;
 }
 

@@ -252,36 +252,42 @@ snap_call_word(const _PyTraceIR *ir, const _PyTraceSnap *s)
     return &code->_co_exec->words[f->word];
 }
 
+/* Whether trace.Flush k, whose snapshot is s, stores home: every dirty
+ * home, or a window flush's in its window */
+static int
+flush_stores(const _PyTraceIR *ir, uint32_t k, const _PyTraceSnap *s, const _PyTraceHome *home)
+{
+    return home->restore != _PyTRACE_RESTORE_KEEP &&
+           (!_PyTraceV_trace_Flush_of(ir, k).window || _PyTraceIR_WindowStores(ir, s, home));
+}
+
 /* A call of class FRAME reads the homes of its call's window through the
  * frame: in its snapshot, if it has one, each of them is committed (a
- * window flush or a flush of every frame stored it).  A window flush
- * stores nothing beyond the window: every home it stores is of the
- * innermost frame and in the window of the snapshot's call word. */
+ * window flush or a flush of every frame stored it).  A window flush names
+ * a frame, whose call word gives its window. */
 static int
 check_window(const _PyTraceIR *ir, uint32_t k, char *msg, size_t size)
 {
     const _PyTraceIns *ins = &ir->ins[k];
-    int flush = ins->op == _PyTRACE_OP_trace_Flush;
-    if (flush ? _PyTraceV_trace_Flush_of(ir, k).window == 0
-              : _PyTrace_Ops[ins->op].reentry != _PyTRACE_REENTRY_FRAME ||
-                ins->snap == _PyTRACE_NO_SNAP) {
+    if (ins->op == _PyTRACE_OP_trace_Flush) {
+        if (_PyTraceV_trace_Flush_of(ir, k).window &&
+            (ins->snap >= ir->nsnaps || snap_call_word(ir, &ir->snaps[ins->snap]) == NULL)) {
+            return fail(msg, size, "%%%u: a window flush outside a frame", k);
+        }
+        return 0;
+    }
+    if (_PyTrace_Ops[ins->op].reentry != _PyTRACE_REENTRY_FRAME || ins->snap == _PyTRACE_NO_SNAP) {
         return 0;
     }
     const _PyTraceSnap *s = &ir->snaps[ins->snap];
     const _PyIRWord *head = snap_call_word(ir, s);
     if (head == NULL) {
-        return flush ? fail(msg, size, "%%%u: a window flush outside a frame", k) : 0;
+        return 0;
     }
     for (uint32_t h = 0; h < s->nhomes; h++) {
         const _PyTraceHome *home = &ir->homes[s->homes + h];
-        int kept = home->restore == _PyTRACE_RESTORE_KEEP;
-        int inner = home->frame + 1 == s->nframes;
-        int in = inner && _PyTraceIR_InCallWindow(head, home->slot);
-        if (flush && !kept && !in) {
-            return fail(msg, size, "%%%u: a window flush stores home s%u of frame %u, "
-                        "beyond its window", k, (unsigned)home->slot, (unsigned)home->frame);
-        }
-        if (!flush && !kept && in) {
+        if (home->restore != _PyTRACE_RESTORE_KEEP && home->frame + 1u == s->nframes &&
+            _PyTraceIR_InCallWindow(head, home->slot)) {
             return fail(msg, size, "%%%u: %s reads home s%u of its window, which no "
                         "trace.Flush stored", k, _PyTrace_Ops[ins->op].name,
                         (unsigned)home->slot);
@@ -327,12 +333,17 @@ flush_step(flush_state *fs, const _PyTraceIR *ir, uint32_t k)
     if (ins->op == _PyTRACE_OP_trace_Flush) {
         /* A window flush stores only its window: a call that may run
          * Python needs a flush of every frame */
-        fs->flushed |= _PyTraceV_trace_Flush_of(ir, k).window == 0;
+        int window = _PyTraceV_trace_Flush_of(ir, k).window;
+        fs->flushed |= !window;
         fs->epoch++;
         if (ins->snap < ir->nsnaps) {
             const _PyTraceSnap *s = &ir->snaps[ins->snap];
             for (uint32_t h = 0; h < s->nhomes; h++) {
                 const _PyTraceHome *home = &ir->homes[s->homes + h];
+                /* A window flush leaves the dirty homes beyond its window */
+                if (home->restore != _PyTRACE_RESTORE_KEEP && !flush_stores(ir, k, s, home)) {
+                    continue;
+                }
                 int64_t key = home_key(&fs->fk, ir, s, home);
                 if (key >= 0) {
                     fs->key_epoch[key] = fs->epoch;
@@ -708,8 +719,8 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
              * action to run there */
             for (uint32_t h = 0; ins->op == _PyTRACE_OP_trace_Flush && h < s->nhomes; h++) {
                 uint8_t restore = ir->homes[s->homes + h].restore;
-                if (restore != _PyTRACE_RESTORE_KEEP && restore != _PyTRACE_RESTORE_STORE &&
-                    restore != _PyTRACE_RESTORE_DUP) {
+                if (flush_stores(ir, k, s, &ir->homes[s->homes + h]) &&
+                    restore != _PyTRACE_RESTORE_STORE && restore != _PyTRACE_RESTORE_DUP) {
                     return fail(msg, size, "%%%u: trace.Flush stores home s%u, which is "
                                 "not a word", k, (unsigned)ir->homes[s->homes + h].slot);
                 }
@@ -1280,8 +1291,8 @@ check_home_requires(pass_check *pc, uint32_t k)
     return 0;
 }
 
-/* What instruction k puts in the slots of the frames: a trace.Flush its
- * snapshot's dirty homes, a store of a frame slot its value, an owned load
+/* What instruction k puts in the slots of the frames: a trace.Flush the
+ * dirty homes it stores, a store of a frame slot its value, an owned load
  * of one its own count, which stays there */
 static void
 track_slots(pass_check *pc, uint32_t k)
@@ -1293,7 +1304,7 @@ track_slots(pass_check *pc, uint32_t k)
         for (uint32_t h = 0; h < s->nhomes; h++) {
             const _PyTraceHome *home = &ir->homes[s->homes + h];
             int64_t key = home_key(&pc->fk, ir, s, home);
-            if (key >= 0 && home->restore != _PyTRACE_RESTORE_KEEP) {
+            if (key >= 0 && flush_stores(ir, k, s, home)) {
                 pc->slot_value[key] = home->value;
             }
         }

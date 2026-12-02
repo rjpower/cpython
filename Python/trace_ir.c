@@ -228,6 +228,17 @@ _PyTraceIR_InCallWindow(const _PyIRWord *head, int slot)
     return 0;
 }
 
+int
+_PyTraceIR_WindowStores(const _PyTraceIR *ir, const _PyTraceSnap *s, const _PyTraceHome *home)
+{
+    if (home->restore == _PyTRACE_RESTORE_KEEP || home->frame + 1u != s->nframes) {
+        return 0;
+    }
+    const _PyTraceSnapFrame *f = &ir->frames[s->frames + home->frame];
+    PyCodeObject *code = (PyCodeObject *)ir->codes[ir->lframes[f->lframe].code];
+    return _PyTraceIR_InCallWindow(&code->_co_exec->words[f->word], home->slot);
+}
+
 uint8_t
 _PyTraceIR_RestoreOf(const _PyTraceIR *ir, _PyTraceRef v)
 {

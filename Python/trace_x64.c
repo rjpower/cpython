@@ -992,18 +992,21 @@ load_snap_frame(_PyTraceCodegen *c, const _PyTraceSnap *s, uint32_t i)
 /* trace.Flush: each dirty home of the snapshot stored over its slot in its
  * frame, as an exit stores it, then the innermost frame's instr_ptr set to
  * the snapshot's word (the callers' are their call words, which the enter
- * stored) */
+ * stored).  A window flush stores only its window's homes
+ * (_PyTraceIR_WindowStores()) and leaves instr_ptr. */
 static void
 lower_flush(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 {
     const _PyTraceIR *ir = c->ir;
     const _PyTraceSnap *s = &ir->snaps[ins->snap];
+    int window = _PyTraceV_trace_Flush_of(ir, k).window;
     /* The homes by frame: at most _PyTrace_MAX_DEPTH + 1 passes */
     for (uint32_t i = 0; i < s->nframes; i++) {
         int based = 0;
         for (uint32_t h = 0; h < s->nhomes; h++) {
             const _PyTraceHome *home = &ir->homes[s->homes + h];
-            if (home->frame != i || home->restore == _PyTRACE_RESTORE_KEEP) {
+            if (home->frame != i || home->restore == _PyTRACE_RESTORE_KEEP ||
+                (window && !_PyTraceIR_WindowStores(ir, s, home))) {
                 continue;
             }
             /* A borrowed word that the facts prove uncounted (an inline
@@ -1027,7 +1030,7 @@ lower_flush(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     }
     /* A window flush is a frame reader's (_PyTRACE_REENTRY_FRAME), which
      * reads its operands through the word's address: instr_ptr is left */
-    if (_PyTraceV_trace_Flush_of(ir, k).window) {
+    if (window) {
         return;
     }
     load_snap_frame(c, s, s->nframes - 1);

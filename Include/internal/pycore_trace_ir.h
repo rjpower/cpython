@@ -50,8 +50,9 @@ extern "C" {
    Committed homes: trace.Flush stores every dirty home of its snapshot
    over its slot and sets the frame's instr_ptr to the snapshot's word; a
    window flush (window 1, before a call of class _PyTRACE_REENTRY_FRAME)
-   lists and stores only the dirty homes of the call's window
-   (_PyTraceIR_InCallWindow()) and leaves instr_ptr.  A
+   lists every home but stores only the dirty homes of the call's window
+   (_PyTraceIR_WindowStores()) and leaves instr_ptr; the others stay
+   dirty.  A
    home it stored is committed until the trace writes it again: the
    frame's slot holds the value, and the slot's count is the value's
    owner, as a dirty home's is.  Later snapshots list it with the action
@@ -61,9 +62,8 @@ extern "C" {
    an exit after a call keeps a write that a frame-locals proxy made during
    the call (the proxy parks the old owner and disturbs the frame).  The
    verifier refuses a call of class DRAINS or PYTHON unless a flush of
-   every frame comes after the last write of a home, a call of class FRAME
-   whose snapshot names a dirty home of its window, and a window flush
-   that stores a home beyond its window.
+   every frame comes after the last write of a home, and a call of class
+   FRAME whose snapshot names a dirty home of its window.
 
    Continuations: a continuation snapshot (CONT) resumes inside the word.
    Its exit writes the dirty homes, sets instr_ptr to the word, takes the
@@ -619,6 +619,13 @@ PyAPI_FUNC(int) _PyTraceIR_CopyFrames(_PyTraceIR *out, const _PyTraceIR *ir);
  * row of class _PyTRACE_REENTRY_FRAME reads through the frame, the
  * callable's and the call's slot operands */
 PyAPI_FUNC(int) _PyTraceIR_InCallWindow(const _PyIRWord *head, int slot);
+
+/* Whether a window flush whose snapshot is s stores home: a dirty home of
+ * the innermost frame in the window of the snapshot's call word.  The
+ * snapshot lists every home, as any flush's does; the window decides only
+ * the stores */
+PyAPI_FUNC(int) _PyTraceIR_WindowStores(const _PyTraceIR *ir, const _PyTraceSnap *s,
+                                        const _PyTraceHome *home);
 
 /* The action that makes a dirty home's slot word of value v, from its rep
  * and ownership (_PyTRACE_RESTORE_STORE .. DOUBLE) */

@@ -1004,9 +1004,8 @@ def dying(n):
 
 
 def flushes(dump):
-    """[(window, the slots it stores)] of each trace.Flush in a dump"""
-    return [(m.group(1) is not None, {int(s) for s in re.findall(r"(?<![.\w])s(\d+)=", m.group(2))})
-            for m in re.finditer(r"trace\.Flush( #1)? \[([^\]]*)\]", dump)]
+    """Whether each trace.Flush in a dump is a window flush"""
+    return [m.group(1) is not None for m in re.finditer(r"trace\.Flush( #1)? \[", dump)]
 
 
 @JIT
@@ -1037,13 +1036,14 @@ class ReentryClassTests(unittest.TestCase):
         code = compile(REENTRY_LOOPS, "", "exec").co_consts
         total = next(c for c in code if getattr(c, "co_name", "") == "appending_calls"
                      ).co_varnames.index("total")
-        stores = flushes(out["trace"])
-        self.assertTrue(stores, out["trace"])
-        for window, slots in stores:
-            # No flush of every frame, and total, which is dirty, is never
-            # stored before the frame reader
-            self.assertTrue(window, out["trace"])
-            self.assertNotIn(total, slots)
+        windows = flushes(out["trace"])
+        # Window flushes only, and total, which is dirty, is never stored
+        # before the frame reader: no snapshot lists it committed (s3~),
+        # as one after a flush that stored it would
+        self.assertTrue(windows, out["trace"])
+        self.assertTrue(all(windows), out["trace"])
+        self.assertNotRegex(out["trace"], rf"(?<![.\w])s{total}~")
+        self.assertRegex(out["trace"], rf"(?<![.\w])s{total}=")
 
     def test_a_call_that_runs_no_python_keeps_facts_and_does_not_poll(self):
         out = self.probe("appending_calls, 30, Holder(2), []")
@@ -1062,7 +1062,7 @@ class ReentryClassTests(unittest.TestCase):
         out = self.probe("python_calls, 30, Holder(2), [1, 2]")
         self.assertEqual(out["result"], 30 * 6)
         dump = out["trace"]
-        self.assertIn((False, set()), [(w, set()) for w, _ in flushes(dump)])
+        self.assertIn(False, flushes(dump))
         line = next(body for head, body in loop_lines(dump) if "Call.Len" in head)
         text = "; ".join(line)
         call = text.index("leaf.call_len")

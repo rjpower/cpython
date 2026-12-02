@@ -513,12 +513,9 @@ load_level(compiler *c)
     c->ndirty = l->ndirty;
 }
 
-/* A snapshot of the frame as the trace has it: every home of the root frame
- * that the trace has written, with its value (a committed one marked so), and,
- * with releases, the owners to close after them */
 /* Whether a flush stores the dirty home of frame d's slot: every one, or
  * for a window flush (_PyTRACE_REENTRY_FRAME) only the innermost frame's
- * homes in the call word's window */
+ * homes in the call word's window (_PyTraceIR_WindowStores()) */
 static int
 flush_stores(compiler *c, int window, int d, int slot)
 {
@@ -526,11 +523,11 @@ flush_stores(compiler *c, int window, int d, int slot)
            (d == c->depth && _PyTraceIR_InCallWindow(&c->words[c->entry->word], slot));
 }
 
-/* The homes of every frame, or for a window flush's snapshot the committed
- * homes and the window's dirty ones (what it stores, and what it leaves
- * committed for the verifier's epochs) */
+/* A snapshot of the frame as the trace has it: every home of the root frame
+ * that the trace has written, with its value (a committed one marked so), and,
+ * with releases, the owners to close after them */
 static uint16_t
-snapshot_homes(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases, int window)
+snapshot_of(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
 {
     _PyTraceHome homes[256];
     _PyTraceSnapFrame frames[MAX_LEVELS];
@@ -548,9 +545,6 @@ snapshot_homes(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases, 
         }
         for (int i = 0; i < l->ndirty; i++) {
             int slot = l->dirty_list[i];
-            if (l->dirty[slot] == HOME_DIRTY && !flush_stores(c, window, d, slot)) {
-                continue;
-            }
             uint8_t restore = l->dirty[slot] == HOME_COMMITTED
                               ? _PyTRACE_RESTORE_KEEP
                               : _PyTraceIR_RestoreOf(c->ir, l->home[slot]);
@@ -561,12 +555,6 @@ snapshot_homes(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases, 
     return _PyTraceIR_Snapshot(c->ir, kind, word, 0, frames, (uint32_t)(c->depth + 1), homes,
                                (uint32_t)nhomes, c->pending,
                                releases ? (uint32_t)c->npending : 0);
-}
-
-static uint16_t
-snapshot_of(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
-{
-    return snapshot_homes(c, kind, word, releases, 0);
 }
 
 static uint16_t
@@ -1559,9 +1547,10 @@ python_row(int op)
 
 /* trace.Flush: the dirty homes of every frame of the stack are stored, and
  * the innermost frame's instr_ptr (a caller's is its call word, which the
- * enter stored); they are committed from then on.  A window flush stores
- * only the dirty homes of the call's window (flush_stores) and is not
- * emitted when none is dirty. */
+ * enter stored); they are committed from then on.  A window flush's
+ * snapshot is the same, but it stores only the dirty homes of the call's
+ * window (flush_stores), the others staying dirty, and it is not emitted
+ * when none of them is dirty. */
 static int
 flush(compiler *c, int window)
 {
@@ -1589,7 +1578,7 @@ flush(compiler *c, int window)
     if (window && stores == 0) {
         return 0;
     }
-    uint16_t snap = snapshot_homes(c, _PyTRACE_SNAP_BEFORE, c->entry->word, 1, window);
+    uint16_t snap = snapshot_of(c, _PyTRACE_SNAP_BEFORE, c->entry->word, 1);
     if (failed(c)) {
         return -1;
     }

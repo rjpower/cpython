@@ -120,7 +120,16 @@ _PyTraceIR_MayWrite(const _PyTraceIR *ir, uint32_t k, const _PyTraceAccess *a)
         _PyTraceAccess w = _PyTraceIR_Access(ir, k);
         return _PyTraceIR_MayAlias(ir, &w, a);
     }
-    return writes_field(&_PyTrace_Ops[ins->op], a->field);
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    if (!writes_field(info, a->field)) {
+        return 0;
+    }
+    if (info->writes_through) {
+        _PyTraceRef obj = _PyTraceIR_Operands(ir, ins)[info->writes_through - 1];
+        return obj == a->obj ||
+               roots_may_alias(ir, object_root(ir, obj), object_root(ir, a->obj));
+    }
+    return 1;
 }
 
 int
@@ -441,6 +450,11 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
         return key_append(w, a.field, KEY_IMM, a.obj, a.at, k);
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    /* A row whose writes are of one operand's object writes any index of
+     * its fields there; any other row's reach every object */
+    _PyTraceRef obj = info->writes_through
+                      ? _PyTraceIR_Operands(w->ir, ins)[info->writes_through - 1]
+                      : _PyTRACE_NO_REF;
     for (int i = 0; i < _PyTRACE_FIELD_WORDS; i++) {
         for (uint64_t bits = info->writes[i]; bits != 0; bits &= bits - 1) {
             int f = i * 64 + __builtin_ctzll(bits);
@@ -448,7 +462,10 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
                 (w->skip_home_keepers && f == _PyTRACE_FIELD_Frame_slots && keeps_homes(ins))) {
                 continue;
             }
-            if (field_append(w, (uint16_t)f, k, _PyTRACE_NO_REF) < 0) {
+            if (field_append(w, (uint16_t)f, k, obj) < 0 ||
+                (obj != _PyTRACE_NO_REF &&
+                 (key_append(w, (uint16_t)f, KEY_ANY, obj, 0, k) < 0 ||
+                  key_append(w, (uint16_t)f, KEY_VAR, obj, 0, k) < 0))) {
                 return -1;
             }
         }

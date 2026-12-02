@@ -6008,15 +6008,16 @@ side_trace_info(_PyTrace *t)
     if (exits == NULL) {
         return NULL;
     }
-    return Py_BuildValue("{sisIsNsK}", "depth", (int)t->depth, "anchor", ct->anchor,
+    return Py_BuildValue("{sisIsNsKsn}", "depth", (int)t->depth, "anchor", ct->anchor,
                          "exits", exits, "iterations",
                          (unsigned long long)(ct->iterations != NULL
-                                              ? (uint32_t)ct->iterations->count : 0));
+                                              ? (uint32_t)ct->iterations->count : 0),
+                         "code_size", (Py_ssize_t)ct->code.size);
 }
 
 /* trace_side_info(code, word) -> the tree of the trace linked at the
  * backedge word of code, root first: per trace its depth, the word it
- * starts at and its exits; or None */
+ * starts at, its exits, its root's header passes and its code bytes; or None */
 static PyObject *
 trace_side_info(PyObject *self, PyObject *args)
 {

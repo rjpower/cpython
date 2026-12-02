@@ -197,7 +197,10 @@ typedef struct {
      * (the retire leaves), or 0: the frame it retires, closing every owner
      * in its slots, which no instruction or snapshot names after it.
      * nodrain: it releases without draining (`releases(nodrain)`): the
-     * finalizers its closes queue wait for a later drain point. */
+     * finalizers its closes queue wait for a later drain point.
+     * writes_through: the operand, counting from 1, whose object its writes
+     * are of (a row that `inits` every field it writes on the frame it is
+     * passed new), or 0: its writes may reach any object. */
     uint64_t writes[_PyTRACE_FIELD_WORDS];
     uint8_t spends;
     uint8_t fresh;
@@ -206,6 +209,7 @@ typedef struct {
     uint8_t new_frame;
     uint8_t dead_frame;
     uint8_t nodrain;
+    uint8_t writes_through;
     uint16_t sets;
     /* Its facts, from the row's declarations (jit.md 3.2; the trace facts,
      * _PyTraceFacts).  requires: what each operand must be before it runs,

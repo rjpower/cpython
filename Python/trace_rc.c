@@ -117,10 +117,12 @@ cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves
         }
         /* A continuation there disposes of the duplicate itself; a frame
          * slot that a flush gave the duplicate's count holds it (committed)
-         * where an owned source has its own */
+         * where an owned source has its own; a flush stores words, so the
+         * counted home that s would take there is not one it can store */
         if (u.ins > close ||
             u.role == _PyTRACE_USE_PAYLOAD || u.role == _PyTRACE_USE_CAPTURE ||
-            (u.role == _PyTRACE_USE_COMMITTED && src->own == _PyTRACE_OWN_OWNED)) {
+            (u.role == _PyTRACE_USE_COMMITTED && src->own == _PyTRACE_OWN_OWNED) ||
+            (u.role == _PyTRACE_USE_HOME && ir->ins[u.ins].op == _PyTRACE_OP_trace_Flush)) {
             return 0;
         }
     }

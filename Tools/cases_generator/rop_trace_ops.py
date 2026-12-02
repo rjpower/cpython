@@ -647,6 +647,10 @@ class Entry:
     # It releases with no drain (`releases(nodrain)`): the finalizers its
     # closes queue wait for a later drain point
     nodrain: bool = False
+    # The wired operand, counting from 1, whose object its writes are of: a
+    # row that declares `inits` of every field it writes, on the frame it is
+    # passed new (NewFrame); 0: its writes may reach any object
+    writes_through: int = 0
     # An allocator row: the init field ("Layout.field") that it sets from
     # its size operand, its layout's `alloc(SYM sets(f))`
     sets: str | None = None
@@ -694,6 +698,19 @@ def row_new_frame(x: Extern) -> bool:
         return (len(params) == 1 and params[0].type == HandleType(Handle.NewFrame)
                 and any(is_args(p.type) for p in wired_params(x)))
     return x.result.type == HandleType(Handle.NewFrame)
+
+
+def row_writes_through(x: Extern, writes, index: dict[str, int]) -> int:
+    """The wired operand, counting from 1, that the row's writes are of: its
+    one NewFrame parameter, when its declared `inits` cover every field it
+    writes (they are fields of that new frame, jit.md 3.9); else 0"""
+    if not x.contract.inits or writes is ALL_FIELDS or not writes:
+        return 0
+    if not writes <= {index[name] for name in x.contract.inits}:
+        return 0
+    frames = [k for k, p in enumerate(wired_params(x))
+              if p.type == HandleType(Handle.NewFrame)]
+    return frames[0] + 1 if len(frames) == 1 else 0
 
 
 def row_dead_frame(x: Extern) -> int:
@@ -1009,6 +1026,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy | BuiltinCopy], l
                         frame_args=any(is_args(p.type) for p in wired_params(x)),
                         new_frame=row_new_frame(x),
                         dead_frame=row_dead_frame(x),
+                        writes_through=row_writes_through(x, contract["writes"], index),
                         nodrain=any(d.effect is Effect.releases and d.nodrain
                                     for d in x.contract.effects))
         # A row lowered to machine code keeps its copy: the log compiler
@@ -1445,6 +1463,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{call}, {eval_}, {len(e.tests)}, {tests_text(e.tests)}, {int(e.tests_decide)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
                   f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {e.dead_frame}, {int(e.nodrain)}, '
+                  f'{e.writes_through}, '
                   f'{sets_text(e.sets)}, '
                   f'{len(e.requires) + len(e.home_requires)}, '
                   f'{requires_text(e.requires, e.home_requires)}, {len(e.witnessed)}, '

@@ -1476,7 +1476,11 @@ lower_flush(compiler *c, _PyTraceRef k, const _PyTraceIns *ins)
             if (home->frame != i || home->restore == _PyTRACE_RESTORE_KEEP) {
                 continue;
             }
-            if (home->restore != _PyTRACE_RESTORE_STORE) {
+            /* A borrowed word that the facts prove uncounted (an inline
+             * int a guard of an earlier pass established) is stored as it
+             * is: its count is nobody's */
+            if (home->restore != _PyTRACE_RESTORE_STORE &&
+                !(home->restore == _PyTRACE_RESTORE_DUP && uncounted(c, home->value))) {
                 FAIL(c, "%%%u: a flush of slot %u, which holds no owned word", k,
                      (unsigned)home->slot);
             }

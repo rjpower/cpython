@@ -222,6 +222,47 @@ mandatory lowering.
 | forward | `obj.LoadField` | forward | a load after a store that no write can reach |
 | load_cse | `obj.LoadField` | load_cse | a load after a load that no write can reach |
 
+### Loop peeling
+
+With the peel bit, the log compiler emits a root loop's iteration twice
+through the same emitter: once before `trace.Loop` (the peeled
+iteration, which starts from the entry's loads and kind guards) and once
+after it (the loop).  Each loop-carried home's phi takes its value at the
+peeled iteration's end, converted to the rep and kind that the backedge
+gives its back value, so an unboxed phi stays unboxed.  The emitter's
+tables carry across `trace.Loop`, so every rule above may answer an
+instruction of the loop with a value of the peeled iteration: that is how
+invariant code leaves the loop.
+
+The emitter admits such an answer only if the value is invariant, which
+it decides once, when `trace.Loop` is appended, in one forward walk of
+the peeled iteration:
+
+- entry values, constants, `trace.Thread` and `trace.Frame` are
+  invariant; the loop reaches a loop-carried home only through its phi;
+- a pure op is invariant when its operands' word roots are;
+- a load that takes no owner is invariant when its operands are and no
+  write of the peeled iteration may reach its access (WRITES): the loop is
+  the peeled iteration again, so its writes are the same writes.  A
+  `runs_python` call writes every field, so it keeps every load in the
+  loop; a field the loop stores keeps its load;
+- nothing else is: calls, allocations, `own.*`, stored values.
+
+A refused answer (`_PyTRACE_RULE_NEXT`) makes the loop emit its own
+instruction, which takes the CSE slot for the rest of the loop.  A guard
+leaves the loop when its compare is an invariant value.  After the loop,
+the log compiler asks WRITES once for each load the loop took from the
+peeled iteration, against the loop's own writes, and refuses the trace if
+one may reach it (`_PyTraceEmit_Hoisted()`).  The counter `hoisted`
+counts the answers admitted.
+
+Exits of either copy resume at the same word with their own snapshots; a
+side trace grows from either and links to the root's start.  A peeled
+trace counts its first pass of the header at its entry, so the thrash rule
+counts passes as before.  A loop whose first walk emits more than
+`_PyTRACE_PEEL_MAX_INS` instructions is not peeled: peeling doubles the
+emitted iteration, and the cap bounds the code a long iteration costs.
+
 ### Whole-trace passes and the registry
 
 A reduction that needs later instructions (a close that cancels an
@@ -236,6 +277,7 @@ the passes of both forms in pipeline order:
 | guards | 128 | rules | linear | FACTS | `guards_elided` |
 | load_cse | 1 | rules | n log n | ROOTS, WRITES | `loads_cse` |
 | forward | 2 | rules | n log n | ROOTS, WRITES | `loads_forwarded` |
+| peel | 256 | rules | n log n | ROOTS, WRITES | `hoisted` |
 | refcount | 4 | trace | n log n | ROOTS, FACTS, USES, WRITES | `dups`, `closes`, `pairs` |
 | dce | 8 | trace | linear | | `dead`, `dead_loads` |
 | share | 16 | trace | linear | | `snaps_shared` |

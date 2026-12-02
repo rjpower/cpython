@@ -4307,11 +4307,11 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
     /* What the optimizer removed (_PyTraceOptStats) */
     const _PyTraceOptStats *o = &ir->opt;
     if (fprintf(out, "opt: folds %u cse %u loads %u forwarded %u guards %u dups %u closes %u "
-                "pairs %u dead %u shared %u zone %u\n", (unsigned)o->folds, (unsigned)o->pure_cse,
-                (unsigned)o->loads_cse, (unsigned)o->loads_forwarded,
+                "pairs %u dead %u shared %u hoisted %u zone %u\n", (unsigned)o->folds,
+                (unsigned)o->pure_cse, (unsigned)o->loads_cse, (unsigned)o->loads_forwarded,
                 (unsigned)o->guards_elided, (unsigned)o->dups, (unsigned)o->closes,
                 (unsigned)o->pairs, (unsigned)o->dead, (unsigned)o->snaps_shared,
-                (unsigned)o->zone_bytes) < 0) {
+                (unsigned)o->hoisted, (unsigned)o->zone_bytes) < 0) {
         return -1;
     }
     /* The work of emission and of each whole-trace pass that ran */

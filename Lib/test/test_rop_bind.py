@@ -28,6 +28,9 @@ with test_tools.imports_under_tool("cases_generator"):
 ROOT = Path(test_tools.basepath)
 MODULE = ROOT / "Python" / "bltinmodule.rop"
 BOUND = {"len": 1, "isinstance": 2, "abs": 1, "min": 2, "max": 2}
+MATH_BOUND = {name: 1 for name in ("sqrt", "sin", "cos", "tan", "atan", "exp", "log", "log2",
+                                   "log10", "fabs", "floor", "ceil", "isfinite", "isnan",
+                                   "isinf")}
 
 
 def program_with(old="", new="", path=MODULE):
@@ -103,7 +106,8 @@ class GeneratedTests(unittest.TestCase):
                                                rop_generator.number_arms(cls.program))
 
     def test_each_bind_is_a_bound_function(self):
-        self.assertEqual({b.bind.function: b.arity for b in self.program.bound}, BOUND)
+        self.assertEqual({b.bind.function: b.arity for b in self.program.bound},
+                         {**BOUND, **MATH_BOUND})
         self.assertEqual([b.index for b in self.program.bound],
                          list(range(len(self.program.bound))))
 
@@ -112,8 +116,9 @@ class GeneratedTests(unittest.TestCase):
         macro = self.program.macros[b.macro]
         self.assertEqual([c.name for c in macro.result.cases], ["value", "refused"])
         text = rop_print.print_file(rop_syntax.parse(
-            rop_bind.binding_source(tuple(rop_syntax.parse_file(p)
-                                          for p in rop_check.source_files()))[1][0][1],
+            next(text for name, text in rop_bind.binding_source(
+                tuple(rop_syntax.parse_file(p) for p in rop_check.source_files()))[1]
+                 if "builtins" in name),
             "bindings"))
         self.assertIn("%c_admitted = obj.ExactType %c : Bool", text)
         self.assertIn("builtins.Isinstance %x, %c -> value ^Case0, refused ^Refused", text)

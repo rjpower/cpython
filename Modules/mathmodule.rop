@@ -1,0 +1,437 @@
+// The math module's bindings (pyjit/design/externs-and-call-backend.md §6):
+// each `bind` names a function of math_methods (mathmodule.c) and the body
+// that a call of it with one positional argument runs.  A body states the
+// fast cases; `refused` runs the generic call (math_1 and its kin), which
+// computes the language's answer and raises its exceptions.  The function's
+// C wrapper calls the adapter first.
+
+module math;
+
+// The double of an inline float or an inline int (exact for every int51), as
+// math_1's PyFloat_AsDouble reads it; any other argument is the generic
+// call's
+macro math.AsDouble(%x: B)
+  cases(value(%d: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  %is_float = val.BothInlineFloat %x, %x : Bool
+  cf.Branch %is_float -> ^Float, ^NotFloat
+^Float:
+  %d = val.AsDouble %x : F64
+  cf.Exit value(%d)
+^NotFloat:
+  %is_int = val.BothInlineInt %x, %x : Bool
+  cf.Branch %is_int -> ^Int, ^Refused
+^Int:
+  %s = val.IntScaled %x : Scaled51
+  %di = arith.IntToDouble %s : F64
+  cf.Exit value(%di)
+^Refused:
+  cf.Exit refused
+}
+
+// sin(x) where math_1's result needs no error: value(r), or refused() where
+// it is NaN for a number, infinite for a finite x, or errno is set
+pure extern math.SinDouble(%x: F64)
+  cases(value(%r: F64), cold refused())
+  effects()
+  c _PyRop_MathSin as case_payload
+  evidence(
+    review: "mathmodule.c math_1: errno = 0, then the libm function, then its three tests:"
+            "a NaN result for a number, an infinite result for a finite argument, a finite"
+            "result with errno set.",
+    contract: "Arithmetic on a double: no memory, no failure, no Python. errno is set and"
+              "cleared again by the row.");
+
+macro math.Sin(%x: B)
+  cases(value(%r: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  math.SinDouble %d -> value ^Ok, refused ^Refused
+^Ok(%r: F64):
+  cf.Exit value(%r)
+^Refused:
+  cf.Exit refused
+}
+
+// cos(x) where math_1's result needs no error: value(r), or refused() where
+// it is NaN for a number, infinite for a finite x, or errno is set
+pure extern math.CosDouble(%x: F64)
+  cases(value(%r: F64), cold refused())
+  effects()
+  c _PyRop_MathCos as case_payload
+  evidence(
+    review: "mathmodule.c math_1: errno = 0, then the libm function, then its three tests:"
+            "a NaN result for a number, an infinite result for a finite argument, a finite"
+            "result with errno set.",
+    contract: "Arithmetic on a double: no memory, no failure, no Python. errno is set and"
+              "cleared again by the row.");
+
+macro math.Cos(%x: B)
+  cases(value(%r: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  math.CosDouble %d -> value ^Ok, refused ^Refused
+^Ok(%r: F64):
+  cf.Exit value(%r)
+^Refused:
+  cf.Exit refused
+}
+
+// tan(x) where math_1's result needs no error: value(r), or refused() where
+// it is NaN for a number, infinite for a finite x, or errno is set
+pure extern math.TanDouble(%x: F64)
+  cases(value(%r: F64), cold refused())
+  effects()
+  c _PyRop_MathTan as case_payload
+  evidence(
+    review: "mathmodule.c math_1: errno = 0, then the libm function, then its three tests:"
+            "a NaN result for a number, an infinite result for a finite argument, a finite"
+            "result with errno set.",
+    contract: "Arithmetic on a double: no memory, no failure, no Python. errno is set and"
+              "cleared again by the row.");
+
+macro math.Tan(%x: B)
+  cases(value(%r: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  math.TanDouble %d -> value ^Ok, refused ^Refused
+^Ok(%r: F64):
+  cf.Exit value(%r)
+^Refused:
+  cf.Exit refused
+}
+
+// atan(x) where math_1's result needs no error: value(r), or refused() where
+// it is NaN for a number, infinite for a finite x, or errno is set
+pure extern math.AtanDouble(%x: F64)
+  cases(value(%r: F64), cold refused())
+  effects()
+  c _PyRop_MathAtan as case_payload
+  evidence(
+    review: "mathmodule.c math_1: errno = 0, then the libm function, then its three tests:"
+            "a NaN result for a number, an infinite result for a finite argument, a finite"
+            "result with errno set.",
+    contract: "Arithmetic on a double: no memory, no failure, no Python. errno is set and"
+              "cleared again by the row.");
+
+macro math.Atan(%x: B)
+  cases(value(%r: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  math.AtanDouble %d -> value ^Ok, refused ^Refused
+^Ok(%r: F64):
+  cf.Exit value(%r)
+^Refused:
+  cf.Exit refused
+}
+
+// exp(x) where math_1's result needs no error: value(r), or refused() where
+// it is NaN for a number, infinite for a finite x, or errno is set
+pure extern math.ExpDouble(%x: F64)
+  cases(value(%r: F64), cold refused())
+  effects()
+  c _PyRop_MathExp as case_payload
+  evidence(
+    review: "mathmodule.c math_1: errno = 0, then the libm function, then its three tests:"
+            "a NaN result for a number, an infinite result for a finite argument, a finite"
+            "result with errno set.",
+    contract: "Arithmetic on a double: no memory, no failure, no Python. errno is set and"
+              "cleared again by the row.");
+
+macro math.Exp(%x: B)
+  cases(value(%r: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  math.ExpDouble %d -> value ^Ok, refused ^Refused
+^Ok(%r: F64):
+  cf.Exit value(%r)
+^Refused:
+  cf.Exit refused
+}
+
+// log(x) of a positive x (infinity included): value(r), or refused() for
+// zero, a negative or a NaN, which the generic call raises or returns
+pure extern math.LogDouble(%x: F64)
+  cases(value(%r: F64), cold refused())
+  effects()
+  c _PyRop_MathLog as case_payload
+  evidence(
+    review: "mathmodule.c m_log, m_log2, m_log10: a positive argument is the libm function's"
+            "value; zero raises, a negative raises, a NaN is returned as it is.",
+    contract: "Arithmetic on a double: no memory, no failure, no Python.");
+
+macro math.Log(%x: B)
+  cases(value(%r: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  math.LogDouble %d -> value ^Ok, refused ^Refused
+^Ok(%r: F64):
+  cf.Exit value(%r)
+^Refused:
+  cf.Exit refused
+}
+
+// log2(x) of a positive x (infinity included): value(r), or refused() for
+// zero, a negative or a NaN, which the generic call raises or returns
+pure extern math.Log2Double(%x: F64)
+  cases(value(%r: F64), cold refused())
+  effects()
+  c _PyRop_MathLog2 as case_payload
+  evidence(
+    review: "mathmodule.c m_log, m_log2, m_log10: a positive argument is the libm function's"
+            "value; zero raises, a negative raises, a NaN is returned as it is.",
+    contract: "Arithmetic on a double: no memory, no failure, no Python.");
+
+macro math.Log2(%x: B)
+  cases(value(%r: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  math.Log2Double %d -> value ^Ok, refused ^Refused
+^Ok(%r: F64):
+  cf.Exit value(%r)
+^Refused:
+  cf.Exit refused
+}
+
+// log10(x) of a positive x (infinity included): value(r), or refused() for
+// zero, a negative or a NaN, which the generic call raises or returns
+pure extern math.Log10Double(%x: F64)
+  cases(value(%r: F64), cold refused())
+  effects()
+  c _PyRop_MathLog10 as case_payload
+  evidence(
+    review: "mathmodule.c m_log, m_log2, m_log10: a positive argument is the libm function's"
+            "value; zero raises, a negative raises, a NaN is returned as it is.",
+    contract: "Arithmetic on a double: no memory, no failure, no Python.");
+
+macro math.Log10(%x: B)
+  cases(value(%r: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  math.Log10Double %d -> value ^Ok, refused ^Refused
+^Ok(%r: F64):
+  cf.Exit value(%r)
+^Refused:
+  cf.Exit refused
+}
+
+// sqrt(x): value(r), or refused() for a negative, which the generic call
+// raises ValueError on
+macro math.Sqrt(%x: B)
+  cases(value(%r: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  arith.SqrtDouble %d -> value ^Ok, cold negative ^Refused
+^Ok(%r: F64):
+  cf.Exit value(%r)
+^Refused:
+  cf.Exit refused
+}
+
+// fabs(x): an inline float or an inline int as a float
+macro math.Fabs(%x: B)
+  cases(value(%r: F64), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  %a = arith.AbsDouble %d : F64
+  cf.Exit value(%a)
+^Refused:
+  cf.Exit refused
+}
+
+// floor(x) of an inline float, as an inline int: value(i), or refused() for a
+// NaN, an infinity or a result outside int51
+pure extern math.FloorDouble(%x: F64)
+  cases(value(%i: Scaled51), cold refused())
+  effects()
+  c _PyRop_MathFloor as case_payload
+  evidence(
+    review: "mathmodule.c math_floor_impl: floor(x) of a float, then _PyValue_FromDoubleIntegral,"
+            "which is an inline int when the value is in int51.",
+    contract: "Arithmetic on a double: no memory, no failure, no Python. The payload is the"
+              "scaled int51.");
+
+macro math.Floor(%x: B)
+  cases(value(%i: Scaled51), refused())
+  effects()
+  feedback()
+{
+^entry:
+  %is_float = val.BothInlineFloat %x, %x : Bool
+  cf.Branch %is_float -> ^Float, ^Refused
+^Float:
+  %d = val.AsDouble %x : F64
+  math.FloorDouble %d -> value ^Ok, refused ^Refused
+^Ok(%i: Scaled51):
+  cf.Exit value(%i)
+^Refused:
+  cf.Exit refused
+}
+
+// ceil(x) of an inline float, as an inline int: value(i), or refused() for a
+// NaN, an infinity or a result outside int51
+pure extern math.CeilDouble(%x: F64)
+  cases(value(%i: Scaled51), cold refused())
+  effects()
+  c _PyRop_MathCeil as case_payload
+  evidence(
+    review: "mathmodule.c math_ceil_impl: ceil(x) of a float, then _PyValue_FromDoubleIntegral,"
+            "which is an inline int when the value is in int51.",
+    contract: "Arithmetic on a double: no memory, no failure, no Python. The payload is the"
+              "scaled int51.");
+
+macro math.Ceil(%x: B)
+  cases(value(%i: Scaled51), refused())
+  effects()
+  feedback()
+{
+^entry:
+  %is_float = val.BothInlineFloat %x, %x : Bool
+  cf.Branch %is_float -> ^Float, ^Refused
+^Float:
+  %d = val.AsDouble %x : F64
+  math.CeilDouble %d -> value ^Ok, refused ^Refused
+^Ok(%i: Scaled51):
+  cf.Exit value(%i)
+^Refused:
+  cf.Exit refused
+}
+
+pure extern math.IsFiniteDouble(%x: F64)
+  -> Bool
+  effects()
+  c _PyRop_MathIsFinite as bool
+  evidence(
+    review: "mathmodule.c math_isfinite_impl: isfinite(x) of the double.",
+    contract: "A test of a double: no memory, no failure, no Python.");
+
+macro math.IsFinite(%x: B)
+  cases(value(%t: Bool), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  %t = math.IsFiniteDouble %d : Bool
+  cf.Exit value(%t)
+^Refused:
+  cf.Exit refused
+}
+
+pure extern math.IsNanDouble(%x: F64)
+  -> Bool
+  effects()
+  c _PyRop_MathIsNan as bool
+  evidence(
+    review: "mathmodule.c math_isnan_impl: isnan(x) of the double.",
+    contract: "A test of a double: no memory, no failure, no Python.");
+
+macro math.IsNan(%x: B)
+  cases(value(%t: Bool), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  %t = math.IsNanDouble %d : Bool
+  cf.Exit value(%t)
+^Refused:
+  cf.Exit refused
+}
+
+pure extern math.IsInfDouble(%x: F64)
+  -> Bool
+  effects()
+  c _PyRop_MathIsInf as bool
+  evidence(
+    review: "mathmodule.c math_isinf_impl: isinf(x) of the double.",
+    contract: "A test of a double: no memory, no failure, no Python.");
+
+macro math.IsInf(%x: B)
+  cases(value(%t: Bool), refused())
+  effects()
+  feedback()
+{
+^entry:
+  math.AsDouble %x -> value ^D, refused ^Refused
+^D(%d: F64):
+  %t = math.IsInfDouble %d : Bool
+  cf.Exit value(%t)
+^Refused:
+  cf.Exit refused
+}
+
+bind "sqrt"(x: Any) -> math.Sqrt;
+
+bind "sin"(x: Any) -> math.Sin;
+
+bind "cos"(x: Any) -> math.Cos;
+
+bind "tan"(x: Any) -> math.Tan;
+
+bind "atan"(x: Any) -> math.Atan;
+
+bind "exp"(x: Any) -> math.Exp;
+
+bind "log"(x: Any) -> math.Log;
+
+bind "log2"(x: Any) -> math.Log2;
+
+bind "log10"(x: Any) -> math.Log10;
+
+bind "fabs"(x: Any) -> math.Fabs;
+
+bind "floor"(x: Any) -> math.Floor;
+
+bind "ceil"(x: Any) -> math.Ceil;
+
+bind "isfinite"(x: Any) -> math.IsFinite;
+
+bind "isnan"(x: Any) -> math.IsNan;
+
+bind "isinf"(x: Any) -> math.IsInf;

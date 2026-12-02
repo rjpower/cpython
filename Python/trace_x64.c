@@ -1539,6 +1539,17 @@ lower_val(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             test_done(c, k, CC_E);
             return;
         }
+        case _PyTRACE_OP_val_IntOutsideInline: {
+            /* The int64 differs from its low 51 bits sign-extended */
+            _PyTraceV_val_IntOutsideInline v = _PyTraceV_val_IntOutsideInline_of(ir, k);
+            mov_rr(c, R10, use_gpr(c, v.v, R10));
+            mov_rr(c, R11, R10);
+            shift_imm(c, 4, R11, Py_INT_SHIFT);
+            shift_imm(c, 7, R11, Py_INT_SHIFT);
+            rr(c, 0x39, R11, R10);
+            test_done(c, k, CC_NE);
+            return;
+        }
         case _PyTRACE_OP_val_Present: {
             int r = use_gpr(c, _PyTraceV_val_Present_of(ir, k).m, R10);
             rr(c, 0x85, r, r);
@@ -1575,6 +1586,14 @@ lower_val(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         case _PyTRACE_OP_val_FromIntScaled:
             dst = def_reg(c, k);
             mov_rr(c, dst, use_gpr(c, _PyTraceV_val_FromIntScaled_of(ir, k).s, R10));
+            shift_imm(c, 5, dst, Py_INT_SHIFT);
+            alu_imm64(c, 1, dst, Py_INT_BASE);
+            break;
+        case _PyTRACE_OP_val_FromInlineInt:
+            /* The low 51 bits under the inline int tag */
+            dst = def_reg(c, k);
+            mov_rr(c, dst, use_gpr(c, _PyTraceV_val_FromInlineInt_of(ir, k).v, R10));
+            shift_imm(c, 4, dst, Py_INT_SHIFT);
             shift_imm(c, 5, dst, Py_INT_SHIFT);
             alu_imm64(c, 1, dst, Py_INT_BASE);
             break;
@@ -2001,6 +2020,34 @@ lower_numeric(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             lower_doubles(c, k, v.a, v.b, 0x5E);
             return;
         }
+        case _PyTRACE_OP_arith_SqrtDouble: {
+            /* A number below zero exits; a NaN is not below it and keeps its sign
+             * and payload through sqrtsd */
+            _PyTraceV_arith_SqrtDouble v = _PyTraceV_arith_SqrtDouble_of(ir, k);
+            int exit = case_exit(c, k, v.ncase);
+            if (exit < 0) {
+                return;
+            }
+            int a = use_xmm(c, v.a, XMM_SCRATCH_A);
+            sse_rr(c, 0x66, 0, 0x57, XMM_SCRATCH_B, XMM_SCRATCH_B);   // xorpd zero, zero
+            sse_rr(c, 0x66, 0, 0x2E, XMM_SCRATCH_B, a);               // ucomisd zero, a
+            jcc(c, CC_A, exit);
+            int x = def_reg(c, k);
+            sse_rr(c, 0xF2, 0, 0x51, x, a);                           // sqrtsd x, a
+            def_done(c, k, x);
+            return;
+        }
+        case _PyTRACE_OP_arith_AbsDouble: {
+            /* The sign bit cleared: shifted out and back */
+            _PyTraceV_arith_AbsDouble v = _PyTraceV_arith_AbsDouble_of(ir, k);
+            movq_from_xmm(c, R10, use_xmm(c, v.a, XMM_SCRATCH_A));
+            shift_imm(c, 4, R10, 1);
+            shift_imm(c, 5, R10, 1);
+            int x = def_reg(c, k);
+            movq_to_xmm(c, x, R10);
+            def_done(c, k, x);
+            return;
+        }
         case _PyTRACE_OP_arith_NegDouble: {
             /* The sign bit flipped: -0.0 for 0.0 */
             _PyTraceV_arith_NegDouble v = _PyTraceV_arith_NegDouble_of(ir, k);
@@ -2200,7 +2247,9 @@ const _PyTraceConstraint _PyTraceTarget_Constraints[_PyTRACE_OP_COUNT] = {
     [_PyTRACE_OP_arith_SubDoubles] = ROW(ANY, REUSE),
     [_PyTRACE_OP_arith_MulDoubles] = ROW(ANY, REUSE),
     [_PyTRACE_OP_arith_DivDoubles] = ROW(REG),
+    [_PyTRACE_OP_arith_SqrtDouble] = ROW(ANY),
     [_PyTRACE_OP_arith_NegDouble] = ROW(REG, REUSE),
+    [_PyTRACE_OP_arith_AbsDouble] = ROW(REG, REUSE),
     [_PyTRACE_OP_arith_EqDoubles] = ROW(REG),
     [_PyTRACE_OP_arith_LtDoubles] = ROW(REG),
     [_PyTRACE_OP_arith_LeDoubles] = ROW(REG),
@@ -2218,6 +2267,8 @@ const _PyTraceConstraint _PyTraceTarget_Constraints[_PyTRACE_OP_COUNT] = {
     [_PyTRACE_OP_val_IntScaled] = ROW(REG, REUSE),
     [_PyTRACE_OP_val_FromIntScaled] = ROW(REG, REUSE),
     [_PyTRACE_OP_val_IntIndex] = ROW(REG, REUSE),
+    [_PyTRACE_OP_val_FromInlineInt] = ROW(REG, REUSE),
+    [_PyTRACE_OP_val_IntOutsideInline] = ROW(ANY),
     [_PyTRACE_OP_val_UntagIndex] = ROW(REG, REUSE),
     [_PyTRACE_OP_val_TagIndex] = ROW(REG, REUSE),
     [_PyTRACE_OP_val_AsObject] = ROW(REG, REUSE),
@@ -2497,6 +2548,8 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
         case _PyTRACE_OP_arith_NegChecked:
         case _PyTRACE_OP_arith_IntToDouble:
         case _PyTRACE_OP_arith_DivDoubles:
+        case _PyTRACE_OP_arith_SqrtDouble:
+        case _PyTRACE_OP_arith_AbsDouble:
         case _PyTRACE_OP_arith_NegDouble:
         case _PyTRACE_OP_arith_EqDoubles:
         case _PyTRACE_OP_arith_LtDoubles:

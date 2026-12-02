@@ -63,7 +63,7 @@ FACT_FILES = tuple(ROP_DIR / "lib" / f"{name}.rop"
 
 
 # The module files, each beside its module's C (rop_bind)
-MODULE_FILES = (ROOT / "Python" / "bltinmodule.rop",)
+MODULE_FILES = (ROOT / "Python" / "bltinmodule.rop", ROOT / "Modules" / "mathmodule.rop")
 
 
 def source_files(root: Path = ROP_DIR) -> list[Path]:

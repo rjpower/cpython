@@ -183,7 +183,7 @@ RETURN_C = {
 }
 
 # The result struct of a case_payload function, by its payload's C type
-CASE_PAYLOAD_C = {"double": "_PyRopCaseDouble"}
+CASE_PAYLOAD_C = {"double": "_PyRopCaseDouble", "int64_t": "_PyRopCaseInt"}
 
 
 def case_payload_c(x: Extern, layouts: Layouts | None = None) -> str:

@@ -595,6 +595,19 @@ _PyRop_AbsDouble(double x)
     return fabs(x);
 }
 
+/* The square root of a number that is not below zero (a NaN included, whose
+ * root is itself); case 1 for a number below zero, which math.sqrt raises
+ * on */
+static inline Py_ALWAYS_INLINE int
+_PyRop_SqrtDouble(double x, double *out)
+{
+    if (x < 0.0) {
+        return 1;
+    }
+    *out = sqrt(x);
+    return 0;
+}
+
 /* A NaN compares false: the first operand stays */
 static inline Py_ALWAYS_INLINE double
 _PyRop_MinDoubles(double x, double y)
@@ -1075,6 +1088,131 @@ PyAPI_FUNC(int) _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorr
                                       const _PyIRWord *head);
 PyAPI_FUNC(int) _PyRop_ClassifyCallEx(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
                                       const _PyIRWord *head);
+
+/* The rows of the math module's bound bodies (Modules/mathmodule.rop).  Each
+ * is math_1's function and its three tests: case 1 where the generic call
+ * raises (a NaN result for a number, an infinite result for a finite
+ * argument) or where errno speaks (a finite result with errno set); case 0
+ * has the value. */
+static inline _PyRopCaseDouble
+_PyRop_Math1Result(double x, double r, int err)
+{
+    if ((isnan(r) && !isnan(x)) || (isinf(r) && isfinite(x)) || (isfinite(r) && err != 0)) {
+        return (_PyRopCaseDouble){1, 0.0};
+    }
+    return (_PyRopCaseDouble){0, r};
+}
+
+static inline Py_ALWAYS_INLINE _PyRopCaseDouble
+_PyRop_Math1Of(double x, double (*func)(double))
+{
+    errno = 0;
+    double r = func(x);
+    int err = errno;
+    errno = 0;
+    return _PyRop_Math1Result(x, r, err);
+}
+
+static inline _PyRopCaseDouble
+_PyRop_MathSin(double x)
+{
+    return _PyRop_Math1Of(x, sin);
+}
+
+static inline _PyRopCaseDouble
+_PyRop_MathCos(double x)
+{
+    return _PyRop_Math1Of(x, cos);
+}
+
+static inline _PyRopCaseDouble
+_PyRop_MathTan(double x)
+{
+    return _PyRop_Math1Of(x, tan);
+}
+
+static inline _PyRopCaseDouble
+_PyRop_MathAtan(double x)
+{
+    return _PyRop_Math1Of(x, atan);
+}
+
+static inline _PyRopCaseDouble
+_PyRop_MathExp(double x)
+{
+    return _PyRop_Math1Of(x, exp);
+}
+
+/* The logarithms of a positive argument; every other argument is the generic
+ * call's (a zero or a negative raises, a NaN is returned) */
+static inline Py_ALWAYS_INLINE _PyRopCaseDouble
+_PyRop_MathLogOf(double x, double (*func)(double))
+{
+    if (!(x > 0.0)) {
+        return (_PyRopCaseDouble){1, 0.0};
+    }
+    return (_PyRopCaseDouble){0, func(x)};
+}
+
+static inline _PyRopCaseDouble
+_PyRop_MathLog(double x)
+{
+    return _PyRop_MathLogOf(x, log);
+}
+
+static inline _PyRopCaseDouble
+_PyRop_MathLog2(double x)
+{
+    return _PyRop_MathLogOf(x, log2);
+}
+
+static inline _PyRopCaseDouble
+_PyRop_MathLog10(double x)
+{
+    return _PyRop_MathLogOf(x, log10);
+}
+
+/* floor and ceil of a double as the scaled int51 of the integral value, or
+ * case 1 for a NaN, an infinity or a value outside int51 */
+static inline Py_ALWAYS_INLINE _PyRopCaseInt
+_PyRop_MathRoundOf(double x, double (*func)(double))
+{
+    double r = func(x);
+    if (!(r >= (double)Py_INT_MIN && r <= (double)Py_INT_MAX)) {
+        return (_PyRopCaseInt){1, 0};
+    }
+    return (_PyRopCaseInt){0, _PyValue_ScaleInt((int64_t)r)};
+}
+
+static inline _PyRopCaseInt
+_PyRop_MathFloor(double x)
+{
+    return _PyRop_MathRoundOf(x, floor);
+}
+
+static inline _PyRopCaseInt
+_PyRop_MathCeil(double x)
+{
+    return _PyRop_MathRoundOf(x, ceil);
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_MathIsFinite(double x)
+{
+    return isfinite(x);
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_MathIsNan(double x)
+{
+    return isnan(x);
+}
+
+static inline Py_ALWAYS_INLINE bool
+_PyRop_MathIsInf(double x)
+{
+    return isinf(x);
+}
 
 #ifdef __cplusplus
 }

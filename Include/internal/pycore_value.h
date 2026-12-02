@@ -141,6 +141,12 @@ typedef struct {
     double payload;
 } _PyRopCaseDouble;
 
+/* The same for an integer payload: a scaled int51, say */
+typedef struct {
+    int64_t index;
+    int64_t payload;
+} _PyRopCaseInt;
+
 static_assert(PYGEN_ERROR == -1 && PYGEN_RETURN == 0 && PYGEN_NEXT == 1,
               "_PyStatusValue's statuses are PySendResult's");
 

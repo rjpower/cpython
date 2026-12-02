@@ -668,21 +668,17 @@ PyDoc_STRVAR(math_isfinite__doc__,
     {"isfinite", _PyCFunction_CAST(math_isfinite), METH_VALUE|METH_O, math_isfinite__doc__},
 
 static PyValue
-math_isfinite_impl(PyObject *module, double x);
+math_isfinite_impl(PyObject *module, PyValueBorrow x);
 
 static PyValue
 math_isfinite(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
 {
     PyValue return_value = PyValue_NULL;
-    double x;
+    PyValueBorrow x;
 
-    x = _PyValue_AsDouble(PyValue_Borrow(args[0]));
-    if (x == -1.0 && PyErr_Occurred()) {
-        goto exit;
-    }
+    x = PyValue_Borrow(args[0]);
     return_value = math_isfinite_impl(PyValue_AsKnownObjectBorrow(module), x);
 
-exit:
     return return_value;
 }
 
@@ -752,21 +748,17 @@ PyDoc_STRVAR(math_isnan__doc__,
     {"isnan", _PyCFunction_CAST(math_isnan), METH_VALUE|METH_O, math_isnan__doc__},
 
 static PyValue
-math_isnan_impl(PyObject *module, double x);
+math_isnan_impl(PyObject *module, PyValueBorrow x);
 
 static PyValue
 math_isnan(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
 {
     PyValue return_value = PyValue_NULL;
-    double x;
+    PyValueBorrow x;
 
-    x = _PyValue_AsDouble(PyValue_Borrow(args[0]));
-    if (x == -1.0 && PyErr_Occurred()) {
-        goto exit;
-    }
+    x = PyValue_Borrow(args[0]);
     return_value = math_isnan_impl(PyValue_AsKnownObjectBorrow(module), x);
 
-exit:
     return return_value;
 }
 
@@ -780,21 +772,17 @@ PyDoc_STRVAR(math_isinf__doc__,
     {"isinf", _PyCFunction_CAST(math_isinf), METH_VALUE|METH_O, math_isinf__doc__},
 
 static PyValue
-math_isinf_impl(PyObject *module, double x);
+math_isinf_impl(PyObject *module, PyValueBorrow x);
 
 static PyValue
 math_isinf(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
 {
     PyValue return_value = PyValue_NULL;
-    double x;
+    PyValueBorrow x;
 
-    x = _PyValue_AsDouble(PyValue_Borrow(args[0]));
-    if (x == -1.0 && PyErr_Occurred()) {
-        goto exit;
-    }
+    x = PyValue_Borrow(args[0]);
     return_value = math_isinf_impl(PyValue_AsKnownObjectBorrow(module), x);
 
-exit:
     return return_value;
 }
 
@@ -1073,4 +1061,4 @@ math_ulp(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs, PyObject *
 exit:
     return return_value;
 }
-/*[clinic end generated code: output=547b861c60437fb6 input=a9049054013a1b77]*/
+/*[clinic end generated code: output=6a0892bccab726a9 input=a9049054013a1b77]*/

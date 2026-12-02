@@ -35,7 +35,7 @@
 /* The bound bodies of len, isinstance, abs, min and max (bltinmodule.rop):
  * each wrapper runs its function's bound body first, and its generic path
  * only when the body refuses */
-#include "generated_rop_bindings.h"
+#include "generated_rop_bindings_builtins.h"
 
 #ifdef HAVE_UNISTD_H
 #  include <unistd.h>             // isatty()

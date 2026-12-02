@@ -540,14 +540,17 @@ extern call.CalleeIsTuple(%fn: B)
 // fn is exactly a builtin function whose method definition is def, the one
 // the site's binding is of (call.Classify writes the two together; an entry
 // it cleared holds none)
-extern call.CalleeBound(%fn: B, %def: Obj<Raw>)
+pure extern call.CalleeBound(%fn: B, %def: Obj<Raw>)
   -> Bool
-  effects(reads(Object.type, CFunction.ml))
+  effects()
   c _PyRop_CalleeBound as bool
   evidence(
     review: "methodobject.c: a builtin_function's m_ml is set when it is made and never"
-            "changes; PyCFunction_Type is the exact type of the functions a module defines.",
-    contract: "Reads the word, the type and m_ml: no memory, no failure.");
+            "changes; PyCFunction_Type is the exact type of the functions a module defines,"
+            "and no __class__ assignment gives an object that type or takes it away, so the"
+            "answer is a function of the word, which the trace keeps alive.",
+    contract: "Reads the word's type and, for a builtin function, its m_ml, which no operation"
+              "changes: no memory, no failure.");
 
 // A bound function's body on its arguments (rop_bind): value(z), or refused()
 // when the generic call is to compute the language's answer.  The binding's

@@ -146,6 +146,19 @@ pure extern arith.DivDoubles(%a: F64, %b: F64)
     contract: "Arithmetic on doubles: no memory, no failure. 0: *out is the quotient; 1: a zero"
               "divisor.");
 
+// The square root: value(z), or negative() for a number below zero, which
+// math.sqrt raises ValueError on.  -0.0 gives -0.0, +inf gives +inf and a NaN
+// is not below zero, so it gives a NaN; -inf is below zero.
+pure extern arith.SqrtDouble(%a: F64)
+  cases(value(%z: F64), cold negative())
+  effects()
+  c _PyRop_SqrtDouble as case_index
+  evidence(
+    review: "pycore_rop_rows.h _PyRop_SqrtDouble: mathmodule.c math_1's sqrt of a number that is"
+            "not below zero; sqrt is exact, so no NaN arises from one.",
+    contract: "Arithmetic on a double: no memory, no failure. 0: *out is the root; 1: the"
+              "argument is below zero.");
+
 pure extern arith.NegDouble(%a: F64)
   -> F64
   effects()

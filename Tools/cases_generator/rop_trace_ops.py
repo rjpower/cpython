@@ -255,7 +255,8 @@ MACHINE = frozenset((
     "val.UntagIndex", "val.TagIndex", "val.None",
     # Python's numeric fast paths (lib/arith.rop)
     "arith.SubChecked", "arith.MulChecked", "arith.NegChecked", "arith.IntToDouble",
-    "arith.SubDoubles", "arith.MulDoubles", "arith.DivDoubles", "arith.NegDouble",
+    "arith.SubDoubles", "arith.MulDoubles", "arith.DivDoubles", "arith.SqrtDouble",
+    "arith.NegDouble", "arith.AbsDouble", "val.IntOutsideInline", "val.FromInlineInt",
     "arith.EqDoubles", "arith.LtDoubles", "arith.LeDoubles", "arith.DoubleNonzero",
     "val.FloatOperands", "arith.FoldFromEnd", "val.CursorIsVacant", "arith.FloorDivChecked",
     "arith.ModScaled", "arith.LshiftChecked", "arith.RshiftScaled",
@@ -352,6 +353,7 @@ BY_VALUE = {
 RESULT_STRUCTS = {
     "_PyStatusValue": (("status", "int"), ("value", "PyValue")),
     "_PyRopCaseDouble": (("index", "int64_t"), ("payload", "double")),
+    "_PyRopCaseInt": (("index", "int64_t"), ("payload", "int64_t")),
     "_PyRopItems": (("items", "const PyValue *"), ("hold", "PyValue"), ("count", "Py_ssize_t")),
 }
 

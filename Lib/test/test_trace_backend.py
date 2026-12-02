@@ -34,7 +34,7 @@ with test_tools.imports_under_tool("cases_generator"):
     from rop_eval import Cases
     from rop_model import HandleType, ScalarType, WrapType
 
-PROGRAM = rop_check.load(sorted(rop_check.ROP_DIR.rglob("*.rop")))
+PROGRAM = rop_check.load(rop_check.source_files())
 HARNESS = rop_differential.Harness(capi, PROGRAM)
 K = HARNESS.cx.k
 SHIFT = K("Py_INT_SHIFT")
@@ -690,7 +690,8 @@ def is_tagged_index(w):
 
 # Preconditions that a row's C function asserts and its declaration does not
 # state as requires
-UNDECLARED = {"val.UntagIndex": is_tagged_index}
+UNDECLARED = {"val.UntagIndex": is_tagged_index,
+              "val.FromInlineInt": lambda v: -INT51 <= v < INT51}
 
 
 def raw_word(t, v):
@@ -714,7 +715,9 @@ CALLED = (
     'obj.ExactGeneratorIter', 'obj.ExactRangeIter', 'obj.ExactSequence',
     'obj.GeneratorReceiver', 'obj.HasIternextValue', 'obj.IterByIndex', 'obj.IterSelf',
     'obj.StrInBounds', 'obj.SuperBuiltinReady', 'val.ExactInt', 'val.InlineIntKey',
-    'val.IntNonzero', 'val.IntOutsideInline', 'val.IsNone', 'val.StrNonempty',
+    'val.IntNonzero', 'val.IsNone', 'val.StrNonempty',
+    'math.AtanDouble', 'math.CeilDouble', 'math.ExpDouble', 'math.FloorDouble',
+    'math.IsFiniteDouble', 'math.Log2Double', 'math.LogDouble', 'math.SinDouble',
 )
 
 
@@ -835,7 +838,7 @@ class LoweringTests(unittest.TestCase):
     def test_out_of_line_rows(self):
         "The out-of-line path, following each case of rows with cases"
         checked = []
-        for row in ("arith.BoxI64", "arith.BoxFloat", "val.IsNone", "val.IntOutsideInline"):
+        for row in ("arith.BoxI64", "arith.BoxFloat", "val.IsNone", "arith.AbsChecked"):
             x = PROGRAM.externs[row]
             ncases = len(x.result.cases) if isinstance(x.result, Cases) else 1
             name = row

@@ -7,7 +7,7 @@
  * returns _PyRop_BOUND_VALUE with a new owner in *out, or
  * _PyRop_BOUND_REFUSED, having done nothing, when the generic call is to
  * compute the language's answer.  The generator writes each module's table
- * (Python/generated_rop_bindings.h); the module registers it when it is
+ * (Python/generated_rop_bindings_<module>.h); the module registers it when it is
  * created, which sets each binding's definition.  A call site whose callee
  * is a builtin function with a binding of its arity adapts to
  * py.Call.Bound<n>, whose entry holds the binding (_PyFbBound). */
@@ -44,8 +44,8 @@ typedef struct _PyRopBinding {
 /* Register a module's bindings: each finds its definition in methods by
  * name.  The tables and the definitions are static and shared by the
  * interpreters, so a second registration of a table changes nothing. */
-extern int _PyRop_RegisterBindings(PyMethodDef *methods, _PyRopBinding *table,
-                                   size_t n);
+PyAPI_FUNC(int) _PyRop_RegisterBindings(PyMethodDef *methods, _PyRopBinding *table,
+                                        size_t n);
 
 /* The binding of definition def that takes nargs arguments, or NULL */
 extern const _PyRopBinding *_PyRop_FindBinding(const PyMethodDef *def, int nargs);

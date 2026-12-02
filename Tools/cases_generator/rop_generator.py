@@ -448,30 +448,33 @@ def write_macros(out: TextIO, p: Products, sources: list[str]) -> None:
     out.write("#endif /* !Py_INTERNAL_ROP_MACROS_H */\n")
 
 
-def write_bindings(out: TextIO, p: Products, sources: list[str]) -> None:
-    """Each module's table of bindings (pycore_rop_bind.h), which the module
+def binding_modules(p: Products) -> list[str]:
+    """The modules that bind functions, in program order"""
+    return list(dict.fromkeys(b.module for b in p.program.bound))
+
+
+def write_bindings(out: TextIO, p: Products, sources: list[str], module: str) -> None:
+    """The table of module's bindings (pycore_rop_bind.h), which the module
     registers: a function's name, arity, binding id and adapter, the binding
-    macro's C function in pycore_rop_macros.h"""
+    macro's C function in pycore_rop_macros.h.  Each module has its own
+    header, so that a module's C file includes only its own table."""
     write_header(__file__, sources, out)
     out.write('\n#include "pycore_rop_bind.h"\n#include "pycore_rop_macros.h"\n')
-    modules: dict[str, list] = {}
-    for b in p.program.bound:
-        modules.setdefault(b.module, []).append(b)
-    for module, bound in modules.items():
-        out.write(f"\nstatic _PyRopBinding _PyRop_Bindings_{module}[] = {{\n")
-        for b in bound:
-            out.write(f'    {{.name = "{b.bind.function}", .arity = {b.arity}, .id = {b.index}, '
-                      f".adapter = {{.a{b.arity} = {b.adapter}}}}},\n")
-        out.write("};\n")
-        # The wrapper's call of each adapter, under its honesty scope
-        for b in bound:
-            m = p.program.macros[b.macro]
-            params = ", ".join(f"PyValueBorrow {q.name}" for q in m.params)
-            args = ", ".join(q.name for q in m.params)
-            mask = honesty_mask(m.contract, False)
-            out.write(f"\nstatic inline int\n{b.adapter}_Scoped({params}, PyValue *out)\n{{\n"
-                      f'    return _PyRop_Extern({mask}, "{b.macro}", {b.adapter}({args}, out));\n'
-                      "}\n")
+    bound = [b for b in p.program.bound if b.module == module]
+    out.write(f"\nstatic _PyRopBinding _PyRop_Bindings_{module}[] = {{\n")
+    for b in bound:
+        out.write(f'    {{.name = "{b.bind.function}", .arity = {b.arity}, .id = {b.index}, '
+                  f".adapter = {{.a{b.arity} = {b.adapter}}}}},\n")
+    out.write("};\n")
+    # The wrapper's call of each adapter, under its honesty scope
+    for b in bound:
+        m = p.program.macros[b.macro]
+        params = ", ".join(f"PyValueBorrow {q.name}" for q in m.params)
+        args = ", ".join(q.name for q in m.params)
+        mask = honesty_mask(m.contract, False)
+        out.write(f"\nstatic inline int\n{b.adapter}_Scoped({params}, PyValue *out)\n{{\n"
+                  f'    return _PyRop_Extern({mask}, "{b.macro}", {b.adapter}({args}, out));\n'
+                  "}\n")
 
 
 def write_spans(out: TextIO, p: Products, sources: list[str]) -> None:
@@ -1400,7 +1403,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--eval-table", help="the reference evaluator's table of the build")
     parser.add_argument("--macros", help="the macros that runtime C calls")
     parser.add_argument("--spans", help="the gathers of the leaves that take value spans")
-    parser.add_argument("--bindings", help="the module files' tables of bindings")
+    parser.add_argument("--bindings", help="each module file's table of bindings; {module} stands for the module's name")
     parser.add_argument("--trace-templates", help="the tracing JIT's templates")
     parser.add_argument("--trace-ops", help="the tracing JIT's op and field ids")
     parser.add_argument("--trace-views", help="the tracing JIT's operand views and builders")
@@ -1423,12 +1426,15 @@ def main(argv: list[str] | None = None) -> int:
                            ("metadata", write_metadata),
                            ("stencil_decls", write_stencil_decls),
                            ("macros", write_macros),
-                           ("bindings", write_bindings),
                            ("spans", write_spans)):
         target = getattr(args, option)
         if target:
             with open(target, "w") as out:
                 writer(out, products, sources)
+    if args.bindings:
+        for module in binding_modules(products):
+            with open(args.bindings.format(module=module), "w") as out:
+                write_bindings(out, products, sources, module)
     if args.eval_table:
         with open(args.eval_table, "w") as out:
             rop_eval_table.write_eval_table(out, program, sources)

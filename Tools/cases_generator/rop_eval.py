@@ -421,6 +421,14 @@ def _div_doubles(cx, a, b):
     return "value", (a / b,)
 
 
+@model("arith.SqrtDouble")
+def _sqrt_double(cx, a):
+    "The root of a number that is not below zero; a NaN is its own root"
+    if a < 0.0:
+        return "negative", ()
+    return "value", (math.sqrt(a) if a == a else a,)
+
+
 MODELS.update({
     "arith.IntToDouble": lambda cx, a: float(_scaled(cx, a)),
     "arith.SubDoubles": lambda cx, a, b: a - b,

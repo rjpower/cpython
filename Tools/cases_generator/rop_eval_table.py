@@ -152,7 +152,7 @@ def test_c(test: CTest, subject: str, value: bool) -> str:
 
 
 # The payload's C type of each case_payload result struct
-RESULT_PAYLOAD_C = {"_PyRopCaseDouble": "double"}
+RESULT_PAYLOAD_C = {"_PyRopCaseDouble": "double", "_PyRopCaseInt": "int64_t"}
 
 
 def wrapper(x: Extern, program: Program, index: int) -> list[str]:

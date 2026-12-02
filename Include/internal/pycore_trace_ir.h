@@ -417,17 +417,6 @@ typedef struct {
     uint16_t out_size;
     uint8_t held;
     uint8_t held_of;
-    /* Its declared inverse(...) (jit.md 6.10), each a producer `of` whose
-     * result this op undoes: op(of(v)) is v, or via(v) when via is not
-     * _PyTRACE_OP_COUNT.  ncase: the case of `of` that gave the value, or
-     * 0xFF for a producer with one result.  The fold rule `inverse`
-     * applies them (Python/trace_fold.c). */
-    uint8_t ninverses;
-    struct {
-        uint16_t of;
-        uint8_t ncase;
-        uint16_t via;
-    } inverses[_PyTRACE_MAX_INVERSES];
     /* Its declared sufficient(...) sets: the facts that make the row true
      * together, where its tests are necessary only.  Each entry is of one
      * set and one operand: the facts (bit f: _PyTRACE_FACT_f) the operand
@@ -780,7 +769,7 @@ PyAPI_FUNC(uint8_t) _PyTraceIR_RestoreOf(const _PyTraceIR *ir, _PyTraceRef v);
 
 /* An unboxed rep (jit.md 4.6): the action that restores its value's word, the
  * row that makes that word of the value (box), the row that reads the value
- * from the word (unbox, which declares inverse(box)), and the kind of word
+ * from the word (unbox, which a rule of rules.rop undoes box by), and the kind of word
  * that unbox requires */
 typedef struct {
     uint8_t rep;            // _PyTraceRep
@@ -797,8 +786,8 @@ PyAPI_FUNC(const _PyTraceRepInfo *) _PyTraceIR_RepInfo(uint8_t rep);
 PyAPI_FUNC(const _PyTraceRepInfo *) _PyTraceIR_RepOfKind(int kind);
 
 /* The unboxed value that word w holds when its op is a producer that an
- * unbox's inverse(...) names directly (val.FromIntScaled, val.FloatWord's
- * hit, val.DoubleWord, val.TagIndex), else _PyTRACE_NO_REF */
+ * a rule of rules.rop gives the unbox directly (val.FromIntScaled,
+ * val.FloatWord's hit, val.DoubleWord, val.TagIndex), else _PyTRACE_NO_REF */
 PyAPI_FUNC(_PyTraceRef) _PyTraceIR_Unboxed(const _PyTraceIR *ir, _PyTraceRef w);
 
 /* Make snapshot snap (just appended) a continuation: kind CONT with cont

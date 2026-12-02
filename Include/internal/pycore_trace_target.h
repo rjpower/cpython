@@ -69,22 +69,24 @@ enum {
                             // convention does not preserve
     _PyTRACE_CON_LEAVES = 4,    // leaves the trace (its epilogue restores the
                                 // registers the entry preserves)
+    _PyTRACE_CON_FUSES = 8, // a flag result may fuse into the guard that
+                            // follows (test_done)
 };
 
-/* What the lowering of a MACHINE op needs of the allocator and may write,
- * declared beside it by the target (_PyTraceTarget_Constraints).  A build
- * with assertions checks every lowering against its row: the registers it
- * writes are its result's, the target's scratch registers and clobbers. */
+/* What the lowering of a MACHINE op needs of the allocator, declared for
+ * every target (lib/machine.rop; _PyTrace_Machine).  A build with assertions
+ * checks every lowering against its row: the registers it writes are its
+ * result's, the target's scratch registers and the target row's clobbers. */
 typedef struct {
-    uint8_t declared;
     uint8_t in;             // _PyTRACE_IN_*
     uint8_t reuse;          // the result may take operand 0's register when
                             // operand 0's interval ends at the op (an op with
                             // no exit, which writes its result after it has
                             // read its operands)
     uint8_t flags;          // _PyTRACE_CON_*
-    uint32_t clobbers[_PyTRACE_NCLASSES];   // fixed registers it writes
-} _PyTraceConstraint;
+} _PyTraceMachineRow;
+
+extern const _PyTraceMachineRow _PyTrace_Machine[_PyTRACE_OP_COUNT];
 
 /* A calling convention */
 typedef struct {
@@ -444,7 +446,17 @@ extern void _PyTraceCodegen_Define(_PyTraceCodegen *c, _PyTraceRef k);
 /* ---- The target (Python/trace_x64.c) ----------------------------------- */
 
 extern const _PyTraceRegFile _PyTraceTarget_Regs[_PyTRACE_NCLASSES];
-extern const _PyTraceConstraint _PyTraceTarget_Constraints[_PyTRACE_OP_COUNT];
+
+/* What the target declares of a MACHINE op (lib/x64.rop): the fixed registers
+ * its lowering writes beyond its result and the scratch registers, and the
+ * function that encodes it, its family's */
+typedef void (*_PyTraceLowerFn)(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins);
+typedef struct {
+    uint32_t clobbers[_PyTRACE_NCLASSES];
+    _PyTraceLowerFn lower;
+} _PyTraceTargetRow;
+
+extern const _PyTraceTargetRow _PyTraceTarget_Rows[_PyTRACE_OP_COUNT];
 PyAPI_DATA(const _PyTraceAbi) _PyTraceTarget_CAbi;    // calls to C
 extern const _PyTraceAbi _PyTraceTarget_TailAbi;   // Py_IR_TAIL_CC in this build's form
 

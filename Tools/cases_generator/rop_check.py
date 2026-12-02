@@ -31,11 +31,11 @@ from rop_catalog import (CALLEE_TAKERS, HEAD_FLAG_ENUMS, HOME_HANDLES, HOME_PERM
                          Effect, ExcRole, ExitKind, FieldKind, FrameRole, Handle, PcRole,
                          Region, RowKind, Scalar, Schema, SchemaCtor, Select, Slot, TestKind,
                          Wrap)
-from rop_model import (ADAPTS_COUNTER, SELF_ELEMENT, Bind, ModuleDecl, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (ADAPTS_COUNTER, SELF_ELEMENT, EngineRule, LowerRow, MachineRow, RewriteRule, Bind, ModuleDecl, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
                        EnumType, Exit, Operand, Extern, FactUse, Family, Goto, Graph,
-                       Guard, HandleType, Inverse, Let, Macro, Match, MATCH_OTHER, Name, Nat, Null, PairType, Param,
+                       Guard, HandleType, Let, Macro, Match, MATCH_OTHER, Name, Nat, Null, PairType, Param,
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
                        Stmt, Target, Term, Type, WordKind, WrapType, DISCARD, ENTRY, Build, free_threaded_entry, NOWHERE, Freq,
@@ -734,7 +734,8 @@ def collect(c: Checker) -> None:
                              f"at {layouts[d.name].span}")
                 layouts.setdefault(d.name, d)
                 continue
-            if isinstance(d, (FactDecl, ModuleDecl, Bind)):
+            if isinstance(d, (FactDecl, ModuleDecl, Bind, RewriteRule, EngineRule, MachineRow,
+                              LowerRow)):
                 continue
             if isinstance(d, EnumDecl):
                 table: dict[str, Any] = c.enums
@@ -1452,59 +1453,11 @@ def same_kind(a: Type, b: Type) -> bool:
     return a == b or isinstance(a, HandleType) and isinstance(b, HandleType)
 
 
-def check_inverse(c: Checker, x: Extern, inv: Inverse) -> None:
-    """`inverse(P)`, `inverse(P.case)`, `inverse(P -> Q)` on x: x(P(v)) is v,
-    or Q(v).  Each row is pure and of one operand, so the trace compiler
-    folds the pair (jit.md 6.10)."""
-    def unary(name: str) -> Extern | None:
-        d = c.externs.get(name)
-        if d is None:
-            c.report(inv.span, x.name, f"inverse: {name} is no extern row")
-        elif len(d.params) != 1 or d.contract.effect_set:
-            c.report(inv.span, x.name, f"inverse: {name} is not a row of one operand "
-                     "without effects")
-        else:
-            return d
-        return None
-    if len(x.params) != 1 or not isinstance(x.result, Returns) or x.contract.effect_set:
-        c.report(inv.span, x.name, "inverse(...) is on a row of one operand and one "
-                 "result, without effects")
-        return
-    of = unary(inv.of)
-    if of is None:
-        return
-    if inv.case is None:
-        if not isinstance(of.result, Returns):
-            c.report(inv.span, x.name, f"inverse: {inv.of} has cases; name the one "
-                     "that gives the value")
-            return
-        made = of.result.type
-    else:
-        case = (next((k for k in of.result.cases if k.name == inv.case), None)
-                if isinstance(of.result, Cases) else None)
-        if case is None or len(case.params) != 1:
-            c.report(inv.span, x.name, f"inverse: {inv.of} has no case {inv.case} "
-                     "with one payload value")
-            return
-        made = case.params[0].type
-    if not same_kind(made, x.params[0].type):
-        c.report(inv.span, x.name, f"inverse: {inv.of} gives {type_text(made)}; "
-                 f"{x.name} takes {type_text(x.params[0].type)}")
-    want = of.params[0].type
-    if inv.via is not None:
-        via = unary(inv.via)
-        if via is None:
-            return
-        if not same_kind(want, via.params[0].type):
-            c.report(inv.span, x.name, f"inverse: {inv.via} takes "
-                     f"{type_text(via.params[0].type)}; {inv.of} takes {type_text(want)}")
-        if not (isinstance(via.result, Returns) and isinstance(via.result.type, ScalarType)):
-            c.report(inv.span, x.name, f"inverse: {inv.via} gives no scalar")
-            return
-        want = via.result.type
-    if not same_kind(want, x.result.type):
-        c.report(inv.span, x.name, f"inverse: {x.name} gives {type_text(x.result.type)}; "
-                 f"the fold gives {type_text(want)}")
+def check_commutative(c: Checker, x: Extern) -> None:
+    """`commutative`: a pure row of two operands of one type, which a rule's
+    pattern may match in either order"""
+    if not x.pure or len(x.params) != 2 or x.params[0].type != x.params[1].type:
+        c.report(x.span, x.name, "commutative is on a pure row of two operands of one type")
 
 
 def check_extern(c: Checker, x: Extern) -> None:
@@ -1537,8 +1490,8 @@ def check_extern(c: Checker, x: Extern) -> None:
     for facts in x.sufficient:
         for f in facts:
             check_fact(c, f, x.name, {p.name for p in x.params})
-    for inv in x.inverses:
-        check_inverse(c, x, inv)
+    if x.commutative:
+        check_commutative(c, x)
     if x.c is None:
         return
     conv = CONVENTIONS.get(x.c.convention)

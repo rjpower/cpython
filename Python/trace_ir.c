@@ -367,11 +367,11 @@ _PyTraceIR_Unboxed(const _PyTraceIR *ir, _PyTraceRef w)
     }
     const _PyTraceIns *made = &ir->ins[w];
     for (size_t r = 0; r < Py_ARRAY_LENGTH(rep_infos); r++) {
-        const _PyTraceOpInfo *unbox = &_PyTrace_Ops[rep_infos[r].unbox];
-        for (int i = 0; i < unbox->ninverses; i++) {
-            if (made->op == unbox->inverses[i].of &&
-                unbox->inverses[i].via == _PyTRACE_OP_COUNT &&
-                (unbox->inverses[i].ncase == 0xFF || made->imm == unbox->inverses[i].ncase)) {
+        for (int i = 0; i < _PyTRACE_NIDENTITIES; i++) {
+            if (_PyTrace_Identities[i].op == rep_infos[r].unbox &&
+                made->op == _PyTrace_Identities[i].of &&
+                (_PyTrace_Identities[i].ncase == 0xFF ||
+                 made->imm == _PyTrace_Identities[i].ncase)) {
                 return _PyTraceIR_Operands(ir, made)[0];
             }
         }

@@ -1,0 +1,107 @@
+// How the backend treats each machine-lowered op, for any target.  An op
+// named here is lowered to machine code; every other row is called.
+//
+//   machine OP (operand classes) -> result class reads MODE flags;
+//
+// The classes are gpr, fpr, or any (an op that takes a double or a word as
+// its operands are), and none; the generator holds them to the op table's
+// reps.  `reads reg`: the lowering reads each operand from a register;
+// `reads any`: from a register or its slot in place; `reads none`: it reads
+// none, or as a snapshot does.  `reuse`: the result may take operand 0's
+// register.  `fuses`: a flag result may fuse into the guard that follows.
+// `phis`: it writes the loop's phis.  `leaves`: it leaves the trace.
+// `calls(C)`: in a build with C it calls C code.
+
+// The trace's own ops
+machine trace.Const () -> any reads none;
+machine trace.Thread () -> gpr reads none;
+machine trace.Frame () -> gpr reads none;
+machine trace.Slot () -> gpr reads none;
+machine trace.Arg () -> any reads none;
+machine trace.Result (any) reads any;
+machine trace.Return () reads none leaves;
+machine trace.Loop () reads none phis;
+machine trace.Phi (any, any) -> any reads none;
+machine trace.Guard (gpr) reads reg;
+machine trace.PollGuard () reads none;
+machine trace.Exit () reads none;
+machine trace.Link () reads none;
+machine trace.Flush () reads none;
+machine frame.MarkDeparture () reads none;
+machine trace.CStackOk () -> gpr reads none fuses;
+
+// Memory and counts
+machine obj.LoadField (gpr) -> any reads reg reuse;
+machine obj.StoreField (gpr, any) -> any reads reg;
+machine obj.InitField (gpr, any) reads reg;
+machine obj.AddressAt (gpr, any) -> gpr reads reg reuse;
+machine list.PlaceItem (gpr, gpr, gpr) reads reg;
+machine own.Dup (gpr) -> gpr reads reg calls(Py_REF_DEBUG);
+machine own.Close (gpr) reads reg calls(Py_REF_DEBUG);
+
+// Integer arithmetic
+machine arith.Add (any, any) -> any reads reg reuse;
+machine arith.Sub (any, any) -> any reads reg reuse;
+machine arith.Mul (any, any) -> any reads reg reuse;
+machine arith.And (any, any) -> any reads reg reuse;
+machine arith.Or (any, any) -> any reads reg reuse;
+machine arith.Xor (any, any) -> any reads reg reuse;
+machine arith.Shl (any, any) -> any reads any reuse;
+machine arith.Shr (any, any) -> any reads any reuse;
+machine arith.Eq (any, any) -> gpr reads reg fuses;
+machine arith.Ne (any, any) -> gpr reads reg fuses;
+machine arith.Lt (any, any) -> gpr reads reg fuses;
+machine arith.Le (any, any) -> gpr reads reg fuses;
+machine arith.LtU (any, any) -> gpr reads reg fuses;
+machine arith.SameBool (gpr, gpr) -> gpr reads reg fuses;
+machine arith.AddChecked (gpr, gpr) -> gpr reads reg;
+machine arith.SubChecked (gpr, gpr) -> gpr reads reg;
+machine arith.MulChecked (gpr, gpr) -> gpr reads reg;
+machine arith.NegChecked (gpr) -> gpr reads reg;
+machine arith.FoldFromEnd (gpr, gpr) -> gpr reads any reuse;
+machine arith.FloorDivChecked (gpr, gpr) -> gpr reads any;
+machine arith.ModScaled (gpr, gpr) -> gpr reads any;
+machine arith.LshiftChecked (gpr, gpr) -> gpr reads any;
+machine arith.RshiftScaled (gpr, gpr) -> gpr reads any;
+
+// Doubles
+machine arith.IntToDouble (gpr) -> fpr reads any;
+machine arith.AddDoubles (fpr, fpr) -> fpr reads any reuse;
+machine arith.SubDoubles (fpr, fpr) -> fpr reads any reuse;
+machine arith.MulDoubles (fpr, fpr) -> fpr reads any reuse;
+machine arith.DivDoubles (fpr, fpr) -> fpr reads reg;
+machine arith.SqrtDouble (fpr) -> fpr reads any;
+machine arith.NegDouble (fpr) -> fpr reads reg reuse;
+machine arith.AbsDouble (fpr) -> fpr reads reg reuse;
+machine arith.EqDoubles (fpr, fpr) -> gpr reads reg;
+machine arith.LtDoubles (fpr, fpr) -> gpr reads reg fuses;
+machine arith.LeDoubles (fpr, fpr) -> gpr reads reg fuses;
+machine arith.DoubleNonzero (fpr) -> gpr reads reg fuses;
+
+// Words
+machine val.BothInlineInt (gpr, gpr) -> gpr reads reg fuses;
+machine val.BothInlineFloat (gpr, gpr) -> gpr reads any fuses;
+machine val.FloatOperands (gpr, gpr) -> gpr reads reg;
+machine val.IsTaggedIndex (gpr) -> gpr reads any fuses;
+machine val.IsObject (gpr) -> gpr reads any fuses;
+machine val.IntOutsideInline (gpr) -> gpr reads any fuses;
+machine val.FromInlineInt (gpr) -> gpr reads reg reuse;
+machine val.Present (gpr) -> gpr reads reg fuses;
+machine val.OwnerPresent (gpr) -> gpr reads reg fuses;
+machine val.Same (gpr, gpr) -> gpr reads reg fuses;
+machine val.CursorIsVacant (gpr) -> gpr reads reg fuses;
+machine val.IntScaled (gpr) -> gpr reads reg reuse;
+machine val.FromIntScaled (gpr) -> gpr reads reg reuse;
+machine val.IntIndex (gpr) -> gpr reads reg reuse;
+machine val.UntagIndex (gpr) -> gpr reads reg reuse;
+machine val.TagIndex (gpr) -> gpr reads reg reuse;
+machine val.AsObject (gpr) -> gpr reads reg reuse;
+machine val.AsDouble (gpr) -> fpr reads reg;
+machine val.FloatWord (fpr) -> gpr reads reg;
+machine val.DoubleWord (fpr) -> gpr reads reg;
+machine val.TruthObject (gpr, gpr) -> gpr reads reg;
+machine val.None () -> gpr reads none;
+machine val.ExactBool (gpr) -> gpr reads reg;
+machine val.BoolIsTrue (gpr) -> gpr reads reg fuses;
+machine val.ExactNone (gpr) -> gpr reads reg fuses;
+machine val.NotNone (gpr) -> gpr reads reg fuses;

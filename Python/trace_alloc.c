@@ -139,13 +139,13 @@ is_const(const _PyTraceIR *ir, _PyTraceRef v)
     return ir->ins[v].op == _PyTRACE_OP_trace_Const;
 }
 
-static const _PyTraceConstraint *
+static const _PyTraceMachineRow *
 constraint_of(const _PyTraceIns *ins)
 {
     if (_PyTrace_Ops[ins->op].lowering != _PyTRACE_LOWER_MACHINE) {
         return NULL;
     }
-    return &_PyTraceTarget_Constraints[ins->op];
+    return &_PyTrace_Machine[ins->op];
 }
 
 /* The fixed registers the trace's ops clobber, each with a prefix count of
@@ -264,7 +264,7 @@ static int
 reusable(Scan *s, _PyTraceRef k, int cls, uint32_t *from)
 {
     const _PyTraceIns *ins = &s->ir->ins[k];
-    const _PyTraceConstraint *con = constraint_of(ins);
+    const _PyTraceMachineRow *con = constraint_of(ins);
     if (con == NULL || !con->reuse || ins->snap != _PyTRACE_NO_SNAP || ins->nargs < 1) {
         return -1;
     }
@@ -388,7 +388,7 @@ build_holds(Scan *s)
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
         const _PyTraceIns *ins = &ir->ins[k];
-        const _PyTraceConstraint *con = constraint_of(ins);
+        const _PyTraceMachineRow *con = constraint_of(ins);
         if (con != NULL && con->in == _PyTRACE_IN_REG) {
             const _PyTraceRef *operands = _PyTraceIR_Operands(ir, ins);
             uint32_t at = segment(s, k, 0);
@@ -518,14 +518,11 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
     for (uint32_t k = 0; k < n; k++) {
         const _PyTraceIns *ins = &ir->ins[k];
         s.calls[k + 1] = s.calls[k] + (uint32_t)is_call(ir, ins);
-        const _PyTraceConstraint *con = constraint_of(ins);
+        const _PyTraceMachineRow *con = constraint_of(ins);
         if (con != NULL) {
-            if (!con->declared) {
-                _PyTRACE_FAIL(c, "%%%u: %s has no constraint row", k,
-                              _PyTrace_Ops[ins->op].name);
-            }
             for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
-                clobbers[cls] |= con->clobbers[cls] & _PyTraceTarget_Regs[cls].allocatable;
+                clobbers[cls] |= _PyTraceTarget_Rows[ins->op].clobbers[cls] &
+                                 _PyTraceTarget_Regs[cls].allocatable;
             }
         }
         if (ins->op == _PyTRACE_OP_trace_Const) {
@@ -555,8 +552,10 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
             count[0] = 0;
             for (uint32_t k = 0; k < n; k++) {
                 _PyTrace_Work.steps++;
-                const _PyTraceConstraint *con = constraint_of(&ir->ins[k]);
-                count[k + 1] = count[k] + (con != NULL && (con->clobbers[cls] & (1u << r)));
+                const _PyTraceMachineRow *con = constraint_of(&ir->ins[k]);
+                count[k + 1] = count[k] + (con != NULL &&
+                                           (_PyTraceTarget_Rows[ir->ins[k].op].clobbers[cls] &
+                                            (1u << r)));
             }
             count[n + 1] = count[n];
             s.fixed_cls[s.nfixed] = (uint8_t)cls;

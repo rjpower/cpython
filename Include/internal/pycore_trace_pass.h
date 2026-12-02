@@ -442,16 +442,10 @@ typedef struct _PyTraceEmitter {
 typedef _PyTraceRef (*_PyTraceRuleFn)(_PyTraceEmitter *em, _PyTraceIns *proto,
                                       _PyTraceRef *args);
 
-/* The rule's op, or one of these classes */
-enum {
-    _PyTRACE_RULE_ANY = _PyTRACE_OP_COUNT,      // every op
-    _PyTRACE_RULE_ANY_PURE,                     // the op table's pure rows
-    _PyTRACE_RULE_ANY_TEST,                     // the rows with test facts
-    _PyTRACE_RULE_ANY_INVERSE,                  // the rows with inverse(...)
-};
-
+/* A rule of rules.rop: the table lists them in application order, and
+ * _PyTrace_RuleOrder[_PyTrace_RuleStart[op] .. _PyTrace_RuleStart[op + 1])
+ * the indices of the rules of an op, in that order */
 typedef struct {
-    uint16_t op;            // an op or a _PyTRACE_RULE_ANY* class
     unsigned pass;          // its pass's mask bit; 0: mandatory
     /* Its answer depends only on the operands' definitions and facts, not
      * on memory, so a builder may ask it (_PyTraceEmit_Try) before it
@@ -461,8 +455,10 @@ typedef struct {
     const char *name;
 } _PyTraceRule;
 
-PyAPI_DATA(const _PyTraceRule) _PyTrace_Rules[];
-PyAPI_DATA(const int) _PyTrace_NRules;
+
+/* The rules that apply to op, in order: their number, and the i'th */
+PyAPI_FUNC(int) _PyTraceEmit_NRules(int op);
+PyAPI_FUNC(const _PyTraceRule *) _PyTraceEmit_Rule(int op, int i);
 
 PyAPI_FUNC(_PyTraceEmitter *) _PyTraceEmit_New(_PyTraceIR *ir, unsigned passes);
 /* Append proto with args, or what a rule made of it: a value,

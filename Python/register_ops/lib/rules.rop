@@ -1,0 +1,62 @@
+// The emit-time rules of the trace compiler (Python/trace_fold.c).  The
+// emitter runs every instruction through the rules of its op, in the order
+// of this file; the first that answers wins.  A rule is in a pass of the
+// registry (Python/trace_pass.c), which a mask bit turns off; `mandatory`
+// rules always run.
+//
+// An engine rule is a C function, bound to the ops its selector names: the
+// rows that are `pure`, the rows with `test(...)` facts, `any` op, or one
+// op.  `operands_only` states that its answer depends only on its operands'
+// definitions and facts, not on memory, so the log compiler may ask it
+// before it prepares an instruction's flush or snapshot.
+//
+// A pattern rule rewrites one pure instruction: the pattern is the
+// instruction and the instructions that define its operands, `when` adds
+// facts, constants and identities of the pattern's values, and the result is
+// one of the values, a constant or a new instruction.  A commutative op
+// (arith.Add, an extern marked `commutative`) matches in either operand
+// order.
+
+// A pure op on constants is the constant it computes; one that the backend
+// does not lower is always evaluated
+rule evaluate in mandatory on pure operands_only c _PyTraceRule_Evaluate;
+
+rule fold_const in fold on pure operands_only c _PyTraceRule_FoldConst;
+
+// A test row whose operands' facts decide it is the Bool it gives
+rule fold_test in fold on tests operands_only c _PyTraceRule_FoldTest;
+
+// A row that undoes its operand's producer: the unscaled value of a scaled
+// one, and the double of a box
+rule unscale_of_scale in fold
+  val.IntScaled(val.FromIntScaled(%s))
+  => %s;
+
+rule double_of_float_word in fold
+  val.AsDouble(val.FloatWord.hit(%z))
+  => %z;
+
+rule double_of_double_word in fold
+  val.AsDouble(val.DoubleWord(%z))
+  => %z;
+
+rule double_of_scale in fold
+  val.AsDouble(val.FromIntScaled(%s))
+  => arith.IntToDouble(%s);
+
+rule untag_of_tag in fold
+  val.UntagIndex(val.TagIndex(%i))
+  => %i;
+
+// A pure instruction is the earlier one that computes the same
+rule cse in cse on any operands_only c _PyTraceRule_Cse;
+
+// A guard on a Bool that the trace has proven is dropped
+rule guard in guards on trace.Guard c _PyTraceRule_Guard;
+
+// A load of a field the trace initialized, or stored, or loaded before
+rule init_field in forward on obj.LoadField operands_only c _PyTraceRule_InitField;
+
+rule forward in forward on obj.LoadField c _PyTraceRule_Forward;
+
+rule load_cse in load_cse on obj.LoadField c _PyTraceRule_LoadCse;

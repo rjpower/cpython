@@ -21,11 +21,12 @@ from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, TestKind, Wrap)
-from rop_model import (ADAPTS_COUNTER, Admission, Bind, BindParam, ModuleDecl, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Build, Call,
+from rop_model import (ADAPTS_COUNTER, LowerRow, MachineRow, Cond, ConstCond, EngineRule, FactCond, PatternApp, PatternNum,
+                       PatternTerm, PatternVar, RewriteRule, SameCond, Admission, Bind, BindParam, ModuleDecl, Element, OperandTest, Refinement, GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Build, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
-                       Goto, Graph, Guard, HandleType, Implication, Inverse, Let, Locked, Macro, Match, Name,
+                       Goto, Graph, Guard, HandleType, Implication, Let, Locked, Macro, Match, Name,
                        Nat, Null,
                        Param, PairType, Point, Publish, Result, Returns, RopError,
                        ScalarType, SchemaType, SchemaVar, SourceFile, SpanLit,
@@ -45,6 +46,7 @@ PUNCT = {
     lexer.LBRACE: "{", lexer.RBRACE: "}", lexer.COMMA: ",", lexer.PERIOD: ".",
     lexer.SEMI: ";", lexer.COLON: ":", lexer.ARROW: "->", lexer.EQUALS: "=",
     lexer.LT: "<", lexer.GT: ">", lexer.MOD: "%", lexer.XOR: "^", lexer.TIMES: "*",
+    lexer.EQ: "==", lexer.NE: "!=",
 }
 DIALECTS = frozenset(("val", "arith", "obj", "own", "frame", "fb", "call", "cf"))
 PY = "py"
@@ -334,8 +336,14 @@ class Parser:
             return self.module()
         if word == "bind":
             return self.bind()
+        if word == "rule":
+            return self.rule()
+        if word == "machine":
+            return self.machine()
+        if word == "lower":
+            return self.lower()
         raise self.error(f"expected a declaration (enum, family, point, arm, macro, "
-                         f"extern, pure extern, layout, fact, const, module, bind), found "
+                         f"extern, pure extern, layout, fact, const, module, bind, rule, machine, lower), found "
                          f"'{word or 'end of file'}'")
 
     def module(self) -> ModuleDecl:
@@ -793,10 +801,7 @@ class Parser:
             sufficient.append(self.nonempty(")", self.fact))
         # `decides` after the last set: the sets are jointly necessary too
         sufficient_decides = bool(sufficient) and self.accept("decides") is not None
-        inverses: tuple[Inverse, ...] = ()
-        if self.accept("inverse"):
-            self.expect("(")
-            inverses = self.nonempty(")", self.inverse)
+        commutative = self.accept("commutative") is not None
         binding: CBinding | None = None
         if not self.accept("pending"):
             c = self.expect("c")
@@ -811,19 +816,133 @@ class Parser:
             binding = CBinding(symbol.text, convention.text, evidence, c.span, inline)
         self.expect(";")
         return Extern(kind, name.text, schemas, params, result, contract, test,
-                      binding, start.span, pure, test_decides, inverses, tuple(sufficient),
+                      binding, start.span, pure, test_decides, commutative, tuple(sufficient),
                       sufficient_decides, build=build)
 
-    def inverse(self) -> Inverse:
-        """`dialect.Row`, `dialect.Row.case`, either `-> dialect.Row`"""
+    def machine(self) -> MachineRow:
+        """`machine OP (class, ...) [-> class] reads MODE [reuse] [fuses] [phis]
+        [leaves] [calls(CONDITION)];`"""
+        start = self.take()
+        op = self.qname()
+        self.where = op.text
+        self.expect("(")
+        operands = self.comma_list(")", lambda: self.ident("a register class").text)
+        result = self.ident("a register class").text if self.accept("->") else "none"
+        self.expect("reads")
+        reads = self.ident("reg, any or none").text
+        flags = {"reuse": False, "fuses": False, "phis": False, "leaves": False}
+        calls = None
+        while not self.peek(";"):
+            word = self.ident("a flag or ';'")
+            if word.text == "calls":
+                self.expect("(")
+                calls = self.ident("a build condition").text
+                self.expect(")")
+            elif word.text in flags and not flags[word.text]:
+                flags[word.text] = True
+            else:
+                raise self.error(f"'{word.text}' is not a flag of a machine row (reuse, fuses, "
+                                 "phis, leaves, calls(...))", word)
+        self.expect(";")
+        return MachineRow(op.text, operands, result, reads, flags["reuse"], flags["fuses"],
+                          flags["phis"], flags["leaves"], calls, start.span)
+
+    def lower(self) -> LowerRow:
+        """`lower TARGET OP family NAME [clobbers(register, ...)];`"""
+        start = self.take()
+        target = self.ident("a target")
+        op = self.qname()
+        self.where = op.text
+        self.expect("family")
+        family = self.ident("a family").text
+        clobbers: tuple[str, ...] = ()
+        if self.accept("clobbers"):
+            self.expect("(")
+            clobbers = self.nonempty(")", lambda: self.ident("a register").text)
+        self.expect(";")
+        return LowerRow(target.text, op.text, family, clobbers, start.span)
+
+    def rule(self) -> RewriteRule | EngineRule:
+        """`rule NAME in PASS PATTERN [when COND and ...] => RESULT;` or
+        `rule NAME in PASS on SELECTOR [operands_only] c SYMBOL;`"""
+        start = self.take()
+        name = self.ident("a rule name")
+        self.where = name.text
+        self.expect("in")
+        pass_name = self.ident("a pass").text
+        if self.accept("on"):
+            selector = self.qname().text
+            operands_only = self.accept("operands_only") is not None
+            self.expect("c")
+            symbol = self.ident("a C symbol").text
+            self.expect(";")
+            return EngineRule(name.text, pass_name, selector, operands_only, symbol, start.span)
+        pattern = self.pattern_term()
+        if not isinstance(pattern, PatternApp):
+            raise self.error("a rule's pattern is an op applied to operands", self.tok)
+        conds: list[Cond] = []
+        if self.accept("when"):
+            conds.append(self.cond())
+            while self.accept("and"):
+                conds.append(self.cond())
+        self.expect("=")
+        self.expect(">")
+        result = self.pattern_term()
+        self.expect(";")
+        return RewriteRule(name.text, pass_name, pattern, tuple(conds), result, start.span)
+
+    def pattern_term(self) -> PatternTerm:
+        """`%x`, a number, `true`, `false`, `dialect.Op(...)`, or
+        `dialect.Op.case(...)`"""
+        if self.accept("%"):
+            tok = self.ident("a value name")
+            return PatternVar(tok.text, tok.span)
+        if self.tok.kind == NUM:
+            tok = self.take()
+            return PatternNum(int(tok.text), tok.span)
+        if self.peek("true") or self.peek("false"):
+            tok = self.take()
+            return PatternNum(int(tok.text == "true"), tok.span)
         tok = self.qname()
         parts = tok.text.split(".")
         if len(parts) not in (2, 3):
-            raise self.error(f"inverse: '{tok.text}' is not a row or a row's case "
-                             "(dialect.Row or dialect.Row.case)", tok)
-        via = self.qname().text if self.accept("->") else None
-        return Inverse(".".join(parts[:2]), parts[2] if len(parts) == 3 else None, via,
-                       tok.span)
+            raise self.error(f"'{tok.text}' is not an op (dialect.Op or dialect.Op.case)", tok)
+        self.expect("(")
+        args = self.comma_list(")", self.pattern_term)
+        return PatternApp(".".join(parts[:2]), parts[2] if len(parts) == 3 else None, args,
+                          tok.span)
+
+    def cond(self) -> Cond:
+        """`%x == N`, `%x != N`, `%x == %y` or `fact(%x, ...)`"""
+        if self.peek("%"):
+            span = self.take().span
+            x = self.ident("a value name").text
+            equal = self.peek("==")
+            if not (equal or self.peek("!=")):
+                raise self.error("expected '==' or '!=' after the value")
+            self.take()
+            if self.accept("%"):
+                y = self.ident("a value name").text
+                if not equal:
+                    raise self.error("'!=' compares a value with a number", self.toks[self.pos - 1])
+                return SameCond(x, y, span)
+            return ConstCond(x, self.nat(), equal, span)
+        tok = self.qname()
+        self.expect("(")
+        subjects: list[str] = []
+        type_arg: BuiltinType | None = None
+        while not self.peek(")"):
+            if self.accept("%"):
+                subjects.append(self.ident("a value name").text)
+            else:
+                word = self.ident("a value or a type")
+                if word.text not in BuiltinType.__members__:
+                    raise self.error(f"'{word.text}' is not a builtin type", word)
+                type_arg = BuiltinType[word.text]
+            if not self.accept(","):
+                break
+        self.expect(")")
+        return FactCond(FactUse(tok.text, tuple(subjects), type_arg, tok.span), tok.span)
 
     def op_name(self, what: str) -> Tok:
         """`dialect.Name` of an operation row or macro"""

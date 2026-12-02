@@ -24,7 +24,7 @@ matters.
   - bounded loops;
   - one speculation construct.
 
-  Helpers are visible macros unless declared opaque leaves.  So a type
+  Helpers are visible macros unless declared opaque externs.  So a type
   check, a slot load, a list step or a frame push is a handful of loads,
   stores and guards that every tier can optimize.
 - **The runtime model keeps reentry rare and explicit.**
@@ -61,7 +61,7 @@ matters.
     frames.
   - Recursion, over-deep calls and the other call sites become residual
     calls in a nested activation.
-- **Next** (§8): visible arithmetic leaves, the remaining refusals, more
+- **Next** (§8): visible arithmetic externs, the remaining refusals, more
   frame entries, a compiled side-trace transfer, and the helpers that
   wait for DSL constructs.
 
@@ -70,9 +70,9 @@ matters.
 | Principle | Meaning |
 |---|---|
 | One statement of semantics | Each operation is written once, in a family.  Every tier derives from it, and no optimizer restates an operation's meaning by hand. |
-| Declared contracts | Every arm, macro, leaf and stub declares its effects, ownership, guards, facts, feedback and resume points.  The generator verifies the declarations and never infers them.  A fact derived from a declared layout and checked is a declaration. |
+| Declared contracts | Every arm, macro, extern and stub declares its effects, ownership, guards, facts, feedback and resume points.  The generator verifies the declarations and never infers them.  A fact derived from a declared layout and checked is a declaration. |
 | Named levels | Every operation is named with its dialect (§4.1).  A name belongs to one level, so an instruction (`py.GetAttr`) is never confused with a body op (`obj.LoadField`). |
-| Visible by default | A helper is a macro over primitives, visible to every tier, unless it is declared an opaque `leaf` with a reviewed C body and contract (PyPy's rule *(memory)*). |
+| Visible by default | A helper is a macro over primitives, visible to every tier, unless it is declared an opaque `extern` with a reviewed C body and contract (PyPy's rule *(memory)*). |
 | Explicit ownership | Values are borrowed (`B`) or owned (`O`).  Every transfer, duplicate and release is written in the family and checked. |
 | Observation is a mode | Monitored code runs in a second compiled evaluator.  The normal path never tests for monitoring. |
 | Language behaviour is fixed; incidental behaviour is free | Python semantics and ownership must hold.  Finalizer timing within the language's rules, opcode-level tracing details and similar incidental behaviour may change when that simplifies the design. |
@@ -182,18 +182,18 @@ the operation that allocates.
 | loads, stores, guards, moves, tag tests | never |
 | inline integer and float arithmetic, compares, branches | never; overflow takes a cold edge to boxing, and a NaN result is an immortal float |
 | allocation (boxing, tuples, cells, frames on a failed `frame.Space` guard) | `MemoryError` only, through the implicit edge |
-| leaves with semantic errors (dict lookup of an unhashable key) | the declared exceptions |
+| externs with semantic errors (dict lookup of an unhashable key) | the declared exceptions |
 | calls into unknown code (`runs_python`) | anything |
 
 `py.Add.Int` therefore declares `effects(writes(Frame.slots), allocates,
-releases on (dst))`.  Its overflow path is `call.Leaf @box_i64`, whose failure
+releases on (dst))`.  Its overflow path is `arith.BoxI64`, whose failure
 edge and raise point the generator supplies.
 
 **How much this removes from the sources.**  Of 242 raise edges (each
 raise exit traced back to the row whose error edge feeds it):
-- 12 exist only because of allocation failure (`@box_i64`, `@build_tuple`, `@build_list`,
-  `@make_cell`, `@new_kwargs`, `@new_generator`, `@slice_from_parts`,
-  `@list_append`, `@concat_text`);
+- 12 exist only because of allocation failure (`arith.BoxI64`, `obj.BuildTuple`, `obj.BuildList`,
+  `obj.MakeCell`, `call.NewKwargs`, `call.NewGenerator`, `obj.SliceFromParts`,
+  `obj.ListAppend`, `arith.ConcatText`);
 - 5 of the 103 declared raise points exist only for allocation
   (`py.Add.BoxFailed`, `py.Binary.BoxFailed`, `py.CellMake.Failed`,
   `py.MaterializeKwargs.Failed`, `py.BuildSlice.Failed`);
@@ -203,11 +203,11 @@ raise exit traced back to the row whose error edge feeds it):
   `py.BuildSlice.Generic`, `py.AddElement.Append`,
   `py.MaterializeKwargs.Pending`, `py.Call.Generator`).
 
-`@function_make` is not among them: creating a function fires the
+`obj.FunctionMake` is not among them: creating a function fires the
 function watchers, which can run Python, so it declares `runs_python`.
 
-Frame pushes that grow the arena and builders that hash (`@build_set`,
-`@build_map`) mix allocation failure with semantic errors.  They keep
+Frame pushes that grow the arena and builders that hash (`obj.BuildSet`,
+`obj.BuildMap`) mix allocation failure with semantic errors.  They keep
 one declared error edge, which carries both kinds of failure.  Only an
 allocation-only row gets the implicit edge.  The method is in Appendix A.6.
 
@@ -310,14 +310,16 @@ either:
 |---|---|---|---|
 | The zero path of an `own.Close` | interpreter, baseline | a close in an arm's `frame.Publish` reached zero; the arm leaves through `close_dispatch`, which drains.  Inline closes, `frame.Deliver` and `frame.RetireEmpty` drain on their own zero paths | none: only a close that reached zero drains |
 | `process_error` | all | every raise, after the frame is published | none on the normal path |
-| After a `runs_python` leaf | interpreter, baseline | the arm's exits that every path reaches through such a leaf test the queue and tail-call `drain_dispatch`, which drains and dispatches; a leaf whose path rejoins the hot path, and arms that leave by entering, returning, yielding or a transfer row, drain where the leaf returns | one compare and one branch at each such exit; a drain placed mid-arm stops the C compiler keeping paths apart, so the exit is the place |
+| After a `runs_python` extern | interpreter, baseline | the arm's exits that every path reaches through such an extern test the queue and tail-call `drain_dispatch`, which drains and dispatches; an extern whose path rejoins the hot path, and arms that leave by entering, returning, yielding or a transfer row, drain where the extern returns | one compare and one branch at each such exit; a drain placed mid-arm stops the C compiler keeping paths apart, so the exit is the place |
 | Polls | all | pushing an entry sets an eval-breaker bit; the next backedge or function start drains | none: polls already test the eval breaker |
 | `gc.collect()`, `PyThreadState_Clear`, interpreter finalization | all | explicit; thread-state clear drains after each clear that releases user objects, in upstream's order | none |
+| A returning frame's retirement | all | `py.Return.Empty` retires the frame with `own.RetireFrameEmpty` (`releases(nodrain)`), delivers the result, then tests the queue and drains; a trace tests it after the deliver (`frame.FinalizersPending`) and exits at the caller's next word, where the interpreter drains | one load and branch per return |
 | A trace's `own.Close` | tracing | the zero path calls the C deallocator, then tests the queue; if something was queued, the trace exits at the word's point, and the interpreter drains in `close_dispatch` | none: only on the zero path |
 
 The drain at the word keeps finalizer timing where tests read it:
 `del x; assert flag`, frame-depth checks inside `__del__`, and argument
-lifetime tests.  Polls alone are too late for those.
+lifetime tests.  Polls alone are too late for those.  The finalizers of
+a returning frame run after its result is delivered to the caller.
 
 **Exceptions while draining.**
 - The drain saves the thread's pending exception before running entries
@@ -394,7 +396,7 @@ the finalizer stored the object somewhere, the object lives on.
   subprocess.  Of the remaining 66, all read by hand:
   - 14 release in a Python statement;
   - 28 release inside a C call (drained after the `runs_python`
-    leaf, at the word);
+    extern, at the word);
   - 4 need the drain at thread or interpreter clear;
   - about 15 are false positives.
 
@@ -492,7 +494,7 @@ The families are written in `.rop`, a parsed language.  A family holds:
 - declarations: layouts, rows, points and feedback schemas;
 - **arms**: one per specialization of a word, each named `py.Family.Arm`;
 - **macros**: visible helpers, each a composite op in a body dialect;
-- **leaves**: opaque helpers with C bodies, called with `call.Leaf`.
+- **externs**: opaque helpers with C bodies, named `dialect.Name`.
 
 Arm and macro bodies are written in the body dialects of §4.3, one
 operation per statement, in SSA form with block arguments.  This is the
@@ -585,7 +587,7 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
   that the C value is `N`.  An `extern` constant is refused.
 - **Feedback entries and recipes** are layouts in the same form.
 - **Strings, sets and the dict's hash-table internals** stay behind
-  leaves.
+  externs.
 
 ### 3.2 Field operations, facts and alias classes
 
@@ -624,8 +626,8 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
   deciding row folds to true on its operands' facts, and only a deciding
   row serves as a kind guard.  The checker verifies `decides` on a macro:
   its body computes its facts' definitions and nothing more, apart from
-  what its parameters' types state.  On a leaf or primitive, `decides` is
-  the author's audit of the C body, and the leaf's review evidence names
+  what its parameters' types state.  On an extern, `decides` is
+  the author's audit of the C body, and the extern's review evidence names
   the facts.
 - **Sufficient sets.**  A row whose true result has several independent
   reasons states each as `sufficient(f1, …, fn)`, after `test(…)`, and
@@ -639,7 +641,7 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
 
   | Kind | Facts | How it is proved |
   |---|---|---|
-  | lattice | facts of a value's word or of an immutable object: `obj.IsExact`, `str.CompactAscii` (an exact str of compact ASCII data, decided by `@compact_ascii_str`, required by `@ascii_char`), `obj.ExactAnySet`, `obj.ExactAnyDict` | the guard on a test's result; never killed |
+  | lattice | facts of a value's word or of an immutable object: `obj.IsExact`, `str.CompactAscii` (an exact str of compact ASCII data, decided by `obj.CompactAsciiStr`, required by `obj.AsciiChar`), `obj.ExactAnySet`, `obj.ExactAnyDict` | the guard on a test's result; never killed |
   | home | a lattice fact of a by-address operand (`push_plan`, `new_generator`, `plan_generator` require `obj.IsExact(fn, function)`) | pass 7 proves it of the value the slot holds (`slot_value`) |
   | witnessed | relational, heap and context facts: `obj.InBounds`, `obj.TypeIs`, `obj.ShapeIs`, recipes, `instrumented`, `entry_frame`, `generator_frame` | the template names the check that establishes it; the IR records `_PyTraceDep {at, by, want}`; pass 7 proves that `by` dominates `at` and still holds there, as for an elided guard |
 
@@ -655,15 +657,14 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
   (`obj.IterSelf`, `obj.IterByIndex`, `obj.HasIternextValue`) has no body and
   declares `reads(Object.type, Type.version)` as its kill set.  The
   recorder logs it by running its one deciding row (§6.2).  A trace never
-  carries it: each use runs the leaf again, and a type modified during the
+  carries it: each use runs the extern again, and a type modified during the
   run exits.
 - **`obj.HasLength(%v, %n)`** relates a tuple or list and its size.  The
   log records no length, so the fact is not an admission fact
   (§6.3): `obj.TupleHasLength` and `obj.ListHasLength` are macros with
   `test(obj.IsExact, obj.HasLength) decides`, checked in the body, and the
   length stays a guard at run time.
-- **The contract table.**  The generator writes a row for every leaf or
-  primitive with `test(…) decides` and every leaf `ensures`: the facts as
+- **The contract table.**  The generator writes a row for every extern with `test(…) decides` and every extern `ensures`: the facts as
   (fact, subjects, type) and the case.  `trace_eval_row` in
   `_testinternalcapi` runs a row's evaluator on borrowed words.
   `test_trace_contracts` runs each row over a corpus (ints at and beyond
@@ -707,7 +708,7 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
   `list`.
 - **Alias classes are fields.**  `reads(...)` and `writes(...)` name
   fields or whole layouts (`writes(List.*)`).  A bare `reads` or
-  `writes` means all fields, which suits coarse leaves.
+  `writes` means all fields, which suits coarse externs.
 - **Field writes and compares.**  `obj.InitField` also sets a `mutable`
   field of a fresh allocation.  A pointer field compared with `0` is the
   null test; an ordered compare of pointers is refused.  `arith.Lt` is
@@ -817,6 +818,8 @@ cf.Check %t
 Effects come from a closed set:
 - `reads(F...)` and `writes(F...)`: fields as alias classes;
 - `allocates(L)`: implies the failure edge;
+- `allocates(absorbed)`: the C body allocates and clears its own
+  MemoryError, so the extern has no failure case;
 - `raises(E...)`: semantic exceptions only;
 - `releases on (x)`: an `own.Close` whose zero path calls a deallocator
   and may drain the finalizer queue;
@@ -832,24 +835,44 @@ that may drain the finalizer queue: the verifier applies the reentry
 kills after it (§2.5).  `releases(nodrain)` and `allocates` are not
 reentry (§2.5, §2.8).
 
-### 3.7 Visible helpers and opaque leaves
+### 3.7 Visible helpers and externs
 
-A helper is a macro unless declared `leaf @row(...)`.  A leaf keeps its C
-body, `c SYMBOL as CONVENTION` and its `evidence(review, contract)`, and
-every use is `call.Leaf @row(...)`.  It is opaque by default, or
-`pure leaf @row(...)` when it is foldable on constants (PyPy's `@elidable`
-*(memory)*).  `extern helper` is not a spelling.  `extern primitive` stays
-for a row whose C is an expression the generator prints inline.
+A helper is a macro unless declared `extern dialect.Name(...)`.  There is
+one extern form.  An extern keeps its C body, `c SYMBOL as CONVENTION`
+(with `inline` when the generator prints the C as an expression) and its
+`evidence(review, contract)`, and every use is an op of the same name:
 
-**The `pure` rule.**  A `pure leaf` declares no `runs_python`, `polls`,
+```
+extern dialect.Name(%a: B, %b: B) -> T          // or cases(...)
+  effects(...) feedback(...) requires(...) ensures(...)
+  [spends(...)] [adapts(...)] [build(free_threaded)]
+  [test(...)] {sufficient(...)} [inverse]
+  c SYMBOL as CONVENTION [inline] [evidence(...)];
+```
+
+The dialect is the layout family the extern reads (§4.1), and the name is
+CamelCase.  The trace op is `_PyTRACE_OP_<dialect>_<Name>`.  A use is an op
+with cases (§3.5):
+
+```
+%z = arith.FloatPower %x, %y -> value ^Pow, cold refused ^Generic
+call.Native %thread, %frame, %fn, args -> ok ^Done, cold err ^Failed
+frame.MarkDeparture : Unit
+```
+
+An extern is opaque by default, or `pure extern` when it is foldable on
+constants (PyPy's `@elidable` *(memory)*).  A pure extern with no effects
+and no feedback is an expression: it is not a pc escape and is not logged.
+Any other extern is a call.  `extern helper` is not a spelling.
+
+**The `pure` rule.**  A `pure extern` declares no `runs_python`, `polls`,
 `switches_frame`, `releases`, `writes` or feedback writes.  It may declare
 `allocates`, and `reads` of `init` fields only: a bare `reads`, `reads(L.*)`
-and a read of any other field are refused (`check_pure_leaf`).  So a pure
-leaf is a function of its operands and of fields that never change after
+and a read of any other field are refused (`check_pure_extern`).  So a pure
+extern is a function of its operands and of fields that never change after
 the object escapes.
 
-The tree has 172 macros, 274 leaves (7 of them pure) and 57 `extern
-primitive` rows.
+The tree has 173 macros and 330 externs, 57 of them pure.
 
 **Two bodies for two builds.**  A macro whose meaning differs by build
 states its contract once and has two bodies:
@@ -891,7 +914,7 @@ free-threaded primitives that do not exist there
 flattened graph* break the outlined cold regions, which are cut from the
 arm's text by reachability.  *Two macros with a repeated header* states the
 contract twice.  *Build-conditional primitives under one body* hide the
-free-threaded protocol in C, as the leaves did.
+free-threaded protocol in C, as externs did.
 
 **The container macros.**  List and tuple items are macros over visible
 field operations, so the trace compiler sees their loads, guards and
@@ -902,52 +925,85 @@ counts.
 | `obj.ExactListIter` | `obj.ExactList`, a type compare | `obj.ExactList`, then `obj.StepsHere`: the list is owned by this thread or shared |
 | `obj.ListItemDup` | load `List.items[i]`, `own.Dup`; cold `absent` | a relaxed `List.size` re-check, then `obj.ListItemTryDup`: atomic loads of the items and the item, and the try-incref compare |
 | `obj.ListItemRef` | `val.IntIndex`, `arith.FoldFromEnd` over `List.size`, then `obj.ListItemDup` | the same, through `obj.ListItemDup`'s free-threaded body |
-| `obj.TupleItems` | `obj.TupleSpan`, the tuple's own items, up to a park; longer: `@tuple_items_held` | one body: a tuple is immutable |
-| `obj.ListItems` | `obj.ListSpan`, the list's own items, up to a park; longer: `@list_copy_items` | `@list_copy_items`, in the list's critical section |
+| `obj.TupleItems` | `obj.TupleSpan`, the tuple's own items, up to a park; longer: `obj.TupleItemsHeld` | one body: a tuple is immutable |
+| `obj.ListItems` | `obj.ListSpan`, the list's own items, up to a park; longer: `obj.ListCopyItems` | `obj.ListCopyItems`, in the list's critical section |
 
-- `obj.ListSpan` and `obj.TupleSpan` are primitives in both builds.  In a
+- `obj.ListSpan` and `obj.TupleSpan` are inline externs in both builds.  In a
   trace the span is the items' address, which the publish reads element by
   element.  `obj.StepsHere` and `obj.ListItemTryDup` are
   `build(free_threaded)`.
-- `@list_copy_items` copies an exact list's items into a tuple in the
+- `obj.ListCopyItems` copies an exact list's items into a tuple in the
   list's critical section.  Its cases are `ok`, cold `changed` (the length
   is not n) and cold `err` (MemoryError).  It runs no Python.  With the GIL
   nothing runs between the arm's length guard and the copy, so the GIL body
   never takes `changed`.  `py.Unpack.List`'s `changed` edge calls
-  `@unpack_iterable`, the one edge that runs Python, and a trace exits
+  `obj.UnpackIterable`, the one edge that runs Python, and a trace exits
   there.
-- `@enumerate_list_step` runs no Python: an exact enumerate over an exact
+- `obj.EnumerateListStep` runs no Python: an exact enumerate over an exact
   list iterator steps through `enum_next_value`, which allocates, recycles
   its pair and queues the finalizers of what it closes.  It declares
   `reads(List.size, List.items, Tuple.items), writes(Tuple.items),
   allocates, releases(nodrain), raises`.  `py.ForIter.Slot` tries it before
-  `@slot_step`, which runs Python: any other iterator, and the end, take
-  its `other()` case.  The check is inside the leaf, so its effects hold for
+  `obj.SlotStep`, which runs Python: any other iterator, and the end, take
+  its `other()` case.  The check is inside the extern, so its effects hold for
   every operand, and its two hot cases write the word's case trail, which
   settles the trace's edge (the inner iterator is an instance property that
   no log records).
-- The call arms test `frame.EventsPending` and call `@end_poll` only on its
-  cold pending edge, as the Jump arms call `@poll`.
+- The call arms test `frame.EventsPending` and call `frame.EndPoll` only on its
+  cold pending edge, as the Jump arms call `frame.Poll`.
 
-**The primitives.**  A primitive that binds an opaque C function is
-classified by what its C does.  Of 85:
-- 35 stay `extern primitive`: the `PyValue_*` tag and conversion rows,
+**The inline externs.**  An extern whose C is an expression the
+generator prints inline is classified by what its C does:
+- most stay externs: the `PyValue_*` tag and conversion rows,
   `arith.AddChecked`, the rows the reference evaluator models, and the
   frame-state tests `frame.HasSelf`, `frame.SelfOperand`,
   `frame.Unobserved`, `frame.InstrumentationCurrent` and
-  `frame.ObservingCurrent`.  A leaf that takes a `Frame` would be a pc
+  `frame.ObservingCurrent`.  An extern that takes a `Frame` and has effects would be a pc
   escape, and the thread and code fields these rows read are not declared
   in the layouts.
-- 7 are macros, over `obj.LoadField` or over `arith.Eq` of two members of
+- some are macros, over `obj.LoadField` or over `arith.Eq` of two members of
   one enum: `obj.TupleItem`, `obj.TextBinaryApplies`, `arith.Polls`,
   `arith.TestIsIdentity`, `arith.TestIsContains`, `arith.ResultIsTruth` and
   `arith.EqualityRelation`.
-- the pure leaves are `@box_i64`, `@multiply_wide`, `@lshift_wide`,
-  `@float_power`, `@branch_keeps`, `@resume_polls` and `@goes_back`.  The
+- among the pure externs are `arith.BoxI64`, `arith.MultiplyWide`, `arith.LshiftWide`,
+  `arith.FloatPower`, `val.BranchKeeps`, `frame.ResumePolls` and `frame.GoesBack`.  The
   arithmetic classifiers and selectors are not among them: they are
-  macros and primitives over declared domains (below).
-- 29 are plain leaves: the cell rows, and the string and type-slot rows,
+  macros and externs over declared domains (below).
+- the rest are plain externs: the cell rows, and the string and type-slot rows,
   because a field operation cannot express their protocols.
+
+**Honesty scopes.**  In assert builds, a call of an extern runs under a
+scope: a thread-local set of events its declared effects forbid, and its
+name.  The macro `_PyRop_Extern(forbid, name, call)` enters the scope,
+nests, and restores the previous one.  The generator computes the mask
+from the effects (`rop_cgen.honesty_forbid`):
+
+| Event | Checked at | Allowed when the extern declares |
+|---|---|---|
+| runs Python | every evaluator entry; the finalizer drain's entry | `runs_python`, `polls`, or a `releases` that drains |
+| allocates | `new_reference` | `allocates` (also `absorbed`), `runs_python`, or any effect that may raise |
+| raises | `_PyErr_SetRaisedException` | `raises`, an `Err` case, `allocates`, `runs_python` |
+
+A raise may allocate its exception, so a raising extern may allocate.
+`switches_frame` and transfer rows have no scope: the callee leaves the
+word.  The finalizer queue's pushes run under their own scope that forbids
+Python, so a push that drains is caught under any extern.  Scopes are set
+in the interpreter's arms, in the reference evaluator's wrappers and in
+trace code; the baseline's stencils are unchecked, because the stencil
+reader refuses the scope's relocation.  `PYTHONHONESTY=report:FILE` logs
+violations instead of aborting.  An undeclared release is not detected,
+because only finalizable objects reach the queue.
+
+`own.RetireFrame` and `call.Classify` allocate and absorb the failure, so
+they declare `allocates(absorbed)`.  `call.PushPythonEx` runs Python
+through a `str` subclass's `__eq__`, so it declares `runs_python`.
+
+**Const prototypes.**  A layout parameter of an extern's C prototype is
+`const L *` unless the extern's `writes` name a field of `L` (or `L.*`).
+The generator prints that type in the `_Static_assert` that checks each
+extern's prototype against its C definition, and the trace and evaluator
+calls use it.  `Frame` and `Thread` handles are not yet const: about 25
+externs take them and would need the same change.
 
 `obj.DictReadableUnlocked` reads the thread id and the shared bit, which no
 layout field names, and declares `effects()`; naming those fields waits for
@@ -971,13 +1027,13 @@ a separate decision.
     semantics.
   - `arith.Eq`, `Ne`: the identity of the bits; not `F64`.
     `arith.Lt`, `Le`: signed order; `LtU`: unsigned order.
-  - `Scaled51` primitives follow Python's int semantics on inline ints.
+  - `Scaled51` externs follow Python's int semantics on inline ints.
     A result outside int51 is a cold case.
-  - `F64` primitives follow IEEE doubles: compares are false when
+  - `F64` externs follow IEEE doubles: compares are false when
     unordered, and signed zero is kept.
-- **The primitive table.**  Ints take and give `Scaled51`.
+- **The machine table.**  Ints take and give `Scaled51`.
 
-| Primitive | Cases | Lowering |
+| Extern | Cases | Lowering |
 |---|---|---|
 | `arith.SubChecked`, `MulChecked`, `NegChecked` | `fits`, cold `overflow` | machine: `sub`, `imul`, `neg` and `jo` to a guard |
 | `arith.Xor` (builtin) | none | machine: `xor` |
@@ -1011,14 +1067,14 @@ a separate decision.
   `RelationOf` and `BranchTaken` do the same for compares.  `Truth.Int`
   tests an inline int with `arith.Ne %s, 0`, and `Truth.Float` tests a
   float with `arith.DoubleNonzero`.
-- **Leaves that stay leaves.**  `@box_i64` allocates.
-  `@multiply_wide` and `@lshift_wide` make the long-int results, cold.
-  `@float_power` calls `pow`.  `@exact_int` and `@int_nonzero` read boxed
-  ints.  `@equal_strings` and `@unary_op` (objects, `+`, `~`) stay opaque.
+- **Externs that stay externs.**  `arith.BoxI64` allocates.
+  `arith.MultiplyWide` and `arith.LshiftWide` make the long-int results, cold.
+  `arith.FloatPower` calls `pow`.  `val.ExactInt` and `val.IntNonzero` read boxed
+  ints.  `obj.EqualStrings` and `arith.UnaryOp` (objects, `+`, `~`) stay opaque.
 
 The survey of A.7 classifies the 300 helper rows it read as follows
 (141 macros, 18 of them single loads that become `obj.LoadField`; 159
-leaves):
+externs):
 
 | Visible | Rows | Examples |
 |---|---|---|
@@ -1031,7 +1087,7 @@ leaves):
 | iteration steps | 3 | `obj.ListStep`, `obj.TupleStep`, `obj.RangeStep` |
 | other | 22 | cell reads and writes, exception-state moves |
 
-The survey's leaves are the generic object protocol, which runs Python (64), the
+The survey's externs are the generic object protocol, which runs Python (64), the
 adaptation classifiers and monitoring callbacks (38), dict internals
 (18), exception machinery (13), generators (9), string building (8),
 allocator internals (6) and import (3).
@@ -1039,7 +1095,7 @@ allocator internals (6) and import (3).
 The survey's visible rows touch these layouts (number of rows): Thread 34, Frame
 34, feedback entries 27, Function 25, Type 23, Code 15, List 9.  18 need
 `cf.Each`, 6 need `obj.Allocate` besides frame pushes, and 30 call
-leaves.
+externs.
 
 **Locked macros.**  The `*Locked` rows are macros with a clause
 `locked(v) else <case>`, after `test` and before `c`:
@@ -1082,7 +1138,7 @@ leaves.
 | Facts | A `test(…) decides` macro's body computes its facts' definitions and nothing more.  Kills are derived from the fields in the definition. |
 | Allocation | Every `init` field is set exactly once or named by the allocator's `sets(...)`, and every `V` initialiser is owned.  The failure edge's raise point is generated from the ownership state.  `frame.Allocate` needs a dominating `frame.Space`. |
 | Speculation | Every edge is labelled restartable or post-action.  A `miss` is restartable. |
-| Effects | A macro's effects are the union of its body's.  A leaf's are declared and reviewed.  `runs_python` covers reads, writes, allocation and raising.  `releases(nodrain)` is refused beside `runs_python`, on a binding, and on a macro over an `own.Close`. |
+| Effects | A macro's effects are the union of its body's.  An extern's are declared and reviewed.  `runs_python` covers reads, writes, allocation and raising.  `releases(nodrain)` is refused beside `runs_python`, on a binding, and on a macro over an `own.Close`. |
 | `cf.Each` | The bound is read before the loop; the body has no exits or reentry, and its ownership balances. |
 | Form | One op per statement; every op is named with its dialect; every result has a type. |
 | Traces | §6.7 adds the log contract and the inlining rule. |
@@ -1091,7 +1147,7 @@ leaves.
 
 The language stays a parsed DSL.  A **reference evaluator** in Python
 runs `rop_model` graphs directly, with Python models of the primitives
-and the leaves called into the build through `ctypes`.  It gives every
+and the externs called into the build through `ctypes`.  It gives every
 arm a differential test against the build on generated operands,
 whatever the front end.
 
@@ -1168,7 +1224,7 @@ arm py.Add.Int inline over(locals: TLL, TTL; rest)
   %z = val.FromIntScaled %s : O
   cf.Goto ^Finish(%z)
 ^Overflow(%full: I64):
-  %big = call.Leaf @box_i64(%full) : O          // allocates: implicit failure edge
+  %big = arith.BoxI64 %full : O          // allocates: implicit failure edge
   cf.Goto ^Finish(%big)
 ^Finish(%sum: O):
   frame.Publish {dst = %sum} retire [spent y, spent x, old dst] at py.Add.Done
@@ -1302,7 +1358,7 @@ macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   %first = obj.LoadField %ce, Callee.first : U8
   %count = obj.LoadField %ce, Callee.operands : U16
   own.TakeRange %c, Frame.slots[0], a[%first], %count
-  call.Leaf @frame_exec_init(%c, %ce) : Unit
+  frame.FrameExecInit %c, %ce : Unit
   cf.Exit %c
 }
 
@@ -1329,7 +1385,7 @@ arm py.Call.Exact split
 All 25 sites that enter a frame in place (`frame.Enter`) have
 `py.Call.Exact`'s form: checks, a `frame.Push*` macro over
 `frame.Allocate`, `obj.InitField` and `own.TakeRange`, then `frame.Enter`.
-Keyword binding and star unpacking are `call.Leaf`s inside the macro.
+Keyword binding and star unpacking are externs inside the macro.
 
 ## 4. The IR
 
@@ -1354,7 +1410,7 @@ name never belongs to two levels.
   `obj.TypeIs`; its dialect is the layout family it reads (Thread and
   Frame: `frame`; feedback: `fb`; objects: `obj`; tags only: `val`;
   unboxed numbers: `arith`).
-- Values are `%name`, blocks `^Name`, leaf rows `@name` (each binds one
+- Values are `%name`, blocks `^Name`, externs `dialect.Name` (each binds one
   C symbol), snapshots `#sN`, words `wN`.
 - Every result has a type after a colon, and the type carries
   ownership: `B` (borrowed), `O` (owned), `Obj<L>`, `Scaled51`, `F64`,
@@ -1371,7 +1427,7 @@ name never belongs to two levels.
   cannot raise and never runs Python.  It is one machine load.
 - `py.GetAttr.Shape`'s body is about a dozen body operations, one of
   which is `obj.LoadField %iv, InlineValues.values[%k]` (§3.11).
-  `py.GetAttr.Generic`'s body is essentially one `call.Leaf @value_getattr`.
+  `py.GetAttr.Generic`'s body is essentially one `obj.ValueGetattr`.
 - The same split is V8's `JSLoadNamed` against `LoadField` *(memory)*.
   Here the upper level is the bytecode that every tier runs, and the
   lower level is what its bodies are written in.
@@ -1423,7 +1479,7 @@ operations.  Each **primitive** operation has exactly two lowerings:
 
 **Macros** are composite ops defined in `.rop` in some body dialect
 (`obj.TypeIs`, `obj.ListStep`, `frame.PushExact`).  Both lowerings expand
-them.  **Leaves** are always `call.Leaf @row`, in every level, so an
+them.  **Externs** are named uses (`arith.BoxFloat %z`) in every level, so an
 opaque call is visible at its site.
 
 `val`: tag tests and conversions of `PyValue` words.
@@ -1485,7 +1541,7 @@ opaque call is visible at its site.
 | `frame.Allocate %t, %n : NewFrame` | a bump of the thread's arena pointer, made infallible by a dominating `frame.Space` check | identity; removable by sinking (virtual frames) |
 | `frame.Slot <def>` | the constant slot index of the home `<def>` | the constant |
 | `frame.EnterLinks %t, %f, %c, %slot, %next` (a macro, §2.2) | the link stores and the budget debit | expanded |
-| `frame.Enter %c resume P` | a tail call to the callee's first word | identity: an inlined entry, or a residual call through the family's generic arm (`leaf.call_native`, §6.6) |
+| `frame.Enter %c resume P` | a tail call to the callee's first word | identity: an inlined entry, or a residual call through the family's generic arm (`call.Native`, §6.6) |
 | `frame.Departed %f : DeadFrame` | the same pointer as a `DeadFrame`; `IR_DEPARTED` fires the DTrace return probe and the unit's departure mark | a view: the value is the frame's.  The creation of a `DeadFrame` is the departure mark |
 | `frame.Leave` | the return path of `py.Return.*` | identity |
 | `frame.Disturbed %f : Bool` | a read of the frame's `disturbed` bit | identity |
@@ -1503,7 +1559,7 @@ opaque call is visible at its site.
 
 | Op | C lowering | Trace and machine |
 |---|---|---|
-| `call.Leaf @row(%a, ...) [-> cases]` | a C call in the row's convention (`as bool`, `as value_or_null`, ...), its cases decoded from the return | identity; a SysV call.  With `runs_python`, it is wrapped in `trace.Flush` and a `frame.Disturbed` guard (§6.5) |
+| `extern dialect.Name %a, ... [-> cases]` | a C call in the extern's convention (`as bool`, `as value_or_null`, ...), its cases decoded from the return | identity; a SysV call.  With `runs_python`, it is wrapped in `trace.Flush` and a `frame.Disturbed` guard (§6.5) |
 
 `cf`: control.  An op with cases, a macro with cases, and `cf.Branch` are
 terminators whose successors carry a frequency (`likely`, normal or
@@ -1515,7 +1571,7 @@ terminators whose successors carry a frequency (`likely`, normal or
 | `cf.Branch %t -> ^A(...), ^B(...)` and case successors on any op | `if` or `switch`, cold blocks out of line | the logged edge is followed; each edge not taken becomes `trace.Guard` (§6.4).  On a primitive the guard is fused: `arith.AddChecked %a, %b #s0` |
 | `cf.Match %e -> M1 ^A, cold M2 ^B, ..., other ^C` | an `if` chain, or a `switch` for two or more member tests of one value | the same chain of `arith.Eq` and `cf.Branch`, folded when `%e` is constant |
 | `cf.Goto ^B(%x)` | a C `goto`, block arguments as locals | nothing: block arguments are substituted |
-| `cf.Each %k = %lo to %hi { ... }` | a C `for` loop | unrolled when the bound is a constant up to 16, else an out-of-line copy called with `call.Leaf` |
+| `cf.Each %k = %lo to %hi { ... }` | a C `for` loop | unrolled when the bound is a constant up to 16, else an out-of-line copy called as an extern |
 | `cf.Exit next`, `cf.Exit branch(done)` in an arm | a tail call to the next word | the word ends; compilation goes on with the next word's template |
 | `cf.Exit hit(%r)` in a macro | leaves through that case to the caller's successor | the same, inside the expansion |
 | `cf.Miss` | a tail call to the family's generic arm | none: every edge to it is guarded |
@@ -1529,8 +1585,8 @@ terminators whose successors carry a frequency (`likely`, normal or
 | `trace.Guard %t #s` | leave through snapshot `#s` unless `%t` |
 | `trace.Loop`, `trace.Phi` | the loop header and its carried values |
 | `trace.PollGuard #s` | the eval-breaker test at backedges and inlined frame starts |
-| `trace.Flush #s` | store dirty homes and set `instr_ptr` before a call into Python |
-| `trace.CStackOk : Bool` | the C-stack margin test before a residual call (`leaf.call_native`, §6.6) |
+| `trace.Flush #s` | store dirty homes before a call: all frames' and `instr_ptr` before a call into Python, a window's before a `FRAME` call, the innermost frame's before an inlined retirement |
+| `trace.CStackOk : Bool` | the C-stack margin test before a residual call (`call.Native`, §6.6) |
 | `trace.Link`, `trace.Exit #s` | jump to another trace; leave through the generic exit |
 
 **`cf.Match`.**  `cf.Match %e -> M1 ^A, M2 ^A, M3 ^B, ..., other ^C` is a
@@ -1574,7 +1630,7 @@ make it true, one `sufficient(f1, …, fn)` clause per set (§3.2).  The last
 set carries `decides`:
 
 ```
-extern primitive val.FloatOperands(%a: B, %b: B) -> Bool
+pure extern val.FloatOperands(%a: B, %b: B) -> Bool
   test(val.IsInlineNumber(a), val.IsInlineNumber(b))
   sufficient(val.IsInlineFloat(a), val.IsInlineNumber(b))
   sufficient(val.IsInlineNumber(a), val.IsInlineFloat(b)) decides
@@ -1584,13 +1640,13 @@ extern primitive val.FloatOperands(%a: B, %b: B) -> Bool
 other operand is an inline number.  The generator writes the sets into the
 op table.
 
-**`adapts(...)`.**  A macro or leaf that only adapts feedback declares its
+**`adapts(...)`.**  A macro or extern that only adapts feedback declares its
 role (§6.3):
 - `adapts(quiet: <case>)` on an adaptation macro: the case that leaves
   the feedback alone, which must be a case with no payload and not
   `cold`;
-- `adapts(counter)` on a leaf that touches only a counter (`@tick`,
-  `@backoff`).
+- `adapts(counter)` on an extern that touches only a counter (`fb.Tick`,
+  `fb.Backoff`).
 
 The checker refuses a declaration the body contradicts, and a macro that
 writes feedback in the shape of an adaptation without one.
@@ -1674,8 +1730,8 @@ The full dump (`-X trace_dump=full`) of the same lines is in §6.9.
 | `frame.Allocate` | frame slots above `BASE`, no allocation | — (frames are machine frames; inlining builds FrameState) |
 | `val.IsObject`, `val.IsInlineInt` + `trace.Guard` | type-checked `SLOAD`, `ULOAD`; guards on `IRT_*` | `CheckSmi`, `CheckHeapObject` |
 | `val.IntScaled`, `arith.AddChecked` + `trace.Guard` | `ADDOV` (overflow-checked add) | `CheckedInt32Add` |
-| `call.Leaf` | `CALLN`, `CALLL`, `CALLS` | `Call` with `CallDescriptor`; `JSCall` for unknown code |
-| residual call (`leaf.call_native` after `trace.CStackOk`) | — (LuaJIT aborts; PyPy's `call_assembler`) | `JSCall` |
+| an extern use | `CALLN`, `CALLL`, `CALLS` | `Call` with `CallDescriptor`; `JSCall` for unknown code |
+| residual call (`call.Native` after `trace.CStackOk`) | — (LuaJIT aborts; PyPy's `call_assembler`) | `JSCall` |
 | `own.Dup`, `own.Close` | — (GC) | — (GC) |
 | `fb.Load` folded + `trace.Guard` | — | a feedback-driven constant with a dependency or check |
 | `trace.Snapshot` | `SNAP` | `FrameState` + `Checkpoint` |
@@ -1737,7 +1793,7 @@ build):
 
 Inline numbers need no boxing pass.  A compiled loop keeps ints, doubles
 and indexes unboxed, in registers, across the backedge (§6.8), and boxes
-only at exits and leaf calls.  A double is checked for NaN only where it
+only at exits and extern calls.  A double is checked for NaN only where it
 becomes a word; an exit never allocates (§6.5).
 
 **`val.AsDouble` is lowered by the facts of its operand** at the point of
@@ -1869,7 +1925,7 @@ convention `Py_IR_TAIL_CC` has three forms:
 |---|---|
 | Root traces | Loops: a trace starts at the target of a hot interruptible backedge (`py.Jump.Warm`) and closes there. |
 | Calls | A call into Python code at an exact, bound-method, plan or `__init__` site is inlined with real frames, to depth 8 (§6.6).  Other calls into Python run as residual calls in the test modes; in `on` mode a recording ends at them. |
-| Native calls | Leaf calls with declared effects. |
+| Native calls | Extern calls with declared effects. |
 | Side traces | From hot exits, linked through the frame homes. |
 | Nested loops | An inner loop's exit grows a side trace that links back to the inner trace, forming a trace tree. |
 | Not traced | Generator and coroutine frames (a switch into or out of one ends recording, returns the frames below it to their evaluator, and in `on` mode blacklists the loop); exception handlers (a raise leaves through a raise exit); observed code; the free-threaded build. |
@@ -1939,13 +1995,13 @@ convention `Py_IR_TAIL_CC` has three forms:
 | edge | the next entry's word | branch directions, `obj.ListStep`'s item or end, other cases |
 | frame event | the frame pointer against the previous entry's | enter (with the callee's code and function version), return, residual, or none |
 | operand facts | for each operand the arm's guards test: the tag class; for an object, `ob_type`, the type version and, where the arm has a shape guard, the shape; for a versioned fact (§3.2), the result of its deciding row, in the entry's `versioned` bits | settling guards; kind guards on loads |
-| case trail | written by the arm, in the observing compilation only | leaf cases that nothing else recovers |
+| case trail | written by the arm, in the observing compilation only | extern cases that nothing else recovers |
 
-- **Case trails.**  For a leaf with several non-raise cases whose outcome
+- **Case trails.**  For an extern with several non-raise cases whose outcome
   leaves no mark on the edge or the facts, the generator emits
   `IR_LOG_CASE(k)` on each case edge.  It expands to nothing in the
   normal evaluator, and to a bit test and a log write in the observing
-  one.  A `cf.Branch` on a field of a leaf case's payload (a recipe's
+  one.  A `cf.Branch` on a field of an extern case's payload (a recipe's
   `values_layout`, for example) logs its edge the same way, and a branch
   dominated by a branch on the same condition counts as settled.
 - **Misses.**  A specialized arm that misses jumps to its family's generic
@@ -2015,7 +2071,7 @@ serves the differential tests (§7) and the continuation exits of §6.5.
 | feedback readers | the feedback, read as constants |
 | bounds tests and branch words | the edge |
 | overflow and NaN | the next entry's tag class of the destination |
-| leaf cases not otherwise recoverable | the case trail |
+| extern cases not otherwise recoverable | the case trail |
 | `cf.Each` with a constant bound | unrolled, up to 16 |
 
 Every edge not taken becomes a `trace.Guard`.  The generator checks the **log
@@ -2260,24 +2316,48 @@ That is an extension (§8.3).
   `lj_snap_restore` *(memory)*.  An exit inside an inlined frame grows no
   side trace yet; the manager counts it as `side_inlined`.
 
-**Calls into Python.**  Before an opaque `runs_python` call:
-1. `trace.Flush`: store every frame's dirty homes with their owners,
-   through each frame's value, and set the innermost frame's `instr_ptr`.
-   A flush stores words only (`STORE`, `DUP` or `KEEP`): the compiler first
-   boxes each dirty unboxed home with its rep's box, as explicit IR that
-   folds and shares, and the home takes the word.  The verifier refuses a
-   flush that stores anything else.  A borrowed word that the facts prove
-   uncounted, such as an inline int a guard established, is stored as it
-   is, since its count is nobody's.
-   Readers of a waiting frame (`f_locals`, tracebacks,
-   `inspect`, the monitoring walk) see coherent homes.
-2. `call.Leaf`.  After it, the trace drains the finalizer queue, as the
-   arm does.
-3. A `trace.Guard` that `frame.Disturbed` is false, for each frame whose
-   homes the trace keeps.  On failure, the trace exits through a
-   continuation snapshot, which finishes the word in the template
-   evaluator and clears the bit.  The interpreter then rereads the
-   homes.
+**Calls.**  What a call does to the trace's state is its **re-entry
+class** (`_PyTraceOpInfo.reentry`), which the generator writes from the
+extern's declared effects, the highest class that applies.  The log
+compiler materializes by the class alone: `emit_call` before the call and
+`after_call` after it, on the edge the trace follows.
+
+| Class | Declared by | Before the call | After the call | Dies |
+|---|---|---|---|---|
+| `NONE` | `effects()`, `reads`, `writes`, `allocates`, `raises`, `releases(nodrain)` | nothing | nothing; the case guard is the outcome test | the facts and forwarded loads of its declared `writes` |
+| `FRAME` | an `Args` operand, without `runs_python` | a window flush: the dirty homes of the call word's window | nothing | its declared `writes` |
+| `DRAINS` | `releases` without `nodrain` (C only) | nothing | the queue test | its declared `writes` and `Thread.eval_breaker` |
+| `PYTHON` | `runs_python`, `polls`, `switches_frame` | `trace.Flush` of every frame | the queue test, then a `frame.Disturbed` guard per frame | every heap fact, `Head` values, interior borrows |
+
+Every `releases` writes `Thread.eval_breaker`.  The queue test is a load
+and branch of the eval-breaker bit; on failure the trace exits through a
+continuation snapshot, whose exit drains.
+
+- **The window flush.**  The call's callable and operands sit in a window
+  of the innermost frame's slots.  `trace.Flush` with a window lists every
+  home in its snapshot, stores only the homes in the window, and leaves
+  `instr_ptr` alone.  The homes it stores are committed; the others stay
+  dirty.  A `FRAME` call accepts a window flush or a full one, and the verifier
+  refuses the call if its snapshot names a dirty home of the window.
+- **The full flush.**  `trace.Flush` of every frame stores each frame's
+  dirty homes with their owners, through each frame's value, and sets the
+  innermost frame's `instr_ptr`.  A flush stores words only (`STORE`,
+  `DUP` or `KEEP`): the compiler first boxes each dirty unboxed home with
+  its rep's box, as explicit IR that folds and shares, and the home takes
+  the word.  The verifier refuses a flush that stores anything else.  A
+  borrowed word that the facts prove uncounted, such as an inline int a
+  guard established, is stored as it is, since its count is nobody's.
+  Readers of a waiting frame (`f_locals`, tracebacks, `inspect`, the
+  monitoring walk) see coherent homes.  The verifier requires it before a
+  `DRAINS` or `PYTHON` call, with nothing written in between.
+- **After a call into Python.**  The trace tests the queue, as the arm
+  does, then guards `frame.Disturbed` false for each frame whose homes it
+  keeps.  On failure, the trace exits through a continuation snapshot,
+  which finishes the word in the template evaluator and clears the bit.
+  The interpreter then rereads the homes.
+- **Polls.**  No call is followed by a poll.  A call arm's end poll
+  follows only calls that run Python in every arm.  The trace polls at the
+  backedge (`trace.PollGuard`) and at an inlined callee's start.
 
 | Across an opaque call | |
 |---|---|
@@ -2303,10 +2383,10 @@ with real frames, as LuaJIT keeps callee slots in its own stack.
   - `py.Call.Exact` and `py.Call.BoundExact`: the push macro
     (`frame.Allocate`, `obj.InitField`s, `own.TakeRange`) is expanded
     in the trace;
-  - `py.Call.PyGeneral` and `py.CallKw.Plan`: the binder `@push_plan` runs
-    as a leaf that returns the bound frame.  Its result is a `NewFrame`,
+  - `py.Call.PyGeneral` and `py.CallKw.Plan`: the binder `call.PushPlan` runs
+    as an extern that returns the bound frame.  Its result is a `NewFrame`,
     and its failure edge leaves by a continuation;
-  - `py.Call.Init`: `@push_init` pushes two frames, the cleanup shim
+  - `py.Call.Init`: `call.PushInit` pushes two frames, the cleanup shim
     (`_Py_InitCleanup`), which holds the instance, and the initializer.
 
   The other `frame.Enter` sites (`py.CallEx`, `py.GetAttr.Property`,
@@ -2358,24 +2438,28 @@ with real frames, as LuaJIT keeps callee slots in its own stack.
   frames and snapshots keep their shape (§8.3).
 - **Returns.**  An inlined return is `py.Return.Empty`, the arm for a
   frame whose scratch is vacant.  It tests `frame.Unobserved`, flushes
-  the callee's homes, and retires the frame with `@retire_frame_empty`,
-  which closes its slots and pops it.  The result goes to the caller's
-  destination home, and the compiler returns to the caller's level.  The
+  the callee's homes, and retires the frame with `own.RetireFrameEmpty`
+  (`releases(nodrain)`), which closes its slots and pops it.  The result
+  goes to the caller's destination home, and the compiler returns to the
+  caller's level.  The retirement queues the frame's finalizers.  After
+  the deliver, a `frame.FinalizersPending` guard tests the queue and
+  exits at the caller's next word, where the interpreter drains.  The
   general retirement (`py.Return.Ordinary`, live scratch) is refused.
-  Retirement is decided by declared properties, not by a leaf's name.  A
+  Retirement is decided by declared properties, not by an extern's name.  A
   row with a `DeadFrame` operand (`dead_frame` in the op table, generated
   from the declared operand type):
   - is refused at level 0, a return from the root;
-  - is refused if it releases without draining (`releases(nodrain)`: its
-    finalizers wait for a drain inside the return, where no snapshot may
-    sit), runs Python or switches frames;
+  - is refused unless its class is `NONE`: a retirement that runs Python,
+    switches frames or drains inside the return would need a snapshot
+    there.  A `releases(nodrain)` row queues, and the guard after the
+    deliver tests the queue;
   - otherwise flushes, emits the row and pops the level.
 
   The verifier and pass 7 count the frame's committed homes as spent there,
   refuse a dirty owner home of it, and refuse any later op or snapshot
   that names it.  The creation of a `DeadFrame` (`frame.Departed`) is the
   departure mark.  `frame_rule`, `enter_callee` and `retire_level` name no
-  leaf and no thread field, and a test checks it.
+  extern and no thread field, and a test checks it.
 - **Not inlined:**
   - a recursive call, or one past depth 8;
   - generator and coroutine callees, and observed code (`py.ForIter.Gen`,
@@ -2390,10 +2474,12 @@ with real frames, as LuaJIT keeps callee slots in its own stack.
 
 **Flush points.**  `trace.Flush` runs only where something reads the
 frame:
-- before a row that runs Python or polls (`python_row`);
-- before a row that reads its operands from the frame (`frame_args` rows
-  such as `@builtin_fast` and `frame.SelfOperand`);
-- before a retirement whose release may drain the finalizer queue.
+- before a row of class `PYTHON`: a full flush;
+- before a row of class `FRAME`, which reads its operands from the frame
+  (`frame_args` rows such as `call.IsBuiltinFast` and `frame.SelfOperand`):
+  a window flush;
+- before an inlined frame's retirement: a frame flush, of the innermost
+  frame's homes only (window 2).
 
 Heap facts die only by declared writes.  A call that runs no Python and
 reads no frame operands flushes nothing, and a call that runs Python
@@ -2403,7 +2489,7 @@ flushes and kills facts only on that edge.
 - A `py.Call` or `py.CallKw` word whose callee the log entered or ran
   residually, or whose arm has no template, compiles to the block of the
   family's generic arm that calls a native callable
-  (`leaf.call_native`).  A `trace.CStackOk` guard comes first.  The
+  (`call.Native`).  A `trace.CStackOk` guard comes first.  The
   callee's log entries are skipped, and the trace goes on at the caller's
   word after the call.
 - The native call goes through the ordinary vectorcall path, so a Python
@@ -2413,7 +2499,7 @@ flushes and kills facts only on that edge.
   code is already on the recording stack (recursion), when it lies past
   depth 8, or when the log's code table is full.
 - A row that runs Python follows §6.5: `trace.Flush` stores the dirty
-  homes first, which become committed; the drain of the finalizer queue
+  homes first, which become committed; the queue test
   and the `frame.Disturbed` guard follow the call.  A continuation
   snapshot finishes the word in the template evaluator on every edge the
   trace does not follow.  A call that fails retires its sources there.
@@ -2432,10 +2518,10 @@ flushes and kills facts only on that edge.
   inline residually.  When a compile is refused at a call, they retry up to
   4 times with that call residual (`refused_call`).
 
-**Opaque calls.**  Native callables and generic protocols are `call.Leaf`s,
+**Opaque calls.**  Native callables and generic protocols are externs,
 and the Python they run is not recorded.  This includes user operators
 reached through type slots: `a - b` on two `Vector`s runs
-`py.Binary.Generic`, whose leaf calls `__sub__` in a nested activation.
+`py.Binary.Generic`, whose extern calls `__sub__` in a nested activation.
 Operator arms that enter frames in place would fall under the inlining
 rule (§8.3).
 
@@ -2455,13 +2541,13 @@ rule (§8.3).
 | `obj.StoreField F` | not across loads or stores of F, `runs_python`, or snapshots that name F | no | — | facts over F; forwarded loads of F |
 | `obj.Allocate L`, `frame.Allocate` | like a pure op until it escapes | if it never escapes (sinking, §6.8) | — | — |
 | `own.Close` | within the word's `frame.Publish` | if its `own.Dup` pair cancels | the word's point, only if a finalizer was queued | nothing |
-| `call.Leaf` with `runs_python`, a residual call (`leaf.call_native` after `trace.CStackOk`) | never | no | the word's point | heap facts; homes survive |
+| an extern of class `PYTHON`, such as a residual call (`call.Native` after `trace.CStackOk`) | never | no | the word's point | heap facts; homes survive |
 | `trace.PollGuard` | — | — | before the word | — |
 
 **`writes_through`.**  A row's declared writes reach any object unless the
 row writes through one operand.  The generator sets `writes_through` to
 that operand when the row has one `NewFrame` parameter and its declared
-`inits` cover every field the row writes (`leaf.frame_exec_init`).  Its
+`inits` cover every field the row writes (`frame.FrameExecInit`).  Its
 writes then reach only that new frame, so the analyses (WRITES and the
 alias rule) find the object through the operand's root, and a load of
 another object survives the row.  The generator sets it from the
@@ -2470,8 +2556,8 @@ declarations and never infers it.
 The generator checks, for traces:
 - every arm has a template or a declared reason why not;
 - the log contract (§6.3) holds;
-- every primitive has a fold function and a lowering or an out-of-line
-  copy;
+- every extern has a fold function and a lowering or an out-of-line
+  instance;
 - every `frame.Enter` site matches the inlining rule, or is declared not
   inlinable;
 - every post-action edge is labelled.
@@ -2902,6 +2988,17 @@ opaque operator calls, until the operator arms enter frames in place
 
 ### 6.10 Backend
 
+- **Files.**  The backend is split at the target boundary.
+  `pycore_trace_target.h` is the interface.  `trace_backend.c` holds the
+  buffer, labels, fixups, unwind rows, exit sites, phi moves, the call
+  sequence, the lowering and exit loops and `_PyTrace_Compile`.
+  `trace_alloc.c` holds liveness, the scan and parallel moves.
+  `trace_abi.c` holds the ABI classifier.  `trace_x64.c` holds the
+  register file, the SysV and tail tables, the constraint table, the
+  encoder, instruction selection, the prologue, exit stub and handler, and
+  `Patch`.  Pools, preserved sets and argument registers come from the
+  target's tables, and the neutral files name no register
+  ([externs and the call backend](externs-and-call-backend.md)).
 - **Emitter.**  A direct x86-64 emitter, with forward linear-scan
   allocation over the SSA order.  An interval ends at the last use or the
   last snapshot reference.  Doubles go to XMM registers and the rest to
@@ -2915,16 +3012,15 @@ opaque operator calls, until the operator arms enter frames in place
   - The spill frame, with the saved registers, is bounded to one page
     (4,096 bytes).  A trace that needs more is refused, and its recording
     aborts with cause `frame`.
-- **Lowerings.**  The op table marks 78 ops for lowering to `x64`
-  code: the `val` ops, the `arith` ops (the machine-lowered primitives
+- **Lowerings.**  The op table marks 79 ops for lowering to `x64`
+  code: the `val` ops, the `arith` ops (the machine-lowered externs
   of §3.7), `obj.LoadField`,
   `obj.StoreField`, `obj.InitField`, `obj.AddressAt`, `own.Dup`,
-  `own.Close` and the `trace` ops.  273 other rows and primitives are
-  called out of line through a generated copy of their C lowering.  13
-  rows have no copy, and the compiler refuses a loop that needs one:
-  - 7 take a value span, which the compiler does not gather;
-  - 3 are transfer rows;
-  - 3 have a parameter with no C type.
+  `own.Close`, `frame.MarkDeparture` and the `trace` ops.  279 other rows
+  are called out of line, each under its extern's own C symbol and
+  signature.  13 rows have no lowering, and the compiler refuses a loop
+  that needs one: rows that take a value span, which the compiler does not
+  gather, transfer rows, and rows with a parameter that has no C type.
 
   Each machine lowering is tested against the op's C lowering on
   generated values.
@@ -2936,49 +3032,127 @@ opaque operator calls, until the operator arms enter frames in place
   requirements).  The IR holds `_PyTraceDep {at, by, want}` records beside
   `elided`, which the rewriter remaps like it, and pass 7 proves them
   (§3.2).
-- **Out-of-line copies.**  A copy is a SysV function of the row's C
-  parameters that makes the row's C call and returns `{case, payload}`
-  (`_PyTraceRet`, in rax:rdx).  The generator states one convention per
-  kind of operand or result:
-  - a struct operand or payload (a `Recipe<S>`, `_PyRopItems`) passes by
-    pointer to a `trace.Slot`, bytes in the trace's machine frame.  A
-    struct payload is written to the slot, the payload word is the slot's
-    address, and a feedback load of a recipe held in a slot becomes an
-    `obj.LoadField`;
-  - a second payload word goes to an 8-byte out slot, which the compiler
-    loads before the word's later edges, so continuations capture it;
-  - a span that holds its container is a case after the declared ones,
-    and the hold is closed after the publish;
-  - a `Name` is a `PyObject *` read from the code's names, and a `Site`
-    is a `_PyInstr *`.
+- **Call layouts.**  The generator writes each called row's C signature
+  into the op table as a `_PyTraceCSig`: up to 8 arguments, each an
+  integer (with width and sign), a pointer, a double or an aggregate by
+  value (its size and which eightbytes hold only doubles), and a result of
+  0 to 3 words.  `_PyTraceAbi_Classify` (`trace_abi.c`) turns a signature
+  and the target's ABI tables into a `_PyTraceCallLayout` by the SysV
+  rules:
+  - an integer or pointer takes the next integer argument register, a
+    double the next XMM register, and either goes to the next 8-byte slot
+    of the outgoing area when its class has none left;
+  - an aggregate of at most 16 bytes takes registers, one part per
+    eightbyte by class, when both classes have the registers it needs;
+    otherwise the whole aggregate goes to the outgoing area, and later
+    scalars may still use registers;
+  - an aggregate over 16 bytes goes to the outgoing area;
+  - a result of one or two parts returns in the result registers of its
+    classes; a result of three words is written to memory through a hidden
+    pointer in the first integer argument register.
 
-  The copies are `Py_NO_INLINE`.  Machine code calls a copy directly.
+  Each part is a register or a slot of the outgoing area
+  (`_PyTRACE_LOC_ARG`).  The layout gives the stack bytes, rounded to the
+  stack alignment.
+- **One call sequence.**  `_PyTraceCodegen_Call` is the one place that
+  emits a call: the rows, the unfollowed case's `_PyTrace_DropPayload`, the
+  exit handler's `_PyTrace_Exit`, the cold close's `_PyTrace_Dealloc` and
+  the `Py_REF_DEBUG` ref helpers.  It takes a signature and one source per
+  argument (a value's location, an immediate, a stack word or a stack
+  address) and works in order:
+  1. classify the call;
+  2. store the stack arguments, copying an aggregate's words from its
+     address, and stage the register eightbytes of aggregates after them,
+     so no register source is lost;
+  3. move the register arguments that come from values, as one parallel
+     move;
+  4. load the register arguments that read no register (immediates, stack
+     words and addresses, staged eightbytes);
+  5. call.
+
+  The outgoing area is the bottom of the trace's frame, sized by one
+  linear pre-pass over the called ops.  The frame above it holds the
+  tstate, frame and exit number, the spill slots, the **result area**, the
+  struct slots and the exit state.  The target's `Call` emits a direct
+  rel32 call.  Code memory is placed within rel32 reach of libpython's
+  text, where every call target is; placement refuses a trace whose call
+  does not reach (`place()`).  There is no PLT path.
+- **Direct calls and their outcomes.**  A called row passes its operands
+  in the extern's own C types: a scalar or word in its class, a recipe as
+  an aggregate by value, in memory.  The out parameter comes last: the
+  op's IR out slot when the trace reads that memory later, otherwise the
+  result area.  A memory result takes the result area's address as the
+  hidden argument.  The result area is a region of the frame that the
+  backend owns.  Words 0 to 2 receive an out parameter or a memory
+  result; word 0 also keeps a slot row's out-slot address across the call;
+  words 3 and 4 save the honesty scope in assert builds, which the call
+  sequence stores inline through `r11`.
+
+  What a call leaves is a set of numbered parts: R0 and R1 (the result
+  registers), M0 to M2 (the result area's words) and SLOT (the IR out
+  slot's address).  Each case's outcome is data in the op table
+  (`_PyTraceCOutcome`): up to two tests of parts, each at the C width and
+  sign (true, false, null, nonnull, zero, the sign tests, or the part
+  equals the case's index), and a payload part.  The generator writes them
+  from the convention.  A narrow result is tested at its width and
+  extended once where it is kept.  A `case_payload` convention has the C
+  function return `{int64_t index; T payload;}`, as `arith.FloatPower`
+  does.  One decoder, `_PyTrace_CallOutcome`, serves the unfollowed
+  owner's drop, a continuation exit after a call and the evaluation
+  adapters.  The backend emits only the tests of the followed case.
+
   The folder and the evaluation mode, which run a row from C, call it
-  through the row's **evaluation adapter**, named by the op table's
-  `eval` field.  An adapter has one signature,
-  `_PyTraceRet (const uint64_t *args)`.  It converts operand k to the
-  copy's parameter type and calls the copy with its real signature:
-  - an integer by cast;
-  - a pointer through `uintptr_t`;
-  - a double from its bits;
-  - a PyValue or borrow by its word;
-  - a struct as the slot's address;
-  - an out slot as the last operand.
+  through the row's **evaluation adapter** `_PyTraceEval_N`, named by the
+  op table's `eval` field.  An adapter takes the operand words, converts
+  each to the extern's parameter type (an integer by cast, a pointer
+  through `uintptr_t`, a double from its bits, a struct as the slot's
+  address, an out slot as the last operand), calls the extern and writes
+  the parts.  So no C code calls a function through an incompatible
+  function type.  The 10 rows with more than six integer arguments are
+  callable, and no loop compiles with one yet (#802):
+  `own.RetireSources` has no lowering and refuses the supers' paths; the
+  `f(*a)` recorder aborts at `py.CallEx.Py`; and `len(*t)` refuses on
+  `py.CallEx.NonPy`'s unsettled `^Prepared` edge.
+- **Register manager.**  Allocation reads a constraint table, a row per
+  machine op in `trace_x64.c` (a missing row refuses the trace):
+  - the operands' need: in a register, or any location;
+  - whether the result may take operand 0's register when it ends there;
+  - flags: the op writes the phis' registers (`trace.Loop`), or calls C
+    in this build (`own.Dup` and `own.Close` under `Py_REF_DEBUG`);
+  - the fixed registers it clobbers per class.
 
-  So no C code calls a function through an incompatible function type.
-  The evaluation mode refuses rows with more than 6 integer or 8 double
-  operands (`super_lookup*`, `super_method*`, `push_python_ex`,
-  `call_native_observed_ex`): it has not run them.
-- **Calls.**  `call.Leaf` uses the SysV convention with a direct rel32
-  call.  Code memory is placed within rel32 reach of libpython's text,
-  where every call target is; placement refuses a trace whose call does
-  not reach (`place()`).  There is no PLT path.
+  An assert build checks each lowering: every register the encoder wrote
+  must be scratch, a declared clobber, the result, the phis' or, for a
+  call, caller-saved.
+  - **Constants.**  A `trace.Const` has no interval, register or slot.
+    Its location is an index into the trace's constant table.  A GPR use
+    is an immediate where the lowering takes one, else a load.  An FPR use
+    is a `movsd` from a RIP-relative pool after the exits.  Exits read the
+    table through `trace->consts`.
+  - **Values that cross calls.**  A value that crosses a call takes a free
+    callee-saved register if there is one.  Otherwise it is split: its
+    slot is stored once, at its definition, and a register holds it over
+    each call-free segment of its uses (a **hold**), loaded from the slot
+    before its first use there.  A hold never evicts another interval and
+    never crosses a call, a loop header or a backedge.  Call arguments,
+    phi arguments and snapshot references read the slot, so an exit sees
+    the current value in its slot.
+  - **Fixed registers.**  Prefix counts of the clobbers of `rax`, `rcx`
+    and `rdx` decide where a value may live.  `idiv` and variable shifts
+    then use those registers directly, with no `push` or `xchg`.
+  - **Hints.**  Three hints guide the scan, never evicting: a call's
+    result takes its result register, a value that ends as call argument
+    i takes argument i's register, and a result with no snapshot may take
+    operand 0's register.
+  - **Cost.**  Liveness, the hold pre-pass, the prefix counts and the
+    hints are each one linear walk, and a position's work is bounded by
+    the register count and the holds that start there.
+  - Known gap: a use that reads the slot in place, then a use that needs
+    a register, reload one split value twice (nbody has one).
 - **Unwind rows** name callee-saved registers by hardware number, which
-  equals the DWARF column for rbx and r12-r15 only.  The `push` inside the
-  `idiv` and variable-shift lowerings has no CFI row, so an unwinder is 8
-  bytes off for those few instructions.  The call-backend split
-  ([externs and the call backend](externs-and-call-backend.md)) takes DWARF columns from the register file and gives
-  every stack adjustment a row.
+  equals the DWARF column for rbx and r12-r15 only.  The register file
+  gives the DWARF column of each register, and every stack adjustment has
+  a row.
 - **Entry and exit.**  A trace is entered by a tail call from a baseline
   backedge copy.  Its prologue reserves a spill area, recorded in its
   FDE.  It leaves only through exit stubs, links and side traces, each
@@ -3124,18 +3298,18 @@ place.  The next steps follow.
 | 2 | **The remaining refusals** | The loops the compiler refuses, by cause: `Binary.Generic` with object operands (no candidate admits); case trails for the branches that no log fact, edge or contract settles (`val.Present`, `val.OwnerPresent`, `ManagedDict == 0` in `py.AttrWrite.Instance`), bounded so that the log stays short; a row that logs `GetItemCached` by a deciding row, so that `GetItemFrameReady` admits; a list-subclass index candidate (`GetItem.Getitem` in deltablue's `projection_test`); a `Type.version` guard in place of re-running the versioned leaves of §3.2; value spans; loops inside inlined callees. | M (Opus) | — | the call-carrying loops still refused (deltablue, richards, logging) |
 | 3 | **More frame entries** | The other `frame.Enter` sites inline (`py.GetAttr.Property`, `py.GetItem.Getitem`, `py.ForIter.Generic`, `py.CallEx`), the general retirement (`py.Return.Ordinary`) is compiled, and exits inside inlined frames grow side traces. | M-L (Opus) | 2 for `GetItem.Getitem` | calls through properties, `__getitem__` and iterators |
 | 4 | **Compiled side-trace transfer** | A compiled transfer from a parent exit to its side trace replaces `link_step` and the trip through memory.  A linked transition costs about as many instructions as an exit to the baseline copy. | M (Opus) | — | gains on branchy loops |
-| 5 | **Keyword-call names** | The names of a `py.CallKw` site become a constant of the word, so a trace sees them.  The generator places a trailing constant, and the readers of the call word's length follow.  Plan sites inline without it, since `@push_plan` binds the names. | M (Sonnet) | — | keyword calls at non-plan sites |
+| 5 | **Keyword-call names** | The names of a `py.CallKw` site become a constant of the word, so a trace sees them.  The generator places a trailing constant, and the readers of the call word's length follow.  Plan sites inline without it, since `call.PushPlan` binds the names. | M (Sonnet) | — | keyword calls at non-plan sites |
 | 6 | **Pass 7's slow path** | The verifier's fallback over held owners and homes is quadratic.  It becomes an analysis query. | S (Opus) | — | the cost rule holds for every path |
 | 7 | **Rules generated from the `.rop`** | The classes of pure and test rows that the rules read come from the facts declared in `.rop`, in place of hand-written classes over the op table. | M (Sonnet, Opus review) | — | new rows get rules without edits |
 | 8 | **Heap dead-store elimination and narrowing** | Elimination of stores that no exit, call or finalizer can observe, which §6.7 keeps; then range analysis and overflow-check removal.  Each is a pass in the registry (§6.8). | M each (Opus) | — | gains on integer and object-writing loops |
 | 9 | **Closing at another loop's trace** | A recording that reaches the header of another loop with a trace closes with a link to it.  A side recording from the exit of a module-level loop ends where its code leaves the loop's region, not at the length cap. | S-M (Sonnet) | — | traces that cross loops; no long recordings after a loop ends |
-| 10 | **Externs and the call backend** | One `extern` form for native functions with typed C signatures; effects decide what a call materializes; direct typed calls; the backend split into target-neutral allocation, an ABI layer and the x86-64 target; a register manager that keeps doubles in registers across calls; bindings for builtins.  Design: [externs and the call backend](externs-and-call-backend.md). | L (8 steps) | — | cheap native calls; `len`, `isinstance`, `abs`, `min`, `max` in traces; later `math` and extension modules |
+| 10 | **Externs and the call backend** | Bindings for builtins, on the one `extern` form, the effect-driven re-entry classes, direct typed calls, the split backend and the register manager.  Open: the ten rows over six integer arguments compile in no loop (#802: `own.RetireSources` has no lowering, the `py.CallEx.Py` recorder aborts, `py.CallEx.NonPy`'s `^Prepared` edge is unsettled); `Frame` and `Thread` handles are not const in prototypes; honesty scopes do not check the baseline's stencils; one split value is reloaded twice when a slot-reading use precedes a register use (nbody).  Design: [externs and the call backend](externs-and-call-backend.md). | L (step 8 remains) | — | cheap native calls; `len`, `isinstance`, `abs`, `min`, `max` in traces; later `math` and extension modules |
 | 11 | **The NaN edge in place** | `arith.BoxFloat` cannot fail, so the cold NaN edge of a float result compiles in place of an exit: the result is the immortal float, and the trace goes on. | S (Sonnet) | — | no exit on a NaN result |
 | 12 | **`val.DoubleWord` as the full conversion** | `val.DoubleWord` takes any double, a NaN included, and lowers to the two-way box; `val.FloatWord` and the pass `nan` (§6.8) fold into it. | S-M (Opus) | 11 | one box form for doubles |
 
 ### 8.2 Remaining helpers
 
-About 45 helpers still run as C leaves, because they wait for constructs
+About 45 helpers still run as C externs, because they wait for constructs
 that the DSL lacks.  Each becomes a macro over layouts when its construct
 lands, with its C removed and the dynamic-instruction delta recorded.
 They leave the C one by one as their constructs land.
@@ -3175,13 +3349,13 @@ large.
 |---|---|---|---|
 | nbody | 0.3-0.6 | float arithmetic on inline words in registers; inner loops in a trace tree | peeling, register links |
 | spectral_norm | 0.4-0.7 | one inlined exact call per iteration, inline numbers | virtual frames |
-| fannkuch | 0.7-0.9 | list loops; slicing stays leaf calls | invariant `List.*` loads hoisted |
-| float | 0.7-0.9 | all three loops trace with `py.Call.Init` inlined; `sin`, `cos` and `sqrt` are leaf calls | allocation sinking of the Points |
+| fannkuch | 0.7-0.9 | list loops; slicing stays extern calls | invariant `List.*` loads hoisted |
+| float | 0.7-0.9 | all three loops trace with `py.Call.Init` inlined; `sin`, `cos` and `sqrt` are extern calls | allocation sinking of the Points |
 | richards | 0.75-0.95 | 4 Python starts and 10 branches per iteration; homes survive its calls | watchers, peeling |
 | deltablue | 0.85-1.0 | short loop bodies with calls | virtual frames |
 | go | 0.85-1.0 | branchy (16% of branch events at biased sites); recursion and generic entries traced through residual calls and inlining | register links, peeling |
 | raytrace, chaos | 0.95-1.05 | method-call temporaries visible but allocated; operator dunders opaque (raytrace 0.24 of samples, chaos 0.05) | operator arms in place, then allocation sinking: the main gain |
-| deepcopy variants | 0.9-1.0 | generic entries inlined; time mostly in dict and copy leaves | — |
+| deepcopy variants | 0.9-1.0 | generic entries inlined; time mostly in dict and copy externs | — |
 | xml_etree_generate, xml_etree_process | 0.95-1.05 | the serializer's loop traced; its recursion residual | recursion unrolling |
 | json, logging, pickle, xml parse and iterparse | 0.95-1.0 | the traced loops call C for most of the work | — |
 | generators, coroutines, nqueens, comprehensions | 1.0 (nqueens and comprehensions to 0.9 on their other loops) | generator frames are not traced | generator transfers |
@@ -3191,7 +3365,7 @@ The runtime-model items cost the normal path little:
 - **Removing the anchors** saves up to about 2% on call-heavy kernels
   (Appendix A.4).
 - **The finalizer queue** adds one load and branch per `runs_python`
-  leaf call: about 0.06-0.17% of instructions on richards, go and chaos,
+  extern call: about 0.06-0.17% of instructions on richards, go and chaos,
   offset where the same arms lose their `frame.RedirectStatus` check.
 
 ### 9.2 Risks
@@ -3363,11 +3537,11 @@ full suite run with the queue.
 
 Method: every raise exit (`cf.Raise`) in `Python/register_ops/*.rop` traced
 back through its block to the row whose error edge feeds it.  An edge is
-allocation-only when that row's only failure is allocation (`@box_i64`,
-`@build_tuple`, ...); a raise point is allocation-only when every edge
-into it is; an arm when every raise edge it has is.  `@concat_text`
+allocation-only when that row's only failure is allocation (`arith.BoxI64`,
+`obj.BuildTuple`, ...); a raise point is allocation-only when every edge
+into it is; an arm when every raise edge it has is.  `arith.ConcatText`
 counts as allocation-only although its allocation is size-dependent.
-Poll errors (`@end_poll` 19 edges, `@poll` 6) are signals, so semantic.
+Poll errors (`frame.EndPoll` 19 edges, `frame.Poll` 6) are signals, so semantic.
 Injected-failure tests: `rg -l 'set_nomemory|inject_memory_error'
 Lib/test` finds 28 tests in 23 files.
 
@@ -3375,10 +3549,10 @@ Lib/test` finds 28 tests in 23 files.
 
 Method: every helper row read with its C body, one or two
 levels of callees.  A helper is visible when its body is loads, tests and
-stores over runtime-owned layouts with at most a bounded loop; it stays a
-leaf when it enters hash tables, string building, generic protocols, or
+stores over runtime-owned layouts with at most a bounded loop; it stays an
+extern when it enters hash tables, string building, generic protocols, or
 more than about 60 lines.  The boundary rows are judgement calls; the
-totals (141 visible, 159 leaves) are good to about ±10.
+totals (141 visible, 159 externs) are good to about ±10.
 
 ## Appendix B. Prior art
 

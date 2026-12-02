@@ -1,18 +1,23 @@
-# Packaging tools for the private RC ABI
+# Packaging tools for the private ABI
 
-The RC runtime keeps CPython's interpreter identity and uses private
-`boilrc1-` extension suffixes. Its compiled extensions are not upstream CPython
-or stable-ABI binaries. The bundled downstream pip and setuptools wheels teach
-their actual tag producers and pip installer route about that boundary.
+The runtime keeps CPython's interpreter identity and uses private extension
+suffixes. Its compiled extensions are not upstream CPython or stable-ABI
+binaries. The bundled pip and setuptools wheels carry a tag policy that
+teaches their tag producers and pip's installer route about that boundary.
 
 Supported ABI tags come only from the runtime's own loader suffixes, after
 checking SOABI and EXT_SUFFIX consistency. Debug can accept its loader's
 declared release alternative. Pure Python `none` tags remain supported.
 Ordinary CPython/PyPy ordered tag behavior and the explicit public
-`cpython_tags()` API are unchanged. On this private runtime, pip's explicit
+`cpython_tags()` API are unchanged. On this runtime, pip's explicit
 version/platform/implementation/ABI target overrides are unsupported and raise
 an error. Other SDK/build-tool versions need separately reviewed profiles;
 these two wheels do not qualify historical port binaries or upstream abi3.
+
+Known gap: the policy in the bundled wheels names the `boilrc1-` suffix.
+The runtime's SOABI is `boilvalrc3-`
+(`Lib/test/test_rc_runtime.py`). Regenerate the wheels with the tool when
+ports resume.
 
 ## Reproduce the downstream wheels
 
@@ -54,7 +59,7 @@ Accepted downstream archive SHA256 values are
 (pip) and `93db1553711fa6ae2723e19c467906b306a5e1d1e20287f8f934da5f19fb110a`
 (setuptools). Their retained upstream filenames and versions do not imply
 upstream content identity. Build recipes and SDK caches must bind these content
-hashes and their actual RC ABI identity.
+hashes and their actual ABI identity.
 
 ## Host checks and native boundary
 

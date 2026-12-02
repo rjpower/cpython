@@ -368,8 +368,9 @@ exit_cont(_PyTraceCodegen *c, const _PyTraceSnap *s, _PyTraceExitInfo *x)
 
 /* The kind of the word an exit at instruction at writes for v (home_word()
  * in trace_exit.c): what a side trace from the exit knows of the home at its
- * start.  A double is not NaN (the verifier proves it), so its word is an
- * inline float; an immortal kind includes NULL. */
+ * start.  A double's word is an inline float where it is not NaN; a NaN's is
+ * an immortal float, so a double that may be NaN gives no kind.  An immortal
+ * kind includes NULL. */
 static uint8_t
 written_kind(_PyTraceCodegen *c, _PyTraceRef v, uint32_t at)
 {
@@ -377,7 +378,8 @@ written_kind(_PyTraceCodegen *c, _PyTraceRef v, uint32_t at)
         case _PyTRACE_REP_SCALED:
             return _PyTRACE_KIND_INT;
         case _PyTRACE_REP_F64:
-            return _PyTRACE_KIND_FLOAT;
+            return _PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN), at)
+                   ? _PyTRACE_KIND_FLOAT : _PyTRACE_KIND_ANY;
         case _PyTRACE_REP_SIZE:
             return _PyTRACE_KIND_INDEX;
         case _PyTRACE_REP_BOOL:

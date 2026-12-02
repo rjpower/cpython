@@ -1,6 +1,6 @@
 """Find object types that hold references a tracing collector cannot see.
 
-The tracing collector (note 06, step 4; Python/gc_verify.c) follows
+The tracing collector (Python/gc_verify.c) follows
 tp_traverse, so a type whose instances hold object pointers must have one,
 whether or not it is a GC type, and it must visit every reference the
 instance owns.  This tool parses the C sources and reports:

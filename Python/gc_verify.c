@@ -1,6 +1,6 @@
 /* The mark phase of the tracing collector, run as a verifier.
 
-   Reference counting still owns memory (note 06, step 4).  After a full
+   Reference counting still owns memory.  After a full
    collection, the verifier marks everything reachable from the roots and
    then walks every allocated object: an object with a nonzero, mortal
    reference count that was not marked is a "hole", a reference that a

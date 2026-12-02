@@ -12,7 +12,7 @@ extern "C" {
 #include <string.h>               // memcpy()
 
 /* The mark phase of the tracing collector, run as a verifier under
- * reference counting (note 06, step 4).  After a full collection it marks
+ * reference counting.  After a full collection it marks
  * everything reachable from the roots, then reports every object with a
  * nonzero, mortal reference count that it did not reach: a "hole", a
  * reference that the tracing collector of step 5 would miss.  Nothing is

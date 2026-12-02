@@ -538,7 +538,7 @@ PyAPI_FUNC(PyValue) _PyValue_BoxInlineValue(PyValueBorrow ref _PyBox_AT_PARAM);
 #define _PyValue_BoxInlineValue(V0) (_PyValue_BoxInlineValue)( \
         PyValue_Borrow(V0) _PyBox_AT_ARG(_PyBox_CORE(BOX_SITE_UNATTRIBUTED)))
 
-/* Value identity (boil/design/02-tagged-values.md, section 3)
+/* Value identity
 
    An exact int that fits in int51, or an exact float other than NaN, is
    held inline in every home (frame slot, container element, field, cell,

@@ -539,8 +539,7 @@ void* _PyObject_Realloc(void *ctx, void *ptr, size_t size);
 #  define PYOBJ_ALLOC MALLOC_ALLOC
 #elif defined(WITH_MIMALLOC)
 // The tracing collector needs every object in a mimalloc heap, where it can
-// enumerate the objects and resolve an address to its block (note 06,
-// section 3.4), so mimalloc is the default.  pymalloc can still be selected
+// enumerate the objects and resolve an address to its block, so mimalloc is the default.  pymalloc can still be selected
 // at runtime.
 #  define PYRAW_ALLOC MIMALLOC_RAWALLOC
 #  define PYMEM_ALLOC MIMALLOC_ALLOC

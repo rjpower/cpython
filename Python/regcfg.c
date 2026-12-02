@@ -1,4 +1,4 @@
-/* The register CFG (boil/design/07-compiler-passes.md): conversion from
+/* The register CFG (InternalDocs/compiler.md): conversion from
  * stack instructions, liveness, compaction and the verifier.  The passes
  * are in Python/regcfg_passes.c; Include/internal/pycore_regcfg.h
  * describes the representation.
@@ -4927,8 +4927,8 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
  * is defined on every path, windows hold temporaries, and only canonical
  * temporaries cross region boundaries.  It checks folded loads against the
  * instruction contract at every stage.  After compaction it checks the
- * slots: windows are consecutive, and the two constraints of note 06
- * section 12 hold. */
+ * slots: windows are consecutive, and an exception edge finds or
+ * releases every live temporary. */
 
 static int
 verify_error(const char *after, const _PyRegOp *op, const char *what)
@@ -5306,7 +5306,7 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
         err = verify_owners(cfg, after);
     }
     if (err == SUCCESS && physical) {
-        // The constraints of note 06 section 12, op by op
+        // An exception edge finds or releases every live temporary, op by op
         for (int b = 0; b < cfg->nblocks && err == SUCCESS; b++) {
             _PyRegBlock *blk = &cfg->blocks[b];
             if (!blk->reachable) {

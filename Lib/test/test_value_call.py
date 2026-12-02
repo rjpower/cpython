@@ -311,7 +311,7 @@ class KeywordMessageTests(unittest.TestCase):
                 self.check_rejects(func)
         self.check_rejects(vc_one, 1)
 
-    def test_reviewer_reproducers(self):
+    def test_library_functions(self):
         import _io
         import _struct
         import math

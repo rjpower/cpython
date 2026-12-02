@@ -1,6 +1,5 @@
 /* The executing copies of code objects, and the decoding of IR words.  See
- * boil/design/06-architecture-v2.md, section 2, and
- * Include/internal/pycore_ir.h.
+ * InternalDocs/interpreter.md and Include/internal/pycore_ir.h.
  *
  * The compiler emits the words (Python/assemble.c).  A code object keeps
  * them, with its feedback table, as it was created; the first call copies

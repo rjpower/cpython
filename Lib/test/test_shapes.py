@@ -1,6 +1,6 @@
 """Shapes: per-type hidden classes for instances with inline values.
 
-Built with --with-shapes; see boil/design/04-shapes.md.
+Built with --with-shapes.
 """
 
 from test.support import ir_dis as dis

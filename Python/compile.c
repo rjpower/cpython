@@ -216,7 +216,7 @@ compiler_unit_free(struct compiler_unit *u)
 /* The capsules on c_stack hold the units of the enclosing scopes, which are
    PyMem blocks that no traverse function reaches.  The capsule visits the
    unit's objects, so that a collection while a nested scope is compiled sees
-   them (note 06, section 14.5). */
+   them. */
 static int
 compiler_unit_capsule_traverse(PyObject *capsule, visitproc visit, void *arg)
 {

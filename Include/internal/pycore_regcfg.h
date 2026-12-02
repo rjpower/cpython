@@ -77,7 +77,7 @@ _PyStack_Extent(_PyStackExtent e, int oparg)
     }
 }
 
-/* The register CFG (boil/design/07-compiler-passes.md).
+/* The register CFG (InternalDocs/compiler.md).
  *
  * The flowgraph optimiser (Python/flowgraph.c) hands its basic blocks of
  * stack instructions to Python/regcfg.c, which converts each instruction

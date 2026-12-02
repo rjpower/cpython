@@ -1735,8 +1735,8 @@ build):
 
 Inline numbers need no boxing pass.  A compiled loop keeps ints, doubles
 and indexes unboxed, in registers, across the backedge (§6.8), and boxes
-only at exits and leaf calls.  A double reaches a home only when it is
-known not to be NaN, which `FloatWord`'s hit guard proves (§6.5).
+only at exits and leaf calls.  A double is checked for NaN only where it
+becomes a word; an exit boxes a NaN home (§6.5).
 
 ### 4.7 Ownership states in compiled code
 
@@ -2170,10 +2170,20 @@ That is an extension (§8.3).
 - **Unboxed values own nothing.**  The word an unboxed restore builds is
   inline and uncounted, and it becomes the slot's with no count taken.  A
   `SCALED` value fits an inline int by its domain.  A `SIZE` value lies in
-  `val.TagIndex`'s range, -1 to 2^47 - 1.  A double reaches a home only
-  with `NotNaN`, which `FloatWord`'s hit guard proves.  When the guard
-  fails, the trace exits before the word, and the interpreter re-runs the
-  word and boxes the NaN: a checked cold path, never a silent wrap.
+  `val.TagIndex`'s range, -1 to 2^47 - 1.  A double in a CONT or RAISE
+  home is `NotNaN`, which `FloatWord`'s hit guard proves.  A double in a
+  BEFORE or AT home may be NaN: the pass `nan` keeps the check only where
+  a double becomes a word, and the exit's `DOUBLE` restore boxes a NaN
+  with `PyValue_FromDouble`, as `leaf.box_float` does.
+  - **Known limit: a NaN box that fails at an exit.**  The box is an
+    allocation.  When it fails, the exit raises MemoryError at the word,
+    which has not begun, and leaves that home's slot NULL.  The old owner
+    cannot be put back: the trace closed it when it wrote the home, and
+    the interpreter would have stored the NaN there.  A handler in the
+    same frame that catches the MemoryError and then reads that local
+    through an unchecked load reads NULL and crashes.  This needs an
+    out-of-memory failure at an exit that holds a NaN.  It is to be
+    removed (§8.1, item 11): an exit must never allocate.
 - Only homes the trace has written are listed.  LuaJIT likewise records
   only modified slots *(memory)*.
   - A home is **dirty** from the trace's write until a `trace.Flush`
@@ -3006,6 +3016,7 @@ place.  The next steps follow.
 | 8 | **Heap dead-store elimination and narrowing** | Elimination of stores that no exit, call or finalizer can observe, which §6.7 keeps; then range analysis and overflow-check removal.  Each is a pass in the registry (§6.8). | M each (Opus) | — | gains on integer and object-writing loops |
 | 9 | **Closing at another loop's trace** | A recording that reaches the header of another loop with a trace closes with a link to it.  A side recording from the exit of a module-level loop ends where its code leaves the loop's region, not at the length cap. | S-M (Sonnet) | — | traces that cross loops; no long recordings after a loop ends |
 | 10 | **Externs and the call backend** | One `extern` form for native functions with typed C signatures; effects decide what a call materializes; direct typed calls; the backend split into target-neutral allocation, an ABI layer and the x86-64 target; a register manager that keeps doubles in registers across calls; bindings for builtins.  Design: [externs and the call backend](externs-and-call-backend.md). | L (8 steps) | — | cheap native calls; `len`, `isinstance`, `abs`, `min`, `max` in traces; later `math` and extension modules |
+| 11 | **Exits that never allocate** | A NaN result boxes to one of two immortal float objects, positive and negative quiet NaN, in every tier: the interpreter's float arithmetic and the exit's `DOUBLE` restore share the one conversion.  The sign stays; a NaN payload other than the default one becomes the default (an incidental behaviour).  Then no exit allocates, and the MemoryError of §6.5's known limit cannot happen.  An inline NaN encoding in the unused NaN images of the value encoding is the alternative; it changes the encoding and its identity rules for the same effect. | S-M (Opus) | — | no crash path at exits; NaN results cost no allocation |
 
 ### 8.2 Remaining helpers
 
@@ -3068,6 +3079,7 @@ The runtime-model items cost the normal path little:
 | The log cannot settle a case | the generator check reports it per arm | case trails, or `cold` |
 | Ownership errors at exits | the snapshot rules of §6.5 | the IR verifier, the `exits` and `deopt` modes, refleak runs |
 | Residual calls cost more than measured, or recurse deep on the C stack | about 430 extra instructions measured | the C-stack guard; inlining (§6.6) |
+| A NaN box fails at an exit (§6.5) | an out-of-memory failure at an exit holding a NaN leaves a home NULL; an unchecked read of it crashes | §8.1 item 11: NaN results box to immortal objects, so exits never allocate |
 | Real-frame inlining costs too much on call-heavy loops | an interpreted call and return costs about 249 instructions | measure the inlined call; virtual frames |
 
 ### 9.3 What to measure first

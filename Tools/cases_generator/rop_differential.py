@@ -375,7 +375,7 @@ class Harness:
 
     def run_template(self, case: Case) -> Result:
         """The case with the word run by its arm's trace template, in the
-        evaluation mode (Python/trace_compile.c), then by the build from
+        evaluation mode (Python/trace_eval.c), then by the build from
         where the template left it: the same exits and homes as run_build's
         when the template states the arm.  A guard that fails leaves the
         word to the build; a word the template cannot run ends in the exit

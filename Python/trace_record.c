@@ -400,7 +400,7 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
     _PyCodeExec *exec = _PyCode_GetExec(callee);
     int marked = on && exec != NULL && (exec->trace_flags & _PyTRACE_F_RESIDUAL);
     /* A call that the log compiler inlines: one level entered from a word
-     * whose arm it inlines, within the depth, not recursive, not marked.
+     * whose arm declares `inlines`, within the depth, not recursive, not marked.
      * In the default mode any other call into Python code ends the
      * recording: it would run as a residual call, a nested activation of
      * the evaluator, dearer than the interpreter's own frame push
@@ -412,7 +412,8 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
     int init = levels == 2 &&
                _PyFrame_GetCode(frame->previous) == (PyCodeObject *)&_Py_InitCleanup;
     int inlinable = (levels == 1 || init) && rec->log.nentries > 0 &&
-                    _PyTrace_InlinesCall(rec->log.entries[rec->log.nentries - 1].arm) &&
+                    _PyRop_Arms[rec->log.entries[rec->log.nentries - 1].arm -
+                                ROP_FIRST_HANDLER].inlines &&
                     !recursive && !marked && d + levels <= _PyTrace_MAX_DEPTH;
     if (on && !inlinable) {
         return _PyTrace_ABORT_CALL;

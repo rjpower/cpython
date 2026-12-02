@@ -987,7 +987,7 @@ extern frame.LeaveActivation(%t: Thread, %f: Frame)
 
 // Arms
 
-arm py.Call.Exact split
+arm py.Call.Exact split inlines
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback(read(entry.func_version), read(entry.callee))
   exits(enter, miss)
@@ -1010,7 +1010,7 @@ arm py.Call.Exact split
   frame.Enter %c resume py.Call.Returned
 }
 
-arm py.Call.BoundExact split
+arm py.Call.BoundExact split inlines
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback(read(entry.func_version), read(entry.callee))
   exits(enter, miss)
@@ -1034,7 +1034,7 @@ arm py.Call.BoundExact split
   frame.Enter %c resume py.Call.Returned
 }
 
-arm py.Call.Init split
+arm py.Call.Init split inlines
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.type_version))
   exits(enter, raise, miss)
@@ -1660,7 +1660,7 @@ macro fb.AdaptBeforeUseCallKw(%f: Fb<Call>, fn: Src, a: Args)
 
 // A function of the default call: the site's plan places the keywords, and
 // a call that the plan does not fit binds generally, as the old CALL_KW_PY did
-arm py.CallKw.Plan split
+arm py.CallKw.Plan split inlines
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.func_version), read(entry.plan))
   exits(enter, raise, miss)
@@ -1681,7 +1681,7 @@ arm py.CallKw.Plan split
 // CALL_PY_GENERAL: a function whose arguments the exact arms do not take
 // (defaults, *args, **kwargs, keyword-only parameters), bound by the site's
 // plan; a call that the plan does not fit binds generally
-arm py.Call.PyGeneral split
+arm py.Call.PyGeneral split inlines
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.func_version), read(entry.plan))
   exits(enter, raise, miss)

@@ -1,4 +1,4 @@
-/* The arms' templates, shared by the log compiler (Python/trace_compile.c)
+/* The arms' templates, shared by the log compiler (Python/trace_expand.c)
    and its evaluation mode (Python/trace_eval.c).
 
    Python/generated_trace_templates.h declares the tables; the file that

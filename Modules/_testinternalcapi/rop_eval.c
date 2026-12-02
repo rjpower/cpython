@@ -451,7 +451,7 @@ rop_run(PyObject *Py_UNUSED(module), PyObject *args)
 }
 
 #if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
-/* The template's evaluation mode runs word 0 (Python/trace_compile.c); the
+/* The template's evaluation mode runs word 0 (Python/trace_eval.c); the
  * evaluator goes on where it left, or runs the generic arm on the word */
 static int
 template_step(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyCodeExec *copy,

@@ -919,8 +919,9 @@ macro frame.Relink(%t: Thread, %f: Frame, %h: Head)
         # Its rules for a call's push, enter and return are bookkeeping: they
         # name ops by declared properties and fields, never a row, and write
         # no thread field (frame.EnterLinks and frame.Depart do)
-        text = (ROOT / "Python" / "trace_compile.c").read_text()
-        for head in ("\nretire_level(", "\nframe_rule(", "\nenter_callee("):
+        text = (ROOT / "Python" / "trace_state.c").read_text()
+        for head in ("\nretire_level(", "\n_PyTraceState_FrameRule(",
+                     "\n_PyTraceState_EnterCallee("):
             body = c_definition(text, head)
             # The field accesses and the frame allocation are the primitives
             # the bookkeeping builds from; any other extern named is a row
@@ -2129,16 +2130,17 @@ def mutated_program(filename: str, old: str, new: str) -> "rop_model.Program":
     return rop_check.check(files)
 
 
-def edited_products(filename: str, edits) -> "rop_generator.Products":
+def edited_products(filename: str, edits, also=None) -> "rop_generator.Products":
     """The lowered products of the definitions with each (old, new) of
-    edits applied once to filename"""
+    edits applied once to filename, and of also's edits (by file name) to
+    theirs"""
+    by_file = {filename: edits, **(also or {})}
     files = []
     for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
         text = path.read_text()
-        if path.name == filename:
-            for old, new in edits:
-                assert old in text, old
-                text = text.replace(old, new, 1)
+        for old, new in by_file.get(path.name, ()):
+            assert old in text, old
+            text = text.replace(old, new, 1)
         files.append(rop_syntax.parse(text, path.name))
     program = rop_verify.verified(rop_check.check(files))
     assert not program.diagnostics, program.diagnostics
@@ -2243,6 +2245,29 @@ class TraceContractTests(unittest.TestCase):
                 with self.subTest(arm=tpl.arm, op=e.name):
                     self.assertEqual(sum(w[0] == i for w in tpl.witnesses), len(e.witnessed))
 
+    def test_inlined_calls_are_declared(self):
+        # The arms whose callee the trace compiler inlines declare it, and
+        # each one's template is traceable and enters the callee's frame
+        program = self.products.program
+        inlines = {name for name, arm in program.arms.items() if arm.inlines}
+        self.assertEqual(inlines, {"Call.Exact", "Call.BoundExact", "Call.PyGeneral",
+                                   "CallKw.Plan", "Call.Init"})
+        for name in inlines:
+            with self.subTest(arm=name):
+                self.assertTrue(self.tpls[name].traceable)
+                self.assertTrue(self.tpls[name].enters)
+
+    def test_an_undue_inlines_declaration_is_refused(self):
+        for line, why in [("arm py.Call.ListAppend split", "it does not enter a frame"),
+                          ("arm py.Call.Observed split observes",
+                           "its template is not traceable")]:
+            with self.subTest(line=line):
+                products = edited_products("calls.rop", [(line + "\n", line + " inlines\n")])
+                arm = line.split()[1].removeprefix("py.")
+                with self.assertRaisesRegex(rop_trace_ops.ContractError,
+                                            f"{arm}: declared inlines, but {why}"):
+                    rop_templates.build_all(products)
+
     def test_a_requirement_no_check_establishes_is_refused(self):
         # The bound comes from a leaf's case: the verifier proves it, but no
         # check the trace can carry establishes it
@@ -2298,8 +2323,13 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
         # settle because it decides; facts only necessary settle nothing
         before = self.tpls["Add.Text"]
         self.assertTrue(before.traceable)
+        # The edit leaves the inlined call arms untraceable too, which their
+        # `inlines` declarations refuse: they go
+        undeclared = {"calls.rop": [(f"arm py.{arm} split inlines\n", f"arm py.{arm} split\n")
+                                    for arm in ("Call.Exact", "Call.BoundExact", "Call.Init",
+                                                "CallKw.Plan", "Call.PyGeneral")]}
         products = edited_products("val.rop", [("test(val.IsObject(v)) decides",
-                                                "test(val.IsObject(v))")])
+                                                "test(val.IsObject(v))")], undeclared)
         tpls, _, _ = rop_templates.build_all(products)
         after = next(t for t in tpls if t.arm == "Add.Text")
         self.assertFalse(after.traceable)

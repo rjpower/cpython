@@ -2,7 +2,7 @@
 
 Each case runs a program in a child process under PYTHON_JIT=always
 PYTHON_TRACE=always, where every threshold is 1: a loop is recorded at its
-first backedge, its closed log is compiled (Python/trace_compile.c) and,
+first backedge, its closed log is compiled (Python/trace_loop.c) and,
 when the compile succeeds, its trace installed.  The child compiles the
 thread's last log again with trace_compile_last() right after the call that
 recorded it, before any other loop runs, and prints what the case checks.
@@ -1026,7 +1026,7 @@ def flushes(dump):
 @JIT
 class ReentryClassTests(unittest.TestCase):
     """A call materializes what its re-entry class requires (the op table's
-    reentry, from the declared effects; trace_compile.c emit_call): a frame
+    reentry, from the declared effects; trace_expand.c after_call): a frame
     reader stores only its call's window, a call that runs Python flushes
     every frame and is followed by the finalizer queue's test and the
     disturbed guards, and no call is followed by a poll.  A body that a
@@ -1289,7 +1289,7 @@ class AdaptationTests(unittest.TestCase):
 
 
 class EvalModeTests(unittest.TestCase):
-    """The evaluation mode runs a word by its template (Python/trace_compile.c)
+    """The evaluation mode runs a word by its template (Python/trace_eval.c)
     on the reference evaluator's cases: the template's exits, homes,
     exception and counts are the interpreter's."""
 

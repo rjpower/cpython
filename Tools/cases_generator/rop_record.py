@@ -163,7 +163,7 @@ def check_candidate(program: Program, generic: Arm, arm: Arm, decides: set[str])
     a candidate must be right for every value of an immediate that the
     adaptation chooses by: it fixes the immediate by its member (`over`), or
     reads it.  A candidate that reads feedback is admitted only through the
-    entry its installer wrote, never in a trace (trace_compile.c admits)."""
+    entry its installer wrote, never in a trace (trace_reduce.c admits)."""
     if arm.contract.feedback:
         return
     for op in sorted(decides):

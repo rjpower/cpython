@@ -543,7 +543,11 @@ PYTHON_OBJS=	\
 		Python/trace_abi.o \
 		Python/trace_alloc.o \
 		Python/trace_backend.o \
-		Python/trace_compile.o \
+		Python/trace_carry.o \
+		Python/trace_expand.o \
+		Python/trace_loop.o \
+		Python/trace_reduce.o \
+		Python/trace_state.o \
 		Python/trace_record.o \
 		Python/thread.o \
 		Python/trace_exit.o \
@@ -3386,7 +3390,10 @@ Python/generated_jit_stencils.h: Python/jit_stencils.o $(srcdir)/Tools/jit/stenc
 Python/jit_support.o: Python/generated_jit_stencils.h
 Python/trace_ir.o: $(srcdir)/Python/generated_trace_ops.c.h $(CEVAL_SHARED_HEADERS)
 
-Python/trace_compile.o Python/trace_eval.o: $(srcdir)/Python/generated_trace_templates.h \
+Python/trace_carry.o Python/trace_expand.o Python/trace_loop.o Python/trace_reduce.o \
+Python/trace_state.o: $(srcdir)/Python/generated_trace_templates.h \
+	$(srcdir)/Python/trace_template.h $(srcdir)/Python/trace_build.h
+Python/trace_eval.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h
 
 # Run reindent on the library

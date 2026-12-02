@@ -889,6 +889,12 @@ class Arm:
     # F.A(args: [obj: Src], container: Src<list>)`); the others keep the
     # family's types
     signature: tuple[Refinement, ...] = ()
+    # A call arm whose callee the trace compiler inlines (`inlines`): its
+    # template pushes the callee's frame and enters it, and the callee's
+    # words follow in the trace.  The recorder records through such a call;
+    # the template generator holds the arm to a traceable template that
+    # enters (rop_templates.build_all)
+    inlines: bool = False
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)

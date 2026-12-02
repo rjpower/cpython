@@ -107,14 +107,14 @@ def honesty_forbid(x: Extern) -> str | None:
     may allocate if it raises, as it builds the exception and its message.  A
     transfer row leaves the word and switches frames: no scope."""
     effects = x.contract.effect_set
-    if x.c is not None and CONVENTIONS[x.c.convention].transfer or Effect.switches_frame in effects:
+    transfer = x.c is not None and CONVENTIONS[x.c.convention].transfer
+    if transfer or Effect.switches_frame in effects:
         return None
     python = bool(effects & {Effect.runs_python, Effect.polls}) or x.contract.drains
     raises = (python or bool(effects & {Effect.allocates, Effect.raises})
               or has_err_case(x))
-    alloc = raises
     forbid = [f"_PyHonesty_{name}" for name, allowed in
-              (("PYTHON", python), ("ALLOC", alloc), ("RAISE", raises)) if not allowed]
+              (("PYTHON", python), ("ALLOC", raises), ("RAISE", raises)) if not allowed]
     return " | ".join(forbid) or "0"
 
 
@@ -269,7 +269,8 @@ def writes_layout(x: Extern, layout: str, layouts: Layouts) -> bool:
     it declares a write of a field of `layout` or of an ancestor of it
     (`L.f`, `L.*`, or `writes()` of every field), sets one of its `init`
     fields, runs Python (which writes every field), or returns an alias of
-    the object (result_aliases).  The collector's links, `GcLinks.*`, are a field of every object's header."""
+    the object (result_aliases).  The collector's links, `GcLinks.*`, are a
+    field of every object's header."""
     if result_aliases(x) or x.contract.effect_set & EVERY_FIELD_EFFECTS:
         return True
     owners = set(layouts.ancestors(layout)) or {layout}

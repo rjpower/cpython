@@ -6,23 +6,22 @@ extensions. Preserve Python behavior, explicit ownership and useful
 observation APIs.
 
 Selected runtime: `pyjit/golden`, the one running golden branch, at
-`40a050776ab` (tag `pyjit-golden-20261201-see95`), selected on
-2026-12-01.  It is round tj95's first stage: traces see through their own
-operations.  List, tuple and iteration bodies are visible `.rop`; facts
-pass through `own.Dup` and refcounts lower by facts; the thrash rule
-backs off before it blacklists; the baseline declines loops whose
-straight runs overflow the L1i.  `PYTHON_TRACE` is on by default.
-Against the previous golden (`da295629781`, tag
-`pyjit-golden-20261201-traceon94`), timed in the same session on the
-all-29 geomean, its default mode runs 0.978 and its interpreter 1.013;
-nbody 0.567, spectral_norm 0.894 (summary: loom artifact
-`tj95-stage1-readout`).  golden87 (`684a98eb30e`, tag
+`1de3e678f2c` (tag `pyjit-golden-20261201-hoist95`), selected on
+2026-12-01.  It is round tj95: traces see through their own operations
+(visible container bodies, facts through `own.Dup`, refcounts by facts),
+guard floats per operand and check NaN only where a double becomes a word,
+and peel loops so invariant guards and loads leave them.  `PYTHON_TRACE`
+is on by default.  Against the stage-1 golden (`40a050776ab`, tag
+`pyjit-golden-20261201-see95`) its default mode runs 0.994 on the all-29
+geomean, nbody 0.731; against tj94 (`da295629781`) nbody's trace runs 0.41
+of the instructions (summaries: loom artifacts `tj95-stage1-readout` and
+`tj95-stage2-readout`).  golden87 (`684a98eb30e`, tag
 `pyjit-golden-20261123-contract87`) ran 0.876 of upstream's time and stays
 the timing control.  Earlier goldens are tags (`pyjit-golden-*`).
 
-Next: tj95 stage 2, hoist and unbox: loop peeling with invariant code
-motion, and a direct float path.  Then stage 3, externs and the call
-backend ([design](design/externs-and-call-backend.md)).
+Next: stage 3, externs and the call backend
+([design](design/externs-and-call-backend.md)), and exits that never
+allocate (jit.md §8.1 item 11).
 
 ## Next steps
 

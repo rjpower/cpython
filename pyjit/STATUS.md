@@ -2,31 +2,27 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `40a050776ab`, 2026-12-01** (tag
-`pyjit-golden-20261201-see95`).  This is round tj95's first stage: traces
-see through their own operations.  The GIL-build list, tuple and
-iteration bodies are `.rop`, with the free-threaded bodies as declared
-locked primitives; a call that cannot run Python flushes nothing.  Facts
-pass through `own.Dup`, and refcount ops lower by facts (nothing for an
-uncounted value, a bare increment for a known counted object).  The
-thrash rule retires a loop with its warm-up doubled and blacklists it at
-the second retirement.  The baseline declines a loop whose longest
-straight run of copies exceeds the L1i.  `pyjit/golden` is the one
-running golden branch; earlier goldens are tags, the last before this
-one `da295629781` (`pyjit-golden-20261201-traceon94`).  Against it in the
-same session (all-29, two rounds, CPU 15): the default mode 0.978, the
-interpreter 1.013 (deepcopy_memo is noisy).  nbody runs 0.567 of its time
-and 0.549 of its instructions per loop; spectral_norm 0.894 and 0.900;
-float 0.955 and 0.955.  93 loops compile on the 29 kernels (97 before:
-the backoff retires three of go's loops and one of regex_compile's).  Full
-suites pass on release, assert and clang with the baseline on and
-tracing on.  Readout: loom artifact `tj95-stage1-readout`.
+**Selected: `pyjit/golden` at `1de3e678f2c`, 2026-12-01** (tag
+`pyjit-golden-20261201-hoist95`).  This is round tj95's second stage,
+hoist and unbox, on the first (`40a050776ab`, tag
+`pyjit-golden-20261201-see95`: visible container bodies, facts through
+`own.Dup`, refcounts by facts, the thrash backoff, the baseline's decline
+by straight runs).  Floats are guarded per operand by declared facts, a
+known float unboxes in three instructions, and NaN is checked only where
+a double becomes a word.  Loops are peeled by a second walk of the log,
+so invariant guards and loads leave the loop.  Against see95 in the same
+session (all-29, two rounds, CPU 15): the default mode 0.994, the
+interpreter 1.006; nbody 0.731 (0.748 of its instructions per loop),
+float 0.954, spectral_norm 0.974 (0.851).  94 loops compile on the 29
+kernels (92), 23 are refused (25).  Full suites pass on release, assert
+and clang with tracing on.  Known limit: a NaN box that fails at an exit
+(jit.md §6.5, §8.1 item 11).  Readouts: loom artifacts
+`tj95-stage1-readout` and `tj95-stage2-readout`.
 
-**Next: tj95 stage 2, hoist and unbox.**  Loop peeling with invariant
-code motion by CSE over the peeled copy, and a direct float path
-(per-operand float guards, unboxing by facts, NaN checks only where a
-double becomes a word).  Then stage 3: [externs and the call
-backend](design/externs-and-call-backend.md).
+**Next: stage 3, [externs and the call
+backend](design/externs-and-call-backend.md)**, in its eight steps, each
+checked by the half-hour sample; and exits that never allocate (jit.md
+§8.1 item 11).
 
 **Timing control: golden87, 2026-11-23.** `684a98eb30e` (`pyjit/round87-golden`,
 tag `pyjit-golden-20261123-contract87`, pushed) is

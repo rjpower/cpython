@@ -14,7 +14,7 @@ flowchart LR
     trace --> passes[whole-trace passes<br>trace_rc.c, trace_dce.c, trace_nan.c, trace_share.c]
     passes --> compact[compact]
     compact --> verify[verifier and pass 7<br>trace_verify.c]
-    verify --> backend[allocation and code<br>trace_x64.c]
+    verify --> backend[allocation and code<br>trace_backend.c, trace_alloc.c, trace_x64.c]
 ```
 
 ## The IR's units
@@ -407,7 +407,7 @@ contract.
   needs it.  Fix such a row by extending the convention for its class,
   not by writing the row's copy by hand.
 - **A machine lowering.**  Add the op to `MACHINE` and a case to
-  `Python/trace_x64.c`.  `test_trace_backend` checks that `MACHINE` names
+  `_PyTraceTarget_Lower` in `Python/trace_x64.c`, the target.  `test_trace_backend` checks that `MACHINE` names
   only defined ops and runs each lowered `val` and `arith` row against
   its C lowering on generated values.
 - **A test row.**  A `-> Bool` row's `test(...)` lists facts necessary

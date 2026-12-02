@@ -651,6 +651,21 @@ kind_guard(compiler *c, _PyTraceRef r, int kind, uint32_t word)
         return 0;
     }
     _PyTraceRef args[2] = {r, r};
+    if (kind == _PyTRACE_KIND_OBJECT) {
+        /* val.IsObject tests a B, which is never NULL, but a home may be
+         * (an unbound local): the word is guarded present first, so the
+         * guarded word is an object as lib/facts.rop states the fact */
+        _PyTraceRef present = emit_pure(c, _PyTRACE_OP_val_Present, _PyTRACE_REP_NONE, 0, 0,
+                                        0, args, 1);
+        uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, word);
+        if (failed(c)) {
+            return -1;
+        }
+        emit_guard(c, present, snap);
+        if (failed(c)) {
+            return -1;
+        }
+    }
     _PyTraceRef cond = emit_pure(c, op, _PyTRACE_REP_NONE, 0, 0, 0, args, nargs);
     uint16_t snap = snapshot(c, _PyTRACE_SNAP_BEFORE, word);
     if (failed(c)) {

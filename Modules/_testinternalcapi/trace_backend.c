@@ -64,7 +64,7 @@ const char *const _PyTestCapi_TraceOwns[] = {
     "none", "owned", "borrowed", "uncounted", NULL};
 const char *const _PyTestCapi_TraceSnaps[] = {"before", "at", "raise", NULL};
 /* _PyTraceRestore's names; a home given none takes its value's */
-static const char *const _PyTestCapi_TraceRestores[] = {
+const char *const _PyTestCapi_TraceRestores[] = {
     "keep", "store", "dup", "int", "index", "bool", "double", NULL};
 #define RESTORE_OF_VALUE 0xFF
 #define REPS _PyTestCapi_TraceReps

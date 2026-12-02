@@ -273,12 +273,22 @@ commit_ins(committer *c, _PyTraceIns proto, const _PyTraceRef *args, uint16_t sn
         while (_PyTraceUses_Next(&it, &u)) {
             *u.at = c->to[_PyTraceRw_Resolve(p, u.value)];
         }
-        /* A home whose value was replaced takes the action of its new value */
+        /* A home whose value was replaced takes the action of its new
+         * value; an owner that stands for a cancelled duplicate keeps its
+         * count where it is, so the home is stored counted */
         const _PyTraceSnap *t = &c->out->snaps[to_snap];
         for (uint32_t h = 0; h < t->nhomes; h++) {
             _PyTraceHome *home = &c->out->homes[t->homes + h];
-            if (home->restore != _PyTRACE_RESTORE_KEEP) {
-                home->restore = _PyTraceIR_RestoreOf(c->out, home->value);
+            const _PyTraceHome *was = &ir->homes[s->homes + h];
+            if (home->restore == _PyTRACE_RESTORE_KEEP) {
+                continue;
+            }
+            home->restore = _PyTraceIR_RestoreOf(c->out, home->value);
+            if (home->restore == _PyTRACE_RESTORE_STORE &&
+                (was->restore == _PyTRACE_RESTORE_DUP ||
+                 _PyTraceRw_Resolve(p, was->value) != was->value) &&
+                c->out->ins[home->value].own == _PyTRACE_OWN_OWNED) {
+                home->restore = _PyTRACE_RESTORE_DUP;
             }
         }
         c->snap_to[snap] = to_snap;

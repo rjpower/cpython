@@ -328,7 +328,9 @@ typedef struct {
     uint8_t nargs;
     uint16_t snap;          // the snapshot of a guard or fused guard, or _PyTRACE_NO_SNAP
     uint32_t args;          // the first operand in _PyTraceIR.operands
-    _PyTraceRef keeper;     // _PyTRACE_OWN_BORROWED: what keeps the value alive
+    _PyTraceRef keeper;     // _PyTRACE_OWN_BORROWED: what keeps the value alive;
+                            // an obj.StoreField's owned old value: the load of
+                            // the same access whose word it is, if known
     uint16_t field;         // field ops: _PyTraceFieldId
     /* The immediate, which the op's view names: trace.Const `value` (a
      * double as its bits); a field op of an array field without an index

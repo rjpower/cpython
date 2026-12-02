@@ -194,18 +194,42 @@ leaf @iter_self(%v: B)
     review: "FI. _GUARD_ITERATOR: tp_iter == PyObject_SelfIter. Decides obj.IterSelf(v).",
     contract: "Reads the type's slot: no memory, no failure.");
 
-// An exact list that this thread may step: with free threading, one that it
-// owns or that is shared (_ITER_CHECK_LIST); otherwise any exact list
-leaf @exact_list_iter(%v: B)
+// An exact list that this thread may step (_ITER_CHECK_LIST): with the GIL,
+// any exact list; free-threaded, one that this thread owns or that is shared
+macro obj.ExactListIter(%v: B)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type))
+  feedback()
   test(obj.IsExact(v, list)) decides
-  c _PyRop_ExactListIter as bool
+gil {
+^entry:
+  %exact = obj.ExactList %v : Bool
+  cf.Exit %exact
+}
+free_threaded {
+^entry:
+  %exact = obj.ExactList %v : Bool
+  cf.Branch %exact -> ^List, ^No
+^List:
+  %l = obj.As %v, List : Obj<List>
+  %here = obj.StepsHere %l : Bool
+  cf.Exit %here
+^No:
+  cf.Exit false
+}
+
+// Free-threaded: the list is owned by this thread or shared, so this thread
+// may read its items without the lock
+extern primitive obj.StepsHere(%l: Obj<List>)
+  -> Bool
+  effects()
+  build(free_threaded)
+  c _PyRop_ListStepsHere as bool
   evidence(
-    review: "FI. _ITER_CHECK_LIST (6027eeaedf4): PyList_CheckExact, and under Py_GIL_DISABLED"
-            "_Py_IsOwnedByCurrentThread or _PyObject_GC_IS_SHARED. Establishes"
-            "obj.IsExact(v, list).",
-    contract: "Reads the type and the owner: no memory, no failure.");
+    review: "FI. _ITER_CHECK_LIST (6027eeaedf4): _Py_IsOwnedByCurrentThread or"
+            "_PyObject_GC_IS_SHARED.",
+    contract: "Reads the object header's owner and GC bits, which no layout field declares: no"
+              "memory, no failure.");
 
 leaf @exact_range_iter(%v: B)
   -> Bool
@@ -246,20 +270,51 @@ leaf @has_iternext_value(%v: B)
             "Decides obj.HasIternextValue(v).",
     contract: "Reads the type's slot: no memory, no failure.");
 
-// The item at i, below the size just read, of a list being iterated, owned.
-// Free-threaded: a load and a count that no other thread's store raced,
-// else absent (upstream's _PyList_GetItemRefNoLock under _ITER_NEXT_LIST,
-// whose negative result deopts)
-leaf @list_step_item(%it: B, %i: Size)
-  cases(hit(%v: O), cold absent())
+// The item at i of an exact list, owned, where i is below the size the
+// caller read (_ITER_NEXT_LIST, BINARY_OP_SUBSCR_LIST_INT).  Free-threaded,
+// another thread may have changed the list since: the size again, then the
+// item's word and a count that no other thread's store raced, else absent
+// (upstream's _PyList_GetItemRefNoLock, whose failure deopts)
+macro obj.ListItemDup(%v: B, %i: Size)
+  cases(hit(%z: O), cold absent())
   effects(reads(List.size, List.items))
-  requires(obj.IsExact(it, list))
-  c _PyRop_ListStepItem as bool_out_hit
+  feedback()
+  requires(obj.IsExact(v, list))
+gil {
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %e = obj.LoadField %l, List.items[%i] : B
+  %z = own.Dup %e : O
+  cf.Exit hit(%z)
+}
+free_threaded {
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %in = arith.LtU %i, %size : Bool
+  cf.Branch %in -> ^Load, cold ^Absent
+^Load:
+  obj.ListItemTryDup %l, %i -> hit ^Hit, cold absent ^Absent
+^Hit(%z: O):
+  cf.Exit hit(%z)
+^Absent:
+  cf.Exit absent
+}
+
+// Free-threaded: the item at i, below the size just read: atomic loads of
+// the items and the item's word, then the try-incref compare against the
+// slot; absent when the items are gone or another thread replaced the item
+extern primitive obj.ListItemTryDup(%l: Obj<List>, %i: Size)
+  cases(hit(%z: O), cold absent())
+  effects(reads(List.items))
+  build(free_threaded)
+  c _PyRop_ListItemTryDup as bool_out_hit
   evidence(
-    review: "ceval_leaves.h _PyRop_ListStepItem: the item word and its count; free-threaded,"
-            "_Py_TryIncrefCompareValue within the size.",
-    contract: "The list is borrowed. Hit: the item owned. Absent only in the free-threaded build,"
-              "for a lost race: nothing held. No memory, no callback.");
+    review: "ceval_leaves.h _PyRop_ListItemTryDup: upstream's _PyList_GetItemRefNoLock below the"
+            "size: _Py_atomic_load_ptr of ob_item, _PyValueSlot_LoadAtomic of the item,"
+            "_Py_TryIncrefCompareValue.",
+    contract: "The list is borrowed. Hit: the item owned. Absent: a lost race, nothing held. No"
+              "memory, no callback.");
 
 // The step of an exact list at its tagged cursor: the item and the next
 // cursor, or the end (None), or a race lost to another thread (raced).  The
@@ -278,7 +333,7 @@ macro obj.ListStep(%it: B, %c: B)
   %in = arith.LtU %i, %size : Bool
   cf.Branch %in -> ^Item, ^End
 ^Item:
-  call.Leaf @list_step_item(%it, %i) -> hit ^Got, cold absent ^Raced
+  obj.ListItemDup %it, %i -> hit ^Got, cold absent ^Raced
 ^Got(%v: O):
   %j = arith.Add %i, 1 : Size
   %next = val.TagIndex %j : O
@@ -372,6 +427,29 @@ leaf @slot_step(%t: Thread, %f: Frame, %it: B)
   evidence(
     review: "FI. _PyForIter_VirtualIteratorNextInline, the value-slot branch.",
     contract: "item: a new owner of the item; end: the completion value; err: set.");
+
+// The step of an enumerate over a list iterator, the loop of
+// `for i, x in enumerate(a_list)`: the list iterator's step and the
+// (index, item) pair, which is the enumerate's own tuple again when nothing
+// else holds it.  other() for any other iterator, and at the end, both of
+// which leave the step to @slot_step: nothing changes there, and an
+// exhausted list iterator ends again.  It runs no Python: the pair's old
+// items and the spent list close with their finalizers queued for the next
+// drain point.
+leaf @enumerate_list_step(%it: B)
+  cases(item(%v: O), other(), cold err(%e: Err))
+  effects(reads(List.size, List.items, Tuple.items), writes(Tuple.items), allocates,
+      releases(nodrain), raises)
+  requires(val.IsObject(it))
+  c _PyRop_EnumerateListStep as status_optional inline
+  evidence(
+    review: "FI. enumobject.c enum_next_value over listiter_next_value, for an exact enumerate"
+            "whose en_sit is an exact list iterator (_PyEnum_IteratesList): an int index, a"
+            "tuple made or recycled (_PyTuple_Recycle writes its items), PyValue_XCLOSE of the"
+            "displaced owners and Py_DECREF of the spent list, which queue finalizers and run"
+            "none (pycore_finalizer_queue.h).  Its only error is MemoryError.",
+    contract: "item: a new owner of the pair; other: nothing done, or the end; err: MemoryError"
+              "set.");
 
 // The type defines __iter__ as a generator function of one argument, and the
 // iterator is that generator, made at once with the source as its argument
@@ -484,7 +562,7 @@ macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
   %is_tagged_index = val.IsTaggedIndex %c : Bool
   cf.Branch %is_tagged_index -> ^TryList, ^TryRange
 ^TryList:
-  %exact_list_iter = call.Leaf @exact_list_iter(%r) : Bool
+  %exact_list_iter = obj.ExactListIter %r : Bool
   cf.Branch %exact_list_iter -> ^PickList, ^TryTuple
 ^TryTuple:
   %exact_tuple = obj.ExactTuple %r : Bool
@@ -656,7 +734,7 @@ arm py.ForIter.List inline
 {
 ^entry:
   %r = frame.Use pair.receiver : B
-  %exact_list_iter = call.Leaf @exact_list_iter(%r) : Bool
+  %exact_list_iter = obj.ExactListIter %r : Bool
   cf.Check %exact_list_iter
   %pair_cursor_v = frame.Use pair.cursor : B
   obj.ListStep %r, %pair_cursor_v -> item ^Item, end ^Exhausted, cold raced ^Raced
@@ -806,6 +884,8 @@ arm py.ForIter.Slot split
   %has_iternext_value = call.Leaf @has_iternext_value(%pair_receiver_v1) : Bool
   cf.Check %has_iternext_value
   %a0 = frame.Use pair.receiver : B
+  call.Leaf @enumerate_list_step(%a0) -> item ^Item, other ^AnySlot, cold err ^Failed
+^AnySlot:
   call.Leaf @slot_step(%thread, %frame, %a0) -> item ^Item, end ^Exhausted, cold err ^Failed
 ^Item(%iv: O):
   frame.Publish {item = %iv} retire [old item] at py.ForIter.Advanced

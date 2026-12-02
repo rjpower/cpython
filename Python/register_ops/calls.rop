@@ -420,7 +420,8 @@ macro arith.Polls(%i: Enum<Interrupt>)
 
 // The poll after a call returns (CALL_PERIODIC): signals and the GC.  After
 // a monitoring change the frame may move to the other evaluator, where it
-// goes on at the next word (the route is the switch word).
+// goes on at the next word (the route is the switch word).  The arms call it
+// on frame.EventsPending's cold pending edge, the only one that runs Python.
 leaf @end_poll(%t: Thread, %f: Frame, %to: Head)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, polls)
@@ -1105,6 +1106,8 @@ arm py.Call.Generic split
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -1175,6 +1178,8 @@ arm py.Call.Observed split observes
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -1787,6 +1792,8 @@ arm py.Call.Str1(args: [obj: Src]) split
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -1820,6 +1827,8 @@ arm py.Call.Tuple1(args: [obj: Src]) split
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -1853,6 +1862,8 @@ arm py.Call.BuiltinClass split
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -1886,6 +1897,8 @@ arm py.Call.BuiltinO split
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -1919,6 +1932,8 @@ arm py.Call.BuiltinFast split over(locals: LT, TT; rest)
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -1952,6 +1967,8 @@ arm py.Call.BuiltinFastKeywords split
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -2048,6 +2065,8 @@ arm py.Call.DescriptorO split
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -2081,6 +2100,8 @@ arm py.Call.DescriptorFast split over(locals: TT, LT; rest)
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -2114,6 +2135,8 @@ arm py.Call.DescriptorFastKeywords split
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -2147,6 +2170,8 @@ arm py.Call.DescriptorNoargs split
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -2234,6 +2259,8 @@ arm py.CallKw.NonPy split
   call.Leaf @call_native(%thread, %frame, %fn_call_native, args) -> ok ^Result, cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallKw.Done
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -2277,6 +2304,8 @@ arm py.CallKw.Generic split
   call.Leaf @call_native(%thread, %frame, %fn_call_native, args) -> ok ^Result, cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallKw.Done
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -2322,6 +2351,8 @@ arm py.CallKw.Observed split observes
       cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallKw.Done
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -2432,6 +2463,8 @@ arm py.CallEx.Generic split
       cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -2486,6 +2519,8 @@ arm py.CallEx.Py split
       cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -2539,6 +2574,8 @@ arm py.CallEx.NonPy split
       cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,
@@ -2594,6 +2631,8 @@ arm py.CallEx.Observed split observes
       cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
+  frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
+^EndPoll:
   call.Leaf @end_poll(%thread, %frame, %next_head) ->
       ok ^Next,
       cold moved ^PollSwitched,

@@ -500,6 +500,10 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
             head.append(f"  c {d.c_symbol}")
         if d.graph is None:
             return head + ["  pending;"]
+        if d.free_threaded is not None:
+            gil = _graph_lines(d.name, sigs, d.params, d.graph, False)
+            ft = _graph_lines(d.name, sigs, d.params, d.free_threaded, False)
+            return head + ["gil " + gil[0]] + gil[1:] + ["free_threaded " + ft[0]] + ft[1:]
         return head + _graph_lines(d.name, sigs, d.params, d.graph, False)
     if isinstance(d, Layout):
         return _layout(d)
@@ -523,6 +527,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
     lines = [f"{head} {name}{_schemas(d.schema_params)}"
              f"{_params(d.params)}", f"  {_result(d.result)}"]
     lines += _contract(d.contract, False, False)
+    if d.build is not None:
+        lines.append(f"  build({d.build.value})")
     if d.test:
         lines.append(_test_line(d.test, d.test_decides))
     for facts in d.sufficient:

@@ -43,6 +43,7 @@ struct _PyTraceIR *_PyTestCapi_TraceBuild(struct _PyTraceZone *zone, PyObject *i
 extern const char *const _PyTestCapi_TraceReps[];
 extern const char *const _PyTestCapi_TraceOwns[];
 extern const char *const _PyTestCapi_TraceSnaps[];
+extern const char *const _PyTestCapi_TraceRestores[];
 
 /* The traces that trace_install() gave the manager and it has freed */
 Py_ssize_t _PyTestInternalCapi_TraceFreed(void);

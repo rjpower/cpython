@@ -164,6 +164,9 @@ word_facts(_PyTraceFacts *f, uint32_t k, uint64_t bits)
         if (_Py_IsImmortal(o)) {
             establish(f, (_PyTraceRef)k, _PyTRACE_FACT_IMMORTAL, NULL, k);
         }
+        else if (_PyValue_OwnsCountNotNull(w)) {
+            establish(f, (_PyTraceRef)k, _PyTRACE_FACT_COUNTED, NULL, k);
+        }
     }
 }
 
@@ -230,6 +233,14 @@ _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k)
         case _PyTRACE_OP_own_Dup:
             f->root[k] = f->root[_PyTraceV_own_Dup_of(ir, k).value];
             return 0;
+        case _PyTRACE_OP_obj_StoreField:
+            /* The old owner of a store whose field held a known load is
+             * that load's word (pass 7 checks the claim) */
+            if (ins->keeper < k && ins->rep == _PyTRACE_REP_WORD &&
+                ins->own == _PyTRACE_OWN_OWNED) {
+                f->root[k] = f->root[ins->keeper];
+            }
+            break;
         case _PyTRACE_OP_trace_Const: {
             int64_t value = _PyTraceV_trace_Const_of(ir, k).value;
             if (ins->rep == _PyTRACE_REP_WORD) {
@@ -276,6 +287,15 @@ _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k)
         case _PyTRACE_OP_trace_Guard:
             guarded(f, _PyTraceV_trace_Guard_of(ir, k).cond, k);
             return 0;
+        case _PyTRACE_OP_val_FromObject: {
+            /* The word of a new object (an allocator's case 0) has no tag:
+             * no new object is immortal */
+            const _PyTraceIns *o = &ir->ins[_PyTraceV_val_FromObject_of(ir, k).o];
+            if (_PyTrace_Ops[o->op].fresh && _PyTraceIR_Case(o) == 0) {
+                establish(f, (_PyTraceRef)k, _PyTRACE_FACT_COUNTED, NULL, k);
+            }
+            break;
+        }
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
     int ncase = (int)_PyTraceIR_Case(ins);

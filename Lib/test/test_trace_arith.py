@@ -50,9 +50,10 @@ BINARY = [
     (">", "gt", *FLOAT), (">=", "ge", *FLOAT),
 ]
 
-# The operators whose arms are machine code on the fast path; //, %, the
-# shifts and ** stay visible but are lowered as calls (jit.md 6.10)
-MACHINE = {"+", "-", "*", "/", "&", "|", "^", "<", "<=", "==", "!=", ">", ">="}
+# The operators whose arms are machine code on the fast path; ** stays
+# visible but is lowered as a call (jit.md 6.10)
+MACHINE = {"+", "-", "*", "/", "//", "%", "&", "|", "^", "<<", ">>", "<", "<=", "==", "!=",
+           ">", ">="}
 
 # The child: each loop is a fresh function, so each compiles its own trace
 LOOPS = """
@@ -218,10 +219,8 @@ class FastPathTests(unittest.TestCase):
                 self.assertFalse([name for name, _ in ops if name.startswith("leaf.")])
 
     def test_called_operators_are_visible(self):
-        # //, %, the shifts and ** call their primitive, not a generic leaf
-        want = {"//": "arith.FloorDivChecked", "%": "arith.ModScaled",
-                "<<": "arith.LshiftChecked", ">>": "arith.RshiftScaled",
-                "**": "leaf.float_power"}
+        # ** calls its primitive, not a generic leaf
+        want = {"**": "leaf.float_power"}
         cases = [(op, typical, 0, "Binary") for op, _, typical, _, _ in BINARY
                  if op in want]
         for (op, typical, _, _), ops in zip(cases, self.arms(cases)):

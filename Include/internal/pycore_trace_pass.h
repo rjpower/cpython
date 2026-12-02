@@ -42,8 +42,9 @@ enum {
 };
 
 /* ROOTS: the value at the start of each value's chain of views.  word: an
- * own.Dup's operand (the same word with another count); object:
- * val.AsObject's and obj.AddressAt's operand (the same object); source:
+ * own.Dup's operand (the same word with another count), which CSE keys
+ * pure operands on; object: val.AsObject's and obj.AddressAt's operand
+ * and an own.Dup's (the same object); source:
  * val.FromObject's operand (the pointer a borrowed word views).  Begin()
  * starts it empty and Add(k) extends it by instruction k, which follows
  * every instruction added before (a builder's emission); Build() adds the
@@ -434,6 +435,9 @@ extern _PyTraceRef _PyTraceRule_Forward(_PyTraceEmitter *em, _PyTraceIns *proto,
 extern _PyTraceRef _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyTraceIns *proto,
                                         _PyTraceRef *args);
 extern int _PyTraceMem_Note(_PyTraceEmitter *em, _PyTraceRef k);
+/* Before the analyses add store k: its keeper, the borrowed load of the
+ * same access that the field still holds, if the trace knows one */
+extern void _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyTraceRef k);
 
 #ifdef __cplusplus
 }

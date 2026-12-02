@@ -976,4 +976,5 @@ def check_models(program: Program) -> list[str]:
 def unmodelled_primitives(program: Program) -> list[str]:
     "The primitive rows that the build's C function computes"
     return sorted(n for n, x in program.externs.items()
-                  if x.kind is RowKind.primitive and n not in MODELS)
+                  if x.kind is RowKind.primitive and n not in MODELS
+                  and x.build is None)

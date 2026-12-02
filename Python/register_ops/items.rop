@@ -481,19 +481,26 @@ leaf @str_in_bounds(%v: B, %k: B)
             "obj.InBounds(k, v) over the length, which no layout field holds.",
     contract: "Reads the string's length: no memory, no failure, no callback.");
 
-// The item at k, owned.  Free-threaded: a load and a count that no other
-// thread's store raced, else absent (upstream's _PyList_GetItemRef under
-// BINARY_OP_SUBSCR_LIST_INT, whose NULL exits)
-leaf @list_item_ref(%v: B, %k: B)
+// The item at k, owned (BINARY_OP_SUBSCR_LIST_INT): k from the end when
+// negative.  The guard proved the bounds; free-threaded, a lost race is
+// absent, as upstream's EXIT_IF on _PyList_GetItemRef
+macro obj.ListItemRef(%v: B, %k: B)
   cases(hit(%z: O), cold absent())
-  effects(reads)
-  requires(obj.IsExact(v, list), obj.InBounds(k, v))
-  c _PyRop_ListItemRef as bool_out_hit
-  evidence(
-    review: "ceval_leaves.h _PyRop_ListItemRef: the old IR_DUP_CANONICAL_ELEMENT; free-threaded,"
-            "_Py_TryIncrefCompareValue on the item word.",
-    contract: "The list is held by the word's operand. Hit: the item owned. Absent only in the"
-              "free-threaded build, for a lost race: nothing held. No memory, no callback.");
+  effects(reads(List.size, List.items))
+  feedback()
+  requires(obj.IsExact(v, list), val.IsInlineInt(k), obj.InBounds(k, v))
+{
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %index = val.IntIndex %k : Size
+  %folded = arith.FoldFromEnd %index, %size : Size
+  obj.ListItemDup %v, %folded -> hit ^Hit, cold absent ^Absent
+^Hit(%z: O):
+  cf.Exit hit(%z)
+^Absent:
+  cf.Exit absent
+}
 
 macro obj.TupleItem(%v: B, %k: B)
   -> B
@@ -748,7 +755,7 @@ arm py.GetItem.ListIndex inline over(locals: TLL, LLL; rest) entry(list_index)
   cf.Check %inline_int_key
   %list_in_bounds = obj.ListInBounds %l, %i : Bool
   cf.Check %list_in_bounds
-  call.Leaf @list_item_ref(%l, %i) -> hit ^Item, cold absent ^Raced
+  obj.ListItemRef %l, %i -> hit ^Item, cold absent ^Raced
 ^Item(%result: O):
   frame.Publish {dst = %result} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next

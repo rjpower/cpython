@@ -407,33 +407,114 @@ macro obj.ListHasLength(%v: B, %n: Size)
   cf.Exit false
 }
 
-// The items, in target order.  The list's length is checked again in the
-// critical section that reads it; a list that changed since the guard goes
-// the generic way, which raises what the generic arm raises.
-leaf @tuple_items(%v: B, %n: Size)
-  -> Span<O>
-  effects(reads)
-  c _PyRop_UnpackTuple as handle inline
-  evidence(
-    review: "pycore_rop_rows.h _PyRop_UnpackTuple: the old _UNPACK_SEQUENCE_TUPLE: the tuple's"
-            "items, which the publish duplicates.",
-    contract: "The source's value, borrowed: its home keeps it. The n items of the tuple, held by"
-              "the source (and by a count of the tuple when n is more than a park). No memory, no"
-              "failure, no callback.");
+// The most items a span gives from its container's own array (_PyRopItems):
+// a longer one holds what keeps them, because a park's closes may close a
+// local source that a destination displaced
+const obj.SpanPark: Size c _PY_ROP_PARK = 16;
 
-leaf @list_items(%v: B, %n: Size)
-  cases(ok(%vals: Span<O>), err(%e: Err))
-  effects(reads, allocates, raises, runs_python)
-  c _PyRop_UnpackList as items_or_raised inline
+// The items of an exact tuple of n items, in target order, borrowed from the
+// source home (the old _UNPACK_SEQUENCE_TUPLE)
+macro obj.TupleItems(%v: B, %n: Size)
+  -> Span<O>
+  effects(reads(Tuple.items))
+  feedback()
+  requires(obj.IsExact(v, tuple))
+{
+^entry:
+  %t = obj.As %v, Tuple : Obj<Tuple>
+  %park = obj.SpanPark : Size
+  %long = arith.LtU %park, %n : Bool
+  cf.Branch %long -> cold ^Held, ^Own
+^Own:
+  %own = obj.TupleSpan %t, %n : Span<O>
+  cf.Exit %own
+^Held:
+  %held = call.Leaf @tuple_items_held(%v, %n) : Span<O>
+  cf.Exit %held
+}
+
+// The n items of a tuple, its own array: nothing held
+extern primitive obj.TupleSpan(%t: Obj<Tuple>, %n: Size)
+  -> Span<O>
+  effects(reads(Tuple.items))
+  c _PyRop_TupleSpan as handle
   evidence(
-    review: "pycore_rop_rows.h _PyRop_UnpackList, ceval_normal.c _PyRop_StageList: the old"
-            "_UNPACK_SEQUENCE_LIST: the length check and the copy are one critical section of the"
-            "list.",
-    contract: "Borrows the source's value; its home keeps it. The n items of the exact list, read in its"
-              "critical section: its own items when n is at most a park (no code runs until the"
-              "publish has written them), else, and in the free-threaded build, a tuple copied"
-              "under the lock that the items hold; err: that copy failed, MemoryError set. A list"
-              "whose length changed since the guard unpacks as any iterable.");
+    review: "pycore_rop_rows.h _PyRop_TupleSpan: the tuple's ob_item and the count.",
+    contract: "The tuple is borrowed and keeps the items; no memory, no failure.");
+
+// The n items of a list, its own array: nothing held
+extern primitive obj.ListSpan(%l: Obj<List>, %n: Size)
+  -> Span<O>
+  effects(reads(List.items))
+  c _PyRop_ListSpan as handle
+  evidence(
+    review: "pycore_rop_rows.h _PyRop_ListSpan: the list's ob_item and the count.",
+    contract: "The list is borrowed and keeps the items while no code runs; no memory, no"
+              "failure.");
+
+leaf @tuple_items_held(%v: B, %n: Size)
+  -> Span<O>
+  effects(reads(Tuple.items))
+  c _PyRop_TupleItemsHeld as handle inline
+  evidence(
+    review: "pycore_rop_rows.h _PyRop_TupleItemsHeld: the old _UNPACK_SEQUENCE_TUPLE of more than"
+            "a park: the tuple's items and a count of the tuple.",
+    contract: "The source's value, borrowed. The n items of the tuple, held by a count of the"
+              "tuple. No memory, no failure, no callback.");
+
+// The items of an exact list of n items (the old _UNPACK_SEQUENCE_LIST), in
+// target order.  With the GIL no code runs between the arm's length guard
+// and the publish: a list no longer than a park gives its own items, a
+// longer one a copy.  Free-threaded, another thread may change the list:
+// the items are copied in its critical section, and a list whose length
+// changed since the guard is `changed`, which the arm unpacks as any
+// iterable
+macro obj.ListItems(%v: B, %n: Size)
+  cases(ok(%vals: Span<O>), cold changed(), cold err(%e: Err))
+  effects(reads(List.size, List.items), allocates, raises)
+  feedback()
+  requires(obj.IsExact(v, list))
+gil {
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %park = obj.SpanPark : Size
+  %long = arith.LtU %park, %n : Bool
+  cf.Branch %long -> cold ^Copy, ^Own
+^Own:
+  %own = obj.ListSpan %l, %n : Span<O>
+  cf.Exit ok(%own)
+^Copy:
+  call.Leaf @list_copy_items(%v, %n) -> ok ^Copied, cold changed ^Changed, cold err ^Failed
+^Copied(%vals: Span<O>):
+  cf.Exit ok(%vals)
+^Changed:
+  cf.Exit changed
+^Failed(%e: Err):
+  cf.Exit err(%e)
+}
+free_threaded {
+^entry:
+  call.Leaf @list_copy_items(%v, %n) -> ok ^Copied, cold changed ^Changed, cold err ^Failed
+^Copied(%vals: Span<O>):
+  cf.Exit ok(%vals)
+^Changed:
+  cf.Exit changed
+^Failed(%e: Err):
+  cf.Exit err(%e)
+}
+
+leaf @list_copy_items(%v: B, %n: Size)
+  cases(ok(%vals: Span<O>), cold changed(), cold err(%e: Err))
+  effects(reads(List.size, List.items), allocates, raises)
+  c _PyRop_ListCopyItems as items_changed_or_raised inline
+  evidence(
+    review: "pycore_rop_rows.h _PyRop_ListCopyItems, ceval_normal.c _PyRop_CopyList: the old"
+            "_UNPACK_SEQUENCE_LIST's copy: the length check and the copy are one critical section"
+            "of the list.",
+    contract: "Borrows the source's value; its home keeps it. ok: a tuple of the n items of the"
+              "exact list, copied in its critical section, which the items hold. changed: the"
+              "length is not n, nothing held, no exception. err: the copy failed, MemoryError"
+              "set. Runs no Python.");
 
 // The specializer's evidence: an inline int or an exact tuple or list of
 // another length is not nominated.  The generic arm unpacks the first two as
@@ -442,6 +523,7 @@ macro obj.UnpackShape(%v: B, %n: Size)
   cases(tuple(), list(), cold other())
   effects(reads(Object.type, Tuple.size, List.size))
   feedback()
+  ensures(tuple.obj.IsExact(v, tuple), list.obj.IsExact(v, list))
 {
 ^entry:
   %tuple_has_length = obj.TupleHasLength %v, %n : Bool
@@ -502,11 +584,11 @@ arm py.Unpack.Generic shared
   obj.UnpackShape %source_v, %count1 -> tuple ^Tuple, list ^List, cold other ^Iterable
 ^Tuple:
   %count2 = val.Count dsts : Size
-  %tuple_items = call.Leaf @tuple_items(%source_v, %count2) : Span<O>
+  %tuple_items = obj.TupleItems %source_v, %count2 : Span<O>
   cf.Goto ^Finish(%tuple_items)
 ^List:
   %count3 = val.Count dsts : Size
-  call.Leaf @list_items(%source_v, %count3) -> ok ^Finish, cold err ^Failed
+  obj.ListItems %source_v, %count3 -> ok ^Finish, cold changed ^Iterable, cold err ^Failed
 ^Iterable:
   %count4 = val.Count dsts : Size
   call.Leaf @unpack_iterable(%source_v, %count4) -> ok ^Finish, cold err ^Failed
@@ -528,7 +610,7 @@ arm py.Unpack.Tuple shared entry(tuple)
   %tuple_has_length = obj.TupleHasLength %v, %count : Bool
   cf.Check %tuple_has_length
   %count1 = val.Count dsts : Size
-  %vals = call.Leaf @tuple_items(%v, %count1) : Span<O>
+  %vals = obj.TupleItems %v, %count1 : Span<O>
   frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.Unpack.Done
   cf.Exit next
 }
@@ -544,7 +626,10 @@ arm py.Unpack.List shared entry(list)
   %list_has_length = obj.ListHasLength %v, %count : Bool
   cf.Check %list_has_length
   %count1 = val.Count dsts : Size
-  call.Leaf @list_items(%v, %count1) -> ok ^Finish, cold err ^Failed
+  obj.ListItems %v, %count1 -> ok ^Finish, cold changed ^Changed, cold err ^Failed
+^Changed:
+  %count2 = val.Count dsts : Size
+  call.Leaf @unpack_iterable(%v, %count2) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Unpack.Failed, %e
 ^Finish(%vals: Span<O>):

@@ -20,7 +20,8 @@ extern "C" {
    A fact is of a value's word, so it is of its root: an own.Dup is its
    operand's word.  The facts are the op table's (_PyTRACE_FACT_*: tag
    classes, an exact type, a double that is not NaN, an integer outside the
-   inline range, an immortal object or NULL) and a Bool's truth.  None is of
+   inline range, an immortal object or NULL, an object word with clear tag
+   bits) and a Bool's truth.  None is of
    memory, so a fact never dies: it holds from the instruction that
    establishes it to the end of the trace.  Heap facts (type versions,
    shapes, bounds) are not facts here; their guards are CSE'd.
@@ -29,7 +30,9 @@ extern "C" {
    - its results: what the op table ensures of the followed case's payload
      (imm), and a constant's facts, from its bits (a word's tag class, an
      integer outside the inline range, a double that is not NaN, a Bool's
-     truth);
+     truth, an object word with clear tag bits: COUNTED);
+   - val.FromObject of a new object (case 0 of an op the table declares
+     fresh): COUNTED, since no new object is immortal;
    - a fused case's guarded facts: what the op table ensures of an operand
      on the followed case;
    - a trace.Guard on c: c is true, and c's row's test facts of its

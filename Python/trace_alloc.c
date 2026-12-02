@@ -133,21 +133,359 @@ scan_order(int cls, uint8_t *order)
     return n;
 }
 
-/* Forward linear scan (Poletto and Sarkar): each value gets a register or,
- * when none is free, the value whose interval ends last gives up its
- * register for its whole life.  An interval that crosses a call takes a
- * register the C convention preserves or a spill slot; a class with none
- * (doubles, on SysV) spills it.  Results never share an operand's register:
- * intervals end strictly before the position they are freed at. */
+static int
+is_const(const _PyTraceIR *ir, _PyTraceRef v)
+{
+    return ir->ins[v].op == _PyTRACE_OP_trace_Const;
+}
+
+static const _PyTraceConstraint *
+constraint_of(const _PyTraceIns *ins)
+{
+    if (_PyTrace_Ops[ins->op].lowering != _PyTRACE_LOWER_MACHINE) {
+        return NULL;
+    }
+    return &_PyTraceTarget_Constraints[ins->op];
+}
+
+/* The fixed registers the trace's ops clobber, each with a prefix count of
+ * the positions that clobber it */
+#define MAX_FIXED 8
+
+/* The scan's state.  An entry of the active set is a value (an id below n)
+ * or a hold (n + its index). */
+typedef struct {
+    _PyTraceCodegen *c;
+    const _PyTraceIR *ir;
+    uint32_t n;
+    uint32_t *calls;            // calls[k]: the calls at positions below k
+    int nfixed;
+    uint8_t fixed_cls[MAX_FIXED], fixed_reg[MAX_FIXED];
+    uint32_t *fixed_count[MAX_FIXED];   // [k]: clobbers below k
+    int8_t *hint;               // a value's preferred register, or -1
+    uint32_t *held;             // a value's hold with a register, or UINT32_MAX
+    uint32_t *active;
+    uint32_t nactive;
+    int owner[_PyTRACE_NCLASSES][32];
+    uint8_t order[_PyTRACE_NCLASSES][32];
+    int norder[_PyTRACE_NCLASSES];
+} Scan;
+
+static uint32_t
+last_of(const Scan *s, _PyTraceRef v)
+{
+    return s->c->end[v] < s->n ? s->c->end[v] : s->n;
+}
+
+/* Whether v's interval has a call strictly inside: it lives across it */
+static int
+crosses(const Scan *s, _PyTraceRef v)
+{
+    uint32_t last = last_of(s, v);
+    return last > (uint32_t)v + 1 && s->calls[last] - s->calls[v + 1] > 0;
+}
+
+/* Whether an op at a position in [lo, hi] clobbers register r of class
+ * cls.  A value defined at d with end e is live in (d, e]: its last
+ * reference may be the snapshot of an exit after the clobber.  A load hold
+ * is live in [start, end]: it is loaded before its start's lowering. */
+static int
+clobbered(const Scan *s, int cls, int r, uint32_t lo, uint32_t hi)
+{
+    if (lo > hi) {
+        return 0;
+    }
+    for (int i = 0; i < s->nfixed; i++) {
+        if (s->fixed_cls[i] == cls && s->fixed_reg[i] == r) {
+            return s->fixed_count[i][hi + 1] - s->fixed_count[i][lo] > 0;
+        }
+    }
+    return 0;
+}
+
+static uint32_t
+entry_end(const Scan *s, uint32_t e)
+{
+    return e < s->n ? s->c->end[e] : s->c->holds[e - s->n].end;
+}
+
+static int
+entry_class(const Scan *s, uint32_t e)
+{
+    _PyTraceRef v = e < s->n ? (_PyTraceRef)e : s->c->holds[e - s->n].value;
+    return _PyTraceCodegen_Class(s->ir, v);
+}
+
+static int
+entry_reg(const Scan *s, uint32_t e)
+{
+    return e < s->n ? s->c->loc[e].reg : s->c->holds[e - s->n].reg;
+}
+
+static void
+activate(Scan *s, uint32_t e, int cls, int reg)
+{
+    s->owner[cls][reg] = (int)e;
+    s->active[s->nactive++] = e;
+    if (e >= s->n) {
+        _PyTraceHold *h = &s->c->holds[e - s->n];
+        h->reg = (int8_t)reg;
+        s->held[h->value] = e - s->n;
+    }
+}
+
+/* Remove active entry a: its register is free */
+static void
+deactivate(Scan *s, uint32_t a)
+{
+    uint32_t e = s->active[a];
+    s->owner[entry_class(s, e)][entry_reg(s, e)] = -1;
+    if (e >= s->n) {
+        s->held[s->c->holds[e - s->n].value] = UINT32_MAX;
+    }
+    s->active[a] = s->active[--s->nactive];
+}
+
+static void
+deactivate_entry(Scan *s, uint32_t e)
+{
+    for (uint32_t a = 0; a < s->nactive; a++) {
+        _PyTrace_Work.queries++;
+        if (s->active[a] == e) {
+            deactivate(s, a);
+            return;
+        }
+    }
+}
+
+/* The register of operand 0 of k that k's result may take: operand 0's
+ * interval ends at k and k's row allows it.  Its entry in *from. */
+static int
+reusable(Scan *s, _PyTraceRef k, int cls, uint32_t *from)
+{
+    const _PyTraceIns *ins = &s->ir->ins[k];
+    const _PyTraceConstraint *con = constraint_of(ins);
+    if (con == NULL || !con->reuse || ins->snap != _PyTRACE_NO_SNAP || ins->nargs < 1) {
+        return -1;
+    }
+    _PyTraceRef v = _PyTraceIR_Operands(s->ir, ins)[0];
+    if (is_const(s->ir, v) || s->c->end[v] != k || _PyTraceCodegen_Class(s->ir, v) != cls) {
+        return -1;
+    }
+    _PyTraceLoc l = s->c->loc[v];
+    if ((l.where == _PyTRACE_LOC_GPR || l.where == _PyTRACE_LOC_FPR) &&
+        s->owner[cls][l.reg] == (int)v) {
+        *from = v;
+        return l.reg;
+    }
+    if (s->held[v] != UINT32_MAX) {
+        *from = s->n + s->held[v];
+        return s->c->holds[s->held[v]].reg;
+    }
+    return -1;
+}
+
+/* A register for an interval of class cls live in [lo, hi] that crosses a
+ * call or not: for k's result, operand 0's (reuse); the hint; then the
+ * first free in the scan's order; -1 if none is free */
+static int
+pick(Scan *s, _PyTraceRef k, int result, int cls, uint32_t lo, uint32_t hi, int across,
+     int hint)
+{
+    uint32_t preserved = _PyTraceTarget_CAbi.preserved[cls];
+#define SUITS(r) ((!across || (preserved & (1u << (r)))) && !clobbered(s, cls, (r), lo, hi))
+    uint32_t from;
+    int r = result ? reusable(s, k, cls, &from) : -1;
+    if (r >= 0 && SUITS(r)) {
+        deactivate_entry(s, from);
+        return r;
+    }
+    if (hint >= 0 && s->owner[cls][hint] < 0 && SUITS(hint)) {
+        return hint;
+    }
+    for (int i = 0; i < s->norder[cls]; i++) {
+        r = s->order[cls][i];
+        if (s->owner[cls][r] < 0 && SUITS(r)) {
+            return r;
+        }
+    }
+    return -1;
+#undef SUITS
+}
+
+/* The active entry that ends last, after hi, whose register suits an
+ * interval live in [lo, hi]: it gives its register up.  A value is spilled
+ * for its whole life; a hold is dropped (its uses read the slot). */
+static int
+evict(Scan *s, int cls, uint32_t lo, uint32_t hi, int across, _PyTraceRef *spilled)
+{
+    uint32_t preserved = _PyTraceTarget_CAbi.preserved[cls];
+    if (across && preserved == 0) {
+        return -1;
+    }
+    int victim = -1;
+    for (uint32_t a = 0; a < s->nactive; a++) {
+        uint32_t e = s->active[a];
+        _PyTrace_Work.queries++;
+        int r = entry_reg(s, e);
+        if (entry_class(s, e) != cls || (across && !(preserved & (1u << r))) ||
+            clobbered(s, cls, r, lo, hi)) {
+            continue;
+        }
+        if (entry_end(s, e) > hi &&
+            (victim < 0 || entry_end(s, e) > entry_end(s, s->active[victim]))) {
+            victim = (int)a;
+        }
+    }
+    if (victim < 0) {
+        return -1;
+    }
+    uint32_t e = s->active[victim];
+    int reg = entry_reg(s, e);
+    deactivate(s, (uint32_t)victim);
+    if (e < s->n) {
+        /* A victim has held a register since its definition: its slot is
+         * new, no free slot is known free that far back */
+        s->c->loc[e] = (_PyTraceLoc){_PyTRACE_LOC_SPILL, 0, (uint16_t)s->c->nspills++};
+        *spilled = (_PyTraceRef)e;
+        return reg;
+    }
+    s->c->holds[e - s->n].reg = -1;
+    return reg;
+}
+
+/* The segment of a use at k, or of a definition at k: a call ends one
+ * (its operands are read before it, its result is after it), and so do
+ * the loop's header and backedge */
+static uint32_t
+segment(const Scan *s, uint32_t k, int def)
+{
+    uint32_t calls = s->calls[k] + (def ? (uint32_t)is_call(s->ir, &s->ir->ins[k]) : 0);
+    return 2 * calls + (s->c->loop != UINT32_MAX && k > s->c->loop);
+}
+
+/* The holds of the values that cross a call, in order of their starts:
+ * per value and segment, from its definition or its first use that wants
+ * a register to its last such use */
+static int
+build_holds(Scan *s)
+{
+    _PyTraceCodegen *c = s->c;
+    const _PyTraceIR *ir = s->ir;
+    uint32_t n = s->n;
+    size_t cap = n;
+    for (uint32_t k = 0; k < n; k++) {
+        cap += ir->ins[k].nargs;
+    }
+    c->holds = _PyTraceZone_Alloc(ir->zone, cap * sizeof(_PyTraceHold));
+    uint32_t *seg = _PyTraceZone_Alloc(ir->zone, cap * sizeof(uint32_t));
+    uint32_t *open = _PyTraceZone_Alloc(ir->zone, (n + 1) * sizeof(uint32_t));
+    if (c->holds == NULL || seg == NULL || open == NULL) {
+        return -1;
+    }
+    memset(open, 0xFF, (n + 1) * sizeof(uint32_t));
+    uint32_t nholds = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        _PyTrace_Work.steps++;
+        const _PyTraceIns *ins = &ir->ins[k];
+        const _PyTraceConstraint *con = constraint_of(ins);
+        if (con != NULL && con->in == _PyTRACE_IN_REG) {
+            const _PyTraceRef *operands = _PyTraceIR_Operands(ir, ins);
+            uint32_t at = segment(s, k, 0);
+            for (int i = 0; i < ins->nargs; i++) {
+                _PyTraceRef v = operands[i];
+                _PyTrace_Work.queries++;
+                if (is_const(ir, v) || !crosses(s, v)) {
+                    continue;
+                }
+                uint32_t h = open[v];
+                if (h != UINT32_MAX && seg[h] == at) {
+                    c->holds[h].end = k;
+                    continue;
+                }
+                seg[nholds] = at;
+                c->holds[nholds] = (_PyTraceHold){v, k, k, -1, 0};
+                open[v] = nholds++;
+            }
+        }
+        if (_PyTraceCodegen_HasResult(ins) && ins->op != _PyTRACE_OP_trace_Phi &&
+            ins->op != _PyTRACE_OP_trace_Const && crosses(s, (_PyTraceRef)k)) {
+            seg[nholds] = segment(s, k, 1);
+            c->holds[nholds] = (_PyTraceHold){(_PyTraceRef)k, k, k, -1, 1};
+            open[k] = nholds++;
+        }
+    }
+    c->nholds = nholds;
+    return 0;
+}
+
+/* The preferred registers: a call's argument register for a value whose
+ * interval ends as that argument, a call's result register for its result */
+static void
+hints(Scan *s)
+{
+    const _PyTraceIR *ir = s->ir;
+    memset(s->hint, 0xFF, s->n);
+    for (uint32_t k = 0; k < s->n; k++) {
+        const _PyTraceIns *ins = &ir->ins[k];
+        const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+        if (info->lowering != _PyTRACE_LOWER_CALL) {
+            continue;
+        }
+        _PyTrace_Work.steps++;
+        _PyTraceCallLayout layout;
+        if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, &info->csig, &layout) < 0 ||
+            info->csig.nargs != ins->nargs) {
+            continue;
+        }
+        const _PyTraceRef *operands = _PyTraceIR_Operands(ir, ins);
+        for (int i = 0; i < layout.nparts; i++) {
+            const _PyTraceCPart *p = &layout.args[i];
+            _PyTrace_Work.queries++;
+            if (info->csig.args[p->arg].kind == _PyTRACE_C_AGG ||
+                (p->at.where != _PyTRACE_LOC_GPR && p->at.where != _PyTRACE_LOC_FPR)) {
+                continue;
+            }
+            _PyTraceRef v = operands[p->arg];
+            int cls = p->at.where == _PyTRACE_LOC_FPR ? _PyTRACE_FPR : _PyTRACE_GPR;
+            if (!is_const(ir, v) && s->c->end[v] == k && _PyTraceCodegen_Class(ir, v) == cls) {
+                s->hint[v] = (int8_t)p->at.reg;
+            }
+        }
+        /* The payload, a copy's second result part */
+        if (_PyTraceCodegen_HasResult(ins) && layout.nresult == 2 &&
+            layout.result[1].at.where == _PyTRACE_LOC_GPR &&
+            _PyTraceCodegen_Class(ir, (_PyTraceRef)k) == _PyTRACE_GPR) {
+            s->hint[k] = (int8_t)layout.result[1].at.reg;
+        }
+    }
+}
+
+/* Forward linear scan (Poletto and Sarkar) with holds
+ * (externs-and-call-backend.md 4.2-4.6).  At each position: expire the
+ * intervals and holds that ended, allocate the load holds that start, then
+ * the result, then its definition's hold.
+ * - A value that crosses no call takes a register of its class, caller-saved
+ *   first: operand 0's when its row allows reuse, its hint, the first free;
+ *   under pressure the active entry that ends last gives up its register.
+ * - A value that crosses a call takes a register the C convention preserves
+ *   (first come); else it is split: a slot, stored at its definition, and
+ *   registers in its holds, which never cross a call.
+ * - A register that an op clobbers is taken only by intervals with no such
+ *   op inside them.
+ * - trace.Const takes nothing: its location is the trace's constant.
+ * Results never share an operand's register but by reuse: intervals end
+ * strictly before the position they are freed at. */
 void
 _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
 {
     const _PyTraceIR *ir = c->ir;
     uint32_t n = ir->nins;
-    /* calls[k]: the calls at positions below k */
     _PyTraceZone *zone = ir->zone;
-    uint32_t *calls = _PyTraceZone_Alloc(zone, (n + 2) * sizeof(uint32_t));
-    _PyTraceRef *active = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(_PyTraceRef));
+    Scan s = {.c = c, .ir = ir, .n = n};
+    s.calls = _PyTraceZone_Alloc(zone, (n + 2) * sizeof(uint32_t));
+    s.hint = _PyTraceZone_Alloc(zone, n + 1);
+    s.held = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint32_t));
     /* The spilled intervals by the position they end at, each a list
      * through spill_next, and the slots of those that ended: a slot holds
      * one interval at a time (an exit reads a value from its slot while its
@@ -156,24 +494,81 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
     _PyTraceRef *spill_head = _PyTraceZone_Alloc(zone, (n + 2) * sizeof(_PyTraceRef));
     _PyTraceRef *spill_next = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(_PyTraceRef));
     uint16_t *free_slots = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint16_t));
+    c->cur = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(_PyTraceLoc));
+    c->consts = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(uint64_t));
+    c->const_label = _PyTraceZone_Alloc(zone, (n + 1) * sizeof(int));
     uint32_t nfree = 0;
-    if (calls == NULL || active == NULL || spill_head == NULL || spill_next == NULL ||
-        free_slots == NULL) {
+    if (s.calls == NULL || s.hint == NULL || s.held == NULL || spill_head == NULL ||
+        spill_next == NULL || free_slots == NULL || c->cur == NULL || c->consts == NULL ||
+        c->const_label == NULL) {
         _PyTRACE_FAIL(c, "out of memory");
     }
     memset(spill_head, 0xFF, (n + 2) * sizeof(_PyTraceRef));
+    memset(s.held, 0xFF, (n + 1) * sizeof(uint32_t));
+    s.calls[0] = 0;
+    uint32_t clobbers[_PyTRACE_NCLASSES] = {0};
     for (uint32_t k = 0; k < n; k++) {
-        calls[k + 1] = calls[k] + (uint32_t)is_call(ir, &ir->ins[k]);
+        const _PyTraceIns *ins = &ir->ins[k];
+        s.calls[k + 1] = s.calls[k] + (uint32_t)is_call(ir, ins);
+        const _PyTraceConstraint *con = constraint_of(ins);
+        if (con != NULL) {
+            if (!con->declared) {
+                _PyTRACE_FAIL(c, "%%%u: %s has no constraint row", k,
+                              _PyTrace_Ops[ins->op].name);
+            }
+            for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
+                clobbers[cls] |= con->clobbers[cls] & _PyTraceTarget_Regs[cls].allocatable;
+            }
+        }
+        if (ins->op == _PyTRACE_OP_trace_Const) {
+            if (c->nconsts > UINT16_MAX) {
+                _PyTRACE_FAIL(c, "too many constants");
+            }
+            c->loc[k] = (_PyTraceLoc){_PyTRACE_LOC_CONST, 0, (uint16_t)c->nconsts};
+            c->const_label[c->nconsts] = -1;
+            c->consts[c->nconsts++] = (uint64_t)_PyTraceV_trace_Const_of(ir, k).value;
+        }
     }
-    calls[n + 1] = calls[n];
-    uint32_t nactive = 0;
-    uint8_t order[_PyTRACE_NCLASSES][32];
-    int norder[_PyTRACE_NCLASSES];
-    int owner[_PyTRACE_NCLASSES][32];
+    s.calls[n + 1] = s.calls[n];
+    /* A prefix count per clobbered register: [k] counts the positions
+     * below k whose op clobbers it */
     for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
-        norder[cls] = scan_order(cls, order[cls]);
         for (int r = 0; r < 32; r++) {
-            owner[cls][r] = -1;
+            if (!(clobbers[cls] & (1u << r))) {
+                continue;
+            }
+            if (s.nfixed == MAX_FIXED) {
+                _PyTRACE_FAIL(c, "more than %d fixed registers", MAX_FIXED);
+            }
+            uint32_t *count = _PyTraceZone_Alloc(zone, (n + 2) * sizeof(uint32_t));
+            if (count == NULL) {
+                _PyTRACE_FAIL(c, "out of memory");
+            }
+            count[0] = 0;
+            for (uint32_t k = 0; k < n; k++) {
+                _PyTrace_Work.steps++;
+                const _PyTraceConstraint *con = constraint_of(&ir->ins[k]);
+                count[k + 1] = count[k] + (con != NULL && (con->clobbers[cls] & (1u << r)));
+            }
+            count[n + 1] = count[n];
+            s.fixed_cls[s.nfixed] = (uint8_t)cls;
+            s.fixed_reg[s.nfixed] = (uint8_t)r;
+            s.fixed_count[s.nfixed++] = count;
+        }
+    }
+    if (build_holds(&s) < 0) {
+        _PyTRACE_FAIL(c, "out of memory");
+    }
+    s.active = _PyTraceZone_Alloc(zone, (n + c->nholds + 1) * sizeof(uint32_t));
+    c->live = _PyTraceZone_Alloc(zone, (c->nholds + 1) * sizeof(uint32_t));
+    if (s.active == NULL || c->live == NULL) {
+        _PyTRACE_FAIL(c, "out of memory");
+    }
+    hints(&s);
+    for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
+        s.norder[cls] = scan_order(cls, s.order[cls]);
+        for (int r = 0; r < 32; r++) {
+            s.owner[cls][r] = -1;
         }
     }
 #define SPILL(v) do {                                    \
@@ -181,16 +576,15 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
         spill_next[v] = spill_head[end_];                \
         spill_head[end_] = (_PyTraceRef)(v);             \
     } while (0)
+    uint32_t next = 0;
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
-        /* Expire the intervals that ended before k: those in registers (a
-         * bounded set), and the spilled ones that ended at k - 1 */
-        for (uint32_t a = 0; a < nactive;) {
-            _PyTraceRef v = active[a];
+        /* Expire the entries that ended before k: those in registers (a
+         * bounded set), and the spilled values that ended at k - 1 */
+        for (uint32_t a = 0; a < s.nactive;) {
             _PyTrace_Work.queries++;
-            if (c->end[v] < k) {
-                owner[_PyTraceCodegen_Class(ir, v)][c->loc[v].reg] = -1;
-                active[a] = active[--nactive];
+            if (entry_end(&s, s.active[a]) < k) {
+                deactivate(&s, a);
                 continue;
             }
             a++;
@@ -201,46 +595,33 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
                 free_slots[nfree++] = c->loc[v].spill;
             }
         }
+        /* The load holds that start at k, of values that have a slot: they
+         * take a free register or none, and evict nothing */
+        for (; next < c->nholds && c->holds[next].start == k && !c->holds[next].def; next++) {
+            _PyTraceHold *h = &c->holds[next];
+            _PyTrace_Work.queries++;
+            if (c->loc[h->value].where != _PyTRACE_LOC_SPILL) {
+                continue;
+            }
+            int cls = _PyTraceCodegen_Class(ir, h->value);
+            int reg = pick(&s, k, 0, cls, h->start, h->end, 0, -1);
+            if (reg >= 0) {
+                activate(&s, n + next, cls, reg);
+            }
+        }
         const _PyTraceIns *ins = &ir->ins[k];
-        if (!_PyTraceCodegen_HasResult(ins)) {
+        if (!_PyTraceCodegen_HasResult(ins) || ins->op == _PyTRACE_OP_trace_Const) {
             continue;
         }
-        /* Calls strictly inside the interval: k < p < end */
-        uint32_t last = c->end[k] < n ? c->end[k] : n;
-        int crosses = last > k + 1 && calls[last] - calls[k + 1] > 0;
+        uint32_t last = last_of(&s, (_PyTraceRef)k);
+        int across = crosses(&s, (_PyTraceRef)k);
         int cls = _PyTraceCodegen_Class(ir, (_PyTraceRef)k);
-        uint32_t preserved = _PyTraceTarget_CAbi.preserved[cls];
-#define SUITS(r) (!crosses || (preserved & (1u << (r))))
-        int reg = -1;
-        for (int i = 0; i < norder[cls]; i++) {
-            int r = order[cls][i];
-            if (owner[cls][r] < 0 && SUITS(r)) {
-                reg = r;
-                break;
-            }
-        }
-        if (reg < 0 && (!crosses || preserved != 0)) {
-            /* Take the register of the interval that ends last, if it ends
-             * after this one and its register suits this one */
-            int victim = -1;
-            for (uint32_t a = 0; a < nactive; a++) {
-                _PyTraceRef v = active[a];
-                _PyTrace_Work.queries++;
-                _PyTraceLoc l = c->loc[v];
-                int suits = _PyTraceCodegen_Class(ir, v) == cls && SUITS(l.reg);
-                if (suits && c->end[v] > c->end[k] &&
-                    (victim < 0 || c->end[v] > c->end[active[victim]])) {
-                    victim = (int)a;
-                }
-            }
-            if (victim >= 0) {
-                _PyTraceRef v = active[victim];
-                reg = c->loc[v].reg;
-                /* A victim has held a register since its definition: its
-                 * slot is new, no free slot is known free that far back */
-                c->loc[v] = (_PyTraceLoc){_PyTRACE_LOC_SPILL, 0, (uint16_t)c->nspills++};
-                SPILL(v);
-                active[victim] = active[--nactive];
+        int reg = pick(&s, (_PyTraceRef)k, 1, cls, k + 1, last, across, s.hint[k]);
+        if (reg < 0) {
+            _PyTraceRef victim = _PyTRACE_NO_REF;
+            reg = evict(&s, cls, k + 1, last, across, &victim);
+            if (victim != _PyTRACE_NO_REF) {
+                SPILL(victim);
             }
         }
         if (reg < 0) {
@@ -250,17 +631,71 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
         }
         else {
             c->loc[k] = _PyTraceLoc_Reg(cls, reg);
-            owner[cls][reg] = (int)k;
+            activate(&s, k, cls, reg);
         }
-        if (c->loc[k].where != _PyTRACE_LOC_SPILL) {
-            active[nactive++] = (_PyTraceRef)k;
+        /* Its definition's hold, if it is split and used in its first
+         * stretch */
+        if (next < c->nholds && c->holds[next].start == k && c->holds[next].def) {
+            _PyTraceHold *h = &c->holds[next];
+            if (c->loc[k].where == _PyTRACE_LOC_SPILL && h->end > h->start) {
+                int r = pick(&s, (_PyTraceRef)k, 1, cls, k + 1, h->end, 0, s.hint[k]);
+                if (r >= 0) {
+                    activate(&s, n + next, cls, r);
+                }
+            }
+            next++;
         }
         if (c->nspills > UINT16_MAX) {
             _PyTRACE_FAIL(c, "too many spill slots");
         }
     }
-#undef SUITS
 #undef SPILL
+    for (uint32_t k = 0; k < n; k++) {
+        c->cur[k] = c->loc[k];
+    }
+}
+
+void
+_PyTraceAlloc_Enter(_PyTraceCodegen *c, uint32_t k)
+{
+    const _PyTraceIR *ir = c->ir;
+    for (int i = 0; i < c->nlive;) {
+        _PyTraceHold *h = &c->holds[c->live[i]];
+        if (h->end < k) {
+            c->cur[h->value] = c->loc[h->value];
+            c->live[i] = c->live[--c->nlive];
+            continue;
+        }
+        i++;
+    }
+    for (; c->next_hold < c->nholds && c->holds[c->next_hold].start <= k; c->next_hold++) {
+        _PyTraceHold *h = &c->holds[c->next_hold];
+        if (h->reg < 0) {
+            continue;
+        }
+        int cls = _PyTraceCodegen_Class(ir, h->value);
+        _PyTraceLoc reg = _PyTraceLoc_Reg(cls, h->reg);
+        if (!h->def) {
+            _PyTraceTarget_Move(c, reg, c->loc[h->value], cls);
+        }
+        c->cur[h->value] = reg;
+        c->live[c->nlive++] = c->next_hold;
+    }
+}
+
+void
+_PyTraceCodegen_Define(_PyTraceCodegen *c, _PyTraceRef k, _PyTraceLoc src)
+{
+    int cls = _PyTraceCodegen_Class(c->ir, k);
+    _PyTraceLoc l = c->cur[k];
+    if (l.where == _PyTRACE_LOC_GPR || l.where == _PyTRACE_LOC_FPR) {
+        _PyTraceTarget_Move(c, l, src, cls);
+        if (c->loc[k].where == _PyTRACE_LOC_SPILL) {
+            _PyTraceTarget_Move(c, c->loc[k], l, cls);
+        }
+        return;
+    }
+    _PyTraceTarget_Move(c, c->loc[k], src, cls);
 }
 
 /* ---- Parallel moves ---------------------------------------------------- */

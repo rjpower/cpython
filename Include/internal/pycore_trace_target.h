@@ -48,10 +48,43 @@ typedef enum { _PyTRACE_GPR, _PyTRACE_FPR, _PyTRACE_NCLASSES } _PyTraceClass;
 typedef struct {
     uint8_t nregs;
     uint32_t allocatable;
+    uint32_t scratch;           // the emitter's own: any lowering may write them
     uint8_t cycle;              // the scratch register a parallel move parks
                                 // a cycle in
     const uint8_t *dwarf;       // the DWARF column of each register
 } _PyTraceRegFile;
+
+/* ---- Operand constraints (externs-and-call-backend.md 4.1) -------------- */
+
+/* How a MACHINE op's lowering reads its operands */
+enum {
+    _PyTRACE_IN_NONE,       // it reads none, or reads them as a snapshot does
+    _PyTRACE_IN_REG,        // a register: a split value's use is in a hold
+    _PyTRACE_IN_ANY,        // its register, or its slot read in place
+};
+
+enum {
+    _PyTRACE_CON_PHIS = 1,  // writes the loop's phis (their registers)
+    _PyTRACE_CON_CALL = 2,  // makes a C call in this build: writes what the C
+                            // convention does not preserve
+    _PyTRACE_CON_LEAVES = 4,    // leaves the trace (its epilogue restores the
+                                // registers the entry preserves)
+};
+
+/* What the lowering of a MACHINE op needs of the allocator and may write,
+ * declared beside it by the target (_PyTraceTarget_Constraints).  A build
+ * with assertions checks every lowering against its row: the registers it
+ * writes are its result's, the target's scratch registers and clobbers. */
+typedef struct {
+    uint8_t declared;
+    uint8_t in;             // _PyTRACE_IN_*
+    uint8_t reuse;          // the result may take operand 0's register when
+                            // operand 0's interval ends at the op (an op with
+                            // no exit, which writes its result after it has
+                            // read its operands)
+    uint8_t flags;          // _PyTRACE_CON_*
+    uint32_t clobbers[_PyTRACE_NCLASSES];   // fixed registers it writes
+} _PyTraceConstraint;
 
 /* A calling convention */
 typedef struct {
@@ -181,6 +214,18 @@ typedef struct {
 #define _PyTRACE_FRAME_EXIT 16
 #define _PyTRACE_FRAME_SPILLS 32
 
+/* A hold (externs-and-call-backend.md 4.4): a register that a split value,
+ * one that crosses a call and has a slot, takes over one call-free stretch of
+ * its uses, from start to end.  A load hold reads the slot before the
+ * lowering at start; a definition's hold is where the value is computed,
+ * then stored. */
+typedef struct {
+    _PyTraceRef value;
+    uint32_t start, end;
+    int8_t reg;             // -1: none (its uses read the slot)
+    uint8_t def;
+} _PyTraceHold;
+
 typedef struct {
     const _PyTraceIR *ir;
     int kernel;
@@ -199,8 +244,21 @@ typedef struct {
     int ncfi, cfi_cap;
     _PyTraceColdClose *colds;
     int ncolds, colds_cap;
-    /* Allocation (Python/trace_alloc.c) */
+    /* Allocation (Python/trace_alloc.c).  loc is each value's location for
+     * its whole interval, which exits read; cur is where the lowering
+     * reads it now: a hold's register inside a hold, else loc. */
     _PyTraceLoc *loc;
+    _PyTraceLoc *cur;
+    _PyTraceHold *holds;
+    uint32_t nholds;
+    uint32_t next_hold;     // the lowering's next hold by start
+    uint32_t *live;         // the lowering's holds with a register
+    int nlive;
+    /* The constants (_PyTRACE_LOC_CONST) and the labels of those a lowering
+     * reads from memory (-1: none) */
+    uint64_t *consts;
+    int *const_label;
+    uint32_t nconsts;
     uint32_t *end;
     uint16_t *uses;
     uint32_t nspills;
@@ -227,6 +285,9 @@ typedef struct {
     /* What is known of each value, and the instruction being lowered */
     _PyTraceFacts facts;
     uint32_t at;
+    /* The registers the lowering of `at` wrote, by class (a build with
+     * assertions) */
+    uint32_t written[_PyTRACE_NCLASSES];
 } _PyTraceCodegen;
 
 extern void _PyTraceCodegen_Error(_PyTraceCodegen *c, const char *format, ...);
@@ -313,7 +374,8 @@ _PyTraceLoc_Equal(_PyTraceLoc a, _PyTraceLoc b)
     if (a.where != b.where) {
         return 0;
     }
-    if (a.where == _PyTRACE_LOC_SPILL || a.where == _PyTRACE_LOC_ARG) {
+    if (a.where == _PyTRACE_LOC_SPILL || a.where == _PyTRACE_LOC_ARG ||
+        a.where == _PyTRACE_LOC_CONST) {
         return a.spill == b.spill;
     }
     return a.reg == b.reg;
@@ -356,16 +418,23 @@ extern void _PyTraceAlloc_Allocate(_PyTraceCodegen *c);
 /* Every destination gets its source's value as it was before any of them
  * (moves is clobbered) */
 extern void _PyTraceAlloc_ParallelMove(_PyTraceCodegen *c, _PyTraceMove *moves, int n);
+/* Before the lowering at k: end the holds that ended, load those that start
+ * (c->cur) */
+extern void _PyTraceAlloc_Enter(_PyTraceCodegen *c, uint32_t k);
+/* Value k, which src holds (a call's result part), to where the lowering
+ * reads it and, if it has a slot, to the slot */
+extern void _PyTraceCodegen_Define(_PyTraceCodegen *c, _PyTraceRef k, _PyTraceLoc src);
 
 /* ---- The target (Python/trace_x64.c) ----------------------------------- */
 
 extern const _PyTraceRegFile _PyTraceTarget_Regs[_PyTRACE_NCLASSES];
+extern const _PyTraceConstraint _PyTraceTarget_Constraints[_PyTRACE_OP_COUNT];
 PyAPI_DATA(const _PyTraceAbi) _PyTraceTarget_CAbi;    // calls to C
 extern const _PyTraceAbi _PyTraceTarget_TailAbi;   // Py_IR_TAIL_CC in this build's form
 
 /* Move a value of class cls between locations, either of which may be an
  * outgoing slot.  A GPR source of an FPR value is a call's result part: its
- * bits move. */
+ * bits move.  A constant source is loaded. */
 extern void _PyTraceTarget_Move(_PyTraceCodegen *c, _PyTraceLoc dst, _PyTraceLoc src,
                                 int cls);
 /* dst (a GPR or an outgoing slot) = imm */
@@ -395,6 +464,8 @@ extern void _PyTraceTarget_ColdClose(_PyTraceCodegen *c, const _PyTraceColdClose
 /* An exit's stub: record its number and go to the handler */
 extern void _PyTraceTarget_ExitStub(_PyTraceCodegen *c, int exit, int handler);
 extern void _PyTraceTarget_ExitHandler(_PyTraceCodegen *c);
+/* The constants the code reads from memory, after the exits */
+extern void _PyTraceTarget_Constants(_PyTraceCodegen *c);
 /* Write fixup f of the code at code, which is placed, for target; -1 if
  * the field cannot reach it */
 extern int _PyTraceTarget_Patch(uint8_t *code, const _PyTraceFixup *f, uintptr_t target);

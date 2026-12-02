@@ -67,36 +67,39 @@ handler located at label `L1`.
 Handling Exceptions
 -------------------
 
-At runtime, when an exception occurs, the interpreter calls
-`get_exception_handler()` in [Python/ceval.c](../Python/ceval.c)
-to look up the offset of the current instruction in the exception
-table. If it finds a handler, control flow transfers to it. Otherwise, the
+The interpreter runs the register IR, which has its own exception table
+(see [the format](#format-of-the-exception-table)). When an exception
+occurs, the handler jumps to the routine `process_error`, which calls
+`_PyEval_ProcessError()` in [Python/ceval.c](../Python/ceval.c). It
+looks up the offset of the current word in the table with
+`get_frame_exception_handler()` in [Python/ceval.h](../Python/ceval.h).
+If it finds a handler, control flow transfers to it. Otherwise, the
 exception bubbles up to the caller, and the caller's frame is
-checked for a handler covering the `CALL` instruction. This
+checked for a handler covering the call word. This
 repeats until a handler is found or the topmost frame is reached.
-If no handler is found, then the interpreter function
-(`_PyEval_EvalFrameDefault()`) returns NULL. During unwinding,
-the traceback is constructed as each frame is added to it by
-`PyTraceBack_Here()`, which is in [Python/traceback.c](../Python/traceback.c).
+If no handler is found, the evaluator returns NULL to its C caller.
+During unwinding, the traceback is constructed as each frame is added
+to it by `PyTraceBack_Here()`, which is in
+[Python/traceback.c](../Python/traceback.c).
 
 Along with the location of an exception handler, each entry of the
-exception table also contains the frame slot that receives the exception
-and a boolean `lasti` value, which indicates whether the instruction
-offset of the raising instruction should be stored in the slot below it.
-The temporary at stack depth `d` lives in slot `co_nlocalsplus + d`, and
-a temporary that is not live holds NULL, so the frame needs no stack
-pointer.
+exception table also contains the frame slot that receives the exception,
+a boolean `lasti` value, which indicates whether the instruction
+offset of the raising instruction should be stored in the slot below it,
+and the index of an ingress recipe. A temporary that is not live holds NULL,
+so the frame needs no stack pointer.
 
 Handling an exception, once an exception table entry is found, consists
 of the following steps:
 
-1. release the temporaries from the handler's first slot (the `lasti` slot,
-   or else the exception's) up, leaving NULL: the temporaries below it are
-   the ones live at the handler.
-2. if `lasti` is true, then store the offset that the exception was raised
-   at in the slot below the exception's.
-3. store the exception in its slot.
-4. jump to the target offset and resume execution.
+1. apply the recipe, if any: it moves each value that the handler needs to
+   its home, releasing what the home held (`_PyFrame_ApplyRecipe()`).
+2. release the temporaries from the handler's first slot (the `lasti` slot,
+   or else the exception's) up, leaving NULL.
+3. if `lasti` is true, then store the offset that the exception was raised
+   at in the slot below the exception's, as an index value.
+4. store the exception in its slot.
+5. jump to the handler's word and resume execution.
 
 If no entry covers the instruction, every temporary is released.
 
@@ -104,12 +107,12 @@ If no entry covers the instruction, every temporary is released.
 Reraising Exceptions and `lasti`
 --------------------------------
 
-The purpose of pushing `lasti` to the stack is for cases where an exception
+The purpose of storing `lasti` in a slot is for cases where an exception
 needs to be re-raised, and be associated with the original instruction that
 raised it. This happens, for example, at the end of a `finally` block, when
 any in-flight exception needs to be propagated on. As the frame's instruction
 pointer now points into the finally block, a `RERAISE` instruction
-(with `oparg > 0`) sets it to the `lasti` value from the stack.
+(with `oparg > 0`) sets it to the `lasti` value from its slot.
 
 Format of the exception table
 -----------------------------
@@ -122,7 +125,12 @@ Conceptually, the exception table consists of a sequence of 5-tuples:
 4. `exception-slot`
 5. `push-lasti` (boolean)
 
-All offsets and lengths are in code units, not bytes.
+The compiler builds this table, and `co_exceptiontable` holds it, with
+offsets and lengths in code units of the stack bytecode. When a code object
+is lowered to the IR, the table is rewritten in units of IR words with the
+same encoding, and each entry gains a sixth value, the index of its ingress
+recipe (0 for none). The runtime reads the IR table. The encoding below
+applies to both; the recipe follows `slot<<1+lasti` as one more varint.
 
 We want the format to be compact, but quickly searchable.
 For it to be compact, it needs to have variable sized entries so that we can store common (small) offsets compactly, but handle large offsets if needed.
@@ -186,8 +194,8 @@ for a total of five bytes.
 The code to construct the exception table is in `assemble_exception_table()`
 in [Python/assemble.c](../Python/assemble.c).
 
-The interpreter's function to lookup the table by instruction offset is
-`get_exception_handler()` in [Python/ceval.c](../Python/ceval.c).
+The interpreter's function to lookup the table by word offset is
+`get_exception_handler()` in [Python/ceval.h](../Python/ceval.h).
 The Python function `_parse_exception_table()` in [Lib/dis.py](../Lib/dis.py)
 returns the exception table content as a list of namedtuple instances.
 

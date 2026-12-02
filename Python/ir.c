@@ -1,13 +1,14 @@
 /* The executing copies of code objects, and the decoding of IR words.  See
  * InternalDocs/interpreter.md and Include/internal/pycore_ir.h.
  *
- * The compiler emits the words (Python/assemble.c).  A code object keeps
- * them, with its feedback table, as it was created; the first call copies
- * them into the executing copy (_PyCode_GetExec()), which specialisation
- * and instrumentation rewrite.  Everything that needs an instruction's
- * oparg, target or generic handler decodes the code object's words, so
- * nothing about an instruction lives only in the executing copy except its
- * current handler and its feedback.
+ * The compiler emits stack bytecode (Python/assemble.c).  The first call
+ * lowers it to the words and the feedback table (_PyIR_LowerCode()), which
+ * the code object keeps as they were created, and copies them into the
+ * executing copy (_PyCode_GetExec()), which specialisation and
+ * instrumentation rewrite.  Everything that needs an instruction's oparg,
+ * target or generic handler decodes the code object's words, so nothing
+ * about an instruction lives only in the executing copy except its current
+ * handler and its feedback.
  */
 
 #define NEED_IR_METADATA            // defines _PyIR_Formats, _PyIR_OnlyNames

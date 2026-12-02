@@ -18,8 +18,9 @@ extern "C" {
 
 /* The register IR (InternalDocs/interpreter.md).
  *
- * The compiler emits the IR: a code object holds one 64-bit word per
- * instruction, and the interpreter runs a copy of them.
+ * The first call of a code object lowers its stack bytecode to the IR: one
+ * 64-bit word per instruction, which the code object keeps.  The interpreter
+ * runs a copy of them.
  *
  *      63      52 51      40 39      28 27      16 15       0
  *     +----------+----------+----------+----------+----------+

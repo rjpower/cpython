@@ -11,8 +11,12 @@ of two parts:
   being evaluated.  The instructions of the register IR name slots by
   number (see [Include/internal/pycore_ir.h](../Include/internal/pycore_ir.h)).
 
-A frame has `co_nlocalsplus + co_stacksize` slots, a fixed number.  There is
-no stack pointer: every slot holds a value or NULL.  A temporary that no
+A frame has `co_framesize - FRAME_SPECIALS_SIZE` slots, a fixed number. The
+slots are numbered `[locals, cells, free variables, constants, discard,
+temporaries]`. The constant slots hold the code's scalar constants and
+immortal objects, which a frame copies in and does not own. The discard slot
+takes a result that nothing reads, and `f_locals` never shows it. There is no
+stack pointer: every slot holds a value or NULL. A temporary that no
 instruction has written yet, or that an instruction consumed, is NULL, so
 the code that walks a frame (clearing it, the garbage collectors, `f_locals`,
 setting `f_lineno`) visits every slot and skips NULL.
@@ -24,10 +28,10 @@ The definition of the `_PyInterpreterFrame` struct is in
 
 Python semantics allows frames to outlive the activation, so they need to
 be allocated outside the C call stack. To reduce overhead and improve locality
-of reference, most frames are allocated in two per-thread stacks: the frame
-stack holds their headers and the value stack holds their slots, and
-`frame->base` points to slot 0 (see `_PyThreadState_PushFrame` in
-[Python/pystate.c](../Python/pystate.c)).
+of reference, most frames are allocated in two per-thread stacks that share
+one data stack: the frame stack holds their headers and the value stack holds
+their slots, and `frame->base` points to slot 0 (see
+`_PyThreadState_PushFrame` in [Python/pystate.c](../Python/pystate.c)).
 
 Frames of generators and coroutines are embedded in the generator and coroutine
 objects, with their slots, so are not allocated in the per-thread stacks. See
@@ -38,49 +42,43 @@ A frame that keeps its slots, as these do, has them in `owned_slots`, and
 
 ## Layout
 
-The two stacks share the chunks of the thread's data stack.  The value
-stack grows from the start of a chunk, up to `tstate->datastack_top`, and
-the frame stack grows from its end, down to `tstate->datastack_limit`, so
-that one test, `_PyThreadState_HasStackSpace()`, checks the room for both:
+The value stack grows from the start of a chunk of the thread's data stack,
+up to `tstate->datastack_top`, and the frame stack grows from its end, down
+to `tstate->datastack_limit`, so that one test,
+`_PyThreadState_HasStackSpace()`, checks the room for both:
 
 ```
   chunk:  | slots of A | slots of B ... |    free    | header B | header A |
           ^ data[0]                     ^ top        ^ limit
 ```
 
-When a call has no room, both the header and the slots go to a new chunk.
-A header records the top of the value stack before it was pushed,
-`saved_top`, which popping the frame restores.
+When a call has no room, both the header and the slots go to a new chunk
+(`push_chunk()`). The chunk records `value_top`, the top of the value stack
+before its first frame was pushed, which popping that frame restores.
 
-#### Overlapping frames
+A chunk also keeps an `initialized` frontier: the cells below it hold
+defined values, and inactive cells are NULL. Reserving a frame fills only the
+uncertain suffix with NULL. Writing a header first truncates the frontier, so
+that value-capable memory is never read as a header. Popping a frame does not
+restore the frontier, and every path that retires a frame leaves the
+reusable cells NULL.
 
-The caller evaluates the callable into slot `c`, `self` or NULL into
-`c + 1`, and the arguments into the slots after.  `CALL_PY_EXACT_ARGS`
-pushes the callee with its base at the first argument, `c + 2`, or at
-`self`, `c + 1`: the arguments are already where the callee's parameters
-go, and nothing is copied (`_PyFrame_PushOverlapping()`).  This is Lua's
-convention, and the layout that part of 3.11 alpha used.  The slots of
-the caller above the call's window are dead temporaries, NULL, which the
-callee uses and leaves NULL.  The caller's slots must be on the value stack:
-a generator's caller copies, as do calls with keywords or defaults.
-
-This needs the slots above a call's window to be dead, as they are when
-temporaries are numbered by stack depth.
+A call pushes a new frame and moves the arguments from the caller's window
+into its slots (`_PyEval_call_bind_*` in [Python/ceval_call.h](../Python/ceval_call.h)).
 
 ### The header
 
-The header contains the following pointers:
+The header contains, among others, these fields:
 
-* Globals dict
-* Builtins dict
+* The code object (`f_executable`) and the function (`f_funcobj`)
+* Globals and builtins dicts, borrowed from the function
 * Locals dict (not the "fast" locals, but the locals for eval and class creation)
-* Code object
 * Heap allocated `PyFrameObject` for this activation record, if any.
-* The function.
+* `instr_ptr`, `ir_words` and `return_pc`, described below
+* `return_slot`: the slot of this frame that receives a child's result
 
-The pointer to the function is not strictly required, but it is cheaper to
-store a strong reference to the function and borrowed references to the globals
-and builtins, than strong references to both globals and builtins.
+The function holds the globals and builtins, so the frame keeps one strong
+reference to the function and borrows the other two.
 
 ### Frame objects
 
@@ -121,15 +119,16 @@ For example the `f_globals` field has a `f_` prefix implying it belongs to the
 We may rationalize this naming scheme for a later version.
 
 
-### Shim frames
+### Entry frames
 
-On entry to `_PyEval_EvalFrameDefault()` a shim `_PyInterpreterFrame` is pushed.
-This frame is stored on the C stack, and popped when `_PyEval_EvalFrameDefault()`
-returns. This extra frame is inserted so that `RETURN_VALUE`, `YIELD_VALUE`, and
-`RETURN_GENERATOR` do not need to check whether the current frame is the entry frame.
-The shim frame points to a special code object containing the `INTERPRETER_EXIT`
-instruction which cleans up the shim frame and returns.
-
+Each call of `_PyEval_EvalFrameLoop()` from C code keeps an activation record on
+the C stack. The record holds an entry frame, a `_PyInterpreterFrame` owned
+by `FRAME_OWNED_BY_INTERPRETER`, which becomes the `previous` frame of the
+frame that the call runs. Its `instr_ptr` and `return_pc` name a trampoline
+word, so a return or a yield from the first frame lands in the trampoline.
+Its `Return.External` arm takes the value from the entry frame's slot 1 and
+ends the activation. No instruction needs to test whether its frame is the
+first one.
 
 ### Base frame
 
@@ -186,30 +185,25 @@ when profiling is inactive.
 
 ### The Instruction Pointer
 
-When a frame is executing, `instr_ptr` points to the instruction currently being
-executed. In a suspended frame, it points to the instruction that would execute
-if the frame were to resume. After `frame.f_lineno` is set, `instr_ptr` points to
-the next instruction to be executed. During a call to a python function,
-`instr_ptr` points to the call instruction, because this is what we would expect
-to see in an exception traceback.
+`instr_ptr` points to the word of the executing copy that is running, or, in a
+suspended frame, to the word that runs when the frame resumes. During a call
+to a Python function it points to the call word, because this is what an
+exception traceback shows. `ir_words` is word 0 of the executing copy: jump
+targets are offsets from it, and feedback entries lie at fixed negative
+offsets from it.
 
-A return or a yield resumes the caller at the word after `instr_ptr`.  When a
-generator returns to the `SEND` or `FOR_ITER` that resumed it, the caller
-goes on to that instruction's exit instead, which
-`_PyEval_GeneratorReturnTarget()` finds from the caller's word.  The entry
-frame and the `__init__` shim keep `instr_ptr` on a `NOP` before the word that
-a return reaches.
+While a frame waits for a child, `return_pc` holds the real word at which it
+goes on. A frame that monitoring sent to the switch word keeps the switch
+word there instead (see [the interpreter](interpreter.md#observation)).
 
-The value that comes back goes to the caller's slot `return_slot`: the dst of
-the call, which the calling instruction sets.  For a suspended generator,
-`return_slot` names the slot of the value it yielded, where the value sent in
-goes.
+The value that comes back goes to the caller's slot `return_slot`, which the
+calling word sets. For a suspended generator, `return_slot` names the slot of
+the value it yielded, where the value sent in goes.
 
 ### RESUME
 
 A frame that a call pushes, that the interpreter enters, or that a generator
 resumes starts after its `RESUME` when that would do nothing: the eval
 breaker has nothing pending and the code's instrumentation is current
-(`IR_SKIP_RESUME` in [Python/ceval_macros.h](../Python/ceval_macros.h)).
-Otherwise `RESUME` runs, and it does after the instructions that make cells
-and copy free variables, and at a generator's first start.
+(`_PyRop_StartSkips()` in [Python/ceval_macros.h](../Python/ceval_macros.h)).
+Otherwise `RESUME` runs. The observing evaluator never skips it.

@@ -687,7 +687,13 @@ guard_with(compiler *c, _PyTraceRef cond, int want, int cont)
         return refuse(c, "a guard after the word's effects needs an out-of-line path");
     }
     _PyTraceRef test = cond;
-    if (!want) {
+    if (!want && c->ir->ins[cond].op == _PyTRACE_OP_arith_Ne) {
+        /* The inverse compare, which the backend fuses with the guard */
+        _PyTraceV_arith_Ne ne = _PyTraceV_arith_Ne_of(c->ir, cond);
+        test = emit_node(c, _PyTraceB_arith_Eq(ne.a, ne.b), _PyTRACE_REP_NONE, 0,
+                         _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    }
+    else if (!want) {
         _PyTraceRef zero = konst(c, _PyTRACE_REP_BOOL, 0);
         test = emit_node(c, _PyTraceB_arith_Eq(cond, zero), _PyTRACE_REP_NONE, 0,
                          _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);

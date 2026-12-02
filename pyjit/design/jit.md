@@ -598,6 +598,12 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
     `obj.InlineValues %o`.
   - Reference counts are not fields.  Only `own.Dup` and `own.Close`
     touch them.
+  - A store to an owned field yields the field's old owner.  When the
+    last access of the same field, object and index was a load, with no
+    write that may reach it in between, the store names that load as its
+    **keeper**.  The old owner's facts are then the loaded word's facts,
+    and its `own.Close` lowers by them (§4.7).  Its ownership stays its
+    own: owned, the count the field held.  Pass 7 checks the claim (§6.8).
 - **A fact is named by the test that establishes it**, and defined once
   as a predicate over fields in `lib/facts.rop`.  A definition keeps its
   type parameters in its head (`fact obj.IsExact<T>(%v: B)`):
@@ -842,8 +848,86 @@ and a read of any other field are refused (`check_pure_leaf`).  So a pure
 leaf is a function of its operands and of fields that never change after
 the object escapes.
 
-The tree has 165 macros, 278 leaves (7 of them pure) and 52 `extern
+The tree has 172 macros, 274 leaves (7 of them pure) and 57 `extern
 primitive` rows.
+
+**Two bodies for two builds.**  A macro whose meaning differs by build
+states its contract once and has two bodies:
+
+```
+macro obj.ListItemDup(%v: B, %i: Size)
+  cases(hit(%z: O), cold absent())
+  effects(reads(List.size, List.items))
+  feedback()
+  requires(obj.IsExact(v, list))
+gil { ^entry: ... }
+free_threaded { ^entry: ... }
+```
+
+- The header holds the parameters, cases, effects, feedback, requirements
+  and `test`.  Both bodies are verified against it.  A macro with one body
+  and not the other is refused.
+- The free-threaded body is its own entry in the macro table
+  (`obj.ListItemDup.free_threaded`), so every check, normalisation and the
+  verifier cover it.  No body calls that entry by name.
+- A row that only the free-threaded build uses is declared
+  `build(free_threaded)`, and only a `free_threaded` body may use it.  Its
+  C is under `#ifdef Py_GIL_DISABLED`, and the reference evaluator's table
+  and the trace op table leave it out.
+- The C lowering flattens an arm once per build.  An arm whose two
+  flattenings differ is printed as `#ifdef Py_GIL_DISABLED`, the
+  free-threaded lowering, `#else`, the GIL lowering, `#endif`.
+- Templates, the recorder and the reference evaluator read the GIL body.
+  `test(...) decides` is a statement about that body.  The free-threaded
+  body establishes the same `test` facts on its true edge, and may test
+  more.
+- The free-threaded build does not compile (`pycore_pyvalue.h` refuses
+  `Py_GIL_DISABLED`), so the generator alone checks its bodies (§7).
+
+**Alternatives considered.**  *A branch on a build constant in one body*
+keeps both forms in each build's model, and the GIL C would compile
+free-threaded primitives that do not exist there
+(`_Py_TryIncrefCompareValue`).  *Preprocessor conditionals inside one
+flattened graph* break the outlined cold regions, which are cut from the
+arm's text by reachability.  *Two macros with a repeated header* states the
+contract twice.  *Build-conditional primitives under one body* hide the
+free-threaded protocol in C, as the leaves did.
+
+**The container macros.**  List and tuple items are macros over visible
+field operations, so the trace compiler sees their loads, guards and
+counts.
+
+| Macro | GIL body | Free-threaded body |
+|---|---|---|
+| `obj.ExactListIter` | `obj.ExactList`, a type compare | `obj.ExactList`, then `obj.StepsHere`: the list is owned by this thread or shared |
+| `obj.ListItemDup` | load `List.items[i]`, `own.Dup`; cold `absent` | a relaxed `List.size` re-check, then `obj.ListItemTryDup`: atomic loads of the items and the item, and the try-incref compare |
+| `obj.ListItemRef` | `val.IntIndex`, `arith.FoldFromEnd` over `List.size`, then `obj.ListItemDup` | the same, through `obj.ListItemDup`'s free-threaded body |
+| `obj.TupleItems` | `obj.TupleSpan`, the tuple's own items, up to a park; longer: `@tuple_items_held` | one body: a tuple is immutable |
+| `obj.ListItems` | `obj.ListSpan`, the list's own items, up to a park; longer: `@list_copy_items` | `@list_copy_items`, in the list's critical section |
+
+- `obj.ListSpan` and `obj.TupleSpan` are primitives in both builds.  In a
+  trace the span is the items' address, which the publish reads element by
+  element.  `obj.StepsHere` and `obj.ListItemTryDup` are
+  `build(free_threaded)`.
+- `@list_copy_items` copies an exact list's items into a tuple in the
+  list's critical section.  Its cases are `ok`, cold `changed` (the length
+  is not n) and cold `err` (MemoryError).  It runs no Python.  With the GIL
+  nothing runs between the arm's length guard and the copy, so the GIL body
+  never takes `changed`.  `py.Unpack.List`'s `changed` edge calls
+  `@unpack_iterable`, the one edge that runs Python, and a trace exits
+  there.
+- `@enumerate_list_step` runs no Python: an exact enumerate over an exact
+  list iterator steps through `enum_next_value`, which allocates, recycles
+  its pair and queues the finalizers of what it closes.  It declares
+  `reads(List.size, List.items, Tuple.items), writes(Tuple.items),
+  allocates, releases(nodrain), raises`.  `py.ForIter.Slot` tries it before
+  `@slot_step`, which runs Python: any other iterator, and the end, take
+  its `other()` case.  The check is inside the leaf, so its effects hold for
+  every operand, and its two hot cases write the word's case trail, which
+  settles the trace's edge (the inner iterator is an instance property that
+  no log records).
+- The call arms test `frame.EventsPending` and call `@end_poll` only on its
+  cold pending edge, as the Jump arms call `@poll`.
 
 **The primitives.**  A primitive that binds an opaque C function is
 classified by what its C does.  Of 85:
@@ -862,9 +946,8 @@ classified by what its C does.  Of 85:
   `@float_power`, `@branch_keeps`, `@resume_polls` and `@goes_back`.  The
   arithmetic classifiers and selectors are not among them: they are
   macros and primitives over declared domains (below).
-- 29 are plain leaves, among them `obj.ListItemRef` and
-  `obj.ListStepItem`, because a field operation cannot express their
-  try-incref protocol, the cell rows, and the string and type-slot rows.
+- 29 are plain leaves: the cell rows, and the string and type-slot rows,
+  because a field operation cannot express their protocols.
 
 `obj.DictReadableUnlocked` reads the thread id and the shared bit, which no
 layout field names, and declares `effects()`; naming those fields waits for
@@ -902,15 +985,16 @@ a separate decision.
 | `arith.DivDoubles` | `value`, cold `zero` | machine: a zero test, then `divsd` |
 | `arith.EqDoubles`, `LtDoubles`, `LeDoubles`, `DoubleNonzero` | none | machine: `ucomisd`, false when unordered |
 | `arith.IntToDouble`, `val.FloatOperands` | none | machine |
-| `arith.LshiftChecked` | `fits`, cold `overflow`, cold `negative` | visible, called: the C lowering |
-| `arith.RshiftScaled` | `fits`, cold `negative` | visible, called |
-| `arith.FloorDivChecked` | `fits`, cold `overflow`, cold `zero` | visible, called |
-| `arith.ModScaled` | `fits`, cold `zero` | visible, called |
+| `arith.LshiftChecked` | `fits`, cold `overflow`, cold `negative` | machine: `shl` by `cl`, then a shift back to check that no bit was lost |
+| `arith.RshiftScaled` | `fits`, cold `negative` | machine: `sar` by `cl`, the count capped at 63 |
+| `arith.FloorDivChecked` | `fits`, cold `overflow`, cold `zero` | machine: `idiv`, then the floor |
+| `arith.ModScaled` | `fits`, cold `zero` | machine: `idiv`, then the divisor's sign |
+| `arith.FoldFromEnd` | none | machine: `add`, `test`, `cmovs` |
+| `val.CursorIsVacant` | none | machine: `test` of the word |
 
-  A visible, called primitive appears in the trace, so the folder and CSE
-  see it.  The backend calls its C lowering, because `idiv` and a shift by a
-  variable count need fixed registers that the allocator does not give.
-  Each row has a differential test against its C lowering.
+  Each row is the instruction sequence of its C definition, and has a
+  differential test against it (`test_machine_lowerings`).  Every case that
+  the sequence does not follow leaves through the one exit.
 - **Derived compares.**  Integer NE, GT and GE are `Ne`, and `Lt` and `Le`
   with the operands swapped.  Double NE is `EqDoubles` negated, true on NaN;
   GT and GE are `LtDoubles` and `LeDoubles` swapped.
@@ -1671,6 +1755,27 @@ A fact outside the fact lattice is proved by its witness (§3.2): the op
 table gives each row that requires one its `home` requirements and its
 `nwitness` count, and the IR's deps record the witnesses (§6.10).
 
+**Lowering by facts.**  The backend lowers `own.Dup` and `own.Close` by the
+facts of their operand at the op:
+
+| Facts of the word | `own.Dup` | `own.Close` |
+|---|---|---|
+| uncounted: an inline int or float, a tagged index, an immortal | the word, no count | nothing |
+| `COUNTED`: an object word with its tag bits clear | `inc` | `dec`, `jz` to a cold path |
+| object (`val.IsObject`) | `test` of bit 0, then the `inc` | `test` of bit 0, then the `dec` and `jz` |
+| unknown | the generic sequence: a NULL test, the owned-mask test, the `inc` | the same, with `dec` and `jz` |
+
+- An object word may carry the immortal tag (`Py_TAG_REFCNT`), because any
+  type may have immortal instances.  So the object row tests bit 0 alone.
+- `COUNTED` is a trace fact, not a `.rop` fact.  Its sources are a
+  constant object word that owns a count, and `val.FromObject` of the
+  result of an op declared `fresh`: a new object is not immortal, so its
+  word has no tag.
+- The object row relies on the fact implying `val.Present`.  A frame slot
+  read at a trace's entry may be NULL, such as an unbound local, so the
+  object kind guard guards `val.Present` first and then `val.IsObject`
+  (§6.4).
+
 **Alternatives considered.**  *Late refcount insertion* from borrow and
 steal declarations, as Cinder's HIR does *(memory)*.  It would discard
 ownership the checker has already proved, and derive it again.
@@ -1685,6 +1790,21 @@ ownership the checker has already proved, and derive it again.
 | Observing evaluator | The same header, compiled again with `IR_OBSERVING`.  `DISPATCH()` tests each word for observation (`_PyFrame_Observed`) and for the thread's recording bit, and on either jumps to `observe_word`.  It never hands a frame to compiled code. | Code that a tool observes, and the recording activation (§6.2) |
 | Baseline JIT | Copy-and-patch stencils of the interpreter's own arms, one copy per word.  Its warm-up is 32 events. | Warm unobserved code |
 | Tracing JIT | Traces compiled from templates of the same arms (§6) | Hot loops |
+
+**The baseline's decline rule.**  In `on` mode the baseline declines a
+code whose loop has a straight run of copies longer than the L1i, 32 KB
+(`_PyJIT_MAX_RUN_BYTES`), when it would compile.  The code stays in the
+interpreter, and a stale unit is retired.
+- A run is the hot bytes of the copies, or their stubs, between a branch
+  target or the word after a branch and the next branch, inside a backward
+  jump's target and the jump (`loop_run_bytes`, two linear passes over the
+  stencil table).
+- Every iteration that enters a run fetches all of it, so a run past the
+  L1i refetches each copy from the L2, and each copy predicts its branches
+  on its own.  Such code runs slower compiled than in the interpreter's one
+  copy of each arm.  A body of 400 unpacks is one 208 KB run.
+- **The limit.**  A loop of many runs, each under 32 KB, that together run
+  far past the L1i still compiles.
 
 ### 5.2 Hand-offs
 
@@ -1868,6 +1988,7 @@ It walks the log and expands each word's template with abstract values.
 It keeps a slot map per inlined frame, mapping `Frame.slots` to SSA
 values with a dirty bit.  The first read of a home is
 `obj.LoadField %f, Frame.slots[k]` with a guard on its logged tag class.
+The guard for an object checks `val.Present` first.
 
 **Templates.**  The generator prints one read-only template per arm: its
 body with visible macros expanded, each op naming its row or field by
@@ -1908,6 +2029,14 @@ only (§3.2):
 - a failed necessary fact makes any test row false;
 - all facts holding makes a test true only for a `decides` row;
 - otherwise the case comes from the log, or the arm is refused.
+
+**Cold post-action cases.**  A cold post-action edge needs a path out of
+line.  The template check admits one after a row that runs Python and in a
+call's cases, because those edges leave the trace through a continuation
+(§6.5).  So a call that runs no Python may have a cold post-action case:
+`py.ExceptMatch.Match`, `py.ExceptGroupMatch.Split`, `py.ForIter.Gen` and
+`py.Send.Gen` are traceable.  Any other row with such an edge refuses the
+arm.
 
 **Trace-local specialization.**  When a word holds its family's generic
 arm, compilation expands the candidate arm whose guards the logged facts
@@ -2080,7 +2209,9 @@ That is an extension (§8.3).
   innermost frame in the template evaluator
   (§6.3), which disposes of every owner the word holds.  It has no
   releases.  A row that runs Python uses it for the edges the trace does
-  not follow and for the `disturbed` guard.  When the rest of the word
+  not follow and for the `disturbed` guard.  A call that runs no Python
+  uses it for a cold post-action case, or for any case after the word's
+  effects.  When the rest of the word
   leaves by redirect (a call's end poll met a loop switch, which sends the
   frame to the switch word), the exit dispatches the frame at its
   `return_pc`, as the evaluator's redirect does.
@@ -2243,6 +2374,17 @@ with real frames, as LuaJIT keeps callee slots in its own stack.
   of them becomes observed, and is reclaimed only when no running frame
   is in its words.
 
+**Flush points.**  `trace.Flush` runs only where something reads the
+frame:
+- before a row that runs Python or polls (`python_row`);
+- before a row that reads its operands from the frame (`frame_args` rows
+  such as `@builtin_fast` and `frame.SelfOperand`);
+- before a retirement whose release may drain the finalizer queue.
+
+Heap facts die only by declared writes.  A call that runs no Python and
+reads no frame operands flushes nothing, and a call that runs Python
+flushes and kills facts only on that edge.
+
 **Residual calls.**
 - A `py.Call` or `py.CallKw` word whose callee the log entered or ran
   residually, or whose arm has no template, compiles to the block of the
@@ -2317,17 +2459,70 @@ The generator checks, for traces:
 |---|---|---|
 | 1 | Log to SSA, with folding | LuaJIT-style folding and CSE as it emits, through rules keyed by row id (`fold`, `cse`).  The `inverse` rule answers a row that undoes its operand's producer, from the row's declared `inverse(...)` clauses (§4.3): with the producer's operand, or with the clause's `Q` of it.  So `x = x * a + b` has no tag or untag between the two words |
 | 2 | Slot forwarding | the log compiler's home map: an `obj.LoadField` of a home only for the first read; an `obj.StoreField` of a home only at `trace.Flush` and exits |
-| 3 | Load CSE and guard elimination | rules at emission (`load_cse`, `guards`); a guard goes when the trace repeats it or its facts prove it |
+| 3 | Load CSE and guard elimination | rules at emission (`load_cse`, `guards`); a guard goes when the trace repeats it or its facts prove it.  CSE keys operands by their word roots (below) |
 | 4 | Store-to-load forwarding | a rule at emission (`forward`): a load after a store to the same field and object, with no `runs_python` in between, takes the stored value.  A fresh object (from `obj.Allocate`) never aliases an object the trace held before it was made |
-| 5 | Refcount elision | whole-trace (`refcount`): no op on uncounted values; `own.Dup`/`own.Close` pairs whose keeper is not written in between are cancelled |
+| 5 | Refcount elision | whole-trace (`refcount`): no op on uncounted values; `own.Dup`/`own.Close` pairs cancel when the source stays alive in between (below) |
 | 6 | Dead code elimination | whole-trace (`dce`): keeps guards, effects, and snapshot references.  A tag that only snapshots used has no uses, because snapshots name the unboxed value, so it goes with no further rule |
-| 7 | IR verifier | ownership at every snapshot; facts behind removed guards still live; the witnesses of every row's requirements (`_PyTraceDep`, §3.2); reps (§4.6); no interior borrow used after a write to its field |
+| 7 | IR verifier | ownership at every snapshot; facts behind removed guards still live; the witnesses of every row's requirements (`_PyTraceDep`, §3.2); reps (§4.6); no interior borrow used after a write to its field; the old-value keeper of every store; `DUP` homes as holds |
 | 8 | Register allocation | forward linear scan; snapshot references keep values live; the `trace.Phi`s at `trace.Loop` set the backedge moves |
 | 9 | Code generation | §6.10 |
 
 Snapshot sharing (`share`, optional) merges the snapshots of guards with
 no home write between them.  Compaction (mandatory) renumbers the trace
 after the edits.  Both run between passes 6 and 7.
+
+**Identity through `own.Dup`.**  A word and its `own.Dup` are one value with
+two owners.  The IR keeps the Dup as an instruction with its own ownership
+state, which pass 7 checks, and every analysis that asks which value reads
+the word root (ROOTS' `word`):
+- **FACTS**: a fact of a Dup is a fact of its root.
+- **CSE** hashes and compares a pure instruction's operands by their word
+  roots.  So `val.AsObject %dup` is the earlier `val.AsObject %src`, the
+  loads of the object's fields are the same accesses, the type compare is
+  the same Bool and its guard is proven.
+- **WRITES** and the alias rule take an object's root through the word
+  root, so a store through the Dup is a store to the source's object.
+
+A CSE'd instruction names the root, not the Dup.  The two are the same
+bits, and the Dup's owner is live wherever the Dup is used.  Pass 7's
+borrow rule reads interior borrows through `val.FromObject`, which CSE does
+not change.
+
+**Alternatives considered.**  *A value-and-reference split*, a reference
+token beside each value with every operand choosing one, doubles the values
+that the allocator and snapshots see, and restates in the IR what ROOTS
+answers in O(1).
+
+**Refcount elision (pass 5).**  A pass erases an `own.Dup` or `own.Close`
+of a value that is uncounted where it runs.  The pair `d = own.Dup s ...
+own.Close d` cancels, both going and `d` becoming `s`, when:
+- `d`'s one consumer is that Close, nothing names `d` after it, and no
+  continuation before it disposes of `d`;
+- the pair lies on one side of the loop header;
+- `s` stays alive from the Dup to the Close:
+  - a **borrowed** `s` holds while its keeper chain does: each link is a
+    load of a field that no write between may reach (WRITES, by field and
+    by object root), ending at the frame, an argument, an uncounted value
+    or an owner not taken in between;
+  - an **owned** `s` holds while no instruction takes it between the pair,
+    no retirement or binder between may close or move it from a frame's
+    slot, and no flush has stored `d`.  A snapshot home of `d` becomes a
+    `DUP` home of `s`: an exit stores `s`'s one count once.
+
+`own.Close` declares no writes, only `releases`: a finalizer is queued and
+runs at a drain, which is a call that declares its effects.  So a close
+between the pair does not stop it.  An item loaded from a container
+(`obj.LoadField L.items[i]`, borrowed, its keeper the container) and
+duplicated is the same pair: when the trace neither writes the container's
+items field nor takes its owner before the item's last use, the Dup and its
+Close cancel.
+
+**Old values (pass 7).**  A store's keeper claim is proved: the keeper is
+an earlier load of the same access that takes no count, and WRITES finds no
+write between it and the store that may reach the access.  Otherwise the
+verifier refuses the trace.  Pass 7 counts a `DUP` home as a hold, and
+rejects an unbalanced result: a Dup removed without its Close, or a pair on
+an owned source whose Dup is a home in a snapshot between.
 
 **Representation selection.**  Unboxed values live in the compiler's home
 map and across the backedge, with no peeling.  The first walk records, for
@@ -2600,11 +2795,11 @@ opaque operator calls, until the operator arms enter frames in place
   - The spill frame, with the saved registers, is bounded to one page
     (4,096 bytes).  A trace that needs more is refused, and its recording
     aborts with cause `frame`.
-- **Lowerings.**  The op table marks 71 ops for lowering to `x64`
+- **Lowerings.**  The op table marks 78 ops for lowering to `x64`
   code: the `val` ops, the `arith` ops (the machine-lowered primitives
   of §3.7), `obj.LoadField`,
   `obj.StoreField`, `obj.InitField`, `obj.AddressAt`, `own.Dup`,
-  `own.Close` and the `trace` ops.  281 other rows and primitives are
+  `own.Close` and the `trace` ops.  273 other rows and primitives are
   called out of line through a generated copy of their C lowering.  13
   rows have no copy, and the compiler refuses a loop that needs one:
   - 7 take a value span, which the compiler does not gather;
@@ -2770,13 +2965,19 @@ The smoke set gates each unit, and the full suites gate each join, with
 the regrtest timeouts of the standing rules.  Timing is recorded, not
 gated.
 
-**Free-threaded protocols are not yet checked.**  The tree states the
-free-threaded rules for list items, cells, the `disturbed` byte, parked
-owners, `locked(...)` macros and the call-target `seen` counter.  They are
-ports from upstream (`_PyList_GetItemRef`, `_PyCell_GetStackRef`,
-`_Py_TryIncrefCompareStackRef`: try-increfs, and relaxed or release stores
-as in `_STORE_SUBSCR_LIST_INT`), written by reading.  No free-threaded
-build compiles or runs them.
+**Free-threaded protocols are checked by the generator only.**  The tree
+states the free-threaded rules for list items, cells, the `disturbed`
+byte, parked owners, `locked(...)` macros and the call-target `seen`
+counter.  They are ports from upstream (`_PyList_GetItemRef`,
+`_PyCell_GetStackRef`, `_Py_TryIncrefCompareStackRef`: try-increfs, and
+relaxed or release stores as in `_STORE_SUBSCR_LIST_INT`), written by
+reading.  No free-threaded build compiles or runs them.
+- The `free_threaded` bodies of two-body macros (§3.7) and the
+  `build(free_threaded)` rows are checked by the generator: both bodies
+  parse, verify against the one header, reach every declared case between
+  them, and flatten and lower per build.  Only the GIL build compiles
+  them.
+- The other rules stay unchecked at run time.
 
 ## 8. Next steps
 

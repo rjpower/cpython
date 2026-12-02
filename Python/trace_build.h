@@ -1,0 +1,543 @@
+/* The log compiler's shared interface (pyjit/design/jit.md §6.3).
+
+   The log compiler turns a closed path log into a trace.  Its modules:
+
+   - Python/trace_reduce.c: what a logged word becomes: its template (an
+     arm's, a generic arm's admitted candidate, a binding's body), and for
+     a call, whether the trace inlines the callee or runs it residually;
+   - Python/trace_expand.c: the template walker, which expands a word's
+     template into trace instructions through the emitter, with the guards
+     for the edges the log did not take;
+   - Python/trace_state.c: the frame model: the trace's frames, their homes
+     and dirty sets, snapshots, flushes, and the push, enter and retirement
+     of inlined frames;
+   - Python/trace_carry.c: the carry analysis, what one iteration does to
+     the root frame's homes;
+   - Python/trace_loop.c: the log walker, the loop's entry, peel, header and
+     backedge, and the driver.
+
+   This header is theirs alone; the entry points the rest of the runtime
+   calls are in Include/internal/pycore_trace.h. */
+
+#ifndef Py_TRACE_BUILD_H
+#define Py_TRACE_BUILD_H
+
+#include "Python.h"
+#include "pycore_attr_recipe.h"   // template constants
+#include "pycore_ceval.h"         // template constants
+#include "pycore_code.h"
+#include "pycore_ir.h"            // _PyIR_FbEntry()
+#include "pycore_rop_metadata.h"  // ROP_HANDLER_*, _PyRop_Arms
+#include "pycore_trace.h"
+#include "pycore_trace_ir.h"
+#include "pycore_trace_pass.h"     // _PyTraceFacts, the emitter, the passes
+#include "pycore_value.h"
+#include "trace_template.h"
+
+#include <stdarg.h>
+
+/* An instruction's location (_PyTraceIR.locs): its log entry, the template
+ * expanded there (a generic arm's candidate) and the macro instance in it */
+#define LOC(k, tpl, l) \
+    (((uint32_t)(k) << 21) | ((uint32_t)((tpl) - _PyTrace_Templates) << 12) | (uint32_t)(l))
+#define LOC_ENTRY(loc) ((int)((loc) >> 21))
+#define LOC_TEMPLATE(loc) (&_PyTrace_Templates[((loc) >> 12) & 0x1FF])
+#define LOC_MACRO(loc) ((int)((loc) & 0xFFF))
+/* The loop's entry and header: no log entry */
+#define LOC_HEADER UINT32_MAX
+static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && _PyTRACE_TPL_NTEMPLATES <= 1 << 9,
+              "a location holds an entry and a template");
+
+#define MAX_ROOTS 16
+/* A value of the template that is a recipe (fb.MakeRecipe): an index into
+ * the word's recipes, which have no trace instruction */
+#define REF_RECIPE 0xFF00
+
+#define MAX_LEVELS (_PyTrace_MAX_DEPTH + 1)
+
+/* The calls a compilation runs residually though it could inline them:
+ * after a refusal inside an inlined callee, the compilation runs again with
+ * that callee's call residual (trace_reduce.c) */
+#define MAX_RESIDUAL_RETRIES 4
+
+typedef struct compiler compiler;
+
+/* The word being expanded (trace_expand.c).  The frame model reads the
+ * owners it holds (a snapshot's releases) and ends its effects at a
+ * retirement; the reducer decides whether it inlines. */
+typedef struct {
+    /* Its log entry k, the entry of the word the trace goes on at (k + 1,
+     * or the caller's word after a residual call) and that word */
+    int k, knext;
+    uint32_t next;
+    const _PyTraceLogEntry *entry;
+    const _PyTraceTpl *tpl;
+    uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
+    uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
+    _PyTraceRef val[_PyTRACE_TPL_MAX_VALUES];
+    recipe_t recipes[MAX_RECIPES];
+    int nrecipes;
+    /* The values that are uses of a logged operand: its position */
+    _PyTraceRef root_ref[MAX_ROOTS];
+    uint8_t root_pos[MAX_ROOTS];
+    int nroots;
+    /* The owners the word holds that no home or close has taken yet */
+    _PyTraceRef pending[MAX_PENDING];
+    int npending;
+    uint16_t wrote[MAX_PENDING];    // the slots the word writes
+    int nwrote;
+    /* The old values of a span's homes that the word's PUBLISH_ITEMS read,
+     * in element order, which its CLOSE_ITEMS closes */
+    _PyTraceRef items_old[MAX_PENDING];
+    int nitems_old;
+    int effect;             // the word had an effect: a guard now is post-action
+    int published;          // the word's homes are written (frame.Publish's point)
+    int python;             // the word ran a row that runs Python (Calls into Python)
+    int returned;           // the word's callee level returned: the frame is its caller
+    int inlining;           // the word is a call whose callee the trace inlines
+    int cur_block, cur_op;  // the template op being expanded
+    /* The out slot of the op being expanded (_PyTraceOpInfo.out_size),
+     * where its copy writes a case's second payload word */
+    _PyTraceRef out_slot;
+    int ncases;             // the case trail's entries used
+} word_state;
+
+/* The innermost activation of the trace's frames.  The frame model keeps it
+ * current; every other module only reads it. */
+typedef struct {
+    int depth;              // its level: 0 is the root's
+    _PyTraceRef frame;
+    PyCodeObject *code;
+    const _PyIRWord *words;
+    int nslots;
+} activation;
+
+/* The calls a compilation runs residually though it could inline them, and
+ * whether a refusal may retry (trace_reduce.c) */
+typedef struct {
+    int residual[MAX_RESIDUAL_RETRIES];
+    int nresidual;
+    int retry;
+} residual_plan;
+
+typedef struct {
+    const residual_plan *plan;
+    int refused_call;       // the call entered the frame of the first refusal, or -1
+} reduce_state;
+
+/* What one iteration does to the root frame's homes (trace_carry.c), by
+ * slot: read before written, written, the logged tag at the first read (or
+ * the kind the iteration leaves), NULL at the iteration's end (a temporary
+ * that the iteration writes and clears), and the rep of the home's value at
+ * the end, which selects an unboxed phi (jit.md 4.6) */
+typedef struct {
+    uint8_t *read_first, *written, *tag, *cleared, *back_rep;
+    int flushes;            // the iteration emits a trace.Flush
+    uint32_t length;        // the iteration's instructions
+} carry_result;
+
+/* The loop's state (trace_loop.c) */
+typedef struct {
+    int side;               // a side trace's log
+    uint32_t start;         // the word the trace starts at, where its entry
+                            // guards resume
+    int peeling;            // the walk is the peeled iteration's
+    _PyTraceRef *phi;       // by slot, the loop-carried home's phi
+    carry_result carry;
+} loop_state;
+
+/* What a walk of the log does where the root frame's slot has no value yet,
+ * at a backedge word, and at an inlined callee's first word: the emission's
+ * rules (trace_loop.c) or the carry analysis's (trace_carry.c) */
+typedef struct {
+    _PyTraceRef (*root_read)(compiler *c, int slot, int tag);
+    int (*backedge)(compiler *c, int last);
+    int (*callee_start)(compiler *c);
+} walk_rules;
+
+struct frame_state;
+
+struct compiler {
+    _PyTraceZone *zone;     // the compilation's memory, the levels' homes too
+    const _PyTraceLog *log;
+    _PyTraceIR *ir;
+    _PyTraceEmitter *em;    // the emitter (trace_fold.c) of the walk's trace
+    _PyTraceRef thread;
+    int64_t consts[_PyTRACE_TPL_NCONSTS];
+    char *why;
+    size_t whysize;
+    const walk_rules *rules;
+    word_state w;
+    activation act;
+    struct frame_state *fs;
+    reduce_state rd;
+    loop_state lp;
+};
+
+/* ---- The frame model (trace_state.c) ---------------------------------- */
+
+/* The frame model of a compilation with root code: 0, or -1 (no memory) */
+extern int _PyTraceState_New(compiler *c, PyCodeObject *code);
+/* A walk's start: the root level only, no home touched, and the root's code
+ * and logical frame in the trace */
+extern void _PyTraceState_Begin(compiler *c);
+extern void _PyTraceState_SetRootFrame(compiler *c, _PyTraceRef frame);
+/* The value the trace has for the innermost frame's slot, or
+ * _PyTRACE_NO_REF */
+extern _PyTraceRef _PyTraceState_Home(compiler *c, int slot);
+/* A root home's value at the trace's entry, which the frame holds */
+extern void _PyTraceState_SetEntryHome(compiler *c, int slot, _PyTraceRef r);
+/* Whether the trace has written the root's slot */
+extern int _PyTraceState_RootWritten(compiler *c, int slot);
+/* The trace.Flush instructions emitted so far */
+extern int _PyTraceState_Flushes(compiler *c);
+/* The peeled iteration's walk (on) and the loop's after it share the
+ * logical frames of their enters */
+extern void _PyTraceState_Peeling(compiler *c, int on);
+/* The log entry of the innermost inlined call, or -1 at the root */
+extern int _PyTraceState_CallEntry(compiler *c);
+
+extern _PyTraceRef _PyTraceState_ReadSlot(compiler *c, int slot, int tag);
+extern void _PyTraceState_SetHome(compiler *c, int slot, _PyTraceRef r);
+extern _PyTraceRef _PyTraceState_LoadHome(compiler *c, int slot, int tag, int owned,
+                                          uint32_t word);
+
+extern uint16_t _PyTraceState_SnapshotOf(compiler *c, _PyTraceSnapKind kind, uint32_t word,
+                                         int releases);
+extern uint16_t _PyTraceState_Snapshot(compiler *c, _PyTraceSnapKind kind, uint32_t word);
+/* What a call of op needs before it, by its re-entry class */
+extern int _PyTraceState_BeforeCall(compiler *c, int op);
+/* After a row that ran Python: a guard per frame that it is not disturbed,
+ * which leaves through snap */
+extern int _PyTraceState_AfterPython(compiler *c, uint16_t snap);
+
+/* Inlined calls */
+extern int _PyTraceState_FrameRule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args,
+                                   int n, int64_t imm, _PyTraceRef *r);
+extern void _PyTraceState_ClearPush(compiler *c);
+extern _PyTraceRef _PyTraceState_PushFrame(compiler *c);
+extern void _PyTraceState_PushArg(compiler *c, _PyTraceRef frame, int64_t slot,
+                                  _PyTraceRef value);
+extern void _PyTraceState_Bound(compiler *c, _PyTraceRef frame);
+extern void _PyTraceState_Budget(compiler *c, _PyTraceRef left);
+extern int _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst);
+extern int _PyTraceState_ReturnHeadGuard(compiler *c);
+extern int _PyTraceState_InShimCallee(compiler *c);
+
+/* ---- The template walker (trace_expand.c) ----------------------------- */
+
+extern int _PyTraceExpand_From(compiler *c, int block);
+extern void _PyTraceExpand_DecodeOperands(compiler *c);
+extern const _PyFbHeader *_PyTraceExpand_FbEntry(compiler *c);
+extern uint32_t _PyTraceExpand_WordLength(compiler *c);
+extern int _PyTraceExpand_GuardWith(compiler *c, _PyTraceRef cond, int want, int cont);
+extern int _PyTraceExpand_KindGuard(compiler *c, _PyTraceRef r, int kind, uint32_t word);
+
+/* ---- The reducer (trace_reduce.c) ------------------------------------- */
+
+extern const _PyTraceTpl *_PyTraceReduce_EntryTemplate(compiler *c, int *block);
+extern int _PyTraceReduce_PrepareWord(compiler *c);
+extern int _PyTraceReduce_Residual(compiler *c, int block);
+extern int _PyTraceReduce_CalleeStart(compiler *c);
+extern void _PyTraceReduce_PlanInit(residual_plan *plan);
+extern int _PyTraceReduce_Retry(residual_plan *plan, int refused_call);
+
+/* ---- The loop and the carry analysis ---------------------------------- */
+
+extern int _PyTraceLoop_Walk(compiler *c);
+extern int _PyTraceCarry_Analyze(compiler *c);
+
+/* ---- Refusals and emission -------------------------------------------- */
+
+/* Refuse the compilation, with the cause in c->why (the first refusal's
+ * stays), and the inlined call it happened in for the residual retry */
+static inline int
+refuse(compiler *c, const char *format, ...)
+{
+    if (c->why[0] != '\0') {
+        return -1;
+    }
+    if (c->fs != NULL) {
+        int call = _PyTraceState_CallEntry(c);
+        if (call >= 0) {
+            c->rd.refused_call = call;
+        }
+    }
+    int n = 0;
+    if (c->w.entry != NULL) {
+        n = PyOS_snprintf(c->why, c->whysize, "entry %d (w%u py.%s): ", c->w.k,
+                          (unsigned)c->w.entry->word,
+                          c->w.tpl != NULL ? c->w.tpl->name : "?");
+        if (n < 0 || (size_t)n >= c->whysize) {
+            return -1;
+        }
+    }
+    va_list va;
+    va_start(va, format);
+    PyOS_vsnprintf(c->why + n, c->whysize - n, format, va);
+    va_end(va);
+    return -1;
+}
+
+static inline int
+failed(compiler *c)
+{
+    if (c->ir->error && c->why[0] == '\0') {
+        (void)refuse(c, "the trace could not be built (memory or length)");
+    }
+    return c->why[0] != '\0';
+}
+
+static inline _PyTraceRef
+emit(compiler *c, int op, uint8_t rep, uint8_t own, _PyTraceRef keeper,
+     uint16_t snap, uint16_t field, int64_t imm, const _PyTraceRef *args, int nargs)
+{
+    if (failed(c)) {
+        c->ir->error = 1;
+        return _PyTRACE_NO_REF;
+    }
+    _PyTraceIns proto = {
+        .op = (uint16_t)op, .rep = rep, .own = own, .nargs = (uint8_t)nargs,
+        .snap = snap, .keeper = keeper, .field = field, .imm = imm};
+    /* The emitter's rules may make it an earlier value, or drop a guard */
+    _PyTraceRef r = _PyTraceEmit(c->em, &proto, args);
+    if (r == _PyTRACE_NO_REF) {
+        c->ir->error = 1;
+    }
+    return r;
+}
+
+/* A named op's instruction, from its builder (pycore_trace_views.h), with
+ * the result's rep and ownership, the value that keeps a borrow alive and
+ * the snapshot of a guard */
+static inline _PyTraceRef
+emit_node(compiler *c, _PyTraceNode n, uint8_t rep, uint8_t own, _PyTraceRef keeper,
+          uint16_t snap)
+{
+    n.ins.rep = rep;
+    n.ins.own = own;
+    n.ins.keeper = keeper;
+    n.ins.snap = snap;
+    if (failed(c)) {
+        c->ir->error = 1;
+        return _PyTRACE_NO_REF;
+    }
+    _PyTraceRef r = _PyTraceEmit(c->em, &n.ins, n.args);
+    if (r == _PyTRACE_NO_REF) {
+        c->ir->error = 1;
+    }
+    return r;
+}
+
+/* A guard that cond holds, whose exit restores snapshot snap */
+static inline void
+emit_guard(compiler *c, _PyTraceRef cond, uint16_t snap)
+{
+    emit_node(c, _PyTraceB_trace_Guard(cond), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap);
+}
+
+/* The kind of r at the trace's end (an own.Dup's result is its operand's
+ * word, so a kind a guard proves of one is of both) */
+static inline uint8_t
+kind_of(compiler *c, _PyTraceRef r)
+{
+    return (uint8_t)_PyTraceFacts_Kind(_PyTraceEmit_Facts(c->em), r, c->ir->nins);
+}
+
+/* The truth of Bool r at the trace's end: 1, 0, or -1 */
+static inline int
+truth_of(compiler *c, _PyTraceRef r)
+{
+    return _PyTraceFacts_Truth(_PyTraceEmit_Facts(c->em), r, c->ir->nins);
+}
+
+static inline int
+is_const(compiler *c, _PyTraceRef r)
+{
+    return r < c->ir->nins && c->ir->ins[r].op == _PyTRACE_OP_trace_Const;
+}
+
+static inline int64_t
+const_value(compiler *c, _PyTraceRef r)
+{
+    return _PyTraceV_trace_Const_of(c->ir, r).value;
+}
+
+/* A pure instruction: the earlier one that computes the same, or a new one
+ * (the engine's CSE) */
+static inline _PyTraceRef
+emit_pure(compiler *c, int op, uint8_t rep, uint8_t own, uint16_t field,
+          int64_t imm, const _PyTraceRef *args, int nargs)
+{
+    return emit(c, op, rep, own, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP, field, imm, args,
+                nargs);
+}
+
+static inline _PyTraceRef
+konst(compiler *c, uint8_t rep, int64_t v)
+{
+    if (failed(c)) {
+        return _PyTRACE_NO_REF;
+    }
+    return _PyTraceEmit_Const(c->em, rep, v);
+}
+
+static inline int
+uncounted(compiler *c, _PyTraceRef r)
+{
+    return _PyTraceFacts_Uncounted(_PyTraceEmit_Facts(c->em), r, c->ir->nins);
+}
+
+/* The word of home value r: r, or its rep's box of it (pure, so a read of
+ * the home in the same iteration shares it, and an unbox of it folds) */
+static inline _PyTraceRef
+word_of(compiler *c, _PyTraceRef r)
+{
+    if (r == _PyTRACE_NO_REF || failed(c)) {
+        return r;
+    }
+    const _PyTraceRepInfo *ri = _PyTraceIR_RepInfo(c->ir->ins[r].rep);
+    if (ri == NULL) {
+        return r;
+    }
+    /* The rep's unbox of a word of its kind: that word (a home the loop
+     * only reads, unboxed at the entry) */
+    if (c->ir->ins[r].op == ri->unbox) {
+        _PyTraceRef w = _PyTraceIR_Operands(c->ir, &c->ir->ins[r])[0];
+        if (kind_of(c, w) == ri->kind) {
+            return w;
+        }
+    }
+    return emit_pure(c, ri->box, _PyTRACE_REP_NONE, _PyTRACE_OWN_UNCOUNTED, 0, 0, &r, 1);
+}
+
+/* The kind of the word that home value r is or stands for (a home with no
+ * value, a temporary a binder moved, is kind_of's) */
+static inline uint8_t
+home_kind(compiler *c, _PyTraceRef r)
+{
+    if (r >= c->ir->nins) {
+        return kind_of(c, r);
+    }
+    const _PyTraceRepInfo *ri = _PyTraceIR_RepInfo(c->ir->ins[r].rep);
+    return ri != NULL ? ri->kind : kind_of(c, r);
+}
+
+/* The op table's declared test facts of op (_PyTraceOpInfo.tests), or NULL */
+static inline const _PyTraceOpInfo *
+test_of(int op)
+{
+    return _PyTrace_Ops[op].ntests ? &_PyTrace_Ops[op] : NULL;
+}
+
+static inline void
+pending_add(compiler *c, _PyTraceRef r)
+{
+    if (r == _PyTRACE_NO_REF || uncounted(c, r)) {
+        return;
+    }
+    for (int i = 0; i < c->w.npending; i++) {
+        if (c->w.pending[i] == r) {
+            return;
+        }
+    }
+    if (c->w.npending == MAX_PENDING) {
+        (void)refuse(c, "more than %d owners in one word", MAX_PENDING);
+        return;
+    }
+    c->w.pending[c->w.npending++] = r;
+}
+
+static inline void
+pending_remove(compiler *c, _PyTraceRef r)
+{
+    for (int i = 0; i < c->w.npending; i++) {
+        if (c->w.pending[i] == r) {
+            memmove(&c->w.pending[i], &c->w.pending[i + 1],
+                    (c->w.npending - i - 1) * sizeof(_PyTraceRef));
+            c->w.npending--;
+            return;
+        }
+    }
+}
+
+/* ---- Kinds and logged facts ------------------------------------------- */
+
+static inline int
+tag_kind(int tag)
+{
+    switch (tag) {
+        case _PyTrace_TAG_INT: return _PyTRACE_KIND_INT;
+        case _PyTrace_TAG_FLOAT: return _PyTRACE_KIND_FLOAT;
+        case _PyTrace_TAG_INDEX: return _PyTRACE_KIND_INDEX;
+        case _PyTrace_TAG_IMMORTAL:
+        case _PyTrace_TAG_OBJECT: return _PyTRACE_KIND_OBJECT;
+    }
+    return _PyTRACE_KIND_ANY;
+}
+
+/* The tag class whose guard proves an uncounted kind, or 0 */
+static inline uint8_t
+kind_tag(int kind)
+{
+    switch (kind) {
+        case _PyTRACE_KIND_INT: return _PyTrace_TAG_INT;
+        case _PyTRACE_KIND_FLOAT: return _PyTrace_TAG_FLOAT;
+        case _PyTRACE_KIND_INDEX: return _PyTrace_TAG_INDEX;
+    }
+    return 0;
+}
+
+/* The fact a kind guard establishes (lib/facts.rop), or -1 */
+static inline int
+kind_fact(int kind)
+{
+    switch (kind) {
+        case _PyTRACE_KIND_INT: return _PyTRACE_FACT_INLINE_INT;
+        case _PyTRACE_KIND_FLOAT: return _PyTRACE_FACT_INLINE_FLOAT;
+        case _PyTRACE_KIND_INDEX: return _PyTRACE_FACT_TAGGED_INDEX;
+        case _PyTRACE_KIND_OBJECT: return _PyTRACE_FACT_OBJECT;
+    }
+    return -1;
+}
+
+/* The facts of a logged operand: whether fact holds of it, 1 or 0, or -1
+ * for a fact the log does not record (a double's NaN, a str's layout).  A
+ * versioned fact is of the type at the logged version: a trace that relies
+ * on one still runs the leaf that tests it, which fails once the type
+ * changes */
+static inline int
+fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
+{
+    int tag = f->tag;
+    int object = tag == _PyTrace_TAG_IMMORTAL || tag == _PyTrace_TAG_OBJECT;
+    switch (fact) {
+        case _PyTRACE_FACT_INLINE_INT: return tag == _PyTrace_TAG_INT;
+        case _PyTRACE_FACT_INLINE_FLOAT: return tag == _PyTrace_TAG_FLOAT;
+        case _PyTRACE_FACT_INLINE_NUMBER:
+            return tag == _PyTrace_TAG_INT || tag == _PyTrace_TAG_FLOAT;
+        case _PyTRACE_FACT_OBJECT: return object;
+        case _PyTRACE_FACT_TAGGED_INDEX: return tag == _PyTrace_TAG_INDEX;
+        case _PyTRACE_FACT_PRESENT:
+            return tag != _PyTrace_TAG_NULL && tag != _PyTrace_TAG_ABSENT;
+        case _PyTRACE_FACT_EXACT_ANY_SET:
+            return object && (f->type == (uintptr_t)&PySet_Type ||
+                              f->type == (uintptr_t)&PyFrozenSet_Type);
+        case _PyTRACE_FACT_EXACT_ANY_DICT:
+            return object && (f->type == (uintptr_t)&PyDict_Type ||
+                              f->type == (uintptr_t)&PyFrozenDict_Type);
+        case _PyTRACE_FACT_EXACT:
+            return object ? f->type == type
+                   : tag == _PyTrace_TAG_INT ? type == (uintptr_t)&PyLong_Type
+                   : tag == _PyTrace_TAG_FLOAT ? type == (uintptr_t)&PyFloat_Type
+                   : 0;
+    }
+    if (_PyTrace_Facts[fact].versioned) {
+        /* A fact of the type at the logged version, which the recorder
+         * decided */
+        return object && ((f->versioned >> fact) & 1);
+    }
+    return -1;
+}
+
+#endif /* !Py_TRACE_BUILD_H */

@@ -605,11 +605,13 @@ exit_infos(_PyTraceCodegen *c)
 {
     const _PyTraceIR *ir = c->ir;
     _PyTraceExitInfo *exits = c->trace->exits;
-    c->trace->consts = TAKE(c, c->nconsts, uint64_t);
-    if (c->trace->consts == NULL && c->nconsts != 0) {
-        return -1;
+    if (c->nconsts != 0) {
+        c->trace->consts = TAKE(c, c->nconsts, uint64_t);
+        if (c->trace->consts == NULL) {
+            return -1;
+        }
+        memcpy(c->trace->consts, c->consts, c->nconsts * sizeof(uint64_t));
     }
-    memcpy(c->trace->consts, c->consts, c->nconsts * sizeof(uint64_t));
     for (int e = 0; e < c->nexits; e++) {
         const _PyTraceSnap *s = &ir->snaps[c->exits[e].snap];
         _PyTraceExitInfo *x = &exits[e];

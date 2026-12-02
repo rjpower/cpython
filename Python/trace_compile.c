@@ -143,8 +143,11 @@ typedef struct {
 #define MAX_LEVELS (_PyTrace_MAX_DEPTH + 1)
 
 /* The longest iteration, in the first walk's instructions, that a loop
- * peels: peeling doubles the iteration's code (see the cap's measurements in
- * InternalDocs/trace_passes.md) */
+ * peels.  Peeling doubles a root trace's code (1.8x over the 29 kernels'
+ * roots); the loop's own copy does not grow.  The largest root, nbody's
+ * advance loop (3013 instructions after the passes unpeeled, 51 KB of code),
+ * peels to 97 KB; the cap admits it and bounds the prefix that runs once per
+ * entry at about twice that */
 #define _PyTRACE_PEEL_MAX_INS 4000
 
 typedef struct {

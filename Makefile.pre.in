@@ -549,6 +549,7 @@ PYTHON_OBJS=	\
 		Python/trace_fold.o \
 		Python/trace_ir.o \
 		Python/trace_mem.o \
+		Python/trace_nan.o \
 		Python/trace_pass.o \
 		Python/trace_rc.o \
 		Python/trace_rewrite.o \

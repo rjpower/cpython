@@ -481,6 +481,7 @@ typedef struct _PyTraceOptStats {
     uint32_t dups, closes;      // 5: refcount ops on uncounted values
     uint32_t pairs;             // 5: own.Dup/own.Close pairs cancelled
     uint32_t dead, dead_loads;  // 6: instructions removed, loads among them
+    uint32_t nan_checks;        // NaN checks of doubles that never become words
     uint32_t snaps_shared;      // guards that took the previous snapshot
     uint32_t zone_bytes;        // what the compilation took from its zone
     /* The work (_PyTraceWork) of emission and of each whole-trace pass, by

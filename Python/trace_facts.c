@@ -598,13 +598,18 @@ verify_phi(const _PyTraceFacts *f, uint32_t p, char *msg, size_t size)
                 missing ? fact_name(missing) : "of the phi's exact type");
 }
 
-/* A double that a snapshot stores in a home is not NaN, so the exit makes
- * its word without allocating (_PyTrace_Exit) */
+/* A double that a CONT or RAISE snapshot stores in a home is not NaN: that
+ * exit goes on inside the word, so its restore must not allocate.  An exit
+ * at a word boundary (BEFORE, AT) boxes a NaN home itself, the check where
+ * that double becomes a word (_PyTrace_Exit; the pass nan, trace_nan.c) */
 static int
 verify_doubles(const _PyTraceFacts *f, uint32_t k, char *msg, size_t size)
 {
     const _PyTraceIR *ir = f->ir;
     const _PyTraceSnap *s = &ir->snaps[ir->ins[k].snap];
+    if (s->kind != _PyTRACE_SNAP_CONT && s->kind != _PyTRACE_SNAP_RAISE) {
+        return 0;
+    }
     for (uint32_t h = 0; h < s->nhomes; h++) {
         const _PyTraceHome *home = &ir->homes[s->homes + h];
         if (home->value < f->n && ir->ins[home->value].rep == _PyTRACE_REP_F64 &&

@@ -191,13 +191,14 @@ work_dict(const _PyTraceOptStats *s)
 PyObject *
 _PyTestCapi_TraceOptStats(const _PyTraceOptStats *s)
 {
-    return Py_BuildValue("{s:N,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I}",
+    return Py_BuildValue("{s:N,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I,s:I}",
                          "work", work_dict(s),
                          "folds", s->folds, "pure_cse", s->pure_cse,
                          "loads_cse", s->loads_cse, "loads_forwarded", s->loads_forwarded,
                          "guards_elided", s->guards_elided, "dups", s->dups,
                          "closes", s->closes, "pairs", s->pairs, "dead", s->dead,
-                         "dead_loads", s->dead_loads, "snaps_shared", s->snaps_shared,
+                         "dead_loads", s->dead_loads, "nan_checks", s->nan_checks,
+                         "snaps_shared", s->snaps_shared,
                          "zone_bytes", s->zone_bytes);
 }
 

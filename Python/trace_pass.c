@@ -46,6 +46,8 @@ const _PyTracePassInfo _PyTrace_Passes[] = {
      _PyTracePass_Refcount, "dups closes pairs"},
     {"dce", _PyTRACE_PASS_DCE, _PyTRACE_FORM_TRACE, _PyTRACE_COST_LINEAR, 0, 0,
      _PyTracePass_Dce, "dead dead_loads"},
+    {"nan", _PyTRACE_PASS_NAN, _PyTRACE_FORM_TRACE, _PyTRACE_COST_LINEAR, 0, 0,
+     _PyTracePass_Nan, "nan_checks"},
     {"share", _PyTRACE_PASS_SHARE, _PyTRACE_FORM_TRACE, _PyTRACE_COST_LINEAR, 0, 0,
      _PyTracePass_Share, "snaps_shared"},
     /* Mandatory: the trace without unused snapshots, then the checks */

@@ -11,7 +11,7 @@ flowchart LR
     log[path log] --> compile[log compiler<br>trace_compile.c]
     compile -->|_PyTraceEmit| emitter[emitter and rules<br>trace_fold.c, trace_mem.c]
     emitter --> trace[trace]
-    trace --> passes[whole-trace passes<br>trace_rc.c, trace_dce.c, trace_share.c]
+    trace --> passes[whole-trace passes<br>trace_rc.c, trace_dce.c, trace_nan.c, trace_share.c]
     passes --> compact[compact]
     compact --> verify[verifier and pass 7<br>trace_verify.c]
     verify --> backend[allocation and code<br>trace_x64.c]
@@ -238,6 +238,7 @@ the passes of both forms in pipeline order:
 | forward | 2 | rules | n log n | ROOTS, WRITES | `loads_forwarded` |
 | refcount | 4 | trace | n log n | ROOTS, FACTS, USES, WRITES | `dups`, `closes`, `pairs` |
 | dce | 8 | trace | linear | | `dead`, `dead_loads` |
+| nan | 256 | trace | linear | | `nan_checks` |
 | share | 16 | trace | linear | | `snaps_shared` |
 | compact | mandatory | trace | linear | | |
 | verify | mandatory | trace | n log n | ROOTS, FACTS, WRITES | |

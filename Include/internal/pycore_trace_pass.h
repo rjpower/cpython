@@ -266,7 +266,8 @@ enum {
     _PyTRACE_PASS_FOLD = 1 << 5,        // constant arithmetic, tests from facts
     _PyTRACE_PASS_CSE = 1 << 6,         // pure CSE
     _PyTRACE_PASS_GUARDS = 1 << 7,      // repeated and proven guards
-    _PyTRACE_PASS_ALL = (1 << 8) - 1,
+    _PyTRACE_PASS_NAN = 1 << 8,         // NaN checks only where a double becomes a word
+    _PyTRACE_PASS_ALL = (1 << 9) - 1,
 };
 
 typedef enum {
@@ -295,6 +296,7 @@ PyAPI_DATA(const _PyTracePassInfo) _PyTrace_Passes[];
 /* The whole-trace passes' run functions, one file each */
 extern int _PyTracePass_Refcount(_PyTracePass *p);     // Python/trace_rc.c
 extern int _PyTracePass_Dce(_PyTracePass *p);          // Python/trace_dce.c
+extern int _PyTracePass_Nan(_PyTracePass *p);          // Python/trace_nan.c
 extern int _PyTracePass_Share(_PyTracePass *p);        // Python/trace_share.c
 PyAPI_DATA(const int) _PyTrace_NPasses;
 

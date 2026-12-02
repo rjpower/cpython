@@ -2,6 +2,11 @@
 #define Py_TESTINTERNALCAPI_PARTS_H
 
 // Always enable assertions
+/* The runtime's honesty scopes (pycore_honesty.h) exist when it is built with
+   assertions, whatever NDEBUG the test module sets for its own asserts */
+#ifdef NDEBUG
+#  define Py_NO_HONESTY_SCOPES 1
+#endif
 #undef NDEBUG
 
 #ifndef Py_BUILD_CORE_BUILTIN

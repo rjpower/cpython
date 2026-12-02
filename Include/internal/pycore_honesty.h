@@ -28,7 +28,9 @@ extern "C" {
 #define _PyHonesty_ALLOC 2u     /* an object is created */
 #define _PyHonesty_RAISE 4u     /* an exception is set */
 
-#ifndef NDEBUG
+/* Py_NO_HONESTY_SCOPES: a test module that undefines NDEBUG for its own
+ * asserts (Modules/_testinternalcapi/parts.h) in a runtime built without */
+#if !defined(NDEBUG) && !defined(Py_NO_HONESTY_SCOPES)
 #  define Py_HONESTY_SCOPES 1
 #endif
 

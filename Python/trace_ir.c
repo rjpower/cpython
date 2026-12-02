@@ -47,9 +47,68 @@ _PyTrace_BitsDouble(uint64_t bits)
     return d;
 }
 
-/* The op table, the field table and the rows' out-of-line copies
- * (Tools/cases_generator/rop_trace_ops.py) */
+/* The op table, the field table, the calls' evaluation adapters and
+ * outcomes (Tools/cases_generator/rop_trace_ops.py) */
 #include "generated_trace_ops.c.h"
+
+/* Part word w at its C width: the bits above it are undefined */
+static inline uint64_t
+part_at_width(uint64_t w, int width, int is_signed)
+{
+    if (width >= 8) {
+        return w;
+    }
+    int shift = 64 - 8 * width;
+    return is_signed ? (uint64_t)((int64_t)(w << shift) >> shift) : (w << shift) >> shift;
+}
+
+static int
+test_holds(const _PyTraceCTest *t, const uint64_t *parts, int ncase)
+{
+    uint64_t w = part_at_width(parts[t->part], t->width, t->is_signed);
+    int64_t v = t->is_signed ? (int64_t)w : 0;
+    switch (t->test) {
+        case _PyTRACE_CT_TRUE:
+        case _PyTRACE_CT_NONNULL:
+        case _PyTRACE_CT_NONZERO:
+            return w != 0;
+        case _PyTRACE_CT_FALSE:
+        case _PyTRACE_CT_NULL:
+        case _PyTRACE_CT_ZERO:
+            return w == 0;
+        case _PyTRACE_CT_NEGATIVE:
+            return v < 0;
+        case _PyTRACE_CT_POSITIVE:
+            return v > 0;
+        case _PyTRACE_CT_NONNEGATIVE:
+            return v >= 0;
+        case _PyTRACE_CT_INDEX:
+            return w == part_at_width((uint64_t)ncase, t->width, t->is_signed);
+    }
+    Py_UNREACHABLE();
+}
+
+int
+_PyTrace_CallOutcome(int op, const uint64_t *parts, _PyTraceRet *ret)
+{
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
+    assert(info->outcomes != NULL);
+    for (int i = 0; i < info->ncases; i++) {
+        const _PyTraceCOutcome *o = &info->outcomes[i];
+        int holds = 1;
+        for (int t = 0; t < o->ntests && holds; t++) {
+            holds = test_holds(&o->tests[t], parts, i);
+        }
+        if (!holds) {
+            continue;
+        }
+        ret->index = i;
+        ret->payload = o->payload == _PyTRACE_PART_NONE ? 0 :
+            part_at_width(parts[o->payload], o->width, o->is_signed);
+        return 0;
+    }
+    return -1;
+}
 
 int
 _PyTrace_OpNamed(const char *name)

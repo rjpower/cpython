@@ -151,9 +151,10 @@ typedef struct {
     uint16_t snap;
     uint8_t end;            // a trace.Link
     uint32_t at;
-    /* A call's exit to a continuation that reads what it returned: where
-     * the call's case and payload are (its layout's result parts) */
-    _PyTraceLoc parts[2];
+    /* A call's exit to a continuation that reads what it returned: the op
+     * called and where each part it left is (_PyTRACE_PART_*) */
+    uint16_t call_op;
+    _PyTraceLoc parts[_PyTRACE_NPARTS];
 } _PyTraceExitSite;
 
 /* One move of a parallel move, of a value of class cls */
@@ -170,6 +171,9 @@ typedef struct {
  *     [sp + OUT + 8]  frame (a kernel: out)
  *     [sp + OUT + 16] the number of the exit being taken
  *     [sp + OUT + 32] the spill slots
+ *     [sp + AREA]     the calls' result area: what a call's out parameter
+ *                     or its result of three words writes (8-aligned from
+ *                     the spill slots, so its words are spill locations)
  *     [sp + SLOTS]    the struct slots (trace.Slot), one region each
  *     [sp + STATE]    the exit state (_PyTraceExitState)
  *
@@ -214,6 +218,7 @@ typedef struct {
     int npushes;
     uint32_t out_bytes;
     uint32_t frame_size, state_off;
+    uint32_t area_off, area_size;
     uint32_t slots_off, slots_size, slot_next;
     int frame_too_large;
     /* A compare whose flags the next instruction's guard reads */
@@ -288,6 +293,15 @@ _PyTraceCodegen_SpillDisp(const _PyTraceCodegen *c, uint32_t slot)
     return _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_SPILLS + 8 * (int32_t)slot);
 }
 
+/* Word `word` of the result area, as a location: a spill location past the
+ * spill slots, which an exit reads as it reads a spill */
+static inline _PyTraceLoc
+_PyTraceCodegen_AreaLoc(const _PyTraceCodegen *c, int word)
+{
+    uint32_t base = (c->area_off - (uint32_t)_PyTraceCodegen_SpillDisp(c, 0)) / 8;
+    return (_PyTraceLoc){_PyTRACE_LOC_SPILL, 0, (uint16_t)(base + (uint32_t)word)};
+}
+
 static inline int
 _PyTraceCodegen_HasResult(const _PyTraceIns *ins)
 {
@@ -337,10 +351,12 @@ typedef struct {
 
 /* Call fn, of signature sig, with args, one per argument of sig: classify
  * the call in the C convention, store its stack arguments, move its
- * register arguments, and call.  The caller reads the result from the
- * layout's result parts.  -1 after an error */
+ * register arguments, and call.  A result in memory is written where
+ * result points, which the call passes (NULL: no such result).  The caller
+ * reads the result from the layout's result parts.  -1 after an error */
 extern int _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig,
-                                const _PyTraceCallArg *args, _PyTraceCallLayout *layout);
+                                const _PyTraceCallArg *args, const _PyTraceCallArg *result,
+                                _PyTraceCallLayout *layout);
 /* The bytes of the outgoing area a call of signature sig and its layout
  * needs */
 extern uint32_t _PyTraceCodegen_CallArea(const _PyTraceCSig *sig,
@@ -380,10 +396,14 @@ extern void _PyTraceTarget_CopyWords(_PyTraceCodegen *c, uint32_t slot, _PyTrace
                                      int word, int nwords);
 extern void _PyTraceTarget_Jump(_PyTraceCodegen *c, int label);
 extern void _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn);
-/* After a call: go to label when the case in the result part subject is
- * ncase (taken 1) or is not (taken 0) */
-extern void _PyTraceTarget_Outcome(_PyTraceCodegen *c, const _PyTraceCPart *subject,
-                                   int64_t ncase, int taken, int label);
+/* After a call of a row: go to label when test t of the part at `at` (a
+ * register, or a word of the result area) holds (holds 1) or fails (holds
+ * 0); an INDEX test compares with ncase */
+extern void _PyTraceTarget_Test(_PyTraceCodegen *c, const _PyTraceCTest *t, _PyTraceLoc at,
+                                int ncase, int holds, int label);
+/* dst = the part at src, of class cls, extended from width bytes */
+extern void _PyTraceTarget_MovePart(_PyTraceCodegen *c, _PyTraceLoc dst, _PyTraceLoc src,
+                                    int cls, int width, int is_signed);
 /* The stress modes' test before exit number exit */
 extern void _PyTraceTarget_StressCheck(_PyTraceCodegen *c, int exit);
 /* A MACHINE op */

@@ -142,6 +142,18 @@ RETURN_C = {
     CReturn.int_status: "int", CReturn.status_value: "_PyStatusValue",
 }
 
+# The result struct of a case_payload function, by its payload's C type
+CASE_PAYLOAD_C = {"double": "_PyRopCaseDouble"}
+
+
+def case_payload_c(x: Extern, layouts: Layouts | None = None) -> str:
+    """The C result of a case_payload row: the struct of its payload's type"""
+    payload = next((c.params[0].type for c in x.result.cases if c.params), None)
+    ctype = proto_type(payload, layouts) if payload is not None else None
+    if ctype not in CASE_PAYLOAD_C:
+        raise Unsupported(f"{x.name}: no case_payload struct for a payload of {ctype}")
+    return CASE_PAYLOAD_C[ctype]
+
 
 def test_text(test: CTest, returns: CReturn, ret: str) -> str:
     """The C condition under which an outcome's test holds of the result"""
@@ -303,9 +315,10 @@ def c_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
             params.append(f"{proto_type(out_type, layouts)} *")
             break
     else:
-        # An indexed convention writes the payload of the case it returns
-        # through the last parameter
-        if conv.indexed and isinstance(x.result, Cases):
+        # case_index writes the payload of the case it returns through the
+        # last parameter
+        if (conv.indexed and conv.returns is not CReturn.case_payload
+                and isinstance(x.result, Cases)):
             payload = next((c.params[0].type for c in x.result.cases if c.params), None)
             if payload is not None and proto_type(payload, layouts) is not None:
                 params.append(f"{proto_type(payload, layouts)} *")
@@ -328,6 +341,8 @@ def c_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
           and proto_type(x.result.type, layouts) is not None):
         # The result's own C type: a double for an F64
         ret = proto_type(x.result.type, layouts)
+    elif conv.returns is CReturn.case_payload:
+        ret = case_payload_c(x, layouts)
     else:
         ret = RETURN_C[conv.returns]
     return ret, params
@@ -2120,16 +2135,25 @@ class ArmLowerer:
 
     def lower_indexed_call(self, t: CallTerm, x: Extern, args: list[str]) -> None:
         """A row whose C result is the position of its case; a payload value
-        is written through the last parameter"""
+        is written through the last parameter (case_index), or is the second
+        member of the result (case_payload)"""
         cases = x.result.cases
         payload_case = next((c for c in cases if c.params), None)
+        conv = CONVENTIONS[x.c.convention]
         out = None
-        if payload_case is not None:
-            out = self.new_temp(c_type(payload_case.params[0].type, self.program.layouts), "out")
-            args.append(f"&{out}")
+        if conv.returns is CReturn.case_payload:
+            ret = self.new_temp(case_payload_c(x, self.program.layouts), "ret")
+            index = f"{ret}.index"
+            out = f"{ret}.payload"
+        else:
+            if payload_case is not None:
+                out = self.new_temp(c_type(payload_case.params[0].type, self.program.layouts),
+                                    "out")
+                args.append(f"&{out}")
+            ret = self.new_temp("int", "ret")
+            index = ret
         if row_reads_pc(x):
             self.escape(row_sets_pc(x))
-        ret = self.new_temp("int", "ret")
         self.emit(f"{ret} = {self.row_symbol(x)}({', '.join(args)});")
         if drains(x):
             self.emit("ROP_LEAF_DRAIN();")
@@ -2138,7 +2162,7 @@ class ArmLowerer:
         ways.sort(key=lambda w: (self.falls_through(w[1]), not is_cold_edge(w[1])))
         cold = self.cold_ways([e for _, e, _ in ways])
         for i, edge, payload in ways[:-1]:
-            test = f"{ret} == {i}"
+            test = f"{index} == {i}"
             self.emit(f"if ({f'Py_UNLIKELY({test})' if edge in cold else test}) {{")
             self.log_case(edge, "    ")
             self.edge_jump(edge, payload, "    ", force=True)

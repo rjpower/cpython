@@ -48,6 +48,8 @@ typedef enum {
     _PyTRACE_OP_trace_TestArgs8,
     _PyTRACE_OP_trace_TestMixed,
     _PyTRACE_OP_trace_TestStructs,
+    _PyTRACE_OP_trace_TestBoolDirty,
+    _PyTRACE_OP_trace_TestBoolCases,
     _PyTRACE_OP_arith_AddChecked,
     _PyTRACE_OP_arith_BoxI64,
     _PyTRACE_OP_arith_BinaryOpValue,

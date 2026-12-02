@@ -595,7 +595,7 @@ class Builder:
             # The departing frame's own value: the trace's frame of the level
             return [Op(Code.VIEW, dst=dst, args=[self.arg(args[0])], rep=rep)]
         if callee == rop_check.FRAME_ALLOCATE:
-            # The new frame of an inlined call (rop_trace_ops.BUILTIN_COPIES)
+            # The new frame of an inlined call (rop_trace_ops.BUILTIN_CALLS)
             return [Op(Code.OP, rop_trace_ops.op_id(callee), dst,
                        [self.arg(a) for a in args], rep="PTR")]
         if callee == rop_check.TAKE_RANGE:

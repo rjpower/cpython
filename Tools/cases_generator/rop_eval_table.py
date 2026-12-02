@@ -151,6 +151,10 @@ def test_c(test: CTest, subject: str, value: bool) -> str:
     }[test]
 
 
+# The payload's C type of each case_payload result struct
+RESULT_PAYLOAD_C = {"_PyRopCaseDouble": "double"}
+
+
 def wrapper(x: Extern, program: Program, index: int) -> list[str]:
     """The C wrapper of row x, or raises Unsupported"""
     conv = CONVENTIONS[x.c.convention]
@@ -204,6 +208,12 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
         if s is CSource.out:
             return encode(out_ctype, "o")
         return "0"
+    if conv.returns is CReturn.case_payload:
+        payload = RESULT_PAYLOAD_C[ret]
+        lines.append("    out[0] = " + encode(payload, "r.payload") + ";")
+        lines.append("    return (int)r.index;")
+        lines.append("}")
+        return lines
     if conv.indexed:
         if out_ctype is not None:
             lines.append("    out[0] = " + encode(out_ctype, "o") + ";")

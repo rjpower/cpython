@@ -819,6 +819,52 @@ _PyTraceB_trace_TestStructs(_PyTraceRef pair, _PyTraceRef quad, _PyTraceRef a0, 
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_TestStructs, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 8}, .args = {pair, quad, a0, a1, a2, a3, a4, a5}};
 }
 
+typedef struct { _PyTraceRef a; } _PyTraceV_trace_TestBoolDirty;
+static inline _PyTraceV_trace_TestBoolDirty
+_PyTraceV_trace_TestBoolDirty_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_trace_TestBoolDirty, 1, 1);
+    return (_PyTraceV_trace_TestBoolDirty){x[0]};
+}
+static inline _PyTraceV_trace_TestBoolDirty
+_PyTraceV_trace_TestBoolDirty_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_trace_TestBoolDirty_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_trace_TestBoolDirty
+_PyTraceV_trace_TestBoolDirty_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_trace_TestBoolDirty_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_trace_TestBoolDirty(_PyTraceRef a)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_TestBoolDirty, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {a}};
+}
+
+typedef struct { _PyTraceRef a; int64_t ncase; } _PyTraceV_trace_TestBoolCases;
+static inline _PyTraceV_trace_TestBoolCases
+_PyTraceV_trace_TestBoolCases_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_trace_TestBoolCases, 1, 1);
+    return (_PyTraceV_trace_TestBoolCases){x[0], ins->imm};
+}
+static inline _PyTraceV_trace_TestBoolCases
+_PyTraceV_trace_TestBoolCases_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_trace_TestBoolCases_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_trace_TestBoolCases
+_PyTraceV_trace_TestBoolCases_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_trace_TestBoolCases_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_trace_TestBoolCases(_PyTraceRef a, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_trace_TestBoolCases, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {a}};
+}
+
 typedef struct { _PyTraceRef a; _PyTraceRef b; int64_t ncase; } _PyTraceV_arith_AddChecked;
 static inline _PyTraceV_arith_AddChecked
 _PyTraceV_arith_AddChecked_from(const _PyTraceIns *ins, const _PyTraceRef *x)

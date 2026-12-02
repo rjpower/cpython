@@ -978,7 +978,7 @@ lower_dup(_PyTraceCodegen *c, _PyTraceRef k, _PyTraceRef v)
          * call gives the word back */
         _PyTraceCallArg arg = value_arg(gpr_loc(dst));
         _PyTraceCallLayout layout;
-        if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefDup, &REF_DUP_SIG, &arg,
+        if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefDup, &REF_DUP_SIG, &arg, NULL,
                                  &layout) < 0) {
             return;
         }
@@ -1008,7 +1008,7 @@ lower_close(_PyTraceCodegen *c, const _PyTraceIns *ins, _PyTraceRef v)
 #ifdef Py_REF_DEBUG
     _PyTraceCallArg arg = value_arg(c->loc[v]);
     _PyTraceCallLayout layout;
-    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefClose, &REF_CLOSE_SIG, &arg,
+    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefClose, &REF_CLOSE_SIG, &arg, NULL,
                              &layout) < 0) {
         return;
     }
@@ -1038,7 +1038,7 @@ _PyTraceTarget_ColdClose(_PyTraceCodegen *c, const _PyTraceColdClose *cc)
     /* The object is in its register, or in r10 when it is spilled */
     _PyTraceCallArg arg = value_arg(gpr_loc(cc->reg));
     _PyTraceCallLayout layout;
-    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_Dealloc, &DEALLOC_SIG, &arg,
+    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_Dealloc, &DEALLOC_SIG, &arg, NULL,
                              &layout) < 0) {
         return;
     }
@@ -1067,13 +1067,101 @@ _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn)
     call_abs(c, fn);
 }
 
-void
-_PyTraceTarget_Outcome(_PyTraceCodegen *c, const _PyTraceCPart *subject, int64_t ncase,
-                       int taken, int label)
+/* The condition under which test t holds after the flags of `test r, r`
+ * (or for INDEX, of `cmp r, ncase`) */
+static int
+test_cc(uint8_t test)
 {
-    assert(subject->at.where == _PyTRACE_LOC_GPR && subject->width == 8);
-    alu_imm(c, 7, subject->at.reg, (int32_t)ncase);  // cmp r, case
-    jcc(c, taken ? CC_E : CC_NE, label);
+    switch (test) {
+        case _PyTRACE_CT_TRUE:
+        case _PyTRACE_CT_NONNULL:
+        case _PyTRACE_CT_NONZERO:
+            return CC_NE;
+        case _PyTRACE_CT_FALSE:
+        case _PyTRACE_CT_NULL:
+        case _PyTRACE_CT_ZERO:
+        case _PyTRACE_CT_INDEX:
+            return CC_E;
+        case _PyTRACE_CT_NEGATIVE:
+            return CC_S;
+        case _PyTRACE_CT_POSITIVE:
+            return CC_G;
+        case _PyTRACE_CT_NONNEGATIVE:
+            return CC_NS;
+    }
+    Py_UNREACHABLE();
+}
+
+void
+_PyTraceTarget_Test(_PyTraceCodegen *c, const _PyTraceCTest *t, _PyTraceLoc at, int ncase,
+                    int holds, int label)
+{
+    /* A word of the result area is loaded at its width */
+    _PyTraceCPart part = {gpr_loc(R11), _PyTRACE_GPR, t->width, t->is_signed, 0, 0, 1};
+    if (at.where == _PyTRACE_LOC_GPR) {
+        part.at = at;
+    }
+    else {
+        assert(in_memory(at));
+        load(c, R11, RSP, NO_INDEX, 1, memory_disp(c, at), t->width, t->is_signed);
+        part.width = 8;
+    }
+    if (t->test == _PyTRACE_CT_INDEX) {
+        /* cmp r, ncase at the part's width */
+        int r = part.at.reg;
+        assert(part.width == 4 || part.width == 8);
+        rex(c, part.width == 8, 0, 0, r, 0);
+        if (ncase == (int8_t)ncase) {
+            _PyTraceCodegen_Byte(c, 0x83);
+            modrm_rr(c, 7, r);
+            _PyTraceCodegen_Byte(c, (uint8_t)ncase);
+        }
+        else {
+            _PyTraceCodegen_Byte(c, 0x81);
+            modrm_rr(c, 7, r);
+            imm32(c, ncase);
+        }
+    }
+    else {
+        test_part(c, &part);
+    }
+    int cc = test_cc(t->test);
+    jcc(c, holds ? cc : negate(cc), label);
+}
+
+void
+_PyTraceTarget_MovePart(_PyTraceCodegen *c, _PyTraceLoc dst, _PyTraceLoc src, int cls,
+                        int width, int is_signed)
+{
+    if (width >= 8 || cls == _PyTRACE_FPR) {
+        _PyTraceTarget_Move(c, dst, src, cls);
+        return;
+    }
+    /* A narrow integer, extended once: movzx, movsx or movsxd, or mov r32
+     * for an unsigned int */
+    int r = dst.where == _PyTRACE_LOC_GPR ? dst.reg : R10;
+    if (in_memory(src)) {
+        load(c, r, RSP, NO_INDEX, 1, memory_disp(c, src), width, is_signed);
+    }
+    else if (width == 4 && !is_signed) {
+        rex(c, 0, src.reg, 0, r, 0);
+        _PyTraceCodegen_Byte(c, 0x89);
+        modrm_rr(c, src.reg, r);
+    }
+    else if (width == 4) {
+        rex(c, 1, r, 0, src.reg, 0);
+        _PyTraceCodegen_Byte(c, 0x63);
+        modrm_rr(c, r, src.reg);
+    }
+    else {
+        rex(c, is_signed, r, 0, src.reg, width == 1 && src.reg >= 4);
+        _PyTraceCodegen_Byte(c, 0x0F);
+        _PyTraceCodegen_Byte(c, (uint8_t)((is_signed ? 0xBE : 0xB6) | (width == 2)));
+        modrm_rr(c, r, src.reg);
+    }
+    if (r == R10) {
+        store(c, R10, RSP, NO_INDEX, 1, memory_disp(c, dst), 8);
+    }
 }
 
 /* r11 = the pointer of frame i of snapshot s: the root's is the trace's
@@ -1947,6 +2035,10 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
             return;
         case _PyTRACE_OP_trace_Phi:
             return;
+        case _PyTRACE_OP_frame_MarkDeparture:
+            /* IR_MARK_DEPARTURE() marks a baseline stencil's departure; a
+             * trace leaves only by its exits, so it is nothing here */
+            return;
         case _PyTRACE_OP_trace_Guard: {
             int e = _PyTraceCodegen_NewExit(c, ins->snap);
             if (c->failed) {
@@ -2262,7 +2354,8 @@ _PyTraceTarget_ExitHandler(_PyTraceCodegen *c)
         {_PyTRACE_SRC_STACK_ADDR, {0}, state},
     };
     _PyTraceCallLayout layout;
-    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_Exit, &EXIT_SIG, args, &layout) < 0) {
+    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_Exit, &EXIT_SIG, args, NULL,
+                             &layout) < 0) {
         return;
     }
     int target = layout.result[0].at.reg;

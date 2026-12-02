@@ -964,7 +964,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MultiplyWide), PyV
               "extern arith.MultiplyWide: _PyRop_MultiplyWide has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LshiftWide), PyValue (*)(int64_t, int64_t)),
               "extern arith.LshiftWide: _PyRop_LshiftWide has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FloatPower), int (*)(double, double, double *)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FloatPower), _PyRopCaseDouble (*)(double, double)),
               "extern arith.FloatPower: _PyRop_FloatPower has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RecordOperands), void (*)(_PyFbBinary *, PyValueBorrow, PyValueBorrow)),
               "extern fb.RecordOperands: _PyRop_RecordOperands has another prototype");

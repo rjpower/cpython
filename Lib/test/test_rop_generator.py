@@ -2730,25 +2730,29 @@ class BuildBodyTests(unittest.TestCase):
                                     "obj.UnpackIterable"})
 
 
-class TraceCopyTests(unittest.TestCase):
-    """The out-of-line copies of the rows (rop_trace_ops, the module
-    docstring): a struct by pointer to a slot, a span's held case, a
-    second payload word in the out slot, and the C type of every handle a
-    row passes"""
+class TraceCallTests(unittest.TestCase):
+    """How a trace calls a row's C function directly (rop_trace_ops, the
+    module docstring): a struct by value, a span's held case, a struct
+    payload or second payload word in the out slot, the outcome table, and
+    the C type of every handle a row passes"""
 
     @classmethod
     def setUpClass(cls):
         program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
         assert not program.diagnostics
         cls.program = program
-        entries, copies, cls.refused = rop_trace_ops.table(program)
+        entries, cls.calls, cls.refused = rop_trace_ops.table(program)
         cls.entries = {e.name: e for e in entries}
-        cls.copies = {c.x.name: (i, c) for i, c in enumerate(copies)
-                      if isinstance(c, rop_trace_ops.RowCopy)}
 
-    def copy(self, row):
-        i, c = self.copies[row]
-        return "\n".join(rop_trace_ops.copy_lines(c, self.program, i))
+    def adapter(self, row):
+        e = self.entries[row]
+        return "\n".join(rop_trace_ops.adapter_lines(self.calls[e.callee], e.callee,
+                                                     self.program))
+
+    def outcomes(self, row):
+        """Each case's tests, as (test, part) pairs, and its payload part"""
+        return [(tuple((t.test, t.part.name) for t in o.tests), o.payload.name)
+                for o in self.entries[row].outcomes]
 
     def test_struct_payload_is_its_out_slot(self):
         e = self.entries["fb.PolyMethod"]
@@ -2757,21 +2761,23 @@ class TraceCopyTests(unittest.TestCase):
         self.assertEqual(e.args[-1], rop_trace_ops.Rep.PTR)
         self.assertEqual((e.struct, e.out), ("_PyAttrRecipe", "_PyAttrRecipe"))
         self.assertEqual(e.cases, (rop_trace_ops.Rep.PTR, rop_trace_ops.Rep.NONE))
-        c = self.copy("fb.PolyMethod")
-        self.assertIn("_PyAttrRecipe *out_slot)", c)
-        self.assertIn("return (_PyTraceRet){0, (uint64_t)(uintptr_t)out_slot};", c)
-        # The copy writes the recipe's fields
+        self.assertIs(e.out_kind, rop_trace_ops.OutKind.SLOT)
+        self.assertEqual(self.outcomes("fb.PolyMethod"),
+                         [((("TRUE", "R0"),), "SLOT"), ((("FALSE", "R0"),), "NONE")])
+        self.assertIn("(_PyAttrRecipe *)(uintptr_t)args[3]);", self.adapter("fb.PolyMethod"))
+        # The call writes the recipe's fields
         index = rop_trace_ops.field_index(self.program)
         self.assertIn(index["AttrRecipe.type_version"], e.writes)
 
-    def test_struct_operand_is_a_pointer(self):
+    def test_struct_operand_is_by_value(self):
         e = self.entries["obj.ValueGetsetRead"]
         self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
         self.assertEqual(e.structs, 0b1)
         self.assertIsNone(e.out)
-        c = self.copy("obj.ValueGetsetRead")
-        self.assertIn("(const _PyAttrRecipe *a0, PyValueBorrow a1)", c)
-        self.assertIn("_PyAttr_GetSetRead(*a0, a1)", c)
+        self.assertIn("_PyAttr_GetSetRead(*(const _PyAttrRecipe *)(uintptr_t)args[0], "
+                      "(PyValueBorrow){args[1]})", self.adapter("obj.ValueGetsetRead"))
+        self.assertIn("_PyTRACE_CS_AGG(sizeof(_PyAttrRecipe), 0)",
+                      rop_trace_ops.call_csig(self.calls[e.callee]))
 
     def test_span_that_holds_is_the_case_after_the_declared(self):
         e = self.entries["obj.ListCopyItems"]
@@ -2780,26 +2786,44 @@ class TraceCopyTests(unittest.TestCase):
         self.assertEqual(e.owned, 0b1000)
         self.assertEqual(e.held, (3, 0))
         self.assertEqual(self.entries["obj.TupleItemsHeld"].held, (1, 0))
-        c = self.copy("obj.ListCopyItems")
-        self.assertIn("return (_PyTraceRet){3, (uint64_t)PyValue_FromObjectSteal(o.hold).bits};",
-                      c)
-        self.assertIn("return (_PyTraceRet){0, (uint64_t)(uintptr_t)o.items};", c)
+        # Through the out parameter: the span in the result area, its hold
+        # (M1) what tells the held case from the declared one
+        self.assertIs(e.out_kind, rop_trace_ops.OutKind.AREA)
+        self.assertEqual(self.outcomes("obj.ListCopyItems"), [
+            ((("ZERO", "R0"), ("NULL", "M1")), "M0"),
+            ((("POSITIVE", "R0"),), "NONE"),
+            ((("NEGATIVE", "R0"),), "NONE"),
+            ((("ZERO", "R0"), ("NONNULL", "M1")), "M1"),
+        ])
+        self.assertIn("(_PyRopItems *)&parts[_PyTRACE_PART_M0]",
+                      self.adapter("obj.ListCopyItems"))
+        # By value: three words, a result in memory
+        self.assertEqual(self.outcomes("obj.TupleItemsHeld"),
+                         [((("NULL", "M1"),), "M0"), ((("NONNULL", "M1"),), "M1")])
+        self.assertIn("memcpy(&parts[_PyTRACE_PART_M0], &r, sizeof(r));",
+                      self.adapter("obj.TupleItemsHeld"))
 
     def test_second_payload_word_is_in_the_out_slot(self):
         e = self.entries["obj.IndexedStep"]
         self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
         self.assertEqual((e.struct, e.out), (None, "uint64_t"))
         self.assertEqual(e.names, ("it", "c", "out_slot"))
-        c = self.copy("obj.IndexedStep")
-        self.assertIn("*out_slot = (uint64_t)(o).bits;", c)
-        self.assertIn("return (_PyTraceRet){0, (uint64_t)r.value.bits};", c)
+        self.assertIn("(PyValue *)(uintptr_t)args[2]);", self.adapter("obj.IndexedStep"))
+        self.assertEqual([p for _, p in self.outcomes("obj.IndexedStep")], ["R1", "R1", "NONE"])
+
+    def test_case_payload_is_the_index_and_the_payload(self):
+        self.assertEqual(self.outcomes("arith.FloatPower"),
+                         [((("INDEX", "R0"),), "R1"), ((("INDEX", "R0"),), "NONE")])
+        self.assertIn("parts[1] = _PyTrace_DoubleBits(r.payload);",
+                      self.adapter("arith.FloatPower"))
 
     def test_names_and_sites_have_c_types(self):
-        for row, ctype in (("obj.ValueSetattr", "PyObject * a1"), ("frame.Poll", "_PyInstr * a2")):
+        for row, ctype in (("obj.ValueSetattr", "(PyObject *)(uintptr_t)args[1]"),
+                           ("frame.Poll", "(_PyInstr *)(uintptr_t)args[2]")):
             with self.subTest(row=row):
                 self.assertIs(self.entries[row].lowering,
                               rop_trace_ops.Lowering.CALL)
-                self.assertIn(ctype, self.copy(row))
+                self.assertIn(ctype, self.adapter(row))
 
     def test_refused_rows_by_class(self):
         # Before these conventions: 53 rows with a parameter of no C type,

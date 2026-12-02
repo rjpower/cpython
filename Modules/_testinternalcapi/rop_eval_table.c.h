@@ -3596,11 +3596,9 @@ static int rop_leaf_276(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_277(const uint64_t *in, uint64_t *out)
 {
-    double o;
-    memset(&o, 0, sizeof o);
-    int r = _PyRop_FloatPower(rop_double(in[0]), rop_double(in[1]), &o);
-    out[0] = rop_bits(o);
-    return (int)r;
+    _PyRopCaseDouble r = _PyRop_FloatPower(rop_double(in[0]), rop_double(in[1]));
+    out[0] = rop_bits(r.payload);
+    return (int)r.index;
 }
 
 static int rop_leaf_278(const uint64_t *in, uint64_t *out)

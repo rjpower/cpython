@@ -133,6 +133,14 @@ typedef struct {
     PyValue value;
 } _PyStatusValue;
 
+/* The result of a C function of the case_payload convention: the position
+ * of the case it took and that case's payload (a trace receives them in
+ * rax and xmm0) */
+typedef struct {
+    int64_t index;
+    double payload;
+} _PyRopCaseDouble;
+
 static_assert(PYGEN_ERROR == -1 && PYGEN_RETURN == 0 && PYGEN_NEXT == 1,
               "_PyStatusValue's statuses are PySendResult's");
 

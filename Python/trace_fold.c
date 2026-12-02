@@ -69,7 +69,8 @@ _PyTraceFold_Builtin(int op, int64_t a, int64_t b, int64_t *out)
 }
 
 /* A row called through its evaluation adapter, which converts each operand
- * word to the copy's C parameter (rop_trace_ops.adapter_lines) */
+ * word to the C function's parameter (rop_trace_ops.adapter_lines), and the
+ * case it took, from the parts the call left */
 int
 _PyTraceFold_CallRow(int op, const uint64_t *args, _PyTraceRet *ret)
 {
@@ -77,8 +78,9 @@ _PyTraceFold_CallRow(int op, const uint64_t *args, _PyTraceRet *ret)
     if (info->eval == NULL) {
         return -1;
     }
-    *ret = info->eval(args);
-    return 0;
+    uint64_t parts[_PyTRACE_NPARTS] = {0};
+    info->eval(args, parts);
+    return _PyTrace_CallOutcome(op, parts, ret);
 }
 
 static int

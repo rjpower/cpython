@@ -428,7 +428,7 @@ static int rop_leaf_12(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_13(const uint64_t *in, uint64_t *out)
 {
-    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "list.Reserve", _PyRop_ListReserve((PyListObject *)(uintptr_t)in[0]));
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "list.Reserve", _PyRop_ListReserve((PyListObject *)(uintptr_t)in[0]));
     return (int)r;
 }
 
@@ -1050,7 +1050,7 @@ static int rop_leaf_65(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
-    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.BoundMethod2", _PyRop_CallBound2((const _PyRopBinding *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]}, &o));
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "call.BoundMethod2", _PyRop_CallBound2((const _PyRopBinding *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]}, &o));
     out[0] = (uint64_t)(o).bits;
     return (int)r;
 }

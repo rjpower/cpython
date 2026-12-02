@@ -1542,7 +1542,7 @@ _PyRop_Bind_list_append(PyValueBorrow self, PyValueBorrow x, PyValue *out)
     }
     goto L_append1_Place;
     L_append1_Grow:
-    ret1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "list.Reserve", _PyRop_ListReserve(append1_l));
+    ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "list.Reserve", _PyRop_ListReserve(append1_l));
     if (Py_UNLIKELY(ret1 == 1)) {
         goto L_append1_Refused;
     }

@@ -599,7 +599,7 @@ extern call.Bound2(%b: Obj<Binding>, %a0: B, %a1: B)
 // allocation, which is refused as well
 extern call.BoundMethod2(%b: Obj<Binding>, %a0: B, %a1: B)
   cases(value(%z: O), refused())
-  effects(reads, writes(List.*))
+  effects(reads, writes(List.*), allocates(absorbed))
   c _PyRop_CallBound2 as case_index
   evidence(
     review: "pycore_rop_bind.h _PyRop_CallBound2: the binding's adapter on the receiver and the"
@@ -2055,7 +2055,7 @@ arm py.Call.Bound2(args: [a0: Src, a1: Src]) split over(locals: TT; rest)
 // refusal misses: the generic arm makes the call, and the method's C
 // function runs the generic path.
 arm py.Call.BoundMethod2(args: [a0: Src]) split
-  effects(writes(Frame.slots, List.*), reads, releases on (dst))
+  effects(writes(Frame.slots, List.*), reads, allocates(absorbed), releases on (dst))
   feedback(read(entry.bound_def), read(entry.binding))
   exits(next, miss)
 {

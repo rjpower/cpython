@@ -20891,7 +20891,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             binding = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->bound.binding;
             x0 = PyValue_Borrow((*home_self));
             x1 = PyValue_Borrow((*home_a0));
-            ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.BoundMethod2", _PyRop_CallBound2(binding, x0, x1, &out1));
+            IR_PUBLISH_IP();
+            ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.BoundMethod2", _PyRop_CallBound2(binding, x0, x1, &out1));
             if (Py_UNLIKELY(ret2 == 1)) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
@@ -20902,7 +20903,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            IR_PUBLISH_IP();
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             ROP_TAIL_CLOSE(own_fn, rop_Call_BoundMethod2_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_BoundMethod2_Tail0_1);

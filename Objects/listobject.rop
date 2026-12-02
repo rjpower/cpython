@@ -11,7 +11,7 @@ module list;
 // MemoryError itself.
 extern list.Reserve(%l: Obj<List>)
   cases(ok(), cold refused())
-  effects(writes(List.items, List.allocated))
+  effects(writes(List.items, List.allocated), allocates(absorbed))
   c _PyRop_ListReserve as case_index
   evidence(
     review: "listobject.c _PyList_ReserveOne: list_resize(self, size + 1), then the size is set"
@@ -44,7 +44,7 @@ lower x64 list.PlaceItem family memory;
 macro list.Append(%self: B, %x: B)
   cases(value(%z: O), refused())
   effects(reads(List.size, List.allocated, List.items), writes(List.size, List.items,
-          List.allocated))
+          List.allocated), allocates(absorbed))
   feedback()
   requires(obj.IsExact(self, list))
 gil {

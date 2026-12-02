@@ -13,5 +13,5 @@ static _PyRopBinding _PyRop_Bindings_list[] = {
 static inline int
 _PyRop_Bind_list_append_Scoped(PyValueBorrow self, PyValueBorrow x, PyValue *out)
 {
-    return _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "list.BindAppend", _PyRop_Bind_list_append(self, x, out));
+    return _PyRop_Extern(_PyHonesty_PYTHON, "list.BindAppend", _PyRop_Bind_list_append(self, x, out));
 }

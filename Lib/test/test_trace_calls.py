@@ -657,6 +657,28 @@ class CallTests(unittest.TestCase):
             print(sys.getrefcount(boxed[7].a))
         """)
 
+    def test_discarded_results_close_in_the_loop(self):
+        # POP_TOP of a call's result closes a span of homes (Retire.Close):
+        # the finalizer runs where the close drops the last count
+        self.check("""
+            log = []
+            class D:
+                def __init__(self, i):
+                    self.i = i
+                def __del__(self):
+                    log.append(self.i)
+            def make(i):
+                return D(i)
+            def loop(n):
+                keep = []
+                for i in range(n):
+                    make(i)
+                    keep.append(i)
+                    abs(i)
+                return len(keep)
+            print(loop(500), len(log), log[:3], log[-1])
+        """)
+
 
 if __name__ == "__main__":
     unittest.main()

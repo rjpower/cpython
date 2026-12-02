@@ -74,7 +74,9 @@ class Code(enum.IntEnum):
     # in order, its old value, then the home written with item i of the
     # Span<O> args[0], a count of its own
     PUBLISH_ITEMS = 22
-    CLOSE_ITEMS = 23  # the old values that PUBLISH_ITEMS of span operand aux read, closed
+    # The values that PUBLISH_ITEMS (the old values of the homes it wrote) or
+    # TAKE_HOMES (the owners it took) kept, closed in order; aux is the span operand
+    CLOSE_ITEMS = 23
     # The call's argument temporaries are taken and closed, last first, all
     # but the home of operand aux (_PyRop_SpendArgs; NO_VALUE: none kept)
     ARGS_SPEND = 24
@@ -91,6 +93,9 @@ class Code(enum.IntEnum):
     # frame.Publish {d[] = own.Dup s[]}: the same, with a second owner of
     # the source, which keeps its own (_PyRop_CopyHomes)
     COPY_HOMES = 29
+    # The owners of the homes of span operand aux, taken in order and every
+    # home cleared before CLOSE_ITEMS closes them (_PyRop_CloseSpan)
+    TAKE_HOMES = 30
     # Terminators
     CHECK = 16      # cf.Check args[0]: continue, else restart (a guard before the word)
     BRANCH = 17     # cf.Branch args[0]: edges aux (true), aux + 1 (false)
@@ -873,7 +878,10 @@ class Builder:
                 # Spent after the bindings, as rop_cgen does (ARGS_SPEND)
                 continue
             if low.is_span_operand(d.subject):
-                return [self.unsupported("a publish that spends a span")]
+                if stored:
+                    return [self.unsupported("a publish that stores items and spends a span")]
+                ops.append(Op(Code.TAKE_HOMES, aux=self.operand(d.subject)))
+                continue
             if d.subject in low.acquired:
                 owners[d.subject] = None
                 continue
@@ -915,6 +923,8 @@ class Builder:
                 ops.append(Op(Code.ARGS_SPEND, aux=kept))
             elif d.kind is DebtKind.owned:
                 ops.append(Op(Code.CLOSE, args=[self.arg(Name(d.subject))]))
+            elif d.kind is DebtKind.spent and low.is_span_operand(d.subject):
+                ops.append(Op(Code.CLOSE_ITEMS, aux=self.operand(d.subject)))
             elif d.kind is DebtKind.spent and owners.get(d.subject) is not None:
                 ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, owners[d.subject])]))
             elif d.kind is DebtKind.old and d.subject in olds:

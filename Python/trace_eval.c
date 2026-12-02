@@ -44,7 +44,7 @@ typedef struct {
     recipe_t recipes[MAX_RECIPES];
     uint64_t recipe_values[MAX_RECIPES][MAX_RECIPE_FIELDS];
     int nrecipes;
-    uint64_t items_old[MAX_PENDING];    // PUBLISH_ITEMS's old values
+    uint64_t items_old[MAX_PENDING];    // the values PUBLISH_ITEMS and TAKE_HOMES keep
     int nitems_old;
     char *why;
     size_t whysize;
@@ -335,6 +335,22 @@ eval_move_homes(evaluator *e, const _PyTraceTplOp *op, int copy)
     }
 }
 
+/* The owners of a span's homes, taken in order for CLOSE_ITEMS
+ * (expand_take_homes) */
+static int
+eval_take_homes(evaluator *e, const _PyTraceTplOp *op)
+{
+    int n = (int)e->opd[op->aux];
+    if (n > MAX_PENDING) {
+        return eval_refuse(e, "a span of more than %d homes", MAX_PENDING);
+    }
+    for (int i = 0; i < n; i++) {
+        e->items_old[e->nitems_old++] =
+            _PyTrace_TakeHomeWord(e->frame, eval_span_home(e, op->aux, i));
+    }
+    return 0;
+}
+
 /* The release of a call's temporaries (Python/ceval_call.c), which
    ARGS_SPEND names */
 extern void _PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
@@ -431,6 +447,11 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     break;
                 case _PyTRACE_TPL_COPY_HOMES:
                     eval_move_homes(e, op, 1);
+                    break;
+                case _PyTRACE_TPL_TAKE_HOMES:
+                    if (eval_take_homes(e, op) < 0) {
+                        return -1;
+                    }
                     break;
                 case _PyTRACE_TPL_CLOSE_ITEMS:
                     for (int k = 0; k < e->nitems_old; k++) {

@@ -30,6 +30,7 @@ enum {
     _PyTRACE_TPL_SLOT = 27,
     _PyTRACE_TPL_MOVE_HOMES = 28,
     _PyTRACE_TPL_COPY_HOMES = 29,
+    _PyTRACE_TPL_TAKE_HOMES = 30,
     _PyTRACE_TPL_CHECK = 16,
     _PyTRACE_TPL_BRANCH = 17,
     _PyTRACE_TPL_CASES = 18,
@@ -504,7 +505,7 @@ const char *const _PyTrace_TplStrings[] = {
     "Move.Copied",
     "frame.RotateHomes has no lowering",
     "Rotate.Done",
-    "a publish that spends a span",
+    "Retire.Done",
     "fb.AdaptBeforeUseAdd",
     "frame.BinaryAtOrigin",
     "frame.DelattrAtOrigin",
@@ -9371,6 +9372,10 @@ const _PyTraceTplOp _PyTrace_TplOps[] = {
     {0, 20, 0, 0, _PyTRACE_REP_NONE, 0, 65535, 0, 0, 0},
     {0, 29, 0, 1, _PyTRACE_REP_NONE, 0, 65535, 0, 0, 0},
     {0, 12, 0, 0, _PyTRACE_REP_NONE, 0, 65535, 0, 115, 0},
+    {0, 20, 0, 0, _PyTRACE_REP_NONE, 0, 65535, 0, 0, 0},
+    {0, 30, 0, 0, _PyTRACE_REP_NONE, 0, 65535, 0, 0, 0},
+    {0, 12, 0, 0, _PyTRACE_REP_NONE, 0, 65535, 0, 118, 0},
+    {0, 23, 0, 0, _PyTRACE_REP_NONE, 0, 65535, 0, 0, 0},
     {0, 20, 0, 0, _PyTRACE_REP_NONE, 0, 65535, 0, 0, 0},
     {0, 19, 0, 0, _PyTRACE_REP_NONE, 0, 65535, 12, 0, 0},
     {0, 19, 0, 0, _PyTRACE_REP_NONE, 0, 65535, 12, 1, 1},
@@ -25246,6 +25251,7 @@ const _PyTraceTplBlock _PyTrace_TplBlocks[] = {
     {6, 5, 1, 0},
     {0, 3, 0, 0},
     {0, 3, 0, 0},
+    {0, 4, 0, 0},
     {0, 1, 0, 0},
     {1, 1, 0, 0},
     {2, 2, 0, 0},
@@ -32341,6 +32347,7 @@ const _PyTraceTplOperand _PyTrace_TplOperands[] = {
     {_PyTRACE_TPLOPD_SPAN, 1, 28, 12, 0, 0, 0, 2, 0, 0},
     {_PyTRACE_TPLOPD_SPAN, 0, 16, 12, 0, 0, 0, 2, 0, 255},
     {_PyTRACE_TPLOPD_SPAN, 1, 28, 12, 0, 0, 0, 2, 0, 0},
+    {_PyTRACE_TPLOPD_SPAN, 0, 16, 12, 0, 0, 0, 3, 0, 255},
     {_PyTRACE_TPLOPD_HOME, 1, 28, 12, 0, 0, 10, 0, 0, 255},
     {_PyTRACE_TPLOPD_FB, 3, 52, 12, 0, 0, 0, 0, 0, 255},
     {_PyTRACE_TPLOPD_CALL_HOME, 128, 0, 12, 0, 2, 0, 0, 0, 255},
@@ -33253,6 +33260,7 @@ const _PyTraceTplLoc _PyTrace_TplLocs[] = {
     {294, 0},
     {0, 0},
     {294, 0},
+    {0, 0},
     {0, 0},
     {0, 0},
     {0, 0},
@@ -34787,15 +34795,15 @@ const _PyTraceTpl _PyTrace_Templates[_PyTRACE_TPL_NTEMPLATES] = {
     [ROP_HANDLER_Move_Transfer - ROP_FIRST_HANDLER] = {"Move.Transfer", 1, 0, 0, 0, 0, 255, 0, 0, 0, 1, 0, 2, 0, 0, 0, 8651, 7783, 3615, 3497, 1077, 4525, 1004, 881, 256, 825, 2},
     [ROP_HANDLER_Move_Copy - ROP_FIRST_HANDLER] = {"Move.Copy", 1, 0, 0, 0, 0, 255, 0, 0, 0, 1, 0, 2, 0, 0, 0, 8654, 7783, 3615, 3498, 1077, 4525, 1006, 882, 256, 825, 2},
     [ROP_HANDLER_Rotate_Cycle - ROP_FIRST_HANDLER] = {"Rotate.Cycle", 0, 0, 0, 0, 0, 255, 0, 116, 0, 0, 0, 0, 0, 0, 0, 8657, 7783, 3615, 3499, 1077, 4525, 1008, 883, 256, 825, 2},
-    [ROP_HANDLER_Retire_Close - ROP_FIRST_HANDLER] = {"Retire.Close", 0, 0, 0, 0, 0, 255, 0, 118, 0, 0, 0, 0, 0, 0, 0, 8657, 7783, 3615, 3499, 1077, 4525, 1008, 883, 256, 825, 2},
-    [ROP_NUM_ARMS + 0] = {"Call.Bound1.len", 1, 0, 0, 0, 0, 255, 0, 0, 0, 29, 32, 4, 0, 0, 0, 8657, 7783, 3615, 3499, 1077, 4525, 1008, 883, 256, 825, 2},
-    [ROP_NUM_ARMS + 1] = {"Call.Bound1.abs", 1, 0, 0, 0, 0, 255, 0, 0, 0, 25, 26, 4, 0, 0, 0, 8717, 7836, 3650, 3528, 1085, 4557, 1012, 890, 256, 825, 2},
-    [ROP_NUM_ARMS + 2] = {"Call.Bound2_TT.isinstance", 1, 0, 0, 0, 0, 255, 0, 0, 0, 22, 24, 5, 0, 0, 0, 8766, 7875, 3679, 3553, 1094, 4583, 1016, 896, 256, 825, 2},
-    [ROP_NUM_ARMS + 3] = {"Call.Bound2_TT.min", 1, 0, 0, 0, 0, 255, 0, 0, 0, 24, 28, 5, 0, 0, 0, 8812, 7913, 3704, 3575, 1100, 4607, 1021, 902, 256, 825, 2},
-    [ROP_NUM_ARMS + 4] = {"Call.Bound2_TT.max", 1, 0, 0, 0, 0, 255, 0, 0, 0, 24, 28, 5, 0, 0, 0, 8862, 7955, 3731, 3599, 1108, 4635, 1026, 908, 256, 825, 2},
-    [ROP_NUM_ARMS + 5] = {"Call.Bound2.isinstance", 1, 0, 0, 0, 0, 255, 0, 0, 0, 22, 25, 5, 0, 0, 0, 8912, 7997, 3758, 3623, 1116, 4663, 1031, 914, 256, 825, 2},
-    [ROP_NUM_ARMS + 6] = {"Call.Bound2.min", 1, 0, 0, 0, 0, 255, 0, 0, 0, 24, 29, 5, 0, 0, 0, 8960, 8036, 3783, 3645, 1122, 4688, 1036, 920, 256, 825, 2},
-    [ROP_NUM_ARMS + 7] = {"Call.Bound2.max", 1, 0, 0, 0, 0, 255, 0, 0, 0, 24, 29, 5, 0, 0, 0, 9012, 8079, 3810, 3669, 1130, 4717, 1041, 926, 256, 825, 2},
+    [ROP_HANDLER_Retire_Close - ROP_FIRST_HANDLER] = {"Retire.Close", 1, 0, 0, 0, 0, 255, 0, 0, 0, 1, 0, 1, 0, 0, 0, 8657, 7783, 3615, 3499, 1077, 4525, 1008, 883, 256, 825, 2},
+    [ROP_NUM_ARMS + 0] = {"Call.Bound1.len", 1, 0, 0, 0, 0, 255, 0, 0, 0, 29, 32, 4, 0, 0, 0, 8661, 7783, 3615, 3500, 1077, 4525, 1009, 884, 256, 825, 2},
+    [ROP_NUM_ARMS + 1] = {"Call.Bound1.abs", 1, 0, 0, 0, 0, 255, 0, 0, 0, 25, 26, 4, 0, 0, 0, 8721, 7836, 3650, 3529, 1085, 4557, 1013, 891, 256, 825, 2},
+    [ROP_NUM_ARMS + 2] = {"Call.Bound2_TT.isinstance", 1, 0, 0, 0, 0, 255, 0, 0, 0, 22, 24, 5, 0, 0, 0, 8770, 7875, 3679, 3554, 1094, 4583, 1017, 897, 256, 825, 2},
+    [ROP_NUM_ARMS + 3] = {"Call.Bound2_TT.min", 1, 0, 0, 0, 0, 255, 0, 0, 0, 24, 28, 5, 0, 0, 0, 8816, 7913, 3704, 3576, 1100, 4607, 1022, 903, 256, 825, 2},
+    [ROP_NUM_ARMS + 4] = {"Call.Bound2_TT.max", 1, 0, 0, 0, 0, 255, 0, 0, 0, 24, 28, 5, 0, 0, 0, 8866, 7955, 3731, 3600, 1108, 4635, 1027, 909, 256, 825, 2},
+    [ROP_NUM_ARMS + 5] = {"Call.Bound2.isinstance", 1, 0, 0, 0, 0, 255, 0, 0, 0, 22, 25, 5, 0, 0, 0, 8916, 7997, 3758, 3624, 1116, 4663, 1032, 915, 256, 825, 2},
+    [ROP_NUM_ARMS + 6] = {"Call.Bound2.min", 1, 0, 0, 0, 0, 255, 0, 0, 0, 24, 29, 5, 0, 0, 0, 8964, 8036, 3783, 3646, 1122, 4688, 1037, 921, 256, 825, 2},
+    [ROP_NUM_ARMS + 7] = {"Call.Bound2.max", 1, 0, 0, 0, 0, 255, 0, 0, 0, 24, 29, 5, 0, 0, 0, 9016, 8079, 3810, 3670, 1130, 4717, 1042, 927, 256, 825, 2},
 };
 
 #endif  // _PyTRACE_TPL_TABLES
@@ -34810,5 +34818,5 @@ const _PyTraceTpl _PyTrace_Templates[_PyTRACE_TPL_NTEMPLATES] = {
 #define _PyTRACE_TPL_GUARD_OBJECT _PyTRACE_OP_val_IsObject
 #define _PyTRACE_TPL_GUARD_OBJECT_ARGS 1
 
-/* 296 of 368 arms are traceable */
-#define _PyTRACE_TPL_TRACEABLE 296
+/* 297 of 368 arms are traceable */
+#define _PyTRACE_TPL_TRACEABLE 297

@@ -181,6 +181,7 @@ the operation that allocates.
 | loads, stores, guards, moves, tag tests | never |
 | inline integer and float arithmetic, compares, branches | never; overflow and NaN take a cold edge to boxing |
 | allocation (boxing, tuples, cells, frames on a failed `frame.Space` guard) | `MemoryError` only, through the implicit edge |
+| an exit's restore of a NaN double, which boxes it | `MemoryError` at the exit's word (§6.5) |
 | leaves with semantic errors (dict lookup of an unhashable key) | the declared exceptions |
 | calls into unknown code (`runs_python`) | anything |
 
@@ -1434,7 +1435,7 @@ opaque call is visible at its site.
 | `val.IsInlineInt`, `val.IsInlineFloat`, `val.IsTaggedIndex`, `val.BothInlineInt` | the `PyValue_Is*` tests | identity; one compare |
 | `val.AsObject %v : Obj` (requires `val.IsObject`) | `PyValue_AsKnownObjectBorrow` | identity; nothing |
 | `val.IntScaled %v : Scaled51`, `val.FromIntScaled %s : O` | `_PyValue_IntScaled`, `_PyValue_FromIntScaled` | identity; `shl`, and `shr` with `or` |
-| `val.AsDouble %v : F64` | `PyValue_NumberAsDouble` | identity; a subtraction and a move to XMM |
+| `val.AsDouble %v : F64` | `PyValue_NumberAsDouble` | identity; by `%v`'s facts: a decode, a conversion, or both with a branch (§4.6) |
 | `val.DoubleWord %z : O` (requires `val.NotNaN(z)`) | `PyValue_FromDoubleNotNaN` | identity; `movq` and an offset |
 | `val.FloatWord %d -> fits ^A(%w), cold nan ^B` | `_PyValue_FloatWord` | identity; an add and a compare, the cold edge a guard |
 | `val.UntagIndex %c : Size`, `val.TagIndex %i : O` | the index tag macros | identity; `and`, `or` |
@@ -1692,7 +1693,7 @@ hand-written assembly with no shared statement.
 | Kind | Machine form | Fact |
 |---|---|---|
 | inline int | GPR, as the word or as `Scaled51` | `val.IsInlineInt` |
-| inline float | XMM as a double; boxed back by one subtraction | `val.IsInlineFloat`; in a snapshot also `val.NotNaN` |
+| inline float | XMM as a double; boxed back by one subtraction | `val.IsInlineFloat`; in a CONT or RAISE snapshot also `val.NotNaN` |
 | tagged index | GPR as `Size` | `val.IsTaggedIndex` |
 | object, exact builtin type T | GPR | `obj.IsExact(T)`, layout `L(T)` |
 | object, heap type | GPR | `obj.TypeIs(o, version)` |
@@ -1716,12 +1717,13 @@ the word, the unbox that reads it, and the word kind:
 | `SIZE` | `INDEX` | `val.TagIndex` | `val.UntagIndex` | tagged index |
 
 Each unbox declares `inverse(box)` (§4.3).  `val.DoubleWord` is
-`PyValue_FromDoubleNotNaN`, the primitive the exit's `DOUBLE` restore
-runs.  It is a change of representation, not arithmetic.  `val.FloatWord`
-stays the checked conversion of a double that may be NaN.  A test checks
-each row against the op table: the box's operand and the unbox's result
-are the rep, the unbox declares the inverse, and the restore is the C that
-the exit runs.  There is no `BOOL` row: the tags log no bool kind (§8.1).
+`PyValue_FromDoubleNotNaN`, the box of a double that cannot be NaN.  It is
+a change of representation, not arithmetic.  `val.FloatWord` stays the
+checked conversion of a double that may be NaN.  The exit's `DOUBLE`
+restore runs `PyValue_FromDouble`, which also boxes a NaN (§6.5).  A test
+checks each row against the op table: the box's operand and the unbox's
+result are the rep, the unbox declares the inverse, and the restore is the
+C that the exit runs.  There is no `BOOL` row: the tags log no bool kind (§8.1).
 
 **The verifier checks the reps** (pass 7, and each pass in an assert
 build):
@@ -1730,6 +1732,7 @@ build):
   args and phis excepted);
 - a phi's entry and back values have the phi's rep, and a double phi's
   entry and back values are `NotNaN`;
+- a double home of a CONT or RAISE snapshot is `NotNaN` (§6.5);
 - a snapshot home's restore action is its value's rep's;
 - `trace.Flush` stores words only.
 
@@ -1737,6 +1740,13 @@ Inline numbers need no boxing pass.  A compiled loop keeps ints, doubles
 and indexes unboxed, in registers, across the backedge (§6.8), and boxes
 only at exits and leaf calls.  A double is checked for NaN only where it
 becomes a word; an exit boxes a NaN home (§6.5).
+
+**`val.AsDouble` is lowered by the facts of its operand** at the point of
+use, the facts that `requires(val.IsInlineNumber(v))` names:
+- a known inline float is decoded alone: the word less
+  `Py_DOUBLE_OFFSET`, moved to XMM, with no branch;
+- a known inline int is converted alone (`shl`, `sar`, `cvtsi2sd`);
+- any other operand takes the two-way lowering, which tests the tag.
 
 ### 4.7 Ownership states in compiled code
 
@@ -1881,7 +1891,8 @@ convention `Py_IR_TAIL_CC` has three forms:
     blacklists the loop.  The ratio is measured: a linked round trip
     costs about 500 instructions, so a branch taken 1 in 7 breaks even,
     and the rule retires from about 1 in 16.  The root's header counts a
-    pass with one instruction per iteration.
+    pass with one instruction per iteration; a peeled root counts its
+    peeled pass at its entry and each loop pass at `trace.Loop`.
     - *Alternatives considered.*  Counting only exits that return to the
       baseline, and exempting the loop's end, keeps trees that lose:
       nbody's outer loop over its inner loops (285M instructions per
@@ -2161,7 +2172,7 @@ That is an extension (§8.3).
   - `STORE`: an owned or uncounted word, stored as it is.
   - `DUP`: a borrowed word, counted, then stored.
   - `INT`, `INDEX`, `BOOL`, `DOUBLE`: an unboxed value, built into its
-    inline word.
+    word: an inline word, or the box of a NaN double.
 
   The action must agree with the value's rep and ownership, which the
   verifier checks.  A home may hold a value of any rep (§6.8).  A snapshot
@@ -2264,7 +2275,9 @@ That is an extension (§8.3).
    A flush stores words only (`STORE`, `DUP` or `KEEP`): the compiler first
    boxes each dirty unboxed home with its rep's box, as explicit IR that
    folds and shares, and the home takes the word.  The verifier refuses a
-   flush that stores anything else.
+   flush that stores anything else.  A borrowed word that the facts prove
+   uncounted, such as an inline int a guard established, is stored as it
+   is, since its count is nobody's.
    Readers of a waiting frame (`f_locals`, tracebacks,
    `inspect`, the monitoring walk) see coherent homes.
 2. `call.Leaf`.  After it, the trace drains the finalizer queue, as the
@@ -2454,6 +2467,15 @@ rule (§8.3).
 | `call.Leaf` with `runs_python`, a residual call (`leaf.call_native` after `trace.CStackOk`) | never | no | the word's point | heap facts; homes survive |
 | `trace.PollGuard` | — | — | before the word | — |
 
+**`writes_through`.**  A row's declared writes reach any object unless the
+row writes through one operand.  The generator sets `writes_through` to
+that operand when the row has one `NewFrame` parameter and its declared
+`inits` cover every field the row writes (`leaf.frame_exec_init`).  Its
+writes then reach only that new frame, so the analyses (WRITES and the
+alias rule) find the object through the operand's root, and a load of
+another object survives the row.  The generator sets it from the
+declarations and never infers it.
+
 The generator checks, for traces:
 - every arm has a template or a declared reason why not;
 - the log contract (§6.3) holds;
@@ -2479,7 +2501,8 @@ The generator checks, for traces:
 
 Snapshot sharing (`share`, optional) merges the snapshots of guards with
 no home write between them.  Compaction (mandatory) renumbers the trace
-after the edits.  Both run between passes 6 and 7.
+after the edits.  Both run between passes 6 and 7, and so does the pass
+`nan` (below), which runs after dead code elimination.
 
 **Identity through `own.Dup`.**  A word and its `own.Dup` are one value with
 two owners.  The IR keeps the Dup as an instruction with its own ownership
@@ -2517,7 +2540,10 @@ own.Close d` cancels, both going and `d` becoming `s`, when:
   - an **owned** `s` holds while no instruction takes it between the pair,
     no retirement or binder between may close or move it from a frame's
     slot, and no flush has stored `d`.  A snapshot home of `d` becomes a
-    `DUP` home of `s`: an exit stores `s`'s one count once.
+    `DUP` home of `s`: an exit stores `s`'s one count once;
+- no `trace.Flush` stores `d` as a home, whatever `s` is: a flush stores
+  words only, and the counted home that `s` would take there is not one.
+  The pair stays.
 
 `own.Close` declares no writes, only `releases`: a finalizer is queued and
 runs at a drain, which is a call that declares its effects.  So a close
@@ -2535,13 +2561,15 @@ rejects an unbalanced result: a Dup removed without its Close, or a pair on
 an owned source whose Dup is a home in a snapshot between.
 
 **Representation selection.**  Unboxed values live in the compiler's home
-map and across the backedge, with no peeling.  The first walk records, for
-each home the loop writes, the rep of its value at the iteration's end.
+map and across the backedge.  The first walk records, for each home the
+loop writes, the rep of its value at the iteration's end.
 - **Phis.**  In the second walk, a loop-carried home gets a phi of rep R
   when its logged tag at the first read is R's word kind (§4.6) and the
-  first walk ended with an R value in it.  Before `trace.Loop` the compiler
-  loads the slot, guards its kind and unboxes once, and the phi takes that
-  value.  At the backedge, a back value of rep R is used as it is, and a
+  first walk ended with an R value in it.  The compiler loads the slot,
+  guards its kind and unboxes once.  In a loop that is not peeled the phi
+  takes that value.  In a peeled loop (below) the phi's entry value is the
+  home's value at the peeled iteration's end, in the phi's rep and with its
+  kind guarded, as the backedge converts a back value.  At the backedge, a back value of rep R is used as it is, and a
   word back value has its kind guarded and is unboxed.  Any other home
   keeps a word phi, and a word phi whose back value is unboxed gets that
   value boxed at the backedge.  An unboxed phi owns nothing, and a double
@@ -2564,6 +2592,101 @@ each home the loop writes, the rep of its value at the iteration's end.
   true when one set holds of the operands' facts, and to false when every
   set has a failing fact and the sets decide.  `val.FloatOperands` of a
   `val.FloatWord` result folds this way.
+- **Per-operand admission.**  The log compiler admits a guarded test row
+  that declares `sufficient(...)` sets (`admit_operands`).  When the
+  logged operands satisfy a set, each operand that lacks the set's fact
+  gets the kind guard of its logged tag, if that tag's fact is named for
+  the operand by the sets and implies the set's fact.  Of the sets that
+  the log satisfies it takes the one that needs the fewest guards.  The set
+  then holds by facts, so the joint guard folds away and the joint test is
+  dead: `val.FloatOperands` of two inline floats becomes two float guards.
+  - It runs before the word's effects, at the joint guard's point and with
+    its snapshot.  After the effects the joint test stays.
+  - An operand logged as an inline int keeps the joint test, which admits
+    an int or a float.  No set names `val.IsInlineInt`, and an int-logged
+    operand is often a float on later runs.  When a later run passes an
+    int where the log had a float, the float guard exits before the word,
+    and the exit can grow a side trace.
+  - One word's float guard (`val.BothInlineFloat %v, %v`) lowers to one
+    range compare, `v - OFFSET < INT_BASE - OFFSET`, and the guard takes
+    its flags.
+
+**NaN at the boundary (pass `nan`, mask bit 256).**  A double needs
+`val.NotNaN` only where it becomes a word.  The pass runs after dead code
+elimination and is linear.  It erases each `val.FloatWord` whose word
+nothing uses and whose double has no use that needs `NotNaN`.  Those uses
+are:
+- an operand of an op that `requires(val.NotNaN)` (`val.DoubleWord`: a
+  box, a flush's box, a word argument);
+- the entry or back value of a `not_nan` phi;
+- a home of a CONT or RAISE snapshot, whose exit goes on inside a word.
+
+A home of a BEFORE or AT snapshot needs none: the exit boxes a NaN
+(§6.5).  Double arithmetic, compares and truth tests compute on a NaN as
+the interpreter's float arms do.  So `a * b + c`, whose result is boxed,
+keeps one check, on the result's `val.FloatWord`.  Two sweeps mark and
+erase.  The pass reads `requires` from the op table.
+
+**Alternatives considered.**
+- *A check at the producer whenever a snapshot holds the double* keeps a
+  check on every link of a chain, since the check's own snapshot holds the
+  intermediate.
+- *One immortal NaN for exits* loses the NaN's sign.  §8.1 item 11 keeps
+  the sign with two.
+- *Checking at the box*, with `val.DoubleWord` as a checked op, costs the
+  same on a straight line and needs a new box form.
+
+**Loop peeling (pass `peel`, mask bit 512).**  A loop compiles as an
+entry, the peeled iteration, trace.Loop with its phis, and the loop.  The
+log compiler's second walk goes over the log twice, once before
+`trace.Loop` and once after it, through one emitter.  Without the bit, in
+a side trace, or when the first walk's iteration exceeds
+`_PyTRACE_PEEL_MAX_INS` (4000 instructions), the loop is not peeled: its
+`trace.Loop` and phis follow the loads.
+- **The peeled copy** starts from the entry state: the same loads, kind
+  guards and unboxes.  A home that the iteration writes is dirty from the
+  start with its entry load, which took the slot's count, as in a side
+  trace's start.  It ends with the carry, each loop-carried home's end
+  value converted to the phi's rep, and the poll of the backedge word.
+- **The loop copy** starts from the loop-head state: a loop-carried home
+  holds its phi and is dirty, a home the loop only reads holds its entry
+  value, and a temporary the iteration clears holds NULL.  The copies
+  share logical frames.
+- **The emitter carries its tables across `trace.Loop`**: the CSE table,
+  the loads table, FACTS, ROOTS and WRITES.  A rule that answers with a
+  value from before `trace.Loop` gives it to the loop.  That is sound for
+  every iteration only if the value is **invariant**.
+- **Invariance** is decided once at `trace.Loop`, by one forward walk over
+  the instructions before it:
+  - entry values, constants, `trace.Thread` and `trace.Frame` are
+    invariant;
+  - a pure op is invariant when the word roots of its operands are;
+  - a load that takes no owner is invariant when its operands are, and
+    WRITES finds no write in the peeled copy that may reach its access.
+    The loop's writes are the peeled copy's, so a `runs_python` call, which
+    writes every field, kills every load;
+  - nothing else is: calls, allocations, `own.*`, stored values.
+- **Admission.**  A rule's answer from before `trace.Loop` that is not
+  invariant is refused, and the loop emits its own instruction, which then
+  serves the rest of the loop.  A guard over invariant loads is invariant
+  by CSE: its compare is the same instruction as the peeled copy's.  So
+  type, version, dict-keys, `IsExact` and kind guards of invariant values
+  leave the loop.  A load that a write in the loop may
+  reach stays.  Forwarding from a store does not cross `trace.Loop`.
+- **The post-check.**  After the loop copy the compiler asks WRITES, for
+  each peeled load the loop took, whether a write in the loop may reach it.
+  A loop write's object can be a phi where the peeled one was an entry
+  value.  If a write may reach it, the compiler refuses the trace and names
+  the load.  This is not expected to fire.
+- **Cost.**  Peeling doubles the emitted iteration: 1.8 times the code per
+  root trace over the 29 kernels, and a short loop pays the peeled
+  iteration at each entry.  Each step is linear in the iteration, and the
+  invariance walk adds one WRITES query per load.
+- *Alternatives considered.*  LuaJIT's copy-substitution over IR needs a
+  substitution of every snapshot, continuation and frame, and bypasses the
+  log compiler's decisions.  Moving instructions out of the loop needs a
+  second ownership and snapshot story.  Phis on non-home values are the
+  next step (§8.3).
 
 **The registry.**  A rule and a whole-trace pass are rows of one registry.
 - Each optional pass has a bit in a mask.  Mask 0 switches off every
@@ -2613,9 +2736,6 @@ each home the loop writes, the rep of its value at the iteration's end.
 rule and the steps for adding a pass.
 
 Extensions on the same IR (§8.3):
-- **Loop peeling with invariant code motion**, by LuaJIT's
-  copy-substitution: emit the body twice and CSE the second copy against
-  the first.
 - **Allocation sinking**: an `obj.Allocate` and its stores that never
   escape are removed.  Snapshots carry the fields, and exits materialize
   the object with the same `obj.Allocate`.  Applied to `frame.Allocate`,
@@ -2756,8 +2876,8 @@ iteration as emitted, before optimization:
 |---|---|---|
 | CSE and guard elimination | the store's `obj.TypeIs` and `obj.ShapeIs` expand to the same loads and compares as the load's, and `%iv2` is `%iv`, so its guards go | the only write in between, `obj.StoreField` of `InlineValues.values[i]`, kills facts over that field only |
 | Refcount elision | `own.Close %old` goes | `%old` is `%x`, an inline int |
-| Peeling and invariant code motion (extension) | the type and shape checks leave the loop | `self` is invariant, and nothing in the loop writes `Object.type`, `Type.version` or `InlineValues.shape` |
-| Store-to-load forwarding across the backedge, after peeling | the next iteration's `%x` is `%y`, a `trace.Phi` | no other write to the field and no `runs_python` in the loop |
+| Peeling and invariant code motion (§6.8) | the type and shape checks leave the loop | `self` is invariant, and nothing in the loop writes `Object.type`, `Type.version` or `InlineValues.shape` |
+| Store-to-load forwarding across the backedge (next step, §8.3) | the next iteration's `%x` is `%y`, a `trace.Phi` on a value that is no home | no other write to the field and no `runs_python` in the loop |
 
 After CSE the loop body is: one type-version check, one shape check, the
 slot load with its kind test, the checked add, the store, and the range
@@ -2905,6 +3025,10 @@ opaque operator calls, until the operator arms enter frames in place
     trace would replace `link_step` (§8.1).
   - Limits: 100 side traces per root, depth 8; an exit whose side trace
     aborts 4 times is blacklisted.
+  - In a peeled root (§6.8) each copy has its own snapshots, so an exit of
+    either copy resumes at the same baseline word with its own homes and
+    grows a side trace.  The side trace links to the root's start, so a
+    linked return runs the entry and the peeled iteration before the loop.
 - **Nested loops.**  An inner loop's exit at its end grows a side trace
   that runs the rest of the outer iteration and links back to the inner
   trace, forming a trace tree.  For nbody's inner loops of 10 and 5
@@ -3031,14 +3155,22 @@ In order of expected value; each one is a separate unit on the same IR.
 1. **Operator arms that enter frames in place**, so the inlining rule
    covers `__add__` and its kind.  0.24 of raytrace's samples are in
    operator dunders.
-2. **Loop peeling with invariant code motion.**
-3. **Watchers** (dict, type, function) with a per-trace invalidation
+2. **Phis on values that are no home.**  Store-to-load forwarding across
+   the backedge (§6.9) needs a map from peeled values to their loop
+   copies, and phi facts beyond the tag class.  Peeling's invariant code
+   motion is in place without it.
+3. **Hoisting the NaN-checked `val.FloatWord`** of an invariant double out
+   of the loop, and **sharing twin exits**, the guards of the peeled and
+   the loop copy that resume at one word with the same homes.
+4. **Cheaper peeling for short loops**, which pay the peeled iteration at
+   each entry (go: 1.007 of the unpeeled loop's instructions).
+5. **Watchers** (dict, type, function) with a per-trace invalidation
    flag, so heap facts survive calls.
-4. **Allocation sinking**, and with it virtual frames.
-5. **Register-passing side-trace links.**
-6. **Bounded unrolling of recursion and of short inner loops**, if
+6. **Allocation sinking**, and with it virtual frames.
+7. **Register-passing side-trace links.**
+8. **Bounded unrolling of recursion and of short inner loops**, if
    measured worthwhile.
-7. **Tracing generator transfers**, and function-entry traces if loop-less
+9. **Tracing generator transfers**, and function-entry traces if loop-less
    hot code is measured.
 
 ## 9. Expected effects and risks

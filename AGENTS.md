@@ -14,3 +14,12 @@ When acting on this repository, apply the policy's core principles:
 - Follow existing coding style and patterns.
 - Write tests that exercise the change.
 - Keep backwards compatibility with prior releases in mind.
+
+## Project documentation
+
+The runtime's design, status and process live in the `pyjit/` directory on
+branch `weaver/python-jit` of <https://github.com/rjpower/cpython>, not in
+this tree. This tree keeps the internal documentation of the code in
+[InternalDocs](InternalDocs/README.md): values, the interpreter, frames, the
+compiler and the trace passes. The register IR and the tracing JIT are
+described in `InternalDocs/interpreter.md` and `InternalDocs/trace_passes.md`.

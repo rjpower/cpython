@@ -356,6 +356,36 @@ trace_passes(PyObject *module, PyObject *Py_UNUSED(arg))
     return list;
 }
 
+/* trace_rules(op) -> [(name, pass bit, operands_only)]: the rules of an op
+   (a name of the op table), in the order the emitter runs them */
+static PyObject *
+trace_rules(PyObject *module, PyObject *arg)
+{
+    const char *name = PyUnicode_AsUTF8(arg);
+    if (name == NULL) {
+        return NULL;
+    }
+    for (int op = 0; op < _PyTRACE_OP_COUNT; op++) {
+        if (strcmp(_PyTrace_Ops[op].name, name) != 0) {
+            continue;
+        }
+        PyObject *list = PyList_New(0);
+        for (int i = 0; list != NULL && i < _PyTraceEmit_NRules(op); i++) {
+            const _PyTraceRule *rule = _PyTraceEmit_Rule(op, i);
+            PyObject *row = Py_BuildValue("(sIi)", rule->name, rule->pass, rule->operands_only);
+            if (row == NULL || PyList_Append(list, row) < 0) {
+                Py_XDECREF(row);
+                Py_CLEAR(list);
+                break;
+            }
+            Py_DECREF(row);
+        }
+        return list;
+    }
+    PyErr_Format(PyExc_LookupError, "no op %s", name);
+    return NULL;
+}
+
 static const _PyTracePassInfo *
 pass_named(const char *name)
 {
@@ -648,6 +678,7 @@ static PyMethodDef test_methods[] = {
     {"trace_view", trace_view, METH_VARARGS},
     {"trace_optimize", trace_optimize, METH_VARARGS},
     {"trace_passes", trace_passes, METH_NOARGS},
+    {"trace_rules", trace_rules, METH_O},
     {"trace_pass_work", trace_pass_work, METH_VARARGS},
     {"trace_set_passes", trace_set_passes, METH_O},
     {NULL},

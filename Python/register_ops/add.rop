@@ -49,6 +49,7 @@ extern arith.BinaryOpValue(%op: Enum<Numeric>, %a: B, %b: B)
 pure extern arith.AddDoubles(%a: F64, %b: F64)
   -> F64
   effects()
+  commutative
   c _PyRop_AddDoubles as scalar
   evidence(
     review: "J5. pycore_rop_rows.h: C's + on the doubles, as floatobject.c's float_add.",

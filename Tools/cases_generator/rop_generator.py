@@ -27,6 +27,8 @@ from typing import TextIO
 import ir_arms
 import rop_check
 import rop_eval_table
+import rop_machine
+import rop_rules
 import rop_trace_ops
 import rop_record
 import rop_templates
@@ -1389,6 +1391,13 @@ def write_stencil_decls(out: TextIO, p: Products, sources: list[str]) -> None:
 
 # Entry point
 
+def write_trace_table(out: TextIO, program: Program, sources: list[str]) -> None:
+    """The op table, and after it the identity rules that trace_ir.c reads"""
+    rop_trace_ops.write_table(out, program, sources)
+    out.write("\n")
+    rop_rules.write_identities(out, program)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cases", help="the interpreter cases")
@@ -1405,6 +1414,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trace-ops", help="the tracing JIT's op and field ids")
     parser.add_argument("--trace-views", help="the tracing JIT's operand views and builders")
     parser.add_argument("--trace-table", help="the tracing JIT's op table and row copies")
+    parser.add_argument("--trace-rules", help="the tracing JIT's emit-time rules")
+    parser.add_argument("--trace-machine", help="the backend's rows for machine ops")
+    parser.add_argument("--trace-x64", help="the x86-64 target's rows for machine ops")
     parser.add_argument("sources", nargs="*", type=Path)
     args = parser.parse_args(argv)
     paths = args.sources or source_files()
@@ -1437,7 +1449,10 @@ def main(argv: list[str] | None = None) -> int:
             rop_templates.write_templates(out, products, sources)
     for target, writer in ((args.trace_ops, rop_trace_ops.write_header),
                            (args.trace_views, rop_trace_ops.write_views),
-                           (args.trace_table, rop_trace_ops.write_table)):
+                           (args.trace_table, write_trace_table),
+                           (args.trace_rules, rop_rules.write_rules),
+                           (args.trace_machine, rop_machine.write_machine),
+                           (args.trace_x64, rop_machine.write_x64)):
         if target:
             with open(target, "w") as out:
                 writer(out, program, sources)

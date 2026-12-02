@@ -956,17 +956,6 @@ class CBinding:
 
 
 @dataclass(frozen=True, slots=True)
-class Inverse:
-    """`inverse(P)` on a row R of one operand: R(P(x)) is x, so the trace
-    compiler folds the pair (unboxing).  `P.case`: P's case `case` gave the
-    value, its payload.  `P -> Q`: R(P(x)) is Q(x), Q a row of one operand."""
-    of: str
-    case: str | None = None
-    via: str | None = None
-    span: SrcSpan = _span()
-
-
-@dataclass(frozen=True, slots=True)
 class Extern:
     """A component row: the one declaration of its logical signature.
     `test` lists the facts a `-> Bool` row establishes when true: each is
@@ -991,8 +980,9 @@ class Extern:
     pure: bool = False
     # `test(...) decides`: its facts are sufficient as well as necessary
     test_decides: bool = False
-    # `inverse(...)`: the rows whose results it undoes
-    inverses: tuple[Inverse, ...] = ()
+    # `commutative`: a pure row of two operands of one type whose result does
+    # not depend on their order, so a rule's pattern matches either order
+    commutative: bool = False
     # Each `sufficient(...)`: facts that together make the row true
     sufficient: tuple[tuple[FactUse, ...], ...] = ()
     # `decides` after the last set: the row is true exactly when one set holds
@@ -1187,7 +1177,136 @@ class Bind:
         return f'bind "{self.function}"'
 
 
-Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern, Layout, FactDecl, ModuleDecl, Bind]
+@dataclass(frozen=True, slots=True)
+class PatternVar:
+    """`%x` in a rule: a value of the matched instruction or its producers"""
+    name: str
+    span: SrcSpan = _span()
+
+
+@dataclass(frozen=True, slots=True)
+class PatternNum:
+    """A constant in a rule: an operand that is that constant, or a result"""
+    value: int
+    span: SrcSpan = _span()
+
+
+@dataclass(frozen=True, slots=True)
+class PatternApp:
+    """`op(args)` or `op.case(args)`: in a pattern, the instruction that is
+    that op (and took that case) with these operands; in a result, a new
+    instruction of the op"""
+    op: str
+    case: str | None
+    args: tuple["PatternTerm", ...]
+    span: SrcSpan = _span()
+
+
+PatternTerm = Union[PatternVar, PatternNum, PatternApp]
+
+
+@dataclass(frozen=True, slots=True)
+class FactCond:
+    """`when fact(%x)`: the trace knows the fact of the value"""
+    fact: FactUse
+    span: SrcSpan = _span()
+
+
+@dataclass(frozen=True, slots=True)
+class ConstCond:
+    """`when %x == N` or `%x != N`: the value is, or is not, that constant"""
+    var: str
+    value: int
+    equal: bool
+    span: SrcSpan = _span()
+
+
+@dataclass(frozen=True, slots=True)
+class SameCond:
+    """`when %x == %y`: one value (the same word root)"""
+    a: str
+    b: str
+    span: SrcSpan = _span()
+
+
+Cond = Union[FactCond, ConstCond, SameCond]
+
+
+@dataclass(frozen=True, slots=True)
+class RewriteRule:
+    """`rule NAME in PASS PATTERN [when CONDS] => RESULT;` (rop_rules): the
+    emitter replaces an instruction that matches the pattern, and whose
+    conditions hold, by the result"""
+    name: str
+    pass_name: str
+    pattern: PatternApp
+    conds: tuple[Cond, ...]
+    result: PatternTerm
+    span: SrcSpan = _span()
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class EngineRule:
+    """`rule NAME in PASS on SELECTOR [operands_only] c SYMBOL;`: a rule
+    that is a C function (rop_rules) on the ops the selector names"""
+    name: str
+    pass_name: str
+    selector: str
+    operands_only: bool
+    symbol: str
+    span: SrcSpan = _span()
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class MachineRow:
+    """`machine OP (classes) -> class reads MODE [reuse] [fuses] [phis]
+    [leaves] [calls(CONDITION)];`: how any target's backend treats a
+    machine-lowered op (rop_machine).  The classes are those of the
+    operands and the result (gpr, fpr, any: a double or not as the value is;
+    none), which the checker holds to the op's reps.  `reads`: its lowering
+    reads each operand from a register (reg), from a register or its slot in
+    place (any), or none (a snapshot reads them).  `reuse`: the result may
+    take operand 0's register.  `fuses`: a flag result may fuse into the
+    guard that follows.  `phis`: it writes the loop's phis.  `leaves`: it
+    leaves the trace.  `calls(C)`: in a build with C it calls C code."""
+    op: str
+    operands: tuple[str, ...]
+    result: str
+    reads: str
+    reuse: bool
+    fuses: bool
+    phis: bool
+    leaves: bool
+    calls: str | None
+    span: SrcSpan = _span()
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+    @property
+    def name(self) -> str:
+        return f"machine {self.op}"
+
+
+@dataclass(frozen=True, slots=True)
+class LowerRow:
+    """`lower TARGET OP family NAME [clobbers(registers)];`: the target's C
+    function `lower_NAME` that encodes the op, and the fixed registers it
+    writes beyond its result and the target's scratch registers"""
+    target: str
+    op: str
+    family: str
+    clobbers: tuple[str, ...]
+    span: SrcSpan = _span()
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+    @property
+    def name(self) -> str:
+        return f"lower {self.target} {self.op}"
+
+
+Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern, Layout, FactDecl, ModuleDecl, Bind,
+             RewriteRule, EngineRule, MachineRow, LowerRow]
 
 
 @dataclass(frozen=True, slots=True)

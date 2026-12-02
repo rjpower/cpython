@@ -235,7 +235,7 @@ pure extern obj.B(%v: I64)
         ("leaf @h() -> Unit effects() pending;", 1, 7, "Bad token: @"),
         ("leaf h() -> Unit effects() pending;", 1, 1,
          "expected a declaration (enum, family, point, arm, macro, extern, pure extern, "
-         "layout, fact, const, module, bind), found 'leaf'"),
+         "layout, fact, const, module, bind, rule, machine, lower), found 'leaf'"),
         ("family py.F(x: Src) exits(next) events(CALLS);", 1, 40,
          "'CALLS' is not a monitoring event (one of: PY_START, PY_RESUME, PY_RETURN, "
          "PY_YIELD, CALL, JUMP, BRANCH, BRANCH_LEFT, BRANCH_RIGHT, STOP_ITERATION, "
@@ -272,7 +272,8 @@ pure extern obj.B(%v: I64)
          "  cf.Each %k = 0 to 2 {\n    cf.Exit next\n  }\n  cf.Exit next\n}", 3, 5,
          "a cf.Each body holds lets and loops only: it has no exits"),
         ("frobnicate", 1, 1, "expected a declaration (enum, family, point, arm, macro, "
-         "extern, pure extern, layout, fact, const, module, bind), found 'frobnicate'"),
+         "extern, pure extern, layout, fact, const, module, bind, rule, machine, lower), "
+         "found 'frobnicate'"),
     ]
 
     def test_syntax_errors(self):

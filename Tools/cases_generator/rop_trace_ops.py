@@ -31,9 +31,10 @@ dialect, a closed catalog here.  It writes three products:
   case's outcome (`row_outcomes`): the tests of the C result that select it
   and the word that is its payload.
 
-`MACHINE` declares the ops that the backend lowers to machine code
-(Python/trace_x64.c has a case for exactly those); every other row with a C
-body is called, directly, under its own prototype.  A row whose call cannot
+A `machine` row (lib/machine.rop) declares an op that the backend lowers to
+machine code (rop_machine; a `lower` row names the function of the target
+that encodes it); every other row with a C body is called, directly, under
+its own prototype.  A row whose call cannot
 be described (a transfer row, a value span, a parameter with no C type) has
 no lowering, and the product lists it.
 
@@ -109,8 +110,8 @@ from rop_cgen import (TOKENS, Unsupported, c_type, c_signature, honesty_forbid,
 from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
 from rop_eval_table import INTEGERS
 from rop_model import (RESULT_CASE, Build, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
-                       InlineKind, Layout, LayoutField, LayoutRef, LayoutType, PtrKind, ScalarType,
-                       SchemaType, Type, WordKind, WrapType)
+                       InlineKind, Layout, LayoutField, LayoutRef, LayoutType, MachineRow, PtrKind,
+                       ScalarType, SchemaType, Type, WordKind, WrapType)
 import rop_layouts
 from rop_facts import (COMPACT_ASCII, EXACT_ANY_DICT, EXACT_ANY_SET, HAS_ITERNEXT_VALUE,
                        ITER_BY_INDEX, ITER_SELF, INT_OUTSIDE_INLINE, IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT,
@@ -238,32 +239,6 @@ TRACE_WRITES = {"trace.Flush": ("Frame.slots",),
                 FRAME_ALLOCATE: ("Thread.datastack_top", "Thread.datastack_limit")}
 TRACE_SPENDS = {"own.Close": 1}
 PURE_BUILTINS = frozenset((*rop_layouts.ARITH, *rop_layouts.COMPARES, "obj.AddressAt"))
-
-# The ops lowered to machine code (jit.md 6.10)
-MACHINE = frozenset((
-    "trace.Const", "trace.Thread", "trace.Frame", "trace.Guard", "trace.Loop", "trace.Phi",
-    "trace.PollGuard", "trace.Exit", "trace.Link", "trace.Flush", "trace.CStackOk", "trace.Arg",
-    "trace.Slot",
-    "trace.Result", "trace.Return", rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD,
-    rop_layouts.INIT_FIELD, "obj.AddressAt",
-    "own.Dup", "own.Close", *rop_layouts.ARITH, *rop_layouts.COMPARES,
-    "arith.AddChecked", "arith.AddDoubles", "arith.SameBool",
-    "val.BothInlineInt", "val.BothInlineFloat", "val.IsObject", "val.IsTaggedIndex",
-    "val.Present", "val.OwnerPresent", "val.Same", "val.AsObject",
-    "val.IntScaled", "val.FromIntScaled", "val.IntIndex", "val.AsDouble", "val.FloatWord",
-    "val.DoubleWord",
-    "val.UntagIndex", "val.TagIndex", "val.None",
-    # Python's numeric fast paths (lib/arith.rop)
-    "arith.SubChecked", "arith.MulChecked", "arith.NegChecked", "arith.IntToDouble",
-    "arith.SubDoubles", "arith.MulDoubles", "arith.DivDoubles", "arith.NegDouble",
-    "arith.EqDoubles", "arith.LtDoubles", "arith.LeDoubles", "arith.DoubleNonzero",
-    "val.FloatOperands", "arith.FoldFromEnd", "val.CursorIsVacant", "arith.FloorDivChecked",
-    "arith.ModScaled", "arith.LshiftChecked", "arith.RshiftScaled",
-    # The truth tests and the bool a test makes (truth.rop, lib/val.rop)
-    "val.ExactBool", "val.BoolIsTrue", "val.ExactNone", "val.NotNone", "val.TruthObject",
-    # A macro that is nothing outside a baseline stencil (IR_MARK_DEPARTURE)
-    "frame.MarkDeparture",
-))
 
 
 def type_rep(t: Type, ctype: str | None) -> Rep:
@@ -907,9 +882,8 @@ class Entry:
     sufficient: tuple[tuple[int, int, frozenset[Fact]], ...] = ()
     # `decides` after its last set: the row is true exactly when one holds
     sufficient_decides: bool = False
-    # Its declared `inverse(...)` (row_inverses): (the producer's op, the
-    # case it follows or None, the op the fold applies or None)
-    inverses: tuple[tuple[str, int | None, str | None], ...] = ()
+    # `commutative`: the order of its two operands does not matter
+    commutative: bool = False
     requires: tuple = ()        # its required facts of operands (row_requires)
     # Its required facts of the values in homes it takes by address
     # (row_requires), which pass 7 proves of what the slot holds
@@ -1259,29 +1233,15 @@ def sufficient_facts(x: Extern) -> tuple[tuple[int, int, frozenset[Fact]], ...]:
     return tuple(out)
 
 
-def row_inverses(x: Extern, program: Program) -> tuple[tuple[str, int | None, str | None], ...]:
-    """Row x's `inverse(...)` as (the producer's op, the index of the case
-    it follows or None, the op that x(P(v)) is of v or None: v itself)"""
-    out = []
-    for inv in x.inverses:
-        of = program.externs[inv.of]
-        ncase = case_names(of).index(inv.case) if inv.case is not None else None
-        via = program.externs[inv.via].name if inv.via is not None else None
-        out.append((of.name, ncase, via))
-    return tuple(out)
-
-
-def inverses_text(inverses) -> str:
-    if not inverses:
-        return "{{0}}"
-    return "{" + ", ".join(
-        f"{{{op_id(of)}, {0xFF if ncase is None else ncase:#x}, "
-        f"{op_id(via) if via is not None else '_PyTRACE_OP_COUNT'}}}"
-        for of, ncase, via in inverses) + "}"
+def machine_ops(program: Program) -> frozenset[str]:
+    """The ops lowered to machine code: those with a `machine` row
+    (lib/machine.rop, rop_machine)"""
+    return frozenset(d.op for f in program.files for d in f.decls if isinstance(d, MachineRow))
 
 
 def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], list[str]]:
     """The ops, the calls, and the rows that have no lowering"""
+    machine = machine_ops(program)
     entries: list[Entry] = []
     calls: list[RowCall | BuiltinCall] = []
     refused: list[str] = []
@@ -1289,7 +1249,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
     allocators = {allocator_name(lay.name): lay for lay in program.layouts.by_name.values()
                   if lay.alloc is not None}
     for op in (*BUILTIN_OPS, *TRACE_OPS):
-        lowering = Lowering.MACHINE if op.name in MACHINE else Lowering.NONE
+        lowering = Lowering.MACHINE if op.name in machine else Lowering.NONE
         callee = None
         csig = "{0}"
         outcomes = ()
@@ -1309,6 +1269,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                              outcomes=outcomes, scope=scope, writes=writes,
                              spends=TRACE_SPENDS.get(op.name, 0),
                              pure=op.name in PURE_BUILTINS,
+                             commutative=op.name in rop_layouts.COMMUTATIVE,
                              new_frame=op.name == FRAME_ALLOCATE))
     for x in program.externs.values():
         # The free-threaded build compiles tracing out
@@ -1330,7 +1291,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
         contract.update(spends=row_spends(x), fresh=x.name in allocators, tests=test_facts(x),
                         tests_decide=x.test_decides, sufficient=sufficient_facts(x),
                         sufficient_decides=x.sufficient_decides,
-                        inverses=row_inverses(x, program),
+                        commutative=x.commutative,
                         requires=requires, home_requires=home_requires,
                         witnessed=witnessed, ensures=ensures, provides=provides,
                         sets=allocator_set(program, allocators.get(x.name)),
@@ -1344,7 +1305,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                                     for d in x.contract.effects))
         # A row lowered to machine code keeps its adapter: the log compiler
         # folds constant operands and evaluates templates through it
-        lowering = Lowering.MACHINE if name in MACHINE else Lowering.CALL
+        lowering = Lowering.MACHINE if name in machine else Lowering.CALL
         names = tuple(p.name for p in wired_params(x))
         args = call.args
         struct = next((c for k, c in enumerate(call.ctypes) if call.structs & (1 << k)), None)
@@ -1470,13 +1431,6 @@ def allocator_set(program: Program, lay: Layout | None) -> str | None:
     return sets[0] if sets else None
 
 
-def check(program: Program) -> list[str]:
-    """Every op that MACHINE names is in the table"""
-    names = {e.name for e in table(program)[0]}
-    return sorted(f"{n}: MACHINE names an op that no row or catalog defines"
-                  for n in MACHINE - names)
-
-
 # Fields
 
 class FieldShape(enum.Enum):
@@ -1560,7 +1514,6 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               f"#define _PyTRACE_MAX_REQUIRES "
               f"{max(1, *(len(e.requires) + len(e.home_requires) for e in entries))}\n"
               f"#define _PyTRACE_MAX_ENSURES {max(1, *(len(e.ensures) for e in entries))}\n"
-              f"#define _PyTRACE_MAX_INVERSES {max(1, *(len(e.inverses) for e in entries))}\n"
               f"#define _PyTRACE_MAX_SUFFICIENT {max(1, *(len(e.sufficient) for e in entries))}\n"
               f"#define _PyTRACE_FIELD_WORDS {field_words(program)}\n"
               f"#define _PyTRACE_EXACT_TYPES {len(exact_types(program))}\n\n"
@@ -1796,7 +1749,6 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{len(e.ensures)}, {ensures_text(e.ensures)}, '
                   f'{e.structs:#x}, {size_text(e.struct)}, {size_text(e.out)}, '
                   f'{e.held[0]}, {e.held[1]}, '
-                  f'{len(e.inverses)}, {inverses_text(e.inverses)}, '
                   f'{len(e.sufficient)}, {sufficient_text(e.sufficient)}, '
                   f'{int(e.sufficient_decides)}, _PyTRACE_REENTRY_{e.reentry.name}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"

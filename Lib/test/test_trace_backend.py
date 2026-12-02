@@ -29,6 +29,7 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_check
     import rop_differential
     import rop_eval
+    import rop_machine
     import rop_trace_ops
     from rop_catalog import Scalar
     from rop_eval import Cases
@@ -67,8 +68,8 @@ def f64(bits):
 
 
 class GeneratorTests(unittest.TestCase):
-    def test_machine_names_only_defined_ops(self):
-        self.assertEqual(rop_trace_ops.check(PROGRAM), [])
+    def test_machine_rows_are_declared_consistently(self):
+        self.assertEqual(rop_machine.check(PROGRAM), ())
 
     def test_kernel_ops_are_test_only(self):
         for name in ("trace.Arg", "trace.Result", "trace.Return"):
@@ -819,7 +820,7 @@ class LoweringTests(unittest.TestCase):
 
     def test_machine_lowerings(self):
         checked = []
-        for name in sorted(rop_trace_ops.MACHINE):
+        for name in sorted(rop_trace_ops.machine_ops(PROGRAM)):
             x = PROGRAM.externs.get(name)
             if x is None or not HARNESS.leaves.has(x):
                 continue

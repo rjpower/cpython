@@ -142,7 +142,7 @@ enum {
 /* ---- Encoding ----------------------------------------------------------- */
 
 /* The encoder records each register an instruction writes, for the check
- * of a lowering against its constraint row (trace_backend.c) */
+ * of a lowering against its rows (machine.rop, x64.rop; trace_backend.c) */
 static inline void
 wrote(_PyTraceCodegen *c, int cls, int r)
 {
@@ -777,6 +777,7 @@ static void
 test_done(_PyTraceCodegen *c, _PyTraceRef k, int cc)
 {
     const _PyTraceIR *ir = c->ir;
+    assert(_PyTrace_Machine[ir->ins[k].op].flags & _PyTRACE_CON_FUSES);
     if (!_PyTrace_IsStress(c->stress) && c->uses[k] == 1 && (uint32_t)k + 1 < ir->nins &&
         ir->ins[k + 1].op == _PyTRACE_OP_trace_Guard &&
         _PyTraceV_trace_Guard_of(ir, k + 1).cond == k)
@@ -1680,7 +1681,7 @@ lower_val(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 
 /* x = a OP b on doubles (opcode: addsd 58, mulsd 59, subsd 5C, divsd 5E) */
 static void
-lower_doubles(_PyTraceCodegen *c, _PyTraceRef k, _PyTraceRef va, _PyTraceRef vb, uint8_t opcode)
+binary_doubles(_PyTraceCodegen *c, _PyTraceRef k, _PyTraceRef va, _PyTraceRef vb, uint8_t opcode)
 {
     /* x = a, then x OP= b, each read from its register, its slot or the
      * constants in place.  x is not b's register: a result takes only
@@ -1998,7 +1999,7 @@ lower_numeric(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             movq_from_xmm(c, R10, use_xmm(c, v.b, XMM_SCRATCH_B));
             shift_imm(c, 4, R10, 1);
             jcc(c, CC_E, exit);
-            lower_doubles(c, k, v.a, v.b, 0x5E);
+            binary_doubles(c, k, v.a, v.b, 0x5E);
             return;
         }
         case _PyTRACE_OP_arith_NegDouble: {
@@ -2124,121 +2125,6 @@ lower_numeric(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     }
 }
 
-/* ---- Constraints (externs-and-call-backend.md 4.1) --------------------- */
-
-/* Each MACHINE op's row, which its lowering above keeps to:
- * - REG: each operand is read from a register (a split value's use is in a
- *   hold); ANY: the lowering copies each operand into a scratch register
- *   first, so a slot is read as cheaply (no hold);
- * - REUSE: the result is written after the operands are read and the op
- *   has no exit, so the result may take operand 0's register;
- * - the fixed registers it writes beyond its result and the scratch
- *   registers: idiv's rax and rdx, a variable shift's rcx. */
-#define ROW(...) {.declared = 1, __VA_ARGS__}
-#define REG .in = _PyTRACE_IN_REG
-#define ANY .in = _PyTRACE_IN_ANY
-#define REUSE .reuse = 1
-#define GPRS(m) .clobbers = {[_PyTRACE_GPR] = (m)}
-#ifdef Py_REF_DEBUG
-/* own.Dup and own.Close call _PyTrace_RefDup and _PyTrace_RefClose */
-#  define REF_CALL .flags = _PyTRACE_CON_CALL
-#else
-#  define REF_CALL .flags = 0
-#endif
-
-const _PyTraceConstraint _PyTraceTarget_Constraints[_PyTRACE_OP_COUNT] = {
-    /* The trace's own ops */
-    [_PyTRACE_OP_trace_Const] = ROW(0),
-    [_PyTRACE_OP_trace_Thread] = ROW(0),
-    [_PyTRACE_OP_trace_Frame] = ROW(0),
-    [_PyTRACE_OP_trace_Slot] = ROW(0),
-    [_PyTRACE_OP_trace_Arg] = ROW(0),
-    [_PyTRACE_OP_trace_Result] = ROW(ANY),
-    [_PyTRACE_OP_trace_Return] = ROW(.flags = _PyTRACE_CON_LEAVES),
-    [_PyTRACE_OP_trace_Loop] = ROW(.flags = _PyTRACE_CON_PHIS),
-    [_PyTRACE_OP_trace_Phi] = ROW(0),
-    [_PyTRACE_OP_trace_Guard] = ROW(REG),
-    [_PyTRACE_OP_trace_PollGuard] = ROW(0),
-    [_PyTRACE_OP_trace_Exit] = ROW(0),
-    [_PyTRACE_OP_trace_Link] = ROW(0),
-    [_PyTRACE_OP_trace_Flush] = ROW(0),
-    [_PyTRACE_OP_trace_CStackOk] = ROW(0),
-    /* Memory and counts */
-    [_PyTRACE_OP_obj_LoadField] = ROW(REG, REUSE),
-    [_PyTRACE_OP_obj_StoreField] = ROW(REG),
-    [_PyTRACE_OP_obj_InitField] = ROW(REG),
-    [_PyTRACE_OP_obj_AddressAt] = ROW(REG, REUSE),
-    [_PyTRACE_OP_own_Dup] = ROW(REG, REF_CALL),
-    [_PyTRACE_OP_own_Close] = ROW(REG, REF_CALL),
-    /* Integer arithmetic */
-    [_PyTRACE_OP_arith_Add] = ROW(REG, REUSE),
-    [_PyTRACE_OP_arith_Sub] = ROW(REG, REUSE),
-    [_PyTRACE_OP_arith_Mul] = ROW(REG, REUSE),
-    [_PyTRACE_OP_arith_And] = ROW(REG, REUSE),
-    [_PyTRACE_OP_arith_Or] = ROW(REG, REUSE),
-    [_PyTRACE_OP_arith_Xor] = ROW(REG, REUSE),
-    [_PyTRACE_OP_arith_Shl] = ROW(ANY, REUSE, GPRS(BIT(RCX))),
-    [_PyTRACE_OP_arith_Shr] = ROW(ANY, REUSE, GPRS(BIT(RCX))),
-    [_PyTRACE_OP_arith_Eq] = ROW(REG),
-    [_PyTRACE_OP_arith_Ne] = ROW(REG),
-    [_PyTRACE_OP_arith_Lt] = ROW(REG),
-    [_PyTRACE_OP_arith_Le] = ROW(REG),
-    [_PyTRACE_OP_arith_LtU] = ROW(REG),
-    [_PyTRACE_OP_arith_SameBool] = ROW(REG),
-    [_PyTRACE_OP_arith_AddChecked] = ROW(REG),
-    [_PyTRACE_OP_arith_SubChecked] = ROW(REG),
-    [_PyTRACE_OP_arith_MulChecked] = ROW(REG),
-    [_PyTRACE_OP_arith_NegChecked] = ROW(REG),
-    [_PyTRACE_OP_arith_FoldFromEnd] = ROW(ANY, REUSE),
-    [_PyTRACE_OP_arith_FloorDivChecked] = ROW(ANY, GPRS(BIT(RAX) | BIT(RDX))),
-    [_PyTRACE_OP_arith_ModScaled] = ROW(ANY, GPRS(BIT(RAX) | BIT(RDX))),
-    [_PyTRACE_OP_arith_LshiftChecked] = ROW(ANY, GPRS(BIT(RCX))),
-    [_PyTRACE_OP_arith_RshiftScaled] = ROW(ANY, GPRS(BIT(RCX))),
-    /* Doubles */
-    [_PyTRACE_OP_arith_IntToDouble] = ROW(ANY),
-    [_PyTRACE_OP_arith_AddDoubles] = ROW(ANY, REUSE),
-    [_PyTRACE_OP_arith_SubDoubles] = ROW(ANY, REUSE),
-    [_PyTRACE_OP_arith_MulDoubles] = ROW(ANY, REUSE),
-    [_PyTRACE_OP_arith_DivDoubles] = ROW(REG),
-    [_PyTRACE_OP_arith_NegDouble] = ROW(REG, REUSE),
-    [_PyTRACE_OP_arith_EqDoubles] = ROW(REG),
-    [_PyTRACE_OP_arith_LtDoubles] = ROW(REG),
-    [_PyTRACE_OP_arith_LeDoubles] = ROW(REG),
-    [_PyTRACE_OP_arith_DoubleNonzero] = ROW(REG),
-    /* Words */
-    [_PyTRACE_OP_val_BothInlineInt] = ROW(REG),
-    [_PyTRACE_OP_val_BothInlineFloat] = ROW(ANY),
-    [_PyTRACE_OP_val_FloatOperands] = ROW(REG),
-    [_PyTRACE_OP_val_IsTaggedIndex] = ROW(ANY),
-    [_PyTRACE_OP_val_IsObject] = ROW(ANY),
-    [_PyTRACE_OP_val_Present] = ROW(REG),
-    [_PyTRACE_OP_val_OwnerPresent] = ROW(REG),
-    [_PyTRACE_OP_val_Same] = ROW(REG),
-    [_PyTRACE_OP_val_CursorIsVacant] = ROW(REG),
-    [_PyTRACE_OP_val_IntScaled] = ROW(REG, REUSE),
-    [_PyTRACE_OP_val_FromIntScaled] = ROW(REG, REUSE),
-    [_PyTRACE_OP_val_IntIndex] = ROW(REG, REUSE),
-    [_PyTRACE_OP_val_UntagIndex] = ROW(REG, REUSE),
-    [_PyTRACE_OP_val_TagIndex] = ROW(REG, REUSE),
-    [_PyTRACE_OP_val_AsObject] = ROW(REG, REUSE),
-    [_PyTRACE_OP_val_AsDouble] = ROW(REG),
-    [_PyTRACE_OP_val_FloatWord] = ROW(REG),
-    [_PyTRACE_OP_val_DoubleWord] = ROW(REG),
-    [_PyTRACE_OP_val_TruthObject] = ROW(REG),
-    [_PyTRACE_OP_val_None] = ROW(0),
-    [_PyTRACE_OP_val_ExactBool] = ROW(REG),
-    [_PyTRACE_OP_val_BoolIsTrue] = ROW(REG),
-    [_PyTRACE_OP_val_ExactNone] = ROW(REG),
-    [_PyTRACE_OP_val_NotNone] = ROW(REG),
-};
-
-#undef ROW
-#undef REG
-#undef ANY
-#undef REUSE
-#undef GPRS
-#undef REF_CALL
-
 static void epilogue(_PyTraceCodegen *c);
 
 /* inc dword [rip + iterations] */
@@ -2252,11 +2138,11 @@ _PyTraceTarget_CountPass(_PyTraceCodegen *c)
     }
 }
 
-void
-_PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
+/* The trace's own ops, and frame.MarkDeparture */
+static void
+lower_trace(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 {
     const _PyTraceIR *ir = c->ir;
-    const _PyTraceIns *ins = &ir->ins[k];
     switch (ins->op) {
         case _PyTRACE_OP_trace_Const:
             /* No code: a use loads or encodes it (_PyTRACE_LOC_CONST) */
@@ -2375,6 +2261,18 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
             test_done(c, k, CC_A);
             return;
         }
+        default:
+            _PyTRACE_FAIL(c, "%%%u: %s is not an op of its lowering family", k,
+                          _PyTrace_Ops[ins->op].name);
+    }
+}
+
+/* Field loads and stores, and addresses in an object */
+static void
+lower_memory(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    const _PyTraceIR *ir = c->ir;
+    switch (ins->op) {
         case _PyTRACE_OP_obj_LoadField:
             lower_load_field(c, k, ins);
             return;
@@ -2396,12 +2294,36 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
             def_done(c, k, dst);
             return;
         }
+        default:
+            _PyTRACE_FAIL(c, "%%%u: %s is not an op of its lowering family", k,
+                          _PyTrace_Ops[ins->op].name);
+    }
+}
+
+/* The count operations of a word */
+static void
+lower_count(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    const _PyTraceIR *ir = c->ir;
+    switch (ins->op) {
         case _PyTRACE_OP_own_Dup:
             lower_dup(c, k, _PyTraceV_own_Dup_of(ir, k).value);
             return;
         case _PyTRACE_OP_own_Close:
             lower_close(c, ins, _PyTraceV_own_Close_of(ir, k).value);
             return;
+        default:
+            _PyTRACE_FAIL(c, "%%%u: %s is not an op of its lowering family", k,
+                          _PyTrace_Ops[ins->op].name);
+    }
+}
+
+/* Integer arithmetic and bitwise operations */
+static void
+lower_alu(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    const _PyTraceIR *ir = c->ir;
+    switch (ins->op) {
         case _PyTRACE_OP_arith_Add: {
             _PyTraceV_arith_Add v = _PyTraceV_arith_Add_of(ir, k);
             alu(c, k, v.a, v.b, 0x01, 0);
@@ -2427,14 +2349,26 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
             alu(c, k, v.a, v.b, 0xAF, -1);
             return;
         }
-        case _PyTRACE_OP_arith_Shl: {
-            _PyTraceV_arith_Shl v = _PyTraceV_arith_Shl_of(ir, k);
-            shift(c, k, v.a, v.b, 4);
-            return;
-        }
         case _PyTRACE_OP_arith_Xor: {
             _PyTraceV_arith_Xor v = _PyTraceV_arith_Xor_of(ir, k);
             alu(c, k, v.a, v.b, 0x31, 6);
+            return;
+        }
+        default:
+            _PyTRACE_FAIL(c, "%%%u: %s is not an op of its lowering family", k,
+                          _PyTrace_Ops[ins->op].name);
+    }
+}
+
+/* Integer shifts, whose count is in rcx */
+static void
+lower_shift(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    const _PyTraceIR *ir = c->ir;
+    switch (ins->op) {
+        case _PyTRACE_OP_arith_Shl: {
+            _PyTraceV_arith_Shl v = _PyTraceV_arith_Shl_of(ir, k);
+            shift(c, k, v.a, v.b, 4);
             return;
         }
         case _PyTRACE_OP_arith_Shr: {
@@ -2443,6 +2377,18 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
             shift(c, k, v.a, v.b, 7);
             return;
         }
+        default:
+            _PyTRACE_FAIL(c, "%%%u: %s is not an op of its lowering family", k,
+                          _PyTrace_Ops[ins->op].name);
+    }
+}
+
+/* Integer compares */
+static void
+lower_compare(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    const _PyTraceIR *ir = c->ir;
+    switch (ins->op) {
         case _PyTRACE_OP_arith_Eq: {
             _PyTraceV_arith_Eq v = _PyTraceV_arith_Eq_of(ir, k);
             compare(c, k, v.a, v.b, CC_E);
@@ -2468,6 +2414,18 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
             compare(c, k, v.a, v.b, CC_B);
             return;
         }
+        default:
+            _PyTRACE_FAIL(c, "%%%u: %s is not an op of its lowering family", k,
+                          _PyTrace_Ops[ins->op].name);
+    }
+}
+
+/* Integer arithmetic whose overflow takes a case */
+static void
+lower_checked(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    const _PyTraceIR *ir = c->ir;
+    switch (ins->op) {
         case _PyTRACE_OP_arith_AddChecked: {
             _PyTraceV_arith_AddChecked v = _PyTraceV_arith_AddChecked_of(ir, k);
             checked_alu(c, k, v.a, v.b, v.ncase, 0x01, 0);
@@ -2478,50 +2436,51 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
             checked_alu(c, k, v.a, v.b, v.ncase, 0x29, 5);
             return;
         }
+        default:
+            _PyTRACE_FAIL(c, "%%%u: %s is not an op of its lowering family", k,
+                          _PyTrace_Ops[ins->op].name);
+    }
+}
+
+/* Double arithmetic */
+static void
+lower_doubles(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
+{
+    const _PyTraceIR *ir = c->ir;
+    switch (ins->op) {
         case _PyTRACE_OP_arith_AddDoubles: {
             _PyTraceV_arith_AddDoubles v = _PyTraceV_arith_AddDoubles_of(ir, k);
-            lower_doubles(c, k, v.a, v.b, 0x58);
+            binary_doubles(c, k, v.a, v.b, 0x58);
             return;
         }
         case _PyTRACE_OP_arith_SubDoubles: {
             _PyTraceV_arith_SubDoubles v = _PyTraceV_arith_SubDoubles_of(ir, k);
-            lower_doubles(c, k, v.a, v.b, 0x5C);
+            binary_doubles(c, k, v.a, v.b, 0x5C);
             return;
         }
         case _PyTRACE_OP_arith_MulDoubles: {
             _PyTraceV_arith_MulDoubles v = _PyTraceV_arith_MulDoubles_of(ir, k);
-            lower_doubles(c, k, v.a, v.b, 0x59);
+            binary_doubles(c, k, v.a, v.b, 0x59);
             return;
         }
-        case _PyTRACE_OP_arith_MulChecked:
-        case _PyTRACE_OP_arith_NegChecked:
-        case _PyTRACE_OP_arith_IntToDouble:
-        case _PyTRACE_OP_arith_DivDoubles:
-        case _PyTRACE_OP_arith_NegDouble:
-        case _PyTRACE_OP_arith_EqDoubles:
-        case _PyTRACE_OP_arith_LtDoubles:
-        case _PyTRACE_OP_arith_LeDoubles:
-        case _PyTRACE_OP_arith_DoubleNonzero:
-        case _PyTRACE_OP_val_FloatOperands:
-        case _PyTRACE_OP_val_ExactBool:
-        case _PyTRACE_OP_val_BoolIsTrue:
-        case _PyTRACE_OP_val_ExactNone:
-        case _PyTRACE_OP_val_NotNone:
-        case _PyTRACE_OP_val_TruthObject:
-            lower_numeric(c, k, ins);
-            return;
-        case _PyTRACE_OP_arith_FoldFromEnd:
-        case _PyTRACE_OP_val_CursorIsVacant:
-        case _PyTRACE_OP_arith_FloorDivChecked:
-        case _PyTRACE_OP_arith_ModScaled:
-        case _PyTRACE_OP_arith_LshiftChecked:
-        case _PyTRACE_OP_arith_RshiftScaled:
-            lower_scaled(c, k, ins);
-            return;
         default:
-            lower_val(c, k, ins);
-            return;
+            _PyTRACE_FAIL(c, "%%%u: %s is not an op of its lowering family", k,
+                          _PyTrace_Ops[ins->op].name);
     }
+}
+
+/* Each MACHINE op's row of constraints and its family's function, declared
+ * in lib/machine.rop and lib/x64.rop */
+#include "generated_trace_x64.c.h"
+
+void
+_PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
+{
+    const _PyTraceIns *ins = &c->ir->ins[k];
+    if (_PyTraceTarget_Rows[ins->op].lower == NULL) {
+        _PyTRACE_FAIL(c, "%%%u: %s has no machine lowering", k, _PyTrace_Ops[ins->op].name);
+    }
+    _PyTraceTarget_Rows[ins->op].lower(c, k, ins);
 }
 
 /* ---- Prologue, exits and the unwind frame ------------------------------ */

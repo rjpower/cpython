@@ -73,6 +73,10 @@ ARITH = {"arith.Add": "+", "arith.Sub": "-", "arith.Mul": "*", "arith.And": "&",
 BITWISE = frozenset(("arith.And", "arith.Or", "arith.Xor"))
 WRAPPING = frozenset(("arith.Add", "arith.Sub", "arith.Mul"))
 SHIFTS = frozenset(("arith.Shl", "arith.Shr"))
+# The builtin operations whose result does not depend on the order of the
+# operands: a rule's pattern matches them in either order (rop_rules)
+COMMUTATIVE = frozenset(("arith.Add", "arith.Mul", "arith.And", "arith.Or", "arith.Xor",
+                         "arith.Eq", "arith.Ne"))
 
 
 @dataclass(frozen=True)

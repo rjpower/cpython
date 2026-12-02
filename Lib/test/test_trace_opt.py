@@ -37,6 +37,7 @@ from test.test_trace_backend import I, S, SLOT, h, loop_trace, run_kernel
 test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
     import rop_check
+    import rop_rules
     import rop_trace_ops
 
 ALL = capi.TRACE_PASS_ALL
@@ -88,6 +89,17 @@ class TableTests(unittest.TestCase):
         cls.program = rop_check.load(sorted(rop_check.ROP_DIR.rglob("*.rop")))
         cls.entries, _, _ = rop_trace_ops.table(cls.program)
         cls.fields = [f"{lay.name}.{f.name}" for lay, f in rop_trace_ops.fields(cls.program)]
+
+    def test_rules_of_each_op_are_the_declared_rules_in_order(self):
+        rules = rop_rules.rules_of(self.program)
+        passes = {name: bit for name, bit, form, *_ in capi.trace_passes() if form == "rules"}
+        self.assertTrue(set(rop_rules.PASSES[1:]) <= set(passes))
+        for e in self.entries:
+            want = [(r.name, 0 if r.pass_name == "mandatory" else passes[r.pass_name],
+                     int(isinstance(r, rop_rules.RewriteRule) or r.operands_only))
+                    for r in rules if e.name in rop_rules.selects(r, self.entries)]
+            with self.subTest(op=e.name):
+                self.assertEqual(capi.trace_rules(e.name), want)
 
     def test_table_matches_the_generator(self):
         for e in self.entries:

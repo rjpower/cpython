@@ -142,8 +142,8 @@ result_rep(const _PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *ar
 }
 
 /* fold: a pure op on constants is the constant */
-static _PyTraceRef
-rule_fold_const(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+_PyTraceRef
+_PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 {
     int64_t index, value;
     if (_PyTrace_Ops[proto->op].ncases != 1 ||
@@ -155,13 +155,13 @@ rule_fold_const(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 }
 
 /* Mandatory: a pure op the backend cannot lower is evaluated */
-static _PyTraceRef
-rule_evaluate(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+_PyTraceRef
+_PyTraceRule_Evaluate(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 {
     if (_PyTrace_Ops[proto->op].lowering != _PyTRACE_LOWER_NONE) {
         return _PyTRACE_RULE_NEXT;
     }
-    return rule_fold_const(em, proto, args);
+    return _PyTraceRule_FoldConst(em, proto, args);
 }
 
 /* Whether a test row of two operands declares the same facts of each */
@@ -206,8 +206,8 @@ sufficient_holds(const _PyTraceEmitter *em, const _PyTraceOpInfo *info,
 }
 
 /* fold: a test row whose operands' facts decide it is the Bool it gives */
-static _PyTraceRef
-rule_fold_test(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+_PyTraceRef
+_PyTraceRule_FoldTest(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 {
     const _PyTraceOpInfo *info = &_PyTrace_Ops[proto->op];
     uint32_t at = em->ir->nins;
@@ -339,8 +339,8 @@ cse_slot(_PyTraceEmitter *em, const _PyTraceIns *proto, const _PyTraceRef *args)
 }
 
 /* cse: a pure op is the earlier instruction that computes the same */
-static _PyTraceRef
-rule_cse(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+_PyTraceRef
+_PyTraceRule_Cse(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 {
     if (!cseable(proto) || em->cse_cap == 0) {
         return _PyTRACE_RULE_NEXT;
@@ -391,8 +391,8 @@ _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyTraceRef cond)
 }
 
 /* guards: a guard on a Bool the trace has proven is dropped */
-static _PyTraceRef
-rule_guard(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+_PyTraceRef
+_PyTraceRule_Guard(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 {
     _PyTraceRef cond;
     int want;
@@ -404,35 +404,6 @@ rule_guard(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
     }
     em->stats.guards_elided++;
     return _PyTRACE_DROPPED;
-}
-
-/* inverse: a row of one operand that undoes its operand's producer, as the
- * row declares (`inverse(...)`, jit.md 6.10): val.IntScaled of
- * val.FromIntScaled is the scaled int, val.AsDouble of val.FloatWord's hit
- * the double.  A home holds a box's value unboxed and a read boxes it again
- * (trace_compile.c, jit.md 4.6), so the unbox of a read folds here too. */
-static _PyTraceRef
-rule_inverse(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
-{
-    const _PyTraceOpInfo *info = &_PyTrace_Ops[proto->op];
-    const _PyTraceIns *made = &em->ir->ins[args[0]];
-    for (int i = 0; i < info->ninverses; i++) {
-        if (made->op != info->inverses[i].of ||
-            (info->inverses[i].ncase != 0xFF && made->imm != info->inverses[i].ncase)) {
-            continue;
-        }
-        _PyTraceRef v = _PyTraceIR_Operands(em->ir, made)[0];
-        em->stats.folds++;
-        uint16_t via = info->inverses[i].via;
-        if (via == _PyTRACE_OP_COUNT) {
-            return v;
-        }
-        _PyTraceIns p = {.op = via, .rep = _PyTrace_Ops[via].cases[0],
-                         .own = _PyTRACE_OWN_NONE, .nargs = 1, .snap = _PyTRACE_NO_SNAP,
-                         .keeper = _PyTRACE_NO_REF};
-        return _PyTraceEmit(em, &p, &v);
-    }
-    return _PyTRACE_RULE_NEXT;
 }
 
 /* ---- Invariants of a peeled loop -------------------------------------- */
@@ -539,22 +510,21 @@ _PyTraceEmit_Hoisted(const _PyTraceEmitter *em)
     return _PyTRACE_NO_REF;
 }
 
-/* In order: mandatory lowering, then the passes as jit.md 6.8 numbers them */
-const _PyTraceRule _PyTrace_Rules[] = {
-    {_PyTRACE_RULE_ANY_PURE, 0, 1, rule_evaluate, "evaluate"},
-    {_PyTRACE_RULE_ANY_PURE, _PyTRACE_PASS_FOLD, 1, rule_fold_const, "fold_const"},
-    {_PyTRACE_RULE_ANY_TEST, _PyTRACE_PASS_FOLD, 1, rule_fold_test, "fold_test"},
-    {_PyTRACE_RULE_ANY_INVERSE, _PyTRACE_PASS_FOLD, 1, rule_inverse, "inverse"},
-    {_PyTRACE_RULE_ANY, _PyTRACE_PASS_CSE, 1, rule_cse, "cse"},
-    {_PyTRACE_OP_trace_Guard, _PyTRACE_PASS_GUARDS, 0, rule_guard, "guard"},
-    {_PyTRACE_OP_obj_LoadField, _PyTRACE_PASS_FORWARD, 1, _PyTraceRule_InitField,
-     "init_field"},
-    {_PyTRACE_OP_obj_LoadField, _PyTRACE_PASS_FORWARD, 0, _PyTraceRule_Forward, "forward"},
-    {_PyTRACE_OP_obj_LoadField, _PyTRACE_PASS_LOAD_CSE, 0, _PyTraceRule_LoadCse,
-     "load_cse"},
-};
+/* The rule table, in application order, and each op's slice of it
+ * (rules.rop) */
+#include "generated_trace_rules.c.h"
 
-const int _PyTrace_NRules = (int)Py_ARRAY_LENGTH(_PyTrace_Rules);
+int
+_PyTraceEmit_NRules(int op)
+{
+    return _PyTrace_RuleStart[op + 1] - _PyTrace_RuleStart[op];
+}
+
+const _PyTraceRule *
+_PyTraceEmit_Rule(int op, int i)
+{
+    return &_PyTrace_Rules[_PyTrace_RuleOrder[_PyTrace_RuleStart[op] + i]];
+}
 
 /* ---- The emitter ------------------------------------------------------- */
 
@@ -575,35 +545,18 @@ _PyTraceEmit_New(_PyTraceIR *ir, unsigned passes)
     return em;
 }
 
-static int
-rule_applies(const _PyTraceRule *rule, unsigned passes, const _PyTraceIns *proto)
-{
-    if (rule->pass && !(passes & rule->pass)) {
-        return 0;
-    }
-    switch (rule->op) {
-        case _PyTRACE_RULE_ANY:
-            return 1;
-        case _PyTRACE_RULE_ANY_PURE:
-            return _PyTrace_Ops[proto->op].pure;
-        case _PyTRACE_RULE_ANY_TEST:
-            return _PyTrace_Ops[proto->op].ntests != 0;
-        case _PyTRACE_RULE_ANY_INVERSE:
-            return _PyTrace_Ops[proto->op].ninverses != 0;
-    }
-    return rule->op == proto->op;
-}
-
 /* The rules on *proto: their answer, or NEXT */
 static _PyTraceRef
 run_rules(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args, int operands_only)
 {
     for (int retry = 0;; retry++) {
         _PyTraceRef r = _PyTRACE_RULE_NEXT;
-        for (int i = 0; i < _PyTrace_NRules && r == _PyTRACE_RULE_NEXT; i++) {
-            const _PyTraceRule *rule = &_PyTrace_Rules[i];
+        uint16_t end = _PyTrace_RuleStart[proto->op + 1];
+        for (uint16_t i = _PyTrace_RuleStart[proto->op]; i < end && r == _PyTRACE_RULE_NEXT;
+             i++) {
+            const _PyTraceRule *rule = &_PyTrace_Rules[_PyTrace_RuleOrder[i]];
             if ((operands_only && !rule->operands_only) ||
-                !rule_applies(rule, em->passes, proto)) {
+                (rule->pass && !(em->passes & rule->pass))) {
                 continue;
             }
             em->depth++;

@@ -12,7 +12,8 @@ from typing import Iterable
 
 from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, TestKind
 from rop_facts import fact_text
-from rop_model import (ADAPTS_COUNTER, Admission, Bind, ModuleDecl, OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
+from rop_model import (ADAPTS_COUNTER, LowerRow, MachineRow, ConstCond, EngineRule, FactCond, PatternApp, PatternNum,
+                       PatternVar, RewriteRule, SameCond, Admission, Bind, ModuleDecl, OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Operand, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
                        Implication,
@@ -219,6 +220,27 @@ def _schemas(schemas: tuple[str, ...]) -> str:
 
 def _fact(f: FactUse) -> str:
     return fact_text(f.fact, f.type_arg, f.subjects)
+
+
+def _term(t) -> str:
+    if isinstance(t, PatternVar):
+        return f"%{t.name}"
+    if isinstance(t, PatternNum):
+        return str(t.value)
+    assert isinstance(t, PatternApp)
+    op = t.op + (f".{t.case}" if t.case else "")
+    return f"{op}({', '.join(_term(a) for a in t.args)})"
+
+
+def _cond(c) -> str:
+    if isinstance(c, FactCond):
+        f = c.fact
+        args = [f"%{s}" for s in f.subjects] + ([f.type_arg.name] if f.type_arg else [])
+        return f"{f.fact}({', '.join(args)})"
+    if isinstance(c, ConstCond):
+        return f"%{c.var} {'==' if c.equal else '!='} {c.value}"
+    assert isinstance(c, SameCond)
+    return f"%{c.a} == %{c.b}"
 
 
 def _implication(i: Implication) -> str:
@@ -457,6 +479,26 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
     if isinstance(d, Bind):
         params = ", ".join(_bind_param(p) for p in d.params)
         return [f'bind "{d.function}"({params}) -> {d.target};']
+    if isinstance(d, MachineRow):
+        head = f"machine {d.op} ({', '.join(d.operands)})"
+        if d.result != "none":
+            head += f" -> {d.result}"
+        flags = [w for w, on in (("reuse", d.reuse), ("fuses", d.fuses), ("phis", d.phis),
+                                 ("leaves", d.leaves)) if on]
+        if d.calls:
+            flags.append(f"calls({d.calls})")
+        return [" ".join([head, f"reads {d.reads}", *flags]) + ";"]
+    if isinstance(d, LowerRow):
+        tail = f" clobbers({', '.join(d.clobbers)})" if d.clobbers else ""
+        return [f"lower {d.target} {d.op} family {d.family}{tail};"]
+    if isinstance(d, EngineRule):
+        on = f"on {d.selector}" + (" operands_only" if d.operands_only else "")
+        return [f"rule {d.name} in {d.pass_name} {on} c {d.symbol};"]
+    if isinstance(d, RewriteRule):
+        lines = [f"rule {d.name} in {d.pass_name}", f"  {_term(d.pattern)}"]
+        if d.conds:
+            lines.append("  when " + " and ".join(_cond(c) for c in d.conds))
+        return lines + [f"  => {_term(d.result)};"]
     if isinstance(d, EnumDecl):
         return [f"enum {d.name}{_names(d.members)};"]
     if isinstance(d, Family):
@@ -538,10 +580,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         lines.append(f"  sufficient({', '.join(_fact(f) for f in facts)})")
     if d.sufficient_decides:
         lines[-1] += " decides"
-    if d.inverses:
-        lines.append("  inverse(" + ", ".join(
-            i.of + (f".{i.case}" if i.case else "") + (f" -> {i.via}" if i.via else "")
-            for i in d.inverses) + ")")
+    if d.commutative:
+        lines.append("  commutative")
     if d.c is None:
         return lines + ["  pending;"]
     lines.append(f"  c {d.c.symbol} as {d.c.convention}" + (" inline" if d.c.inline else ""))

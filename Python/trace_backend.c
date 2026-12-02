@@ -34,6 +34,7 @@
 #include "pycore_trace_facts.h"
 #include "pycore_honesty.h"
 #include "pycore_trace_target.h"
+#include "generated_trace_machine.c.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -455,13 +456,14 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 static void
 check_writes(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 {
-    const _PyTraceConstraint *con = &_PyTraceTarget_Constraints[ins->op];
+    const _PyTraceMachineRow *con = &_PyTrace_Machine[ins->op];
     if (con->flags & _PyTRACE_CON_LEAVES) {
         return;
     }
     uint32_t allowed[_PyTRACE_NCLASSES];
     for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
-        allowed[cls] = _PyTraceTarget_Regs[cls].scratch | con->clobbers[cls];
+        allowed[cls] = _PyTraceTarget_Regs[cls].scratch |
+                       _PyTraceTarget_Rows[ins->op].clobbers[cls];
         if (con->flags & _PyTRACE_CON_CALL) {
             allowed[cls] |= ~_PyTraceTarget_CAbi.preserved[cls];
         }

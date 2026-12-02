@@ -130,6 +130,7 @@ pure extern arith.SubDoubles(%a: F64, %b: F64)
 pure extern arith.MulDoubles(%a: F64, %b: F64)
   -> F64
   effects()
+  commutative
   c _PyRop_MulDoubles as scalar
   evidence(
     review: "AX. pycore_rop_rows.h: C's * on the doubles, as floatobject.c's float_mul.",
@@ -159,6 +160,7 @@ pure extern arith.NegDouble(%a: F64)
 pure extern arith.EqDoubles(%a: F64, %b: F64)
   -> Bool
   effects()
+  commutative
   c _PyRop_EqDoubles as bool
   evidence(
     review: "AX. pycore_rop_rows.h: C's == on the doubles, as float_richcompare of two floats.",

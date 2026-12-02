@@ -19,9 +19,11 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_expand
     import rop_generator
     import rop_layouts
+    import rop_machine
     import rop_model
     import rop_print
     import rop_record
+    import rop_rules
     import rop_syntax
     import rop_templates
     import rop_trace_ops
@@ -1567,85 +1569,345 @@ class MatchTests(unittest.TestCase):
                           ("other", None, True)])
 
 
-INVERSE = """\
-extern val.Box(%s: Scaled51)
+RULE_ROWS = """\
+pure extern val.Box(%s: Scaled51)
   -> O
   effects()
   c box_c as value
   evidence(review: "r", contract: "c");
-extern val.Pick(%z: F64)
+pure extern val.Pick(%z: F64)
   cases(hit(%v: O), cold absent())
   effects()
   c pick_c as bool_out_hit
   evidence(review: "r", contract: "c");
-extern arith.Widen(%a: Scaled51)
+pure extern arith.Widen(%a: Scaled51)
   -> F64
   effects()
   c widen_c as scalar
   evidence(review: "r", contract: "c");
-extern val.Unbox(%v: B)
+pure extern val.Unbox(%v: B)
   -> Scaled51
   effects()
-  UNBOX
   c unbox_c as scalar
   evidence(review: "r", contract: "c");
-extern val.Double(%v: B)
+pure extern val.Double(%v: B)
   -> F64
   effects()
-  inverse(val.Pick.hit, val.Box -> arith.Widen)
+  requires(val.IsInlineNumber(v))
   c double_c as scalar
+  evidence(review: "r", contract: "c");
+pure extern val.Mix(%a: B, %b: B)
+  -> Bool
+  effects()
+  commutative
+  c mix_c as bool
+  evidence(review: "r", contract: "c");
+extern val.Touch(%v: B)
+  -> Bool
+  effects(reads(*))
+  c touch_c as bool
   evidence(review: "r", contract: "c");
 """
 
+RULES = """\
+rule unbox_of_box in fold
+  val.Unbox(val.Box(%s))
+  => %s;
+rule double_of_pick in fold
+  val.Double(val.Pick.hit(%z))
+  => %z;
+rule double_of_box in fold
+  val.Double(val.Box(%s))
+  => arith.Widen(%s);
+"""
 
-class InverseTests(unittest.TestCase):
-    """`inverse(...)`: a row of one operand that undoes its operand's
-    producer, which the trace compiler folds (jit.md §6.10)"""
 
-    def program(self, unbox):
-        return rop_check.check([rop_syntax.parse(INVERSE.replace("UNBOX", unbox), "i.rop"),
-                                LAYOUTS, *FACTS])
+class RuleTests(unittest.TestCase):
+    """`rule`: engine rules and pattern rules, which rop_rules checks and
+    writes as the emit-time rule table (jit.md "Optimizer")"""
 
-    def test_the_table_carries_the_declared_inverses(self):
-        program = self.program("inverse(val.Box)")
-        self.assertEqual(program.diagnostics, ())
-        entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
-        self.assertEqual(entries["val.Unbox"].inverses, (("val.Box", None, None),))
-        self.assertEqual(entries["val.Double"].inverses,
-                         (("val.Pick", 0, None), ("val.Box", None, "arith.Widen")))
-        self.assertEqual(entries["val.Box"].inverses, ())
+    def program(self, rules=RULES, rows=RULE_ROWS):
+        return rop_check.check([rop_syntax.parse(rows + rules, "r.rop"), LAYOUTS, *FACTS])
 
-    def test_the_numeric_rows_declare_their_inverses(self):
+    def diagnostics(self, rules):
+        program = self.program(rules)
+        return [d.message for d in rop_rules.check(program)]
+
+    def generated(self, rules=RULES):
+        out = io.StringIO()
+        rop_rules.write_rules(out, self.program(rules), ["r.rop"])
+        return out.getvalue()
+
+    def test_a_pattern_rule_is_a_matcher_by_the_rows_view_names(self):
+        text = self.generated()
+        self.assertEqual(rop_rules.check(self.program()), ())
+        self.assertIn("_PyTraceV_val_Unbox v = _PyTraceV_val_Unbox_from(proto, args);\n"
+                      "    const _PyTraceIns *p0 = &ir->ins[v.v];\n"
+                      "    if (p0->op != _PyTRACE_OP_val_Box) {\n"
+                      "        return _PyTRACE_RULE_NEXT;\n    }\n"
+                      "    _PyTraceV_val_Box v0 = _PyTraceV_val_Box_in(ir, p0);\n"
+                      "    em->stats.folds++;\n    return v0.s;\n", text)
+        self.assertIn("if (p0->imm != 0)", text)
+        self.assertIn("_PyTraceNode n0 = _PyTraceB_arith_Widen(v0.s);\n"
+                      "    n0.ins.rep = _PyTRACE_REP_F64;", text)
+
+    def test_the_table_is_in_declaration_order_with_a_slice_per_op(self):
+        text = self.generated()
+        names = re.findall(r'_PyTraceRule_\w+, "(\w+)"', text)
+        self.assertEqual(names, ["unbox_of_box", "double_of_pick", "double_of_box"])
+        self.assertIn("{_PyTRACE_PASS_FOLD, 1, _PyTraceRule_unbox_of_box", text)
+
+    def test_an_engine_rule_names_its_ops_by_selector(self):
+        rules = ("rule one in fold on val.Touch c touch_rule;\n"
+                 "rule pures in cse on pure operands_only c pure_rule;\n"
+                 "rule first in mandatory on any c any_rule;\n")
+        text = self.generated(rules)
+        self.assertIn("extern _PyTraceRef any_rule(", text)
+        self.assertIn("{0, 0, any_rule, \"first\"}", text)
+        self.assertIn("{_PyTRACE_PASS_CSE, 1, pure_rule, \"pures\"}", text)
+
+    def test_a_commutative_op_matches_in_either_order(self):
+        rules = ("rule mix_box in fold\n  val.Mix(val.Box(%s), %y) when %y == 0\n  => true;\n"
+                 "rule add_zero in fold\n  arith.Add(%x, 0)\n  => %x;\n")
+        text = self.generated(rules)
+        self.assertIn("_PyTraceRule_mix_box_1", text)
+        self.assertIn("_PyTraceRule_add_zero_1", text)
+        self.assertIn("rule_is_const(ir, v.b, 0)", text)
+        self.assertIn("rule_is_const(ir, v.a, 0)", text)
+
+    def test_a_repeated_value_is_one_value(self):
+        text = self.generated("rule same in fold\n  arith.Sub(%x, %y) when %x == %y\n"
+                              "  => 0;\n")
+        self.assertIn("_PyTraceRoots_Word(&em->roots, v.a) != "
+                      "_PyTraceRoots_Word(&em->roots, v.b)", text)
+        self.assertIn("return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);", text)
+
+    def test_the_clauses_print_as_parsed(self):
+        rules = RULES + ("rule mix in fold\n  val.Mix(%a, val.Box(%s)) when val.IsInlineInt(%a)"
+                         " and %s != 0\n  => true;\n"
+                         "rule engine in fold on tests operands_only c engine_c;\n")
+        parsed = rop_syntax.parse(RULE_ROWS + rules, "r.rop")
+        for decl in parsed.decls[len(parsed.decls) - 5:]:
+            text = printed(parsed, decl)
+            again = rop_syntax.parse(text, "r.rop").decls[0]
+            self.assertEqual(again, decl)
+        self.assertIn("  when val.IsInlineInt(%a) and %s != 0\n",
+                      printed(parsed, parsed.decls[-2]))
+        row = [d for d in parsed.decls if getattr(d, "name", None) == "val.Mix"][0]
+        self.assertIn("\n  commutative\n", printed(parsed, row))
+
+    def test_the_real_rules_are_the_old_inverses(self):
         program = rop_verify.load(rop_check.source_files())
-        entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
-        self.assertEqual(entries["val.IntScaled"].inverses, (("val.FromIntScaled", None, None),))
-        self.assertEqual(entries["val.AsDouble"].inverses,
-                         (("val.FloatWord", 0, None), ("val.DoubleWord", None, None),
-                          ("val.FromIntScaled", None, "arith.IntToDouble")))
-        self.assertEqual(entries["val.UntagIndex"].inverses, (("val.TagIndex", None, None),))
-
-    def test_the_clause_prints_as_parsed(self):
-        parsed = rop_syntax.parse(INVERSE.replace("UNBOX", ""), "i.rop")
-        row = [d for d in parsed.decls if getattr(d, "name", None) == "val.Double"][0]
-        text = printed(parsed, row)
-        self.assertIn("inverse(val.Pick.hit, val.Box -> arith.Widen)", text)
-        again = rop_syntax.parse(text, "i.rop").decls[0]
-        self.assertEqual(again.inverses, row.inverses)
+        self.assertEqual(program.diagnostics, ())
+        self.assertEqual(rop_rules.identities(program),
+                         [("val.IntScaled", "val.FromIntScaled", None),
+                          ("val.AsDouble", "val.FloatWord", 0),
+                          ("val.AsDouble", "val.DoubleWord", None),
+                          ("val.UntagIndex", "val.TagIndex", None)])
 
     def test_refusals(self):
         cases = [
-            ("inverse(val.Nope)", "inverse: val.Nope is no extern row"),
-            ("inverse(val.Pick)", "inverse: val.Pick has cases; name the one that gives "
-             "the value"),
-            ("inverse(val.Pick.absent)", "inverse: val.Pick has no case absent with one "
-             "payload value"),
-            ("inverse(val.Pick.hit)", "inverse: val.Unbox gives Scaled51; the fold gives F64"),
-            ("inverse(val.Box -> val.Box)", "inverse: val.Box gives no scalar"),
+            ("rule r in fold\n  val.Unbox(val.Nope(%s))\n  => %s;",
+             "val.Nope is no op of the trace table"),
+            ("rule r in fold\n  val.Touch(%v)\n  => true;",
+             "val.Touch is not a pure op without effects: a rule removes the instruction it "
+             "matches"),
+            ("rule r in fold\n  val.Unbox(val.Pick(%z))\n  => %z;",
+             "val.Pick has cases; name the one that gives the value (hit, absent)"),
+            ("rule r in fold\n  val.Unbox(val.Pick.nope(%z))\n  => %z;",
+             "val.Pick has no case nope"),
+            ("rule r in fold\n  val.Unbox(val.Box(%s, %t))\n  => %s;",
+             "val.Box takes 1 operands; the pattern has 2"),
+            ("rule r in fold\n  val.Unbox(val.Box(%s))\n  => %t;",
+             "%t is not a value of the pattern"),
+            ("rule r in fold\n  val.Unbox(val.Box(%s))\n  => arith.Widen(%s);",
+             "arith.Widen gives a F64; the matched op gives a SCALED"),
+            ("rule r in fold\n  val.Unbox(val.Double(%v))\n  => %v;",
+             "val.Double gives a F64; the slot is a WORD"),
+            ("rule r in fold\n  val.Double(val.Box(%s))\n  => val.Double(%s);",
+             "val.Double requires INLINE_NUMBER of this operand; a `when` condition or the "
+             "operand's op must state it"),
+            ("rule r in fold\n  val.Unbox(val.Box(%s)) when %t == 0\n  => %s;",
+             "%t is not a value of the pattern"),
+            ("rule r in fold\n  val.Unbox(val.Box(%s)) when val.IsInlineInt(%s, %s)\n  => %s;",
+             "val.IsInlineInt is not a fact of one value that the trace states"),
+            ("rule r in nowhere\n  val.Unbox(val.Box(%s))\n  => %s;",
+             "nowhere is no rule pass (mandatory, fold, cse, guards, forward, load_cse)"),
+            ("rule r in fold on val.Nope c f;", "val.Nope is no op of the trace table "
+             "(or pure, tests, any)"),
+            ("rule r in fold on pure c f_g h;", "expected ';', found 'h'"),
+            ("rule r in fold on pure c 3;", "expected a C symbol, found '3'"),
         ]
-        for clause, message in cases:
-            with self.subTest(clause=clause):
-                program = self.program(clause)
-                self.assertIn(message, [d.message for d in program.diagnostics])
+        for text, message in cases:
+            with self.subTest(text=text):
+                try:
+                    found = self.diagnostics(text)
+                except rop_model.RopError as e:
+                    found = [e.diagnostic.message]
+                self.assertIn(message, found)
+
+    def test_a_refusal_has_the_rules_span(self):
+        program = self.program("rule r in fold\n  val.Unbox(val.Nope(%s))\n  => %s;")
+        d = rop_rules.check(program)[0]
+        self.assertEqual((d.definition, d.span.line), ("r", RULE_ROWS.count("\n") + 2))
+
+    def test_duplicates_are_refused(self):
+        self.assertIn("rule unbox_of_box is declared twice; first at",
+                      "\n".join(self.diagnostics(RULES + RULES.split("rule double")[0])))
+        again = RULES + "rule again in fold\n  val.Unbox(val.Box(%s))\n  => %s;\n"
+        self.assertIn("the same rewrite as unbox_of_box", self.diagnostics(again))
+
+    def test_commutative_needs_a_pure_row_of_two_operands_of_one_type(self):
+        bad = RULE_ROWS.replace("pure extern val.Mix(%a: B, %b: B)",
+                                "pure extern val.Mix(%a: B, %b: O)")
+        program = rop_check.check([rop_syntax.parse(bad, "r.rop"), LAYOUTS, *FACTS])
+        self.assertIn("commutative is on a pure row of two operands of one type",
+                      [d.message for d in program.diagnostics])
+
+
+MACHINE_ROWS = """\
+machine val.Mix (gpr, gpr) -> gpr reads reg reuse fuses;
+machine arith.Widen (gpr) -> fpr reads any;
+machine own.Dup (gpr) -> gpr reads reg calls(Py_REF_DEBUG);
+lower x64 val.Mix family compare;
+lower x64 arith.Widen family doubles clobbers(rax, xmm3);
+lower x64 own.Dup family count;
+"""
+
+
+class MachineTests(unittest.TestCase):
+    """`machine` and `lower`: how the backend treats a machine-lowered op, for
+    every target and for x86-64, which rop_machine checks and writes
+    (jit.md "Backend")"""
+
+    def program(self, rules=MACHINE_ROWS):
+        return rop_check.check([rop_syntax.parse(RULE_ROWS + rules, "m.rop"), LAYOUTS, *FACTS])
+
+    def diagnostics(self, rules):
+        try:
+            program = self.program(rules)
+        except rop_model.RopError as e:
+            return [e.diagnostic.message]
+        return [d.message for d in rop_machine.check(program)]
+
+    def test_the_rows_make_the_ops_machine_lowered(self):
+        program = rop_check.check([rop_syntax.parse(RULE_ROWS, "m.rop"), LAYOUTS, *FACTS])
+        lowering = {e.name: e.lowering for e in rop_trace_ops.table(program)[0]}
+        self.assertIs(lowering["val.Mix"], rop_trace_ops.Lowering.CALL)
+        program = self.program()
+        self.assertEqual(program.diagnostics, ())
+        self.assertEqual(rop_machine.check(program), ())
+        lowering = {e.name: e.lowering for e in rop_trace_ops.table(program)[0]}
+        self.assertIs(lowering["val.Mix"], rop_trace_ops.Lowering.MACHINE)
+        self.assertIs(lowering["val.Box"], rop_trace_ops.Lowering.CALL)
+
+    def test_the_neutral_rows_are_written(self):
+        out = io.StringIO()
+        rop_machine.write_machine(out, self.program(), ["m.rop"])
+        rows = [line for line in out.getvalue().splitlines() if line.startswith("    [")]
+        self.assertEqual(sorted(rows), [
+            "    [_PyTRACE_OP_arith_Widen] = {_PyTRACE_IN_ANY, 0, 0},",
+            "    [_PyTRACE_OP_own_Dup] = {_PyTRACE_IN_REG, 0, CALLS_Py_REF_DEBUG},",
+            "    [_PyTRACE_OP_val_Mix] = {_PyTRACE_IN_REG, 1, _PyTRACE_CON_FUSES},"])
+
+    def test_the_target_rows_are_written(self):
+        out = io.StringIO()
+        rop_machine.write_x64(out, self.program(), ["m.rop"])
+        rows = [line for line in out.getvalue().splitlines() if line.startswith("    [")]
+        self.assertEqual(sorted(rows), [
+            "    [_PyTRACE_OP_arith_Widen] = {.clobbers = {[_PyTRACE_GPR] = BIT(RAX), "
+            "[_PyTRACE_FPR] = BIT(3)}, .lower = lower_doubles},",
+            "    [_PyTRACE_OP_own_Dup] = {.clobbers = {}, .lower = lower_count},",
+            "    [_PyTRACE_OP_val_Mix] = {.clobbers = {}, .lower = lower_compare},"])
+
+    def test_the_rows_print_as_parsed(self):
+        parsed = rop_syntax.parse(MACHINE_ROWS, "m.rop")
+        self.assertEqual(len(parsed.decls), 6)
+        for decl in parsed.decls:
+            text = printed(parsed, decl)
+            self.assertEqual(rop_syntax.parse(text, "m.rop").decls[0], decl)
+        self.assertEqual(printed(parsed, parsed.decls[0]),
+                         "machine val.Mix (gpr, gpr) -> gpr reads reg reuse fuses;")
+
+    def test_refusals(self):
+        rows = MACHINE_ROWS
+        cases = [
+            (rows + "machine val.Nope (gpr) reads reg;\nlower x64 val.Nope family a;\n",
+             "val.Nope is no op of the trace table"),
+            (rows.replace("(gpr, gpr) -> gpr", "(gpr, fpr) -> gpr"),
+             "val.Mix takes (gpr, gpr), not (gpr, fpr): the classes follow the op table's reps"),
+            (rows.replace("-> fpr reads any", "-> gpr reads any"),
+             "arith.Widen gives fpr, not gpr: the classes follow the op table's reps"),
+            (rows.replace("(gpr, gpr) -> gpr", "(gpr, gpr) -> word"),
+             "word is no register class (gpr, fpr, any, none)"),
+            (rows.replace("-> fpr reads any", "-> fpr reads some"),
+             "reads some: a lowering reads its operands from a register (reg), from a register "
+             "or in place (any), or none"),
+            (rows.replace("-> fpr reads any", "-> fpr reads any fuses"),
+             "arith.Widen fuses into a guard, so it gives a Bool; its result is f64"),
+            (rows.replace("calls(Py_REF_DEBUG)", "calls(Py_DEBUG)"),
+             "calls(Py_DEBUG): Py_DEBUG is no build condition (Py_REF_DEBUG)"),
+            (rows + "machine val.Mix (gpr, gpr) -> gpr reads reg;\n",
+             "val.Mix has a machine row at"),
+            (rows.replace("lower x64 own.Dup family count;\n", ""),
+             "own.Dup has no `lower x64` row"),
+            (rows + "lower x64 val.Mix family alu;\n", "val.Mix has a x64 row at"),
+            (rows + "lower x64 val.Box family alu;\n",
+             "val.Box has no machine row: a target lowers only the ops that machine.rop names"),
+            (rows.replace("clobbers(rax, xmm3)", "clobbers(r10)"),
+             "r10 is the stack or an emitter scratch register: a lowering writes it without a "
+             "declaration"),
+            (rows.replace("clobbers(rax, xmm3)", "clobbers(xmm15)"),
+             "xmm15 is the stack or an emitter scratch register: a lowering writes it without a "
+             "declaration"),
+            (rows.replace("clobbers(rax, xmm3)", "clobbers(rsp)"),
+             "rsp is the stack or an emitter scratch register: a lowering writes it without a "
+             "declaration"),
+            (rows.replace("clobbers(rax, xmm3)", "clobbers(rax, rax)"), "rax is named twice"),
+            (rows.replace("clobbers(rax, xmm3)", "clobbers(eax)"), "eax is no x86-64 register"),
+            (rows.replace("lower x64", "lower arm64"), "arm64 is no target (x64)"),
+            (rows.replace("reads reg reuse fuses;", "reads reg reuse nap;"),
+             "'nap' is not a flag of a machine row"),
+        ]
+        for text, message in cases:
+            with self.subTest(message=message):
+                self.assertTrue(any(message in m for m in self.diagnostics(text)),
+                                (message, self.diagnostics(text)))
+
+    def test_a_refusal_has_the_rows_span(self):
+        program = self.program(MACHINE_ROWS.replace("(gpr, gpr) -> gpr", "(gpr, fpr) -> gpr"))
+        d = rop_machine.check(program)[0]
+        self.assertEqual((d.definition, d.span.line), ("machine val.Mix",
+                                                       RULE_ROWS.count("\n") + 1))
+
+    def test_the_real_rows_agree_with_the_op_table(self):
+        program = rop_verify.load(rop_check.source_files())
+        self.assertEqual(program.diagnostics, ())
+        machines = {m.op: m for m in rop_machine.machine_rows(program)}
+        lowers = {lo.op: lo for lo in rop_machine.lower_rows(program)}
+        self.assertEqual(set(machines), set(lowers))
+        self.assertEqual(set(machines), rop_trace_ops.machine_ops(program))
+        # What an encoding fixes: a variable shift is in cl, a division in rdx:rax
+        for op, regs in (("arith.Shl", ("rcx",)), ("arith.Shr", ("rcx",)),
+                         ("arith.FloorDivChecked", ("rax", "rdx")),
+                         ("arith.ModScaled", ("rax", "rdx")),
+                         ("arith.LshiftChecked", ("rcx",)), ("arith.RshiftScaled", ("rcx",))):
+            self.assertEqual(lowers[op].clobbers, regs, op)
+        # Only a flag result fuses into a guard
+        entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
+        for op, m in machines.items():
+            if m.fuses:
+                self.assertTrue(rop_machine.is_bool(entries[op]), op)
+
+    def test_the_generated_files_are_current(self):
+        program = rop_verify.load(rop_check.source_files())
+        sources = sorted(str(p.relative_to(ROOT)) for p in rop_check.source_files())
+        for name, writer in (("generated_trace_machine.c.h", rop_machine.write_machine),
+                             ("generated_trace_x64.c.h", rop_machine.write_x64),
+                             ("generated_trace_rules.c.h", rop_rules.write_rules)):
+            out = io.StringIO()
+            writer(out, program, sources)
+            self.assertEqual((ROOT / "Python" / name).read_text(), out.getvalue(), name)
 
 
 SUFFICIENT = """\

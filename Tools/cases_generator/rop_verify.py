@@ -37,6 +37,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import rop_facts
+import rop_machine
+import rop_rules
 from rop_facts import FactT, GraphFacts, Point as FactPoint, PointFacts, fact_text, implied
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole,
                          FrameRole, Handle, INDEXED_RECEIVERS, Mutability, PcRole, Region,
@@ -430,7 +432,9 @@ def load(paths: Iterable[Path]) -> Program:
     """Parse, check structure, then verify."""
     program = verified(rop_check.load(paths))
     return replace(program, diagnostics=tuple(sorted(
-        program.diagnostics + named_facts(program), key=rop_check.diagnostic_order)))
+        program.diagnostics + named_facts(program) + rop_rules.check(program)
+        + rop_machine.check(program),
+        key=rop_check.diagnostic_order)))
 
 
 def verified(program: Program) -> Program:

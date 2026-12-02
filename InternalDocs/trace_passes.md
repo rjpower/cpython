@@ -205,20 +205,50 @@ rule `fn(em, proto, args)` returns:
   the rules again on the new instruction, at most `_PyTRACE_RULE_DEPTH`
   times.
 
-If no rule answers, the emitter appends the instruction.  The rule table
-(`_PyTrace_Rules[]` in `Python/trace_fold.c`) gives each rule's op (or a
-class: `_PyTRACE_RULE_ANY`, `_PyTRACE_RULE_ANY_PURE`,
-`_PyTRACE_RULE_ANY_TEST`), its pass's mask bit, whether it is
-*operands-only*, and its function.  An operands-only rule does not depend
-on memory, so the log compiler may ask it (`_PyTraceEmit_Try()`) before it
-prepares an impure instruction's flush or snapshot.  A rule with bit 0 is
-mandatory lowering.
+If no rule answers, the emitter appends the instruction.  The rules are
+declared in `Python/register_ops/lib/rules.rop`, whose order is the order
+the emitter applies them, and `Tools/cases_generator/rop_rules.py` writes
+`Python/generated_trace_rules.c.h` from it: the table `_PyTrace_Rules[]`
+(a rule's pass bit, whether it is *operands-only*, its function and its
+name) and, for each op, the slice of the table that applies to it.  An
+operands-only rule does not depend on memory, so the log compiler may ask
+it (`_PyTraceEmit_Try()`) before it prepares an impure instruction's flush
+or snapshot.  A rule in `mandatory` is lowering that always runs.
+
+A rule is declared in one of two forms.
+
+- An **engine rule** is a C function with the signature above, bound to
+  the ops its selector names: `pure` (the op table's pure rows), `tests`
+  (the rows with `test(...)` facts), `any`, or one op.
+
+      rule fold_const in fold on pure operands_only c _PyTraceRule_FoldConst;
+
+  The generator cannot check `operands_only` of C; `test_trace_opt` checks
+  the rules of each op against the declaration.
+- A **pattern rule** rewrites one pure instruction.  The pattern is the
+  instruction and the instructions that define its operands (`op.case`
+  names the case a producer took), `when` adds facts of the pattern's
+  values, constants and same-value tests, and the result is a value of the
+  pattern, a constant, or a new instruction of a pure scalar op.
+
+      rule double_of_scale in fold
+        val.AsDouble(val.FromIntScaled(%s))
+        => arith.IntToDouble(%s);
+
+  The generator checks the ops, their operand and result reps, that every
+  `requires(...)` of a built op is stated by a `when` condition or by the
+  operand's op, and that no rewrite repeats an earlier one.  A pattern rule
+  is operands-only by construction.  An op or row declared `commutative`
+  matches in either operand order, and the generator writes both matchers.
+  `test_rop_eval` evaluates both sides of every pattern rule on samples
+  through the models and the build's rows.
 
 | Rule | Op | Pass | Does |
 |---|---|---|---|
 | evaluate | pure | mandatory | computes a pure op that has no lowering |
 | fold_const | pure | fold | constant operands give a constant |
 | fold_test | test rows | fold | false when an operand's test fact fails; true when all hold and the row is declared `test(...) decides` |
+| unscale_of_scale, double_of_*, untag_of_tag | pure rows | fold | a row that undoes its operand's producer (the unbox of a box) |
 | cse | any | cse | a pure instruction already in the trace |
 | guard | `trace.Guard` | guards | a guard repeated or proven by facts |
 | init_field | `obj.LoadField` | forward | a load of a field the trace initialized |
@@ -361,9 +391,10 @@ each pass.  A pass gets this test by being in the registry.
 
 Start from `Python/trace_pass_template.c.txt`, a whole-trace pass with
 the parts every pass has.  A reduction that needs only an instruction's
-operands and what is known before it is a rule instead: a function in
-`Python/trace_fold.c` (or `Python/trace_mem.c` for memory) and a row in
-`_PyTrace_Rules[]`.
+operands and what is known before it is a rule instead: a pattern rule in
+`Python/register_ops/lib/rules.rop` where the rewrite is a pattern, else a
+function in `Python/trace_fold.c` (or `Python/trace_mem.c` for memory) bound
+by an engine rule there.
 
 ### The checklist
 
@@ -409,10 +440,24 @@ contract.
   `Python/generated_trace_ops.c.h`, and the compiler refuses a loop that
   needs it.  Fix such a row by extending the convention for its class,
   not by writing the row's copy by hand.
-- **A machine lowering.**  Add the op to `MACHINE` and a case to
-  `_PyTraceTarget_Lower` in `Python/trace_x64.c`, the target.  `test_trace_backend` checks that `MACHINE` names
-  only defined ops and runs each lowered `val` and `arith` row against
-  its C lowering on generated values.
+- **A machine lowering.**  Declare the op twice.  `machine` in
+  `Python/register_ops/lib/machine.rop` says how any target treats it:
+  `machine arith.Add (any, any) -> any reads reg reuse;` gives its
+  operand and result classes, how its lowering reads operands (`reg`, a
+  register; `any`, a register or the slot in place; `none`), and the flags
+  `reuse` (the result may take operand 0's register), `fuses` (a flag
+  result may fuse into the guard that follows, so its lowering ends in
+  `test_done`), `phis`, `leaves` and `calls(Py_REF_DEBUG)`.  `lower x64` in
+  `Python/register_ops/lib/x64.rop` says what the target adds:
+  `lower x64 arith.FloorDivChecked family scaled clobbers(rax, rdx);` names
+  the family function `lower_scaled` in `Python/trace_x64.c` that encodes
+  it, and the fixed registers it writes beyond its result and the scratch
+  registers.  Add the op's case to that family function.  The generator
+  holds the classes to the op's reps, refuses a flag result that is not a
+  Bool, a missing `lower` row and a reserved or scratch register, and
+  writes `generated_trace_machine.c.h` and `generated_trace_x64.c.h`.
+  `test_trace_backend` runs each lowered `val` and `arith` row against its
+  C lowering on generated values.
 - **A test row.**  A `-> Bool` row's `test(...)` lists facts necessary
   for its true result: its true edge establishes them, and a failed one
   folds it to false.  Add `decides` (`test(...) decides`) only when its
@@ -424,9 +469,9 @@ contract.
 - **A `trace` op.**  Add a `TraceOp` row to `TRACE_OPS`, giving the
   operands' reps and names, the result's rep, the effects and the
   immediate's name, and add what the op writes or spends to
-  `TRACE_WRITES` or `TRACE_SPENDS`.  Every `trace` op is in `MACHINE`, so
-  it needs a case in `Python/trace_x64.c` too.  Emit it through its
-  builder.
+  `TRACE_WRITES` or `TRACE_SPENDS`.  Every `trace` op has a `machine` and a
+  `lower x64` row, so it needs a case in `lower_trace` in
+  `Python/trace_x64.c` too.  Emit it through its builder.
 
 Then check that `git status` is clean after `make regen-cases`, and run
 `test_rop_generator`, `test_trace_backend` and the checklist's step 8.

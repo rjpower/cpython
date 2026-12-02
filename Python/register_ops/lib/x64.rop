@@ -1,0 +1,95 @@
+// What the x86-64 backend adds to each machine op (machine.rop): the family
+// function in Python/trace_x64.c that encodes it, and the fixed registers it
+// writes beyond its result and the emitter's scratch registers (r10, r11,
+// xmm14, xmm15).
+//
+//   lower x64 OP family NAME [clobbers(registers)];
+
+// The trace's own ops
+lower x64 trace.Const family trace;
+lower x64 trace.Thread family trace;
+lower x64 trace.Frame family trace;
+lower x64 trace.Slot family trace;
+lower x64 trace.Arg family trace;
+lower x64 trace.Result family trace;
+lower x64 trace.Return family trace;
+lower x64 trace.Loop family trace;
+lower x64 trace.Phi family trace;
+lower x64 trace.Guard family trace;
+lower x64 trace.PollGuard family trace;
+lower x64 trace.Exit family trace;
+lower x64 trace.Link family trace;
+lower x64 trace.Flush family trace;
+lower x64 frame.MarkDeparture family trace;
+lower x64 trace.CStackOk family trace;
+
+// Memory and counts
+lower x64 obj.LoadField family memory;
+lower x64 obj.StoreField family memory;
+lower x64 obj.InitField family memory;
+lower x64 obj.AddressAt family memory;
+lower x64 own.Dup family count;
+lower x64 own.Close family count;
+
+// Integer arithmetic
+lower x64 arith.Add family alu;
+lower x64 arith.Sub family alu;
+lower x64 arith.Mul family alu;
+lower x64 arith.And family alu;
+lower x64 arith.Or family alu;
+lower x64 arith.Xor family alu;
+lower x64 arith.Shl family shift clobbers(rcx);
+lower x64 arith.Shr family shift clobbers(rcx);
+lower x64 arith.Eq family compare;
+lower x64 arith.Ne family compare;
+lower x64 arith.Lt family compare;
+lower x64 arith.Le family compare;
+lower x64 arith.LtU family compare;
+lower x64 arith.SameBool family val;
+lower x64 arith.AddChecked family checked;
+lower x64 arith.SubChecked family checked;
+lower x64 arith.MulChecked family numeric;
+lower x64 arith.NegChecked family numeric;
+lower x64 arith.FoldFromEnd family scaled;
+lower x64 arith.FloorDivChecked family scaled clobbers(rax, rdx);
+lower x64 arith.ModScaled family scaled clobbers(rax, rdx);
+lower x64 arith.LshiftChecked family scaled clobbers(rcx);
+lower x64 arith.RshiftScaled family scaled clobbers(rcx);
+
+// Doubles
+lower x64 arith.IntToDouble family numeric;
+lower x64 arith.AddDoubles family doubles;
+lower x64 arith.SubDoubles family doubles;
+lower x64 arith.MulDoubles family doubles;
+lower x64 arith.DivDoubles family numeric;
+lower x64 arith.NegDouble family numeric;
+lower x64 arith.EqDoubles family numeric;
+lower x64 arith.LtDoubles family numeric;
+lower x64 arith.LeDoubles family numeric;
+lower x64 arith.DoubleNonzero family numeric;
+
+// Words
+lower x64 val.BothInlineInt family val;
+lower x64 val.BothInlineFloat family val;
+lower x64 val.FloatOperands family numeric;
+lower x64 val.IsTaggedIndex family val;
+lower x64 val.IsObject family val;
+lower x64 val.Present family val;
+lower x64 val.OwnerPresent family val;
+lower x64 val.Same family val;
+lower x64 val.CursorIsVacant family scaled;
+lower x64 val.IntScaled family val;
+lower x64 val.FromIntScaled family val;
+lower x64 val.IntIndex family val;
+lower x64 val.UntagIndex family val;
+lower x64 val.TagIndex family val;
+lower x64 val.AsObject family val;
+lower x64 val.AsDouble family val;
+lower x64 val.FloatWord family val;
+lower x64 val.DoubleWord family val;
+lower x64 val.TruthObject family numeric;
+lower x64 val.None family val;
+lower x64 val.ExactBool family numeric;
+lower x64 val.BoolIsTrue family numeric;
+lower x64 val.ExactNone family numeric;
+lower x64 val.NotNone family numeric;

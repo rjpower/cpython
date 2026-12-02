@@ -48,7 +48,6 @@ pure extern val.IntScaled(%v: B)
   -> Scaled51
   effects()
   requires(val.IsInlineInt(v))
-  inverse(val.FromIntScaled)
   c _PyValue_IntScaled as scalar
   evidence(
     review: "Reviewed G0c2. pycore_value.h: the word shifted left by Py_INT_SHIFT.",
@@ -80,7 +79,6 @@ pure extern val.AsDouble(%v: B)
   effects()
   requires(val.IsInlineNumber(v))
   ensures(result.val.NotNaN(result))
-  inverse(val.FloatWord.hit, val.DoubleWord, val.FromIntScaled -> arith.IntToDouble)
   c PyValue_NumberAsDouble as scalar
   evidence(
     review: "TB. pycore_value.h: the inline float's double, or the inline int's value converted to"
@@ -169,7 +167,6 @@ pure extern val.UntagIndex(%c: B)
   -> Size
   effects()
   requires(val.IsTaggedIndex(c))
-  inverse(val.TagIndex)
   c PyValue_UntagIndex as scalar
   evidence(
     review: "pycore_value.h: PyValue_UntagIndex, the index a tagged word holds (asserted).",

@@ -83,12 +83,18 @@ DRAIN_ROW = "frame.DrainFinalizers"
 
 def drains(x: Extern) -> bool:
     """Whether a call of row x is followed by a drain of the finalizer
-    queue (pyjit/design/jit.md 2.5): a runs_python extern is a drain point,
-    where it returns (ROP_LEAF_DRAIN), so that what the extern released is
-    finalized before the word goes on.  A trace drains at the same place, so
-    that the frame.Disturbed guard after the call sees what a finalizer
-    wrote."""
-    return Effect.runs_python in x.contract.effect_set and x.name != DRAIN_ROW
+    queue (pyjit/design/jit.md 2.5): a runs_python extern, and an extern
+    that releases without releases(nodrain), whose deallocations only queue,
+    is a drain point where it returns (ROP_LEAF_DRAIN), so that what it
+    released is finalized before the word goes on.  A trace tests the queue
+    at the same place, and drains at its exit, so that the frame.Disturbed
+    guard after a call sees what a finalizer wrote."""
+    if x.name == DRAIN_ROW:
+        return False
+    if Effect.runs_python in x.contract.effect_set:
+        return True
+    return x.kind is RowKind.extern and any(d.effect is Effect.releases and not d.nodrain
+                                            for d in x.contract.effects)
 
 
 def has_err_case(x: Extern) -> bool:
@@ -322,10 +328,12 @@ def proto_type(t: Type, layouts: Layouts | None = None) -> str | None:
     return c_type(t, layouts)
 
 
-def row_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
-                  wrapper: bool = False) -> tuple[str, list[str]]:
-    """The C return type and parameter types of a row's entry point, from
-    its declaration, the way a call passes them (c_args).  The C compiler
+def c_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
+                wrapper: bool = False) -> tuple[str, list[str]]:
+    """An extern's C signature: the C return type and parameter types of
+    its entry point, from its declaration, the way a call passes them
+    (c_args).  The generator prints the C prototype and the trace's call
+    signature (rop_trace_ops.csig_text) from it.  The C compiler
     checks them against the body.  A feedback entry is const unless the
     row declares a feedback write.  A parameter that has no C type (a name,
     a site, a span) is `opaque` where the caller gives a type for it, as the

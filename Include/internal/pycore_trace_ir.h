@@ -10,6 +10,7 @@ extern "C" {
 
 #include <assert.h>
 #include <stdint.h>
+#include "pycore_structs.h"         // _PyIRWord
 #include "pycore_trace_ops.h"       // _PyTraceOpId, _PyTraceFieldId
 #include "pycore_trace_zone.h"      // _PyTraceZone
 
@@ -47,7 +48,13 @@ extern "C" {
    trace.Flush, and a deallocator reads no home.
 
    Committed homes: trace.Flush stores every dirty home of its snapshot
-   over its slot and sets the frame's instr_ptr to the snapshot's word.  A
+   over its slot and sets the frame's instr_ptr to the snapshot's word.  Its
+   window (_PyTraceFlushKind) may narrow the stores: a window flush,
+   before a call of class _PyTRACE_REENTRY_FRAME, stores only the dirty
+   homes of the call's window, and a frame flush, before an inlined
+   frame's retirement, only the innermost frame's; either lists every home
+   in its snapshot, stores what _PyTraceIR_FlushStores() names and leaves
+   instr_ptr, and the other homes stay dirty.  A
    home it stored is committed until the trace writes it again: the
    frame's slot holds the value, and the slot's count is the value's
    owner, as a dirty home's is.  Later snapshots list it with the action
@@ -56,9 +63,9 @@ extern "C" {
    before the snapshot stored that value there, and no exit stores it, so
    an exit after a call keeps a write that a frame-locals proxy made during
    the call (the proxy parks the old owner and disturbs the frame).  The
-   verifier refuses a row that runs Python, polls or reads the call's
-   operands through the frame (frame_args) unless a trace.Flush comes
-   after the last write of a home.
+   verifier refuses a call of class DRAINS or PYTHON unless a flush of
+   every frame comes after the last write of a home, and a call of class
+   FRAME whose snapshot names a dirty home of its window.
 
    Continuations: a continuation snapshot (CONT) resumes inside the word.
    Its exit writes the dirty homes, sets instr_ptr to the word, takes the
@@ -140,12 +147,94 @@ enum {
     _PyTRACE_EFFECT_switches_frame = 1 << 7,
 };
 
+/* What a call may do to the trace's state, from its declared effects
+ * (rop_trace_ops.reentry_class; pyjit/design/externs-and-call-backend.md
+ * 5.2), in increasing order.  The log compiler materializes by the class
+ * alone (trace_compile.c emit_call, after_call):
+ * - NONE: pure, reads, writes, allocates, raises or releases(nodrain):
+ *   nothing before or after; the facts its declared writes name die.
+ * - FRAME: it takes a call's Args and reads the homes the call names
+ *   through the frame: the dirty homes of that window are stored before
+ *   it (a window trace.Flush), and no other.
+ * - DRAINS: releases, whose deallocations run C only and queue the
+ *   finalizers: nothing before it; after it the finalizer queue is tested,
+ *   leaving through the word's continuation, whose exit drains.  own.Close
+ *   is in this class but machine-lowered: its zero path deallocates and
+ *   tests the queue (_PyTrace_Dealloc()).  A release that leaves the drain
+ *   to a later point of its arm declares releases(nodrain) (NONE): a
+ *   frame's retirement, whose arm tests the queue after the deliver.
+ * - PYTHON: runs_python, polls or switches_frame: every frame is flushed
+ *   before it; after it the finalizer queue is tested and each frame's
+ *   disturbed bit, both leaving through the word's continuation, and every
+ *   heap fact dies (its writes are every field). */
+typedef enum {
+    _PyTRACE_REENTRY_NONE,
+    _PyTRACE_REENTRY_FRAME,
+    _PyTRACE_REENTRY_DRAINS,
+    _PyTRACE_REENTRY_PYTHON,
+} _PyTraceReentry;
+
 /* The result of a row's out-of-line copy: the case it took, by position,
  * and the case's payload word (a double as its bits) */
 typedef struct {
     int64_t index;
     uint64_t payload;
 } _PyTraceRet;
+
+/* The C signature of what a trace calls (pyjit/design/
+ * externs-and-call-backend.md 3.1), which the generator writes from the
+ * callee's prototype; _PyTraceAbi_Classify() (pycore_trace_target.h) maps it
+ * to registers and stack slots. */
+typedef enum {
+    _PyTRACE_C_INT,         // an integer of width bytes
+    _PyTRACE_C_PTR,         // a pointer
+    _PyTRACE_C_F64,         // a double
+    _PyTRACE_C_AGG,         // a struct by value (an argument only)
+} _PyTraceCKind;
+
+typedef struct {
+    uint8_t kind;           // _PyTraceCKind
+    uint8_t width;          // bytes: an integer's, 8 for a pointer or a double
+    uint8_t is_signed;
+    uint16_t size;          // an AGG: its bytes
+    uint8_t f64_words;      // an AGG: bit k, its eightbyte k holds only doubles
+} _PyTraceCScalar;
+
+#define _PyTRACE_CS_INT(width, is_signed) {_PyTRACE_C_INT, (width), (is_signed), 0, 0}
+#define _PyTRACE_CS_PTR {_PyTRACE_C_PTR, 8, 0, 0, 0}
+#define _PyTRACE_CS_F64 {_PyTRACE_C_F64, 8, 1, 0, 0}
+#define _PyTRACE_CS_AGG(size, f64_words) {_PyTRACE_C_AGG, 0, 0, (size), (f64_words)}
+
+#define _PyTRACE_MAX_C_ARGS 8
+
+typedef struct {
+    uint8_t nargs;
+    uint8_t nresult;        // 0: void; 1: a scalar; 2 or 3: the words of a struct
+    _PyTraceCScalar result[3];
+    _PyTraceCScalar args[_PyTRACE_MAX_C_ARGS];
+} _PyTraceCSig;
+
+/* The test externs (Python/trace_abi.c): C functions of the call shapes
+ * that Lib/test/test_trace_abi.py compiles kernels against, through the
+ * test-only ops trace.TestArgs7, TestArgs8, TestMixed and TestStructs */
+typedef struct {
+    int64_t i;
+    double x;
+} _PyTraceTestPair;
+
+typedef struct {
+    int64_t w[4];
+} _PyTraceTestQuad;
+
+extern int64_t _PyTraceTest_Args7(int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                                  int64_t a4, int64_t a5, int64_t a6);
+extern int64_t _PyTraceTest_Args8(int64_t a0, int64_t a1, int64_t a2, int64_t a3,
+                                  int64_t a4, int64_t a5, int64_t a6, int64_t a7);
+extern double _PyTraceTest_Mixed(int64_t a0, double x, int64_t a1, int64_t a2, int64_t a3,
+                                 int64_t a4, int64_t a5, int64_t a6);
+extern int64_t _PyTraceTest_Structs(_PyTraceTestPair p, _PyTraceTestQuad q, int64_t a0,
+                                    int64_t a1, int64_t a2, int64_t a3, int64_t a4,
+                                    int64_t a5);
 
 typedef struct {
     const char *name;       // "val.IntScaled", "leaf.box_i64", "trace.Guard"
@@ -165,6 +254,9 @@ typedef struct {
      * the copy with its real C signature; the log compiler's fold and
      * evaluation mode call it, never the copy */
     _PyTraceRet (*eval)(const uint64_t *args);
+    /* The C signature of call: the copy's parameters, one per operand,
+     * and _PyTraceRet */
+    _PyTraceCSig csig;
     /* The facts of the row's declared test(...), which its true result
      * proves and a log entry's facts decide: each of an operand, EXACT
      * with its type (the log compiler's fold, the optimizer) */
@@ -275,6 +367,8 @@ typedef struct {
         uint32_t facts;
     } sufficient[_PyTRACE_MAX_SUFFICIENT];
     uint8_t sufficient_decides;
+    /* Its _PyTraceReentry, from its declared effects */
+    uint8_t reentry;
 } _PyTraceOpInfo;
 
 /* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts
@@ -581,6 +675,24 @@ PyAPI_FUNC(int) _PyTraceIR_LFrame(_PyTraceIR *ir, const _PyTraceLFrame *lf);
 /* Copy ir's codes and logical frames into out, which has none, at the same
  * indices; -1 with out->error set on failure */
 PyAPI_FUNC(int) _PyTraceIR_CopyFrames(_PyTraceIR *out, const _PyTraceIR *ir);
+
+/* Whether slot lies in the window of the call word head: the homes that a
+ * row of class _PyTRACE_REENTRY_FRAME reads through the frame, the
+ * callable's and the call's slot operands */
+PyAPI_FUNC(int) _PyTraceIR_InCallWindow(const _PyIRWord *head, int slot);
+
+/* trace.Flush's window: the dirty homes of its snapshot that it stores */
+typedef enum {
+    _PyTRACE_FLUSH_ALL,       // every frame's, and the innermost instr_ptr
+    _PyTRACE_FLUSH_WINDOW,    // the innermost frame's in its call word's window
+    _PyTRACE_FLUSH_FRAME,     // the innermost frame's, which retires next
+} _PyTraceFlushKind;
+
+/* Whether a trace.Flush of kind (_PyTraceFlushKind) whose snapshot is s
+ * stores home.  The snapshot lists every home, as any snapshot of the
+ * trace's state does; the kind decides only the stores */
+PyAPI_FUNC(int) _PyTraceIR_FlushStores(const _PyTraceIR *ir, int kind, const _PyTraceSnap *s,
+                                       const _PyTraceHome *home);
 
 /* The action that makes a dirty home's slot word of value v, from its rep
  * and ownership (_PyTRACE_RESTORE_STORE .. DOUBLE) */

@@ -31,6 +31,8 @@ extern "C" {
 static_assert(ROP_FBREAD_SHAPE == _Py_FB_READ_SHAPE, "FbRead SHAPE");
 /* frame.EventsPending tests the event bits of the eval breaker */
 static_assert(_PY_EVAL_EVENTS_MASK == 2047, "frame.EventsPending's mask");
+/* frame.FinalizersPending tests the finalizer queue's pending bit */
+static_assert(_PY_FINALIZERS_PENDING_BIT == 512, "frame.FinalizersPending's bit");
 static_assert(ROP_NUMERIC_NB_ADD == NB_ADD, "Numeric NB_ADD");
 static_assert(ROP_NUMERIC_NB_AND == NB_AND, "Numeric NB_AND");
 static_assert(ROP_NUMERIC_NB_FLOOR_DIVIDE == NB_FLOOR_DIVIDE, "Numeric NB_FLOOR_DIVIDE");

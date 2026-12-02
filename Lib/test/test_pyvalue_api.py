@@ -290,7 +290,11 @@ class RetirementTests(unittest.TestCase):
                                         ('inner', True, True),
                                         ('nested-result', True)])
 
-    def test_result_published_after_finalizer_mutates_caller(self):
+    def test_finalizer_mutates_caller_after_result_is_published(self):
+        # A returning frame's finalizers run once its result is delivered
+        # (Return.Empty's drain point after frame.Deliver, pyjit/design/jit.md
+        # 2.5): the finalizer sees the caller's local bound to the result, and
+        # its write through f_locals comes after that binding
         caller = sys._getframe()
         observations = []
         references = []
@@ -312,8 +316,10 @@ class RetirementTests(unittest.TestCase):
             return Result()
 
         target = retire()
-        self.assertIs(target, references[-1]())
-        self.assertEqual(observations, [('before', True)])
+        self.assertEqual(target, 'during')
+        self.assertEqual(len(observations), 1)
+        self.assertIs(observations[0][0], references[-1]())
+        self.assertTrue(observations[0][1])
 
     def test_final_code_close_keeps_result(self):
         observations = []

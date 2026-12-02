@@ -20,7 +20,7 @@ from typing import TextIO
 from generators_common import write_header
 from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Handle, RowKind,
                          SchemaCtor, Scalar)
-from rop_cgen import TOKENS, Unsupported, c_type, row_signature, scoped_call, value_span
+from rop_cgen import TOKENS, Unsupported, c_type, c_signature, scoped_call, value_span
 from rop_check import Program, enum_c_name
 from rop_model import (Build, Cases, Extern, HandleType, Param, ScalarType, SchemaType,
                        Type, WrapType)
@@ -94,7 +94,7 @@ def wired(x: Extern, program: Program) -> list[Wire]:
         if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Ticket:
             continue
         out.append(p)
-    ret, ctypes_ = row_signature(x, program.layouts, OPAQUE)
+    ret, ctypes_ = c_signature(x, program.layouts, OPAQUE)
     wires, k = [], 0
     for p in out:
         if value_span(p.type) is not None:
@@ -156,7 +156,7 @@ def wrapper(x: Extern, program: Program, index: int) -> list[str]:
     conv = CONVENTIONS[x.c.convention]
     if conv.transfer:
         raise Unsupported(f"{x.name}: a transfer row")
-    ret, params = row_signature(x, program.layouts, OPAQUE)
+    ret, params = c_signature(x, program.layouts, OPAQUE)
     wires = wired(x, program)
     args = []
     position = 0

@@ -18731,6 +18731,14 @@ IR_OUTLINED_FN(Out_Return_Empty_entry);
 IR_OUTLINED_FN(Cold_Return_Empty_Observed);
 #endif
 
+typedef struct __attribute__((__may_alias__)) {
+    _PyInterpreterFrame * dc;
+} rop_in_Cold_Return_Empty_finalizers_pending2_Pending;
+static_assert(sizeof(rop_in_Cold_Return_Empty_finalizers_pending2_Pending) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending);
+#endif
+
 #ifndef IR_JIT_STENCILS
 #undef IR_SHARED_REGION
 #define IR_SHARED_REGION 1
@@ -18744,25 +18752,29 @@ IR_OUTLINED_FN(Out_Return_Empty_entry) {
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
     PyValue r;
     _PyInterpreterFrame * caller;
-    _PyInterpreterFrame * depart3_caller;
-    int32_t depart3_left;
-    int64_t depart3_wide;
-    int32_t depart3_more;
-    _PyInterpreterFrame * depart3_d;
+    _PyInterpreterFrame * depart4_caller;
+    int32_t depart4_left;
+    int64_t depart4_wide;
+    int32_t depart4_more;
+    _PyInterpreterFrame * depart4_d;
     _PyInterpreterFrame * arg1;
     PyValue arg2;
     uint16_t deliver1_slot;
     PyValue deliver1_old;
     _PyInstr * deliver1_head;
+    uint64_t finalizers_pending2_breaker;
+    uint64_t finalizers_pending2_queued;
+    bool finalizers_pending2_any;
     PyValue or;
     _PyInterpreterFrame * ocaller;
-    _PyInterpreterFrame * depart2_caller;
-    int32_t depart2_left;
-    int64_t depart2_wide;
-    int32_t depart2_more;
-    _PyInterpreterFrame * depart2_d;
+    _PyInterpreterFrame * depart3_caller;
+    int32_t depart3_left;
+    int64_t depart3_wide;
+    int32_t depart3_more;
+    _PyInterpreterFrame * depart3_d;
     _PyInterpreterFrame * arg3;
     PyValue arg4;
+    _PyInstr * dh;
     _PyInterpreterFrame * dc;
     PyValue dv;
     _PyInstr * h;
@@ -18774,15 +18786,15 @@ IR_OUTLINED_FN(Out_Return_Empty_entry) {
     }
     r = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
     caller = ((_PyInterpreterFrame *)(frame))->previous;
-    depart3_caller = ((_PyInterpreterFrame *)(frame))->previous;
-    depart3_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    depart3_wide = ((int64_t)((uint64_t)(depart3_left) + (uint64_t)(1)));
-    depart3_more = ((int32_t)((uint64_t)(depart3_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = depart3_more;
-    ((PyThreadState *)(tstate))->current_frame = depart3_caller;
-    depart3_d = IR_DEPARTED(frame);
-    dying = depart3_d;
-    _PyRop_Extern(0, "own.RetireFrameEmpty", _PyRop_RetireFrameEmpty(tstate, dying));
+    depart4_caller = ((_PyInterpreterFrame *)(frame))->previous;
+    depart4_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+    depart4_wide = ((int64_t)((uint64_t)(depart4_left) + (uint64_t)(1)));
+    depart4_more = ((int32_t)((uint64_t)(depart4_wide) + (uint64_t)(0)));
+    ((PyThreadState *)(tstate))->py_recursion_remaining = depart4_more;
+    ((PyThreadState *)(tstate))->current_frame = depart4_caller;
+    depart4_d = IR_DEPARTED(frame);
+    dying = depart4_d;
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireFrameEmpty", _PyRop_RetireFrameEmpty(tstate, dying));
     arg1 = caller;
     arg2 = r;
     dc = arg1;
@@ -18794,9 +18806,20 @@ IR_OUTLINED_FN(Out_Return_Empty_entry) {
     _PyValue_XCloseDraining(deliver1_old);
     deliver1_head = ((_PyInterpreterFrame *)(dc))->return_pc;
     h = deliver1_head;
+    finalizers_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    finalizers_pending2_queued = ((uint64_t)(finalizers_pending2_breaker) & (uint64_t)(512));
+    finalizers_pending2_any = (finalizers_pending2_queued != 0);
+    if (Py_UNLIKELY(finalizers_pending2_any)) {
+        goto rop_Return_Empty_finalizers_pending2_Pending;
+    }
     ROP_RETURN(dc, h);
     rop_Return_Empty_Observed:
     IR_OUTLINE_GOTO(Cold_Return_Empty_Observed);
+    rop_Return_Empty_finalizers_pending2_Pending:
+    { rop_in_Cold_Return_Empty_finalizers_pending2_Pending *ir_in = IR_OUTLINE_IN(rop_in_Cold_Return_Empty_finalizers_pending2_Pending);
+      ir_in->dc = dc;
+    }
+    IR_OUTLINE_GOTO(Cold_Return_Empty_finalizers_pending2_Pending);
 }
 #undef IR_SHARED_REGION
 #define IR_SHARED_REGION 0
@@ -18814,25 +18837,29 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
     PyValue r;
     _PyInterpreterFrame * caller;
-    _PyInterpreterFrame * depart3_caller;
-    int32_t depart3_left;
-    int64_t depart3_wide;
-    int32_t depart3_more;
-    _PyInterpreterFrame * depart3_d;
+    _PyInterpreterFrame * depart4_caller;
+    int32_t depart4_left;
+    int64_t depart4_wide;
+    int32_t depart4_more;
+    _PyInterpreterFrame * depart4_d;
     _PyInterpreterFrame * arg1;
     PyValue arg2;
     uint16_t deliver1_slot;
     PyValue deliver1_old;
     _PyInstr * deliver1_head;
+    uint64_t finalizers_pending2_breaker;
+    uint64_t finalizers_pending2_queued;
+    bool finalizers_pending2_any;
     PyValue or;
     _PyInterpreterFrame * ocaller;
-    _PyInterpreterFrame * depart2_caller;
-    int32_t depart2_left;
-    int64_t depart2_wide;
-    int32_t depart2_more;
-    _PyInterpreterFrame * depart2_d;
+    _PyInterpreterFrame * depart3_caller;
+    int32_t depart3_left;
+    int64_t depart3_wide;
+    int32_t depart3_more;
+    _PyInterpreterFrame * depart3_d;
     _PyInterpreterFrame * arg3;
     PyValue arg4;
+    _PyInstr * dh;
     _PyInterpreterFrame * dc;
     PyValue dv;
     _PyInstr * h;
@@ -18847,27 +18874,88 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     _PyValue_XCloseDraining(deliver1_old);
     deliver1_head = ((_PyInterpreterFrame *)(dc))->return_pc;
     h = deliver1_head;
+    finalizers_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    finalizers_pending2_queued = ((uint64_t)(finalizers_pending2_breaker) & (uint64_t)(512));
+    finalizers_pending2_any = (finalizers_pending2_queued != 0);
+    if (Py_UNLIKELY(finalizers_pending2_any)) {
+        goto rop_Return_Empty_finalizers_pending2_Pending;
+    }
     ROP_RETURN(dc, h);
     rop_Return_Empty_Observed:
     or = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
     ocaller = ((_PyInterpreterFrame *)(frame))->previous;
-    depart2_caller = ((_PyInterpreterFrame *)(frame))->previous;
-    depart2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    depart2_wide = ((int64_t)((uint64_t)(depart2_left) + (uint64_t)(1)));
-    depart2_more = ((int32_t)((uint64_t)(depart2_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = depart2_more;
-    ((PyThreadState *)(tstate))->current_frame = depart2_caller;
-    depart2_d = IR_DEPARTED(frame);
-    odying = depart2_d;
+    depart3_caller = ((_PyInterpreterFrame *)(frame))->previous;
+    depart3_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+    depart3_wide = ((int64_t)((uint64_t)(depart3_left) + (uint64_t)(1)));
+    depart3_more = ((int32_t)((uint64_t)(depart3_wide) + (uint64_t)(0)));
+    ((PyThreadState *)(tstate))->py_recursion_remaining = depart3_more;
+    ((PyThreadState *)(tstate))->current_frame = depart3_caller;
+    depart3_d = IR_DEPARTED(frame);
+    odying = depart3_d;
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame(tstate, odying));
-    _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
     arg3 = ocaller;
     arg4 = or;
     dc = arg3;
     dv = arg4;
     goto rop_Return_Empty_Deliver;
+    rop_Return_Empty_finalizers_pending2_Pending:
+    { rop_in_Cold_Return_Empty_finalizers_pending2_Pending *ir_in = IR_OUTLINE_IN(rop_in_Cold_Return_Empty_finalizers_pending2_Pending);
+      ir_in->dc = dc;
+    }
+    IR_OUTLINE_GOTO(Cold_Return_Empty_finalizers_pending2_Pending);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
+    // Return.Empty: the cold region from rop_Return_Empty_finalizers_pending2_Pending
+    int opcode = ROP_HANDLER_Return_Empty;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+    PyValue r;
+    _PyInterpreterFrame * caller;
+    _PyInterpreterFrame * depart4_caller;
+    int32_t depart4_left;
+    int64_t depart4_wide;
+    int32_t depart4_more;
+    _PyInterpreterFrame * depart4_d;
+    _PyInterpreterFrame * arg1;
+    PyValue arg2;
+    uint16_t deliver1_slot;
+    PyValue deliver1_old;
+    _PyInstr * deliver1_head;
+    uint64_t finalizers_pending2_breaker;
+    uint64_t finalizers_pending2_queued;
+    bool finalizers_pending2_any;
+    PyValue or;
+    _PyInterpreterFrame * ocaller;
+    _PyInterpreterFrame * depart3_caller;
+    int32_t depart3_left;
+    int64_t depart3_wide;
+    int32_t depart3_more;
+    _PyInterpreterFrame * depart3_d;
+    _PyInterpreterFrame * arg3;
+    PyValue arg4;
+    _PyInstr * dh;
+    _PyInterpreterFrame * dc;
+    PyValue dv;
+    _PyInstr * h;
+    _PyInterpreterFrame * odying;
+    _PyInterpreterFrame * dying;
+    { const rop_in_Cold_Return_Empty_finalizers_pending2_Pending *ir_in = IR_OUTLINE_IN(rop_in_Cold_Return_Empty_finalizers_pending2_Pending);
+      dc = ir_in->dc;
+    }
+    goto rop_Return_Empty_finalizers_pending2_Pending;
+    rop_Return_Empty_finalizers_pending2_Pending:
+    _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
+    dh = ((_PyInterpreterFrame *)(dc))->return_pc;
+    ROP_RETURN(dc, dh);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
 #endif
 
         TARGET(Return_Empty) {
@@ -18882,25 +18970,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValue r;
             _PyInterpreterFrame * caller;
-            _PyInterpreterFrame * depart3_caller;
-            int32_t depart3_left;
-            int64_t depart3_wide;
-            int32_t depart3_more;
-            _PyInterpreterFrame * depart3_d;
+            _PyInterpreterFrame * depart4_caller;
+            int32_t depart4_left;
+            int64_t depart4_wide;
+            int32_t depart4_more;
+            _PyInterpreterFrame * depart4_d;
             _PyInterpreterFrame * arg1;
             PyValue arg2;
             uint16_t deliver1_slot;
             PyValue deliver1_old;
             _PyInstr * deliver1_head;
+            uint64_t finalizers_pending2_breaker;
+            uint64_t finalizers_pending2_queued;
+            bool finalizers_pending2_any;
             PyValue or;
             _PyInterpreterFrame * ocaller;
-            _PyInterpreterFrame * depart2_caller;
-            int32_t depart2_left;
-            int64_t depart2_wide;
-            int32_t depart2_more;
-            _PyInterpreterFrame * depart2_d;
+            _PyInterpreterFrame * depart3_caller;
+            int32_t depart3_left;
+            int64_t depart3_wide;
+            int32_t depart3_more;
+            _PyInterpreterFrame * depart3_d;
             _PyInterpreterFrame * arg3;
             PyValue arg4;
+            _PyInstr * dh;
             _PyInterpreterFrame * dc;
             PyValue dv;
             _PyInstr * h;

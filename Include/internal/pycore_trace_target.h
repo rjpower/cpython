@@ -62,6 +62,43 @@ typedef struct {
     uint8_t stack_align;        // the stack pointer's alignment at a call
 } _PyTraceAbi;
 
+/* ---- Call layouts (Python/trace_abi.c) --------------------------------- */
+
+/* Where one part of a call's arguments or result travels: a scalar, an
+ * eightbyte of a struct in registers, or a struct's words in the outgoing
+ * area */
+typedef struct {
+    _PyTraceLoc at;         // a register, or _PyTRACE_LOC_ARG: the outgoing
+                            // slot at [sp + 8 * at.spill]; a result in
+                            // memory: none, word `word` of the result
+    uint8_t cls;            // a register's class
+    uint8_t width;
+    uint8_t is_signed;
+    uint8_t arg;            // the signature's argument it is of
+    uint8_t word;           // its first eightbyte in that argument (a result
+                            // part: its index)
+    uint8_t words;          // its eightbytes: 1, or a struct's in the
+                            // outgoing area
+} _PyTraceCPart;
+
+/* An argument is at most two parts */
+#define _PyTRACE_MAX_C_PARTS (2 * _PyTRACE_MAX_C_ARGS)
+
+typedef struct {
+    uint8_t nparts;
+    _PyTraceCPart args[_PyTRACE_MAX_C_PARTS];   // in argument order
+    uint8_t nresult;
+    _PyTraceCPart result[3];
+    uint8_t result_in_memory;   // through a pointer, the first integer argument
+    uint16_t nslots;            // the outgoing slots the arguments take
+    uint16_t stack_bytes;       // nslots' bytes, rounded to the alignment
+} _PyTraceCallLayout;
+
+/* The layout of a call of signature sig in convention abi; -1 if abi cannot
+ * pass it */
+PyAPI_FUNC(int) _PyTraceAbi_Classify(const _PyTraceAbi *abi, const _PyTraceCSig *sig,
+                                     _PyTraceCallLayout *out);
+
 /* The registers of a trace at an exit, which its handler saves, and what
  * _PyTrace_Exit() hands back to the handler */
 struct _PyTraceExitState {
@@ -114,6 +151,9 @@ typedef struct {
     uint16_t snap;
     uint8_t end;            // a trace.Link
     uint32_t at;
+    /* A call's exit to a continuation that reads what it returned: where
+     * the call's case and payload are (its layout's result parts) */
+    _PyTraceLoc parts[2];
 } _PyTraceExitSite;
 
 /* One move of a parallel move, of a value of class cls */
@@ -124,15 +164,18 @@ typedef struct {
 
 /* The frame below the stack pointer after the prologue's reservation:
  *
- *     [sp + 0]        tstate (a kernel: in)
- *     [sp + 8]        frame (a kernel: out)
- *     [sp + 16]       the number of the exit being taken
- *     [sp + 32]       the spill slots
+ *     [sp + 0]        the outgoing area: the stack arguments of the trace's
+ *                     calls (OUT bytes, a multiple of the alignment)
+ *     [sp + OUT + 0]  tstate (a kernel: in)
+ *     [sp + OUT + 8]  frame (a kernel: out)
+ *     [sp + OUT + 16] the number of the exit being taken
+ *     [sp + OUT + 32] the spill slots
  *     [sp + SLOTS]    the struct slots (trace.Slot), one region each
  *     [sp + STATE]    the exit state (_PyTraceExitState)
  *
  * Above it are the registers the entry's convention preserves, which the
- * prologue saves. */
+ * prologue saves.  The _PyTRACE_FRAME_* offsets are from OUT
+ * (_PyTraceCodegen_FrameDisp). */
 #define _PyTRACE_FRAME_TSTATE 0
 #define _PyTRACE_FRAME_FRAME 8
 #define _PyTRACE_FRAME_EXIT 16
@@ -169,6 +212,7 @@ typedef struct {
      * the offsets of the struct slots' region (and the next slot's offset
      * in it) and of the exit state */
     int npushes;
+    uint32_t out_bytes;
     uint32_t frame_size, state_off;
     uint32_t slots_off, slots_size, slot_next;
     int frame_too_large;
@@ -230,10 +274,18 @@ extern void _PyTraceCodegen_MovesToPhis(_PyTraceCodegen *c, int backedge);
 /* The convention the trace's entry is called in: C for a kernel */
 extern const _PyTraceAbi *_PyTraceCodegen_EntryAbi(const _PyTraceCodegen *c);
 
+/* The offset from the stack pointer of the frame's word at offset at
+ * (_PyTRACE_FRAME_*) */
 static inline int32_t
-_PyTraceCodegen_SpillDisp(uint32_t slot)
+_PyTraceCodegen_FrameDisp(const _PyTraceCodegen *c, int32_t at)
 {
-    return _PyTRACE_FRAME_SPILLS + 8 * (int32_t)slot;
+    return (int32_t)c->out_bytes + at;
+}
+
+static inline int32_t
+_PyTraceCodegen_SpillDisp(const _PyTraceCodegen *c, uint32_t slot)
+{
+    return _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_SPILLS + 8 * (int32_t)slot);
 }
 
 static inline int
@@ -261,8 +313,38 @@ _PyTraceLoc_Equal(_PyTraceLoc a, _PyTraceLoc b)
     if (a.where != b.where) {
         return 0;
     }
-    return a.where == _PyTRACE_LOC_SPILL ? a.spill == b.spill : a.reg == b.reg;
+    if (a.where == _PyTRACE_LOC_SPILL || a.where == _PyTRACE_LOC_ARG) {
+        return a.spill == b.spill;
+    }
+    return a.reg == b.reg;
 }
+
+/* ---- The call sequence ------------------------------------------------- */
+
+/* Where one argument of a call comes from */
+typedef enum {
+    _PyTRACE_SRC_VALUE,     // loc: a value's location (a struct: its address)
+    _PyTRACE_SRC_IMM,       // imm
+    _PyTRACE_SRC_STACK,     // the word at [sp + imm]
+    _PyTRACE_SRC_STACK_ADDR, // sp + imm
+} _PyTraceSrc;
+
+typedef struct {
+    uint8_t kind;           // _PyTraceSrc
+    _PyTraceLoc loc;
+    int64_t imm;
+} _PyTraceCallArg;
+
+/* Call fn, of signature sig, with args, one per argument of sig: classify
+ * the call in the C convention, store its stack arguments, move its
+ * register arguments, and call.  The caller reads the result from the
+ * layout's result parts.  -1 after an error */
+extern int _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig,
+                                const _PyTraceCallArg *args, _PyTraceCallLayout *layout);
+/* The bytes of the outgoing area a call of signature sig and its layout
+ * needs */
+extern uint32_t _PyTraceCodegen_CallArea(const _PyTraceCSig *sig,
+                                         const _PyTraceCallLayout *layout);
 
 /* ---- Allocation (Python/trace_alloc.c) --------------------------------- */
 
@@ -278,19 +360,30 @@ extern void _PyTraceAlloc_ParallelMove(_PyTraceCodegen *c, _PyTraceMove *moves, 
 /* ---- The target (Python/trace_x64.c) ----------------------------------- */
 
 extern const _PyTraceRegFile _PyTraceTarget_Regs[_PyTRACE_NCLASSES];
-extern const _PyTraceAbi _PyTraceTarget_CAbi;      // calls to C
+PyAPI_DATA(const _PyTraceAbi) _PyTraceTarget_CAbi;    // calls to C
 extern const _PyTraceAbi _PyTraceTarget_TailAbi;   // Py_IR_TAIL_CC in this build's form
 
-/* Move a value of class cls between locations.  A GPR source of an FPR
- * value is a call's result part: its bits move. */
+/* Move a value of class cls between locations, either of which may be an
+ * outgoing slot.  A GPR source of an FPR value is a call's result part: its
+ * bits move. */
 extern void _PyTraceTarget_Move(_PyTraceCodegen *c, _PyTraceLoc dst, _PyTraceLoc src,
                                 int cls);
+/* dst (a GPR or an outgoing slot) = imm */
+extern void _PyTraceTarget_LoadImm(_PyTraceCodegen *c, _PyTraceLoc dst, int64_t imm);
+/* dst (a GPR or an outgoing slot) = the stack pointer's word at disp, or its
+ * address */
+extern void _PyTraceTarget_StackWord(_PyTraceCodegen *c, _PyTraceLoc dst, int32_t disp,
+                                     int address);
+/* Copy nwords words from the address in ptr, from its word `word` on, to
+ * the outgoing slots from slot on */
+extern void _PyTraceTarget_CopyWords(_PyTraceCodegen *c, uint32_t slot, _PyTraceLoc ptr,
+                                     int word, int nwords);
 extern void _PyTraceTarget_Jump(_PyTraceCodegen *c, int label);
 extern void _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn);
-/* After a call: go to label exit unless the call's case is ncase, first
- * closing the payload of a case in others (_PyTrace_DropPayload) */
-extern void _PyTraceTarget_Outcome(_PyTraceCodegen *c, int64_t ncase, uint32_t others,
-                                   int exit);
+/* After a call: go to label when the case in the result part subject is
+ * ncase (taken 1) or is not (taken 0) */
+extern void _PyTraceTarget_Outcome(_PyTraceCodegen *c, const _PyTraceCPart *subject,
+                                   int64_t ncase, int taken, int label);
 /* The stress modes' test before exit number exit */
 extern void _PyTraceTarget_StressCheck(_PyTraceCodegen *c, int exit);
 /* A MACHINE op */

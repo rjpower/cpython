@@ -1414,18 +1414,17 @@ _PyRop_EnterForGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 /* ForIter.Complete's receiver, whose generator the return cleared:
- * golden87's gen_try_close_completed, else a close.  Either drains what a
- * deallocation queued (its weakref callbacks), so that they run at the
- * loop's exit (pycore_finalizer_queue.h). */
+ * golden87's gen_try_close_completed, else a close.  What a deallocation
+ * queues (its weakref callbacks) runs where the row returns, at the loop's
+ * exit (ROP_LEAF_DRAIN, a trace's queue test; pycore_finalizer_queue.h). */
 static inline void
 _PyRop_CloseCompletedReceiver(PyValue receiver)
 {
     if (PyValue_RefcountOnObject(PyValue_Borrow(receiver)) &&
         _PyGen_TryCloseClearedNoReentry(PyValue_AsKnownObjectBorrow(receiver))) {
-        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
         return;
     }
-    _PyValue_XCloseDraining(receiver);
+    PyValue_XCLOSE(receiver);
 }
 
 #ifdef Py_GIL_DISABLED

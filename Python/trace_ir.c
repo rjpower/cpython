@@ -8,6 +8,7 @@
 #include "pycore_dict.h"
 #include "pycore_floatobject.h"
 #include "pycore_frame.h"
+#include "pycore_ir.h"               // _PyIR_CallOperand()
 #include "pycore_interpframe.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_list.h"
@@ -210,6 +211,42 @@ _PyTraceIR_CopyFrames(_PyTraceIR *out, const _PyTraceIR *ir)
         }
     }
     return 0;
+}
+
+int
+_PyTraceIR_InCallWindow(const _PyIRWord *head, int slot)
+{
+    if (slot == (int)IR_B(head[0])) {
+        return 1;
+    }
+    int n = _PyIR_CallSlotOperands(head[0]);
+    for (int i = 0; i < n; i++) {
+        if (_PyIR_CallOperand(head, i) == slot) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int
+_PyTraceIR_FlushStores(const _PyTraceIR *ir, int kind, const _PyTraceSnap *s,
+                       const _PyTraceHome *home)
+{
+    if (home->restore == _PyTRACE_RESTORE_KEEP) {
+        return 0;
+    }
+    if (kind == _PyTRACE_FLUSH_ALL) {
+        return 1;
+    }
+    if (home->frame + 1u != s->nframes) {
+        return 0;
+    }
+    if (kind == _PyTRACE_FLUSH_FRAME) {
+        return 1;
+    }
+    const _PyTraceSnapFrame *f = &ir->frames[s->frames + home->frame];
+    PyCodeObject *code = (PyCodeObject *)ir->codes[ir->lframes[f->lframe].code];
+    return _PyTraceIR_InCallWindow(&code->_co_exec->words[f->word], home->slot);
 }
 
 uint8_t

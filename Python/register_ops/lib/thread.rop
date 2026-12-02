@@ -45,6 +45,27 @@ macro frame.EventsPending(%t: Thread)
   cf.Exit quiet
 }
 
+// The finalizer queue's test (_PyFinalizerQueue_Pending): a queued entry sets
+// _PY_FINALIZERS_PENDING_BIT (asserted in pycore_rop_rows.h), a drain
+// clears it.  The drain point of an arm whose release leaves its
+// finalizers queued (releases(nodrain)): an entry is rare, and the drain
+// is cold
+macro frame.FinalizersPending(%t: Thread)
+  cases(cold pending(), quiet())
+  effects(reads(Thread.eval_breaker))
+  feedback()
+{
+^entry:
+  %breaker = obj.LoadField %t, Thread.eval_breaker : U64
+  %queued = arith.And %breaker, 512 : U64
+  %any = arith.Ne %queued, 0 : Bool
+  cf.Branch %any -> cold ^Pending, ^Quiet
+^Pending:
+  cf.Exit pending
+^Quiet:
+  cf.Exit quiet
+}
+
 // Frame transitions.  Every field that entering or leaving a frame writes is
 // stated here once; the interpreter's transfers (ROP_ENTER, ROP_RETURN) and
 // the trace compiler add only control and bookkeeping.

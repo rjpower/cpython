@@ -85,12 +85,26 @@ enum {
 
 /* Warm-up events (frame entries and backward transfers) before jit=on
  * compiles a code object.  A stale unit recompiles after as many more
- * (Python/jit.c, _PyJit_Event()).  Words that change their arm make the
+ * (Python/jit.c, _PyJit_Event()).  A code repays its copy by passes over
+ * it, so the count is of passes, whatever the code's size.  On application
+ * code the copies cost fetch stalls and iTLB walks, not instructions
+ * (the evaluator's arms are shared; every unit is its own footprint), so
+ * only code that runs hot compiles: at 32 events a held-out benchmark
+ * compiled 6 to 33 MB, at 1024 it compiles 0.6 to 10 MB and the code
+ * compiled still runs 93 to 99.9% of the events (InternalDocs/jit.md).
+ * Once the copies compiled in the process (hot and cold bytes) pass
+ * _PyJIT_CODE_BUDGET, the warm-up is _PyJIT_WARMUP_OVER: the budget is
+ * the 2 MB that the L2 TLB reaches with 4 KB pages, and what compiles
+ * after it must be very hot.  PYTHON_JIT_WARMUP, PYTHON_JIT_WARMUP_OVER
+ * and PYTHON_JIT_CODE_BUDGET set the three for measurement.
+ * Words that change their arm make the
  * unit stale at most twice under on (V8 stops optimising a function after
  * repeated deoptimisations), and up to the cap under always, a test mode.
  * Stubs reached also recompile, each time compiling the words that now
  * have run, up to the cap of compiles of one code object. */
-#define _PyJIT_WARMUP               32
+#define _PyJIT_WARMUP               1024
+#define _PyJIT_WARMUP_OVER          16384
+#define _PyJIT_CODE_BUDGET          (2 * 1024 * 1024)
 #define _PyJIT_MAX_DEOPTS_ON        2
 #define _PyJIT_MAX_COMPILES         8
 /* The recompiles per code that words newly missing in compiled code ask for

@@ -12,6 +12,8 @@ the design to the code. The trace compiler's passes have their own guide,
 |---|---|
 | `-X jit=` or `PYTHON_JIT` | `off`, `on` (compile after a warm-up count), `always` |
 | `PYTHON_JIT_WARMUP=N` | the warm-up events before `on` compiles a code object |
+| `PYTHON_JIT_CODE_BUDGET=N` | the bytes of copies after which `on` raises the warm-up (0: no budget) |
+| `PYTHON_JIT_WARMUP_OVER=N` | the warm-up events once the code budget is spent |
 | `-X trace=` or `PYTHON_TRACE` | `off`, `on`, `always`, `exits`, `deopt` |
 | `-X trace_dump[=passes\|full]` | write each compiled trace to stderr |
 | `-X trace_log` | write the recorder's logs |
@@ -35,6 +37,34 @@ arm's exits as holes.
 | `Python/jit_memory.c` | code memory |
 | `Python/jit_unwind.c` | DWARF unwind information for generated code |
 | `Python/perf_jit_trampoline.c` | perf jitdump support |
+
+### When a code object compiles
+
+Under `on`, a code object compiles when it has run `_PyJIT_WARMUP` warm-up
+events: frame entries and backward jumps. A compiled word repays its copy by
+running again and again, and the pass over the code (an entry or a backedge)
+is what each event counts, whatever the code's size. Compiling fewer, hotter
+codes keeps the units' footprint in the instruction cache and the iTLB small,
+which the evaluator's shared arms do not need; on application code the
+copies' cost is fetch stalls, not instructions.
+
+The default is 1024 events. On the held-out pure-Python benchmarks, 32 events
+compiled 6 to 33 MB of copies per benchmark and 1024 compiles 0.6 to 10 MB,
+while the code that compiles still runs 93 to 99.9% of the events (77 to 83%
+on the flattest profiles, argparse and sqlalchemy). The kernels compile 1.9 MB
+at 32 events, nearly all of it start-up code, and 0.1 MB at 1024.
+
+Once the copies of the process pass `_PyJIT_CODE_BUDGET` bytes
+(`jit_hot_bytes` plus `jit_cold_bytes`, 2 MB: the reach of the L2 TLB with
+4 KB pages), the warm-up becomes `_PyJIT_WARMUP_OVER` (16384 events): only
+very hot code compiles after that. The compile that crosses the budget
+changes `interp->ceval.jit_warmup` once, so the event path is unchanged. The
+three constants are in `Include/internal/pycore_jit.h`.
+`always` compiles at the first event and has no budget.
+
+The trace manager counts backedges in the copies, so a loop is recorded
+`_PyTRACE_T_LOOP` backedges after its code compiles: a higher warm-up delays
+tracing by that many passes of a loop in a code that is entered once.
 
 ## The tracing JIT
 

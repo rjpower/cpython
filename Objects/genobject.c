@@ -1312,6 +1312,7 @@ _PyGen_NewCall(PyThreadState *tstate, PyValue function, PyObject *locals,
     _PyFrame_Initialize(tstate, frame, function, locals, code,
                         frame->owned_slots, NULL);
     frame->owner = FRAME_OWNED_BY_GENERATOR;
+    Py_INCREF(code);
     // The first send resumes after RETURN_GENERATOR, the word before the
     // first traceable one, and its value goes to the discard slot
     frame->instr_ptr = frame->ir_words + _PyCode_FirstTraceable(code);

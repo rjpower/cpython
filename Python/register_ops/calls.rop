@@ -135,7 +135,8 @@ extern frame.FrameExecInit(%c: NewFrame, %ce: Obj<Callee>)
   evidence(
     review: "P4. pycore_interpframe.h _PyFrame_InitializeExec and _PyFrame_CopyFreeVars, as"
             "_PyFrame_PushKnownUnchecked ran them; the entry's exec is the code's.",
-    contract: "Writes the new frame only; counts the code. No memory, no failure.");
+    contract: "Writes the new frame only; the code is borrowed from the function. No memory, no"
+              "failure.");
 
 // The child frame of an exact call (_INIT_CALL_PY_EXACT_ARGS): the
 // function and the arguments move to it (a temporary moves, a local is
@@ -891,9 +892,10 @@ extern own.RetireFrame(%t: Thread, %d: DeadFrame)
               "for drain_finalizers."
               "Drains nothing: its closes queue finalizers for a later drain point.");
 
-// Whether no frame object sees the returning frame and it is not the
-// thread's last profiled frame; the other case, which retire_frame
-// handles, is cold.  Tested before the frame departs.
+// Whether the returning frame is not cold (no frame object sees it and it
+// borrows its code) and is not the thread's last profiled frame; the other
+// case, which retire_frame handles, is cold.  Tested before the frame
+// departs.
 extern frame.Unobserved(%t: Thread, %d: Frame)
   cases(plain(), cold observed())
   effects(reads)

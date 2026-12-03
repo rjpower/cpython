@@ -152,6 +152,20 @@ static inline PyFunctionObject *_PyFrame_GetFunction(_PyInterpreterFrame *f) {
     return f->f_funcobj;
 }
 
+/* Every running thread frame of func (in any thread of interp) that borrows
+ * its code takes a reference of its own, and becomes cold: func's code is
+ * being replaced.  The world is stopped, or the caller holds the GIL. */
+extern void _PyFrame_OwnCodeOfFunction(PyInterpreterState *interp,
+                                       PyFunctionObject *func);
+
+/* A thread frame's code, at its retirement: closed if the frame owns it */
+static inline void _PyFrame_ReleaseThreadCode(_PyInterpreterFrame *f) {
+    if (f->owns_code) {
+        f->owns_code = 0;
+        Py_DECREF(f->f_executable);
+    }
+}
+
 /* The builtins of a frame that runs code: its function's, which never
  * change (every such frame has a function) */
 static inline PyObject *_PyFrame_GetBuiltins(_PyInterpreterFrame *f) {
@@ -399,6 +413,9 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
      * publishes its exact site/phase. */
     // visited is GC bookkeeping for the current stack walk, not frame state.
     dest->visited = 0;
+    // dest's owner counts its code
+    dest->cold = 0;
+    dest->owns_code = 0;
     dest->disturbed = src->disturbed;
 #ifdef Py_DEBUG
     dest->lltrace = src->lltrace;
@@ -484,13 +501,16 @@ static inline Py_ALWAYS_INLINE void
 _PyFrame_InitializeExecFields(_PyInterpreterFrame *frame, PyCodeObject *code,
                               const _PyCodeExec *exec)
 {
-    frame->f_executable = (PyCodeObject *)Py_NewRef(code);
+    // Borrowed from the function: an owner other than the thread counts it
+    frame->f_executable = code;
     _PyFrame_InitIRInstrPtrExec(frame, exec);
     frame->return_pc = frame->instr_ptr;
     frame->return_slot = 0;
     frame->pending_kwargs = IR_NO_DST;
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+    frame->cold = 0;
+    frame->owns_code = 0;
     frame->disturbed = 0;
 #ifdef Py_DEBUG
     frame->lltrace = 0;
@@ -969,13 +989,17 @@ _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
 {
     frame->previous = previous;
     frame->f_funcobj = NULL;
-    frame->f_executable = (PyCodeObject *)Py_NewRef(code);
+    // The cleanup shim's code is static
+    assert(_Py_IsImmortal(code));
+    frame->f_executable = code;
     frame->f_globals = NULL;
     frame->f_locals = NULL;
     frame->frame_obj = NULL;
     (void)_PyFrame_InitIRInstrPtr(frame, code);
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+    frame->cold = 0;
+    frame->owns_code = 0;
     frame->disturbed = 0;
 #ifdef Py_DEBUG
     frame->lltrace = 0;

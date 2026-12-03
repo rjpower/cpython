@@ -2276,6 +2276,7 @@ PyFrame_New(PyThreadState *tstate, PyCodeObject *code,
     init_frame(tstate, (_PyInterpreterFrame *)f->_f_frame_data, func, locals);
     f->f_frame = (_PyInterpreterFrame *)f->_f_frame_data;
     f->f_frame->owner = FRAME_OWNED_BY_FRAME_OBJECT;
+    Py_INCREF(f->f_frame->f_executable);
     // This frame needs to be "complete", so pretend that the first RESUME ran:
     f->f_frame->instr_ptr = f->f_frame->ir_words + _PyCode_FirstTraceable(code) + 1;
     assert(!_PyFrame_IsIncomplete(f->f_frame));

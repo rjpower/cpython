@@ -6,6 +6,7 @@
 #include "pycore_code.h"          // _PyCode_VerifyStateless()
 #include "pycore_dict.h"          // _Py_INCREF_DICT()
 #include "pycore_function.h"      // _PyFunction_Vectorcall
+#include "pycore_interpframe.h"   // _PyFrame_OwnCodeOfFunction()
 #include "pycore_long.h"          // _PyLong_GetOne()
 #include "pycore_modsupport.h"    // _PyArg_NoKeywords()
 #include "pycore_object.h"        // _PyObject_GC_UNTRACK()
@@ -762,6 +763,9 @@ func_set_code(PyObject *self, PyObject *value, void *Py_UNUSED(ignored))
     func_clear_version(interp, op);
     PyObject *old_code = op->func_code;
     op->func_code = Py_NewRef(value);
+    /* The running frames of the function borrow the old code: each takes
+     * its own reference before the function drops it */
+    _PyFrame_OwnCodeOfFunction(interp, op);
     _PyEval_StartTheWorld(interp);
     Py_XDECREF(old_code);
     return 0;

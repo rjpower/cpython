@@ -27,7 +27,9 @@ enum _frameowner {
 };
 
 struct _PyInterpreterFrame {
-    /* Strong executing-code reference, or NULL for an interpreter sentinel. */
+    /* The executing code, or NULL for an interpreter sentinel.  A thread
+     * frame borrows it from f_funcobj unless owns_code is set; a generator's
+     * or a frame object's frame owns it. */
     PyCodeObject *f_executable;
     struct _PyInterpreterFrame *previous;
     /* Slot 0: co_nlocalsplus locals, cells and free variables, then
@@ -65,6 +67,12 @@ struct _PyInterpreterFrame {
     char owner;
     uint8_t visited:1;
     uint8_t external:1; /* Set when the frame was pushed by something other than the VM */
+    /* A thread frame's rare retirement: it has a frame object or owns its
+     * code.  The plain return tests this bit alone (_PyRop_FrameUnobserved) */
+    uint8_t cold:1;
+    /* A thread frame that counts f_executable: assigning __code__ to its
+     * function while it ran (func_set_code) */
+    uint8_t owns_code:1;
     /* Set when a write through the frame-locals proxy changes a home while
      * the frame waits on an operation (its old owner is parked on the frame
      * object).  The interpreter never reads it; compiled code that keeps

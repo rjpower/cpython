@@ -645,6 +645,23 @@ _PyRop_TupleTrack(PyTupleObject *tuple)
     }
 }
 
+/* @obj.RefillPair: the items of a pair that only its owner holds, replaced
+ * as enum_next_value replaced them: the hash and the collector's links are
+ * reset before the old items close, since closing can run a finalizer. */
+void
+_PyRop_RefillPair(PyValue t, PyValue index, PyValue item)
+{
+    PyTupleObject *pair = (PyTupleObject *)PyValue_AsKnownObjectBorrow(PyValue_Borrow(t));
+    assert(Py_SIZE(pair) == 2);
+    PyValue old_index = pair->ob_item[0];
+    PyValue old_item = pair->ob_item[1];
+    pair->ob_item[0] = index;
+    pair->ob_item[1] = item;
+    _PyTuple_Recycle((PyObject *)pair);
+    PyValue_XCLOSE(old_index);
+    PyValue_XCLOSE(old_item);
+}
+
 PyObject *
 _PyTuple_FromArraySteal(PyObject *const *src, Py_ssize_t n)
 {

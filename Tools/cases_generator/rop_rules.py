@@ -4,9 +4,11 @@
 The emitter runs the rules on each instruction a builder emits
 (Python/trace_fold.c).  A `rule` declaration is one of two forms:
 
-- an engine rule, `rule NAME in PASS on SELECTOR [operands_only] c SYMBOL;`,
-  a C function with the rule signature that the table applies to the ops the
-  selector names (`pure`, `tests`, `any`, or one op);
+- an engine rule, `rule NAME in PASS on SELECTOR [operands_only] [true|false]
+  c SYMBOL;`, a C function with the rule signature that the table applies to
+  the ops the selector names (`pure`, `tests`, `any`, or one op).  `true` or
+  `false` states that, for a mandatory rule on one Bool op, the function
+  always answers that constant: the log compiler settles a branch on the op;
 - a pattern rule, `rule NAME in PASS PATTERN [when CONDS] => RESULT;`, a
   rewrite of one pure instruction: the pattern names the instruction's op and
   the ops that define its operands, the conditions are facts, constants and
@@ -242,6 +244,14 @@ def check_engine(c: Checker, rule: EngineRule) -> None:
                  f"{', '.join(SELECTORS)})")
     if not C_SYMBOL.fullmatch(rule.symbol):
         c.report(rule.span, rule.name, f"{rule.symbol} is not a C symbol")
+    if rule.constant is None:
+        return
+    entry = c.entries.get(rule.selector)
+    if entry is None or entry.cases != (Rep.BOOL,):
+        c.report(rule.span, rule.name, "a constant rule names one op with a Bool result")
+    if rule.pass_name != "mandatory":
+        c.report(rule.span, rule.name, "a constant rule is mandatory: a pass mask must not "
+                 "unsettle the branches that rely on it")
 
 
 def check(program: Program) -> tuple[Diagnostic, ...]:

@@ -5444,6 +5444,52 @@ _PyTraceB_obj_SlotStep(_PyTraceRef t, _PyTraceRef f, _PyTraceRef it, int64_t nca
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_SlotStep, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, it}};
 }
 
+typedef struct { _PyTraceRef t; } _PyTraceV_obj_PairIdle;
+static inline _PyTraceV_obj_PairIdle
+_PyTraceV_obj_PairIdle_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_obj_PairIdle, 1, 1);
+    return (_PyTraceV_obj_PairIdle){x[0]};
+}
+static inline _PyTraceV_obj_PairIdle
+_PyTraceV_obj_PairIdle_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_obj_PairIdle_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_obj_PairIdle
+_PyTraceV_obj_PairIdle_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_obj_PairIdle_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_obj_PairIdle(_PyTraceRef t)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_PairIdle, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {t}};
+}
+
+typedef struct { _PyTraceRef t; _PyTraceRef index; _PyTraceRef item; } _PyTraceV_obj_RefillPair;
+static inline _PyTraceV_obj_RefillPair
+_PyTraceV_obj_RefillPair_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_obj_RefillPair, 3, 3);
+    return (_PyTraceV_obj_RefillPair){x[0], x[1], x[2]};
+}
+static inline _PyTraceV_obj_RefillPair
+_PyTraceV_obj_RefillPair_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_obj_RefillPair_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_obj_RefillPair
+_PyTraceV_obj_RefillPair_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_obj_RefillPair_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_obj_RefillPair(_PyTraceRef t, _PyTraceRef index, _PyTraceRef item)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_RefillPair, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 3}, .args = {t, index, item}};
+}
+
 typedef struct { _PyTraceRef v; int64_t ncase; } _PyTraceV_obj_ValidateGenMethod;
 static inline _PyTraceV_obj_ValidateGenMethod
 _PyTraceV_obj_ValidateGenMethod_from(const _PyTraceIns *ins, const _PyTraceRef *x)

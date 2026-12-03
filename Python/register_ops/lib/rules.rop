@@ -48,6 +48,10 @@ rule untag_of_tag in fold
   val.UntagIndex(val.TagIndex(%i))
   => %i;
 
+// A trace builds the enumerate's pair and sinks it; it never recycles the
+// enumerate's own (obj.EnumerateListStep)
+rule no_pair_recycling in mandatory on obj.PairIdle operands_only false c _PyTraceRule_NoPairRecycling;
+
 // A pure instruction is the earlier one that computes the same
 rule cse in cse on any operands_only c _PyTraceRule_Cse;
 

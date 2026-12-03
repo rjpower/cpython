@@ -5848,11 +5848,33 @@ jit_unit(PyObject *self, PyObject *code_object)
 #endif
 }
 
+/* jit_heat(code): the warm-up events counted since the code's last compile
+ * attempt (with PYTHON_JIT_WARMUP at its maximum, every frame entry and
+ * backward transfer the code ran), or None for a code without an exec */
+static PyObject *
+jit_heat(PyObject *self, PyObject *code_object)
+{
+    if (!PyCode_Check(code_object)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+#ifdef _PY_JIT_SUPPORTED
+    _PyCodeExec *exec = ((PyCodeObject *)code_object)->_co_exec;
+    if (exec == NULL) {
+        Py_RETURN_NONE;
+    }
+    return Py_BuildValue("(II)", exec->jit_heat, exec->nwords);
+#else
+    Py_RETURN_NONE;
+#endif
+}
+
 /* Code objects compiled, compiles, words compiled and the driver's native
  * calls of units since startup, and with Py_STATS the frame switches made
  * in compiled code.  "handoffs": the evaluator's hand-offs into units;
  * "hot_bytes", "cold_bytes": the copies' bytes; "plt_holes": holes bound to
- * a PLT entry; "memory_in_use": the JIT region's live blocks. */
+ * a PLT entry; "memory_in_use": the JIT region's live blocks; "warmup":
+ * the warm-up in force (raised once the code budget is spent). */
 static PyObject *
 jit_stats(PyObject *self, PyObject *Py_UNUSED(args))
 {
@@ -5895,7 +5917,7 @@ jit_stats(PyObject *self, PyObject *Py_UNUSED(args))
     if (exits == NULL) {
         return NULL;
     }
-    PyObject *stats = Py_BuildValue("{sKsKsKsKsKsKsKsnsnsNsK}",
+    PyObject *stats = Py_BuildValue("{sKsKsKsKsKsKsKsnsnsNsKsI}",
         "codes", (unsigned long long)interp->ceval.jit_compiled_codes,
         "compiles", (unsigned long long)interp->ceval.jit_compiles,
         "words", (unsigned long long)interp->ceval.jit_compiled_words,
@@ -5906,7 +5928,8 @@ jit_stats(PyObject *self, PyObject *Py_UNUSED(args))
         "memory_in_use", (Py_ssize_t)in_use,
         "dead", dead,
         "exits", exits,
-        "declined", (unsigned long long)interp->ceval.jit_declined);
+        "declined", (unsigned long long)interp->ceval.jit_declined,
+        "warmup", interp->ceval.jit_warmup);
 #ifdef Py_STATS
     PyObject *switches = PyLong_FromUnsignedLongLong(interp->ceval.jit_switches);
     if (stats != NULL &&
@@ -6282,6 +6305,7 @@ static PyMethodDef module_functions[] = {
     {"jit_unit", jit_unit, METH_O},
     {"jit_compile", jit_compile, METH_O},
     {"jit_stats", jit_stats, METH_NOARGS},
+    {"jit_heat", jit_heat, METH_O},
     {"set_jit_warmup", set_jit_warmup, METH_O},
     {"test_frame_arena", test_frame_arena, METH_NOARGS},
     {"check_ir_retirement", _PyCFunction_CAST(check_ir_retirement),

@@ -1250,10 +1250,11 @@ class TestLineAndInstructionEvents(CheckEvents):
             expected_instructions = instructions[:]
             expected_lines = lines[:]
             # An INSTRUCTION event is per instruction of the register IR, at
-            # the offset of the stack instruction it stands for
+            # the offset of the stack instruction it stands for; the frame's
+            # Start word and its RESUME report none
             self.assertEqual(expected_instructions, [
                 inst.origin for inst in ir_dis.get_instructions(func)
-                if inst.family != "Resume"
+                if inst.family not in ("Start", "Resume")
             ])
             self.assertTrue(expected_lines)
             disable = True

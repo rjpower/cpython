@@ -444,14 +444,25 @@ _PyTraceReduce_PrepareWord(compiler *c)
     return 0;
 }
 
-/* An inlined callee's first word (its RESUME): its poll.  Its
- * instrumentation test is the trace's: a code that becomes observed unlinks
- * every trace that inlines it. */
+/* An inlined callee's Start word: the header that follows from its code,
+ * which the trace's push left (frame.StartImage).  The start's test of the
+ * entry RESUME is the trace's: the RESUME that the log shows next, if any,
+ * is the callee's poll.  Its entry RESUME, or the first word of a
+ * generator's frame that it enters: its poll.  Its instrumentation test is
+ * the trace's: a code that becomes observed unlinks every trace that
+ * inlines it. */
 int
 _PyTraceReduce_CalleeStart(compiler *c)
 {
     c->w.effect = 0;
     c->w.npending = 0;
+    if (_PyRop_Arms[c->w.entry->arm - ROP_FIRST_HANDLER].family == ROP_FAMILY_Start) {
+        /* The guard's exit resumes the frame at its Start word, which the
+         * interpreter runs: the header is written after it */
+        emit_node(c, _PyTraceB_frame_StartImage(c->act.frame), _PyTRACE_REP_NONE,
+                  _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        return failed(c) ? -1 : 0;
+    }
     uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->w.entry->word);
     emit_node(c, _PyTraceB_trace_PollGuard(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap);
     return 0;

@@ -221,11 +221,18 @@ assemble_emit_exception_table_entry(struct assembler *a, int start, int end,
     return SUCCESS;
 }
 
+/* Word 0 of every code: its Start word (py.Start, Python/register_ops/
+ * resume.rop), which no op of the CFG stands for.  A pushed frame runs it
+ * first; it goes on at the next word or, past the entry RESUME, at the one
+ * after (its entry, a distance of 1 in field A).  Its location is the first
+ * instruction's. */
+#define START_WORDS 1
+
 /* An entry per range of words with one handler and one recipe */
 static int
 assemble_exception_table(struct assembler *a, _PyRegCfg *cfg)
 {
-    int ioffset = 0;
+    int ioffset = START_WORDS;
     int handler = -1, recipe = 0;
     int start = -1;
     for (int i = 0; i < cfg->nops; i++) {
@@ -363,10 +370,18 @@ assemble_pcmap(struct assembler *a, _PyRegCfg *cfg)
         PyErr_NoMemory();
         return ERROR;
     }
+    a->a_pcmap[0] = 0;
     for (int i = 0; i < cfg->nops; i++) {
         _PyRegOp *op = &cfg->ops[i];
         for (int w = 0; w < op->nwords; w++) {
             a->a_pcmap[op->word + w] = (uint32_t)op->srcoff;
+        }
+    }
+    // The Start word's location is the first word's instruction
+    for (int i = 0; i < cfg->nops; i++) {
+        if (cfg->ops[i].nwords) {
+            a->a_pcmap[0] = (uint32_t)cfg->ops[i].srcoff;
+            break;
         }
     }
     return SUCCESS;
@@ -1139,7 +1154,7 @@ static int
 layout(struct assembler *a, _PyRegCfg *cfg)
 {
     for (;;) {
-        int word = 0;
+        int word = START_WORDS;
         for (int b = 0; b < cfg->nblocks; b++) {
             _PyRegBlock *blk = &cfg->blocks[b];
             blk->word = word;
@@ -1339,6 +1354,8 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
         return ERROR;
     }
     _PyIRWord *words = a->a_words;
+    assert(_PyIR_FormatOf(ROP_HANDLER_Start_Frame)->target == _PyIR_LOC_A);
+    words[0] = IR_WORD(ROP_HANDLER_Start_Frame, 1, 0, 0, 0);
     for (int b = 0; b < cfg->nblocks; b++) {
         _PyRegBlock *blk = &cfg->blocks[b];
         for (int i = blk->start; i < blk->end; i++) {

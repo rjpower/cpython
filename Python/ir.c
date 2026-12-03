@@ -458,8 +458,9 @@ _PyCode_OffsetWord(PyCodeObject *co, int offset)
 {
     const _PyCodeIR *ir = _PyCode_IR(co);
     uint32_t unit = (uint32_t)offset / sizeof(_Py_CODEUNIT);
-    // The first word whose instruction is at or after the unit
-    uint32_t lo = 0, hi = ir->nwords;
+    // The first word whose instruction is at or after the unit, past the
+    // Start word, which shares the first instruction's location
+    uint32_t lo = (uint32_t)_PyIR_StartWords(ir->words), hi = ir->nwords;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
         if (ir->pcmap[mid] < unit) {

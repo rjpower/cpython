@@ -344,7 +344,8 @@ _PyEval_SwitchesLoop(_PyInterpreterFrame *frame, int observing)
     if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         return false;
     }
-    if (_PyCode_IsObserved(_PyFrame_GetCode(frame))) {
+    /* The exec's code: the frame may be unstarted */
+    if (_PyCode_IsObserved(_PyFrame_Exec(frame)->code)) {
         return !observing;
     }
 #if _Py_TRACE_RECORDING

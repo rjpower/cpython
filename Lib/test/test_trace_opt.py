@@ -671,6 +671,11 @@ class SnapshotSharingTests(unittest.TestCase):
         for d in ins[guard + 4:]:
             d["args"] = tuple(a + 3 if a > guard else a for a in d.get("args", ()))
         ins[phi]["args"] = (ins[phi]["args"][0], ins[phi]["args"][1] + 3)
+        # The snapshots name the moved rows too (the backedge's names the
+        # increment), which a forced exit restores
+        for s in snaps:
+            s["homes"] = [(slot, ref + 3 if ref > guard else ref)
+                          for slot, ref in s.get("homes", ())]
         snaps.append(dict(snaps[ins[guard]["snap"]]))
         out = optimize(ins, snaps, kernel=False)
         self.assertIsNone(out["verify_after"], out)

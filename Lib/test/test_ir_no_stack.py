@@ -99,6 +99,7 @@ ALLOWED: tuple[Allowed, ...] = (
 # Families that no translator rule emits: code that is not translated holds them
 NOT_TRANSLATED = {
     "Completion": "the static completion word is in no translated code",
+    "Start": "the assembler writes it at word 0; no stack instruction stands for it",
 }
 
 

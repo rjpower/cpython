@@ -193,3 +193,55 @@ arm py.Resume.Observed split observes gates
 ^EventFailed(%ee: Err):
   cf.Raise py.Resume.EventFailed, %ee
 }
+
+// Start, word 0 of every code that the translator lowers.  The assembler
+// writes it; no source instruction stands for it, and its location is the
+// code's first instruction's.  A frame that an arm links and enters
+// (frame.Enter) runs it first: the caller wrote the frame's links, its
+// function, its code, its globals and its words, and the start writes the
+// rest of the header, which follows from the code (frame.StartImage).  A frame at word
+// 0 is unstarted; one that C builds whole (_PyFrame_Initialize: the C
+// entry, a generator, a frame object) starts past it.  The start then goes
+// on past the entry RESUME, its entry, when that word would do nothing,
+// which the frame start skipped before (_PyRop_StartSkips,
+// Python/ceval_macros.h), else at the next word.
+family py.Start(entry: NearHead)
+  exits(next, jump);
+
+// The header fields of a frame at its Start word that follow from its code:
+// the return fields, the constant image and the free variables.  The caller
+// wrote the rest.
+extern frame.StartImage(%f: Frame)
+  -> Unit
+  effects(writes(Frame.return_slot, Frame.return_pc, Frame.disturbed, Frame.slots))
+  c _PyRop_StartImage as unit inline
+  evidence(
+    review: "P4. pycore_interpframe.h _PyFrame_InitImage and _PyFrame_CopyFreeVars, which"
+            "_PyFrame_InitializeExec ran in the caller before; the exec is the frame's words'.",
+    contract: "Writes the frame's header and its constant and free-variable slots only. No"
+              "memory, no failure.");
+
+// Whether the start goes on past the entry RESUME, the word at %h: a
+// Resume.Poll whose instrumentation is current, with nothing pending
+extern frame.StartSkips(%t: Thread, %f: Frame, %h: Head)
+  -> Bool
+  effects(reads)
+  c _PyRop_StartSkips as bool
+  evidence(
+    review: "RS. The frame start's ROP_ENTER_GATE, which tested the word at instr_ptr.",
+    contract: "Loads and compares: no failure, no callback.");
+
+arm py.Start.Frame inline
+  effects(reads, writes(Frame.return_slot, Frame.return_pc, Frame.disturbed, Frame.slots))
+  feedback()
+  exits(next, jump)
+{
+^entry:
+  frame.StartImage %frame : Unit
+  %skips = frame.StartSkips %thread, %frame, %next_head : Bool
+  cf.Branch %skips -> ^Entry, ^Resume
+^Entry:
+  cf.Exit jump(%entry)
+^Resume:
+  cf.Exit next
+}

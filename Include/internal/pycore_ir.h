@@ -387,6 +387,24 @@ static inline int _PyIR_WordLength(_PyIRWord word);
 
 #include "pycore_ir_metadata.h"
 
+/* Whether word is a Start word (py.Start), word 0 of every code that the
+ * translator lowers: a frame at it is unstarted, and running it writes the
+ * header that follows from the code (Python/register_ops/resume.rop) */
+static inline bool
+_PyIR_IsStartWord(_PyIRWord word)
+{
+    return _PyIR_HandlerFamily[IR_HANDLER(word)] == IR_FAMILY_Start;
+}
+
+/* The words before the first that a frame runs when C builds it whole
+ * (_PyFrame_InitializeExec): its Start word, if words have one (the static
+ * words of the trampolines have none) */
+static inline int
+_PyIR_StartWords(const _PyIRWord *words)
+{
+    return _PyIR_IsStartWord(words[0]);
+}
+
 /* The signed distance in words from the next word that a word of a FORWARD
  * format holds.  The legacy formats keep it in D; a register instruction
  * keeps its target where its family's encoding puts it (fmt->target). */
@@ -394,6 +412,10 @@ static inline int
 _PyIR_FormatDistance(const _PyIRFormat *fmt, _PyIRWord word)
 {
     switch (fmt->target) {
+        case _PyIR_LOC_A:
+            return (int)(IR_A(word) ^ 0x800) - 0x800;
+        case _PyIR_LOC_B:
+            return (int)(IR_B(word) ^ 0x800) - 0x800;
         case _PyIR_LOC_C:
             return (int)(IR_C(word) ^ 0x800) - 0x800;
         case _PyIR_LOC_AB:

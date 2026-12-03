@@ -210,6 +210,7 @@ int
 _PyTraceLoop_Walk(compiler *c)
 {
     const _PyTraceLog *log = c->log;
+    c->w.started = 0;
     for (c->w.k = 0; c->w.k < log->nentries; c->w.k = c->w.knext) {
         c->w.entry = &log->entries[c->w.k];
         c->w.knext = c->w.k + 1;
@@ -224,14 +225,21 @@ _PyTraceLoop_Walk(compiler *c)
         }
         int block;
         c->w.inlining = 0;
-        if (c->act.depth > 0 && c->w.entry->event == _PyTrace_EVENT_ENTER &&
-            _PyRop_Arms[c->w.entry->arm - ROP_FIRST_HANDLER].family == ROP_FAMILY_Resume) {
+        int family = _PyRop_Arms[c->w.entry->arm - ROP_FIRST_HANDLER].family;
+        int started = c->w.started;
+        c->w.started = 0;
+        if (c->act.depth > 0 &&
+            (family == ROP_FAMILY_Start ||
+             (family == ROP_FAMILY_Resume &&
+              (c->w.entry->event == _PyTrace_EVENT_ENTER || started)))) {
             c->w.tpl = template_of(c->w.entry->arm);
             c->ir->loc = LOC(c->w.k, c->w.tpl, 0);
-            /* An inlined callee's RESUME */
+            /* An inlined callee's Start word, or its entry RESUME, which
+             * follows the Start word unless the start skipped it */
             if (c->rules->callee_start(c) < 0 || failed(c)) {
                 return -1;
             }
+            c->w.started = family == ROP_FAMILY_Start;
             continue;
         }
         c->w.tpl = _PyTraceReduce_EntryTemplate(c, &block);

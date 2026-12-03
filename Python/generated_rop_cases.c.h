@@ -19174,7 +19174,7 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     push_exact4_first = ((_PyFbCallee *)(push_exact4_ce))->first;
     push_exact4_count = ((_PyFbCallee *)(push_exact4_ce))->operands;
     _PyRop_TakeRange(frame, this_instr, (int)(push_exact4_first), (int)(push_exact4_count), &((_PyInterpreterFrame *)(push_exact4_c))->base[0]);
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.FrameExecInit", _PyRop_FrameExecInit(push_exact4_c, push_exact4_ce));
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushHead", _PyRop_PushHead(push_exact4_c, push_exact4_ce));
     c = push_exact4_c;
     enter_slot = (uint16_t)IR_A(ir_word);
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
@@ -19426,7 +19426,7 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     push_bound_exact5_first = ((_PyFbCallee *)(push_bound_exact5_ce))->first;
     push_bound_exact5_count = ((_PyFbCallee *)(push_bound_exact5_ce))->operands;
     _PyRop_TakeRange(frame, this_instr, (int)(push_bound_exact5_first), (int)(push_bound_exact5_count), &((_PyInterpreterFrame *)(push_bound_exact5_c))->base[1]);
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.FrameExecInit", _PyRop_FrameExecInit(push_bound_exact5_c, push_bound_exact5_ce));
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushHead", _PyRop_PushHead(push_bound_exact5_c, push_bound_exact5_ce));
     c = push_bound_exact5_c;
     enter_slot = (uint16_t)IR_A(ir_word);
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
@@ -40694,6 +40694,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             IR_OUTLINE_GOTO(Cold_Resume_Observed_events_pending1_Pending);
             rop_Resume_Observed_EventFailed:
             PROCESS_ERROR_AT(RAISE, 161, this_instr);
+        }
+
+        TARGET(Start_Frame) {
+            // Start.Frame (inline)
+            int opcode = ROP_HANDLER_Start_Frame;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_Start_Frame);
+            bool skips;
+            IR_PUBLISH_IP();
+            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.StartImage", _PyRop_StartImage(frame));
+            skips = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.StartSkips", _PyRop_StartSkips(tstate, frame, next_instr));
+            if (skips) {
+                goto rop_Start_Frame_Entry;
+            }
+            goto rop_Start_Frame_Resume;
+            rop_Start_Frame_Entry:
+            IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 36), 52)));
+            rop_Start_Frame_Resume:
+            DISPATCH();
         }
 
         TARGET(Awaitable_Await) {

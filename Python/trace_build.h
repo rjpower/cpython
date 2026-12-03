@@ -104,6 +104,7 @@ typedef struct {
     int completing;
     _PyTraceRef complete_value;
     int complete_slot;
+    int started;            // the word before was an inlined callee's Start word
     int cur_block, cur_op;  // the template op being expanded
     /* The out slot of the op being expanded (_PyTraceOpInfo.out_size),
      * where its copy writes a case's second payload word */
@@ -156,8 +157,9 @@ typedef struct {
 } loop_state;
 
 /* What a walk of the log does where the root frame's slot has no value yet,
- * at a backedge word, and at an inlined callee's first word: the emission's
- * rules (trace_loop.c) or the carry analysis's (trace_carry.c) */
+ * at a backedge word, and at an inlined callee's Start word and entry
+ * RESUME: the emission's rules (trace_loop.c) or the carry analysis's
+ * (trace_carry.c) */
 typedef struct {
     _PyTraceRef (*root_read)(compiler *c, int slot, int tag);
     int (*backedge)(compiler *c, int last);

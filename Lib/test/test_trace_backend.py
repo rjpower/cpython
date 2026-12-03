@@ -2111,7 +2111,10 @@ class ModeTests(unittest.TestCase):
             for n in range(2, 40):
                 ins, snaps, head, jump = m.loop_trace([])
                 t = c.trace_compile(ins, snaps, m.h.__code__, head)
-                assert c.trace_run(t, m.h, jump, (n, None, 1.0))[0] == (n, None)
+                # The first run's countdown follows from the anchor's word
+                # index; the later runs' from the exits' PRNG
+                for _ in range(3):
+                    assert c.trace_run(t, m.h, jump, (n, None, 1.0))[0] == (n, None)
                 exits = c.trace_code_info(t)["exits"]
                 seen.update(k for k, v in enumerate(exits) if v)
             print(c.trace_stress_mode(), sorted(seen))

@@ -126,20 +126,20 @@ macro frame.RecursionBudget(%t: Thread, %f: Frame)
   cf.Exit %enough
 }
 
-// The header fields of a frame that follow from its function and code,
-// with the constant image and the free variables: everything but the
-// links, the function and the arguments, which the macro sets
-extern frame.FrameExecInit(%c: NewFrame, %ce: Obj<Callee>)
+// The header fields of a new frame that its start reads, beside the links,
+// the function and the arguments, which the macro sets: the function's
+// globals and the code's words, with the frame at word 0, its Start word
+// (py.Start, which writes the rest of the header)
+extern frame.PushHead(%c: NewFrame, %ce: Obj<Callee>)
   -> Unit
-  effects(writes(Frame.executable, Frame.globals))
+  effects(writes(Frame.globals, Frame.executable))
   borrows(c)
-  inits(Frame.executable, Frame.globals)
-  c _PyRop_FrameExecInit as unit inline
+  inits(Frame.globals, Frame.executable)
+  c _PyRop_PushHead as unit inline
   evidence(
-    review: "P4. pycore_interpframe.h _PyFrame_InitializeExec and _PyFrame_CopyFreeVars, as"
-            "_PyFrame_PushKnownUnchecked ran them; the entry's exec is the code's.",
-    contract: "Writes the new frame only; the code is borrowed from the function. No memory, no"
-              "failure.");
+    review: "P4. pycore_interpframe.h _PyFrame_InitializeUnstarted, as _PyFrame_PushUnchecked"
+            "runs it; the entry's exec is the code's.",
+    contract: "Writes the new frame only. No memory, no failure.");
 
 // The child frame of an exact call (_INIT_CALL_PY_EXACT_ARGS): the
 // function and the arguments move to it (a temporary moves, a local is
@@ -171,7 +171,7 @@ macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   %first = obj.LoadField %ce, Callee.first : U8
   %count = obj.LoadField %ce, Callee.operands : U16
   own.TakeRange %c, Frame.slots[0], a[%first], %count
-  frame.FrameExecInit %c, %ce : Unit
+  frame.PushHead %c, %ce : Unit
   cf.Exit %c
 }
 
@@ -275,7 +275,7 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
   %first = obj.LoadField %ce, Callee.first : U8
   %count = obj.LoadField %ce, Callee.operands : U16
   own.TakeRange %c, Frame.slots[1], a[%first], %count
-  frame.FrameExecInit %c, %ce : Unit
+  frame.PushHead %c, %ce : Unit
   cf.Exit %c
 }
 

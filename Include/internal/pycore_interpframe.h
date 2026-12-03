@@ -25,12 +25,15 @@ static inline PyCodeObject *_PyFrame_GetCode(_PyInterpreterFrame *f) {
 
 /* The executing copy of the code of f, which f->instr_ptr points into.  Its
  * words follow it in memory (make_exec()), so it is found
- * from the frame's own pointer to them, without the code. */
+ * from the frame's own pointer to them, without the code: an unstarted
+ * frame, at its Start word, has no code yet (_PyRop_StartImage). */
 static inline _PyCodeExec *
 _PyFrame_Exec(_PyInterpreterFrame *f)
 {
     _PyCodeExec *exec = (_PyCodeExec *)f->ir_words - 1;
-    assert(exec == _PyFrame_GetCode(f)->_co_exec && exec->words == f->ir_words);
+    assert(exec->words == f->ir_words);
+    assert(_PyIR_IsStartWord(*f->instr_ptr) ||
+           exec == _PyFrame_GetCode(f)->_co_exec);
     return exec;
 }
 
@@ -499,27 +502,22 @@ _PyFrame_ZeroConstSlots(PyValue *dst, int n)
     }
 }
 
-/* The header fields of a frame that follow from its code and executing
- * copy, and the constant image: all but the links, the function's fields
- * and the locals (the register op frame.PushExact sets those itself) */
+/* The header fields of a frame that follow from its code, with the constant
+ * image: what a pushed frame's Start word writes (_PyRop_StartImage), and
+ * _PyFrame_InitializeExec with the rest.  The return head is the frame's
+ * word, which the push or the initializer set.  The code and the ownership
+ * bits are the push's: the frame is current before it starts, and code that
+ * runs then (a release's finalizer) may walk it or assign __code__, which
+ * makes the unstarted frame own its code (_PyFrame_OwnCodeOfFunction). */
 static inline Py_ALWAYS_INLINE void
-_PyFrame_InitializeExecFields(_PyInterpreterFrame *frame, PyCodeObject *code,
-                              const _PyCodeExec *exec)
+_PyFrame_InitImage(_PyInterpreterFrame *frame, PyCodeObject *code,
+                   const _PyCodeExec *exec)
 {
-    // Borrowed from the function: an owner other than the thread counts it
-    frame->f_executable = code;
-    _PyFrame_InitIRInstrPtrExec(frame, exec);
+    assert(frame->f_executable == code);
+    (void)code;
     frame->return_pc = frame->instr_ptr;
     frame->return_slot = 0;
-    frame->pending_kwargs = IR_NO_DST;
-    frame->owner = FRAME_OWNED_BY_THREAD;
-    frame->visited = 0;
-    frame->cold = 0;
-    frame->owns_code = 0;
     frame->disturbed = 0;
-#ifdef Py_DEBUG
-    frame->lltrace = 0;
-#endif
 
     // The constant slots, which are NULL: copy the image
     if (exec->nconst) {
@@ -528,7 +526,33 @@ _PyFrame_InitializeExecFields(_PyInterpreterFrame *frame, PyCodeObject *code,
     }
 }
 
-/* _PyFrame_Initialize() given exec, code's executing copy. */
+/* The header fields that a push writes besides the links and the function:
+ * the globals, the code, the owner and the ownership bits (the frame is
+ * current, and may be walked, before it starts), the frame's words with the
+ * frame at word 0, unstarted, and the fields that a binder may write before
+ * the start (pending_kwargs) or that the frame's first dispatch sets
+ * (lltrace) */
+static inline Py_ALWAYS_INLINE void
+_PyFrame_InitPushHead(_PyInterpreterFrame *frame, PyFunctionObject *func,
+                      const _PyCodeExec *exec)
+{
+    frame->f_globals = func->func_globals;
+    // Borrowed from the function unless the frame comes to own it: an owner
+    // other than the thread counts it
+    frame->f_executable = exec->code;
+    frame->owner = FRAME_OWNED_BY_THREAD;
+    _PyFrame_InitIRInstrPtrExec(frame, exec);
+    frame->pending_kwargs = IR_NO_DST;
+    frame->visited = 0;
+    frame->cold = 0;
+    frame->owns_code = 0;
+#ifdef Py_DEBUG
+    frame->lltrace = 0;
+#endif
+}
+
+/* _PyFrame_Initialize() given exec, code's executing copy: the whole
+ * header, with the frame past its Start word (_PyIR_StartWords) */
 static inline Py_ALWAYS_INLINE void
 _PyFrame_InitializeExec(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
@@ -543,11 +567,12 @@ _PyFrame_InitializeExec(
     frame->base = base;
     PyFunctionObject *func_obj = _PyValue_FunctionOwnerSteal(func);
     frame->f_funcobj = func_obj;
-    frame->f_globals = func_obj->func_globals;
     frame->f_locals = locals;
     frame->frame_obj = NULL;
     (void)tstate;
-    _PyFrame_InitializeExecFields(frame, code, exec);
+    _PyFrame_InitPushHead(frame, func_obj, exec);
+    frame->instr_ptr = exec->words + _PyIR_StartWords(exec->words);
+    _PyFrame_InitImage(frame, code, exec);
 }
 
 /* Consumes func and locals. The caller supplies initialized value storage. */
@@ -954,7 +979,9 @@ _PyThreadState_PopFrame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 }
 
 /* Pushes a frame without checking for space, at the top of the value stack:
- * the child of a call never shares the slots of its caller.
+ * the child of a call never shares the slots of its caller.  The frame is
+ * unstarted, at its Start word, which writes the rest of its header when an
+ * arm enters it (py.Start).
  * Must be guarded by _PyThreadState_HasStackSpace()
  * Consumes reference to func. */
 static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
@@ -967,9 +994,15 @@ _PyFrame_PushUnchecked(PyThreadState *tstate, PyValue func, _PyInterpreterFrame 
     PyCodeObject *code = (PyCodeObject *)func_obj->func_code;
     _PyInterpreterFrame *new_frame = _PyThreadState_PushFrameUnchecked(
         tstate, _PyFrame_NumSlotsForCodeObject(code));
-    _PyFrame_Initialize(tstate, new_frame, func, NULL, code,
-                        new_frame->base, previous);
-    _PyFrame_CopyFreeVars(new_frame, code);
+    const _PyCodeExec *exec =
+        (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
+    assert(exec != NULL);
+    new_frame->previous = previous;
+    new_frame->depth = previous->depth + 1;
+    new_frame->f_funcobj = _PyValue_FunctionOwnerSteal(func);
+    new_frame->f_locals = NULL;
+    new_frame->frame_obj = NULL;
+    _PyFrame_InitPushHead(new_frame, func_obj, exec);
     return new_frame;
 }
 

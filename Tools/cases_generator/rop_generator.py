@@ -824,6 +824,10 @@ def arm_transfer(exits: set[str], ninputs: int, family: str, touches_homes: bool
     # BranchNone tests its value and retires it on both edges
     if family == "BranchNone":
         return "_PyIR_TRANSFER_RETIRE"
+    # Start writes the frame's image, the constant and free-variable slots
+    # below the temporaries: every temporary stays as it was
+    if family == "Start" and normal <= {"next", "jump"}:
+        return "_PyIR_TRANSFER_PRESERVE"
     return "_PyIR_TRANSFER_UNKNOWN"
 
 

@@ -64,12 +64,13 @@ typedef enum {
 /* The fourth abort of a loop blacklists it, as the fourth failed side
  * recording blacklists an exit */
 #define _PyTRACE_MAX_ABORTS     4
-/* In the default mode, the second abort in a row of a loop at a call or a
- * return blacklists it until its code is re-specialised (a new baseline
- * unit): a recording that reaches a call into Python it cannot inline, or the
- * end of its function, will do so again, and each costs the observing
- * evaluator for a whole iteration. */
-#define _PyTRACE_MAX_CALL_ABORTS 2
+/* In the default mode, the second abort in a row of a loop at a return
+ * blacklists it until its code is re-specialised (a new baseline unit): a
+ * loop that ends before it reaches its header again will do so again, and
+ * each recording costs the observing evaluator for a whole iteration.  The
+ * causes that repeat, and how, are declared in one table
+ * (trace_manager.c, abort_rules). */
+#define _PyTRACE_MAX_RETURN_ABORTS 2
 /* Side traces of one root, and the depth of a side trace below its root */
 #define _PyTRACE_MAX_SIDES      100
 #define _PyTRACE_MAX_SIDE_DEPTH 8
@@ -128,7 +129,6 @@ typedef enum {
     _PyTrace_ABORT_REFUSED,     /* the log compiler refused the closed log */
     _PyTrace_ABORT_BACKEND,     /* the backend did not compile its trace */
     _PyTrace_ABORT_FRAME,       /* the trace's frame is over a page (OverflowError) */
-    _PyTrace_ABORT_CALL,        /* default mode: a call into Python code (§6.10) */
     _PyTrace_ABORT_THRASH,      /* default mode: the loop's tree exits more than it iterates */
     _PyTrace_STATUS_COUNT,
 } _PyTraceStatus;
@@ -190,7 +190,7 @@ typedef struct _PyTraceEntry {
     uint32_t word;                  // the backedge word
     uint8_t state;                  // _PyTraceState
     uint8_t aborts;
-    uint8_t call_aborts;            // the aborts in a row at a call or a return
+    uint8_t return_aborts;          // the aborts in a row at a return
     uint8_t retired;                // the times the thrash rule has unlinked its tree
     uint8_t linked;                 // the copy's jump goes to trace
     int32_t threshold;              // what the slot is armed with
@@ -346,6 +346,8 @@ PyAPI_FUNC(void) _PyTrace_SideInstall(PyInterpreterState *interp,
 #define _PyTrace_CASES 4
 #define _PyTrace_MAX_DEPTH 8
 #define _PyTrace_MAX_CODES 16
+/* The callee records of a log (_PyTraceLog.callees) */
+#define _PyTrace_MAX_CALLEES 16
 /* The code of a residual entry whose callee the full table does not hold */
 #define _PyTrace_NO_CODE 255
 /* The homes whose kinds a side log's entry facts give */
@@ -400,6 +402,11 @@ typedef struct {
     uint8_t ncases;
     uint8_t missed;             /* the installed arm missed (JUMP_TO_PREDICTED)
                                    and arm, the generic arm, ran the word */
+    uint8_t callee;             /* 1 + the index in the log's callees of the
+                                   record that stands for the feedback entry
+                                   of a generic call word whose log entered
+                                   its callee (arm is then the exact arm that
+                                   the record describes), else 0 */
     uint8_t cases[_PyTrace_CASES];  /* the case trail (IR_LOG_CASE), in order */
     _PyTraceFact facts[_PyTrace_FACTS];
 } _PyTraceLogEntry;
@@ -440,8 +447,20 @@ typedef struct _PyTraceLog {
         uint8_t kind;
     } kinds[_PyTrace_MAX_KINDS];
     _PyTraceCode codes[_PyTrace_MAX_CODES];
+    /* The feedback entries that the generic call words with a callee record
+     * stand on (_PyTraceLogEntry.callee): what the call's classification
+     * (call.ClassifyLogged) made of the callee the word entered */
+    int ncallees;
+    _PyFbCall callees[_PyTrace_MAX_CALLEES];
     _PyTraceLogEntry entries[_PyTrace_MAX_ENTRIES];
 } _PyTraceLog;
+
+/* The exact arm that the generic call word (arm) at word of frame stands for
+ * when it enters a callee that the log compiler can inline, with the feedback
+ * entry that describes the callee in *entry, or 0 (Python/trace_reduce.c;
+ * pure: it only fills *entry) */
+extern uint16_t _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame,
+                                        const _PyInstr *word, _PyFbCall *entry);
 
 /* Arm a loop recording that closes at header in frame, for the current
  * activation; backedge is the word of the manager's entry that asks.  0 when armed; -1 when refused (the thread records, the code
@@ -689,6 +708,9 @@ typedef struct _PyCompiledTrace {
     _PyJitUnwindEntry unwind;
     PyCodeObject *root;     // borrowed
     PyCodeObject **inlined; // strong: the codes it inlines (in the block)
+    _PyFbCall *callees;     // the entries of its observed callees, which its code reads
+                            // (_PyTraceZone_AllocOwned); the codes in inlined own what
+                            // they name.  Freed with the trace.
     uint32_t ninlined;
     uint32_t anchor;        // the word it starts at: a loop's header, a side
                             // trace's first word

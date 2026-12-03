@@ -12,6 +12,7 @@ extern "C" {
 #include <stdbool.h>
 #include <stdint.h>
 #include "pycore_structs.h"         // _PyIRWord
+#include "pycore_feedback.h"        // _PyFbCall
 #include "pycore_trace_ops.h"       // _PyTraceOpId, _PyTraceFieldId
 #include "pycore_trace_zone.h"      // _PyTraceZone
 
@@ -690,6 +691,14 @@ typedef struct _PyTraceIR {
      * compiled trace holds the others, the codes it inlines) */
     void **codes;
     uint32_t ncodes, codes_cap;
+    /* The feedback entries that the calls of observed callees stand on
+     * (_PyTraceReduce, the log's callee records): the constants of the trace
+     * point into them, and they are read when it runs.  A block of the zone's
+     * that the compiled trace takes (_PyTraceZone_AllocOwned); the code of
+     * each callee owns the executing copy that a record names, and the trace
+     * holds that code (ir->codes) */
+    _PyFbCall *callees;
+    uint32_t ncallees;
     /* Each instruction's location, ir->loc when it was emitted: what the
      * builder makes of it is its own (the log compiler's entry and macro
      * instance, for its dumps); 0 by default */

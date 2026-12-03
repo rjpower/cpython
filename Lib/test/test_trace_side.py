@@ -128,6 +128,45 @@ class SideTraceTests(unittest.TestCase):
         self.assertLessEqual(d["exits_to_copy"], 1)
         self.assertEqual(d["sides_installed"], 0)
 
+    def test_polymorphic_receiver_grows_a_side_trace_with_its_callee(self):
+        # One call site, two classes.  The root trace inlines the first
+        # class's method behind a guard on its version; the other class
+        # exits there, and the side trace that grows inlines that class's
+        # method, from its own record of the callee
+        got = run("""
+            class A:
+                def f(self, x):
+                    return x + 1
+            class B:
+                def f(self, x):
+                    return x + 2
+            def poly(seq):
+                s = 0
+                for o in seq:
+                    s = o.f(s)
+                return s
+            seq_a = [A()] * 1000
+            seq_b = [B()] * 1000
+            for _ in range(3):
+                assert poly(seq_a) == 1000
+            before_tree = len(tree_of(poly))
+            for _ in range(3):
+                assert poly(seq_b) == 2000
+            s = stats()
+            result = poly(seq_b)
+            d = delta(s)
+            tree = tree_of(poly)
+            print((before_tree, result, d["exits_linked"], [tr["depth"] for tr in tree]))
+        """)
+        before, result, linked, depths = got
+        self.assertEqual(before, 1)
+        self.assertEqual(result, 2000)
+        # The receiver's type guard and the callee's version guard each
+        # leave the trace: a chain of side traces, each linked on
+        self.assertEqual(depths[0], 0)
+        self.assertIn(1, depths)
+        self.assertGreaterEqual(linked, 990)
+
     def test_alternating_branch(self):
         got = run("""
             def flip(n):

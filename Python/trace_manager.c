@@ -345,13 +345,30 @@ penalised(_PyTraceManager *mgr, int32_t threshold)
     return t > INT32_MAX / 2 ? INT32_MAX / 2 : (int32_t)t;
 }
 
-/* The default mode's causes that blacklist at the first abort: every
- * attempt would end the same way (a generator) */
-static int
-at_first(const _PyTraceManager *mgr, _PyTraceStatus cause)
-{
-    return mgr->mode == _PyTRACE_ON && cause == _PyTrace_ABORT_GENERATOR;
-}
+/* What an abort of each cause says about the loop in the default mode, in
+ * one place.  Every abort counts toward _PyTRACE_MAX_ABORTS; a cause may
+ * also be a streak (the aborts of that cause in a row, which any other cause
+ * or a compile resets) or blacklist at the first.
+ *
+ * A call never aborts a recording: an exact call, a call of a callee that
+ * the log's classification admits and a bound method of either are inlined,
+ * and every other call is opaque (its callee runs unrecorded and the trace
+ * calls it residually).  What remains repeats only when the loop's shape
+ * does:
+ * - generator: every attempt meets the generator frame again, and leaves
+ *   the frames in the observing evaluator (nqueens: 22 aborts, 1.03 times
+ *   the instructions of tracing off);
+ * - return: the loop ends before its header is reached again (a loop of a
+ *   few iterations), as it will on the next recording. */
+typedef struct {
+    uint8_t at_first;           // the first abort blacklists
+    uint8_t streak;             // the aborts of this cause in a row that blacklist (0: none)
+} abort_rule;
+
+static const abort_rule abort_rules[_PyTrace_STATUS_COUNT] = {
+    [_PyTrace_ABORT_GENERATOR] = {.at_first = 1},
+    [_PyTrace_ABORT_RETURN] = {.streak = _PyTRACE_MAX_RETURN_ABORTS},
+};
 
 void
 _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
@@ -364,17 +381,12 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
     if (residual != NULL) {
         residual->trace_flags |= _PyTRACE_F_RESIDUAL;
     }
-    /* A recording that meets a generator frame leaves it, and the frames
-     * that resumed it, in the observing evaluator until the generator
-     * yields to a consumer outside the recording (_PyEval_SwitchesLoop()),
-     * so every attempt is dear (nqueens: 22 aborts, 1.03 times the
-     * instructions of tracing off) and the next meets it too: the loop
-     * is blacklisted at the first. */
-    entry->aborts += at_first(mgr, cause) ? _PyTRACE_MAX_ABORTS : 1;
-    entry->call_aborts = cause == _PyTrace_ABORT_CALL || cause == _PyTrace_ABORT_RETURN
-                         ? entry->call_aborts + 1 : 0;
+    int on = mgr->mode == _PyTRACE_ON;
+    const abort_rule *rule = &abort_rules[cause];
+    entry->aborts += on && rule->at_first ? _PyTRACE_MAX_ABORTS : 1;
+    entry->return_aborts = rule->streak ? entry->return_aborts + 1 : 0;
     if (entry->aborts >= _PyTRACE_MAX_ABORTS ||
-        (mgr->mode == _PyTRACE_ON && entry->call_aborts >= _PyTRACE_MAX_CALL_ABORTS)) {
+        (on && rule->streak && entry->return_aborts >= rule->streak)) {
         /* The jump is already the plain one: no trace was linked */
         entry->state = _PyTRACE_BLACKLISTED;
     }
@@ -413,7 +425,7 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
     trace->nsides = 0;
     trace->depth = 0;
     entry->tree++;
-    entry->call_aborts = 0;
+    entry->return_aborts = 0;
     arm_exits(manager_of(interp), (_PyCompiledTrace *)trace);
     entry->trace = trace;
     entry->state = _PyTRACE_COMPILED;
@@ -593,7 +605,8 @@ _PyTrace_SideAbort(PyInterpreterState *interp, _PyCompiledTrace *parent, uint32_
     mgr->aborts[cause]++;
     _PyTraceExitInfo *info = &parent->exits[exit];
     /* A generator ends the exit's recordings at the first, as a loop's */
-    info->side_aborts = at_first(mgr, cause) ? _PyTRACE_MAX_ABORTS : info->side_aborts + 1;
+    info->side_aborts = mgr->mode == _PyTRACE_ON && abort_rules[cause].at_first
+                        ? _PyTRACE_MAX_ABORTS : info->side_aborts + 1;
     if (info->side_aborts >= _PyTRACE_MAX_ABORTS) {
         /* Blacklisted: the exit goes to the copy from now on */
         info->side_count = 0;
@@ -694,10 +707,10 @@ _PyTrace_UnitPublished(PyInterpreterState *interp, _PyCodeExec *exec,
         }
         assert(!entry->linked);
         if (entry->state == _PyTRACE_BLACKLISTED &&
-            entry->call_aborts >= _PyTRACE_MAX_CALL_ABORTS && entry->aborts < _PyTRACE_MAX_ABORTS) {
+            entry->return_aborts >= _PyTRACE_MAX_RETURN_ABORTS && entry->aborts < _PyTRACE_MAX_ABORTS) {
             /* The code was re-specialised: its calls and returns may differ */
             entry->state = _PyTRACE_COUNTING;
-            entry->call_aborts = 0;
+            entry->return_aborts = 0;
             entry->aborts = 0;
         }
         entry->site = sites[i];

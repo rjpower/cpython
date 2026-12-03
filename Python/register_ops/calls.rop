@@ -524,6 +524,26 @@ extern call.Classify(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
               "runs."
               "Writes: the site's entry (memset, func_version, type_version, plan, callee), the callee type's version tag, the type's cached __init__ (_PyType_CacheInitForSpecialization), a function version and the lowering of the callee's code (prepare_function_exec).");
 
+// The path log's classification of the callee a generic call word is about
+// to enter (Python/trace_record.c): the exact cases of call.Classify, answered
+// without its effects.  The recorder runs it before the word, on its own
+// scratch entry, so it writes nothing the program can see: not the site's
+// entry, no version, no cache; it lowers no code (a callee without its
+// executing copy is `other`) and runs no Python.  The row declares `reads`
+// and writes to CallEntry.* only, which the generator holds it to; the entry
+// that it fills is the one it is given.
+extern call.ClassifyLogged(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
+  cases(exact(), bound_exact(), other())
+  effects(reads, writes(CallEntry.*))
+  feedback(write(entry))
+  c _PyRop_ClassifyCallLogged as case_index
+  evidence(
+    review: "The recorder's classification of a generic call's callee (specialize.c): the cases"
+            "of call.Classify that CALL_PY_EXACT_ARGS and CALL_BOUND_METHOD_EXACT_ARGS stand for,"
+            "from call_function_facts, which both share.",
+    contract: "Fills the entry it is given (the recorder's scratch) and nothing else. No Python,"
+              "no allocation, no write to the site's feedback, a version or a cache.");
+
 // The native callees (bytecodes.c of golden87 684a98eb30e, CALL_TYPE_1 to
 // CALL_METHOD_DESCRIPTOR_FAST): guards that read the callable and the call's
 // operands, and the calls that borrow the operands in their homes
@@ -1139,7 +1159,7 @@ arm py.Call.Generator split in_place
   cf.Raise py.Call.Failed, %e
 }
 
-arm py.Call.Generic split
+arm py.Call.Generic split inlines(call.ClassifyLogged: exact -> py.Call.Exact, bound_exact -> py.Call.BoundExact)
   effects(runs_python, raises, polls, switches_frame, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
   exits(next, enter, raise, again, redirect)

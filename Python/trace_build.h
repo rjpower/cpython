@@ -133,6 +133,10 @@ typedef struct {
 typedef struct {
     const residual_plan *plan;
     int refused_call;       // the call entered the frame of the first refusal, or -1
+    /* The log's callee records, in a block that the compiled trace keeps
+     * (_PyTraceIR.callees): the feedback entry of a logged entry that has
+     * one (_PyTraceLogEntry.callee) */
+    _PyFbCall *callees;
 } reduce_state;
 
 /* What one iteration does to the root frame's homes (trace_carry.c), by

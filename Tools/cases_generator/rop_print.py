@@ -533,6 +533,9 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
                     + (" gates" if d.gates else "")
                     + (f" chain({d.chain})" if d.chain else "")
                     + (" inlines" if d.inlines else "")
+                    + ("" if d.logged is None else
+                       f" inlines({d.logged.classifier}: "
+                       + ", ".join(f"{c} -> {PY}{a}" for c, a in d.logged.cases) + ")")
                     + (" in_place" if d.in_place else ""))
         completion = "" if d.completion is None else f" completion({PY}{d.completion})"
         fam = sigs.families.get(d.family)

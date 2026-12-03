@@ -56,6 +56,11 @@ typedef struct _PyTraceRecorder {
     uint8_t residual_code;
     /* The word that runs was logged: IR_LOG_CASE writes its trail */
     int logging;
+    /* The callee of the generic call word just logged, if its classification
+     * (classify_callee) found one that the log compiler can inline: the exact
+     * arm that stands for the word and the entry it describes */
+    uint16_t callee_arm;
+    _PyFbCall callee;
     /* The instrumentation version (the eval breaker's high bits) at start */
     uintptr_t version;
     /* The memory of the compilation of a closed log, kept between
@@ -81,7 +86,6 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_REFUSED] = "refused",
     [_PyTrace_ABORT_BACKEND] = "backend",
     [_PyTrace_ABORT_FRAME] = "frame",
-    [_PyTrace_ABORT_CALL] = "call",
     [_PyTrace_ABORT_THRASH] = "thrash",
 };
 
@@ -184,6 +188,8 @@ start(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *header, uint3
     rec->depth = 0;
     rec->residual = 0;
     rec->logging = 0;
+    rec->callee_arm = 0;
+    rec->log.ncallees = 0;
     rec->version = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker)
                    & ~_PY_EVAL_EVENTS_MASK;
     impl->trace_activation = impl->eval_activation;
@@ -398,37 +404,42 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
     }
     int on = tstate->interp->ceval.trace->mode == _PyTRACE_ON;
     /* The manager marked the callee: it dominated an over-long log, so in
-     * the default mode a call of it ends the recording.  The test modes
-     * record it again; run residually, its loops would run in the
-     * observing evaluator and never enter their own traces */
+     * the default mode its calls stay opaque.  The test modes record it
+     * again; run residually, its loops would run in the observing
+     * evaluator and never enter their own traces */
     _PyCodeExec *exec = _PyCode_GetExec(callee);
     int marked = on && exec != NULL && (exec->trace_flags & _PyTRACE_F_RESIDUAL);
+    /* A generic call word enters the callee that its classification found
+     * (_PyTrace_ClassifyLogged): the log then holds the word as the exact
+     * arm's, with the entry that describes the callee, and the callee is
+     * inlined as any exact call's */
+    int logged = levels == 1 && rec->log.nentries > 0 && rec->callee_arm != 0 &&
+                 rec->callee.func_version == frame_func_version(frame) &&
+                 rec->log.ncallees < _PyTrace_MAX_CALLEES;
     /* A call that the log compiler inlines: one level entered from a word
-     * whose arm declares `inlines`, within the depth, not recursive, not marked.
-     * In the default mode any other call into Python code ends the
-     * recording: it would run as a residual call, a nested activation of
-     * the evaluator, dearer than the interpreter's own frame push
-     * (instructions per loop, tracing on over off: spectral_norm 1.58,
-     * float 1.27, logging_silent 1.50, deepcopy_memo 1.32).  The test modes
-     * record every call and run the others residually. */
+     * whose arm declares `inlines`, or a generic word with a callee record,
+     * within the depth, not recursive, not marked.  The default mode keeps
+     * every other call opaque: the callee's words are not logged, and the
+     * trace runs the call as a residual one (§6.6).  The test modes record
+     * every call and the log compiler skips the callee's entries. */
     int inlinable = levels == 1 && rec->log.nentries > 0 &&
-                    _PyRop_Arms[rec->log.entries[rec->log.nentries - 1].arm -
-                                ROP_FIRST_HANDLER].inlines &&
+                    (logged || _PyRop_Arms[rec->log.entries[rec->log.nentries - 1].arm -
+                                           ROP_FIRST_HANDLER].inlines) &&
                     !recursive && !marked && d + levels <= _PyTrace_MAX_DEPTH;
-    if (on && !inlinable) {
-        return _PyTrace_ABORT_CALL;
-    }
-    /* A callee whose code the table has no room for is residual too, and
+    /* A callee whose code the table has no room for is opaque too, and
      * its entry names no code */
     int k = code_index(&rec->log, callee, frame_func_version(frame));
-    if (on && k < 0) {
-        return _PyTrace_ABORT_CALL;
-    }
-    if (k < 0 || recursive || d + levels > _PyTrace_MAX_DEPTH) {
+    if (k < 0 || recursive || d + levels > _PyTrace_MAX_DEPTH || (on && !inlinable)) {
         rec->residual = 1;
         rec->residual_code = k < 0 ? _PyTrace_NO_CODE : (uint8_t)k;
         *code = -1;
         return _PyTrace_RECORDING;
+    }
+    if (logged && inlinable) {
+        _PyTraceLogEntry *call = &rec->log.entries[rec->log.nentries - 1];
+        call->arm = rec->callee_arm;
+        rec->log.callees[rec->log.ncallees++] = rec->callee;
+        call->callee = (uint8_t)rec->log.ncallees;
     }
     rec->stack[d + 1] = frame;
     rec->stack_code[d + 1] = (uint8_t)k;
@@ -494,7 +505,9 @@ _PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
     e->depth = (uint8_t)rec->depth;
     e->ncases = 0;
     e->missed = 0;
+    e->callee = 0;
     log_facts(e, frame, next_instr);
+    rec->callee_arm = _PyTrace_ClassifyLogged(e->arm, frame, next_instr, &rec->callee);
     rec->logging = 1;
     return 0;
 }
@@ -532,6 +545,7 @@ _PyTrace_RecordMiss(PyThreadState *tstate, _PyInterpreterFrame *frame, const _Py
     e->ncases = 0;
     e->missed = 1;
     log_facts(e, frame, word);
+    rec->callee_arm = _PyTrace_ClassifyLogged(arm, frame, word, &rec->callee);
 }
 
 void

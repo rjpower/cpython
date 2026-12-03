@@ -840,6 +840,15 @@ class Refinement:
 
 
 @dataclass(frozen=True, slots=True)
+class LoggedInlines:
+    """The cases of a classifier row whose callee the log compiler inlines
+    for a generic call word, each with the arm whose template it expands"""
+    classifier: str
+    cases: tuple[tuple[str, str], ...]
+    span: SrcSpan = _span()
+
+
+@dataclass(frozen=True, slots=True)
 class Arm:
     name: str
     region: Region
@@ -895,6 +904,9 @@ class Arm:
     # the template generator holds the arm to a traceable template that
     # enters (rop_templates.build_all)
     inlines: bool = False
+    # A generic call arm that inlines the callee that the log entered
+    # (`inlines(call.Classifier: case -> py.Arm, ...)`)
+    logged: "LoggedInlines | None" = None
     # An arm that enters a Python frame in place (`in_place`): it runs that
     # frame in this evaluator, not through a PEP 523 hook.  Under a hook no
     # specializer installs it, and installing the hook rewrites every word

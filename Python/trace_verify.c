@@ -1409,6 +1409,33 @@ binder_owners(pass_check *pc, uint32_t k)
     }
 }
 
+/* own.ReleaseCallable at k closes the owner that the trace holds in the
+ * call's callable home, a slot of the frame at the address operand
+ * (obj.AddressAt of the frame's slots at the slot's offset): it is spent as
+ * a Close spends it */
+static void
+release_callable_owner(pass_check *pc, uint32_t k)
+{
+    const _PyTraceIR *ir = pc->ir;
+    _PyTraceV_own_ReleaseCallable r = _PyTraceV_own_ReleaseCallable_of(ir, k);
+    const _PyTraceIns *home = &ir->ins[r.fn];
+    if (home->op != _PyTRACE_OP_obj_AddressAt) {
+        return;
+    }
+    _PyTraceV_obj_AddressAt at = _PyTraceV_obj_AddressAt_in(ir, home);
+    if (ir->ins[at.offset].op != _PyTRACE_OP_trace_Const) {
+        return;
+    }
+    int64_t key = frame_key(&pc->fk, ir, r.f,
+                            _PyTraceV_trace_Const_of(ir, at.offset).value / (int64_t)sizeof(PyValue));
+    _PyTraceRef v = key < 0 ? _PyTRACE_NO_REF : pc->slot_value[key];
+    if (v != _PyTRACE_NO_REF && owner(ir, v) && pc->live[v]) {
+        pc->live[v] = 0;
+        uncount(pc, v);
+        pc->spent_by[v] = k + 1;
+    }
+}
+
 /* A store whose keeper names the load its old owner is (trace_mem.c):
  * the keeper is a load of the same access that takes no count, and no
  * write between it and the store may reach the access, so the field still
@@ -1492,6 +1519,9 @@ check_pass_ins(pass_check *pc, uint32_t k)
     }
     if (_PyTrace_Ops[ins->op].dead_frame) {
         retire_owners(pc, k);
+    }
+    if (ins->op == _PyTRACE_OP_own_ReleaseCallable) {
+        release_callable_owner(pc, k);
     }
     /* A binder's snapshot is its failure's, where it has closed the
      * temporaries it took (a continuation, which keeps the committed homes) */

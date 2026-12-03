@@ -807,6 +807,9 @@ class InlineTests(unittest.TestCase):
         """)
 
     def test_polymorphic_bound_methods(self):
+        # The callable is an owned temporary of the call (a method object
+        # that the subscript returns): the call's push counts the method's
+        # function and receiver, then releases the method
         self.check("""
             class A:
                 def f(self, x):
@@ -819,11 +822,68 @@ class InlineTests(unittest.TestCase):
                 for i in range(n):
                     s = fs[i & 1](s)
                 return s
-            fs = [A().f, B().f]
+            a, b = A(), B()
+            fs = [a.f, b.f]
             # A callee that has not run has no executing copy to inline
             fs[0](0), fs[1](0)
+            counts = lambda: (sys.getrefcount(a), sys.getrefcount(b),
+                              sys.getrefcount(A.f), sys.getrefcount(B.f),
+                              sys.getrefcount(fs[0]), sys.getrefcount(fs[1]))
+            before = counts()
             print(first(loop, fs, 500), loop(fs, 500))
+            print([x - y for x, y in zip(counts(), before)])
         """)
+
+    def test_polymorphic_bound_methods_in_a_local(self):
+        self.check("""
+            class A:
+                def f(self, x):
+                    return x + 1
+            class B:
+                def f(self, x):
+                    return x + 2
+            def loop(fs, n):
+                s = 0
+                for i in range(n):
+                    f = fs[i & 1]
+                    s = f(s)
+                return s
+            a, b = A(), B()
+            fs = [a.f, b.f]
+            fs[0](0), fs[1](0)
+            counts = lambda: (sys.getrefcount(a), sys.getrefcount(b),
+                              sys.getrefcount(A.f), sys.getrefcount(B.f),
+                              sys.getrefcount(fs[0]), sys.getrefcount(fs[1]))
+            before = counts()
+            print(first(loop, fs, 500), loop(fs, 500))
+            print([x - y for x, y in zip(counts(), before)])
+        """)
+
+    def test_a_bound_method_temporary_exits_without_leaking(self):
+        # The loop's callee raises at the last iteration: the exit leaves
+        # the pushed frame, whose function and receiver the push counted
+        self.check("""
+            class A:
+                def f(self, x):
+                    if x == 400:
+                        raise ValueError(x)
+                    return x + 1
+            def loop(fs, n):
+                s = 0
+                for i in range(n):
+                    s = fs[0](s)
+                return s
+            a = A()
+            fs = [a.f]
+            before = (sys.getrefcount(a), sys.getrefcount(A.f), sys.getrefcount(fs[0]))
+            for _ in range(3):
+                try:
+                    loop(fs, 500)
+                except ValueError as e:
+                    print("raised", e.args)
+            print([x - y for x, y in zip((sys.getrefcount(a), sys.getrefcount(A.f),
+                                          sys.getrefcount(fs[0])), before)])
+        """, traced=False)
 
     def test_callee_with_defaults_is_opaque(self):
         # One site, two functions with defaults: the site is generic and the

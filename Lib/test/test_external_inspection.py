@@ -1954,10 +1954,12 @@ def leaf(depth):
 while True:
         leaf(300)
 """
-        # Tracing's test modes run a recursive call in a trace as a nested
-        # activation of the evaluator, which the unwinder rightly marks
-        # <native>; the child runs tracing's default mode
-        env = {k: v for k, v in os.environ.items() if k != "PYTHON_TRACE"}
+        # The assertion is about the evaluator's own frame pops, so the child
+        # runs with tracing off.  A trace runs a recursive call that it does
+        # not inline as an opaque call, a nested activation of the evaluator
+        # that the unwinder rightly marks <native>; the loop below would
+        # compile to such a call.
+        env = {**os.environ, "PYTHON_TRACE": "off"}
         with _managed_subprocess([sys.executable, "-c", script],
                                  env=env) as process:
             for _ in busy_retry(SHORT_TIMEOUT):

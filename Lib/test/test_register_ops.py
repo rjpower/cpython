@@ -420,7 +420,8 @@ CHECK_CASES = [
      ]),
     ('fbfield', 'read(entry.descr)',
      'read(entry.dscr)', [
-         (72, 12, 'read(entry.dscr): the schema has no field dscr (fields: descr)'),
+         (72, 12, 'read(entry.dscr): the schema has no field dscr (fields: descr, '
+                  'func_version, lhs_version, method, rhs_kind, rhs_version)'),
      ]),
     ('fieldkind', 'fb: Fb<Binary>)\n',
      'fb: Name)\n', [
@@ -1125,7 +1126,7 @@ class DefinitionTests(unittest.TestCase):
         p = self.program
         # The declared arms; slot-class members are LocalsArmTests'
         self.assertEqual(sorted(a.name for a in p.arms_of("Add") if a.locals is None),
-                         ["Add.Extended", "Add.Float", "Add.Generic", "Add.Int", "Add.Text"])
+                         ["Add.Extended", "Add.Float", "Add.Generic", "Add.Int", "Add.PyMethod", "Add.Text"])
         self.assertIn("GetAttr.Instance", p.arms)
         self.assertIsNotNone(p.macros["fb.AdaptBeforeUseAdd"].graph)
         self.assertIsNotNone(p.macros["frame.BinaryAtOrigin"].graph)

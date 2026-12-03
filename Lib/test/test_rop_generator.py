@@ -2593,6 +2593,10 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
                                      f"arm py.{arm} split in_place\n")
                                     for arm in ("Call.Exact", "Call.BoundExact", "Call.Init",
                                                 "CallKw.Plan", "Call.PyGeneral")]}
+        undeclared["add.rop"] = [("arm py.Add.PyMethod split inlines\n",
+                                  "arm py.Add.PyMethod split\n")]
+        undeclared["numeric.rop"] = [("arm py.Binary.PyMethod split inlines\n",
+                                      "arm py.Binary.PyMethod split\n")]
         products = edited_products("val.rop", [("test(val.IsObject(v)) decides",
                                                 "test(val.IsObject(v))")], undeclared)
         tpls, _, _ = rop_templates.build_all(products)

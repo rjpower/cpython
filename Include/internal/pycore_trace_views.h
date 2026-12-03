@@ -1279,6 +1279,29 @@ _PyTraceB_builtins_IsInstanceOf(_PyTraceRef x, _PyTraceRef t)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_builtins_IsInstanceOf, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {x, t}};
 }
 
+typedef struct { _PyTraceRef x; } _PyTraceV_builtins_HasObjectClass;
+static inline _PyTraceV_builtins_HasObjectClass
+_PyTraceV_builtins_HasObjectClass_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_builtins_HasObjectClass, 1, 1);
+    return (_PyTraceV_builtins_HasObjectClass){x[0]};
+}
+static inline _PyTraceV_builtins_HasObjectClass
+_PyTraceV_builtins_HasObjectClass_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_builtins_HasObjectClass_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_builtins_HasObjectClass
+_PyTraceV_builtins_HasObjectClass_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_builtins_HasObjectClass_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_builtins_HasObjectClass(_PyTraceRef x)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_builtins_HasObjectClass, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {x}};
+}
+
 typedef struct { _PyTraceRef a; _PyTraceRef b; int64_t ncase; } _PyTraceV_arith_AddChecked;
 static inline _PyTraceV_arith_AddChecked
 _PyTraceV_arith_AddChecked_from(const _PyTraceIns *ins, const _PyTraceRef *x)

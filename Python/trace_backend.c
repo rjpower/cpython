@@ -845,10 +845,14 @@ _PyCompiledTrace *
 _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
 {
     char msg[256] = "";
+#ifndef NDEBUG
+    /* Release builds trust the verifier the passes ran (assert builds run it
+     * after each, trace_pass.c); the backend's tests call it themselves */
     if (_PyTraceIR_Verify(ir, msg, sizeof(msg)) < 0) {
         PyErr_Format(PyExc_ValueError, "trace does not verify: %s", msg);
         return NULL;
     }
+#endif
     if (_PyJitMemory_Init() < 0) {
         PyErr_SetString(PyExc_RuntimeError, "no code memory for traces");
         return NULL;

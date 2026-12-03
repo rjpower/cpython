@@ -80,6 +80,11 @@ TOKENS = frozenset({Handle.Err, Handle.Route})
 # The row that is a drain of the finalizer queue (Python/register_ops/calls.rop)
 DRAIN_ROW = "frame.DrainFinalizers"
 
+# The largest operand count that has a close of its own (emit_spend_args):
+# the operands of a call word begin in its first operand word, which holds
+# IR_OPERANDS_PER_WORD of them
+SPEND_ARGS_COUNTS = 4
+
 
 def drains(x: Extern) -> bool:
     """Whether a call of row x is followed by a drain of the finalizer
@@ -2039,7 +2044,7 @@ class ArmLowerer:
                 self.emit(f"_PyRop_CloseSpan({self.span(d.subject)});")
             elif d.kind is DebtKind.spent and self.is_vector(d.subject):
                 self.escape()
-                self.emit(f"_PyRop_SpendArgs(frame, this_instr, {kept});")
+                self.emit_spend_args(kept)
             elif d.kind is DebtKind.spent and owners[d.subject] is not None:
                 self.close(owners[d.subject])
             elif d.kind is DebtKind.old and d.subject in stored:
@@ -2048,6 +2053,25 @@ class ArmLowerer:
                 pass
             elif d.kind is DebtKind.old:
                 self.close(f"old_{cname(d.subject)}")
+
+    def emit_spend_args(self, kept: str) -> None:
+        """The close of an argument vector's temporaries: a call of up to
+        SPEND_ARGS_COUNTS slot operands, which the word counts, closes with the
+        function of its count (_PyRop_SpendArgs<n>), and not at all when every
+        operand is a local; a longer vector takes the loop"""
+        self.emit("switch (_PyIR_CallSlotOperands(ir_word)) {")
+        self.emit("    case 0:")
+        self.emit("        break;")
+        for n in range(1, SPEND_ARGS_COUNTS + 1):
+            locals_ = " | ".join(f"IR_F_LOCAL_{'ABCD'[k]}" for k in range(n))
+            self.emit(f"    case {n}:")
+            self.emit(f"        if ((this_instr[1] & ({locals_})) != ({locals_})) {{")
+            self.emit(f"            _PyRop_SpendArgs{n}(frame, this_instr, {kept});")
+            self.emit("        }")
+            self.emit("        break;")
+        self.emit("    default:")
+        self.emit(f"        _PyRop_SpendArgs(frame, this_instr, {kept});")
+        self.emit("}")
 
     def emit_temporary(self, flag: str | None, line: str) -> None:
         """A statement for a home that is a temporary: a projection always

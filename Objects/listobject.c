@@ -1070,11 +1070,6 @@ static PyValue
 list_append_impl(PyListObject *self, PyValueBorrow object)
 /*[clinic end generated code: output=38b34857e87940d4 input=122b0853de54004f]*/
 {
-    PyValue bound;
-    if (_PyRop_Bind_list_append_Scoped(PyValue_FromObjectBorrow((PyObject *)self), object,
-                                       &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
     if (_PyList_AppendTakeValue(self, PyValue_DUP(object)) < 0) {
         return PyValue_NULL;
     }

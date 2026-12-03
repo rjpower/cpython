@@ -32,7 +32,10 @@ ROOT_DEAD, INLINED_OBSERVED, SUPERSEDED, EXITS = range(4)
 # (_PyTRACE_MAX_RETIREMENTS)
 MAX_RETIREMENTS = 2
 # The causes of an abort (_PyTraceStatus) that these tests use
-RETURN, OBSERVED, DECLINED = 2, 5, 11
+RETURN, OBSERVED, DECLINED, CALL = 2, 5, 11, 15
+# The aborts in a row at a call or a return that blacklist a loop in the
+# default mode (_PyTRACE_MAX_CALL_ABORTS)
+MAX_CALL_ABORTS = 2
 
 PRELUDE = """
     import _testinternalcapi as t
@@ -193,6 +196,27 @@ class TestPolicy(unittest.TestCase):
             print(t.trace_aborts())
         """)
         self.assertEqual(got, {"return": 1, "declined": 1, "observed": 1})
+
+    def test_call_and_return_aborts_in_a_row_blacklist_in_the_default_mode(self):
+        script = f"""
+            prepare(10)
+            (e,) = t.trace_entries(loop.__code__)
+            states = []
+            for cause in {{causes}}:
+                t.trace_start(loop.__code__, e[0])
+                t.trace_abort(loop.__code__, e[0], None, cause)
+                states.append(entry()[1:3])
+            print(states)
+        """
+        # Two in a row: the second blacklists, before the fourth abort would
+        got = run(script.format(causes=[RETURN, CALL]))
+        self.assertEqual(got, [(COUNTING, 1), (BLACKLISTED, 2)])
+        # Another cause between them starts the count over
+        got = run(script.format(causes=[RETURN, DECLINED, RETURN]))
+        self.assertEqual(got, [(COUNTING, 1), (COUNTING, 2), (COUNTING, 3)])
+        # The test modes keep the fourth abort's rule
+        got = run(script.format(causes=[RETURN, RETURN, RETURN]), trace="always")
+        self.assertEqual(got, [(COUNTING, 1), (COUNTING, 2), (COUNTING, 3)])
 
     def test_residual_bit(self):
         got = run("""
@@ -387,14 +411,16 @@ class TestDefaultModeRules(unittest.TestCase):
     def test_another_call_into_python_ends_the_recording(self):
         # A recursive callee, and a site the compiler does not inline (a
         # call with *args): each attempt aborts at the callee's entry and
-        # the fourth blacklists
+        # the second in a row blacklists
         for shape in ("calls_recursive", "calls_with_star"):
             with self.subTest(shape=shape):
                 entries, aborts = run(self.SHAPES, f"""
                     print(drive({shape}))
                 """, jit="always", trace="on")
-                self.assertEqual(entries, [(BLACKLISTED, 4, False)])
-                self.assertEqual(aborts.get("call"), 4)
+                self.assertEqual(entries, [(BLACKLISTED, MAX_CALL_ABORTS, False)])
+                # Each re-specialisation of the loop's code (a new baseline
+                # unit) gives it MAX_CALL_ABORTS more recordings
+                self.assertEqual(aborts["call"] % MAX_CALL_ABORTS, 0)
 
     def test_a_residual_code_ends_the_recording(self):
         # The manager's residual mark on the callee: the default mode does
@@ -403,8 +429,8 @@ class TestDefaultModeRules(unittest.TestCase):
             t.trace_residual(callee.__code__, True)
             print(drive(calls_python))
         """, jit="always", trace="on")
-        self.assertEqual(entries, [(BLACKLISTED, 4, False)])
-        self.assertEqual(aborts.get("call"), 4)
+        self.assertEqual(entries, [(BLACKLISTED, MAX_CALL_ABORTS, False)])
+        self.assertEqual(aborts["call"] % MAX_CALL_ABORTS, 0)
 
     def test_the_test_modes_trace_calls(self):
         for trace in ("always", "exits", "deopt"):

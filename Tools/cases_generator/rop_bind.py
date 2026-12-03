@@ -15,8 +15,8 @@ a self: the receiver is the first argument.  From each the generator makes:
   each value case by its type; every other case of the target is
   `refused`;
 - the adapter, the binding macro's C function (`c _PyRop_Bind_<NAME>_<f>`),
-  which `call.Bound<n>` calls through the registry and the function's C
-  wrapper calls before its generic path (rop_cgen.MacroFunction);
+  which `call.Bound<n>` calls through the registry (the function's C wrapper
+  is its generic path alone: a refused body is not tried again there);
 - the template of each bound arm (`py.Call.Bound<n>`, `py.Call.BoundMethod2`)
   with its `call.Bound<n>` replaced by the binding macro (rop_templates), which the log compiler
   expands for a site whose entry holds the binding.

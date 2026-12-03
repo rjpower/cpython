@@ -22,7 +22,11 @@ extern "C" {
    state does not call malloc.
 
    What outlives the compilation (_PyCompiledTrace and its exit
-   information) is not in the zone. */
+   information) is not in the zone.  A block that the trace is to keep
+   (the callee records that its code reads, _PyTraceIR.callees) is allocated
+   with _PyTraceZone_AllocOwned(): the zone frees it at Reset or Fini unless
+   the backend has taken it (_PyTraceZone_Disown()), after which the trace's
+   free releases it (_PyTraceOwned_Free()). */
 
 #define _PyTRACE_ZONE_CHUNK (64 * 1024)
 /* Reset frees the chunks beyond this many bytes (the first stays) */
@@ -38,6 +42,7 @@ typedef struct _PyTraceZone {
     size_t used;            // bytes handed out since the last Reset
     size_t retained;        // the chunks' bytes
     uint32_t nchunks;
+    struct _PyTraceOwned *owned;    // the blocks AllocOwned made and no one took
 } _PyTraceZone;
 
 /* The zone owns no chunk until its first allocation */
@@ -51,6 +56,15 @@ PyAPI_FUNC(void *) _PyTraceZone_Alloc(_PyTraceZone *z, size_t size);
  * and fits its chunk, else a copy (the old block stays until Reset).  NULL
  * on failure, with p intact. */
 PyAPI_FUNC(void *) _PyTraceZone_Grow(_PyTraceZone *z, void *p, size_t old, size_t new);
+
+/* size bytes of zeroed memory outside the chunks, for something that outlives
+ * the compilation, or NULL */
+PyAPI_FUNC(void *) _PyTraceZone_AllocOwned(_PyTraceZone *z, size_t size);
+
+/* The caller takes block, which AllocOwned made: it is no longer the zone's
+ * to free, and the caller releases it with _PyTraceOwned_Free() */
+PyAPI_FUNC(void) _PyTraceZone_Disown(_PyTraceZone *z, void *block);
+PyAPI_FUNC(void) _PyTraceOwned_Free(void *block);
 
 /* Every allocation goes; the first chunk stays, and so do the others up to
  * _PyTRACE_ZONE_RETAIN bytes */

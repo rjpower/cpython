@@ -32,7 +32,7 @@ from rop_model import (ADAPTS_COUNTER, LowerRow, MachineRow, Cond, ConstCond, En
                        ScalarType, SchemaType, SchemaVar, SourceFile, SpanLit,
                        SrcSpan, Stmt, Target, Term, Type, WrapType, BRANCH_FALSE,
                        BRANCH_TRUE, MISS, ArrayKind, Dealloc, FactDecl, FieldRef, FieldType,
-                       InlineKind, Layout, LayoutField, LayoutRef, LayoutType, PtrKind,
+                       InlineKind, Layout, LayoutField, LayoutRef, LayoutType, LoggedInlines, PtrKind,
                        WordKind)
 
 ID = "ID"
@@ -486,14 +486,33 @@ class Parser:
             self.expect("(")
             chain = self.ident("a chain role").text
             self.expect(")")
-        inlines = self.accept("inlines") is not None
+        inlines = False
+        logged: LoggedInlines | None = None
+        if self.accept("inlines"):
+            if self.accept("("):
+                logged = self.logged_inlines()
+            else:
+                inlines = True
         in_place = self.accept("in_place") is not None
         contract = self.contract(exits=True)
         graph = self.graph()
         return Arm(name.text, region, contract, graph, start.span, select, entry, observes,
                    completion, trailing, gates, over, chain=chain,
                    locals_over=locals_over, signature=signature, inlines=inlines,
-                   in_place=in_place)
+                   in_place=in_place, logged=logged)
+
+    def logged_inlines(self) -> LoggedInlines:
+        """`inlines(call.Classifier: case -> py.Arm, ...)`, after the paren"""
+        start = self.tok
+        classifier = self.qname().text
+        self.expect(":")
+        cases = self.nonempty(")", self.logged_case)
+        return LoggedInlines(classifier, cases, start.span)
+
+    def logged_case(self) -> tuple[str, str]:
+        case = self.ident("a classifier case").text
+        self.expect("->")
+        return case, self.instr("an arm name").text
 
     def refinement(self) -> Refinement:
         """`op: [e: T, ...]`, a list's exact elements, or `op: T`, a declared

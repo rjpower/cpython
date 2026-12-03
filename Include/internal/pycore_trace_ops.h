@@ -112,6 +112,7 @@ typedef enum {
     _PyTRACE_OP_frame_ReturnEvent,
     _PyTRACE_OP_call_GeneratorFrame,
     _PyTRACE_OP_call_Classify,
+    _PyTRACE_OP_call_ClassifyLogged,
     _PyTRACE_OP_frame_RecursionClear,
     _PyTRACE_OP_call_CalleeIsType,
     _PyTRACE_OP_call_CalleeIsStr,

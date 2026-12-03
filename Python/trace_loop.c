@@ -520,6 +520,15 @@ compile_log(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size,
         goto fail;
     }
     tpl_init_consts(c.consts);
+    if (log->ncallees > 0) {
+        size_t bytes = (size_t)log->ncallees * sizeof(_PyFbCall);
+        c.rd.callees = _PyTraceZone_AllocOwned(zone, bytes);
+        if (c.rd.callees == NULL) {
+            (void)refuse(&c, "no memory");
+            goto fail;
+        }
+        memcpy(c.rd.callees, log->callees, bytes);
+    }
     if (_PyTraceState_New(&c, code) < 0) {
         (void)refuse(&c, "no memory");
         goto fail;
@@ -554,6 +563,8 @@ compile_log(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size,
         (void)refuse(&c, "no memory");
         goto fail;
     }
+    ir->callees = c.rd.callees;
+    ir->ncallees = log->ncallees;
     c.ir = ir;
     c.rules = &emission_rules;
     _PyTraceState_Begin(&c);

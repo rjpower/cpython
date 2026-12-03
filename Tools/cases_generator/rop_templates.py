@@ -2123,9 +2123,25 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
               "/* A bound arm's template for one binding */\n"
               "typedef struct {\n    uint16_t handler;\n    uint16_t binding;\n"
               "    uint16_t slot;\n} _PyTraceBoundTpl;\n\n")
+    logged = [rop_record.logged_callees(products.program, a) for a in products.program.arms.values()]
+    logged = [x for x in logged if x is not None]
+    rows = [(x.generic, case, arm, x.classify) for x in logged for case, arm in x.cases]
+    out.write("/* The callee a generic call word's log entered, inlined as the arm of the\n"
+              " * classifier's case (`inlines(...)`, rop_record.logged_callees): classify is\n"
+              " * the classifier row's C function, int (*)(_PyInstr *site, _PyFbCall *fb,\n"
+              " * PyValueBorrow fn, const _PyIRWord *head) */\n"
+              "typedef struct {\n    uint16_t generic;\n    uint16_t handler;\n"
+              "    uint8_t case_index;\n    const void *classify;\n} _PyTraceTplLogged;\n"
+              f"#define _PyTRACE_TPL_NLOGGED {len(rows)}\n"
+              "extern const _PyTraceTplLogged _PyTrace_TplLogged[_PyTRACE_TPL_NLOGGED];\n\n")
     out.write("extern const _PyTraceTpl _PyTrace_Templates[_PyTRACE_TPL_NTEMPLATES];\n"
               "extern const _PyTraceBoundTpl _PyTrace_BoundTemplates[];\n\n"
               "#ifdef _PyTRACE_TPL_TABLES\n\n")
+    out.write("const _PyTraceTplLogged _PyTrace_TplLogged[_PyTRACE_TPL_NLOGGED] = {\n")
+    for generic, case, arm, classify in rows:
+        out.write(f"    {{ROP_HANDLER_{generic.replace('.', '_')}, "
+                  f"ROP_HANDLER_{arm.replace('.', '_')}, {case}, (const void *){classify}}},\n")
+    out.write("};\n\n")
     out.write("const char *const _PyTrace_TplStrings[] = {\n")
     for s in pool.strings:
         out.write(f'    "{s}",\n')

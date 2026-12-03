@@ -665,6 +665,92 @@ class InlineTests(unittest.TestCase):
             print(first(loop, 500), loop(500))
         """, inlined=False, traced=False)
 
+    def test_polymorphic_receiver(self):
+        # One call site, two classes: the site is generic, and the recorded
+        # iteration enters whichever method it met.  The trace inlines that
+        # callee behind a guard on its version; the other class exits at
+        # the guard
+        self.check("""
+            class A:
+                def f(self, x):
+                    return x + 1
+            class B:
+                def f(self, x):
+                    return x + 2
+            def loop(objs, n):
+                s = 0
+                for i in range(n):
+                    s = objs[i & 1].f(s)
+                return s
+            objs = [A(), B()]
+            objs[0].f(0), objs[1].f(0)
+            print(first(loop, objs, 500), loop(objs, 500))
+        """)
+
+    def test_polymorphic_bound_methods(self):
+        self.check("""
+            class A:
+                def f(self, x):
+                    return x + 1
+            class B:
+                def f(self, x):
+                    return x + 2
+            def loop(fs, n):
+                s = 0
+                for i in range(n):
+                    s = fs[i & 1](s)
+                return s
+            fs = [A().f, B().f]
+            # A callee that has not run has no executing copy to inline
+            fs[0](0), fs[1](0)
+            print(first(loop, fs, 500), loop(fs, 500))
+        """)
+
+    def test_callee_with_defaults_is_opaque(self):
+        # One site, two functions with defaults: the site is generic and the
+        # classification does not admit the callee (the call takes fewer
+        # operands than the code has parameters).  The loop compiles with
+        # the call residual: it is traced and does not inline
+        self.check("""
+            def f(x, k=1):
+                return x + k
+            def g(x, k=2):
+                return x + k - 1
+            def loop(fs, n):
+                s = 0
+                for i in range(n):
+                    s = fs[i & 1](s)
+                return s
+            fs = [f, g]
+            print(first(loop, fs, 500), loop(fs, 500))
+        """, inlined=False)
+
+    def test_exception_in_an_opaque_callee(self):
+        # The callee raises on one iteration: the trace's residual call
+        # leaves by the raise, the loop's handler sees the error and the
+        # callee's frame in its traceback, and the homes are as the
+        # interpreter leaves them
+        self.check("""
+            def f(x, k=1):
+                if x > 300:
+                    raise ValueError(x)
+                return x + k
+            def g(x, k=2):
+                if x > 300:
+                    raise ValueError(x)
+                return x + k - 1
+            def loop(fs, n):
+                s = 0
+                try:
+                    for i in range(n):
+                        s = fs[i & 1](s)
+                except ValueError as e:
+                    return ("raised", s, e.args, e.__traceback__.tb_next.tb_frame.f_code.co_name)
+                return s
+            fs = [f, g]
+            print(first(loop, fs, 500), loop(fs, 500), loop(fs, 100))
+        """, inlined=False)
+
     def test_site_respecialised_after_the_recording(self):
         # The log enters f; the site then sees g, and its entry names g
         # when the saved log compiles: the trace does not inline f's words

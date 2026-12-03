@@ -26,6 +26,58 @@ chunk_data(_PyTraceChunk *c)
     return (char *)c + HEADER;
 }
 
+/* A block that outlives the compilation: its header links it into the zone
+ * until the backend takes it */
+struct _PyTraceOwned {
+    struct _PyTraceOwned *next;
+    size_t pad;             // the header is a multiple of ALIGN
+};
+
+#define OWNED_HEADER ROUND(sizeof(struct _PyTraceOwned))
+
+void *
+_PyTraceZone_AllocOwned(_PyTraceZone *z, size_t size)
+{
+    struct _PyTraceOwned *o = PyMem_RawCalloc(1, OWNED_HEADER + size);
+    if (o == NULL) {
+        return NULL;
+    }
+    o->next = z->owned;
+    z->owned = o;
+    return (char *)o + OWNED_HEADER;
+}
+
+void
+_PyTraceZone_Disown(_PyTraceZone *z, void *block)
+{
+    struct _PyTraceOwned *o = (struct _PyTraceOwned *)((char *)block - OWNED_HEADER);
+    for (struct _PyTraceOwned **link = &z->owned; *link != NULL; link = &(*link)->next) {
+        if (*link == o) {
+            *link = o->next;
+            return;
+        }
+    }
+    Py_UNREACHABLE();
+}
+
+void
+_PyTraceOwned_Free(void *block)
+{
+    if (block != NULL) {
+        PyMem_RawFree((char *)block - OWNED_HEADER);
+    }
+}
+
+static void
+free_owned(_PyTraceZone *z)
+{
+    while (z->owned != NULL) {
+        struct _PyTraceOwned *o = z->owned;
+        z->owned = o->next;
+        PyMem_RawFree(o);
+    }
+}
+
 void
 _PyTraceZone_Init(_PyTraceZone *z)
 {
@@ -151,6 +203,7 @@ _PyTraceZone_Reset(_PyTraceZone *z)
         z->nchunks--;
         PyMem_RawFree(c);
     }
+    free_owned(z);
     z->cur = z->first;
     z->last = NULL;
     z->last_size = 0;
@@ -160,6 +213,7 @@ _PyTraceZone_Reset(_PyTraceZone *z)
 void
 _PyTraceZone_Fini(_PyTraceZone *z)
 {
+    free_owned(z);
     _PyTraceChunk *c = z->first;
     while (c != NULL) {
         _PyTraceChunk *next = c->next;

@@ -270,6 +270,8 @@ _PyTraceIR_CopyFrames(_PyTraceIR *out, const _PyTraceIR *ir)
             return -1;
         }
     }
+    out->callees = ir->callees;
+    out->ncallees = ir->ncallees;
     return 0;
 }
 

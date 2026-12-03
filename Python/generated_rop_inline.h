@@ -638,6 +638,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GeneratorFrame), b
               "extern call.GeneratorFrame: _PyRop_GeneratorFrame has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifyCall), int (*)(_PyInstr *, _PyFbCall *, PyValueBorrow, const _PyIRWord *)),
               "extern call.Classify: _PyRop_ClassifyCall has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifyCallLogged), int (*)(_PyInstr *, _PyFbCall *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.ClassifyLogged: _PyRop_ClassifyCallLogged has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RecursionClear), bool (*)(PyThreadState *)),
               "extern frame.RecursionClear: _PyRop_RecursionClear has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CalleeIsType), bool (*)(PyValueBorrow)),

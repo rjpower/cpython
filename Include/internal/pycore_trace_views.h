@@ -2291,6 +2291,29 @@ _PyTraceB_call_Classify(_PyTraceRef at, _PyTraceRef f, _PyTraceRef fn, _PyTraceR
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_call_Classify, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {at, f, fn, a}};
 }
 
+typedef struct { _PyTraceRef at; _PyTraceRef f; _PyTraceRef fn; _PyTraceRef a; int64_t ncase; } _PyTraceV_call_ClassifyLogged;
+static inline _PyTraceV_call_ClassifyLogged
+_PyTraceV_call_ClassifyLogged_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_call_ClassifyLogged, 4, 4);
+    return (_PyTraceV_call_ClassifyLogged){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_call_ClassifyLogged
+_PyTraceV_call_ClassifyLogged_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_call_ClassifyLogged_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_call_ClassifyLogged
+_PyTraceV_call_ClassifyLogged_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_call_ClassifyLogged_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_call_ClassifyLogged(_PyTraceRef at, _PyTraceRef f, _PyTraceRef fn, _PyTraceRef a, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_call_ClassifyLogged, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {at, f, fn, a}};
+}
+
 typedef struct { _PyTraceRef t; } _PyTraceV_frame_RecursionClear;
 static inline _PyTraceV_frame_RecursionClear
 _PyTraceV_frame_RecursionClear_from(const _PyTraceIns *ins, const _PyTraceRef *x)

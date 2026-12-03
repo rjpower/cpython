@@ -426,6 +426,11 @@ _PyTraceReduce_PrepareWord(compiler *c)
             c->rd.refused_call = c->w.k;
             return -1;
         }
+        if (c->w.entry->callee != 0) {
+            /* The log's record of the callee is the entry the push reads, and
+             * it never changes: the version guard of the word is all */
+            goto entry_checked;
+        }
         _PyTraceRef seen = emit_node(
             c, _PyTraceB_obj_LoadField(konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)entry),
                                        _PyTRACE_NO_REF, func_field, 0),
@@ -437,6 +442,7 @@ _PyTraceReduce_PrepareWord(compiler *c)
             return -1;
         }
     }
+entry_checked:
     if (c->w.knext < log->nentries && log->entries[c->w.knext].event == _PyTrace_EVENT_RETURN &&
         _PyTraceState_ReturnHeadGuard(c) < 0) {
         return -1;
@@ -465,6 +471,50 @@ _PyTraceReduce_CalleeStart(compiler *c)
     }
     uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->w.entry->word);
     emit_node(c, _PyTraceB_trace_PollGuard(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap);
+    return 0;
+}
+
+/* ---- The callee a generic call word enters ----------------------------- */
+
+/* The arm that the generic call word (arm) at word of frame stands for if
+ * it enters a Python callee that the log compiler can inline, and in *entry
+ * the feedback entry that describes the callee; 0 if the word has no such
+ * arm.  The classifier row that the arm's `inlines(...)` names
+ * (call.ClassifyLogged) reads and fills the entry it is given, and nothing
+ * else (the generator holds its declaration to that): no write to the site's
+ * feedback, no adaptation, no lowering, no Python.  Assert builds check the
+ * site's entry is untouched. */
+uint16_t
+_PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame, const _PyInstr *word,
+                        _PyFbCall *entry)
+{
+    const _PyTraceTplLogged *first = NULL;
+    for (int i = 0; i < _PyTRACE_TPL_NLOGGED && first == NULL; i++) {
+        first = _PyTrace_TplLogged[i].generic == arm ? &_PyTrace_TplLogged[i] : NULL;
+    }
+    if (first == NULL) {
+        return 0;
+    }
+    typedef int (*classify_fn)(_PyInstr *, _PyFbCall *, PyValueBorrow, const _PyIRWord *);
+    classify_fn classify = (classify_fn)first->classify;
+#ifndef NDEBUG
+    _PyFbCall site;
+    const _PyFbCall *kept = (const _PyFbCall *)_PyIR_FbEntry(frame->ir_words, IR_D(word[0]));
+    int has_entry = (const _PyFbHeader *)kept != _PyIR_FbEntry(frame->ir_words, IR_FB_SHARED);
+    if (has_entry) {
+        memcpy(&site, kept, sizeof(site));
+    }
+#endif
+    PyValue fn = frame->base[IR_B(word[0])];
+    int k = classify((_PyInstr *)word, entry, PyValue_Borrow(fn), word);
+#ifndef NDEBUG
+    assert(!has_entry || memcmp(&site, kept, sizeof(site)) == 0);
+#endif
+    for (int i = 0; i < _PyTRACE_TPL_NLOGGED; i++) {
+        if (_PyTrace_TplLogged[i].generic == arm && _PyTrace_TplLogged[i].case_index == k) {
+            return _PyTrace_TplLogged[i].handler;
+        }
+    }
     return 0;
 }
 

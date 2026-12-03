@@ -769,6 +769,7 @@ _PyCompiledTrace_Free(_PyCompiledTrace *trace)
     for (uint32_t i = 0; i < trace->ninlined; i++) {
         Py_DECREF(trace->inlined[i]);
     }
+    _PyTraceOwned_Free(trace->callees);
     PyMem_RawFree(trace);
 }
 
@@ -1031,6 +1032,10 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         PyErr_Format(c.frame_too_large ? PyExc_OverflowError : PyExc_ValueError,
                      "trace does not compile: %s", msg);
         return NULL;
+    }
+    if (ir->callees != NULL) {
+        _PyTraceZone_Disown(ir->zone, ir->callees);
+        t->callees = ir->callees;
     }
     return t;
 }

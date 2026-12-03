@@ -32,10 +32,12 @@ ROOT_DEAD, INLINED_OBSERVED, SUPERSEDED, EXITS = range(4)
 # (_PyTRACE_MAX_RETIREMENTS)
 MAX_RETIREMENTS = 2
 # The causes of an abort (_PyTraceStatus) that these tests use
-RETURN, OBSERVED, DECLINED, CALL = 2, 5, 11, 15
-# The aborts in a row at a call or a return that blacklist a loop in the
-# default mode (_PyTRACE_MAX_CALL_ABORTS)
-MAX_CALL_ABORTS = 2
+RETURN, OBSERVED, DECLINED = 2, 5, 11
+# The aborts in a row at a return that blacklist a loop in the default mode
+# (_PyTRACE_MAX_RETURN_ABORTS)
+MAX_RETURN_ABORTS = 2
+# The aborts that blacklist a loop (_PyTRACE_MAX_ABORTS)
+MAX_ABORTS = 4
 
 PRELUDE = """
     import _testinternalcapi as t
@@ -197,7 +199,7 @@ class TestPolicy(unittest.TestCase):
         """)
         self.assertEqual(got, {"return": 1, "declined": 1, "observed": 1})
 
-    def test_call_and_return_aborts_in_a_row_blacklist_in_the_default_mode(self):
+    def test_return_aborts_in_a_row_blacklist_in_the_default_mode(self):
         script = f"""
             prepare(10)
             (e,) = t.trace_entries(loop.__code__)
@@ -209,7 +211,7 @@ class TestPolicy(unittest.TestCase):
             print(states)
         """
         # Two in a row: the second blacklists, before the fourth abort would
-        got = run(script.format(causes=[RETURN, CALL]))
+        got = run(script.format(causes=[RETURN, RETURN]))
         self.assertEqual(got, [(COUNTING, 1), (BLACKLISTED, 2)])
         # Another cause between them starts the count over
         got = run(script.format(causes=[RETURN, DECLINED, RETURN]))
@@ -244,6 +246,17 @@ class TestDefaultModeRules(unittest.TestCase):
             s = 0
             for i in range(n):
                 s = callee(s)
+            return s
+
+        def other(x):
+            return x + 2
+
+        FUNCS = (callee, other)
+
+        def calls_polymorphic(n):
+            s = 0
+            for i in range(n):
+                s = FUNCS[i & 1](s)
             return s
 
         def calls_recursive(n):
@@ -408,29 +421,45 @@ class TestDefaultModeRules(unittest.TestCase):
         self.assertEqual(builtin_entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", builtin_aborts)
 
-    def test_another_call_into_python_ends_the_recording(self):
-        # A recursive callee, and a site the compiler does not inline (a
-        # call with *args): each attempt aborts at the callee's entry and
-        # the second in a row blacklists
-        for shape in ("calls_recursive", "calls_with_star"):
-            with self.subTest(shape=shape):
-                entries, aborts = run(self.SHAPES, f"""
-                    print(drive({shape}))
-                """, jit="always", trace="on")
-                self.assertEqual(entries, [(BLACKLISTED, MAX_CALL_ABORTS, False)])
-                # Each re-specialisation of the loop's code (a new baseline
-                # unit) gives it MAX_CALL_ABORTS more recordings
-                self.assertEqual(aborts["call"] % MAX_CALL_ABORTS, 0)
+    def test_another_call_into_python_stays_opaque(self):
+        # A recursive callee: the recording does not follow the callee, and
+        # the loop compiles with a residual call
+        entries, aborts = run(self.SHAPES, """
+            print(drive(calls_recursive))
+        """, jit="always", trace="on")
+        self.assertEqual(entries, [(COMPILED, 0, True)])
+        self.assertNotIn("call", aborts)
 
-    def test_a_residual_code_ends_the_recording(self):
+    def test_a_polymorphic_call_is_inlined_by_its_logged_callee(self):
+        # The site calls two functions in turn; each recording enters one of
+        # them, which the trace inlines behind a guard on its version.  The
+        # recording is not aborted at the call, and the loop compiles; the
+        # thrash rule then retires the tree, which leaves every other pass
+        entries, aborts = run(self.SHAPES, """
+            print(drive(calls_polymorphic))
+        """, jit="always", trace="on")
+        self.assertNotIn("call", aborts)
+        self.assertNotIn("refused", aborts)
+        self.assertGreaterEqual(aborts.get("thrash", 0), 1)
+
+    def test_a_call_with_star_has_no_residual_form(self):
+        # CALL_FUNCTION_EX has no residual form: the log compiler refuses
+        # each recording, and the fourth abort blacklists the loop
+        entries, aborts = run(self.SHAPES, """
+            print(drive(calls_with_star))
+        """, jit="always", trace="on")
+        self.assertEqual(entries, [(BLACKLISTED, MAX_ABORTS, False)])
+        self.assertEqual(aborts["refused"], MAX_ABORTS)
+
+    def test_a_residual_code_is_called_opaquely(self):
         # The manager's residual mark on the callee: the default mode does
-        # not record through it
+        # not record through it, and the trace calls it
         entries, aborts = run(self.SHAPES, """
             t.trace_residual(callee.__code__, True)
             print(drive(calls_python))
         """, jit="always", trace="on")
-        self.assertEqual(entries, [(BLACKLISTED, MAX_CALL_ABORTS, False)])
-        self.assertEqual(aborts["call"] % MAX_CALL_ABORTS, 0)
+        self.assertEqual(entries, [(COMPILED, 0, True)])
+        self.assertNotIn("call", aborts)
 
     def test_the_test_modes_trace_calls(self):
         for trace in ("always", "exits", "deopt"):

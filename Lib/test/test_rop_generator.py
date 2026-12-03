@@ -2520,6 +2520,31 @@ class TraceContractTests(unittest.TestCase):
                 self.assertTrue(self.tpls[name].traceable)
                 self.assertTrue(self.tpls[name].enters)
 
+    def test_a_generic_call_inlines_the_callee_its_log_entered(self):
+        # The generic call arm names the row that classifies the logged callee
+        # and the inlinable arm each case becomes; the table carries them
+        logged = rop_record.logged_callees(self.products.program,
+                                           self.products.program.arms["Call.Generic"])
+        self.assertEqual(logged.generic, "Call.Generic")
+        self.assertEqual([arm for _, arm in logged.cases], ["Call.Exact", "Call.BoundExact"])
+        for _, arm in logged.cases:
+            self.assertTrue(self.products.program.arms[arm].inlines)
+
+    def test_an_undue_logged_inlines_declaration_is_refused(self):
+        for old, new, why in [
+                ("bound_exact -> py.Call.BoundExact", "bound_exact -> py.Call.Exact",
+                 "the adaptation installs"),
+                ("bound_exact -> py.Call.BoundExact", "no_such_case -> py.Call.BoundExact",
+                 "has no case no_such_case"),
+                ("cases(exact(), bound_exact(), other())\n  effects(reads, writes(CallEntry.*))\n  feedback(write(entry))",
+                 "cases(exact(), bound_exact(), other())\n  effects(reads, writes(Frame.*))\n  feedback(write(entry))",
+                 "it may only read and fill the entry")]:
+            with self.subTest(old=old, new=new):
+                products = edited_products("calls.rop", [(old, new)])
+                with self.assertRaisesRegex(rop_record.RecordError, why):
+                    rop_record.logged_callees(products.program,
+                                              products.program.arms["Call.Generic"])
+
     def test_an_undue_inlines_declaration_is_refused(self):
         for line, name, why in [
                 ("arm py.Call.BoundMethod2(args: [a0: Src]) split", "Call.BoundMethod2",

@@ -24,7 +24,7 @@ The trace compiler reads the same numbering to settle the extern's case.
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass
 
-from rop_catalog import AccessMode, FieldKind, Handle, Wrap
+from rop_catalog import READ_ONLY_EFFECTS, AccessMode, Effect, FieldKind, Handle, Wrap
 from rop_bind import BOUND_OPS
 from rop_check import CANDIDATE, Program, arm_elements, group_parts
 from rop_expand import Origin, flatten
@@ -42,6 +42,9 @@ LOG_OPERANDS = 2
 # slot is element -1, at CALL_SELF.
 CALL_SELF = 0x80
 CALL_ELEMENT = CALL_SELF + 1
+
+# The alias class of a call feedback entry's fields (`writes(CallEntry.*)`)
+CALL_ENTRY = "CallEntry."
 
 # The rows whose result is a view of their first operand: a fact of the view
 # is a fact of the operand
@@ -120,6 +123,79 @@ def candidate_arms(program: Program, generic: Arm, names=None) -> list[str]:
                 check_candidate(program, generic, program.arms[name], decides)
                 out.append(name)
     return out
+
+
+@dataclass(frozen=True, slots=True)
+class LoggedCallee:
+    """A generic call arm's inlining of the callee the log entered: the C
+    function of the classifier row, and for each case the log compiler
+    inlines, the case's number in the row's `cases(...)` and the candidate
+    arm whose template it expands"""
+    generic: str
+    classify: str
+    cases: tuple[tuple[int, str], ...]
+
+
+def adaptation_candidates(program: Program, generic: Arm) -> dict[str, str]:
+    """The candidate arm that each case of the generic arm's adaptation
+    installs, by case name (the edge into a block that makes the candidate)"""
+    out: dict[str, str] = {}
+    for b in generic.graph.blocks:
+        t = b.term
+        macro = program.macros.get(t.callee) if isinstance(t, CallTerm) else None
+        if macro is None or is_adaptation(macro) is None:
+            continue
+        blocks = {mb.label: mb for mb in macro.graph.blocks}
+        for mb in macro.graph.blocks:
+            if not isinstance(mb.term, CallTerm):
+                continue
+            for e in mb.term.edges:
+                target = blocks.get(e.target.label) if e.target is not None else None
+                for st in (target.stmts if target is not None else ()):
+                    if (isinstance(st, Let) and st.value.callee == CANDIDATE
+                            and isinstance(st.value.args[0], Name)):
+                        out.setdefault(e.case, st.value.args[0].name.removeprefix("py."))
+    return out
+
+
+def logged_callees(program: Program, arm: Arm) -> LoggedCallee | None:
+    """The declaration `inlines(row: case -> py.Arm, ...)` of a generic call
+    arm, checked: the row is read-only (the recorder runs it before the word,
+    so it must not adapt, write feedback, allocate or run Python), every case
+    is a case of the row and of the adaptation's own classification, and its
+    arm is the candidate that case installs and declares `inlines`"""
+    d = arm.logged
+    if d is None:
+        return None
+    if not candidates(program, arm):
+        raise RecordError(f"{arm.name}: inlines(...) belongs to a generic arm with an adaptation")
+    row = program.externs.get(d.classifier)
+    if row is None or not isinstance(row.result, Cases) or row.c is None:
+        raise RecordError(f"{arm.name}: {d.classifier} is not a classifier row with cases and a C body")
+    # The recorder runs the row before the word, on its own scratch entry:
+    # it may read, and write the entry it is given (the call entry's fields),
+    # and nothing else
+    for e in row.contract.effects:
+        entry_write = e.effect is Effect.writes and e.fields and all(
+            f.startswith(CALL_ENTRY) for f in e.fields)
+        if e.effect not in READ_ONLY_EFFECTS and not entry_write:
+            raise RecordError(f"{arm.name}: {d.classifier} declares {e.effect.value}; the "
+                              f"recorder runs it before the word, so it may only read and "
+                              f"fill the entry it is given (writes({CALL_ENTRY}*))")
+    index = {c.name: i for i, c in enumerate(row.result.cases)}
+    installs = adaptation_candidates(program, arm)
+    out = []
+    for case, name in d.cases:
+        if case not in index:
+            raise RecordError(f"{arm.name}: {d.classifier} has no case {case}")
+        if installs.get(case) != name:
+            raise RecordError(f"{arm.name}: the adaptation installs {installs.get(case)} for "
+                              f"{case}, not {name}")
+        target = program.arms.get(name)
+        if target is None or not target.inlines:
+            raise RecordError(f"{arm.name}: {name} does not declare inlines")
+        out.append((index[case], name))
+    return LoggedCallee(arm.name, row.c.symbol, tuple(out))
 
 
 def adaptation_immediates(program: Program, generic: Arm) -> set[str]:

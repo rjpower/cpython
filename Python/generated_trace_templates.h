@@ -387,10 +387,28 @@ typedef struct {
     uint16_t slot;
 } _PyTraceBoundTpl;
 
+/* The callee a generic call word's log entered, inlined as the arm of the
+ * classifier's case (`inlines(...)`, rop_record.logged_callees): classify is
+ * the classifier row's C function, int (*)(_PyInstr *site, _PyFbCall *fb,
+ * PyValueBorrow fn, const _PyIRWord *head) */
+typedef struct {
+    uint16_t generic;
+    uint16_t handler;
+    uint8_t case_index;
+    const void *classify;
+} _PyTraceTplLogged;
+#define _PyTRACE_TPL_NLOGGED 2
+extern const _PyTraceTplLogged _PyTrace_TplLogged[_PyTRACE_TPL_NLOGGED];
+
 extern const _PyTraceTpl _PyTrace_Templates[_PyTRACE_TPL_NTEMPLATES];
 extern const _PyTraceBoundTpl _PyTrace_BoundTemplates[];
 
 #ifdef _PyTRACE_TPL_TABLES
+
+const _PyTraceTplLogged _PyTrace_TplLogged[_PyTRACE_TPL_NLOGGED] = {
+    {ROP_HANDLER_Call_Generic, ROP_HANDLER_Call_Exact, 0, (const void *)_PyRop_ClassifyCallLogged},
+    {ROP_HANDLER_Call_Generic, ROP_HANDLER_Call_BoundExact, 1, (const void *)_PyRop_ClassifyCallLogged},
+};
 
 const char *const _PyTrace_TplStrings[] = {
     "",

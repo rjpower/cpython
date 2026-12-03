@@ -503,13 +503,17 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
         if (fprintf(out, " [%s w%u", kinds[s->kind % 5], (unsigned)s->word) < 0) {
             return -1;
         }
-        /* The frames past the root: f<i>:%frame@w<word>; a home of frame
-         * i > 0 is f<i>.s<slot>, and a committed home (stored by a
-         * trace.Flush) is s<slot>~ */
+        /* The frames past the root: f<i>:%frame@w<word>, or a virtual
+         * frame's f<i>:virtual@w<word>; a home of frame i > 0 is
+         * f<i>.s<slot>, a virtual frame's function f<i>.fn, and a committed
+         * home (stored by a trace.Flush) is s<slot>~ */
         for (uint32_t i = 1; i < s->nframes; i++) {
             const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
-            if (fprintf(out, " f%u:%%%u@w%u", (unsigned)i, (unsigned)f->frame,
-                        (unsigned)f->word) < 0) {
+            int r = f->frame == _PyTRACE_NO_REF
+                    ? fprintf(out, " f%u:virtual@w%u", (unsigned)i, (unsigned)f->word)
+                    : fprintf(out, " f%u:%%%u@w%u", (unsigned)i, (unsigned)f->frame,
+                              (unsigned)f->word);
+            if (r < 0) {
                 return -1;
             }
         }
@@ -517,6 +521,12 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
             const _PyTraceHome *home = &ir->homes[s->homes + h];
             if (home->frame != 0 && fprintf(out, " f%u.", (unsigned)home->frame) < 0) {
                 return -1;
+            }
+            if (home->slot == _PyTRACE_SLOT_FUNC) {
+                if (fprintf(out, "fn=%%%u", (unsigned)home->value) < 0) {
+                    return -1;
+                }
+                continue;
             }
             if (fprintf(out, "%ss%u%s%%%u", home->frame != 0 ? "" : " ",
                         (unsigned)home->slot,

@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Union
 
 import rop_facts
-from rop_catalog import (BuiltinType, DeallocKind, Handle, Keeps, LayoutRole,
+from rop_catalog import (BuiltinType, DeallocKind, Derive, Handle, Keeps, LayoutRole,
                          Mutability, Scalar, Schema, SchemaCtor, Wrap)
 from rop_model import (FB_LOAD, TYPE_OBJECT, RESULT_CASE, ArrayKind, BoolLit, Branch, Call, Exit,
                        Operand, FactDecl, FieldRef, FieldType, Goto, Graph, HandleType,
@@ -274,6 +274,7 @@ def check_layouts(layouts: Layouts, report: Callable[[SrcSpan, str, str], None])
                        "or a Size, which have acquire loads and release stores")
             if f.cast is not None:
                 check_cast(layouts, name, f, report)
+            check_derive(layouts, name, f, report)
         if lay.exact is not None:
             if lay.exact in exacts:
                 report(lay.span, name, f"exact({lay.exact.name}) is {exacts[lay.exact]}'s")
@@ -313,6 +314,33 @@ def allocator_sets(layouts: Layouts, layout: str) -> frozenset[str]:
     return frozenset(f"{a}.{f}" for f in layouts.by_name[layout].alloc_sets
                      for a in layouts.ancestors(layout)
                      if any(g.name == f for g in layouts.by_name[a].fields))
+
+
+# The layout of a frame, whose every field states how it derives for a
+# virtual frame (rop_catalog.Derive), and the layout a `via` field is of
+FRAME_LAYOUT = "Frame"
+VIA_LAYOUT = "Function"
+
+
+def check_derive(layouts: Layouts, name: str, f: LayoutField,
+                 report: Callable[[SrcSpan, str, str], None]) -> None:
+    """`virtual(...)`: how a Frame field derives for a virtual frame (a field
+    without one is an escape); elsewhere only `link`, a field a frame's
+    enter writes, or `arena`, the thread's arena top; `via` names a field of
+    a Function"""
+    where = f"field {name}.{f.name}"
+    if f.derive is None:
+        # A Frame field without one is an escape: a read of it materializes
+        return
+    if name != FRAME_LAYOUT and f.derive not in (Derive.link, Derive.arena):
+        report(f.span, name, f"{where}: virtual({f.derive.value}) is of a frame field; "
+               "another layout's field is only a link or the arena")
+    if f.derive is Derive.via:
+        lay, _, field = (f.derive_via or "").partition(".")
+        target = layouts.by_name.get(lay)
+        if lay != VIA_LAYOUT or target is None or field not in {g.name for g in target.fields}:
+            report(f.span, name, f"{where}: virtual(via({f.derive_via})) names no field of "
+                   f"{VIA_LAYOUT}")
 
 
 def check_cast(layouts: Layouts, name: str, f: LayoutField,

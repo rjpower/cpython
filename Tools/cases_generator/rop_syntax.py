@@ -17,7 +17,7 @@ from typing import TypeVar
 import lexer
 import rop_layouts
 from lexer import Token
-from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole,
+from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Derive, Effect, ExcRole,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, TestKind, Wrap)
@@ -713,9 +713,20 @@ class Parser:
                 parts.append(self.take().text)
             invariant = " ".join(parts)
             self.expect(")")
+        derive, derive_via = None, None
+        if self.accept("virtual"):
+            # `virtual(kind)` or `virtual(via(Layout.field))`
+            self.expect("(")
+            derive, _ = self.enum_word(Derive, "a derivation")
+            if derive is Derive.via:
+                self.expect("(")
+                derive_via = self.qname().text
+                self.expect(")")
+            self.expect(")")
         self.expect(";")
         return LayoutField(name.text, kind, mutability, member, aliases, keeps, name.span,
-                           cast=cast, invariant=invariant)
+                           cast=cast, invariant=invariant, derive=derive,
+                           derive_via=derive_via)
 
     def field_type(self) -> FieldType:
         tok = self.ident("a field kind")
@@ -823,6 +834,11 @@ class Parser:
         # `decides` after the last set: the sets are jointly necessary too
         sufficient_decides = bool(sufficient) and self.accept("decides") is not None
         commutative = self.accept("commutative") is not None
+        virtual_case = None
+        if self.accept("virtual"):
+            self.expect("(")
+            virtual_case = self.ident("the case of a virtual frame").text
+            self.expect(")")
         binding: CBinding | None = None
         if not self.accept("pending"):
             c = self.expect("c")
@@ -838,7 +854,7 @@ class Parser:
         self.expect(";")
         return Extern(kind, name.text, schemas, params, result, contract, test,
                       binding, start.span, pure, test_decides, commutative, tuple(sufficient),
-                      sufficient_decides, build=build)
+                      sufficient_decides, build=build, virtual_case=virtual_case)
 
     def machine(self) -> MachineRow:
         """`machine OP (class, ...) [-> class] reads MODE [reuse] [fuses] [phis]

@@ -1,14 +1,15 @@
 """Calls inlined in traces (jit.md §6.6): an exact or bound-method call
 whose callee the log entered compiles from the call arm's template, which
-pushes the callee's real frame and links it as the interpreter's enter
-does; the callee's words compile against that frame's homes, and its
-return compiles from Return.Empty's template.  Every snapshot describes the
-stack of frames, and an exit inside the callee restores both.
+enters the callee's level, virtual until the trace materializes its frame
+(Python/trace_vframe.c); the callee's words compile against that level's
+homes, and its return compiles from Return.Empty's template.  Every
+snapshot describes the stack of frames, and an exit inside the callee
+restores both, materializing a virtual one.
 
 Each case runs a program in a child process with tracing off and under each
 trace mode (always, exits, deopt, and the default mode on).  The program
 prints the same lines in every run; under PYTHON_TRACE=always its loop's
-trace inlined the call (it holds a frame.Allocate) and ran.
+trace inlined the call (it has a callee's logical frame) and ran.
 """
 
 import ast
@@ -37,7 +38,7 @@ ALWAYS = t.trace_info()[0] == 2
 
 def first(fn, *args):
     # The first call compiles fn's loop: under always, whether that trace
-    # pushes a frame (frame.Allocate, or a binder: a plan's or __init__'s).
+    # enters a callee (a logical frame past the root's).
     # No side trace records meanwhile, so that the loop's log is the
     # thread's last
     if not ALWAYS:
@@ -46,9 +47,7 @@ def first(fn, *args):
     r = fn(*args)
     t.trace_configure(-1, 1)
     last = t.trace_compile_last()
-    INLINED.append(any(push in (last["trace"] or "")
-                       for push in ("frame.Allocate", "call.PushPlan", "call.PushInit",
-                                "frame.PushBinary")))
+    INLINED.append(last["trace"] is not None and len(last["lframes"]) > 1)
     return r
 """
 
@@ -506,6 +505,126 @@ class InlineTests(unittest.TestCase):
             print(sys.getrefcount(b) - before)
         """)
 
+    def test_virtual_chain_refcounts_at_every_exit(self):
+        # Two- and three-deep inlined chains whose levels hold owned
+        # arguments and locals: exits and deopt leave at every snapshot,
+        # materializing the virtual levels, and every count comes back
+        self.check("""
+            class Box:
+                pass
+            a, b = Box(), Box()
+            def h(x, o, p):
+                q = o
+                r = [p]
+                return x + 1 if q is not None and r else x
+            def g(x, o, p):
+                y = h(x, p, o)
+                return y + 1
+            def f(x, o, p):
+                z = g(x, o, p)
+                return z + 1
+            def two(n, o, p):
+                s = 0
+                for i in range(n):
+                    s = g(s, o, p) & 0xffff
+                return s
+            def three(n, o, p):
+                s = 0
+                for i in range(n):
+                    s = f(s, o, p) & 0xffff
+                return s
+            before = sys.getrefcount(a), sys.getrefcount(b)
+            print(first(two, 500, a, b), two(500, a, b))
+            print(first(three, 500, a, b), three(500, b, a))
+            print(sys.getrefcount(a) - before[0], sys.getrefcount(b) - before[1])
+        """, loop="three")
+
+    def test_traceback_two_levels_deep(self):
+        # A row raises two levels into an inlined chain: the exit
+        # materializes the virtual frames, and the traceback has every
+        # level at its line; caught in the caller, which is inlined too
+        out = self.check("""
+            import traceback
+            def h(x):
+                return x + 1
+            def g(x):
+                return h(x) * 2
+            def f(x):
+                try:
+                    return g(x)
+                except TypeError:
+                    return -1
+            def loop(xs):
+                s = 0
+                for x in xs:
+                    s += f(x)
+                return s
+            xs = [1] * 400
+            print(first(loop, xs))
+            print(loop(xs[:50] + [None] + xs[:50]))
+            def bare(xs):
+                s = 0
+                for x in xs:
+                    s += g(x)
+                return s
+            first(bare, xs)
+            try:
+                bare(xs[:50] + [None])
+            except TypeError as e:
+                tb = traceback.extract_tb(e.__traceback__)
+                print([(fr.name, fr.line) for fr in tb])
+        """)
+        self.assertIn("('h', 'return x + 1')", out[-1])
+        self.assertIn("('g', 'return h(x) * 2')", out[-1])
+        self.assertIn("('bare', 's += g(x)')", out[-1])
+
+    def test_getframe_through_a_call_not_inlined(self):
+        # A callee reached through a call that is not inlined (a builtin
+        # that calls back) sees its caller's frame, which the call's escape
+        # materialized
+        self.check("""
+            def inner(x):
+                return sys._getframe(1).f_code.co_name, x
+            def mid(x):
+                return max(inner(x), inner(x + 1))[1]
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = (s + mid(i)) & 0xffff
+                return s
+            print(first(loop, 500), loop(500))
+            print(inner(1))
+        """)
+
+    def test_recursion_limit_inside_a_chain(self):
+        # The limit is reached by a call inside a two-deep inlined chain:
+        # the interpreter raises RecursionError, as it would without the
+        # trace
+        self.check("""
+            def h(x):
+                return x + 1
+            def g(x):
+                return h(x) + 1
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s = g(s) & 0xffff
+                return s
+            print(first(loop, 500))
+            def deep(k):
+                if k == 0:
+                    return loop(50)
+                return deep(k - 1)
+            base = len(__import__("traceback").extract_stack())
+            for limit in range(base + 3, base + 12):
+                sys.setrecursionlimit(limit)
+                try:
+                    print(limit - base, deep(2))
+                except RecursionError:
+                    print(limit - base, "recursion error")
+            sys.setrecursionlimit(1000)
+        """)
+
     def test_init(self):
         # Call.Init: push_init allocates the instance and pushes __init__;
         # the completion checks the result and moves the instance
@@ -832,12 +951,12 @@ class InlineTests(unittest.TestCase):
             t.trace_arm(loop.__code__, e[0], 1)
             loop(f, 100)
             saved = t.trace_log_save()
-            before = t.trace_compile_last(False, saved)["trace"]
+            before = t.trace_compile_last(False, saved)
             for _ in range(50):
                 loop(g, 100)
-            after = t.trace_compile_last(False, saved)["trace"]
-            print("frame.Allocate" in before, "frame.Allocate" in after,
-                  "Call.Exact as Call.Generic" in after)
+            after = t.trace_compile_last(False, saved)
+            print(len(before["lframes"]) > 1, len(after["lframes"]) > 1,
+                  "Call.Exact as Call.Generic" in after["trace"])
         """, "always")
         self.assertEqual(got, ["True False True"])
 

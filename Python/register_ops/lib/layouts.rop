@@ -158,7 +158,9 @@ layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_
   // __code__ assignment sets it and changes the version
   code: Ptr<Code> mutable c func_code
       cast(Object, "funcobject.c: func_code is always a code object (func_set_code checks)");
-  // Set at creation; a frame's builtins are its function's
+  // Set at creation; a frame's globals and builtins are its function's
+  globals: Ptr<Dict> init c func_globals
+      cast(Object, "funcobject.c: func_globals is a dict or a subclass (PyFunction_New checks)");
   builtins: Ptr<Object> init c func_builtins;
 }
 
@@ -191,39 +193,48 @@ layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
       cast(Object, "codeobject.c: co_consts is always a tuple (_PyCode_Validate)");
 }
 
+// Each field says how it derives for a virtual frame, an inlined level of a
+// trace that has no frame in memory until it materializes
+// (_PyFrame_Materialize; pyjit/design/jit.md): a load of it folds by that,
+// and a store of it by the allocation or the enter's links is the
+// materialization's.
 layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   // Borrowed from funcobj in a thread frame, unless the frame owns it (a
   // __code__ assignment while it ran sets owns_code); owned where owner says
   // so (generator, frame object)
-  executable: Ptr<Code> init c f_executable;
-  previous: Ptr<Frame> mutable c previous;
+  executable: Ptr<Code> init c f_executable virtual(code);
+  previous: Ptr<Frame> mutable c previous virtual(caller);
   // The word the frame runs or waits at: a caller's call word while its
   // callee runs (ROP_ENTER), a trace's flushes and exits
-  instr_ptr: Head mutable c instr_ptr;
+  instr_ptr: Head mutable c instr_ptr virtual(link);
   // frame.Allocate places them on the arena
-  slots: Ptr<Array<V>> mutable c base;
-  funcobj: Own<Ptr<Function>> init c f_funcobj;
+  slots: Ptr<Array<V>> mutable c base virtual(homes);
+  funcobj: Own<Ptr<Function>> init c f_funcobj virtual(function);
   // Borrowed from the function, which the frame counts; the builtins are
   // the function's (Function.builtins)
   globals: Ptr<Dict> init c f_globals
-      cast(Object, "funcobject.c, ceval.c: globals are a dict or a subclass (PyDict_Check)");
-  locals: Own<Ptr<Object>> mutable c f_locals;
-  frame_obj: Ptr<Raw> mutable c frame_obj;
+      cast(Object, "funcobject.c, ceval.c: globals are a dict or a subclass (PyDict_Check)")
+      virtual(via(Function.globals));
+  locals: Own<Ptr<Object>> mutable c f_locals virtual(zero);
+  frame_obj: Ptr<Raw> mutable c frame_obj virtual(zero);
   // Where a callee's result goes, and the head where the frame goes on
-  return_slot: U16 mutable c return_slot;
-  return_pc: Head mutable c return_pc;
+  return_slot: U16 mutable c return_slot virtual(link);
+  return_pc: Head mutable c return_pc virtual(link);
   // Set by a frame-locals write while the frame waits on a call (jit.md
-  // 2.6), from any thread; a trace tests it after a call that runs Python
-  disturbed: U8 shared c disturbed;
+  // 2.6), from any thread; a trace tests it after a call that runs Python.
+  // No frame object sees a virtual frame.
+  disturbed: U8 shared c disturbed virtual(zero);
   // The Python frames on the thread's chain up to this one: the allocation writes
   // the caller's + 1, and the start compares it with the recursion limit
-  depth: I32 init c depth;
+  depth: I32 init c depth virtual(depth);
 }
 
 layout Thread c PyThreadState {
   interp: Ptr<Interp> init c interp;
   // The arena: frames above top, headers below limit
-  datastack_top: Ptr<Raw> mutable c datastack_top;
+  // A trace's virtual frames take room that their materialization takes
+  // from the arena: a load of the top counts their sizes (trace_vframe.c)
+  datastack_top: Ptr<Raw> mutable c datastack_top virtual(arena);
   datastack_limit: Ptr<Raw> mutable c datastack_limit;
   // Signals, other threads and the GC set its event bits
   eval_breaker: U64 shared c eval_breaker;
@@ -234,7 +245,7 @@ layout Thread c PyThreadState {
   depth_soft: I32 shared c depth_soft;
   // The innermost frame of the thread: a call's enter sets it to the
   // callee, a return's departure back to the caller
-  current_frame: Ptr<Frame> mutable c current_frame;
+  current_frame: Ptr<Frame> mutable c current_frame virtual(link);
 }
 
 layout Interp c PyInterpreterState {

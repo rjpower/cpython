@@ -663,6 +663,21 @@ typedef struct {
     _PyTraceLoc *values;    // where each is
 } _PyTraceExitCont;
 
+/* A frame of an exit's stack.  A real frame's pointer is at frame (the
+ * root's is the trace's frame, which the exit has: _PyTRACE_LOC_NONE).  A
+ * virtual frame (exec not NULL) has none: the exit materializes it under its
+ * caller from exec and its function (a home of slot _PyTRACE_SLOT_FUNC), and
+ * links the caller to it, which waits at call_word, its result going to
+ * return_slot and its return head the word ret_word or, for a completing
+ * call, the completion word. */
+typedef struct {
+    _PyTraceLoc frame;
+    const struct _PyCodeExec *exec;
+    uint32_t call_word, ret_word;
+    uint16_t return_slot;
+    uint8_t complete;
+} _PyTraceExitFrame;
+
 typedef struct {
     uint8_t kind;           // _PyTraceSnapKind
     uint32_t word;          // the innermost frame's word to resume at, or the
@@ -671,9 +686,9 @@ typedef struct {
     uint32_t nframes;       // the snapshot's frames, the root first (1 or more)
     uint32_t nhomes;
     uint32_t nreleases;
-    /* Where each frame's pointer is: the root's is the trace's frame, which
-     * the exit has (_PyTRACE_LOC_NONE); a callee's is its push's result */
-    _PyTraceLoc *frames;
+    /* The frames, the root first: a real one's pointer, a virtual one's
+     * materialization */
+    _PyTraceExitFrame *frames;
     _PyTraceExitHome *homes;    // the dirty homes: a committed one is not stored
     _PyTraceLoc *releases;
     _PyTraceExitCont *cont;     // CONT

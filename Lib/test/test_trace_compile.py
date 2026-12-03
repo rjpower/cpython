@@ -188,10 +188,37 @@ def exits(fn):
 # and the thread's last log would not be the loop's
 NO_SIDES = "t.trace_configure(-1, 0)\n"
 
+# Inlined chains and escapes.  Kept out of PRELUDE, which test_trace_replay
+# shares: its corpus logs depend on that source as it stands
+CALL_CHAINS = """
+def escaping_callee(x):
+    # A call of a builtin runs C code that may run Python: an escape
+    return divmod(x, 7)[0] + x
+
+def escaping_loop(n):
+    total = 0
+    for i in range(n):
+        total = escaping_callee(total) & 0xffff
+    return total
+
+def chained_inner(x):
+    return x + 1
+
+def chained_outer(x):
+    return chained_inner(x) + 1
+
+def chained_loop(n):
+    total = 0
+    for i in range(n):
+        total = chained_outer(total) & 0xffff
+    return total
+"""
+
 
 def child(source):
     """Run source after PRELUDE in a child; it prints one literal"""
-    script = textwrap.dedent(PRELUDE) + NO_SIDES + textwrap.dedent(source)
+    script = (textwrap.dedent(PRELUDE) + CALL_CHAINS + NO_SIDES +
+              textwrap.dedent(source))
     res = script_helper.assert_python_ok(
         "-c", script, PYTHON_JIT="always", PYTHON_TRACE="always", __isolated=False)
     return ast.literal_eval(res.out.decode().splitlines()[-1])
@@ -493,15 +520,43 @@ class SettledCaseTests(unittest.TestCase):
                             for i in loop_body(out["trace"])), out["trace"])
 
     def test_entered_callee_is_inlined(self):
-        # The log entered the callee: the call's template pushes its frame,
-        # the callee's words compile against it, and its return retires it
+        # The log entered the callee: the call's template enters its level,
+        # which stays virtual, the callee's words compile against its
+        # homes, and its return pops it: no frame is built or retired, and
+        # the callee does not poll
         out = probe("calling_loop(20)")
         self.assertEqual(out["status"], "closed")
         self.assertIsNotNone(out["trace"], out["why"])
         body = "\n".join(loop_body(out["trace"]))
-        self.assertIn("frame.Allocate", body)
-        self.assertIn("own.RetireFixed", body)
-        self.assertNotIn("call.Native", body)
+        self.assertIn("f1:virtual", body)
+        for row in ("frame.Allocate", "frame.Materialize", "own.RetireFixed",
+                    "frame.Unobserved", "call.Native"):
+            self.assertNotIn(row, body)
+        self.assertEqual(body.count("trace.PollGuard"), 2)
+
+    def test_chain_stays_virtual(self):
+        # Two inlined levels: both stay virtual, and their room and depth
+        # guards read only invariants, which peeling takes out of the loop
+        out = probe("chained_loop(20)")
+        self.assertIsNotNone(out["trace"], out["why"])
+        body = "\n".join(loop_body(out["trace"]))
+        self.assertIn("f2:virtual", body)
+        self.assertNotIn("frame.Materialize", body)
+        loop = "\n".join(i for _, ins in loop_lines(out["trace"]) for i in ins)
+        self.assertNotIn("Thread.datastack_top", loop)
+        self.assertNotIn("Thread.recursion_limit", loop)
+
+    def test_escape_materializes(self):
+        # A row that may run Python materializes the level before it, and
+        # the frame then returns as a real frame
+        out = probe("escaping_loop(20)")
+        self.assertIsNotNone(out["trace"], out["why"])
+        body = loop_body(out["trace"])
+        materialize = [k for k, i in enumerate(body) if "frame.Materialize" in i]
+        flush = [k for k, i in enumerate(body) if "trace.Flush" in i]
+        self.assertTrue(materialize, body)
+        self.assertLess(materialize[0], flush[0])
+        self.assertTrue(any("own.RetireFixed" in i for i in body))
 
     def test_callee_refused_inside_runs_residually(self):
         # A word of the callee refuses: the compilation runs again with the
@@ -514,7 +569,7 @@ class SettledCaseTests(unittest.TestCase):
         self.assertIn("py.Call.Exact as Call.Generic", out["trace"])
         self.assertIn("trace.CStackOk", body)
         self.assertIn("call.Native", body)
-        self.assertNotIn("frame.Allocate", body)
+        self.assertNotIn("f1:", body)
 
 
 @JIT
@@ -1094,13 +1149,26 @@ class ReentryClassTests(unittest.TestCase):
         # The second read of h.x loads again: the call may have written it
         self.assertTrue([ins for ins in self.second_read(dump) if "obj.LoadField" in ins])
 
-    def test_an_inlined_return_stores_its_frame_and_tests_the_queue(self):
-        # The retirement only queues (releases(nodrain)): the flush before
-        # it stores the dying frame's homes, not the caller's, and the
-        # queue's test follows the deliver, exiting at the caller's next word
+    def test_a_virtual_return_closes_and_tests_the_queue(self):
+        # A callee that stays virtual returns with no flush and no
+        # retirement: its owners close, and the queue's test follows the
+        # deliver, exiting at the caller's next word
         out = probe("calling_loop(30)")
         self.assertIsNotNone(out["trace"], out["why"])
-        self.assertEqual(set(flushes(out["trace"])), {2}, out["trace"])
+        self.assertEqual(flushes(out["trace"]), [], out["trace"])
+        full = out["full"]
+        self.assertNotIn("own.RetireFixed", full)
+        self.assertRegex(full, r"obj\.LoadField Thread\.eval_breaker %0 #-1\n"
+                               r"(.*trace\.Const #512\n)?.*arith\.And")
+
+    def test_an_inlined_return_stores_its_frame_and_tests_the_queue(self):
+        # A materialized callee's retirement only queues (releases(nodrain)):
+        # the flush before it stores the dying frame's homes, not the
+        # caller's, and the queue's test follows the deliver, exiting at the
+        # caller's next word
+        out = probe("escaping_loop(30)")
+        self.assertIsNotNone(out["trace"], out["why"])
+        self.assertIn(2, flushes(out["trace"]), out["trace"])
         full = out["full"].splitlines()
         retire = next(i for i, ins in enumerate(full) if "own.RetireFixed" in ins)
         flush = max(i for i in range(retire) if "trace.Flush" in full[i])

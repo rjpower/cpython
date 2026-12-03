@@ -434,6 +434,10 @@ typedef struct {
     uint8_t sufficient_decides;
     /* Its _PyTraceReentry, from its declared effects */
     uint8_t reentry;
+    /* Its declared `virtual(case)`: the index plus 1 of the case it takes
+     * when its frame operand is a trace's virtual frame (Python/
+     * trace_vframe.c); 0 if none */
+    uint8_t virtual_case;
 } _PyTraceOpInfo;
 
 /* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts
@@ -464,6 +468,24 @@ typedef enum {
     _PyTRACE_SHAPE_POINTED, // Ptr<Array<K>>: element i of the array it points to
 } _PyTraceFieldShape;
 
+/* How a field of a virtual frame derives (`virtual(...)` in
+ * lib/layouts.rop; rop_catalog.Derive): a trace's inlined level that has no
+ * frame in memory until it materializes (Python/trace_vframe.c).  NONE: the
+ * field is not a frame's and no enter links it. */
+typedef enum {
+    _PyTRACE_DERIVE_NONE,
+    _PyTRACE_DERIVE_CALLER,     // the caller's frame
+    _PyTRACE_DERIVE_DEPTH,      // the caller's depth plus one
+    _PyTRACE_DERIVE_CODE,       // the level's code
+    _PyTRACE_DERIVE_FUNCTION,   // the level's function
+    _PyTRACE_DERIVE_VIA,        // a field of the level's function (derive_via)
+    _PyTRACE_DERIVE_ZERO,       // 0 or NULL
+    _PyTRACE_DERIVE_HOMES,      // the level's homes
+    _PyTRACE_DERIVE_LINK,       // written when the frame materializes
+    _PyTRACE_DERIVE_ARENA,      // the arena top, counting the virtual frames
+    _PyTRACE_DERIVE_ESCAPE,     // none: a read materializes the frame
+} _PyTraceDerive;
+
 typedef struct {
     const char *name;       // "Frame.slots"
     int32_t offset;         // of the C member in its struct
@@ -472,6 +494,8 @@ typedef struct {
     uint8_t rep;            // _PyTraceRep of what a load yields
     uint8_t is_signed;      // a narrow load sign-extends
     uint8_t owned;          // a word that owns: a store yields the old owner
+    uint8_t derive;         // _PyTraceDerive: how it derives for a virtual frame
+    uint16_t derive_via;    // _PyTRACE_DERIVE_VIA: the function's field
 } _PyTraceFieldInfo;
 
 PyAPI_DATA(const _PyTraceOpInfo) _PyTrace_Ops[_PyTRACE_OP_COUNT];
@@ -558,8 +582,13 @@ typedef enum {
     _PyTRACE_RESTORE_DOUBLE,    // a double: PyValue_FromDouble, which cannot fail
 } _PyTraceRestore;
 
+/* The slot of a virtual frame's home that is its function (Frame.funcobj),
+ * which the exit's materialization takes */
+#define _PyTRACE_SLOT_FUNC UINT16_MAX
+
 typedef struct {
-    uint16_t slot;          // the home's index in its frame's slots
+    uint16_t slot;          // the home's index in its frame's slots, or
+                            // _PyTRACE_SLOT_FUNC
     uint8_t frame;          // its frame: an index in the snapshot's frames (0: the root)
     uint8_t restore;        // _PyTraceRestore, checked against the value by the verifier
     _PyTraceRef value;
@@ -594,10 +623,14 @@ typedef struct {
     uint16_t nlocals;       // the slots that f_locals and tracebacks see
 } _PyTraceLFrame;
 
-/* A frame of a snapshot's stack */
+/* A frame of a snapshot's stack.  A virtual frame (Python/trace_vframe.c),
+ * an inlined callee with no frame in memory, has no pointer: the exit
+ * materializes it from its logical frame and its function, a home of slot
+ * _PyTRACE_SLOT_FUNC.  The real frames are a prefix of the stack. */
 typedef struct {
     _PyTraceRef frame;      // its pointer: trace.Frame for the root, else the
-                            // frame.Allocate result of the push
+                            // result of the push or the materialization
+                            // (a new_frame op); _PyTRACE_NO_REF if virtual
     uint16_t lframe;        // its activation: an index in _PyTraceIR.lframes
     uint32_t word;          // where it resumes: the innermost frame at the
                             // snapshot's word, a caller at its callee's call word
@@ -653,6 +686,7 @@ typedef struct _PyTraceOptStats {
     uint32_t nan_checks;        // NaN checks of doubles that never become words
     uint32_t snaps_shared;      // guards that took the previous snapshot
     uint32_t sunk;              // allocations that no instruction but their fields saw
+    uint32_t materialized;      // virtual frames the trace materializes (trace_vframe.c)
     uint32_t zone_bytes;        // what the compilation took from its zone
     /* The work (_PyTraceWork) of emission and of each whole-trace pass, by
      * its index in the registry (_PyTrace_Passes) */
@@ -986,10 +1020,13 @@ _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
                     it->stage = _PyTRACE_USES_STAGE_DONE;
                     return 0;
                 }
-                if (it->i < s->nframes) {
+                while (it->i < s->nframes) {
                     uint32_t i = it->i++;
-                    return _PyTraceUses_Yield(u, &ir->frames[s->frames + i].frame,
-                                              _PyTRACE_USE_FRAME, i, 0);
+                    /* A virtual frame has no pointer */
+                    if (ir->frames[s->frames + i].frame != _PyTRACE_NO_REF) {
+                        return _PyTraceUses_Yield(u, &ir->frames[s->frames + i].frame,
+                                                  _PyTRACE_USE_FRAME, i, 0);
+                    }
                 }
                 it->stage = _PyTRACE_USES_STAGE_HOMES;
                 it->i = 0;

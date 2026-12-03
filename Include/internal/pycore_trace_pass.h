@@ -269,7 +269,8 @@ enum {
     _PyTRACE_PASS_NAN = 1 << 8,         // NaN checks only where a double becomes a word
     _PyTRACE_PASS_PEEL = 1 << 9,        // loop peeling: invariant code motion
     _PyTRACE_PASS_SINK = 1 << 10,       // allocations that nothing but their fields sees
-    _PyTRACE_PASS_ALL = (1 << 11) - 1,
+    _PyTRACE_PASS_VFRAME = 1 << 11,     // inlined frames that stay virtual until an escape
+    _PyTRACE_PASS_ALL = (1 << 12) - 1,
 };
 
 typedef enum {

@@ -929,6 +929,9 @@ class Entry:
     # The case that is a span holding its container, and the case it stands
     # for (0, 0: none)
     held: tuple[int, int] = (0, 0)
+    # Its `virtual(case)`: that case's index plus 1, which it takes on a
+    # virtual frame; 0 if none
+    virtual_case: int = 0
     # What a call of it may do to the trace's state: from the effects above
     reentry: Reentry | None = None
 
@@ -991,6 +994,20 @@ def row_writes_through(x: Extern, writes, index: dict[str, int]) -> int:
     frames = [k for k, p in enumerate(wired_params(x))
               if p.type in (HandleType(Handle.NewFrame), HandleType(Handle.Frame))]
     return frames[0] + 1 if len(frames) == 1 else 0
+
+
+def row_virtual_case(x: Extern) -> int:
+    """The index plus 1 of the case that `virtual(case)` names, or 0: a row
+    of cases with a Frame operand"""
+    if x.virtual_case is None:
+        return 0
+    frames = [p for p in wired_params(x) if p.type == HandleType(Handle.Frame)]
+    if not isinstance(x.result, Cases) or not frames:
+        raise ValueError(f"{x.name}: virtual({x.virtual_case}) needs cases and a Frame operand")
+    names = [k.name for k in x.result.cases]
+    if x.virtual_case not in names:
+        raise ValueError(f"{x.name}: virtual({x.virtual_case}) is not one of its cases")
+    return names.index(x.virtual_case) + 1
 
 
 def row_dead_frame(x: Extern) -> int:
@@ -1302,6 +1319,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                         frame_args=any(is_args(p.type) for p in wired_params(x)),
                         new_frame=row_new_frame(x),
                         dead_frame=row_dead_frame(x),
+                        virtual_case=row_virtual_case(x),
                         writes_through=row_writes_through(x, contract["writes"], index),
                         nodrain=any(d.effect is Effect.releases and d.nodrain
                                     for d in x.contract.effects))
@@ -1752,7 +1770,8 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{e.structs:#x}, {size_text(e.struct)}, {size_text(e.out)}, '
                   f'{e.held[0]}, {e.held[1]}, '
                   f'{len(e.sufficient)}, {sufficient_text(e.sufficient)}, '
-                  f'{int(e.sufficient_decides)}, _PyTRACE_REENTRY_{e.reentry.name}}},\n')
+                  f'{int(e.sufficient_decides)}, _PyTRACE_REENTRY_{e.reentry.name}, '
+                  f'{e.virtual_case}}},\n')
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
               "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")
@@ -1784,9 +1803,12 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         else:
             size = "sizeof(PyValue)"
         signed = int(isinstance(element, ScalarType) and element.scalar in SIGNED)
+        derive = f.derive.name.upper() if f.derive is not None else "NONE"
+        via = field_id(*f.derive_via.split(".")) if f.derive_via is not None else "0"
         out.write(f'    [{field_id(lay.name, f.name)}] = {{"{lay.name}.{f.name}", '
                   f'offsetof({lay.ctype}, {f.member}), {size}, _PyTRACE_SHAPE_{shape.name}, '
-                  f'_PyTRACE_REP_{rep.name}, {signed}, {int(owns_elements(f.kind))}}},\n')
+                  f'_PyTRACE_REP_{rep.name}, {signed}, {int(owns_elements(f.kind))}, '
+                  f'_PyTRACE_DERIVE_{derive}, {via}}},\n')
     out.write("};\n")
     if refused:
         out.write("\n/* Rows with no lowering:\n" + "\n".join(f" * {s}" for s in refused)

@@ -965,6 +965,7 @@ extern own.RetireFrame(%t: Thread, %d: DeadFrame)
 extern frame.Unobserved(%t: Thread, %d: Frame)
   cases(plain(), cold observed())
   effects(reads)
+  virtual(plain)
   c _PyRop_FrameUnobserved as bool_cases
   evidence(
     review: "J5. ceval_call.h: the test that _PyRop_RetireFixed makes before it retired the"

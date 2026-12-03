@@ -170,6 +170,10 @@ static_assert(sizeof(((PyFunctionObject *)0)->func_code) == sizeof(PyObject *),
               "layout Function.code: PyFunctionObject.func_code is not the size of PyObject *");
 static_assert(_Generic(((PyFunctionObject *)0)->func_code, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Function.code: PyFunctionObject.func_code is not PyObject *");
+static_assert(sizeof(((PyFunctionObject *)0)->func_globals) == sizeof(PyObject *),
+              "layout Function.globals: PyFunctionObject.func_globals is not the size of PyObject *");
+static_assert(_Generic(((PyFunctionObject *)0)->func_globals, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout Function.globals: PyFunctionObject.func_globals is not PyObject *");
 static_assert(sizeof(((PyFunctionObject *)0)->func_builtins) == sizeof(PyObject *),
               "layout Function.builtins: PyFunctionObject.func_builtins is not the size of PyObject *");
 static_assert(_Generic(((PyFunctionObject *)0)->func_builtins, PyObject *: 1, const PyObject *: 1, default: 0),
@@ -1022,6 +1026,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallSelfOperand), 
               "extern frame.SelfOperand: _PyRop_CallSelfOperand has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyDict_ReadableUnlocked), bool (*)(const PyDictObject *)),
               "extern obj.DictReadableUnlocked: _PyDict_ReadableUnlocked has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_frame_Materialize), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, const PyCodeObject *)),
+              "extern frame.Materialize: _PyRop_frame_Materialize has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_BothInlineInt), bool (*)(PyValueBorrow, PyValueBorrow)),
               "extern val.BothInlineInt: PyValue_BothInlineInt has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_BothInlineFloat), bool (*)(PyValueBorrow, PyValueBorrow)),

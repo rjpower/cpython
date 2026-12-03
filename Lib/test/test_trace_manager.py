@@ -757,7 +757,8 @@ class TestInstalledTrace(unittest.TestCase):
                     s = f(s)
                 return s
             result = calls(500)
-            inlined = "frame.Allocate" in (t.trace_compile_last()["trace"] or "")
+            last = t.trace_compile_last()
+            inlined = last["trace"] is not None and len(last["lframes"]) > 1
             ctypes.pythonapi.Py_IncRef(ctypes.py_object(calls.__code__))
             entries = len(t.trace_entries(f.__code__))
             del f

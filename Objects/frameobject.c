@@ -1338,11 +1338,10 @@ static PyObject *
 frame_builtins_get_impl(PyFrameObject *self)
 /*[clinic end generated code: output=45362faa6d42c702 input=27c696d6ffcad2c7]*/
 {
-    PyObject *builtins = self->f_frame->f_builtins;
-    if (builtins == NULL) {
-        builtins = Py_None;
+    if (self->f_frame->f_funcobj == NULL) {
+        Py_RETURN_NONE;
     }
-    return Py_NewRef(builtins);
+    return Py_NewRef(_PyFrame_GetBuiltins(self->f_frame));
 }
 
 /* f_code is a value getter, so that LOAD_ATTR_GETSET reads it without boxing

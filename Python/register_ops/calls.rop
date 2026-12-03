@@ -128,9 +128,9 @@ macro frame.RecursionBudget(%t: Thread)
 // links, the function and the arguments, which the macro sets
 extern frame.FrameExecInit(%c: NewFrame, %ce: Obj<Callee>)
   -> Unit
-  effects(writes(Frame.executable, Frame.globals, Frame.builtins))
+  effects(writes(Frame.executable, Frame.globals))
   borrows(c)
-  inits(Frame.executable, Frame.globals, Frame.builtins)
+  inits(Frame.executable, Frame.globals)
   c _PyRop_FrameExecInit as unit inline
   evidence(
     review: "P4. pycore_interpframe.h _PyFrame_InitializeExec and _PyFrame_CopyFreeVars, as"
@@ -146,7 +146,7 @@ macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
   effects(reads(Callee.nslots, Callee.first, Callee.operands),
           writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
-                 Frame.globals, Frame.builtins))
+                 Frame.globals))
   feedback(read(entry.callee))
   spends(fn, a)
   requires(obj.IsExact(fn, function), frame.Space(t, fb))
@@ -236,7 +236,7 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
   -> NewFrame
   effects(reads(Callee.nslots, Callee.first, Callee.operands, Method.func, Method.self),
           writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
-                 Frame.globals, Frame.builtins),
+                 Frame.globals),
           releases(nodrain))
   feedback(read(entry.callee))
   spends(fn, a)

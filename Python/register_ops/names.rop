@@ -94,7 +94,8 @@ macro fb.AdmittedGlobalBuiltin(%f: Fb<Global>)
 }
 
 // Guards and slot reads of the inline arms.  The frame's globals are a dict
-// (Frame.globals); builtins can be any object.  The keys versions a recipe
+// (Frame.globals); builtins, the frame's function's (Function.builtins), can
+// be any object.  The keys versions a recipe
 // holds were recorded on unicode keys (_PyGlobal_Classify).
 
 // The keys of the frame's globals have the recipe's version
@@ -134,12 +135,13 @@ macro frame.GlobalSlot(%fr: Frame, %r: Recipe<Global>)
 // dict whose keys have the recipe's version
 macro frame.BuiltinSlot(%fr: Frame, %r: Recipe<Global>)
   cases(hit(%value: B), cold absent())
-  effects(reads(Frame.builtins, Object.type, Dict.keys, DictKeys.version, DictKeys.nentries,
-                DictKeys.index_bytes, UnicodeEntry.value))
+  effects(reads(Frame.funcobj, Function.builtins, Object.type, Dict.keys, DictKeys.version,
+                DictKeys.nentries, DictKeys.index_bytes, UnicodeEntry.value))
   feedback()
 {
 ^entry:
-  %builtins = obj.LoadField %fr, Frame.builtins : Obj<Object>
+  %func = obj.LoadField %fr, Frame.funcobj : Obj<Function>
+  %builtins = obj.LoadField %func, Function.builtins : Obj<Object>
   %exact_dict_object = obj.ExactDictObject %builtins : Bool
   cf.Branch %exact_dict_object -> ^Dict, cold ^Absent
 ^Dict:

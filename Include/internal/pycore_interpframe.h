@@ -101,9 +101,9 @@ _PyFrame_InitIRInstrPtr(_PyInterpreterFrame *frame, PyCodeObject *code)
 static inline PyCodeObject* _Py_NO_SANITIZE_THREAD
 _PyFrame_SafeGetCode(_PyInterpreterFrame *f)
 {
-    // globals and builtins may be NULL on a legit frame, but it's unlikely.
-    // It's more likely that it's a sign of an invalid frame.
-    if (f->f_globals == NULL || f->f_builtins == NULL) {
+    // globals and the function may be NULL on a legit frame, but it's
+    // unlikely.  It's more likely that it's a sign of an invalid frame.
+    if (f->f_globals == NULL || f->f_funcobj == NULL) {
         return NULL;
     }
 
@@ -150,6 +150,12 @@ static inline PyFunctionObject *_PyFrame_GetFunction(_PyInterpreterFrame *f) {
     assert(f->f_funcobj != NULL);
     assert(PyFunction_Check(f->f_funcobj));
     return f->f_funcobj;
+}
+
+/* The builtins of a frame that runs code: its function's, which never
+ * change (every such frame has a function) */
+static inline PyObject *_PyFrame_GetBuiltins(_PyInterpreterFrame *f) {
+    return _PyFrame_GetFunction(f)->func_builtins;
 }
 
 static inline PyValue *_PyFrame_Stackbase(_PyInterpreterFrame *f) {
@@ -378,7 +384,6 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
     dest->previous = NULL;
     dest->f_funcobj = src->f_funcobj;
     dest->f_globals = src->f_globals;
-    dest->f_builtins = src->f_builtins;
     dest->f_locals = src->f_locals;
     dest->frame_obj = src->frame_obj;
     dest->instr_ptr = src->instr_ptr;
@@ -510,7 +515,6 @@ _PyFrame_InitializeExec(
     frame->base = base;
     PyFunctionObject *func_obj = _PyValue_FunctionOwnerSteal(func);
     frame->f_funcobj = func_obj;
-    frame->f_builtins = func_obj->func_builtins;
     frame->f_globals = func_obj->func_globals;
     frame->f_locals = locals;
     frame->frame_obj = NULL;
@@ -966,7 +970,6 @@ _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
     frame->previous = previous;
     frame->f_funcobj = NULL;
     frame->f_executable = (PyCodeObject *)Py_NewRef(code);
-    frame->f_builtins = NULL;
     frame->f_globals = NULL;
     frame->f_locals = NULL;
     frame->frame_obj = NULL;

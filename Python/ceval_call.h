@@ -585,7 +585,6 @@ _PyRop_FrameExecInit(_PyInterpreterFrame *child, const _PyFbCallee *callee)
     PyCodeObject *code = (PyCodeObject *)func->func_code;
     assert(callee->nslots == _PyFrame_NumSlotsForCodeObject(code));
     assert(callee->closure == (code->co_nfreevars != 0));
-    child->f_builtins = func->func_builtins;
     child->f_globals = func->func_globals;
     _PyFrame_InitializeExecFields(child, code, callee->exec);
     if (callee->closure) {

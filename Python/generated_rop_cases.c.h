@@ -32874,6 +32874,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             uint32_t globals_current1_v;
             uint32_t keys_current8_version;
             bool keys_current8_same;
+            PyFunctionObject * builtin_slot2_func;
             PyObject * builtin_slot2_builtins;
             PyTypeObject * exact_dict_object7_type;
             PyTypeObject * exact_dict_object7_of;
@@ -32926,7 +32927,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             if (Py_UNLIKELY(!(globals_current))) {
                 JUMP_TO_PREDICTED(GlobalRead_Generic);
             }
-            builtin_slot2_builtins = ((_PyInterpreterFrame *)(frame))->f_builtins;
+            builtin_slot2_func = ((_PyInterpreterFrame *)(frame))->f_funcobj;
+            builtin_slot2_builtins = ((PyFunctionObject *)(builtin_slot2_func))->func_builtins;
             exact_dict_object7_type = ((PyObject *)(builtin_slot2_builtins))->ob_type;
             exact_dict_object7_of = (&PyDict_Type);
             exact_dict_object7_exact = (exact_dict_object7_type == exact_dict_object7_of);
@@ -32993,6 +32995,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             uint32_t globals_current1_v;
             uint32_t keys_current8_version;
             bool keys_current8_same;
+            PyFunctionObject * builtin_slot2_func;
             PyObject * builtin_slot2_builtins;
             PyTypeObject * exact_dict_object7_type;
             PyTypeObject * exact_dict_object7_of;
@@ -33045,7 +33048,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             if (Py_UNLIKELY(!(globals_current))) {
                 JUMP_TO_PREDICTED(GlobalRead_Generic);
             }
-            builtin_slot2_builtins = ((_PyInterpreterFrame *)(frame))->f_builtins;
+            builtin_slot2_func = ((_PyInterpreterFrame *)(frame))->f_funcobj;
+            builtin_slot2_builtins = ((PyFunctionObject *)(builtin_slot2_func))->func_builtins;
             exact_dict_object7_type = ((PyObject *)(builtin_slot2_builtins))->ob_type;
             exact_dict_object7_of = (&PyDict_Type);
             exact_dict_object7_exact = (exact_dict_object7_type == exact_dict_object7_of);

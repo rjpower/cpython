@@ -162,6 +162,10 @@ static_assert(sizeof(((PyFunctionObject *)0)->func_code) == sizeof(PyObject *),
               "layout Function.code: PyFunctionObject.func_code is not the size of PyObject *");
 static_assert(_Generic(((PyFunctionObject *)0)->func_code, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Function.code: PyFunctionObject.func_code is not PyObject *");
+static_assert(sizeof(((PyFunctionObject *)0)->func_builtins) == sizeof(PyObject *),
+              "layout Function.builtins: PyFunctionObject.func_builtins is not the size of PyObject *");
+static_assert(_Generic(((PyFunctionObject *)0)->func_builtins, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout Function.builtins: PyFunctionObject.func_builtins is not PyObject *");
 static_assert(sizeof(((PyCFunctionObject *)0)->m_ml) == sizeof(void *),
               "layout CFunction.ml: PyCFunctionObject.m_ml is a pointer");
 static_assert(sizeof(((PyMethodObject *)0)->im_func) == sizeof(PyObject *),
@@ -212,10 +216,6 @@ static_assert(sizeof(((_PyInterpreterFrame *)0)->f_globals) == sizeof(PyObject *
               "layout Frame.globals: _PyInterpreterFrame.f_globals is not the size of PyObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_globals, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Frame.globals: _PyInterpreterFrame.f_globals is not PyObject *");
-static_assert(sizeof(((_PyInterpreterFrame *)0)->f_builtins) == sizeof(PyObject *),
-              "layout Frame.builtins: _PyInterpreterFrame.f_builtins is not the size of PyObject *");
-static_assert(_Generic(((_PyInterpreterFrame *)0)->f_builtins, PyObject *: 1, const PyObject *: 1, default: 0),
-              "layout Frame.builtins: _PyInterpreterFrame.f_builtins is not PyObject *");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->f_locals) == sizeof(PyObject *),
               "layout Frame.locals: _PyInterpreterFrame.f_locals is not the size of PyObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_locals, PyObject *: 1, const PyObject *: 1, default: 0),

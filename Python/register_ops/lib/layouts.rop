@@ -153,6 +153,8 @@ layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_
   // __code__ assignment sets it and changes the version
   code: Ptr<Code> mutable c func_code
       cast(Object, "funcobject.c: func_code is always a code object (func_set_code checks)");
+  // Set at creation; a frame's builtins are its function's
+  builtins: Ptr<Object> init c func_builtins;
 }
 
 // A builtin function: its method definition, which a binding is keyed by
@@ -193,10 +195,10 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   // frame.Allocate places them on the arena
   slots: Ptr<Array<V>> mutable c base;
   funcobj: Own<Ptr<Function>> init c f_funcobj;
-  // Borrowed from the function, which the frame counts
+  // Borrowed from the function, which the frame counts; the builtins are
+  // the function's (Function.builtins)
   globals: Ptr<Dict> init c f_globals
       cast(Object, "funcobject.c, ceval.c: globals are a dict or a subclass (PyDict_Check)");
-  builtins: Ptr<Object> init c f_builtins;
   locals: Own<Ptr<Object>> mutable c f_locals;
   frame_obj: Ptr<Raw> mutable c frame_obj;
   // Where a callee's result goes, and the head where the frame goes on

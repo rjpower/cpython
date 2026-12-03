@@ -511,7 +511,7 @@ _PyRop_EntersBelow(_PyInterpreterFrame *new_frame, _PyInterpreterFrame *frame)
 #endif
 
 #define GLOBALS() frame->f_globals
-#define BUILTINS() frame->f_builtins
+#define BUILTINS() _PyFrame_GetBuiltins(frame)
 #define LOCALS() frame->f_locals
 
 #if defined(WITH_DTRACE) && !defined(Py_BUILD_CORE_MODULE)

@@ -871,13 +871,13 @@ _PyRop_ImportName(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyObject *res_o = NULL;
     if (ilevel != -1 || !_PyErr_Occurred(tstate)) {
         if (kind != ROP_IMPORTKIND_IMPORT_EAGER) {
-            res_o = _PyEval_LazyImportName(tstate, frame->f_builtins,
+            res_o = _PyEval_LazyImportName(tstate, _PyFrame_GetBuiltins(frame),
                                            frame->f_globals, frame->f_locals,
                                            name, fromlist_o, ilevel,
                                            kind == ROP_IMPORTKIND_IMPORT_LAZY);
         }
         else {
-            res_o = _PyEval_ImportName(tstate, frame->f_builtins,
+            res_o = _PyEval_ImportName(tstate, _PyFrame_GetBuiltins(frame),
                                        frame->f_globals, frame->f_locals,
                                        name, fromlist_o, ilevel);
         }

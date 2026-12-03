@@ -2244,7 +2244,7 @@ _PyGlobal_Classify(_PyInterpreterFrame *frame, _PyInstr *site,
 {
     (void)site;
     PyObject *globals = frame->f_globals;
-    PyObject *builtins = frame->f_builtins;
+    PyObject *builtins = _PyFrame_GetBuiltins(frame);
     int result;
 #ifdef Py_GIL_DISABLED
     if (PyMutex_IsLocked(&globals->ob_mutex) || PyMutex_IsLocked(&builtins->ob_mutex)) {

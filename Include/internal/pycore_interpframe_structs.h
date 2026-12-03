@@ -39,8 +39,9 @@ struct _PyInterpreterFrame {
     PyValue *base;
     /* Strong reference, NULL for interpreter entry and trampoline frames. */
     PyFunctionObject *f_funcobj;
+    /* Borrowed from f_funcobj, which the caller writes too; the builtins
+     * are read through f_funcobj (_PyFrame_GetBuiltins()) */
     PyObject *f_globals; /* Borrowed reference. Only valid if not on C stack */
-    PyObject *f_builtins; /* Borrowed reference. Only valid if not on C stack */
     PyObject *f_locals; /* Strong reference, may be NULL. Only valid if not on C stack */
     PyFrameObject *frame_obj; /* Strong reference, may be NULL. Only valid if not on C stack */
     _PyInstr *instr_ptr; /* Instruction currently executing (or about to begin) */
@@ -80,7 +81,7 @@ struct _PyInterpreterFrame {
 };
 
 #if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
-static_assert(offsetof(_PyInterpreterFrame, owned_slots) == 96,
+static_assert(offsetof(_PyInterpreterFrame, owned_slots) == 88,
               "the frame header must keep its fixed size");
 #endif
 

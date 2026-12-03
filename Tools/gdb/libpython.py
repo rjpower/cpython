@@ -1160,7 +1160,9 @@ class PyFramePtr:
         return self._f_special("f_globals")
 
     def _f_builtins(self):
-        return self._f_special("f_builtins")
+        # The frame's function holds them
+        func = self._gdbval["f_funcobj"]
+        return PyObjectPtr.from_pyobject_ptr(func.dereference()["func_builtins"])
 
     def _f_code(self):
         return self._f_special("f_executable", PyCodeObjectPtr.from_pyobject_ptr)

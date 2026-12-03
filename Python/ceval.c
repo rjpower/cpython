@@ -1458,7 +1458,6 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     entry->frame.f_locals = (PyObject*)0xaaa1;
     entry->frame.frame_obj = (PyFrameObject*)0xaaa2;
     entry->frame.f_globals = (PyObject*)0xaaa3;
-    entry->frame.f_builtins = (PyObject*)0xaaa4;
 #endif
     entry->frame.f_executable = NULL;
     entry->frame.f_funcobj = NULL;
@@ -2040,7 +2039,7 @@ _PyEval_GetBuiltins(PyThreadState *tstate)
 {
     _PyInterpreterFrame *frame = _PyThreadState_GetFrame(tstate);
     if (frame != NULL) {
-        return frame->f_builtins;
+        return _PyFrame_GetBuiltins(frame);
     }
     return tstate->interp->builtins;
 }
@@ -3292,7 +3291,7 @@ _PyEval_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *na
         }
         return found.value;
     }
-    namespace = frame->f_builtins;
+    namespace = _PyFrame_GetBuiltins(frame);
     found = _PyEval_value_load_from_dict(tstate, namespace, name);
     if (found.status != 0) {
         return found.value;

@@ -754,6 +754,13 @@ _PyRop_OwnerIsNone(PyValue v)
     return PyValue_IsNone(v);
 }
 
+/* Whether a value that the arm owns is NotImplemented, which it still owns */
+static inline bool
+_PyRop_OwnerIsNotImplemented(PyValue v)
+{
+    return PyValue_Is(v, PyValue_NotImplemented);
+}
+
 /* Python/ceval.c: the error of an empty cell */
 PyAPI_FUNC(void) _PyRop_UnboundCell(_PyInterpreterFrame *frame, uint16_t slot);
 /* The binding taken out of the local into a new cell, or NULL with the
@@ -1112,6 +1119,7 @@ _PyRop_ValueContains(PyValueBorrow c, PyValueBorrow item)
 
 /* Python/specialize.c: the adaptation rows */
 PyAPI_FUNC(bool) _PyRop_FindExtension(_PyFbBinary *fb, uint32_t op, PyValueBorrow a, PyValueBorrow b);
+PyAPI_FUNC(bool) _PyRop_FindPyMethod(_PyFbBinary *fb, uint32_t op, PyValueBorrow a, PyValueBorrow b);
 PyAPI_FUNC(void) _PyRop_Backoff(_PyFbHeader *fb);
 PyAPI_FUNC(void) _PyRop_RecordOperands(_PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b);
 PyAPI_FUNC(int) _PyRop_Install(_PyInstr *site, _PyFbHeader *fb, int handler);

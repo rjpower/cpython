@@ -399,27 +399,34 @@ _PyTraceReduce_PrepareWord(compiler *c)
          * describes the function the version guard admits, which a
          * respecialisation of the site changes */
         _PyTraceExpand_DecodeOperands(c);
-        const _PyFbCall *fb = (const _PyFbCall *)_PyTraceExpand_FbEntry(c);
-        if (fb == NULL) {
+        const _PyFbHeader *entry = _PyTraceExpand_FbEntry(c);
+        if (entry == NULL) {
             return refuse(c, "an inlined call without its feedback entry");
         }
+        /* A call's entry names the callee; a binary operator's, the left
+         * type's dunder */
+        int binary = _PyIR_FormatOf(c->w.entry->arm)->fb_kind == FB_BINARY;
+        uint32_t func_version = binary ? ((const _PyFbBinary *)entry)->func_version
+                                       : ((const _PyFbCall *)entry)->func_version;
+        int func_field = binary ? _PyTRACE_FIELD_BinaryEntry_func_version
+                                : _PyTRACE_FIELD_CallEntry_func_version;
         /* The words inlined are the function's the log entered, and the
          * word's guard admits the function the entry names: the two agree
          * (a site that saw two functions may have respecialised between
          * the recording and the compile).  An __init__ call's entry names
          * the class's cached __init__ */
-        if (log->codes[log->entries[c->w.knext].code].func_version != fb->func_version) {
+        if (log->codes[log->entries[c->w.knext].code].func_version != func_version) {
             (void)refuse(c, "the call's entry names another function than the log entered");
             /* A retry runs this call residually (_PyTrace_CompileLog) */
             c->rd.refused_call = c->w.k;
             return -1;
         }
         _PyTraceRef seen = emit_node(
-            c, _PyTraceB_obj_LoadField(konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)fb),
-                                       _PyTRACE_NO_REF, _PyTRACE_FIELD_CallEntry_func_version, 0),
+            c, _PyTraceB_obj_LoadField(konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)entry),
+                                       _PyTRACE_NO_REF, func_field, 0),
             _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         _PyTraceRef same = emit_node(
-            c, _PyTraceB_arith_Eq(seen, konst(c, _PyTRACE_REP_I64, fb->func_version)),
+            c, _PyTraceB_arith_Eq(seen, konst(c, _PyTRACE_REP_I64, func_version)),
             _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         if (failed(c) || _PyTraceExpand_GuardWith(c, same, 1, 0) < 0) {
             return -1;

@@ -35,6 +35,120 @@ extern fb.FindExtension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
               "none matches."
               "Writes: the entry's descr, cleared and then set to a static descriptor (_PyRop_FindExtension).");
 
+// A binary operator whose left operand's Python dunder runs in a frame of
+// its own (py.Add.PyMethod, py.Binary.PyMethod): hit when the operand types
+// are heap-type instances that the calling scheme sends to a simple dunder
+// first and alone, with the entry holding the types' versions, the function
+// and its version
+extern fb.FindPyMethod(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
+  cases(hit(), absent())
+  effects(reads, writes(BinaryEntry.method, BinaryEntry.func_version))
+  feedback(write(entry.method), write(entry.func_version))
+  c _PyRop_FindPyMethod as bool_cases
+  evidence(
+    review: "Reviewed C7. specialize.c: the lookup of the dunder as item_getitem_cached does,"
+            "abstract.c: the calling scheme of binary_op1 (_PyNumber_PyMethodAdmits).",
+    contract: "No Python runs and nothing allocates. Writes the entry's function and its version,"
+              "or clears them when no dunder applies; the operand versions were recorded before."
+              "Writes: the entry's method and func_version (_PyRop_FindPyMethod).");
+
+// The result of the dunder is NotImplemented, which the arm still owns
+pure extern val.OwnerIsNotImplemented(%v: O)
+  -> Bool
+  effects()
+  borrows(v)
+  c _PyRop_OwnerIsNotImplemented as bool
+  evidence(
+    review: "C7. pycore_value.h: the word is NotImplemented's.",
+    contract: "A comparison of the word; no memory, no failure.");
+
+// The rest of a binary operator once the left slot returned NotImplemented:
+// the right type's slot, then the TypeError of the operator
+extern arith.BinaryAfterFirst(%op: Enum<Numeric>, %a: B, %b: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, raises)
+  c _PyEval_value_binary_after_first as value_or_null
+  evidence(
+    review: "Reviewed C7. abstract.c binary_op1: the right slot of a pair whose left slot has"
+            "run, and binop_type_error.",
+    contract: "Both operands borrowed on every path; the result owned, or NULL with an exception"
+              "set. The operands are the ones the left dunder saw, an admitted pair"
+              "(_PyNumber_PyMethodAdmits). Callbacks: arbitrary Python.");
+
+// The frame of the dunder that the site's entry names, with a count of each
+// operand in its first two slots
+extern frame.PushBinary(%t: Thread, %f: Frame, %fb: Fb<Binary>, %a: B, %b: B)
+  -> NewFrame
+  effects(reads, writes(Frame.*, Thread.*))
+  feedback(read(entry.method))
+  c _PyRop_PushBinary as pointer
+  evidence(
+    review: "Reviewed C7. bytecodes.c _BINARY_OP_SUBSCR_INIT_CALL for the frame; the operands"
+            "stay in the caller's homes, counted into the new frame.",
+    contract: "Infallible after the guards (obj.BinaryMethodApplies). Takes a count of each operand"
+              "and of the function. Drains nothing."
+              "Writes: the new frame and the thread's arena (_PyRop_PushBinary, _PyFrame_PushUnchecked).");
+
+// The guards of the PyMethod arms: no PEP 523 hook, a unit of the recursion
+// budget, the operand types and the dunder as the entry has them, and a
+// frame for the function
+macro obj.BinaryMethodApplies(%t: Thread, %f: Fb<Binary>, %a: B, %b: B)
+  -> Bool
+  effects(reads(Object.type, Type.version, Function.version, Function.code, Code.framesize,
+      BinaryEntry.lhs_version, BinaryEntry.rhs_version, BinaryEntry.method,
+      BinaryEntry.func_version, Thread.datastack_top, Thread.datastack_limit,
+      Thread.recursion_remaining, Thread.interp, Interp.eval_frame))
+  feedback(read(entry.lhs_version), read(entry.rhs_version), read(entry.method), read(entry.func_version))
+{
+^entry:
+  %m = fb.Load %f, method : Obj<Function>
+  %named = arith.Ne %m, 0 : Bool
+  cf.Branch %named -> ^Hook, ^No
+^Hook:
+  %default_eval_frame = frame.DefaultEvalFrame %t : Bool
+  cf.Branch %default_eval_frame -> ^Budget, ^No
+^Budget:
+  %recursion_budget = frame.RecursionBudget %t : Bool
+  cf.Branch %recursion_budget -> ^Left, ^No
+^Left:
+  %a_is_object = val.IsObject %a : Bool
+  cf.Branch %a_is_object -> ^LeftObject, ^No
+^LeftObject:
+  %ao = val.AsObject %a : Obj
+  %at = obj.LoadField %ao, Object.type : Obj<Type>
+  %av = obj.LoadField %at, Type.version : U32
+  %aw = fb.Load %f, lhs_version : U32
+  %a_same = arith.Eq %av, %aw : Bool
+  cf.Branch %a_same -> ^Right, ^No
+^Right:
+  %b_is_object = val.IsObject %b : Bool
+  cf.Branch %b_is_object -> ^RightObject, ^No
+^RightObject:
+  %bo = val.AsObject %b : Obj
+  %bt = obj.LoadField %bo, Object.type : Obj<Type>
+  %bv = obj.LoadField %bt, Type.version : U32
+  %bw = fb.Load %f, rhs_version : U32
+  %b_same = arith.Eq %bv, %bw : Bool
+  cf.Branch %b_same -> ^Method, ^No
+^Method:
+  %method = fb.Load %f, method : Obj<Function>
+  %fv = obj.LoadField %method, Function.version : U32
+  %fw = fb.Load %f, func_version : U32
+  %f_same = arith.Eq %fv, %fw : Bool
+  cf.Branch %f_same -> ^Space, ^No
+^Space:
+  %code = obj.LoadField %method, Function.code : Obj<Code>
+  %framesize = obj.LoadField %code, Code.framesize : I32
+  %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
+  %limit = obj.LoadField %t, Thread.datastack_limit : Obj<Raw>
+  %bytes = arith.Shl %framesize, 3 : Size
+  %room = arith.Sub %limit, %top : Size
+  %fits = arith.LtU %bytes, %room : Bool
+  cf.Exit %fits
+^No:
+  cf.Exit false
+}
+
 // Admission of a call that enters its callee's frame
 
 // The interpreter runs frames in this evaluator: no PEP 523 hook

@@ -101,6 +101,14 @@ _PyEval_value_binary_op(uint32_t oparg, PyValueBorrow lhs, PyValueBorrow rhs)
     return _PyValue_BinaryOps[oparg](lhs, rhs);
 }
 
+/* The rest of lhs op rhs once lhs's slot returned NotImplemented (the
+ * PyMethod arms' fallback); both operands are borrowed. */
+PyValue
+_PyEval_value_binary_after_first(uint32_t oparg, PyValueBorrow lhs, PyValueBorrow rhs)
+{
+    return _PyNumber_BinaryAfterFirst(oparg, lhs, rhs);
+}
+
 /* The asynchronous iterator of obj, as GET_AITER pushes it, or the null value
  * with an exception set.  Consumes obj. */
 PyValue

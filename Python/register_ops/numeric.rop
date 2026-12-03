@@ -11,7 +11,7 @@ enum Numeric(NB_ADD, NB_AND, NB_FLOOR_DIVIDE, NB_LSHIFT, NB_MATRIX_MULTIPLY, NB_
 enum UnaryOp(NEGATIVE, POSITIVE, INVERT);
 
 family py.Binary(dst: Dst, x: Src, y: Src, op: Enum<Numeric>, fb: Fb<Binary>)
-  exits(next, raise, redirect, miss, again) generic(Generic) hot;
+  exits(next, enter, raise, redirect, miss, again) generic(Generic) hot;
 
 family py.Unary(dst: Dst, value: Src, op: Enum<UnaryOp>)
   exits(next, raise);
@@ -19,6 +19,9 @@ family py.Unary(dst: Dst, value: Src, op: Enum<UnaryOp>)
 point py.Binary.OpFailed(current, site, pending) keep() spent(y, x) defs();
 
 point py.Binary.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
+
+// The dunder runs: the operands stay in their homes until it returns
+point py.Binary.Entered(caller, next_head, clear) keep(y, x) spent() defs();
 
 point py.Unary.Failed(current, site, pending) keep() spent(value) defs();
 
@@ -343,10 +346,17 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
 ^TryExtended:
   %x_v4 = frame.Use x : B
   %y_v4 = frame.Use y : B
-  fb.FindExtension %f, %op, %x_v4, %y_v4 -> hit ^ChosenExtended, absent ^NoArm
+  fb.FindExtension %f, %op, %x_v4, %y_v4 -> hit ^ChosenExtended, absent ^TryPyMethod
 ^ChosenExtended:
   %ce = fb.Candidate py.Binary.Extended : Candidate<Binary>
   fb.Install %site, %f, %ce -> cold changed ^Changed, same ^Run, blocked ^Run
+^TryPyMethod:
+  %x_v5 = frame.Use x : B
+  %y_v5 = frame.Use y : B
+  fb.FindPyMethod %f, %op, %x_v5, %y_v5 -> hit ^ChosenPyMethod, absent ^NoArm
+^ChosenPyMethod:
+  %cm = fb.Candidate py.Binary.PyMethod : Candidate<Binary>
+  fb.Install %site, %f, %cm -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
   fb.Backoff %f : Unit
   cf.Exit run
@@ -457,13 +467,58 @@ arm py.Binary.Extended shared
   cf.Raise py.Binary.OpFailed, %saved
 }
 
+// The left operand's dunder for the operator runs in a frame of its own, with
+// the operands kept in their homes until the completion: a NotImplemented
+// result goes on to the right operand's slot and the operator's error
+arm py.Binary.PyMethod split inlines
+  effects(runs_python, reads, writes, releases, switches_frame)
+  feedback(read(entry.lhs_version), read(entry.rhs_version), read(entry.method), read(entry.func_version))
+  exits(enter, miss)
+{
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %applies = obj.BinaryMethodApplies %thread, %fb, %l, %r : Bool
+  cf.Check %applies
+  %l1 = frame.Use x : B
+  %r1 = frame.Use y : B
+  %c = frame.PushBinary %thread, %frame, %fb, %l1, %r1 : NewFrame
+  frame.Enter %c resume py.Binary.Entered complete py.Binary.Returned
+}
+
+arm py.Binary.Returned completion(py.Binary.Entered) split
+  effects(runs_python, writes(Frame.slots), allocates, raises, releases on (dst))
+  feedback()
+  exits(next, raise)
+{
+^entry(%v: O):
+  %not_implemented = val.OwnerIsNotImplemented %v : Bool
+  cf.Branch %not_implemented -> ^Reflect, ^Done
+^Done:
+  frame.Publish {dst = %v} retire [spent y, spent x, old dst] at py.Binary.Done
+  cf.Exit next
+^Reflect:
+  own.Close %v
+  %a0 = frame.Use x : B
+  %a1 = frame.Use y : B
+  frame.BinaryAfterFirstAtOrigin %op, %a0, %a1 -> ok ^Result, cold err ^Failed
+^Result(%z: O):
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = own.RetireFailedCall [y, x], %e : Err
+  cf.Raise py.Binary.OpFailed, %saved
+}
+
 // Inline int and float pairs run as in Binary.Int and Binary.Float, with the
 // operator read from the word; every other pair, and a pair the operator
 // refuses, calls the operator's slots out of line
-arm py.Binary.Generic shared
-  effects(runs_python, writes, allocates, raises, releases on (dst))
+// A site that names a dunder runs it in a frame here too (a miss reaches
+// this arm on unchanged state)
+arm py.Binary.Generic split
+  effects(runs_python, reads, writes, allocates, raises, releases on (dst), switches_frame)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise)
+  exits(next, again, enter, raise)
 {
 ^entry:
   fb.AdaptBeforeUseBinary %fb, x, y, %op -> run ^Run, cold changed ^Retry
@@ -511,6 +566,16 @@ arm py.Binary.Generic shared
   frame.Publish {dst = %inline_result} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Slots:
+  %sl = frame.Use x : B
+  %sr = frame.Use y : B
+  %applies = obj.BinaryMethodApplies %thread, %fb, %sl, %sr : Bool
+  cf.Branch %applies -> ^Framed, ^Lookup
+^Framed:
+  %fl = frame.Use x : B
+  %fr = frame.Use y : B
+  %c = frame.PushBinary %thread, %frame, %fb, %fl, %fr : NewFrame
+  frame.Enter %c resume py.Binary.Entered complete py.Binary.Returned
+^Lookup:
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
   frame.BinaryAtOrigin %op, %a0, %a1 -> ok ^Result, cold err ^Failed

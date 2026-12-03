@@ -269,6 +269,13 @@ layout Callee c _PyFbCallee {
 
 layout BinaryEntry c _PyFbBinary entry(Binary) {
   descr: Ptr<Raw> mutable c descr;
+  // The operand types' versions, which py.Add.PyMethod and py.Binary.PyMethod
+  // guard, the function that the left type's dunder is, and its version
+  lhs_version: U32 mutable c lhs_version;
+  rhs_version: U32 mutable c rhs_version;
+  method: Ptr<Function> mutable c method
+      cast(Object, "pycore_feedback.h _PyFbBinary: method, once the PyMethod arm is installed, is a Python function (the classifier checks it) that the left operand's type keeps alive while its version holds");
+  func_version: U32 mutable c func_version;
 }
 
 layout AttrEntry c _PyFbAttr entry(Attr) {

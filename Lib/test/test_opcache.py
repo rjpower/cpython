@@ -5,6 +5,7 @@ from test.support import ir_dis as dis
 import sys
 import threading
 import types
+import traceback
 import unittest
 from test.support import (threading_helper, check_impl_detail,
                           requires_specialization,
@@ -2531,6 +2532,196 @@ class TestFeedback(TestBase):
         self.assertNotEqual(func_version, 0)
         self.assertEqual(callable_type,
                          _testcapi.type_get_version(types.FunctionType))
+
+
+class TestBinaryPyMethod(TestBase):
+    """Add.PyMethod and Binary.PyMethod run the left operand's dunder in a
+    frame of their own; the results are those of the operator"""
+
+    def warm(self, f, *args):
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 2):
+            result = f(*args)
+        return result
+
+    @requires_specialization
+    def test_same_type(self):
+        class A:
+            def __init__(self, v):
+                self.v = v
+            def __add__(self, o):
+                return A(self.v + o.v)
+            def __sub__(self, o):
+                return A(self.v - o.v)
+            def __mul__(self, o):
+                return A(self.v * o.v)
+
+        def add(a, b):
+            return a + b
+
+        def sub(a, b):
+            return a - b
+
+        def mul(a, b):
+            return a * b
+
+        x, y = A(5), A(3)
+        self.assertEqual(self.warm(add, x, y).v, 8)
+        self.assertEqual(self.warm(sub, x, y).v, 2)
+        self.assertEqual(self.warm(mul, x, y).v, 15)
+        self.assert_specialized(add, "Add.PyMethod")
+        self.assert_specialized(sub, "Binary.PyMethod")
+        self.assert_specialized(mul, "Binary.PyMethod")
+        self.assertEqual(add(A(1), A(2)).v, 3)
+
+    @requires_specialization
+    def test_in_place_without_an_in_place_method(self):
+        class A:
+            def __init__(self, v):
+                self.v = v
+            def __add__(self, o):
+                return A(self.v + o.v)
+
+        class B(A):
+            def __iadd__(self, o):
+                self.v += o.v
+                return self
+
+        def inplace(a, b):
+            a += b
+            return a
+
+        x = A(1)
+        self.assertEqual(self.warm(inplace, x, A(2)).v, 3)
+        self.assert_specialized(inplace, "Binary.PyMethod")
+        # The in-place method of the type runs first: another site
+        def inplace2(a, b):
+            a += b
+            return a
+
+        y = B(1)
+        self.assertEqual(self.warm(inplace2, y, B(2)).v, 1 + 2 * (_testinternalcapi.SPECIALIZATION_THRESHOLD + 2))
+        self.assertNotIn("Binary.PyMethod", adaptive_names(inplace2))
+
+    @requires_specialization
+    def test_not_implemented_runs_the_dunder_once(self):
+        calls = []
+
+        class A:
+            def __add__(self, o):
+                calls.append(o)
+                return NotImplemented
+
+        def add(a, b):
+            return a + b
+
+        a = A()
+        for operand in (A(), 1.5, 3, "s", None):
+            with self.subTest(type(operand).__name__):
+                for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 2):
+                    calls.clear()
+                    with self.assertRaises(TypeError) as ctx:
+                        add(a, operand)
+                    self.assertEqual(len(calls), 1)
+                self.assertEqual(
+                    str(ctx.exception),
+                    f"unsupported operand type(s) for +: 'A' and '{type(operand).__name__}'")
+
+    @requires_specialization
+    def test_not_implemented_goes_on_to_the_right_slot(self):
+        class A:
+            def __mul__(self, o):
+                return NotImplemented
+
+        class Scalar(float):
+            pass
+
+        class B:
+            def __rmul__(self, o):
+                return "reflected"
+
+        def mul(a, b):
+            return a * b
+
+        # The right type's slot differs from the left's: float's is tried
+        # after the dunder returned NotImplemented, and then its error
+        a = A()
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 2):
+            with self.assertRaises(TypeError):
+                mul(a, 2.0)
+        # A right operand whose type has the same dunder slot reflects inside
+        # the left slot: the arm is not nominated, the result is the protocol's
+        def mul2(a, b):
+            return a * b
+
+        class C:
+            def __mul__(self, o):
+                return NotImplemented
+
+            def __rmul__(self, o):
+                return "reflected"
+
+        self.assertEqual(self.warm(mul2, C(), B()), "reflected")
+        self.assertNotIn("Binary.PyMethod", adaptive_names(mul2))
+
+    @requires_specialization
+    def test_subclass_on_the_right_is_not_nominated(self):
+        class A:
+            def __add__(self, o):
+                return "A.__add__"
+
+        class B(A):
+            def __radd__(self, o):
+                return "B.__radd__"
+
+        def add(a, b):
+            return a + b
+
+        self.assertEqual(self.warm(add, A(), B()), "B.__radd__")
+        self.assertNotIn("Add.PyMethod", adaptive_names(add))
+
+    @requires_specialization
+    def test_dunder_replaced_after_specialization(self):
+        class A:
+            def __add__(self, o):
+                return 1
+
+        def add(a, b):
+            return a + b
+
+        a, b = A(), A()
+        self.assertEqual(self.warm(add, a, b), 1)
+        self.assert_specialized(add, "Add.PyMethod")
+        A.__add__ = lambda self, o: 2
+        self.assertEqual(add(a, b), 2)
+        def three(self, o):
+            return 3
+        A.__add__ = three
+        self.assertEqual(add(a, b), 3)
+        three.__code__ = (lambda self, o: 4).__code__
+        self.assertEqual(add(a, b), 4)
+        del A.__add__
+        with self.assertRaises(TypeError):
+            add(a, b)
+
+    @requires_specialization
+    def test_dunder_raises(self):
+        class A:
+            def __add__(self, o):
+                if o is None:
+                    raise ValueError("none")
+                return 1
+
+        def add(a, b):
+            return a + b
+
+        a = A()
+        self.assertEqual(self.warm(add, a, a), 1)
+        self.assert_specialized(add, "Add.PyMethod")
+        with self.assertRaises(ValueError) as ctx:
+            add(a, None)
+        self.assertEqual(add(a, a), 1)
+        names = [frame.name for frame in traceback.extract_tb(ctx.exception.__traceback__)]
+        self.assertEqual(names, ["test_dunder_raises", "add", "__add__"])
 
 
 if __name__ == "__main__":

@@ -1991,7 +1991,11 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
             /* A binder's frame (push_plan): the arguments it bound are in
              * the frame's slots, which the callee's reads load */
             _PyTraceState_Bound(c, payload);
-            binder_took_operands(c);
+            if (op->op != _PyTRACE_OP_frame_PushBinary) {
+                /* The operator's operands stay in their homes until the
+                 * completion; the frame holds counts of its own */
+                binder_took_operands(c);
+            }
             if (op->op == _PyTRACE_OP_call_PushInit) {
                 /* The binder put the new instance in the callable's home
                  * (a count of its own) and in __init__'s first slot */

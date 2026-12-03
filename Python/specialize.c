@@ -2755,6 +2755,76 @@ item_getitem_cached(PyTypeObject *tp)
     return cached;
 }
 
+/* The dunder that the left operand's type runs for a binary operator
+ * (NB_ADD ... NB_INPLACE_XOR); an in-place operator runs the plain one when
+ * the type has no in-place method, which the admission tests */
+static PyObject *
+binary_dunder_name(uint32_t op)
+{
+    switch (op) {
+        case NB_ADD: case NB_INPLACE_ADD: return &_Py_ID(__add__);
+        case NB_SUBTRACT: case NB_INPLACE_SUBTRACT: return &_Py_ID(__sub__);
+        case NB_MULTIPLY: case NB_INPLACE_MULTIPLY: return &_Py_ID(__mul__);
+        case NB_TRUE_DIVIDE: case NB_INPLACE_TRUE_DIVIDE: return &_Py_ID(__truediv__);
+        case NB_FLOOR_DIVIDE: case NB_INPLACE_FLOOR_DIVIDE: return &_Py_ID(__floordiv__);
+        case NB_REMAINDER: case NB_INPLACE_REMAINDER: return &_Py_ID(__mod__);
+        case NB_AND: case NB_INPLACE_AND: return &_Py_ID(__and__);
+        case NB_OR: case NB_INPLACE_OR: return &_Py_ID(__or__);
+        case NB_XOR: case NB_INPLACE_XOR: return &_Py_ID(__xor__);
+        case NB_LSHIFT: case NB_INPLACE_LSHIFT: return &_Py_ID(__lshift__);
+        case NB_RSHIFT: case NB_INPLACE_RSHIFT: return &_Py_ID(__rshift__);
+        case NB_MATRIX_MULTIPLY: case NB_INPLACE_MATRIX_MULTIPLY: return &_Py_ID(__matmul__);
+        default: return NULL;
+    }
+}
+
+/* py.Add.PyMethod and py.Binary.PyMethod: the left operand is an instance of
+ * a heap type whose dunder for the operator is a simple Python function of
+ * two arguments, and the operator's calling scheme runs that function first
+ * and alone (_PyNumber_PyMethodAdmits).  The entry keeps the operand types'
+ * versions (recorded before: _PyRop_RecordOperands), the function and its
+ * version.  The lookup neither allocates nor runs code. */
+bool
+_PyRop_FindPyMethod(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs, PyValueBorrow rhs)
+{
+    fb->method = NULL;
+    fb->func_version = 0;
+    PyObject *name = binary_dunder_name(op);
+    if (name == NULL || !PyValue_IsObject(lhs) || !PyValue_IsObject(rhs) ||
+        is_shared_entry(&fb->h) ||
+        !_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()))
+    {
+        return false;
+    }
+    PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(lhs));
+    PyTypeObject *tr = Py_TYPE(PyValue_AsKnownObjectBorrow(rhs));
+    if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE) || !_PyNumber_PyMethodAdmits(op, tp, tr)) {
+        return false;
+    }
+    PyValue descriptor = PyValue_NULL;
+    unsigned int tp_version = 0;
+    bool found = false;
+    if (_PyType_TryLookupValueNoAlloc(tp, name, &descriptor, &tp_version) == 1 &&
+        PyValue_IsObject(descriptor) &&
+        PyFunction_Check(PyValue_AsKnownObjectBorrow(descriptor)))
+    {
+        PyObject *func = PyValue_AsKnownObjectBorrow(descriptor);
+        PyCodeObject *code = (PyCodeObject *)PyFunction_GET_CODE(func);
+        uint32_t func_version = _PyFunction_GetVersionForCurrentState((PyFunctionObject *)func);
+        if (function_signature(code) == SIMPLE_SIGNATURE && code->co_argcount == 2 &&
+            prepare_function_for_inline(code) && func_version != 0 &&
+            tp_version != 0 && tp_version == fb->lhs_version &&
+            fb->rhs_version != 0 && fb->rhs_version == fb_type_version(tr))
+        {
+            fb->method = func;
+            fb->func_version = func_version;
+            found = true;
+        }
+    }
+    PyValue_XCLOSE(descriptor);
+    return found;
+}
+
 int
 _PyRop_ClassifyGetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k)
 {

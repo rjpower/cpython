@@ -284,6 +284,22 @@ static_assert(_Generic(((_PyFbCallee *)0)->self_present, uint8_t: 1, default: 0)
               "layout Callee.self_present: _PyFbCallee.self_present is not uint8_t");
 static_assert(sizeof(((_PyFbBinary *)0)->descr) == sizeof(void *),
               "layout BinaryEntry.descr: _PyFbBinary.descr is a pointer");
+static_assert(sizeof(((_PyFbBinary *)0)->lhs_version) == sizeof(uint32_t),
+              "layout BinaryEntry.lhs_version: _PyFbBinary.lhs_version is not the size of uint32_t");
+static_assert(_Generic(((_PyFbBinary *)0)->lhs_version, uint32_t: 1, default: 0),
+              "layout BinaryEntry.lhs_version: _PyFbBinary.lhs_version is not uint32_t");
+static_assert(sizeof(((_PyFbBinary *)0)->rhs_version) == sizeof(uint32_t),
+              "layout BinaryEntry.rhs_version: _PyFbBinary.rhs_version is not the size of uint32_t");
+static_assert(_Generic(((_PyFbBinary *)0)->rhs_version, uint32_t: 1, default: 0),
+              "layout BinaryEntry.rhs_version: _PyFbBinary.rhs_version is not uint32_t");
+static_assert(sizeof(((_PyFbBinary *)0)->method) == sizeof(PyObject *),
+              "layout BinaryEntry.method: _PyFbBinary.method is not the size of PyObject *");
+static_assert(_Generic(((_PyFbBinary *)0)->method, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout BinaryEntry.method: _PyFbBinary.method is not PyObject *");
+static_assert(sizeof(((_PyFbBinary *)0)->func_version) == sizeof(uint32_t),
+              "layout BinaryEntry.func_version: _PyFbBinary.func_version is not the size of uint32_t");
+static_assert(_Generic(((_PyFbBinary *)0)->func_version, uint32_t: 1, default: 0),
+              "layout BinaryEntry.func_version: _PyFbBinary.func_version is not uint32_t");
 static_assert(sizeof(((_PyFbAttr *)0)->read_kind) == sizeof(uint32_t),
               "layout AttrEntry.kind: _PyFbAttr.read_kind is not the size of uint32_t");
 static_assert(_Generic(((_PyFbAttr *)0)->read_kind, uint32_t: 1, default: 0),
@@ -947,6 +963,14 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExtensionApplies),
               "extern fb.ExtensionApplies: _PyRop_ExtensionApplies has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FindExtension), bool (*)(_PyFbBinary *, uint32_t, PyValueBorrow, PyValueBorrow)),
               "extern fb.FindExtension: _PyRop_FindExtension has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FindPyMethod), bool (*)(_PyFbBinary *, uint32_t, PyValueBorrow, PyValueBorrow)),
+              "extern fb.FindPyMethod: _PyRop_FindPyMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_OwnerIsNotImplemented), bool (*)(PyValue)),
+              "extern val.OwnerIsNotImplemented: _PyRop_OwnerIsNotImplemented has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyEval_value_binary_after_first), PyValue (*)(uint32_t, PyValueBorrow, PyValueBorrow)),
+              "extern arith.BinaryAfterFirst: _PyEval_value_binary_after_first has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushBinary), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, const _PyFbBinary *, PyValueBorrow, PyValueBorrow)),
+              "extern frame.PushBinary: _PyRop_PushBinary has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsNone), bool (*)(PyValueBorrow)),
               "extern val.IsNone: PyValue_IsNone has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_OwnerIsNone), bool (*)(PyValue)),

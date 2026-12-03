@@ -47,7 +47,8 @@ def first(fn, *args):
     t.trace_configure(-1, 1)
     last = t.trace_compile_last()
     INLINED.append(any(push in (last["trace"] or "")
-                       for push in ("frame.Allocate", "call.PushPlan", "call.PushInit")))
+                       for push in ("frame.Allocate", "call.PushPlan", "call.PushInit",
+                                "frame.PushBinary")))
     return r
 """
 
@@ -541,6 +542,54 @@ class InlineTests(unittest.TestCase):
                 return out
             first(loop, 500)
             print([k.v for k in loop(500)] == list(range(500)))
+        """)
+
+    def test_dunder_add(self):
+        # Add.PyMethod: the left operand's __add__ runs in an inlined frame,
+        # whose result the completion publishes; Binary.PyMethod does the
+        # same for the other operators, an in-place one included
+        self.check("""
+            class V:
+                __slots__ = ("x", "y")
+                def __init__(self, x, y):
+                    self.x = x
+                    self.y = y
+                def __add__(self, o):
+                    return V(self.x + o.x, self.y + o.y)
+                def __sub__(self, o):
+                    return V(self.x - o.x, self.y - o.y)
+            def loop(n):
+                a = V(1, 2)
+                b = V(3, 5)
+                for i in range(n):
+                    a = a + b
+                    a -= b
+                    a = (a - b) + b
+                return a.x, a.y
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_dunder_add_not_implemented(self):
+        # A NotImplemented result goes on to the right operand's slot and the
+        # operator's error, without running the dunder again
+        self.check("""
+            calls = []
+            class W:
+                def __add__(self, o):
+                    calls.append(1)
+                    if isinstance(o, W):
+                        return 1
+                    return NotImplemented
+            def loop(n, other):
+                w = W()
+                s = 0
+                for i in range(n):
+                    try:
+                        s += w + other
+                    except TypeError as e:
+                        s -= 1
+                return s
+            print(first(loop, 500, W()), loop(500, W()), loop(500, 1.5), len(calls))
         """)
 
     def test_init_raises(self):

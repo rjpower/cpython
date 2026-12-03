@@ -1003,6 +1003,23 @@ _PyRop_PushGetItem(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return pushed;
 }
 
+/* The frame of the function that py.Add.PyMethod or py.Binary.PyMethod
+ * runs (the site's entry names it), with a count of each operand in its
+ * first two slots: the caller's homes keep their own, which the completion
+ * retires, and a NotImplemented result needs the operands again */
+static inline _PyInterpreterFrame *
+_PyRop_PushBinary(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  const _PyFbBinary *fb, PyValueBorrow lhs, PyValueBorrow rhs)
+{
+    PyObject *func = fb->method;
+    assert(func != NULL);
+    _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(
+        tstate, PyValue_DUP(PyValue_FromObjectBorrow(func)), frame);
+    pushed->base[0] = PyValue_DUP(lhs);
+    pushed->base[1] = PyValue_DUP(rhs);
+    return pushed;
+}
+
 /* ---- Python/register_ops/iteration.rop ---- */
 
 /* The rows of IterOpen and ForIter (iteration.rop) */

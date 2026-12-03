@@ -1,11 +1,14 @@
 // Add: ordinary addition (Appendix A, batch P2).
 
 family py.Add(dst: Dst, x: Src, y: Src, fb: Fb<Binary>)
-  exits(next, miss, again, raise, redirect) generic(Generic) hot;
+  exits(next, enter, miss, again, raise, redirect) generic(Generic) hot;
 
 point py.Add.OpFailed(current, site, pending) keep() spent(y, x) defs();
 
 point py.Add.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
+
+// The dunder runs: the operands stay in their homes until it returns
+point py.Add.Entered(caller, next_head, clear) keep(y, x) spent() defs();
 
 // The scaled sum: fits(s) when a + b does not overflow 64 bits; else
 // overflow(w) with w the unscaled sum of the two int51s, which fits in 64
@@ -69,7 +72,7 @@ extern arith.RunExtension(%f: Fb<Binary>, %a: B, %b: B)
 
 macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cases(run(), cold changed(%t: Ticket<Binary>))
-  effects(reads, writes(BinaryEntry.descr, Code.*, Raw.*))
+  effects(reads, writes(BinaryEntry.*, Code.*, Raw.*))
   feedback(read(entry), write(entry), write(handler))
   adapts(quiet: run)
 {
@@ -78,7 +81,10 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
 ^Sample:
   %x_v = frame.Use x : B
   %y_v = frame.Use y : B
-  %both_inline_int = val.BothInlineInt %x_v, %y_v : Bool
+  fb.RecordOperands %f, %x_v, %y_v : Unit
+  %x_v0 = frame.Use x : B
+  %y_v0 = frame.Use y : B
+  %both_inline_int = val.BothInlineInt %x_v0, %y_v0 : Bool
   cf.Branch %both_inline_int -> ^Chosen, ^Other
 ^Chosen:
   %c = fb.Candidate py.Add.Int : Candidate<Binary>
@@ -102,10 +108,17 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
 ^TryExtended:
   %x_v3 = frame.Use x : B
   %y_v3 = frame.Use y : B
-  fb.FindExtension %f, NB_ADD, %x_v3, %y_v3 -> hit ^ChosenExtended, absent ^NoArm
+  fb.FindExtension %f, NB_ADD, %x_v3, %y_v3 -> hit ^ChosenExtended, absent ^TryPyMethod
 ^ChosenExtended:
   %ce = fb.Candidate py.Add.Extended : Candidate<Binary>
   fb.Install %site, %f, %ce -> cold changed ^Changed, same ^Run, blocked ^Run
+^TryPyMethod:
+  %x_v4 = frame.Use x : B
+  %y_v4 = frame.Use y : B
+  fb.FindPyMethod %f, NB_ADD, %x_v4, %y_v4 -> hit ^ChosenPyMethod, absent ^NoArm
+^ChosenPyMethod:
+  %cm = fb.Candidate py.Add.PyMethod : Candidate<Binary>
+  fb.Install %site, %f, %cm -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
   fb.Backoff %f : Unit
   cf.Exit run
@@ -203,16 +216,72 @@ arm py.Add.Extended shared
   cf.Raise py.Add.OpFailed, %saved
 }
 
-arm py.Add.Generic shared
-  effects(runs_python, raises, releases on (dst))
+// The left operand's __add__ runs in a frame of its own, with the operands
+// kept in their homes until the completion: a NotImplemented result goes on
+// to the right operand's slot and the operator's error
+arm py.Add.PyMethod split inlines
+  effects(runs_python, reads, writes, releases, switches_frame)
+  feedback(read(entry.lhs_version), read(entry.rhs_version), read(entry.method), read(entry.func_version))
+  exits(enter, miss)
+{
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %applies = obj.BinaryMethodApplies %thread, %fb, %l, %r : Bool
+  cf.Check %applies
+  %l1 = frame.Use x : B
+  %r1 = frame.Use y : B
+  %c = frame.PushBinary %thread, %frame, %fb, %l1, %r1 : NewFrame
+  frame.Enter %c resume py.Add.Entered complete py.Add.Returned
+}
+
+arm py.Add.Returned completion(py.Add.Entered) split
+  effects(runs_python, writes(Frame.slots), allocates, raises, releases on (dst))
+  feedback()
+  exits(next, raise)
+{
+^entry(%v: O):
+  %not_implemented = val.OwnerIsNotImplemented %v : Bool
+  cf.Branch %not_implemented -> ^Reflect, ^Done
+^Done:
+  frame.Publish {dst = %v} retire [spent y, spent x, old dst] at py.Add.Done
+  cf.Exit next
+^Reflect:
+  own.Close %v
+  %a0 = frame.Use x : B
+  %a1 = frame.Use y : B
+  frame.BinaryAfterFirstAtOrigin NB_ADD, %a0, %a1 -> ok ^Result, cold err ^Failed
+^Result(%z: O):
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = own.RetireFailedCall [y, x], %e : Err
+  cf.Raise py.Add.OpFailed, %saved
+}
+
+// A site that names a dunder (a nomination that the arm's guards missed, or
+// another arm's later) runs it in a frame here too: a miss reaches this arm
+// on unchanged state
+arm py.Add.Generic split
+  effects(runs_python, reads, writes, raises, releases on (dst), switches_frame)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise)
+  exits(next, again, enter, raise)
 {
 ^entry:
   fb.AdaptBeforeUseAdd %fb, x, y -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Binary>):
   cf.Exit again(%t)
 ^Run:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %applies = obj.BinaryMethodApplies %thread, %fb, %l, %r : Bool
+  cf.Branch %applies -> ^Framed, ^Lookup
+^Framed outline:
+  %l1 = frame.Use x : B
+  %r1 = frame.Use y : B
+  %c = frame.PushBinary %thread, %frame, %fb, %l1, %r1 : NewFrame
+  frame.Enter %c resume py.Add.Entered complete py.Add.Returned
+^Lookup:
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
   frame.BinaryAtOrigin NB_ADD, %a0, %a1 -> ok ^Result, cold err ^Failed

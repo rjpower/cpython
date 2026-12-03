@@ -145,6 +145,7 @@ _PyEval_value_load_from_dict(PyThreadState *tstate, PyObject *namespace,
                              PyObject *name);
 
 PyAPI_FUNC(PyValue) _PyEval_value_binary_op(uint32_t oparg, PyValueBorrow lhs, PyValueBorrow rhs);
+PyAPI_FUNC(PyValue) _PyEval_value_binary_after_first(uint32_t oparg, PyValueBorrow lhs, PyValueBorrow rhs);
 
 /* The wrappers below keep a runtime-API out-parameter in their own C frame,
  * so that the handler that calls them takes the address of none of its

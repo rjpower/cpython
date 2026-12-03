@@ -35,8 +35,8 @@ Paths are relative to the runtime tree.
   floats.
 
 State at `pyjit/golden` (`412063ffe16`, tag `pyjit-golden-20261202-struct96`):
-`PYTHON_TRACE` is on by default; across the 29 benchmark kernels 94 loops
-compile and 23 are refused. [Status](../STATUS.md) owns timings.
+`PYTHON_TRACE` is on by default; across the 29 benchmark kernels 95 loops
+compile and 21 are refused. [Status](../STATUS.md) owns timings.
 
 ### Source map
 

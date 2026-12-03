@@ -567,12 +567,12 @@ expand_take_range(compiler *c, const _PyTraceTplOp *op)
             if (r == _PyTRACE_NO_REF) {
                 return -1;
             }
-            pending_remove(c, r);
             if (op->aux == _PyTRACE_FIELD_Frame_slots && o == _PyTraceState_PushFrame(c)) {
                 /* An argument of the callee: a home write (frame_rule) */
                 _PyTraceState_PushArg(c, o, d + i, r);
             }
             else {
+                pending_remove(c, r);
                 emit_node(c, _PyTraceB_obj_InitField(o, _PyTRACE_NO_REF, r, op->aux, d + i),
                           _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
             }

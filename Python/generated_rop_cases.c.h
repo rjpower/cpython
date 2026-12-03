@@ -1696,9 +1696,6 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    int32_t enter_links3_left;
-    int64_t enter_links3_wide;
-    int32_t enter_links3_less;
     PyValueBorrow adapt_before_use_call4_fn_v;
     int ret2;
     int adapt_before_use_call4_ce;
@@ -1756,7 +1753,7 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_Call_Generic_Python;
     rop_Call_Generic_Python:
     ret1 = _PyRop_Extern(0, "call.PushPython", _PyRop_PushPython(tstate, frame, home_fn, this_instr));
@@ -1769,11 +1766,7 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links3_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links3_wide = ((int64_t)((uint64_t)(enter_links3_left) - (uint64_t)(1)));
-    enter_links3_less = ((int32_t)((uint64_t)(enter_links3_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links3_less;
-    enter_left = enter_links3_less;
+    _ = enter_slot;
     ROP_ENTER(c);
     rop_Call_Generic_Failed:
     PROCESS_ERROR_AT(RAISE, 44, this_instr);
@@ -1797,9 +1790,6 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call4_Sample) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    int32_t enter_links3_left;
-    int64_t enter_links3_wide;
-    int32_t enter_links3_less;
     PyValueBorrow adapt_before_use_call4_fn_v;
     int ret2;
     int adapt_before_use_call4_ce;
@@ -1857,7 +1847,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call4_Sample) {
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_Call_Generic_adapt_before_use_call4_Sample;
     rop_Call_Generic_adapt_before_use_call4_Run:
     rop_Call_Generic_Run:
@@ -2205,9 +2195,6 @@ IR_OUTLINED_FN(Cold_Call_Generic_NativeFailed) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    int32_t enter_links3_left;
-    int64_t enter_links3_wide;
-    int32_t enter_links3_less;
     PyValueBorrow adapt_before_use_call4_fn_v;
     int ret2;
     int adapt_before_use_call4_ce;
@@ -2265,7 +2252,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_NativeFailed) {
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_Call_Generic_NativeFailed;
     rop_Call_Generic_NativeFailed:
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
@@ -2288,9 +2275,6 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    int32_t enter_links3_left;
-    int64_t enter_links3_wide;
-    int32_t enter_links3_less;
     PyValueBorrow adapt_before_use_call4_fn_v;
     int ret2;
     int adapt_before_use_call4_ce;
@@ -2348,7 +2332,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_Call_Generic_events_pending1_Pending;
     rop_Call_Generic_Next:
     IR_OUTLINE_DISPATCH();
@@ -2383,9 +2367,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_events_pending1_Pending)
             bool python_target;
             void * ret1;
             uint16_t enter_slot;
-            int32_t enter_links3_left;
-            int64_t enter_links3_wide;
-            int32_t enter_links3_less;
             PyValueBorrow adapt_before_use_call4_fn_v;
             int ret2;
             int adapt_before_use_call4_ce;
@@ -2443,7 +2424,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_events_pending1_Pending)
             _PyInterpreterFrame * c;
             PyValue z;
             bool polls;
-            int32_t enter_left;
+            uint16_t _;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.RecordCallTarget", _PyRop_RecordCallTarget(fn_v, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
             if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h)))) {
@@ -2530,9 +2511,6 @@ IR_OUTLINED_FN(Out_CallKw_Generic_Python) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_call_kw3_fn_v;
     int ret2;
     int adapt_before_use_call_kw3_cp;
@@ -2554,7 +2532,7 @@ IR_OUTLINED_FN(Out_CallKw_Generic_Python) {
     int ret8;
     _PyInterpreterFrame * c;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_CallKw_Generic_Python;
     rop_CallKw_Generic_Python:
     ret1 = _PyRop_Extern(0, "call.PushPython", _PyRop_PushPython(tstate, frame, home_fn, this_instr));
@@ -2567,11 +2545,7 @@ IR_OUTLINED_FN(Out_CallKw_Generic_Python) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-    enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-    enter_left = enter_links2_less;
+    _ = enter_slot;
     ROP_ENTER(c);
     rop_CallKw_Generic_Failed:
     PROCESS_ERROR_AT(RAISE, 52, this_instr);
@@ -2595,9 +2569,6 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw3_Sample) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_call_kw3_fn_v;
     int ret2;
     int adapt_before_use_call_kw3_cp;
@@ -2619,7 +2590,7 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw3_Sample) {
     int ret8;
     _PyInterpreterFrame * c;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_CallKw_Generic_adapt_before_use_call_kw3_Sample;
     rop_CallKw_Generic_adapt_before_use_call_kw3_Run:
     rop_CallKw_Generic_Run:
@@ -2737,9 +2708,6 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_NativeFailed) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_call_kw3_fn_v;
     int ret2;
     int adapt_before_use_call_kw3_cp;
@@ -2761,7 +2729,7 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_NativeFailed) {
     int ret8;
     _PyInterpreterFrame * c;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_CallKw_Generic_NativeFailed;
     rop_CallKw_Generic_NativeFailed:
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
@@ -2784,9 +2752,6 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_events_pending1_Pending) {
     bool python_target;
     void * ret1;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_call_kw3_fn_v;
     int ret2;
     int adapt_before_use_call_kw3_cp;
@@ -2808,7 +2773,7 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_events_pending1_Pending) {
     int ret8;
     _PyInterpreterFrame * c;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_CallKw_Generic_events_pending1_Pending;
     rop_CallKw_Generic_Next:
     IR_OUTLINE_DISPATCH();
@@ -2843,9 +2808,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_events_pending1_Pending)
             bool python_target;
             void * ret1;
             uint16_t enter_slot;
-            int32_t enter_links2_left;
-            int64_t enter_links2_wide;
-            int32_t enter_links2_less;
             PyValueBorrow adapt_before_use_call_kw3_fn_v;
             int ret2;
             int adapt_before_use_call_kw3_cp;
@@ -2867,7 +2829,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_events_pending1_Pending)
             int ret8;
             _PyInterpreterFrame * c;
             PyValue z;
-            int32_t enter_left;
+            uint16_t _;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.RecordCallTarget", _PyRop_RecordCallTarget(fn_v, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
             if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h)))) {
@@ -2963,9 +2925,6 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex3_Sample) {
     PyValue arg12;
     void * ret13;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_call_ex3_fn_v;
     int ret14;
     int adapt_before_use_call_ex3_cp;
@@ -2993,7 +2952,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex3_Sample) {
     PyValue nfo;
     PyValue nko;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_CallEx_Generic_adapt_before_use_call_ex3_Sample;
     rop_CallEx_Generic_adapt_before_use_call_ex3_Run:
     rop_CallEx_Generic_Run:
@@ -3045,11 +3004,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex3_Sample) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-    enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-    enter_left = enter_links2_less;
+    _ = enter_slot;
     ROP_ENTER(c);
     rop_CallEx_Generic_adapt_before_use_call_ex3_Sample:
     adapt_before_use_call_ex3_fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
@@ -3151,9 +3106,6 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_TupleFailed) {
     PyValue arg12;
     void * ret13;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_call_ex3_fn_v;
     int ret14;
     int adapt_before_use_call_ex3_cp;
@@ -3181,7 +3133,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_TupleFailed) {
     PyValue nfo;
     PyValue nko;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     { const rop_in_Cold_CallEx_Generic_TupleFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_CallEx_Generic_TupleFailed);
       tfo = ir_in->tfo;
       tko = ir_in->tko;
@@ -3222,9 +3174,6 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_NativeFailed) {
     PyValue arg12;
     void * ret13;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_call_ex3_fn_v;
     int ret14;
     int adapt_before_use_call_ex3_cp;
@@ -3252,7 +3201,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_NativeFailed) {
     PyValue nfo;
     PyValue nko;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_CallEx_Generic_NativeFailed;
     rop_CallEx_Generic_NativeFailed:
     _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFailedArgs", _PyRop_RetireFailedArgs(frame, home_fn, this_instr));
@@ -3289,9 +3238,6 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_events_pending1_Pending) {
     PyValue arg12;
     void * ret13;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_call_ex3_fn_v;
     int ret14;
     int adapt_before_use_call_ex3_cp;
@@ -3319,7 +3265,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_events_pending1_Pending) {
     PyValue nfo;
     PyValue nko;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_CallEx_Generic_events_pending1_Pending;
     rop_CallEx_Generic_Next:
     IR_OUTLINE_DISPATCH();
@@ -3368,9 +3314,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_events_pending1_Pending)
             PyValue arg12;
             void * ret13;
             uint16_t enter_slot;
-            int32_t enter_links2_left;
-            int64_t enter_links2_wide;
-            int32_t enter_links2_less;
             PyValueBorrow adapt_before_use_call_ex3_fn_v;
             int ret14;
             int adapt_before_use_call_ex3_cp;
@@ -3398,7 +3341,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_events_pending1_Pending)
             PyValue nfo;
             PyValue nko;
             PyValue z;
-            int32_t enter_left;
+            uint16_t _;
             if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h)))) {
                 goto rop_CallEx_Generic_adapt_before_use_call_ex3_Sample;
             }
@@ -3450,11 +3393,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_events_pending1_Pending)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-            enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-            enter_left = enter_links2_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_CallEx_Generic_adapt_before_use_call_ex3_Sample:
             IR_OUTLINE_GOTO(Cold_CallEx_Generic_adapt_before_use_call_ex3_Sample);
@@ -5246,9 +5185,6 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
     PyValue owner;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_getattr3_o_v;
     _PyAttrRecipe out1;
     int ret2;
@@ -5287,7 +5223,7 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
     _PyRopSrcs srcs17;
     PyValue z;
     PyValue getattr_at_origin1_value;
-    int32_t enter_left;
+    uint16_t _;
     _PyAttrRecipe adapt_before_use_getattr3_ri;
     _PyAttrRecipe adapt_before_use_getattr3_rs;
     _PyAttrRecipe adapt_before_use_getattr3_rm;
@@ -5310,11 +5246,7 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-    enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-    enter_left = enter_links2_less;
+    _ = enter_slot;
     ROP_ENTER(c);
 }
 #undef IR_SHARED_REGION
@@ -5336,9 +5268,6 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample) {
     PyValue owner;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_getattr3_o_v;
     _PyAttrRecipe out1;
     int ret2;
@@ -5377,7 +5306,7 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample) {
     _PyRopSrcs srcs17;
     PyValue z;
     PyValue getattr_at_origin1_value;
-    int32_t enter_left;
+    uint16_t _;
     _PyAttrRecipe adapt_before_use_getattr3_ri;
     _PyAttrRecipe adapt_before_use_getattr3_rs;
     _PyAttrRecipe adapt_before_use_getattr3_rm;
@@ -5643,9 +5572,6 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed) {
     PyValue owner;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_getattr3_o_v;
     _PyAttrRecipe out1;
     int ret2;
@@ -5684,7 +5610,7 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed) {
     _PyRopSrcs srcs17;
     PyValue z;
     PyValue getattr_at_origin1_value;
-    int32_t enter_left;
+    uint16_t _;
     _PyAttrRecipe adapt_before_use_getattr3_ri;
     _PyAttrRecipe adapt_before_use_getattr3_rs;
     _PyAttrRecipe adapt_before_use_getattr3_rm;
@@ -5722,9 +5648,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
             PyValue owner;
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
-            int32_t enter_links2_left;
-            int64_t enter_links2_wide;
-            int32_t enter_links2_less;
             PyValueBorrow adapt_before_use_getattr3_o_v;
             _PyAttrRecipe out1;
             int ret2;
@@ -5763,7 +5686,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
             _PyRopSrcs srcs17;
             PyValue z;
             PyValue getattr_at_origin1_value;
-            int32_t enter_left;
+            uint16_t _;
             _PyAttrRecipe adapt_before_use_getattr3_ri;
             _PyAttrRecipe adapt_before_use_getattr3_rs;
             _PyAttrRecipe adapt_before_use_getattr3_rm;
@@ -6221,7 +6144,9 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     PyInterpreterState * default_eval_frame7_interp;
     void * default_eval_frame7_hook;
     bool default_eval_frame7_unhooked;
-    int32_t recursion_budget6_left;
+    int32_t recursion_budget6_limit;
+    int32_t recursion_budget6_depth;
+    int64_t recursion_budget6_left;
     bool recursion_budget6_enough;
     bool get_item_frame_ready4_is_object;
     PyObject * get_item_frame_ready4_obj;
@@ -6248,9 +6173,6 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     PyValue subscript;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_getitem8_o_v;
     PyValueBorrow adapt_before_use_getitem8_k_v;
     int ret1;
@@ -6278,7 +6200,7 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     _PyRopSrcs srcs10;
     PyValue z;
     PyValue getitem_at_origin1_value;
-    int32_t enter_left;
+    uint16_t _;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable3_ready;
     bool get_item_frame_ready4_is_heap_type;
@@ -6294,11 +6216,7 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-    enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-    enter_left = enter_links2_less;
+    _ = enter_slot;
     ROP_ENTER(c);
 }
 #undef IR_SHARED_REGION
@@ -6319,7 +6237,9 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample) {
     PyInterpreterState * default_eval_frame7_interp;
     void * default_eval_frame7_hook;
     bool default_eval_frame7_unhooked;
-    int32_t recursion_budget6_left;
+    int32_t recursion_budget6_limit;
+    int32_t recursion_budget6_depth;
+    int64_t recursion_budget6_left;
     bool recursion_budget6_enough;
     bool get_item_frame_ready4_is_object;
     PyObject * get_item_frame_ready4_obj;
@@ -6346,9 +6266,6 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample) {
     PyValue subscript;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_getitem8_o_v;
     PyValueBorrow adapt_before_use_getitem8_k_v;
     int ret1;
@@ -6376,7 +6293,7 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample) {
     _PyRopSrcs srcs10;
     PyValue z;
     PyValue getitem_at_origin1_value;
-    int32_t enter_left;
+    uint16_t _;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable3_ready;
     bool get_item_frame_ready4_is_heap_type;
@@ -6395,7 +6312,9 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample) {
     }
     goto rop_GetItem_Generic_get_item_frame_claimable3_No;
     rop_GetItem_Generic_get_item_frame_claimable3_Budget:
-    recursion_budget6_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+    recursion_budget6_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+    recursion_budget6_depth = ((_PyInterpreterFrame *)(frame))->depth;
+    recursion_budget6_left = ((int64_t)((uint64_t)(recursion_budget6_limit) - (uint64_t)(recursion_budget6_depth)));
     recursion_budget6_enough = ((int64_t)(1) < (int64_t)(recursion_budget6_left));
     get_item_frame_claimable3_recursion_budget = recursion_budget6_enough;
     if (get_item_frame_claimable3_recursion_budget) {
@@ -6617,7 +6536,9 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     PyInterpreterState * default_eval_frame7_interp;
     void * default_eval_frame7_hook;
     bool default_eval_frame7_unhooked;
-    int32_t recursion_budget6_left;
+    int32_t recursion_budget6_limit;
+    int32_t recursion_budget6_depth;
+    int64_t recursion_budget6_left;
     bool recursion_budget6_enough;
     bool get_item_frame_ready4_is_object;
     PyObject * get_item_frame_ready4_obj;
@@ -6644,9 +6565,6 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     PyValue subscript;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValueBorrow adapt_before_use_getitem8_o_v;
     PyValueBorrow adapt_before_use_getitem8_k_v;
     int ret1;
@@ -6674,7 +6592,7 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     _PyRopSrcs srcs10;
     PyValue z;
     PyValue getitem_at_origin1_value;
-    int32_t enter_left;
+    uint16_t _;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable3_ready;
     bool get_item_frame_ready4_is_heap_type;
@@ -6703,7 +6621,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             PyInterpreterState * default_eval_frame7_interp;
             void * default_eval_frame7_hook;
             bool default_eval_frame7_unhooked;
-            int32_t recursion_budget6_left;
+            int32_t recursion_budget6_limit;
+            int32_t recursion_budget6_depth;
+            int64_t recursion_budget6_left;
             bool recursion_budget6_enough;
             bool get_item_frame_ready4_is_object;
             PyObject * get_item_frame_ready4_obj;
@@ -6730,9 +6650,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             PyValue subscript;
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
-            int32_t enter_links2_left;
-            int64_t enter_links2_wide;
-            int32_t enter_links2_less;
             PyValueBorrow adapt_before_use_getitem8_o_v;
             PyValueBorrow adapt_before_use_getitem8_k_v;
             int ret1;
@@ -6760,7 +6677,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             _PyRopSrcs srcs10;
             PyValue z;
             PyValue getitem_at_origin1_value;
-            int32_t enter_left;
+            uint16_t _;
             bool getitem_frame_claimable;
             bool get_item_frame_claimable3_ready;
             bool get_item_frame_ready4_is_heap_type;
@@ -6779,7 +6696,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             }
             goto rop_GetItem_Generic_get_item_frame_claimable3_No;
             rop_GetItem_Generic_get_item_frame_claimable3_Budget:
-            recursion_budget6_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+            recursion_budget6_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+            recursion_budget6_depth = ((_PyInterpreterFrame *)(frame))->depth;
+            recursion_budget6_left = ((int64_t)((uint64_t)(recursion_budget6_limit) - (uint64_t)(recursion_budget6_depth)));
             recursion_budget6_enough = ((int64_t)(1) < (int64_t)(recursion_budget6_left));
             get_item_frame_claimable3_recursion_budget = recursion_budget6_enough;
             if (get_item_frame_claimable3_recursion_budget) {
@@ -7476,9 +7395,6 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) {
     PyValueBorrow g;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    int32_t enter_links1_left;
-    int64_t enter_links1_wide;
-    int32_t enter_links1_less;
     bool adapt_before_use_for_iter2_is_tagged_index;
     bool exact_list5_is_object;
     PyObject * exact_list5_o;
@@ -7521,7 +7437,7 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) {
     PyValue iv;
     PyValue nc;
     PyValue ev;
-    int32_t enter_left;
+    uint16_t _;
     bool adapt_before_use_for_iter2_exact_tuple;
     bool adapt_before_use_for_iter2_exact_list_iter;
     bool exact_list_iter_ft4_exact;
@@ -7546,11 +7462,7 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-    enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-    enter_left = enter_links1_less;
+    _ = enter_slot;
     ROP_ENTER(c);
     rop_ForIter_Generic_adapt_before_use_for_iter2_Sample:
     adapt_before_use_for_iter2_is_tagged_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsTaggedIndex", _PyRop_CursorIsIndex(pair_cursor_v));
@@ -7775,9 +7687,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample)
             PyValueBorrow g;
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
-            int32_t enter_links1_left;
-            int64_t enter_links1_wide;
-            int32_t enter_links1_less;
             bool adapt_before_use_for_iter2_is_tagged_index;
             bool exact_list5_is_object;
             PyObject * exact_list5_o;
@@ -7820,7 +7729,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample)
             PyValue iv;
             PyValue nc;
             PyValue ev;
-            int32_t enter_left;
+            uint16_t _;
             bool adapt_before_use_for_iter2_exact_tuple;
             bool adapt_before_use_for_iter2_exact_list_iter;
             bool exact_list_iter_ft4_exact;
@@ -7843,11 +7752,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-            enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-            enter_left = enter_links1_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_ForIter_Generic_adapt_before_use_for_iter2_Sample:
             { rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample);
@@ -7945,9 +7850,6 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) {
     PyValueBorrow g;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    int32_t enter_links1_left;
-    int64_t enter_links1_wide;
-    int32_t enter_links1_less;
     bool adapt_before_use_for_iter2_is_tagged_index;
     bool exact_list5_is_object;
     PyObject * exact_list5_o;
@@ -7988,7 +7890,7 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) {
     PyValue iv;
     PyValue nc;
     PyValue ev;
-    int32_t enter_left;
+    uint16_t _;
     bool adapt_before_use_for_iter2_exact_tuple;
     bool adapt_before_use_for_iter2_exact_list_iter;
     bool exact_list_iter4_exact;
@@ -8013,11 +7915,7 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-    enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-    enter_left = enter_links1_less;
+    _ = enter_slot;
     ROP_ENTER(c);
     rop_ForIter_Generic_adapt_before_use_for_iter2_Sample:
     adapt_before_use_for_iter2_is_tagged_index = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsTaggedIndex", _PyRop_CursorIsIndex(pair_cursor_v));
@@ -8231,9 +8129,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample)
             PyValueBorrow g;
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
-            int32_t enter_links1_left;
-            int64_t enter_links1_wide;
-            int32_t enter_links1_less;
             bool adapt_before_use_for_iter2_is_tagged_index;
             bool exact_list5_is_object;
             PyObject * exact_list5_o;
@@ -8274,7 +8169,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample)
             PyValue iv;
             PyValue nc;
             PyValue ev;
-            int32_t enter_left;
+            uint16_t _;
             bool adapt_before_use_for_iter2_exact_tuple;
             bool adapt_before_use_for_iter2_exact_list_iter;
             bool exact_list_iter4_exact;
@@ -8297,11 +8192,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-            enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-            enter_left = enter_links1_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_ForIter_Generic_adapt_before_use_for_iter2_Sample:
             { rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter2_Sample);
@@ -10858,9 +10749,6 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send2_Sample) {
     PyValue sent;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    int32_t enter_links1_left;
-    int64_t enter_links1_wide;
-    int32_t enter_links1_less;
     bool adapt_before_use_send2_generator_receiver;
     int adapt_before_use_send2_c_gen;
     int ret1;
@@ -10895,7 +10783,7 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send2_Sample) {
     PyValue y;
     PyValue nc;
     PyValue rv;
-    int32_t enter_left;
+    uint16_t _;
     bool adapt_before_use_send2_is_asend;
     bool adapt_before_use_send2_has_iteritem;
     { const rop_in_Cold_Send_Generic_adapt_before_use_send2_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Generic_adapt_before_use_send2_Sample);
@@ -10920,11 +10808,7 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send2_Sample) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-    enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-    enter_left = enter_links1_less;
+    _ = enter_slot;
     ROP_ENTER(c);
     rop_Send_Generic_adapt_before_use_send2_Sample:
     adapt_before_use_send2_generator_receiver = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.GeneratorReceiver", _PyRop_GeneratorReceiver(send_receiver_v));
@@ -11104,9 +10988,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send2_Sample)
             PyValue sent;
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
-            int32_t enter_links1_left;
-            int64_t enter_links1_wide;
-            int32_t enter_links1_less;
             bool adapt_before_use_send2_generator_receiver;
             int adapt_before_use_send2_c_gen;
             int ret1;
@@ -11141,7 +11022,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send2_Sample)
             PyValue y;
             PyValue nc;
             PyValue rv;
-            int32_t enter_left;
+            uint16_t _;
             bool adapt_before_use_send2_is_asend;
             bool adapt_before_use_send2_has_iteritem;
             send_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
@@ -11166,11 +11047,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send2_Sample)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-            enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-            enter_left = enter_links1_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_Send_Generic_adapt_before_use_send2_Sample:
             { rop_in_Cold_Send_Generic_adapt_before_use_send2_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Generic_adapt_before_use_send2_Sample);
@@ -17650,17 +17527,17 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     uint16_t push_exact4_n;
     PyValue push_exact4_func;
     _PyInterpreterFrame * push_exact4_c;
+    int32_t push_exact4_depth;
+    int64_t push_exact4_deeper;
+    int32_t push_exact4_c_depth;
     uint8_t push_exact4_first;
     uint16_t push_exact4_count;
     uint16_t enter_slot;
-    int32_t enter_links5_left;
-    int64_t enter_links5_wide;
-    int32_t enter_links5_less;
     bool function_version;
     bool exact_positional;
     bool space;
     _PyInterpreterFrame * c;
-    int32_t enter_left;
+    uint16_t _;
     bool function_version1_exact_function;
     fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
     exact_function6_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
@@ -17724,6 +17601,10 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     push_exact4_func = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_fn, B, 0)) : IR_HOME_TAKE(home_fn, B, 0));
     push_exact4_c = _PyThreadState_PushFrameUnchecked(tstate, (int)(push_exact4_n));
     ((_PyInterpreterFrame *)(push_exact4_c))->previous = (_PyInterpreterFrame *)(frame);
+    push_exact4_depth = ((_PyInterpreterFrame *)(frame))->depth;
+    push_exact4_deeper = ((int64_t)((uint64_t)(push_exact4_depth) + (uint64_t)(1)));
+    push_exact4_c_depth = ((int32_t)((uint64_t)(push_exact4_deeper) + (uint64_t)(0)));
+    ((_PyInterpreterFrame *)(push_exact4_c))->depth = push_exact4_c_depth;
     ((_PyInterpreterFrame *)(push_exact4_c))->f_funcobj = (PyFunctionObject *)(_PyValue_ObjectOwnerSteal(push_exact4_func));
     ((_PyInterpreterFrame *)(push_exact4_c))->f_locals = NULL;
     ((_PyInterpreterFrame *)(push_exact4_c))->frame_obj = NULL;
@@ -17736,11 +17617,7 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links5_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links5_wide = ((int64_t)((uint64_t)(enter_links5_left) - (uint64_t)(1)));
-    enter_links5_less = ((int32_t)((uint64_t)(enter_links5_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links5_less;
-    enter_left = enter_links5_less;
+    _ = enter_slot;
     ROP_ENTER(c);
     rop_Call_Exact_exact_function6_No:
     function_version1_exact_function = false;
@@ -17797,17 +17674,17 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Exact_entry)
             uint16_t push_exact4_n;
             PyValue push_exact4_func;
             _PyInterpreterFrame * push_exact4_c;
+            int32_t push_exact4_depth;
+            int64_t push_exact4_deeper;
+            int32_t push_exact4_c_depth;
             uint8_t push_exact4_first;
             uint16_t push_exact4_count;
             uint16_t enter_slot;
-            int32_t enter_links5_left;
-            int64_t enter_links5_wide;
-            int32_t enter_links5_less;
             bool function_version;
             bool exact_positional;
             bool space;
             _PyInterpreterFrame * c;
-            int32_t enter_left;
+            uint16_t _;
             bool function_version1_exact_function;
             IR_OUTLINE_HOT_GOTO(Out_Call_Exact_entry);
         }
@@ -17868,18 +17745,18 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     PyValueBorrow push_bound_exact5_im_self;
     PyValue push_bound_exact5_receiver;
     _PyInterpreterFrame * push_bound_exact5_c;
+    int32_t push_bound_exact5_depth;
+    int64_t push_bound_exact5_deeper;
+    int32_t push_bound_exact5_c_depth;
     uint8_t push_bound_exact5_first;
     uint16_t push_bound_exact5_count;
     uint16_t enter_slot;
-    int32_t enter_links6_left;
-    int64_t enter_links6_wide;
-    int32_t enter_links6_less;
     bool self_absent;
     bool method_version;
     bool no_weakrefs;
     bool space;
     _PyInterpreterFrame * c;
-    int32_t enter_left;
+    uint16_t _;
     bool method_version2_exact_function_object;
     bool method_version2_exact_method;
     bool self_absent1_self_present;
@@ -17973,6 +17850,10 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     push_bound_exact5_receiver = PyValue_DUP(push_bound_exact5_im_self);
     push_bound_exact5_c = _PyThreadState_PushFrameUnchecked(tstate, (int)(push_bound_exact5_n));
     ((_PyInterpreterFrame *)(push_bound_exact5_c))->previous = (_PyInterpreterFrame *)(frame);
+    push_bound_exact5_depth = ((_PyInterpreterFrame *)(frame))->depth;
+    push_bound_exact5_deeper = ((int64_t)((uint64_t)(push_bound_exact5_depth) + (uint64_t)(1)));
+    push_bound_exact5_c_depth = ((int32_t)((uint64_t)(push_bound_exact5_deeper) + (uint64_t)(0)));
+    ((_PyInterpreterFrame *)(push_bound_exact5_c))->depth = push_bound_exact5_c_depth;
     ((_PyInterpreterFrame *)(push_bound_exact5_c))->f_funcobj = (PyFunctionObject *)(PyValue_AsKnownObjectSteal(push_bound_exact5_func));
     ((_PyInterpreterFrame *)(push_bound_exact5_c))->f_locals = NULL;
     ((_PyInterpreterFrame *)(push_bound_exact5_c))->frame_obj = NULL;
@@ -17988,11 +17869,7 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links6_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links6_wide = ((int64_t)((uint64_t)(enter_links6_left) - (uint64_t)(1)));
-    enter_links6_less = ((int32_t)((uint64_t)(enter_links6_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links6_less;
-    enter_left = enter_links6_less;
+    _ = enter_slot;
     ROP_ENTER(c);
     rop_Call_BoundExact_self_present9_No:
     self_absent1_self_present = false;
@@ -18063,18 +17940,18 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             PyValueBorrow push_bound_exact5_im_self;
             PyValue push_bound_exact5_receiver;
             _PyInterpreterFrame * push_bound_exact5_c;
+            int32_t push_bound_exact5_depth;
+            int64_t push_bound_exact5_deeper;
+            int32_t push_bound_exact5_c_depth;
             uint8_t push_bound_exact5_first;
             uint16_t push_bound_exact5_count;
             uint16_t enter_slot;
-            int32_t enter_links6_left;
-            int64_t enter_links6_wide;
-            int32_t enter_links6_less;
             bool self_absent;
             bool method_version;
             bool no_weakrefs;
             bool space;
             _PyInterpreterFrame * c;
-            int32_t enter_left;
+            uint16_t _;
             bool method_version2_exact_function_object;
             bool method_version2_exact_method;
             bool self_absent1_self_present;
@@ -18109,15 +17986,14 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             bool class_version3_same;
             PyValueBorrow fn_v1;
             bool init_frame_ready;
-            int32_t recursion_budget4_left;
+            int32_t recursion_budget4_limit;
+            int32_t recursion_budget4_depth;
+            int64_t recursion_budget4_left;
             bool recursion_budget4_enough;
             void * ret1;
             uint16_t enter_slot;
-            int32_t enter_links1_left;
-            int64_t enter_links1_wide;
-            int32_t enter_links1_less;
             _PyInterpreterFrame * c;
-            int32_t enter_left;
+            uint16_t _;
             bool self_absent;
             bool class_version;
             bool recursion_budget;
@@ -18182,7 +18058,9 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             if (Py_UNLIKELY(!(init_frame_ready))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            recursion_budget4_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+            recursion_budget4_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+            recursion_budget4_depth = ((_PyInterpreterFrame *)(frame))->depth;
+            recursion_budget4_left = ((int64_t)((uint64_t)(recursion_budget4_limit) - (uint64_t)(recursion_budget4_depth)));
             recursion_budget4_enough = ((int64_t)(1) < (int64_t)(recursion_budget4_left));
             recursion_budget = recursion_budget4_enough;
             if (Py_UNLIKELY(!(recursion_budget))) {
@@ -18197,11 +18075,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-            enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-            enter_left = enter_links1_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_Call_Init_self_present6_No:
             self_absent2_self_present = false;
@@ -18408,9 +18282,6 @@ IR_OUTLINED_FN(Cold_Call_Observed_EventFailed) {
     bool python_target_held;
     void * ret2;
     uint16_t enter_slot;
-    int32_t enter_links3_left;
-    int64_t enter_links3_wide;
-    int32_t enter_links3_less;
     PyValue ret3;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -18427,7 +18298,7 @@ IR_OUTLINED_FN(Cold_Call_Observed_EventFailed) {
     PyValue nfo;
     PyValue z;
     bool polls;
-    int32_t enter_left;
+    uint16_t _;
     { const rop_in_Cold_Call_Observed_EventFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_Observed_EventFailed);
       efo = ir_in->efo;
     }
@@ -18455,9 +18326,6 @@ IR_OUTLINED_FN(Cold_Call_Observed_events_pending1_Pending) {
     bool python_target_held;
     void * ret2;
     uint16_t enter_slot;
-    int32_t enter_links3_left;
-    int64_t enter_links3_wide;
-    int32_t enter_links3_less;
     PyValue ret3;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -18474,7 +18342,7 @@ IR_OUTLINED_FN(Cold_Call_Observed_events_pending1_Pending) {
     PyValue nfo;
     PyValue z;
     bool polls;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_Call_Observed_events_pending1_Pending;
     rop_Call_Observed_Next:
     IR_OUTLINE_DISPATCH();
@@ -18511,9 +18379,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_events_pending1_Pending)
             bool python_target_held;
             void * ret2;
             uint16_t enter_slot;
-            int32_t enter_links3_left;
-            int64_t enter_links3_wide;
-            int32_t enter_links3_less;
             PyValue ret3;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -18530,7 +18395,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_events_pending1_Pending)
             PyValue nfo;
             PyValue z;
             bool polls;
-            int32_t enter_left;
+            uint16_t _;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             fo = PyValue_DUP(fn_v);
             fn_call_event = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
@@ -18559,11 +18424,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_events_pending1_Pending)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links3_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links3_wide = ((int64_t)((uint64_t)(enter_links3_left) - (uint64_t)(1)));
-            enter_links3_less = ((int32_t)((uint64_t)(enter_links3_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links3_less;
-            enter_left = enter_links3_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_Call_Observed_EventFailed:
             { rop_in_Cold_Call_Observed_EventFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Call_Observed_EventFailed);
@@ -18622,9 +18483,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_events_pending1_Pending)
             PyValue r;
             _PyInterpreterFrame * caller;
             _PyInterpreterFrame * depart1_caller;
-            int32_t depart1_left;
-            int64_t depart1_wide;
-            int32_t depart1_more;
             _PyInterpreterFrame * depart1_d;
             uint16_t deliver2_slot;
             PyValue deliver2_old;
@@ -18634,10 +18492,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_events_pending1_Pending)
             r = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
             caller = ((_PyInterpreterFrame *)(frame))->previous;
             depart1_caller = ((_PyInterpreterFrame *)(frame))->previous;
-            depart1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            depart1_wide = ((int64_t)((uint64_t)(depart1_left) + (uint64_t)(1)));
-            depart1_more = ((int32_t)((uint64_t)(depart1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = depart1_more;
             ((PyThreadState *)(tstate))->current_frame = depart1_caller;
             IR_PUBLISH_IP();
             depart1_d = IR_DEPARTED(frame);
@@ -18684,9 +18538,6 @@ IR_OUTLINED_FN(Out_Return_Empty_entry) {
     PyValue r;
     _PyInterpreterFrame * caller;
     _PyInterpreterFrame * depart4_caller;
-    int32_t depart4_left;
-    int64_t depart4_wide;
-    int32_t depart4_more;
     _PyInterpreterFrame * depart4_d;
     _PyInterpreterFrame * arg1;
     PyValue arg2;
@@ -18699,9 +18550,6 @@ IR_OUTLINED_FN(Out_Return_Empty_entry) {
     PyValue or;
     _PyInterpreterFrame * ocaller;
     _PyInterpreterFrame * depart3_caller;
-    int32_t depart3_left;
-    int64_t depart3_wide;
-    int32_t depart3_more;
     _PyInterpreterFrame * depart3_d;
     _PyInterpreterFrame * arg3;
     PyValue arg4;
@@ -18718,10 +18566,6 @@ IR_OUTLINED_FN(Out_Return_Empty_entry) {
     r = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
     caller = ((_PyInterpreterFrame *)(frame))->previous;
     depart4_caller = ((_PyInterpreterFrame *)(frame))->previous;
-    depart4_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    depart4_wide = ((int64_t)((uint64_t)(depart4_left) + (uint64_t)(1)));
-    depart4_more = ((int32_t)((uint64_t)(depart4_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = depart4_more;
     ((PyThreadState *)(tstate))->current_frame = depart4_caller;
     depart4_d = IR_DEPARTED(frame);
     dying = depart4_d;
@@ -18769,9 +18613,6 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     PyValue r;
     _PyInterpreterFrame * caller;
     _PyInterpreterFrame * depart4_caller;
-    int32_t depart4_left;
-    int64_t depart4_wide;
-    int32_t depart4_more;
     _PyInterpreterFrame * depart4_d;
     _PyInterpreterFrame * arg1;
     PyValue arg2;
@@ -18784,9 +18625,6 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     PyValue or;
     _PyInterpreterFrame * ocaller;
     _PyInterpreterFrame * depart3_caller;
-    int32_t depart3_left;
-    int64_t depart3_wide;
-    int32_t depart3_more;
     _PyInterpreterFrame * depart3_d;
     _PyInterpreterFrame * arg3;
     PyValue arg4;
@@ -18816,10 +18654,6 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     or = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
     ocaller = ((_PyInterpreterFrame *)(frame))->previous;
     depart3_caller = ((_PyInterpreterFrame *)(frame))->previous;
-    depart3_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    depart3_wide = ((int64_t)((uint64_t)(depart3_left) + (uint64_t)(1)));
-    depart3_more = ((int32_t)((uint64_t)(depart3_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = depart3_more;
     ((PyThreadState *)(tstate))->current_frame = depart3_caller;
     depart3_d = IR_DEPARTED(frame);
     odying = depart3_d;
@@ -18850,9 +18684,6 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
     PyValue r;
     _PyInterpreterFrame * caller;
     _PyInterpreterFrame * depart4_caller;
-    int32_t depart4_left;
-    int64_t depart4_wide;
-    int32_t depart4_more;
     _PyInterpreterFrame * depart4_d;
     _PyInterpreterFrame * arg1;
     PyValue arg2;
@@ -18865,9 +18696,6 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
     PyValue or;
     _PyInterpreterFrame * ocaller;
     _PyInterpreterFrame * depart3_caller;
-    int32_t depart3_left;
-    int64_t depart3_wide;
-    int32_t depart3_more;
     _PyInterpreterFrame * depart3_d;
     _PyInterpreterFrame * arg3;
     PyValue arg4;
@@ -18902,9 +18730,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             PyValue r;
             _PyInterpreterFrame * caller;
             _PyInterpreterFrame * depart4_caller;
-            int32_t depart4_left;
-            int64_t depart4_wide;
-            int32_t depart4_more;
             _PyInterpreterFrame * depart4_d;
             _PyInterpreterFrame * arg1;
             PyValue arg2;
@@ -18917,9 +18742,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             PyValue or;
             _PyInterpreterFrame * ocaller;
             _PyInterpreterFrame * depart3_caller;
-            int32_t depart3_left;
-            int64_t depart3_wide;
-            int32_t depart3_more;
             _PyInterpreterFrame * depart3_d;
             _PyInterpreterFrame * arg3;
             PyValue arg4;
@@ -18945,9 +18767,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             PyValue r;
             _PyInterpreterFrame * caller;
             _PyInterpreterFrame * depart1_caller;
-            int32_t depart1_left;
-            int64_t depart1_wide;
-            int32_t depart1_more;
             _PyInterpreterFrame * depart1_d;
             _PyInterpreterFrame * f;
             _PyInstr * h;
@@ -18955,10 +18774,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             r = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
             caller = ((_PyInterpreterFrame *)(frame))->previous;
             depart1_caller = ((_PyInterpreterFrame *)(frame))->previous;
-            depart1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            depart1_wide = ((int64_t)((uint64_t)(depart1_left) + (uint64_t)(1)));
-            depart1_more = ((int32_t)((uint64_t)(depart1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = depart1_more;
             ((PyThreadState *)(tstate))->current_frame = depart1_caller;
             IR_PUBLISH_IP();
             depart1_d = IR_DEPARTED(frame);
@@ -18979,9 +18794,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             PyValue r;
             _PyInterpreterFrame * caller;
             _PyInterpreterFrame * depart1_caller;
-            int32_t depart1_left;
-            int64_t depart1_wide;
-            int32_t depart1_more;
             _PyInterpreterFrame * depart1_d;
             _PyInterpreterFrame * f;
             _PyInstr * h;
@@ -18989,10 +18801,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             r = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
             caller = ((_PyInterpreterFrame *)(frame))->previous;
             depart1_caller = ((_PyInterpreterFrame *)(frame))->previous;
-            depart1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            depart1_wide = ((int64_t)((uint64_t)(depart1_left) + (uint64_t)(1)));
-            depart1_more = ((int32_t)((uint64_t)(depart1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = depart1_more;
             ((PyThreadState *)(tstate))->current_frame = depart1_caller;
             IR_PUBLISH_IP();
             depart1_d = IR_DEPARTED(frame);
@@ -19015,15 +18823,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             bool generator_frame;
             _PyInterpreterFrame * gcaller;
             _PyInterpreterFrame * depart3_caller;
-            int32_t depart3_left;
-            int64_t depart3_wide;
-            int32_t depart3_more;
             _PyInterpreterFrame * depart3_d;
             _PyInterpreterFrame * caller;
             _PyInterpreterFrame * depart1_caller;
-            int32_t depart1_left;
-            int64_t depart1_wide;
-            int32_t depart1_more;
             _PyInterpreterFrame * depart1_d;
             uint16_t deliver2_slot;
             PyValue deliver2_old;
@@ -19050,10 +18852,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             rop_Return_Observed_Generator:
             gcaller = ((_PyInterpreterFrame *)(frame))->previous;
             depart3_caller = ((_PyInterpreterFrame *)(frame))->previous;
-            depart3_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            depart3_wide = ((int64_t)((uint64_t)(depart3_left) + (uint64_t)(1)));
-            depart3_more = ((int32_t)((uint64_t)(depart3_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = depart3_more;
             ((PyThreadState *)(tstate))->current_frame = depart3_caller;
             depart3_d = IR_DEPARTED(frame);
             gdying = depart3_d;
@@ -19063,10 +18861,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             rop_Return_Observed_Thread:
             caller = ((_PyInterpreterFrame *)(frame))->previous;
             depart1_caller = ((_PyInterpreterFrame *)(frame))->previous;
-            depart1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            depart1_wide = ((int64_t)((uint64_t)(depart1_left) + (uint64_t)(1)));
-            depart1_more = ((int32_t)((uint64_t)(depart1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = depart1_more;
             ((PyThreadState *)(tstate))->current_frame = depart1_caller;
             depart1_d = IR_DEPARTED(frame);
             dying = depart1_d;
@@ -19163,11 +18957,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             bool function_version2_same;
             void * ret1;
             uint16_t enter_slot;
-            int32_t enter_links1_left;
-            int64_t enter_links1_wide;
-            int32_t enter_links1_less;
             _PyInterpreterFrame * c;
-            int32_t enter_left;
+            uint16_t _;
             bool function_version;
             bool function_version2_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
@@ -19207,11 +18998,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-            enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-            enter_left = enter_links1_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_CallKw_Plan_exact_function3_No:
             function_version2_exact_function = false;
@@ -19245,11 +19032,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             bool function_version2_same;
             void * ret1;
             uint16_t enter_slot;
-            int32_t enter_links1_left;
-            int64_t enter_links1_wide;
-            int32_t enter_links1_less;
             _PyInterpreterFrame * c;
-            int32_t enter_left;
+            uint16_t _;
             bool function_version;
             bool function_version2_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
@@ -19289,11 +19073,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-            enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-            enter_left = enter_links1_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_Call_PyGeneral_exact_function3_No:
             function_version2_exact_function = false;
@@ -19325,7 +19105,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             uint32_t function_version1_version;
             uint32_t function_version1_want;
             bool function_version1_same;
-            int32_t recursion_budget2_left;
+            int32_t recursion_budget2_limit;
+            int32_t recursion_budget2_depth;
+            int64_t recursion_budget2_left;
             bool recursion_budget2_enough;
             PyValueBorrow fn_v1;
             bool plan_fits;
@@ -19367,7 +19149,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            recursion_budget2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+            recursion_budget2_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+            recursion_budget2_depth = ((_PyInterpreterFrame *)(frame))->depth;
+            recursion_budget2_left = ((int64_t)((uint64_t)(recursion_budget2_limit) - (uint64_t)(recursion_budget2_depth)));
             recursion_budget2_enough = ((int64_t)(1) < (int64_t)(recursion_budget2_left));
             recursion_budget = recursion_budget2_enough;
             if (Py_UNLIKELY(!(recursion_budget))) {
@@ -19467,9 +19251,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             bool python_target;
             void * ret1;
             uint16_t enter_slot;
-            int32_t enter_links1_left;
-            int64_t enter_links1_wide;
-            int32_t enter_links1_less;
             PyValueBorrow fn_call_native;
             PyValue ret2;
             PyValue own_fn = PyValue_NULL;
@@ -19477,7 +19258,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyInterpreterFrame * c;
             PyValue z;
-            int32_t enter_left;
+            uint16_t _;
             bool self_absent;
             bool method_version;
             bool method_version3_exact_function_object;
@@ -19558,11 +19339,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-            enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-            enter_left = enter_links1_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_Call_BoundGeneral_self_present6_No:
             self_absent2_self_present = false;
@@ -21271,7 +21048,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             uint32_t function_version1_version;
             uint32_t function_version1_want;
             bool function_version1_same;
-            int32_t recursion_budget2_left;
+            int32_t recursion_budget2_limit;
+            int32_t recursion_budget2_depth;
+            int64_t recursion_budget2_left;
             bool recursion_budget2_enough;
             PyValueBorrow fn_v1;
             bool plan_fits;
@@ -21313,7 +21092,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
-            recursion_budget2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+            recursion_budget2_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+            recursion_budget2_depth = ((_PyInterpreterFrame *)(frame))->depth;
+            recursion_budget2_left = ((int64_t)((uint64_t)(recursion_budget2_limit) - (uint64_t)(recursion_budget2_depth)));
             recursion_budget2_enough = ((int64_t)(1) < (int64_t)(recursion_budget2_left));
             recursion_budget = recursion_budget2_enough;
             if (Py_UNLIKELY(!(recursion_budget))) {
@@ -21411,11 +21192,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             bool method_version3_same;
             void * ret1;
             uint16_t enter_slot;
-            int32_t enter_links1_left;
-            int64_t enter_links1_wide;
-            int32_t enter_links1_less;
             _PyInterpreterFrame * c;
-            int32_t enter_left;
+            uint16_t _;
             bool self_absent;
             bool method_version;
             bool method_version3_exact_function_object;
@@ -21489,11 +21267,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-            enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-            enter_left = enter_links1_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_CallKw_BoundMethod_self_present6_No:
             self_absent2_self_present = false;
@@ -21640,9 +21414,6 @@ IR_OUTLINED_FN(Cold_CallKw_Observed_EventFailed) {
     bool python_target_held;
     void * ret2;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValue ret3;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -21657,7 +21428,7 @@ IR_OUTLINED_FN(Cold_CallKw_Observed_EventFailed) {
     _PyInterpreterFrame * c;
     PyValue nfo;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     { const rop_in_Cold_CallKw_Observed_EventFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_CallKw_Observed_EventFailed);
       efo = ir_in->efo;
     }
@@ -21685,9 +21456,6 @@ IR_OUTLINED_FN(Cold_CallKw_Observed_events_pending1_Pending) {
     bool python_target_held;
     void * ret2;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValue ret3;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -21702,7 +21470,7 @@ IR_OUTLINED_FN(Cold_CallKw_Observed_events_pending1_Pending) {
     _PyInterpreterFrame * c;
     PyValue nfo;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_CallKw_Observed_events_pending1_Pending;
     rop_CallKw_Observed_Next:
     IR_OUTLINE_DISPATCH();
@@ -21739,9 +21507,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_events_pending1_Pending)
             bool python_target_held;
             void * ret2;
             uint16_t enter_slot;
-            int32_t enter_links2_left;
-            int64_t enter_links2_wide;
-            int32_t enter_links2_less;
             PyValue ret3;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -21756,7 +21521,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_events_pending1_Pending)
             _PyInterpreterFrame * c;
             PyValue nfo;
             PyValue z;
-            int32_t enter_left;
+            uint16_t _;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             fo = PyValue_DUP(fn_v);
             fn_call_event = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
@@ -21785,11 +21550,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_events_pending1_Pending)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-            enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-            enter_left = enter_links2_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_CallKw_Observed_EventFailed:
             { rop_in_Cold_CallKw_Observed_EventFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_CallKw_Observed_EventFailed);
@@ -21861,9 +21622,6 @@ IR_OUTLINED_FN(Cold_CallEx_Py_events_pending1_Pending) {
     PyValue arg12;
     void * ret13;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValue ret14;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -21885,7 +21643,7 @@ IR_OUTLINED_FN(Cold_CallEx_Py_events_pending1_Pending) {
     PyValue nfo;
     PyValue nko;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_CallEx_Py_events_pending1_Pending;
     rop_CallEx_Py_Next:
     IR_OUTLINE_DISPATCH();
@@ -21936,9 +21694,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             PyValue arg12;
             void * ret13;
             uint16_t enter_slot;
-            int32_t enter_links2_left;
-            int64_t enter_links2_wide;
-            int32_t enter_links2_less;
             PyValue ret14;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -21960,7 +21715,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             PyValue nfo;
             PyValue nko;
             PyValue z;
-            int32_t enter_left;
+            uint16_t _;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             py_callable_ex = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PyCallableEx", _PyRop_PyCallableEx(fn_v));
             if (Py_UNLIKELY(!(py_callable_ex))) {
@@ -22014,11 +21769,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-            enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-            enter_left = enter_links2_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_CallEx_Py_TupleFailed:
             { rop_in_Cold_CallEx_Generic_TupleFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_CallEx_Generic_TupleFailed);
@@ -22088,9 +21839,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             PyValue arg12;
             void * ret13;
             uint16_t enter_slot;
-            int32_t enter_links2_left;
-            int64_t enter_links2_wide;
-            int32_t enter_links2_less;
             PyValue ret14;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -22112,7 +21860,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             PyValue nfo;
             PyValue nko;
             PyValue z;
-            int32_t enter_left;
+            uint16_t _;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             not_py_callable_ex = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.NotPyCallableEx", _PyRop_NotPyCallableEx(fn_v));
             if (Py_UNLIKELY(!(not_py_callable_ex))) {
@@ -22166,11 +21914,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-            enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-            enter_left = enter_links2_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_CallEx_NonPy_TupleFailed:
             { rop_in_Cold_CallEx_Generic_TupleFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_CallEx_Generic_TupleFailed);
@@ -22256,9 +22000,6 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_EventFailed) {
     PyValue arg18;
     void * ret19;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValue ret20;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -22285,7 +22026,7 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_EventFailed) {
     PyValue nfo;
     PyValue nko;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     { const rop_in_Cold_CallEx_Observed_EventFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_CallEx_Observed_EventFailed);
       efo = ir_in->efo;
       eko = ir_in->eko;
@@ -22332,9 +22073,6 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_events_pending1_Pending) {
     PyValue arg18;
     void * ret19;
     uint16_t enter_slot;
-    int32_t enter_links2_left;
-    int64_t enter_links2_wide;
-    int32_t enter_links2_less;
     PyValue ret20;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
@@ -22361,7 +22099,7 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_events_pending1_Pending) {
     PyValue nfo;
     PyValue nko;
     PyValue z;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_CallEx_Observed_events_pending1_Pending;
     rop_CallEx_Observed_Next:
     IR_OUTLINE_DISPATCH();
@@ -22416,9 +22154,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_events_pending1_Pending)
             PyValue arg18;
             void * ret19;
             uint16_t enter_slot;
-            int32_t enter_links2_left;
-            int64_t enter_links2_wide;
-            int32_t enter_links2_less;
             PyValue ret20;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
@@ -22445,7 +22180,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_events_pending1_Pending)
             PyValue nfo;
             PyValue nko;
             PyValue z;
-            int32_t enter_left;
+            uint16_t _;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             fo = PyValue_DUP(fn_v);
             IR_PUBLISH_IP();
@@ -22509,11 +22244,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_events_pending1_Pending)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-            enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-            enter_left = enter_links2_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_CallEx_Observed_TupleFailed:
             { rop_in_Cold_CallEx_Generic_TupleFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_CallEx_Generic_TupleFailed);
@@ -25126,12 +24857,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue owner;
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
-            int32_t enter_links2_left;
-            int64_t enter_links2_wide;
-            int32_t enter_links2_less;
             _PyAttrRecipe r;
             bool instance_version;
-            int32_t enter_left;
+            uint16_t _;
             admitted_recipe3_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe3_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
             admitted_recipe3_versions = ((uint32_t)(admitted_recipe3_tv) | (uint32_t)(admitted_recipe3_cv));
@@ -25169,11 +24897,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-            enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-            enter_left = enter_links2_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_GetAttr_Property_admitted_recipe3_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
@@ -25208,12 +24932,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue owner;
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
-            int32_t enter_links2_left;
-            int64_t enter_links2_wide;
-            int32_t enter_links2_less;
             _PyAttrRecipe r;
             bool instance_version;
-            int32_t enter_left;
+            uint16_t _;
             admitted_recipe3_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe3_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
             admitted_recipe3_versions = ((uint32_t)(admitted_recipe3_tv) | (uint32_t)(admitted_recipe3_cv));
@@ -25251,11 +24972,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-            enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-            enter_left = enter_links2_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_GetAttr_GetattributeOverridden_admitted_recipe3_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
@@ -27692,11 +27409,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             PyValue subscript;
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
-            int32_t enter_links2_left;
-            int64_t enter_links2_wide;
-            int32_t enter_links2_less;
             bool get_item_frame_ready;
-            int32_t enter_left;
+            uint16_t _;
             bool get_item_frame_ready1_is_heap_type;
             obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             get_item_frame_ready1_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(obj_v));
@@ -27753,11 +27467,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links2_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links2_wide = ((int64_t)((uint64_t)(enter_links2_left) - (uint64_t)(1)));
-            enter_links2_less = ((int32_t)((uint64_t)(enter_links2_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links2_less;
-            enter_left = enter_links2_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_GetItem_Getitem_get_item_frame_ready1_No:
             get_item_frame_ready = false;
@@ -31919,11 +31629,8 @@ IR_OUTLINED_FN(Out_ForIter_Gen_entry) {
     PyValueBorrow pair_receiver_v1;
     void * ret1;
     uint16_t enter_slot;
-    int32_t enter_links1_left;
-    int64_t enter_links1_wide;
-    int32_t enter_links1_less;
     _PyInterpreterFrame * c;
-    int32_t enter_left;
+    uint16_t _;
     bool claimable_for_generator;
     bool claimable_for_generator2_may_claim;
     bool claimable_for_generator2_exact_generator;
@@ -31971,11 +31678,7 @@ IR_OUTLINED_FN(Out_ForIter_Gen_entry) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-    enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-    enter_left = enter_links1_less;
+    _ = enter_slot;
     ROP_ENTER(c);
     rop_ForIter_Gen_exact_generator4_No:
     claimable_for_generator2_exact_generator = false;
@@ -32017,11 +31720,8 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             PyValueBorrow pair_receiver_v1;
             void * ret1;
             uint16_t enter_slot;
-            int32_t enter_links1_left;
-            int64_t enter_links1_wide;
-            int32_t enter_links1_less;
             _PyInterpreterFrame * c;
-            int32_t enter_left;
+            uint16_t _;
             bool claimable_for_generator;
             bool claimable_for_generator2_may_claim;
             bool claimable_for_generator2_exact_generator;
@@ -38705,9 +38405,6 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
     PyValue sent;
     void * ret1;
     uint16_t enter_slot;
-    int32_t enter_links1_left;
-    int64_t enter_links1_wide;
-    int32_t enter_links1_less;
     bool exact_coroutine4_is_object;
     PyObject * exact_coroutine4_o;
     PyTypeObject * exact_coroutine4_type;
@@ -38715,7 +38412,7 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
     bool exact_coroutine4_exact;
     PyCoroObject * claimable_generator2_coro;
     _PyInterpreterFrame * c;
-    int32_t enter_left;
+    uint16_t _;
     PyGenObject * claimable_generator2_s;
     bool claimable_generator;
     bool claimable_generator2_may_claim;
@@ -38778,11 +38475,7 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
     ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
     ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
     ((PyThreadState *)(tstate))->current_frame = c;
-    enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-    enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-    ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-    enter_left = enter_links1_less;
+    _ = enter_slot;
     ROP_ENTER(c);
     rop_Send_Gen_exact_generator5_No:
     claimable_generator2_exact_generator = false;
@@ -38852,9 +38545,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             PyValue sent;
             void * ret1;
             uint16_t enter_slot;
-            int32_t enter_links1_left;
-            int64_t enter_links1_wide;
-            int32_t enter_links1_less;
             bool exact_coroutine4_is_object;
             PyObject * exact_coroutine4_o;
             PyTypeObject * exact_coroutine4_type;
@@ -38862,7 +38552,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             bool exact_coroutine4_exact;
             PyCoroObject * claimable_generator2_coro;
             _PyInterpreterFrame * c;
-            int32_t enter_left;
+            uint16_t _;
             PyGenObject * claimable_generator2_s;
             bool claimable_generator;
             bool claimable_generator2_may_claim;
@@ -39132,9 +38822,6 @@ IR_OUTLINED_FN(Cold_Send_Observed_Moved) {
     PyValue sent;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    int32_t enter_links1_left;
-    int64_t enter_links1_wide;
-    int32_t enter_links1_less;
     PyValueBorrow a0;
     PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
     PyValueBorrow a1;
@@ -39156,7 +38843,7 @@ IR_OUTLINED_FN(Cold_Send_Observed_Moved) {
     PyValue nc;
     PyValue rv;
     PyValue w;
-    int32_t enter_left;
+    uint16_t _;
     goto rop_Send_Observed_Moved;
     rop_Send_Observed_Moved:
     own_send_receiver = IR_HOME_TAKE(home_send_receiver, B, 0);
@@ -39188,9 +38875,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValue sent;
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
-            int32_t enter_links1_left;
-            int64_t enter_links1_wide;
-            int32_t enter_links1_less;
             PyValueBorrow a0;
             PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
             PyValueBorrow a1;
@@ -39212,7 +38896,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValue nc;
             PyValue rv;
             PyValue w;
-            int32_t enter_left;
+            uint16_t _;
             send_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
             send_value_v = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
             won = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.ClaimGenerator", _PyRop_ClaimGenerator(tstate, send_receiver_v, send_value_v));
@@ -39229,11 +38913,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
             ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
             ((PyThreadState *)(tstate))->current_frame = c;
-            enter_links1_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            enter_links1_wide = ((int64_t)((uint64_t)(enter_links1_left) - (uint64_t)(1)));
-            enter_links1_less = ((int32_t)((uint64_t)(enter_links1_wide) + (uint64_t)(0)));
-            ((PyThreadState *)(tstate))->py_recursion_remaining = enter_links1_less;
-            enter_left = enter_links1_less;
+            _ = enter_slot;
             ROP_ENTER(c);
             rop_Send_Observed_Step:
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));

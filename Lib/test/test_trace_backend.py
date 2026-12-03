@@ -1433,8 +1433,8 @@ class FrameTraceTests(unittest.TestCase):
 # frame.PushGetitem (a class's cached __getitem__, the container and the
 # subscript moved into its first two slots) and links each as the
 # interpreter's enter does: the caller's instr_ptr at its call word (a
-# trace.Flush of the caller's level), its return_slot and return_pc, and
-# one unit of the recursion budget.  Its exits rebuild the stack of frames.
+# trace.Flush of the caller's level), its return_slot and return_pc; the
+# push writes the callee's depth.  Its exits rebuild the stack of frames.
 class Leaf:
     def __init__(self, base):
         self.base = base
@@ -1555,10 +1555,6 @@ class FrameStack:
                  self.add("arith.Add", here, self.add("trace.Const", imm=8, rep="i64"),
                           rep="ptr"),
                  field="Frame.return_pc")
-        budget = self.add("obj.LoadField", self.thread, field="Thread.recursion_remaining")
-        self.add("obj.StoreField", self.thread,
-                 self.add("arith.Add", budget, self.add("trace.Const", imm=-1, rep="i64")),
-                 field="Thread.recursion_remaining")
         self.add("obj.StoreField", self.thread, new, field="Thread.current_frame")
         if func.__code__ not in self.codes:
             self.codes.append(func.__code__)
@@ -1575,15 +1571,11 @@ class FrameStack:
 
 def retire_callee(fs, homes):
     """At the innermost level's return word: a flush that stores homes (the
-    callee's dirty homes), the departure (the budget back, the caller
-    current), and own.RetireFrameEmpty, which closes the callee's slots
+    callee's dirty homes), the departure (the caller current), and
+    own.RetireFrameEmpty, which closes the callee's slots
     and pops it; the caller is the innermost level after it"""
     ret = word_named(fs.codes[fs.levels[-1][1]], "Return.")
     fs.add("trace.Flush", snap=fs.snap("before", ret, homes))
-    budget = fs.add("obj.LoadField", fs.thread, field="Thread.recursion_remaining")
-    fs.add("obj.StoreField", fs.thread,
-           fs.add("arith.Add", budget, fs.add("trace.Const", imm=1, rep="i64")),
-           field="Thread.recursion_remaining")
     fs.add("obj.StoreField", fs.thread, fs.levels[-2][0], field="Thread.current_frame")
     retire = fs.add("own.RetireFrameEmpty", fs.thread, fs.frame)
     fs.levels.pop()

@@ -210,6 +210,9 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   // Set by a frame-locals write while the frame waits on a call (jit.md
   // 2.6), from any thread; a trace tests it after a call that runs Python
   disturbed: U8 shared c disturbed;
+  // The Python frames on the thread's chain up to this one: the allocation writes
+  // the caller's + 1, and the start compares it with the recursion limit
+  depth: I32 init c depth;
 }
 
 layout Thread c PyThreadState {
@@ -219,8 +222,8 @@ layout Thread c PyThreadState {
   datastack_limit: Ptr<Raw> mutable c datastack_limit;
   // Signals, other threads and the GC set its event bits
   eval_breaker: U64 shared c eval_breaker;
-  // Python calls take a unit on frame start and return it on frame exit
-  recursion_remaining: I32 mutable c py_recursion_remaining;
+  // The recursion limit, which each frame's start compares its depth with
+  recursion_limit: I32 mutable c py_recursion_limit;
   // The innermost frame of the thread: a call's enter sets it to the
   // callee, a return's departure back to the caller
   current_frame: Ptr<Frame> mutable c current_frame;

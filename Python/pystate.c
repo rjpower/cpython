@@ -1485,7 +1485,6 @@ init_threadstate(_PyThreadStateImpl *_tstate,
     // thread_id and native_thread_id are set in bind_tstate().
 
     tstate->py_recursion_limit = interp->ceval.recursion_limit;
-    tstate->py_recursion_remaining = interp->ceval.recursion_limit;
     tstate->exc_info = &tstate->exc_state;
 
     // PyGILState_Release must not try to delete this thread state.
@@ -1496,6 +1495,7 @@ init_threadstate(_PyThreadStateImpl *_tstate,
 
     // Initialize the embedded base frame - sentinel at the bottom of the frame stack
     _tstate->base_frame.previous = NULL;
+    _tstate->base_frame.depth = 0;
     _tstate->base_frame.f_executable = NULL;
     _tstate->base_frame.f_funcobj = NULL;
     _tstate->base_frame.f_globals = NULL;

@@ -513,6 +513,7 @@ rop_open(PyObject *Py_UNUSED(module), PyObject *args)
     /* rop_leaf makes the frame the thread's current one for each row, as call preparation
      * checks; its caller is the evaluator's frame, which outlives it (rop_close unlinks) */
     c->frame->previous = _PyThreadState_GET()->current_frame;
+    c->frame->depth = c->frame->previous->depth + 1;
     rop_open_frame = c->frame;
     return Py_BuildValue("(KKKKKK)", (unsigned long long)(uintptr_t)c,
                          (unsigned long long)(uintptr_t)c->frame,

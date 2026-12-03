@@ -53,6 +53,11 @@ struct _PyInterpreterFrame {
     _PyInstr *ir_words;
     /* Real executable continuation while this frame awaits a child result. */
     _PyInstr *return_pc;
+    /* The Python frames on the thread's chain up to this one: previous's
+     * depth + 1, and an entry frame repeats its previous's.  Its push (or
+     * the link of a generator's frame) writes it; the start compares it with
+     * the recursion limit (tstate->py_recursion_limit) */
+    int32_t depth;
 #ifdef Py_GIL_DISABLED
     /* Index of thread-local bytecode containing instr_ptr. */
     int32_t tlbc_index;
@@ -89,7 +94,7 @@ struct _PyInterpreterFrame {
 };
 
 #if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
-static_assert(offsetof(_PyInterpreterFrame, owned_slots) == 88,
+static_assert(offsetof(_PyInterpreterFrame, owned_slots) == 96,
               "the frame header must keep its fixed size");
 #endif
 

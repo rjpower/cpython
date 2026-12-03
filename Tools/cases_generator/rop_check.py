@@ -225,10 +225,10 @@ FRAME_DEPARTED = "frame.Departed"
 # every `frame.Enter` (lib/thread.rop)
 ENTER_LINKS = "frame.EnterLinks"
 # The frame transitions, the only definitions that store a frame link: the
-# caller's continuation, the thread's frame and its recursion budget
+# caller's continuation and the thread's frame
 FRAME_TRANSITIONS = (ENTER_LINKS, "frame.Depart")
 FRAME_LINKS = frozenset((("Frame", "return_slot"), ("Frame", "return_pc"),
-                         ("Thread", "current_frame"), ("Thread", "recursion_remaining")))
+                         ("Thread", "current_frame")))
 SPECIAL_PRIMITIVES = frozenset((UNWRAP, CANDIDATE, COUNT, FRAME_ALLOCATE, FRAME_DEPARTED))
 
 

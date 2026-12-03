@@ -73,47 +73,37 @@ macro frame.FinalizersPending(%t: Thread)
 // The links of an enter, which the generator expands before every
 // `frame.Enter %c resume P` (rop_expand.flatten): the caller's result goes to
 // P's home (slot) and the caller goes on at next; the callee is the thread's
-// frame and takes a unit of the recursion budget.  The caller's pc is the
-// call word, which the publish rule stores before the enter (HT-R1).  The
-// result is the budget left, which the frame start tests: below 0 it raises
-// RecursionError in the callee (ROP_ENTER), and a trace guards it before the
-// call word.  A binder that releases the call's operands with the child
-// linked (call_commit) has written the same links already.
+// frame.  The
+// caller's pc is the call word, which the publish rule stores before the
+// enter (HT-R1).  The callee's allocation wrote its depth, which its start
+// compares with the recursion limit (ROP_ENTER), and a trace guards before
+// the call word.  A binder that releases the call's operands with the child
+// linked (call_commit) has written the same links already.  The result is
+// the slot.
 macro frame.EnterLinks(%t: Thread, %f: Frame, %c: Frame, %slot: U16, %next: Head)
-  -> I32
-  effects(reads(Thread.recursion_remaining),
-          writes(Frame.return_slot, Frame.return_pc, Thread.current_frame,
-                 Thread.recursion_remaining))
+  -> U16
+  effects(writes(Frame.return_slot, Frame.return_pc, Thread.current_frame))
   feedback()
 {
 ^entry:
   obj.StoreField %f, Frame.return_slot, %slot : Unit
   obj.StoreField %f, Frame.return_pc, %next : Unit
   obj.StoreField %t, Thread.current_frame, %c : Unit
-  %left = obj.LoadField %t, Thread.recursion_remaining : I32
-  %wide = arith.Sub %left, 1 : I64
-  %less = arith.Add %wide, 0 : I32
-  obj.StoreField %t, Thread.recursion_remaining, %less : Unit
-  cf.Exit %less
+  cf.Exit %slot
 }
 
 // The frame leaves the thread's chain: its caller is the thread's frame
-// again and its unit goes back to the budget (GH-99729: it is unlinked
-// before it is cleared).  The result is the frame as the token its
-// retirement or its generator's return spends; frame.Departed also marks a
-// baseline unit's departure and fires the DTrace return probe.
+// again (GH-99729: it is unlinked before it is cleared).  The result is the
+// frame as the token its retirement or its generator's return spends;
+// frame.Departed also marks a baseline unit's departure and fires the DTrace
+// return probe.
 macro frame.Depart(%t: Thread, %f: Frame)
   -> DeadFrame
-  effects(reads(Thread.recursion_remaining, Frame.previous),
-          writes(Thread.recursion_remaining, Thread.current_frame))
+  effects(reads(Frame.previous), writes(Thread.current_frame))
   feedback()
 {
 ^entry:
   %caller = obj.LoadField %f, Frame.previous : Frame
-  %left = obj.LoadField %t, Thread.recursion_remaining : I32
-  %wide = arith.Add %left, 1 : I64
-  %more = arith.Add %wide, 0 : I32
-  obj.StoreField %t, Thread.recursion_remaining, %more : Unit
   obj.StoreField %t, Thread.current_frame, %caller : Unit
   %d = frame.Departed %f : DeadFrame
   cf.Exit %d

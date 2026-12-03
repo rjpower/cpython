@@ -51,7 +51,8 @@ See [exception handling](../InternalDocs/exception_handling.md).
 Another important piece of VM state is the **thread state**, held in `tstate`.
 The current frame pointer, `frame`, is always equal to `tstate->current_frame`.
 The thread state also holds the exception state (`tstate->exc_info`) and
-recursion tracking data (`tstate->py_recursion_remaining`, `tstate->c_stack*`).
+recursion tracking data (`tstate->py_recursion_limit`, which each frame's
+`depth` is compared with, and `tstate->c_stack*`).
 
 The thread state is also used to access the **interpreter state**
 (`tstate->interp`), which holds the "PEP 523 function"

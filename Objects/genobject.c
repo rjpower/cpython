@@ -807,6 +807,7 @@ _gen_throw(PyGenObject *gen, int close_on_genexit,
                ceval.c. */
             _PyInterpreterFrame *prev = tstate->current_frame;
             frame->previous = prev;
+            frame->depth = _PyThreadState_FrameDepth(tstate) + 1;
             tstate->current_frame = frame;
             /* Close the generator that we are currently iterating with
                'yield from' or awaiting on with 'await'. */
@@ -831,6 +832,7 @@ _gen_throw(PyGenObject *gen, int close_on_genexit,
 
             _PyInterpreterFrame *prev = tstate->current_frame;
             frame->previous = prev;
+            frame->depth = _PyThreadState_FrameDepth(tstate) + 1;
             tstate->current_frame = frame;
             ret = PyObject_CallFunctionObjArgs(meth, typ, val, tb, NULL);
             _PyThreadState_UpdateLastProfiledFrame(tstate, frame, prev);

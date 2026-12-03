@@ -1201,7 +1201,6 @@ create_init_frame_slow(PyThreadState *tstate, _PyInterpreterFrame *caller,
     }
     caller->return_slot = (uint16_t)destination;
     caller->return_pc = next;
-    tstate->py_recursion_remaining--;
     return child;
 }
 
@@ -1234,7 +1233,6 @@ create_init_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
     _PyFrame_MoveArgs(child, window + 1, nargs + 1);
     caller->return_slot = (uint16_t)destination;
     caller->return_pc = next;
-    tstate->py_recursion_remaining--;
     return child;
 }
 
@@ -1329,7 +1327,6 @@ _PyEval_CreateInitFrame(PyThreadState *tstate, _PyInterpreterFrame *caller,
         call_release_callable(caller, word);
         caller->return_slot = (uint16_t)IR_A(word);
         caller->return_pc = next;
-        tstate->py_recursion_remaining--;
         return child;
     }
     return create_init_frame_window(tstate, caller, current, init, self, next,

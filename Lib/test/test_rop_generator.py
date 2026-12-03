@@ -853,10 +853,9 @@ class FrameTransitionTests(unittest.TestCase):
     neither the interpreter's transfers nor the trace compiler restate a
     field they write (pyjit/design/jit.md 6.6)"""
 
-    # An assignment of a link, or a change of the budget
+    # An assignment of a link or of a depth, which the push writes
     LINK_WRITES = (r"return_slot\s*=(?!=)", r"return_pc\s*=(?!=)",
-                   r"current_frame\s*=(?!=)", r"py_recursion_remaining\s*(--|\+\+|[-+]?=(?!=))",
-                   r"_Py_EnterRecursivePy", r"_Py_LeaveRecursiveCallPy")
+                   r"current_frame\s*=(?!=)", r"\bdepth\s*=(?!=)")
 
     @classmethod
     def setUpClass(cls):
@@ -932,7 +931,7 @@ macro frame.Relink(%t: Thread, %f: Frame, %h: Head)
                 self.assertEqual({n for n in named if not n.endswith(
                     ("_LoadField", "_StoreField", "_InitField", "_frame_Allocate"))}, set())
             for name in ("_PyTRACE_FIELD_Thread_current_frame",
-                         "_PyTRACE_FIELD_Thread_recursion_remaining"):
+                         "_PyTRACE_FIELD_Frame_depth"):
                 with self.subTest(function=head.strip(), name=name):
                     self.assertNotIn(name, body)
 

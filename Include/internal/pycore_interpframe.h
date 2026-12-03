@@ -158,6 +158,11 @@ static inline PyFunctionObject *_PyFrame_GetFunction(_PyInterpreterFrame *f) {
 extern void _PyFrame_OwnCodeOfFunction(PyInterpreterState *interp,
                                        PyFunctionObject *func);
 
+/* The depth of the thread's frame: its Python frames, the recursion count */
+static inline int _PyThreadState_FrameDepth(PyThreadState *tstate) {
+    return tstate->current_frame == NULL ? 0 : tstate->current_frame->depth;
+}
+
 /* A thread frame's code, at its retirement: closed if the frame owns it */
 static inline void _PyFrame_ReleaseThreadCode(_PyInterpreterFrame *f) {
     if (f->owns_code) {
@@ -532,6 +537,9 @@ _PyFrame_InitializeExec(
 {
     assert(exec == code->_co_exec);
     frame->previous = previous;
+    // A frame pushed with no previous gets its depth when the evaluator's
+    // entry links it
+    frame->depth = previous == NULL ? 0 : previous->depth + 1;
     frame->base = base;
     PyFunctionObject *func_obj = _PyValue_FunctionOwnerSteal(func);
     frame->f_funcobj = func_obj;
@@ -988,6 +996,7 @@ _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
                              int return_slot, _PyInterpreterFrame *previous)
 {
     frame->previous = previous;
+    frame->depth = previous->depth + 1;
     frame->f_funcobj = NULL;
     // The cleanup shim's code is static
     assert(_Py_IsImmortal(code));

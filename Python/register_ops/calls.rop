@@ -108,17 +108,19 @@ macro frame.ExactPositional(%f: Frame, a: Args, %fb: Fb<Call>)
   cf.Exit true
 }
 
-// More than one unit of the thread's budget is left
+// Frame f can enter two frames under the recursion limit
 // (_CHECK_RECURSION_REMAINING); the frame-claim tests in ceval_leaves.h call
 // it too
-macro frame.RecursionBudget(%t: Thread)
+macro frame.RecursionBudget(%t: Thread, %f: Frame)
   -> Bool
-  effects(reads(Thread.recursion_remaining))
+  effects(reads(Thread.recursion_limit, Frame.depth))
   feedback()
   c _PyRop_RecursionBudget
 {
 ^entry:
-  %left = obj.LoadField %t, Thread.recursion_remaining : I32
+  %limit = obj.LoadField %t, Thread.recursion_limit : I32
+  %depth = obj.LoadField %f, Frame.depth : I32
+  %left = arith.Sub %limit, %depth : I64
   %enough = arith.Lt 1, %left : Bool
   cf.Exit %enough
 }
@@ -145,9 +147,9 @@ extern frame.FrameExecInit(%c: NewFrame, %ce: Obj<Callee>)
 // queue.
 macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
-  effects(reads(Callee.nslots, Callee.first, Callee.operands),
+  effects(reads(Callee.nslots, Callee.first, Callee.operands, Frame.depth),
           writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
-                 Frame.globals))
+                 Frame.globals, Frame.depth))
   feedback(read(entry.callee))
   spends(fn, a)
   requires(obj.IsExact(fn, function), frame.Space(t, fb))
@@ -158,6 +160,10 @@ macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   %func = own.Take fn : O
   %c = frame.Allocate %t, %n : NewFrame
   obj.InitField %c, Frame.previous, %f
+  %depth = obj.LoadField %f, Frame.depth : I32
+  %deeper = arith.Add %depth, 1 : I64
+  %c_depth = arith.Add %deeper, 0 : I32
+  obj.InitField %c, Frame.depth, %c_depth
   obj.InitField %c, Frame.funcobj, %func
   obj.InitField %c, Frame.locals, 0
   obj.InitField %c, Frame.frame_obj, 0
@@ -235,9 +241,10 @@ macro obj.NoWeakrefs(%fn: B)
 // its parts
 macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
-  effects(reads(Callee.nslots, Callee.first, Callee.operands, Method.func, Method.self),
+  effects(reads(Callee.nslots, Callee.first, Callee.operands, Method.func, Method.self,
+                Frame.depth),
           writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
-                 Frame.globals),
+                 Frame.globals, Frame.depth),
           releases(nodrain))
   feedback(read(entry.callee))
   spends(fn, a)
@@ -255,6 +262,10 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
   %receiver = own.Dup %im_self : O
   %c = frame.Allocate %t, %n : NewFrame
   obj.InitField %c, Frame.previous, %f
+  %depth = obj.LoadField %f, Frame.depth : I32
+  %deeper = arith.Add %depth, 1 : I64
+  %c_depth = arith.Add %deeper, 0 : I32
+  obj.InitField %c, Frame.depth, %c_depth
   obj.InitField %c, Frame.funcobj, %func
   obj.InitField %c, Frame.locals, 0
   obj.InitField %c, Frame.frame_obj, 0
@@ -1049,7 +1060,7 @@ arm py.Call.Init split inlines in_place
   // The cleanup frame takes a unit of the budget before the __init__
   // frame's start takes its own: at the last unit the call deopts, so the
   // limit falls where the generic call puts it
-  %recursion_budget = frame.RecursionBudget %thread : Bool
+  %recursion_budget = frame.RecursionBudget %thread, %frame : Bool
   cf.Check %recursion_budget
   call.PushInit %thread, %frame, fn, args -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
@@ -1701,7 +1712,7 @@ arm py.Call.PlanGenerator split in_place
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
-  %recursion_budget = frame.RecursionBudget %thread : Bool
+  %recursion_budget = frame.RecursionBudget %thread, %frame : Bool
   cf.Check %recursion_budget
   %fn_v1 = frame.Use fn : B
   %plan_fits = call.PlanFits %thread, %frame, %fn_v1, args, %fb : Bool
@@ -2215,7 +2226,7 @@ arm py.CallKw.Generator split in_place
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
-  %recursion_budget = frame.RecursionBudget %thread : Bool
+  %recursion_budget = frame.RecursionBudget %thread, %frame : Bool
   cf.Check %recursion_budget
   %fn_v1 = frame.Use fn : B
   %plan_fits = call.PlanFits %thread, %frame, %fn_v1, args, %fb : Bool

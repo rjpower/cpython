@@ -2285,7 +2285,7 @@ COMPLETE_CASES = [
     ("complete on a frame not proved a generator's",
      '  ensures(entered.generator_frame(c))\n',
      '', [
-         (28, 3, 'S.Generator', 'control: exit enter(c) complete S.Complete: no fact proves generator_frame(c)'),
+         (28, 3, 'S.Generator', 'control: exit enter(c) complete S.Complete: no fact proves generator_frame(c), and S.Yielded defines a home'),
      ]),
     ('an observed completion without a plain one',
      'arm py.S.Complete completion(py.S.Yielded) split',

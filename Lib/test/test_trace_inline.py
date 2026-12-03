@@ -525,6 +525,24 @@ class InlineTests(unittest.TestCase):
             print(first(loop, 500), loop(500))
         """)
 
+    def test_init_kept_across_exits(self):
+        # A guard after __init__ returned, before the completion moved the
+        # instance (the finalizer queue test of the return), exits to the
+        # completion: every instance reaches its variable, once
+        self.check("""
+            class K:
+                def __init__(self, v):
+                    self.v = v
+            def loop(n):
+                out = []
+                for i in range(n):
+                    k = K(i)
+                    out.append(k)
+                return out
+            first(loop, 500)
+            print([k.v for k in loop(500)] == list(range(500)))
+        """)
+
     def test_init_raises(self):
         # The initializer raises in the trace, with the instance half made;
         # an __init__ that returns a value fails the completion's check

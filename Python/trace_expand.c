@@ -2154,7 +2154,6 @@ expand_completion(compiler *c, const _PyTraceLFrame *lf)
     if (!uncounted(c, v) && c->ir->ins[v].own != _PyTRACE_OWN_OWNED) {
         return refuse(c, "a result the trace does not own");
     }
-    pending_add(c, v);
     _PyTraceState_SetHome(c, lf->return_slot, konst(c, _PyTRACE_REP_WORD, 0));
     _PyTraceLogEntry site = *c->w.entry;
     site.word = lf->call_word;
@@ -2185,8 +2184,10 @@ _PyTraceExpand_From(compiler *c, int block)
     _PyTraceState_ClearPush(c);
     _PyTraceExpand_DecodeOperands(c);
     if (c->w.completing && TPL_BLOCK(t, block)->nparams > 0) {
-        /* A completion's first block takes the callee's result */
+        /* A completion's first block takes the callee's result, which is
+         * the word's pending owner until it moves */
         c->w.val[TPL_PARAM(t, TPL_BLOCK(t, block), 0)] = c->w.complete_value;
+        pending_add(c, c->w.complete_value);
     }
     for (;;) {
         const _PyTraceTplBlock *b = TPL_BLOCK(t, block);

@@ -360,7 +360,7 @@ extern call.PushInit(%t: Thread, %f: Frame, %cls: B, a: Args)
     contract: "The allocation may collect, and a finalizer may run Python before anything moves;"
               "the cache was counted first.  A failure's closes queue their finalizers.  The child"
               "is current on return: its previous frame is the caller, whose links the enter writes."
-              "Writes: the callable's home (the instance replaces the class), the caller's operand homes, the new frame and the thread's arena (_PyFrame_PushUnchecked).");
+              "Writes: the callable's home (the instance takes the class's place), the caller's operand homes, the new frame and the thread's arena (_PyFrame_PushUnchecked).");
 
 // The generator that a call of a generator function creates, with no frame of
 // the thread: the operands fill the generator's frame, and the code's prologue

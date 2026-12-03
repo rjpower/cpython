@@ -619,7 +619,7 @@ class ConstantTests(unittest.TestCase):
 
     def test_not_a_scalar(self):
         src = CONST.replace("const obj.TestBuilt: Bool", "const obj.TestBuilt: B")
-        self.assertIn("const obj.TestBuilt: B is not Bool or an integer",
+        self.assertIn("const obj.TestBuilt: B is not Bool, an integer or a Head",
                       const_messages(src))
 
     def test_value_does_not_fit(self):

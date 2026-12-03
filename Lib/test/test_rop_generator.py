@@ -872,7 +872,8 @@ class FrameTransitionTests(unittest.TestCase):
             enters += 1
             fg = rop_expand.flatten(self.program, arm)
             with self.subTest(arm=name):
-                self.assertTrue(any(o.chain and o.chain[-1][0] == rop_check.ENTER_LINKS
+                links = (rop_check.ENTER_LINKS, rop_check.ENTER_LINKS_COMPLETING)
+                self.assertTrue(any(o.chain and o.chain[-1][0] in links
                                     for o in fg.origin.values()))
         self.assertGreater(enters, 10)
 
@@ -967,7 +968,7 @@ class TraceTemplateTests(unittest.TestCase):
 
     def test_untraceable_reasons(self):
         observers = [t for t in self.tpls.values()
-                     if t.reason == "an observer or completion arm"]
+                     if t.reason == "an observer arm"]
         self.assertTrue(observers)
         # A call that switches frames compiles from its template, whose
         # enter exit pushes the callee; a row that runs Python is compiled

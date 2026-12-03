@@ -140,7 +140,21 @@
         *ir_home = PyValue_NULL; \
         int ir_done = _PyEval_ir_complete(tstate, ir_consumer_frame, ir_site, \
                                           ir_result, IR_COMPLETIONS_OBSERVED(ir_site)); \
-        IR_COMPLETED(ir_site, ir_done, IR_REDIRECT); \
+        /* The completion's closes queued their finalizers, which run before \
+         * the frame goes on, as after the deliver of a return */ \
+        if (!(ir_done & _PyIR_RAISED)) { \
+            ROP_LEAF_DRAIN(); \
+        } \
+        IR_COMPLETED(ir_site, ir_done, IR_COMPLETE_GO); \
+    } while (0)
+
+/* The completion's static word runs in the evaluator: the frame goes on at
+ * return_pc in its code's unit, as a generator's resumer does (GEN_DISPATCH),
+ * so that a loop that calls a completing word stays in its unit */
+#define IR_COMPLETE_GO() \
+    do { \
+        IR_JIT_SWITCH(); \
+        IR_REDIRECT(); \
     } while (0)
 
 /* The generator transfers.  The plain send, yield and return of a delegation

@@ -314,13 +314,25 @@ flush_stores(compiler *c, int window, int d, int slot)
 uint16_t
 _PyTraceState_SnapshotOf(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
 {
+    if (kind == _PyTRACE_SNAP_AT && c->w.returned && c->w.published) {
+        /* A point after a return that delivered into a completing call's
+         * discard slot: the caller's word has not completed, so the exit
+         * runs the completion on the delivered result, not the word after
+         * the call */
+        const _PyTraceLFrame *lf = _PyTraceState_ReturnedLFrame(c);
+        if (lf->complete) {
+            kind = _PyTRACE_SNAP_COMPLETE;
+            word = lf->call_word;
+        }
+    }
     if (c->w.completing && kind == _PyTRACE_SNAP_BEFORE) {
         /* A guard of a completion, before it moved the callee's result: the
          * interpreter runs the completion on the result, which waits in the
          * discard slot again for the exit to write.  The result is no
          * pending owner meanwhile */
         _PyTraceRef v = c->w.complete_value;
-        int held = 0;
+        /* A constant is no owner and is always at hand */
+        int held = uncounted(c, v);
         for (int i = 0; i < c->w.npending; i++) {
             held |= c->w.pending[i] == v;
         }

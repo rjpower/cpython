@@ -31,7 +31,9 @@ Statements about LuaJIT and V8 are from memory of their designs.
   declared width. Materialization (flushes, window stores, queue tests) is
   one step of the log compiler, keyed by a generated re-entry class.
 - **Bindings.** `Python/bltinmodule.rop` binds `len`, `isinstance` (true case
-  only), `abs` and two-argument `min` and `max`. Interpreter, baseline and
+  only), `abs` and two-argument `min` and `max`. `Modules/mathmodule.rop`
+  binds `sqrt`, `fabs`, `floor`, `ceil` and the transcendentals, and
+  `Objects/listobject.rop` binds the method `list.append`. Interpreter, baseline and
   traces run one bound body.
 
 ## 1. The trace backend
@@ -77,7 +79,7 @@ branch.
 | `Python/trace_backend.c` | `_PyTrace_Compile`; the frame layout; the lowering loop; the call sequence (§5.4); exit sites and metadata; cold paths; the trace's block; placement |
 | `Python/trace_alloc.c` | liveness, constants, holds, the constrained scan, hints, parallel moves |
 | `Python/trace_abi.c` | `_PyTraceAbi_Classify` |
-| `Python/trace_x64.c` | the register file; the SysV and tail ABI tables; the constraint table; the encoder; instruction selection; prologue, stubs, handler; patching |
+| `Python/trace_x64.c` | the register file; the SysV and tail ABI tables; the family lowering functions; the encoder; instruction selection; prologue, stubs, handler; patching |
 | `Python/trace_exit.c` | `_PyTrace_Exit`; neutral; it reads the exit state's sizes from the header |
 | `Include/internal/pycore_trace_target.h` | the interface |
 
@@ -99,8 +101,8 @@ integer, pointer, double or aggregate.
 
 The neutral driver calls `_PyTraceAbi_Classify` and `_PyTraceCodegen_Call`.
 The target provides `_PyTraceTarget_Regs`, `_PyTraceTarget_CAbi`,
-`_PyTraceTarget_TailAbi`, `_PyTraceTarget_Constraints` and the functions
-`Move`, `Call`, `Test` (an outcome test), `Lower` (a `MACHINE` op),
+`_PyTraceTarget_TailAbi`, `_PyTraceTarget_Rows` and the functions
+`Move`, `Call`, `Test` (an outcome test), `Lower` (a machine op),
 `Prologue`, `ExitStub`, `ExitHandler` and `Patch`. The exit state's arrays
 are 16 GPRs and 16 FPRs on x86-64.
 
@@ -202,8 +204,7 @@ XMM register. The allocator reads this from `preserved`.
 
 ### 4.1 Constraints
 
-Each `MACHINE` op has a row in `_PyTraceTarget_Constraints`, beside its
-lowering; a missing row fails the trace that uses the op. A row says how the
+Each machine op has a `machine` row (`lib/machine.rop`, or its module file) and a `lower x64` row (`lib/x64.rop`); the generator writes `_PyTrace_Machine` and `_PyTraceTarget_Rows` from them and refuses an op with no `lower` row. A row says how the
 lowering reads its operands (from a register, so a split value's use is in a
 hold, or from the register or slot in place); whether the result may reuse
 operand 0's register when that operand ends at the op (only for an op with no
@@ -316,7 +317,7 @@ refused ^Generic`.
   and evidence.
 - There is no marker for an opaque call. Whether a row is an extern or a
   macro is in its declaration; whether it becomes machine code, inline C or
-  a call is the backend's choice (`MACHINE`, `rop_trace_ops.py`). `pure`
+  a call is the backend's choice (a machine row, `rop_trace_ops.py`). `pure`
   keeps its rule (`check_pure_extern`).
 - Ownership is in the type: a `B` operand is borrowed for the call, an `O`
   operand is spent on every case, an `O` result is a new owner.
@@ -498,6 +499,10 @@ the backend does.
 
 - `bind "ml_name"(p: Kind, ...) -> target;` names an entry of
   `builtin_methods` by `ml_name`. A call with keywords never binds.
+- `bind method "m"(self: Exact<T>, p: Kind, ...) -> target;` binds a method
+  of an exact builtin type (`Objects/listobject.rop`: `append`). The arm is
+  `py.Call.BoundMethod2`, with self at `CALL_SELF = 0x80`. The registry is
+  keyed by the method definition and the arity.
 - The target is an extern or a macro of the module whose parameters are the
   admitted types (§6.2). Its value cases are results; every other case has no
   payload and is `refused`. A target with an `Err` case is refused.

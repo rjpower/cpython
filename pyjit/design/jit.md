@@ -34,7 +34,7 @@ Paths are relative to the runtime tree.
   failure edge; no trace exit allocates. Computed NaNs are two immortal
   floats.
 
-State at `pyjit/golden` (`cc56133d72a`, tag `pyjit-golden-20261202-docs95`):
+State at `pyjit/golden` (`412063ffe16`, tag `pyjit-golden-20261202-struct96`):
 `PYTHON_TRACE` is on by default; across the 29 benchmark kernels 94 loops
 compile and 23 are refused. [Status](../STATUS.md) owns timings.
 
@@ -45,11 +45,11 @@ compile and 23 are refused. [Status](../STATUS.md) owns timings.
 | `jit.c`, `jit_stencils.c`, `jit_memory.c`, `jit_unwind.c`, `jit_support.c` | the baseline: units, warm-up, stencil table, code memory, unwind registration |
 | `trace_manager.c` | thresholds, penalties, linking, unlinking, retirement and reclamation of traces |
 | `trace_record.c` | the recorder and the path log |
-| `trace_compile.c` | compilation from the log: slot maps, inlining, admission, peeling |
+| `trace_loop.c`, `trace_reduce.c`, `trace_expand.c`, `trace_state.c`, `trace_carry.c` | compilation from the log: the walker, entry, phis, backedge and peeling; template choice and inlining; template expansion; the frame model (homes, dirty sets, snapshots, flushes, inlined frames); the carry analysis |
 | `trace_eval.c` | the template evaluator |
 | `trace_ir.c`, `trace_zone.c` | the trace IR, its rep table, the compile zone |
 | `trace_fold.c`, `trace_mem.c`, `trace_facts.c`, `trace_analysis.c` | emitter rules (fold, CSE, guards, load CSE, forwarding) and the analyses (facts, roots, uses, writes) |
-| `trace_pass.c`, `trace_rewrite.c`, `trace_rc.c`, `trace_dce.c`, `trace_nan.c`, `trace_share.c`, `trace_verify.c` | the pass registry and the whole-trace passes, the rewriter and the verifier |
+| `trace_pass.c`, `trace_rewrite.c`, `trace_rc.c`, `trace_dce.c`, `trace_nan.c`, `trace_share.c`, `trace_sink.c`, `trace_verify.c` | the pass registry and the whole-trace passes, the rewriter and the verifier |
 | `trace_backend.c`, `trace_alloc.c`, `trace_abi.c`, `trace_x64.c`, `trace_exit.c` | the backend and the exit path |
 | `generated_trace_ops.c.h`, `generated_trace_templates.h` | generated op table and templates |
 
@@ -217,7 +217,7 @@ unboxed rep its snapshot restore action, box and unbox:
 | `F64` | `DOUBLE` | `val.DoubleWord` (requires `val.NotNaN`) | `val.AsDouble` |
 | `SIZE` | `INDEX` | `val.TagIndex` | `val.UntagIndex` |
 
-Each unbox declares `inverse(box)`. Inline numbers need no boxing pass: a
+A rule in `lib/rules.rop` folds each unbox of its own box to the operand. Inline numbers need no boxing pass: a
 loop keeps ints, doubles and indexes in registers across the backedge and
 boxes only at exits and extern calls. `val.AsDouble` lowers by its operand's
 facts: a known float is a decode alone, a known int a conversion alone, any
@@ -327,7 +327,7 @@ largest cause across the kernels (298 recordings).
 ### Compilation from the log
 
 Compilation runs right after recording, synchronously, under the GIL
-(`Python/trace_compile.c`). It walks the log and expands each word's template
+(`Python/trace_loop.c` walks the log; `trace_reduce.c`, `trace_expand.c`, `trace_state.c` and `trace_carry.c` do the rest). It walks the log and expands each word's template
 with abstract values, keeping a slot map per inlined frame that maps
 `Frame.slots` to SSA values with a dirty bit. The first read of a home is an
 `obj.LoadField` of `Frame.slots[k]` with a guard on its logged tag class; for
@@ -539,7 +539,7 @@ survive guarded by their facts. No call is followed by a poll; the trace
 polls at the backedge and at an inlined callee's start.
 
 **Inlining.** A call whose callee the log entered is compiled in line with
-real frames. Five arms inline (`_PyTrace_InlinesCall`):
+real frames. Five arms inline; each declares `inlines` in its `.rop` row, and the generator checks that it enters a frame and has a traceable template:
 
 - `py.Call.Exact` and `py.Call.BoundExact`: the push macro (`frame.Allocate`,
   `obj.InitField`s, `own.TakeRange`) expands in the trace;
@@ -631,13 +631,14 @@ they reach only that frame, and a load of another object survives the row.
 
 | Pass | Notes |
 |---|---|
-| Log to SSA, with folding and CSE | rules keyed by row id; the `inverse` rule answers a row that undoes its operand's producer (`trace_fold.c`) |
+| Log to SSA, with folding and CSE | rules keyed by row id; the rules of `lib/rules.rop` (engine and pattern forms, indexed per op) answer a row that undoes its operand's producer (`trace_fold.c`) |
 | Slot forwarding | the home map: a load of a home only for the first read, a store only at `trace.Flush` and exits |
 | Load CSE and guard elimination | rules at emission; a guard goes when the trace repeats it or its facts prove it; CSE keys operands by word roots |
 | Store-to-load forwarding | a load after a store to the same field and object, with no `runs_python` between, takes the stored value; a fresh object never aliases an earlier one |
 | Refcount elision (`trace_rc.c`) | no op on uncounted values; `own.Dup`/`own.Close` pairs cancel when the source stays alive between them |
 | Dead code elimination (`trace_dce.c`) | keeps guards, effects and snapshot references |
 | NaN (`trace_nan.c`) | below |
+| Allocation sinking (`trace_sink.c`) | removes an allocation that only its own stores and loads reach, so `for i, x in enumerate(a_list)` builds no tuple (the `obj.EnumerateListStep` macro); `InternalDocs/trace_passes.md` states the rules |
 | Peeling | below |
 | Snapshot sharing (`trace_share.c`), compaction | merge snapshots of guards with no home write between; renumber |
 | IR verifier (`trace_verify.c`, pass 7) | ownership at every snapshot; facts behind removed guards still live; witnesses of every row's requirements; reps; no interior borrow used after a write to its field; the keeper of every store; `DUP` homes as holds |
@@ -729,7 +730,7 @@ anything. The compiled trace is one block, sized before code generation.
 split, call layouts, the register manager and exit locations. Files:
 `trace_backend.c` (driver, frame, call sequence, exits, placement),
 `trace_alloc.c` (liveness, scan, parallel moves), `trace_abi.c` (SysV
-classifier), `trace_x64.c` (registers, constraints, encoder, instruction
+classifier), `trace_x64.c` (registers, family lowering functions, encoder, instruction
 selection, prologue, exit stub and handler) and `pycore_trace_target.h` (the
 interface).
 

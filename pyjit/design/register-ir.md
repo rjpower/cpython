@@ -335,9 +335,24 @@ head (`fact obj.IsExact<T>(%v: B)`).
   float.
 - `implies(...)` on a fact declares implications; the one conditional form is
   `unless inline(T)`. The verifier closes each fact set under them.
-- `inverse(P)`, `inverse(P.case)` and `inverse(P -> Q)` on a one-operand
-  row declare the producers whose results it undoes; the fold pass applies
-  them (`val.IntScaled inverse(val.FromIntScaled)`).
+- A row that undoes its operand's producer is a pattern `rule` in
+  `lib/rules.rop`, for example
+  `rule unscale_of_scale in fold val.IntScaled(val.FromIntScaled(%s)) => %s;`.
+  A rule declares its pass, its pattern, `when` facts and a result. The
+  generator checks ops, arities, reps, purity, bound variables and spans, and
+  that each `requires` is witnessed by a fact. A rule bound to a C function
+  declares `operands_only` when its answer depends only on its operands'
+  definitions and facts. An op may be `commutative`. The generator writes the
+  rule index of each op.
+- `machine OP (classes) -> class reads reg|any|none [reuse] [fuses] [phis]
+  [leaves] [calls(...)];` in `lib/machine.rop`, or in the op's module file,
+  says how any target treats a lowered op. `lower x64 OP family NAME
+  [clobbers(...)];` in `lib/x64.rop` names the family function and the
+  fixed registers. The generator holds classes to the op's reps, requires
+  `fuses` on an op with a flag result, refuses a missing `lower` row and
+  writes `_PyTrace_Machine` and `_PyTraceTarget_Rows`.
+- `bind` rows bind builtins to targets; see
+  [externs-and-call-backend.md](externs-and-call-backend.md#6-bindings-for-builtins).
 - A fact a row requires or ensures is of one of three kinds, and the
   generator refuses any other:
 

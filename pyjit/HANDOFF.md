@@ -13,8 +13,8 @@ last round's directory.
 | What | Where |
 | --- | --- |
 | Docs checkout (this one) | `/home/power/code/cpython/.worktrees/python-jit`, branch `weaver/python-jit`, directory `pyjit/` |
-| Runtime source, integration | `BASE/worktrees/tj95`, branch `pyjit/tj95`, at the golden `cc56133d72a` |
-| Golden branch | `pyjit/golden`; tags `pyjit-golden-*`, latest `pyjit-golden-20261202-docs95` |
+| Runtime source, integration | `BASE/worktrees/tj95`, branch `pyjit/tj95`, at the golden `412063ffe16` |
+| Golden branch | `pyjit/golden`; tags `pyjit-golden-*`, latest `pyjit-golden-20261202-struct96` |
 | Builds of the integration | `BASE/tj95-{release,assert,clang}` |
 | Frozen golden builds | `BASE/tj95hoist95g-release` (`1de3e678f2c`), `BASE/tj95see95g-release` (`40a050776ab`), `BASE/tj94-{release,assert,clang}` (`da295629781`; `mkbuild.sh` copies its builds from these) |
 | Timing control | `BASE/golden87-{release,assert,debug}` at `684a98eb30e`; never rebuild |

@@ -64,6 +64,12 @@ typedef enum {
 /* The fourth abort of a loop blacklists it, as the fourth failed side
  * recording blacklists an exit */
 #define _PyTRACE_MAX_ABORTS     4
+/* In the default mode, the second abort in a row of a loop at a call or a
+ * return blacklists it until its code is re-specialised (a new baseline
+ * unit): a recording that reaches a call into Python it cannot inline, or the
+ * end of its function, will do so again, and each costs the observing
+ * evaluator for a whole iteration. */
+#define _PyTRACE_MAX_CALL_ABORTS 2
 /* Side traces of one root, and the depth of a side trace below its root */
 #define _PyTRACE_MAX_SIDES      100
 #define _PyTRACE_MAX_SIDE_DEPTH 8
@@ -184,6 +190,7 @@ typedef struct _PyTraceEntry {
     uint32_t word;                  // the backedge word
     uint8_t state;                  // _PyTraceState
     uint8_t aborts;
+    uint8_t call_aborts;            // the aborts in a row at a call or a return
     uint8_t retired;                // the times the thrash rule has unlinked its tree
     uint8_t linked;                 // the copy's jump goes to trace
     int32_t threshold;              // what the slot is armed with

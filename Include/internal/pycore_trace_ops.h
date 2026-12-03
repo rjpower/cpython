@@ -68,6 +68,7 @@ typedef enum {
     _PyTRACE_OP_list_PlaceItem,
     _PyTRACE_OP_builtins_SizeOf,
     _PyTRACE_OP_builtins_IsInstanceOf,
+    _PyTRACE_OP_builtins_HasObjectClass,
     _PyTRACE_OP_arith_AddChecked,
     _PyTRACE_OP_arith_BoxI64,
     _PyTRACE_OP_arith_BinaryOpValue,

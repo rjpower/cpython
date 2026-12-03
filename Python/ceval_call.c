@@ -135,6 +135,19 @@ _PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
     }
 }
 
+#define SPEND_ARGS_FUNCTION(N) \
+    Py_NO_INLINE void \
+    _PyRop_SpendArgs##N(_PyInterpreterFrame *frame, const _PyIRWord *head, \
+                        const PyValue *kept) \
+    { \
+        _PyRop_SpendArgsN(frame, head, kept, N); \
+    }
+SPEND_ARGS_FUNCTION(1)
+SPEND_ARGS_FUNCTION(2)
+SPEND_ARGS_FUNCTION(3)
+SPEND_ARGS_FUNCTION(4)
+#undef SPEND_ARGS_FUNCTION
+
 static PyValue _PyRop_CallNativeObserved(PyThreadState *tstate,
                                          _PyInterpreterFrame *frame,
                                          _PyInstr *site, PyValueBorrow fn,

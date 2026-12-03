@@ -626,6 +626,51 @@ Py_NO_INLINE void
 _PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
                  const PyValue *kept);
 
+/* The owner of operand K of the call word that has OPS as its first operand
+ * word, or nothing for a local's home and for the home kept, which the call's
+ * result now holds */
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_TakeArg(_PyInterpreterFrame *frame, _PyIRWord ops, const PyValue *kept,
+               const int k)
+{
+    PyValue *home = &_PyFrame_Slots(frame)[(ops >> (16 + 12 * k)) & IR_FIELD_MAX];
+    if (home == kept || (ops & (IR_F_LOCAL_A << k))) {
+        return PyValue_NULL;
+    }
+    return _PyFrame_TakeHome(frame, home);
+}
+
+/* _PyRop_SpendArgs for a call of OPERANDS slot operands, a constant that fits
+ * the first operand word (the arm switches on the count, rop_cgen.py
+ * emit_spend_args): the walk is unrolled, and every temporary's home is
+ * cleared before the first close, which runs in reverse order. */
+static inline Py_ALWAYS_INLINE void
+_PyRop_SpendArgsN(_PyInterpreterFrame *frame, const _PyIRWord *head,
+                  const PyValue *kept, const int operands)
+{
+    assert(operands == _PyIR_CallSlotOperands(head[0]));
+    _PyIRWord ops = head[1];
+    PyValue v0 = _PyRop_TakeArg(frame, ops, kept, 0);
+    PyValue v1 = operands > 1 ? _PyRop_TakeArg(frame, ops, kept, 1) : PyValue_NULL;
+    PyValue v2 = operands > 2 ? _PyRop_TakeArg(frame, ops, kept, 2) : PyValue_NULL;
+    PyValue v3 = operands > 3 ? _PyRop_TakeArg(frame, ops, kept, 3) : PyValue_NULL;
+    if (operands > 3) {
+        _PyValue_XCloseDraining(v3);
+    }
+    if (operands > 2) {
+        _PyValue_XCloseDraining(v2);
+    }
+    if (operands > 1) {
+        _PyValue_XCloseDraining(v1);
+    }
+    _PyValue_XCloseDraining(v0);
+}
+
+Py_NO_INLINE void _PyRop_SpendArgs1(_PyInterpreterFrame *, const _PyIRWord *, const PyValue *);
+Py_NO_INLINE void _PyRop_SpendArgs2(_PyInterpreterFrame *, const _PyIRWord *, const PyValue *);
+Py_NO_INLINE void _PyRop_SpendArgs3(_PyInterpreterFrame *, const _PyIRWord *, const PyValue *);
+Py_NO_INLINE void _PyRop_SpendArgs4(_PyInterpreterFrame *, const _PyIRWord *, const PyValue *);
+
 static inline bool _PyRop_PythonTarget(PyThreadState *tstate,
                                        _PyInterpreterFrame *frame,
                                        PyValueBorrow fn, const _PyIRWord *head);

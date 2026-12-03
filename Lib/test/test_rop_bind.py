@@ -175,6 +175,13 @@ class Plain:
     pass
 
 
+class Proxy:
+    """An instance whose __class__ is another class: isinstance consults it"""
+    @property
+    def __class__(self):
+        return int
+
+
 NAN = float("nan")
 
 # (function, arguments): every case of each body and every refusal
@@ -183,7 +190,9 @@ CORPUS = [
     (len, ("abc",)), (len, ({1: 2},)), (len, (L([1]),)), (len, (range(3),)),
     (isinstance, (1, int)), (isinstance, (True, int)), (isinstance, (L(), list)),
     (isinstance, (Plain(), Plain)), (isinstance, (1, str)), (isinstance, (1, (int, str))),
-    (isinstance, (1, Plain)), (isinstance, ([], L)),
+    (isinstance, (1, Plain)), (isinstance, ([], L)), (isinstance, (Plain(), int)),
+    (isinstance, (1.5, str)), (isinstance, (Proxy(), int)), (isinstance, (Proxy(), Proxy)),
+    (isinstance, (Proxy(), str)),
     (abs, (-3,)), (abs, (3,)), (abs, (0,)), (abs, (-2**50,)), (abs, (2**49,)),
     (abs, (-2**60,)), (abs, (True,)), (abs, (-1.5,)), (abs, (-0.0,)), (abs, (NAN,)),
     (abs, (-math.inf,)), (abs, (Fraction(-1, 2),)),
@@ -237,8 +246,11 @@ class DifferentialTests(unittest.TestCase):
     def test_a_refusal_is_the_generic_calls_answer(self):
         self.assertEqual(self.capi.call_binding("abs", -2**60), (1, None))
         self.assertEqual(abs(-2**60), 2**60)
-        self.assertEqual(self.capi.call_binding("isinstance", 1, str), (1, None))
-        self.assertFalse(isinstance(1, str))
+        # A false isinstance is a value, unless x's __class__ may differ from its type
+        self.assertEqual(self.capi.call_binding("isinstance", 1, str), (0, False))
+        self.assertEqual(self.capi.call_binding("isinstance", Proxy(), str), (1, None))
+        self.assertFalse(isinstance(Proxy(), str))
+        self.assertTrue(isinstance(Proxy(), int))
 
     def test_only_the_bound_arities(self):
         with self.assertRaises(ValueError):

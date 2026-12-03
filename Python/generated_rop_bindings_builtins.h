@@ -13,33 +13,3 @@ static _PyRopBinding _PyRop_Bindings_builtins[] = {
     {.name = "min", .arity = 2, .id = 19, .adapter = {.a2 = _PyRop_Bind_builtins_min}},
     {.name = "max", .arity = 2, .id = 20, .adapter = {.a2 = _PyRop_Bind_builtins_max}},
 };
-
-static inline int
-_PyRop_Bind_builtins_len_Scoped(PyValueBorrow x, PyValue *out)
-{
-    return _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.BindLen", _PyRop_Bind_builtins_len(x, out));
-}
-
-static inline int
-_PyRop_Bind_builtins_isinstance_Scoped(PyValueBorrow x, PyValueBorrow c, PyValue *out)
-{
-    return _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.BindIsinstance", _PyRop_Bind_builtins_isinstance(x, c, out));
-}
-
-static inline int
-_PyRop_Bind_builtins_abs_Scoped(PyValueBorrow x, PyValue *out)
-{
-    return _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.BindAbs", _PyRop_Bind_builtins_abs(x, out));
-}
-
-static inline int
-_PyRop_Bind_builtins_min_Scoped(PyValueBorrow a, PyValueBorrow b, PyValue *out)
-{
-    return _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.BindMin2", _PyRop_Bind_builtins_min(a, b, out));
-}
-
-static inline int
-_PyRop_Bind_builtins_max_Scoped(PyValueBorrow a, PyValueBorrow b, PyValue *out)
-{
-    return _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.BindMax2", _PyRop_Bind_builtins_max(a, b, out));
-}

@@ -124,8 +124,12 @@ struct _ceval_state {
     int jit;
     /* Warm-up events before a code object compiles: 1 under always,
        _PyJIT_WARMUP under on; _testinternalcapi.set_jit_warmup() sets it
-       for measurement. */
+       for measurement.  Once the copies' bytes (jit_hot_bytes and
+       jit_cold_bytes) pass jit_code_budget, the warm-up is at least
+       jit_warmup_over from then on (Python/jit.c, compile()). */
     uint32_t jit_warmup;
+    uint32_t jit_warmup_over;
+    uint64_t jit_code_budget;
     /* Code objects compiled, compiles (with recompiles) and the words they
        compiled, since startup (_testinternalcapi.jit_stats()) */
     uint64_t jit_compiled_codes;

@@ -901,16 +901,16 @@ macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
   cf.Exit run
 }
 
-// __init__'s result: None is as any call's, and anything else is the
-// TypeError that EXIT_INIT_CHECK raises.  Consumes the result.
-extern call.InitResult(%v: O)
-  cases(ok(), err(%e: Err))
+// __init__'s result that is not None: the TypeError that EXIT_INIT_CHECK
+// raises.  Consumes the result.
+extern call.InitResultError(%v: O)
+  cases(err(%e: Err))
   effects(allocates, raises, releases)
-  c _PyRop_InitResult as int_zero_ok
+  c _PyRop_InitResultError as raised
   evidence(
     review: "P4. bytecodes.c EXIT_INIT_CHECK: the TypeError and its message.",
-    contract: "Takes the value: None is immortal, another value is closed once the message names its"
-              "type.  Sets the exception; runs no Python.");
+    contract: "Takes the value, which it closes once the message names its type.  Sets the"
+              "exception; runs no Python.");
 
 extern own.RetireFrame(%t: Thread, %d: DeadFrame)
   -> Unit
@@ -1065,7 +1065,7 @@ arm py.Call.BoundExact split inlines
   frame.Enter %c resume py.Call.Returned
 }
 
-arm py.Call.Init split
+arm py.Call.Init split inlines
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.type_version), read(entry.func_version), read(entry.callee))
   exits(enter, raise, miss)
@@ -1100,12 +1100,16 @@ arm py.Call.InitReturned completion(py.Call.InitEntered) split
   exits(next, raise)
 {
 ^entry(%v: O):
-  call.InitResult %v -> ok ^Done, cold err ^Wrong
+  %is_none = val.OwnerIsNone %v : Bool
+  cf.Branch %is_none -> ^Done, cold ^Wrong
 ^Done:
+  own.Close %v
   %instance = own.Take fn : O
   frame.Publish {dst = %instance} retire [old dst] at py.Call.Done
   cf.Exit next
-^Wrong(%e: Err):
+^Wrong:
+  call.InitResultError %v -> err ^Failed
+^Failed(%e: Err):
   cf.Raise py.Call.InitFailed, %e
 }
 
@@ -1400,7 +1404,7 @@ point py.Completion.Failed(consumer, saved_origin, pending) keep() spent() defs(
 extern frame.CompleteCall(%f: Frame)
   cases(redirect(%r: Route), raise(%e: Err))
   effects(runs_python, reads, writes, releases, raises, switches_frame)
-  c ROP_CALL_COMPLETE as transfer
+  c ROP_CALL_COMPLETE as completion
   evidence(
     review: "ceval_routines.h gen_return: the completion arm of the consumer's word, run with the"
             "child's value, which a plain frame left in the discard slot.",
@@ -1409,7 +1413,7 @@ extern frame.CompleteCall(%f: Frame)
               "gen_return does.  Writes: the discard slot and the consumer's homes the completion"
               "publishes.");
 
-arm py.Completion.Call split
+arm py.Completion.Call split trailing
   effects(runs_python, reads, writes, releases, raises, switches_frame)
   feedback()
   exits(raise, redirect)

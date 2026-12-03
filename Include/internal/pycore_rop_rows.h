@@ -746,6 +746,14 @@ _PyRop_OwnerPresent(PyValue v)
     return !PyValue_IsNull(v);
 }
 
+/* Whether an owned value is None, which a completion tests before it moves
+ * or closes the value */
+static inline bool
+_PyRop_OwnerIsNone(PyValue v)
+{
+    return PyValue_IsNone(v);
+}
+
 /* Python/ceval.c: the error of an empty cell */
 PyAPI_FUNC(void) _PyRop_UnboundCell(_PyInterpreterFrame *frame, uint16_t slot);
 /* The binding taken out of the local into a new cell, or NULL with the

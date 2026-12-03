@@ -166,6 +166,8 @@ def row_reads_pc(x: Extern) -> bool:
     pure extern with no effects is a function of its operands."""
     if not makes_call(x):
         return False
+    if x.c is not None and CONVENTIONS[x.c.convention].at_site:
+        return False
     return bool(x.contract.effect_set & PC_EFFECTS) or row_sets_pc(x)
 
 

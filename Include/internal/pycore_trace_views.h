@@ -2774,27 +2774,27 @@ _PyTraceB_call_DescriptorNoargs(_PyTraceRef t, _PyTraceRef f, _PyTraceRef fn, _P
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_call_DescriptorNoargs, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, fn, a}};
 }
 
-typedef struct { _PyTraceRef v; int64_t ncase; } _PyTraceV_call_InitResult;
-static inline _PyTraceV_call_InitResult
-_PyTraceV_call_InitResult_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+typedef struct { _PyTraceRef v; } _PyTraceV_call_InitResultError;
+static inline _PyTraceV_call_InitResultError
+_PyTraceV_call_InitResultError_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    _PyTraceView_Check(ins, _PyTRACE_OP_call_InitResult, 1, 1);
-    return (_PyTraceV_call_InitResult){x[0], ins->imm};
+    _PyTraceView_Check(ins, _PyTRACE_OP_call_InitResultError, 1, 1);
+    return (_PyTraceV_call_InitResultError){x[0]};
 }
-static inline _PyTraceV_call_InitResult
-_PyTraceV_call_InitResult_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+static inline _PyTraceV_call_InitResultError
+_PyTraceV_call_InitResultError_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
 {
-    return _PyTraceV_call_InitResult_from(ins, &ir->operands[ins->args]);
+    return _PyTraceV_call_InitResultError_from(ins, &ir->operands[ins->args]);
 }
-static inline _PyTraceV_call_InitResult
-_PyTraceV_call_InitResult_of(const _PyTraceIR *ir, uint32_t k)
+static inline _PyTraceV_call_InitResultError
+_PyTraceV_call_InitResultError_of(const _PyTraceIR *ir, uint32_t k)
 {
-    return _PyTraceV_call_InitResult_in(ir, &ir->ins[k]);
+    return _PyTraceV_call_InitResultError_in(ir, &ir->ins[k]);
 }
 static inline _PyTraceNode
-_PyTraceB_call_InitResult(_PyTraceRef v, int64_t ncase)
+_PyTraceB_call_InitResultError(_PyTraceRef v)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_call_InitResult, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {v}};
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_call_InitResultError, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {v}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef d; } _PyTraceV_own_RetireFrame;
@@ -6207,6 +6207,29 @@ static inline _PyTraceNode
 _PyTraceB_val_IsNone(_PyTraceRef v)
 {
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_val_IsNone, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {v}};
+}
+
+typedef struct { _PyTraceRef v; } _PyTraceV_val_OwnerIsNone;
+static inline _PyTraceV_val_OwnerIsNone
+_PyTraceV_val_OwnerIsNone_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_val_OwnerIsNone, 1, 1);
+    return (_PyTraceV_val_OwnerIsNone){x[0]};
+}
+static inline _PyTraceV_val_OwnerIsNone
+_PyTraceV_val_OwnerIsNone_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_val_OwnerIsNone_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_val_OwnerIsNone
+_PyTraceV_val_OwnerIsNone_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_val_OwnerIsNone_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_val_OwnerIsNone(_PyTraceRef v)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_val_OwnerIsNone, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {v}};
 }
 
 static inline _PyTraceNode

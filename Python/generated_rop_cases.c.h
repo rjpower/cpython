@@ -19180,10 +19180,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             (void)opcode;
             _PyIRWord *const this_instr = next_instr;
             (void)this_instr;
-            IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Completion_Call);
-            IR_PUBLISH_IP();
             ROP_CALL_COMPLETE(frame);
         }
 

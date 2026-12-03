@@ -265,11 +265,11 @@ typedef struct {
 
 typedef struct {
     _PyFbHeader h;
+    uint32_t func_version;          // the callee's, or Call.Init's cached __init__'s
     union {
-        uint32_t func_version;
-        uint32_t type_version;      // CALL_ALLOC_AND_ENTER_INIT: the class
+        uint32_t callable_type_version; // recorded but not guarded
+        uint32_t type_version;      // Call.Init: the class, which it guards
     };
-    uint32_t callable_type_version; // recorded but not guarded
     // A general call's plan, or an exact call's callee
     union {
         _PyBindPlan plan;

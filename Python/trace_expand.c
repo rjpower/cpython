@@ -11,6 +11,7 @@
    frames of inlined calls are the frame model's (Python/trace_state.c). */
 
 #include "Python.h"
+#include "pycore_ceval.h"         // _PyEval_StaticWords
 #include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
 #include "pycore_frame.h"
 #include "pycore_object.h"
@@ -1991,6 +1992,15 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
              * the frame's slots, which the callee's reads load */
             _PyTraceState_Bound(c, payload);
             binder_took_operands(c);
+            if (op->op == _PyTRACE_OP_call_PushInit) {
+                /* The binder put the new instance in the callable's home
+                 * (a count of its own) and in __init__'s first slot */
+                _PyTraceRef instance = emit_node(
+                    c, _PyTraceB_obj_LoadField(payload, _PyTRACE_NO_REF,
+                                               _PyTRACE_FIELD_Frame_slots, 0),
+                    _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+                _PyTraceState_SetHome(c, (int)IR_B(c->act.words[c->w.entry->word]), instance);
+            }
         }
         if (pvalue == _PyTRACE_TPL_NO_VALUE) {
             payload = _PyTRACE_NO_REF;
@@ -2123,6 +2133,45 @@ spend_args(compiler *c, const _PyTraceTplOp *op)
     return 0;
 }
 
+/* A callee that returned into the word that entered it with a completion
+ * (frame.Enter ... complete): the completion's template runs on the call
+ * word's operands, as the interpreter's completion runs on the word at the
+ * caller's instr_ptr, and the trace goes on at the word after the call.  The
+ * callee's result waits in the caller's discard slot; the completion's
+ * first block takes it. */
+static int
+expand_completion(compiler *c, const _PyTraceLFrame *lf)
+{
+    const _PyTraceTpl *t = &_PyTrace_Templates[lf->complete];
+    if (!t->traceable) {
+        return refuse(c, "the completion %s is not traceable: %s", t->name,
+                      _PyTrace_TplStrings[t->reason]);
+    }
+    _PyTraceRef v = _PyTraceState_ReadSlot(c, lf->return_slot, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    if (!uncounted(c, v) && c->ir->ins[v].own != _PyTRACE_OWN_OWNED) {
+        return refuse(c, "a result the trace does not own");
+    }
+    pending_add(c, v);
+    _PyTraceState_SetHome(c, lf->return_slot, konst(c, _PyTRACE_REP_WORD, 0));
+    _PyTraceLogEntry site = *c->w.entry;
+    site.word = lf->call_word;
+    const _PyTraceLogEntry *entry = c->w.entry;
+    const _PyTraceTpl *tpl = c->w.tpl;
+    c->w.entry = &site;
+    c->w.tpl = t;
+    c->w.completing = 1;
+    c->w.complete_value = v;
+    c->w.complete_slot = lf->return_slot;
+    int status = _PyTraceExpand_From(c, 0);
+    c->w.completing = 0;
+    c->w.entry = entry;
+    c->w.tpl = tpl;
+    return status;
+}
+
 /* Expand the word's template from block on */
 int
 _PyTraceExpand_From(compiler *c, int block)
@@ -2135,6 +2184,10 @@ _PyTraceExpand_From(compiler *c, int block)
     c->w.effect = c->w.published = c->w.ncases = c->w.python = c->w.returned = 0;
     _PyTraceState_ClearPush(c);
     _PyTraceExpand_DecodeOperands(c);
+    if (c->w.completing && TPL_BLOCK(t, block)->nparams > 0) {
+        /* A completion's first block takes the callee's result */
+        c->w.val[TPL_PARAM(t, TPL_BLOCK(t, block), 0)] = c->w.complete_value;
+    }
     for (;;) {
         const _PyTraceTplBlock *b = TPL_BLOCK(t, block);
         int next = -1;
@@ -2339,8 +2392,14 @@ _PyTraceExpand_From(compiler *c, int block)
                     uint32_t to;
                     if (op->aux == _PyTRACE_TPL_EXIT_ENTER) {
                         _PyTraceRef f = arg_ref(c, TPL_ARG(t, op, 0), _PyTRACE_REP_PTR);
-                        int dst = (int)c->w.opd[TPL_ARG(t, op, 1)->index];
-                        return failed(c) ? -1 : _PyTraceState_EnterCallee(c, f, dst);
+                        /* The result goes to the home that the resume point
+                         * defines, or for a completing call to the discard
+                         * slot of the caller's code */
+                        int dst = t->completion
+                            ? (int)_PyFrame_DiscardSlotForCodeObject(c->act.code)
+                            : (int)c->w.opd[TPL_ARG(t, op, 1)->index];
+                        return failed(c) ? -1 : _PyTraceState_EnterCallee(
+                            c, f, dst, t->completion);
                     }
                     if (op->aux == _PyTRACE_TPL_EXIT_RETURN) {
                         _PyTraceRef to_frame = arg_ref(c, TPL_ARG(t, op, 0), _PyTRACE_REP_PTR);
@@ -2350,6 +2409,18 @@ _PyTraceExpand_From(compiler *c, int block)
                         }
                         if (!c->w.returned || to_frame != c->act.frame || !is_const(c, head)) {
                             return refuse(c, "a return the trace did not inline");
+                        }
+                        const _PyTraceLFrame *lf = _PyTraceState_ReturnedLFrame(c);
+                        if (lf->complete) {
+                            if ((const _PyInstr *)(uintptr_t)const_value(c, head) !=
+                                &_PyEval_StaticWords[1]) {
+                                return refuse(c, "a completing call returns to a word");
+                            }
+                            if (c->w.npending) {
+                                return refuse(c, "%d owners left at the word's end",
+                                              c->w.npending);
+                            }
+                            return expand_completion(c, lf);
                         }
                         to = (uint32_t)((const _PyIRWord *)(uintptr_t)const_value(c, head)
                                         - c->act.words);

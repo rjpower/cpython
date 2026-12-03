@@ -242,19 +242,15 @@ _PyRop_LookupSpecial(PyValueBorrow obj, uint32_t which, PyValue *self)
 
 /* ---- Python/register_ops/calls.rop ---- */
 
-/* __init__'s result, which the call that entered it completes: 0 for None,
- * else the TypeError that EXIT_INIT_CHECK raises, the value closed */
-Py_NO_INLINE PyAPI_FUNC(int)
-_PyRop_InitResult(PyValue value)
+/* __init__'s result that is not None: the TypeError that EXIT_INIT_CHECK
+ * raises, the value closed */
+Py_NO_INLINE PyAPI_FUNC(void)
+_PyRop_InitResultError(PyValue value)
 {
-    if (PyValue_IsNone(value)) {
-        return 0;
-    }
     PyErr_Format(PyExc_TypeError,
                  "__init__() should return None, not '%.200s'",
                  PyValue_TYPE(value)->tp_name);
     PyValue_CLOSE(value);
-    return -1;
 }
 
 Py_NO_INLINE PyValue

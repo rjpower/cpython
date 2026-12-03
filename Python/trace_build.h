@@ -96,6 +96,14 @@ typedef struct {
     int python;             // the word ran a row that runs Python (Calls into Python)
     int returned;           // the word's callee level returned: the frame is its caller
     int inlining;           // the word is a call whose callee the trace inlines
+    /* The word is the completion of a callee that returned into its call
+     * word (trace_expand.c expand_completion): the callee's result, which
+     * the template's first block takes, and the discard slot it waited in
+     * until then.  A guard before the result moves exits to the completion
+     * in the interpreter (_PyTRACE_SNAP_COMPLETE) */
+    int completing;
+    _PyTraceRef complete_value;
+    int complete_slot;
     int cur_block, cur_op;  // the template op being expanded
     /* The out slot of the op being expanded (_PyTraceOpInfo.out_size),
      * where its copy writes a case's second payload word */
@@ -221,7 +229,8 @@ extern void _PyTraceState_PushArg(compiler *c, _PyTraceRef frame, int64_t slot,
                                   _PyTraceRef value);
 extern void _PyTraceState_Bound(compiler *c, _PyTraceRef frame);
 extern void _PyTraceState_Budget(compiler *c, _PyTraceRef left);
-extern int _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst);
+extern const _PyTraceLFrame *_PyTraceState_ReturnedLFrame(compiler *c);
+extern int _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst, int complete);
 extern int _PyTraceState_ReturnHeadGuard(compiler *c);
 
 /* ---- The template walker (trace_expand.c) ----------------------------- */

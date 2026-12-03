@@ -269,8 +269,8 @@ _PyRop_EndPoll(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return 0;
 }
 
-Py_NO_INLINE PyAPI_FUNC(int)
-_PyRop_InitResult(PyValue value);
+Py_NO_INLINE PyAPI_FUNC(void)
+_PyRop_InitResultError(PyValue value);
 
 /* The rows of Return.Observed */
 

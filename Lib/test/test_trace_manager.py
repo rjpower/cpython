@@ -366,8 +366,8 @@ class TestDefaultModeRules(unittest.TestCase):
 
     def test_an_inlinable_call_is_recorded_through(self):
         # An exact call, a keyword call that the site's plan binds, and a
-        # class whose __init__ the compiler inlines with its cleanup shim:
-        # the recording goes on in the callee, and the loop compiles
+        # class whose __init__ the compiler inlines, with the call's
+        # completion after it: the recording goes on in the callee, and the loop compiles
         got = run(self.SHAPES, """
             print((drive(calls_python), drive(calls_builtin), drive(calls_with_keyword),
                    drive(constructs)))

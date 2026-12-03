@@ -1878,7 +1878,7 @@ static const _PyRopArm _PyRop_Arms[ROP_NUM_ARMS] = {
     {"SpecialLookup.Generic", ROP_HANDLER_SpecialLookup_Generic, ROP_FAMILY_SpecialLookup, 1, 0},
     {"Call.Exact", ROP_HANDLER_Call_Exact, ROP_FAMILY_Call, 1, 1},
     {"Call.BoundExact", ROP_HANDLER_Call_BoundExact, ROP_FAMILY_Call, 1, 1},
-    {"Call.Init", ROP_HANDLER_Call_Init, ROP_FAMILY_Call, 1, 0},
+    {"Call.Init", ROP_HANDLER_Call_Init, ROP_FAMILY_Call, 1, 1},
     {"Call.Generator", ROP_HANDLER_Call_Generator, ROP_FAMILY_Call, 1, 0},
     {"Call.Generic", ROP_HANDLER_Call_Generic, ROP_FAMILY_Call, 1, 0},
     {"Call.Observed", ROP_HANDLER_Call_Observed, ROP_FAMILY_Call, 1, 0},

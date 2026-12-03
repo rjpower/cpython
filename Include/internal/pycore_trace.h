@@ -543,7 +543,7 @@ PyAPI_FUNC(int) _PyTrace_EvalTemplate(PyThreadState *tstate,
                                       uint32_t *next, char *why, size_t size);
 
 /* The most template values a continuation names */
-#define _PyTRACE_MAX_CONT_VALUES 64
+#define _PyTRACE_MAX_CONT_VALUES 96
 
 /* The evaluation mode from inside a word, for a continuation exit
  * (_PyTraceCont, Include/internal/pycore_trace_ir.h): run the template of

@@ -655,8 +655,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallDescriptorO), 
               "extern call.DescriptorO: _PyRop_CallDescriptorO has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallDescriptorNoargs), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
               "extern call.DescriptorNoargs: _PyRop_CallDescriptorNoargs has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InitResult), int (*)(PyValue)),
-              "extern call.InitResult: _PyRop_InitResult has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InitResultError), void (*)(PyValue)),
+              "extern call.InitResultError: _PyRop_InitResultError has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FrameUnobserved), bool (*)(PyThreadState *, _PyInterpreterFrame *)),
               "extern frame.Unobserved: _PyRop_FrameUnobserved has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyFinalizerQueue_DrainPending), void (*)(PyThreadState *)),
@@ -949,6 +949,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FindExtension), bo
               "extern fb.FindExtension: _PyRop_FindExtension has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsNone), bool (*)(PyValueBorrow)),
               "extern val.IsNone: PyValue_IsNone has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_OwnerIsNone), bool (*)(PyValue)),
+              "extern val.OwnerIsNone: _PyRop_OwnerIsNone has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyFb_TickQuiet), bool (*)(_PyFbHeader *)),
               "extern fb.Tick: _PyFb_TickQuiet has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_Backoff), void (*)(_PyFbHeader *)),

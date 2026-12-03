@@ -61,6 +61,16 @@ extern val.IsNone(%v: B)
     review: "P4. pycore_value.h: the word is None's.",
     contract: "A comparison of the word; no memory, no failure.");
 
+// Whether a value that the arm owns is None, which it still owns
+pure extern val.OwnerIsNone(%v: O)
+  -> Bool
+  effects()
+  borrows(v)
+  c _PyRop_OwnerIsNone as bool
+  evidence(
+    review: "P4. pycore_value.h: the word is None's.",
+    contract: "A comparison of the word; no memory, no failure.");
+
 // Return
 
 // Compiled code may still run in the departing frame's unit after the frame

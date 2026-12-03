@@ -257,6 +257,12 @@ class Template:
     # It declares an enter exit: its word is a call word, where a caller
     # waits while the frame it pushed runs
     enters: bool = False
+    # The completion arm of the plain frame that its enter exit pushes
+    # (`complete`): its name, then the index of its template ("0": none).
+    # The compiler expands that arm's template where the callee returns
+    completion: str = "0"
+    # The template of a completion arm, which follows the bound arms'
+    tail: bool = False
     # A member arm of an `over(op: ...)` set: the operand (an index into
     # operands) and the pool constant of its member, which a generic word
     # must hold for the arm to stand in for it
@@ -1069,7 +1075,14 @@ class Builder:
             args = [self.arg(t.args[0])] if aux == 1 else []
             if aux in (EXIT_ENTER, EXIT_RETURN):
                 args = [self.arg(a) for a in t.args]
-            if aux == EXIT_ENTER:
+            if aux == EXIT_ENTER and t.complete is not None:
+                # The callee's result waits in the frame's discard slot for
+                # the completion arm, which the template of the word names
+                defs = self.program.points[t.resume].defs if t.resume else ()
+                if defs:
+                    return [self.unsupported("a completing enter whose resume point defines a home")]
+                self.tpl.completion = t.complete
+            elif aux == EXIT_ENTER:
                 # The home the callee's result goes to: the resume point's
                 # definition (rop_cgen.resume_slot)
                 defs = self.program.points[t.resume].defs if t.resume else ()
@@ -1628,8 +1641,10 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
         if folds(term, static, inp):
             continue
         for e in term_edges_of(tpl, term):
+            # A completion runs after its callee returned: every edge of it
+            # is a post-action one, and its exit resumes the completion
             if (e.freq == FREQ[Freq.cold] and e.resume and not e.implicit
-                    and e.block != NO_BLOCK and not from_python):
+                    and e.block != NO_BLOCK and not from_python and not tpl.tail):
                 return (f"a cold post-action edge at ^{tpl.blocks[b].label} needs an "
                         "out-of-line path")
     return check_contract(tpl, inp)
@@ -1690,15 +1705,20 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
                          if isinstance(r, EngineRule) and r.constant is not None)
     inp = ContractInput(program, frozenset(), tests, pure, python, calls, constant)
 
-    def build(arm: Arm, built: Arm) -> Template:
-        """The template of built, which is arm or its binding variant"""
+    def build(arm: Arm, built: Arm, tail: bool = False) -> Template:
+        """The template of built, which is arm or its binding variant; tail:
+        a completion arm's"""
         tpl = Builder(products, table, pool, built).build()
+        tpl.tail = tail
         tpl.backedge = Select.interruptible in arm.select
-        low = products.lowered[arm.name]
-        tpl.size = 1 + low.words if low.payload is None and low.spans is None else 0
+        low = (products.lowered[arm.name] if arm.name in products.lowered
+               else products.completions[arm.name])
+        # A completion's words are its site's, which it decodes
+        tpl.size = (1 + low.words if low.payload is None and low.spans is None
+                    and arm.completion is None else 0)
         logged = frozenset(o.position for o in rop_record.logged_operands(program, arm))
-        if arm.observes or arm.completion is not None:
-            tpl.reason = "an observer or completion arm"
+        if arm.observes:
+            tpl.reason = "an observer arm"
         elif tpl.backedge:
             # A loop's backedge closes the trace: its poll is trace.PollGuard
             # and its counter belongs to the copy (jit.md §6.4, §6.12), so
@@ -1739,12 +1759,32 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
             tpl.binding = b.index
             tpl.index = len(variants)
             variants.append(tpl)
+    # The plain completion arms' templates, which the compiler expands where
+    # a callee returns into the word that entered it
+    tails = {}
+    for name in products.completions:
+        arm = program.completions[name]
+        if arm.observes:
+            continue
+        tpl = build(arm, arm, tail=True)
+        tpl.index = len(variants) + len(tails)
+        tails[name] = tpl
+    for tpl in out:
+        if tpl.completion != "0":
+            done = tails.get(tpl.completion)
+            if done is None:
+                raise rop_trace_ops.ContractError(
+                    f"{tpl.arm}: completes at {tpl.completion}, which has no template")
+            if not done.traceable and tpl.traceable:
+                tpl.traceable = False
+                tpl.reason = f"its completion is not traceable ({done.reason})"
+            tpl.completion = f"ROP_NUM_ARMS + {done.index}"
     # A candidate's admission facts, which the log compiler checks against
     # the generic word's logged facts
     named = {c for t in out for c in t.candidates}
-    out += variants
+    out += variants + list(tails.values())
     for tpl in out:
-        if tpl.binding is not None:
+        if tpl.binding is not None or tpl.tail:
             continue
         if f"ROP_HANDLER_{tpl.arm.replace('.', '_')}" not in named:
             continue
@@ -1961,6 +2001,7 @@ typedef struct {
     uint16_t member_value;  // the constant of that member
     uint16_t reason;        // the string saying why it is not traceable
     uint16_t size;          // words of the instruction, 0 if variable
+    uint16_t completion;    // the completion arm of the plain frame it enters, else 0
     uint16_t nblocks, nvalues, noperands, ncands, nadmits, nwitnesses;
     uint32_t ops, args, edges, blocks, params, values, operands, locs, cands, admits,
              witnesses;
@@ -2074,8 +2115,11 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     # (rop_bind.bound_variant); _PyTrace_BoundTemplates names each by its
     # arm and binding
     bound = [t for t in tpls if t.binding is not None]
+    tails = [t for t in tpls if t.tail]
     out.write(f"#define _PyTRACE_TPL_NBOUND {len(bound)}\n"
-              "#define _PyTRACE_TPL_NTEMPLATES (ROP_NUM_ARMS + _PyTRACE_TPL_NBOUND)\n\n"
+              f"#define _PyTRACE_TPL_NTAIL {len(tails)}\n"
+              "#define _PyTRACE_TPL_NTEMPLATES "
+              "(ROP_NUM_ARMS + _PyTRACE_TPL_NBOUND + _PyTRACE_TPL_NTAIL)\n\n"
               "/* A bound arm's template for one binding */\n"
               "typedef struct {\n    uint16_t handler;\n    uint16_t binding;\n"
               "    uint16_t slot;\n} _PyTraceBoundTpl;\n\n")
@@ -2109,12 +2153,12 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     out.write("const _PyTraceTpl _PyTrace_Templates[_PyTRACE_TPL_NTEMPLATES] = {\n")
     for t, h in heads:
         walked = walked_template(t)
-        slot = (f"{t.handler} - ROP_FIRST_HANDLER" if t.binding is None
+        slot = (f"{t.handler} - ROP_FIRST_HANDLER" if t.binding is None and not t.tail
                 else f"ROP_NUM_ARMS + {t.index}")
         out.write(f"    [{slot}] = {{\"{t.arm}\", {int(t.traceable)}, "
                   f"{int(t.backedge)}, {int(t.calls)}, {int(t.enters)}, {int(t.decided)}, "
                   f"{t.member if walked else 0xFF}, "
-                  f"{t.member_value}, {pool.string(t.reason)}, {t.size}, "
+                  f"{t.member_value}, {pool.string(t.reason)}, {t.size}, {t.completion}, "
                   f"{len(t.blocks) if walked else 0}, {len(t.reps) if walked else 0}, "
                   f"{len(t.operands) if walked else 0}, {len(t.candidates)}, "
                   f"{len(t.admits)}, {len(t.witnesses) if walked else 0}, "
@@ -2126,8 +2170,8 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     for tag, (op, n) in info["kind_guards"].items():
         out.write(f"#define _PyTRACE_TPL_GUARD_{tag} {op}\n"
                   f"#define _PyTRACE_TPL_GUARD_{tag}_ARGS {n}\n")
-    n = sum(t.traceable for t in tpls if t.binding is None)
-    out.write(f"\n/* {n} of {len(tpls) - len(bound)} arms are traceable */\n")
+    n = sum(t.traceable for t in tpls if t.binding is None and not t.tail)
+    out.write(f"\n/* {n} of {len(tpls) - len(bound) - len(tails)} arms are traceable */\n")
     out.write(f"#define _PyTRACE_TPL_TRACEABLE {n}\n")
 
 
@@ -2148,4 +2192,4 @@ def walked_template(t: Template) -> bool:
 def traceable_table(products) -> list[tuple[str, bool, str]]:
     """(arm, traceable, reason) of each lowered arm, for the metadata"""
     tpls, _, _ = build_all(products)
-    return [(t.arm, t.traceable, t.reason) for t in tpls if t.binding is None]
+    return [(t.arm, t.traceable, t.reason) for t in tpls if t.binding is None and not t.tail]

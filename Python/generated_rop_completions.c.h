@@ -14,18 +14,18 @@ _PyRop_Complete_Call_InitReturned(
     (void)opcode;
     _PyIRWord *const this_instr = site;
     (void)this_instr;
-    int ret1;
+    bool is_none;
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
     PyValue instance;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue v;
     v = ir_value;
-    ret1 = _PyRop_Extern(0, "call.InitResult", _PyRop_InitResult(v));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(ret1 < 0)) {
+    is_none = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.OwnerIsNone", _PyRop_OwnerIsNone(v));
+    if (Py_UNLIKELY(!(is_none))) {
         goto rop_Call_InitReturned_Wrong;
     }
+    _PyValue_XCloseDraining(v);
     instance = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_fn, B, 0)) : IR_HOME_TAKE(home_fn, B, 0));
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, instance);
@@ -36,6 +36,8 @@ _PyRop_Complete_Call_InitReturned(
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Call_InitReturned_Wrong:
+    _PyRop_Extern(0, "call.InitResultError", _PyRop_InitResultError(v));
+    ROP_LEAF_DRAIN();
     PROCESS_ERROR_AT(RAISE, 46, this_instr);
 }
 

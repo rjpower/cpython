@@ -513,6 +513,8 @@ typedef enum {
     _PyTRACE_SNAP_AT,       // at a point: execution goes on at word
     _PyTRACE_SNAP_RAISE,    // at a raise point of word, with the exception set
     _PyTRACE_SNAP_CONT,     // inside word: the rest of its template runs (cont)
+    _PyTRACE_SNAP_COMPLETE, // after word's callee returned: its completion runs
+                            // in the interpreter, the result in the discard slot
 } _PyTraceSnapKind;
 
 /* How a continuation starts at template op (block, op) */
@@ -586,6 +588,8 @@ typedef struct {
     uint16_t return_slot;   // the caller's home that takes its result
     uint32_t call_word;     // the caller's word that waits for it
     uint32_t ret_word;      // the caller's word that goes on after it
+    uint16_t complete;      // the template index of the completion that the
+                            // caller runs between them (0: none)
     uint16_t nlocals;       // the slots that f_locals and tracebacks see
 } _PyTraceLFrame;
 

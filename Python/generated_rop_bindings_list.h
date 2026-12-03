@@ -9,9 +9,3 @@
 static _PyRopBinding _PyRop_Bindings_list[] = {
     {.name = "append", .arity = 2, .id = 15, .adapter = {.a2 = _PyRop_Bind_list_append}},
 };
-
-static inline int
-_PyRop_Bind_list_append_Scoped(PyValueBorrow self, PyValueBorrow x, PyValue *out)
-{
-    return _PyRop_Extern(_PyHonesty_PYTHON, "list.BindAppend", _PyRop_Bind_list_append(self, x, out));
-}

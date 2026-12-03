@@ -37,7 +37,7 @@ import rop_layouts
 from rop_layouts import Layouts
 from generators_common import root_relative_path, write_header
 from handler_table import first_arm, handler_ids
-from rop_cgen import (ColdRegion, honesty_mask, Lowering, Unsupported, has_build_bodies, inline_rows, lower_arm,
+from rop_cgen import (ColdRegion, Lowering, Unsupported, has_build_bodies, inline_rows, lower_arm,
                       macro_functions, pending_blockers, c_signature, span_params,
                       span_wrapper, value_span)
 from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind, RowKind,
@@ -468,15 +468,6 @@ def write_bindings(out: TextIO, p: Products, sources: list[str], module: str) ->
         out.write(f'    {{.name = "{b.bind.function}", .arity = {b.arity}, .id = {b.index}, '
                   f".adapter = {{.a{b.arity} = {b.adapter}}}}},\n")
     out.write("};\n")
-    # The wrapper's call of each adapter, under its honesty scope
-    for b in bound:
-        m = p.program.macros[b.macro]
-        params = ", ".join(f"PyValueBorrow {q.name}" for q in m.params)
-        args = ", ".join(q.name for q in m.params)
-        mask = honesty_mask(m.contract, False)
-        out.write(f"\nstatic inline int\n{b.adapter}_Scoped({params}, PyValue *out)\n{{\n"
-                  f'    return _PyRop_Extern({mask}, "{b.macro}", {b.adapter}({args}, out));\n'
-                  "}\n")
 
 
 def write_spans(out: TextIO, p: Products, sources: list[str]) -> None:

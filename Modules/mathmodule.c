@@ -1092,31 +1092,6 @@ math_2(const PyValue *args, Py_ssize_t nargs,
     }\
     PyDoc_STRVAR(math_##funcname##_doc, docstring);
 
-/* FUNC1 and FUNC1D of a function that mathmodule.rop binds */
-#define FUNC1B(funcname, func, can_overflow, docstring) \
-    static PyValue math_##funcname(PyValueBorrow self, const PyValue *args, \
-                                   Py_ssize_t nargs, PyObject *kwnames) { \
-        PyValue bound; \
-        if (_PyRop_Bind_math_##funcname##_Scoped(PyValue_Borrow(args[0]), &bound) == \
-            _PyRop_BOUND_VALUE) { \
-            return bound; \
-        } \
-        return math_1(PyValue_Borrow(args[0]), func, can_overflow, NULL); \
-    }\
-    PyDoc_STRVAR(math_##funcname##_doc, docstring);
-
-#define FUNC1DB(funcname, func, can_overflow, docstring, err_msg) \
-    static PyValue math_##funcname(PyValueBorrow self, const PyValue *args, \
-                                   Py_ssize_t nargs, PyObject *kwnames) { \
-        PyValue bound; \
-        if (_PyRop_Bind_math_##funcname##_Scoped(PyValue_Borrow(args[0]), &bound) == \
-            _PyRop_BOUND_VALUE) { \
-            return bound; \
-        } \
-        return math_1(PyValue_Borrow(args[0]), func, can_overflow, err_msg); \
-    }\
-    PyDoc_STRVAR(math_##funcname##_doc, docstring);
-
 #define FUNC1D(funcname, func, can_overflow, docstring, err_msg) \
     static PyValue math_##funcname(PyValueBorrow self, const PyValue *args, \
                                    Py_ssize_t nargs, PyObject *kwnames) { \
@@ -1172,7 +1147,7 @@ FUNC1D(asinpi, m_asinpi, 0,
       "Return the arc sine (measured in half-turns) of x.\n\n"
       "The result is between -1/2 and 1/2.",
       "expected a number in range from -1 up to 1, got %s")
-FUNC1B(atan, atan, 0,
+FUNC1(atan, atan, 0,
       "atan($module, x, /)\n--\n\n"
       "Return the arc tangent (measured in radians) of x.\n\n"
       "The result is between -pi/2 and pi/2.")
@@ -1212,12 +1187,7 @@ static PyValue
 math_ceil_impl(PyObject *module, PyValueBorrow number)
 /*[clinic end generated code: output=112b1beba9dd62f1 input=2725352806399cab]*/
 {
-    PyValue bound;
     double x;
-
-    if (_PyRop_Bind_math_ceil_Scoped(number, &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
 
     if (PyValue_TYPE(number) == &PyFloat_Type) {
         x = _PyValue_AsDouble(number);
@@ -1248,7 +1218,7 @@ FUNC2(copysign, copysign,
        "Return a float with the magnitude (absolute value) of x but the sign of y.\n\n"
       "On platforms that support signed zeros, copysign(1.0, -0.0)\n"
       "returns -1.0.\n")
-FUNC1DB(cos, cos, 0,
+FUNC1D(cos, cos, 0,
       "cos($module, x, /)\n--\n\n"
       "Return the cosine of x (measured in radians).",
       "expected a finite input, got %s")
@@ -1265,7 +1235,7 @@ FUNC1A(erf, erf,
 FUNC1A(erfc, erfc,
        "erfc($module, x, /)\n--\n\n"
        "Complementary error function at x.")
-FUNC1B(exp, exp, 1,
+FUNC1(exp, exp, 1,
       "exp($module, x, /)\n--\n\n"
       "Return e raised to the power of x.")
 FUNC1(exp2, exp2, 1,
@@ -1276,7 +1246,7 @@ FUNC1(expm1, expm1, 1,
       "Return exp(x)-1.\n\n"
       "This function avoids the loss of precision involved in the direct "
       "evaluation of exp(x)-1 for small x.")
-FUNC1B(fabs, fabs, 0,
+FUNC1(fabs, fabs, 0,
       "fabs($module, x, /)\n--\n\n"
       "Return the absolute value of the float x.")
 
@@ -1295,12 +1265,7 @@ static PyValue
 math_floor_impl(PyObject *module, PyValueBorrow number)
 /*[clinic end generated code: output=a317b9698c24a0ac input=63af6b5d7ebcc3d6]*/
 {
-    PyValue bound;
     double x;
-
-    if (_PyRop_Bind_math_floor_Scoped(number, &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
 
     if (PyValue_TYPE(number) == &PyFloat_Type) {
         x = _PyValue_AsDouble(number);
@@ -1396,7 +1361,7 @@ math_signbit_impl(PyObject *module, double x)
     return PyValue_FromBool(signbit(x));
 }
 
-FUNC1DB(sin, sin, 0,
+FUNC1D(sin, sin, 0,
       "sin($module, x, /)\n--\n\n"
       "Return the sine of x (measured in radians).",
       "expected a finite input, got %s")
@@ -1407,11 +1372,11 @@ FUNC1D(sinpi, m_sinpi, 0,
       "sinpi($module, x, /)\n--\n\n"
       "Return the sine of x (measured in half-turns).",
       "expected a finite input, got %s")
-FUNC1DB(sqrt, sqrt, 0,
+FUNC1D(sqrt, sqrt, 0,
       "sqrt($module, x, /)\n--\n\n"
       "Return the square root of x.",
       "expected a nonnegative input, got %s")
-FUNC1DB(tan, tan, 0,
+FUNC1D(tan, tan, 0,
       "tan($module, x, /)\n--\n\n"
       "Return the tangent of x (measured in radians).",
       "expected a finite input, got %s")
@@ -1926,12 +1891,6 @@ math_log(PyValueBorrow module, const PyValue *args, Py_ssize_t nargs,
     if (!_PyArg_CheckPositional("log", nargs, 1, 2))
         return PyValue_NULL;
 
-    PyValue bound;
-    if (nargs == 1 &&
-        _PyRop_Bind_math_log_Scoped(PyValue_Borrow(args[0]), &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
-
     PyValue num = loghelper(PyValue_Borrow(args[0]), m_log);
     if (PyValue_IsNull(num) || nargs == 1)
         return num;
@@ -1967,10 +1926,6 @@ static PyValue
 math_log2_impl(PyObject *module, PyValueBorrow x)
 /*[clinic end generated code: output=72c989805e917cc5 input=08321262bae4f39b]*/
 {
-    PyValue bound;
-    if (_PyRop_Bind_math_log2_Scoped(x, &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
     return loghelper(x, m_log2);
 }
 
@@ -1988,10 +1943,6 @@ static PyValue
 math_log10_impl(PyObject *module, PyValueBorrow x)
 /*[clinic end generated code: output=c623cc450bf05b4a input=b2469d02c6469e53]*/
 {
-    PyValue bound;
-    if (_PyRop_Bind_math_log10_Scoped(x, &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
     return loghelper(x, m_log10);
 }
 
@@ -2873,10 +2824,6 @@ static PyValue
 math_isfinite_impl(PyObject *module, PyValueBorrow x)
 /*[clinic end generated code: output=c010f0b87a4a3c63 input=cd1efe75aacca2ba]*/
 {
-    PyValue bound;
-    if (_PyRop_Bind_math_isfinite_Scoped(x, &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
     double d = value_as_double(x);
     if (d == -1.0 && PyErr_Occurred()) {
         return PyValue_NULL;
@@ -2936,10 +2883,6 @@ static PyValue
 math_isnan_impl(PyObject *module, PyValueBorrow x)
 /*[clinic end generated code: output=81755610ea709c0f input=e61e29fcf8e9bf98]*/
 {
-    PyValue bound;
-    if (_PyRop_Bind_math_isnan_Scoped(x, &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
     double d = value_as_double(x);
     if (d == -1.0 && PyErr_Occurred()) {
         return PyValue_NULL;
@@ -2962,10 +2905,6 @@ static PyValue
 math_isinf_impl(PyObject *module, PyValueBorrow x)
 /*[clinic end generated code: output=8c91e4f1b5a32fca input=33ccecc941fe17af]*/
 {
-    PyValue bound;
-    if (_PyRop_Bind_math_isinf_Scoped(x, &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
     double d = value_as_double(x);
     if (d == -1.0 && PyErr_Occurred()) {
         return PyValue_NULL;

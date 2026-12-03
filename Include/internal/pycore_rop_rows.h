@@ -23,6 +23,7 @@ extern "C" {
 #include "pycore_pystate.h"       // _PyInterpreterState_GET()
 #include "pycore_runtime_structs.h" // _PY_NSMALLPOSINTS
 #include "pycore_tuple.h"         // PyTuple_GET_VALUE()
+#include "pycore_typeobject.h"    // _PyType_HasObjectClass()
 #include "pycore_dict.h"          // _PyDict_ContainsValue()
 #include "pycore_setobject.h"     // _PySet_Contains()
 #include "pycore_unicodeobject.h" // _PyUnicode_Equal()
@@ -984,6 +985,14 @@ _PyRop_IsInstanceOfType(PyValueBorrow x, const PyTypeObject *t)
 {
     PyTypeObject *type = PyValue_TYPE(x);
     return type == t || PyType_IsSubtype(type, (PyTypeObject *)t);
+}
+
+/* isinstance's false case: no instance of the value's type has another
+ * class than its type */
+static inline bool
+_PyRop_HasObjectClass(PyValueBorrow x)
+{
+    return _PyType_HasObjectClass(PyValue_TYPE(x));
 }
 
 static inline bool

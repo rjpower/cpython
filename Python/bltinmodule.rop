@@ -61,9 +61,24 @@ extern builtins.IsInstanceOf(%x: B, %t: Obj<Type>)
             "__class__ is read; PyType_IsSubtype reads the mro and runs no Python.",
     contract: "Reads the value's type and the mro: no memory, no failure, no Python.");
 
-// isinstance(x, c) of an exact type c: true when x's type is c or a subtype
-// of it.  The false case reads x's __class__, which may run Python: the
-// generic call's.  An exact type has no __instancecheck__ but type's own.
+// Whether every instance of the type of x has that type for its __class__,
+// by the type cache alone (_PyType_HasObjectClass): no instance has another
+// class to test.  A type with no cache entry answers no
+extern builtins.HasObjectClass(%x: B)
+  -> Bool
+  effects(reads)
+  c _PyRop_HasObjectClass as bool
+  evidence(
+    review: "typeobject.c _PyType_HasObjectClass: the type's getattro is the generic one and the"
+            "type cache holds object's __class__ descriptor; the cache read runs no Python.",
+    contract: "Reads the value's type and the type cache: no memory, no failure, no Python.");
+
+// isinstance(x, c) of an exact type c.  True when x's type is c or a subtype
+// of it.  False when it is not and x's __class__ is its type, as
+// object_isinstance has no other class to test then; another __class__ may
+// run Python: the generic call's.  An exact type has no __instancecheck__ but
+// type's own.  A trace follows the true case, as the log settles no other
+// edge of the test: a false result leaves it before the word.
 macro builtins.Isinstance(%x: B, %c: B)
   cases(value(%t: Bool), refused())
   effects(reads)
@@ -73,9 +88,14 @@ macro builtins.Isinstance(%x: B, %c: B)
 ^entry:
   %ct = obj.As %c, Type : Obj<Type>
   %sub = builtins.IsInstanceOf %x, %ct : Bool
-  cf.Branch %sub -> ^True, ^Refused
+  cf.Branch %sub -> ^True, cold ^NotSub
 ^True:
   cf.Exit value(true)
+^NotSub:
+  %plain = builtins.HasObjectClass %x : Bool
+  cf.Branch %plain -> ^False, ^Refused
+^False:
+  cf.Exit value(false)
 ^Refused:
   cf.Exit refused
 }

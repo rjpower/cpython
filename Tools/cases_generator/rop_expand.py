@@ -168,16 +168,16 @@ NO_GRAPH_FACTS = GraphFacts({})
 
 
 # The enter's links (lib/thread.rop): the home index of the resume point's
-# definition and the budget left, which the flat graph names
-ENTER_SLOT, ENTER_LEFT = "enter_slot", "enter_left"
-U16_T, I32_T = ScalarType(Scalar.U16), ScalarType(Scalar.I32)
+# definition, which the flat graph names
+ENTER_SLOT = "enter_slot"
+U16_T = ScalarType(Scalar.U16)
 
 
 def enter_links(program: Program, blocks: dict[str, Block], types: dict[str, Type]) -> None:
     """Every `frame.Enter %c resume P` runs frame.EnterLinks first: the
-    caller's return slot (P's one definition) and return head, the thread's
-    frame and the callee's unit of the budget, stated once in the .rop.  The
-    exit's own binding (ROP_ENTER, EXIT_ENTER) adds only control."""
+    caller's return slot (P's one definition) and return head and the
+    thread's frame, stated once in the .rop.  The exit's own binding
+    (ROP_ENTER, EXIT_ENTER) adds only control."""
     for label, b in list(blocks.items()):
         t = b.term
         if not (isinstance(t, Exit) and t.kind == "enter"):
@@ -186,9 +186,8 @@ def enter_links(program: Program, blocks: dict[str, Block], types: dict[str, Typ
         if len(defs) != 1:
             raise Unsupported(f"{label}: an enter whose resume point defines no home")
         types[ENTER_SLOT] = U16_T
-        types[ENTER_LEFT] = I32_T
         links = (Let(ENTER_SLOT, U16_T, Call("frame.Slot", (Name(defs[0]),), t.span), t.span),
-                 Let(ENTER_LEFT, I32_T, Call(ENTER_LINKS, (
+                 Let(DISCARD, U16_T, Call(ENTER_LINKS, (
                      Name("thread"), Name("frame"), t.args[0], Name(ENTER_SLOT),
                      Name("next_head")), t.span), t.span))
         blocks[label] = replace(b, stmts=b.stmts + links)

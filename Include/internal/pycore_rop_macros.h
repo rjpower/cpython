@@ -194,11 +194,15 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
 }
 
 static inline bool
-_PyRop_RecursionBudget(PyThreadState *t)
+_PyRop_RecursionBudget(PyThreadState *t, _PyInterpreterFrame *f)
 {
-    int32_t left;
+    int32_t limit;
+    int32_t depth;
+    int64_t left;
     bool enough;
-    left = ((PyThreadState *)(t))->py_recursion_remaining;
+    limit = ((PyThreadState *)(t))->py_recursion_limit;
+    depth = ((_PyInterpreterFrame *)(f))->depth;
+    left = ((int64_t)((uint64_t)(limit) - (uint64_t)(depth)));
     enough = ((int64_t)(1) < (int64_t)(left));
     return enough;
 }

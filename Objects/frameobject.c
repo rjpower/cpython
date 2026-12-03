@@ -1338,11 +1338,10 @@ static PyObject *
 frame_builtins_get_impl(PyFrameObject *self)
 /*[clinic end generated code: output=45362faa6d42c702 input=27c696d6ffcad2c7]*/
 {
-    PyObject *builtins = self->f_frame->f_builtins;
-    if (builtins == NULL) {
-        builtins = Py_None;
+    if (self->f_frame->f_funcobj == NULL) {
+        Py_RETURN_NONE;
     }
-    return Py_NewRef(builtins);
+    return Py_NewRef(_PyFrame_GetBuiltins(self->f_frame));
 }
 
 /* f_code is a value getter, so that LOAD_ATTR_GETSET reads it without boxing
@@ -2277,6 +2276,7 @@ PyFrame_New(PyThreadState *tstate, PyCodeObject *code,
     init_frame(tstate, (_PyInterpreterFrame *)f->_f_frame_data, func, locals);
     f->f_frame = (_PyInterpreterFrame *)f->_f_frame_data;
     f->f_frame->owner = FRAME_OWNED_BY_FRAME_OBJECT;
+    Py_INCREF(f->f_frame->f_executable);
     // This frame needs to be "complete", so pretend that the first RESUME ran:
     f->f_frame->instr_ptr = f->f_frame->ir_words + _PyCode_FirstTraceable(code) + 1;
     assert(!_PyFrame_IsIncomplete(f->f_frame));

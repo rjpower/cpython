@@ -101,9 +101,9 @@ _PyFrame_InitIRInstrPtr(_PyInterpreterFrame *frame, PyCodeObject *code)
 static inline PyCodeObject* _Py_NO_SANITIZE_THREAD
 _PyFrame_SafeGetCode(_PyInterpreterFrame *f)
 {
-    // globals and builtins may be NULL on a legit frame, but it's unlikely.
-    // It's more likely that it's a sign of an invalid frame.
-    if (f->f_globals == NULL || f->f_builtins == NULL) {
+    // globals and the function may be NULL on a legit frame, but it's
+    // unlikely.  It's more likely that it's a sign of an invalid frame.
+    if (f->f_globals == NULL || f->f_funcobj == NULL) {
         return NULL;
     }
 
@@ -150,6 +150,31 @@ static inline PyFunctionObject *_PyFrame_GetFunction(_PyInterpreterFrame *f) {
     assert(f->f_funcobj != NULL);
     assert(PyFunction_Check(f->f_funcobj));
     return f->f_funcobj;
+}
+
+/* Every running thread frame of func (in any thread of interp) that borrows
+ * its code takes a reference of its own, and becomes cold: func's code is
+ * being replaced.  The world is stopped, or the caller holds the GIL. */
+extern void _PyFrame_OwnCodeOfFunction(PyInterpreterState *interp,
+                                       PyFunctionObject *func);
+
+/* The depth of the thread's frame: its Python frames, the recursion count */
+static inline int _PyThreadState_FrameDepth(PyThreadState *tstate) {
+    return tstate->current_frame == NULL ? 0 : tstate->current_frame->depth;
+}
+
+/* A thread frame's code, at its retirement: closed if the frame owns it */
+static inline void _PyFrame_ReleaseThreadCode(_PyInterpreterFrame *f) {
+    if (f->owns_code) {
+        f->owns_code = 0;
+        Py_DECREF(f->f_executable);
+    }
+}
+
+/* The builtins of a frame that runs code: its function's, which never
+ * change (every such frame has a function) */
+static inline PyObject *_PyFrame_GetBuiltins(_PyInterpreterFrame *f) {
+    return _PyFrame_GetFunction(f)->func_builtins;
 }
 
 static inline PyValue *_PyFrame_Stackbase(_PyInterpreterFrame *f) {
@@ -378,7 +403,6 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
     dest->previous = NULL;
     dest->f_funcobj = src->f_funcobj;
     dest->f_globals = src->f_globals;
-    dest->f_builtins = src->f_builtins;
     dest->f_locals = src->f_locals;
     dest->frame_obj = src->frame_obj;
     dest->instr_ptr = src->instr_ptr;
@@ -394,6 +418,9 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
      * publishes its exact site/phase. */
     // visited is GC bookkeeping for the current stack walk, not frame state.
     dest->visited = 0;
+    // dest's owner counts its code
+    dest->cold = 0;
+    dest->owns_code = 0;
     dest->disturbed = src->disturbed;
 #ifdef Py_DEBUG
     dest->lltrace = src->lltrace;
@@ -479,13 +506,16 @@ static inline Py_ALWAYS_INLINE void
 _PyFrame_InitializeExecFields(_PyInterpreterFrame *frame, PyCodeObject *code,
                               const _PyCodeExec *exec)
 {
-    frame->f_executable = (PyCodeObject *)Py_NewRef(code);
+    // Borrowed from the function: an owner other than the thread counts it
+    frame->f_executable = code;
     _PyFrame_InitIRInstrPtrExec(frame, exec);
     frame->return_pc = frame->instr_ptr;
     frame->return_slot = 0;
     frame->pending_kwargs = IR_NO_DST;
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+    frame->cold = 0;
+    frame->owns_code = 0;
     frame->disturbed = 0;
 #ifdef Py_DEBUG
     frame->lltrace = 0;
@@ -507,10 +537,12 @@ _PyFrame_InitializeExec(
 {
     assert(exec == code->_co_exec);
     frame->previous = previous;
+    // A frame pushed with no previous gets its depth when the evaluator's
+    // entry links it
+    frame->depth = previous == NULL ? 0 : previous->depth + 1;
     frame->base = base;
     PyFunctionObject *func_obj = _PyValue_FunctionOwnerSteal(func);
     frame->f_funcobj = func_obj;
-    frame->f_builtins = func_obj->func_builtins;
     frame->f_globals = func_obj->func_globals;
     frame->f_locals = locals;
     frame->frame_obj = NULL;
@@ -964,15 +996,19 @@ _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
                              int return_slot, _PyInterpreterFrame *previous)
 {
     frame->previous = previous;
+    frame->depth = previous->depth + 1;
     frame->f_funcobj = NULL;
-    frame->f_executable = (PyCodeObject *)Py_NewRef(code);
-    frame->f_builtins = NULL;
+    // The cleanup shim's code is static
+    assert(_Py_IsImmortal(code));
+    frame->f_executable = code;
     frame->f_globals = NULL;
     frame->f_locals = NULL;
     frame->frame_obj = NULL;
     (void)_PyFrame_InitIRInstrPtr(frame, code);
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+    frame->cold = 0;
+    frame->owns_code = 0;
     frame->disturbed = 0;
 #ifdef Py_DEBUG
     frame->lltrace = 0;

@@ -166,6 +166,10 @@ static_assert(sizeof(((PyFunctionObject *)0)->func_code) == sizeof(PyObject *),
               "layout Function.code: PyFunctionObject.func_code is not the size of PyObject *");
 static_assert(_Generic(((PyFunctionObject *)0)->func_code, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Function.code: PyFunctionObject.func_code is not PyObject *");
+static_assert(sizeof(((PyFunctionObject *)0)->func_builtins) == sizeof(PyObject *),
+              "layout Function.builtins: PyFunctionObject.func_builtins is not the size of PyObject *");
+static_assert(_Generic(((PyFunctionObject *)0)->func_builtins, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout Function.builtins: PyFunctionObject.func_builtins is not PyObject *");
 static_assert(sizeof(((PyCFunctionObject *)0)->m_ml) == sizeof(void *),
               "layout CFunction.ml: PyCFunctionObject.m_ml is a pointer");
 static_assert(sizeof(((PyMethodObject *)0)->im_func) == sizeof(PyObject *),
@@ -216,10 +220,6 @@ static_assert(sizeof(((_PyInterpreterFrame *)0)->f_globals) == sizeof(PyObject *
               "layout Frame.globals: _PyInterpreterFrame.f_globals is not the size of PyObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_globals, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Frame.globals: _PyInterpreterFrame.f_globals is not PyObject *");
-static_assert(sizeof(((_PyInterpreterFrame *)0)->f_builtins) == sizeof(PyObject *),
-              "layout Frame.builtins: _PyInterpreterFrame.f_builtins is not the size of PyObject *");
-static_assert(_Generic(((_PyInterpreterFrame *)0)->f_builtins, PyObject *: 1, const PyObject *: 1, default: 0),
-              "layout Frame.builtins: _PyInterpreterFrame.f_builtins is not PyObject *");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->f_locals) == sizeof(PyObject *),
               "layout Frame.locals: _PyInterpreterFrame.f_locals is not the size of PyObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_locals, PyObject *: 1, const PyObject *: 1, default: 0),
@@ -238,6 +238,10 @@ static_assert(sizeof(((_PyInterpreterFrame *)0)->disturbed) == sizeof(uint8_t),
               "layout Frame.disturbed: _PyInterpreterFrame.disturbed is not the size of uint8_t");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->disturbed, uint8_t: 1, default: 0),
               "layout Frame.disturbed: _PyInterpreterFrame.disturbed is not uint8_t");
+static_assert(sizeof(((_PyInterpreterFrame *)0)->depth) == sizeof(int32_t),
+              "layout Frame.depth: _PyInterpreterFrame.depth is not the size of int32_t");
+static_assert(_Generic(((_PyInterpreterFrame *)0)->depth, int32_t: 1, default: 0),
+              "layout Frame.depth: _PyInterpreterFrame.depth is not int32_t");
 static_assert(sizeof(((PyThreadState *)0)->interp) == sizeof(PyInterpreterState *),
               "layout Thread.interp: PyThreadState.interp is not the size of PyInterpreterState *");
 static_assert(_Generic(((PyThreadState *)0)->interp, PyInterpreterState *: 1, const PyInterpreterState *: 1, default: 0),
@@ -250,10 +254,10 @@ static_assert(sizeof(((PyThreadState *)0)->eval_breaker) == sizeof(uint64_t),
               "layout Thread.eval_breaker: PyThreadState.eval_breaker is not the size of uint64_t");
 static_assert(_Generic(((PyThreadState *)0)->eval_breaker, uint64_t: 1, default: 0),
               "layout Thread.eval_breaker: PyThreadState.eval_breaker is not uint64_t");
-static_assert(sizeof(((PyThreadState *)0)->py_recursion_remaining) == sizeof(int32_t),
-              "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not the size of int32_t");
-static_assert(_Generic(((PyThreadState *)0)->py_recursion_remaining, int32_t: 1, default: 0),
-              "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not int32_t");
+static_assert(sizeof(((PyThreadState *)0)->py_recursion_limit) == sizeof(int32_t),
+              "layout Thread.recursion_limit: PyThreadState.py_recursion_limit is not the size of int32_t");
+static_assert(_Generic(((PyThreadState *)0)->py_recursion_limit, int32_t: 1, default: 0),
+              "layout Thread.recursion_limit: PyThreadState.py_recursion_limit is not int32_t");
 static_assert(sizeof(((PyThreadState *)0)->current_frame) == sizeof(_PyInterpreterFrame *),
               "layout Thread.current_frame: PyThreadState.current_frame is not the size of _PyInterpreterFrame *");
 static_assert(_Generic(((PyThreadState *)0)->current_frame, _PyInterpreterFrame *: 1, const _PyInterpreterFrame *: 1, default: 0),

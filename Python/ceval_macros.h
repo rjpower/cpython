@@ -511,7 +511,7 @@ _PyRop_EntersBelow(_PyInterpreterFrame *new_frame, _PyInterpreterFrame *frame)
 #endif
 
 #define GLOBALS() frame->f_globals
-#define BUILTINS() frame->f_builtins
+#define BUILTINS() _PyFrame_GetBuiltins(frame)
 #define LOCALS() frame->f_locals
 
 #if defined(WITH_DTRACE) && !defined(Py_BUILD_CORE_MODULE)
@@ -585,13 +585,12 @@ _PyFb_TickQuiet(_PyFbHeader *fb)
     " in enclosing scope"
 #define NAME_ERROR_MSG "name '%.200s' is not defined"
 
-static inline int _Py_EnterRecursivePy(PyThreadState *tstate) {
-    return (tstate->py_recursion_remaining-- <= 0) &&
-        _Py_CheckRecursiveCallPy(tstate);
-}
-
-static inline void _Py_LeaveRecursiveCallPy(PyThreadState *tstate)  {
-    tstate->py_recursion_remaining++;
+/* The start of frame: past the recursion limit, RecursionError (or a fatal
+ * error past the headroom of a handler) */
+static inline int _Py_EnterRecursivePy(PyThreadState *tstate,
+                                       _PyInterpreterFrame *frame) {
+    return Py_UNLIKELY(frame->depth > tstate->py_recursion_limit) &&
+        _Py_CheckRecursiveCallPy(tstate, frame->depth);
 }
 
 /* Implementation of "macros" that modify the instruction pointer,
@@ -1010,22 +1009,13 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #endif
 #define IR_START_FRAME() \
     do { \
-        if (_Py_EnterRecursivePy(tstate)) { \
+        if (_Py_EnterRecursivePy(tstate, frame)) { \
             PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr); \
         } \
         IR_RUN_FRAME(); \
     } while (0)
-/* The start of a frame that an arm entered: frame.EnterLinks took its unit
- * of the budget, so only the test of _Py_EnterRecursivePy remains, on the
- * budget left (below 0 where the old value was 0 or less) */
-#define IR_ENTER_FRAME() \
-    do { \
-        if (Py_UNLIKELY(tstate->py_recursion_remaining < 0) && \
-            _Py_CheckRecursiveCallPy(tstate)) { \
-            PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr); \
-        } \
-        IR_RUN_FRAME(); \
-    } while (0)
+/* The start of a frame that an arm entered: its push wrote its depth */
+#define IR_ENTER_FRAME() IR_START_FRAME()
 #define IR_RUN_FRAME() \
     do { \
         DTRACE_FUNCTION_ENTRY(); \

@@ -404,7 +404,7 @@ static inline PyValue
 _PyRop_LoadGlobal(_PyInterpreterFrame *frame, PyObject *name)
 {
     PyValue v = PyValue_NULL;
-    _PyEval_LoadGlobalValue(frame->f_globals, frame->f_builtins, name, &v);
+    _PyEval_LoadGlobalValue(frame->f_globals, _PyFrame_GetBuiltins(frame), name, &v);
     return v;
 }
 

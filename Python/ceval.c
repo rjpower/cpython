@@ -22,9 +22,7 @@ Py_SetRecursionLimit(int new_limit)
     _PyEval_StopTheWorld(interp);
     interp->ceval.recursion_limit = new_limit;
     _Py_FOR_EACH_TSTATE_BEGIN(interp, p) {
-        int depth = p->py_recursion_limit - p->py_recursion_remaining;
         p->py_recursion_limit = new_limit;
-        p->py_recursion_remaining = new_limit - depth;
     }
     _Py_FOR_EACH_TSTATE_END(interp);
     _PyEval_StartTheWorld(interp);
@@ -821,16 +819,16 @@ _Py_BuildSet_ValueSteal(
 }
 
 int _Py_CheckRecursiveCallPy(
-    PyThreadState *tstate)
+    PyThreadState *tstate, int depth)
 {
     if (tstate->recursion_headroom) {
-        if (tstate->py_recursion_remaining < -50) {
+        if (depth > tstate->py_recursion_limit + 50) {
             /* Overflowing while handling an overflow. Give up. */
             Py_FatalError("Cannot recover from Python stack overflow.");
         }
     }
     else {
-        if (tstate->py_recursion_remaining <= 0) {
+        if (depth > tstate->py_recursion_limit) {
             tstate->recursion_headroom++;
             _PyErr_Format(tstate, PyExc_RecursionError,
                         "maximum recursion depth exceeded");
@@ -1293,7 +1291,6 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         if (ingress != _PyIR_ERROR_INGRESS_EXIT_NOTRACE) {
             DTRACE_FUNCTION_RETURN();
         }
-        _Py_LeaveRecursiveCallPy(tstate);
         _PyInterpreterFrame *dying = frame;
         frame = tstate->current_frame = dying->previous;
         /* The frame does not go on at its resume point */
@@ -1458,7 +1455,6 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     entry->frame.f_locals = (PyObject*)0xaaa1;
     entry->frame.frame_obj = (PyFrameObject*)0xaaa2;
     entry->frame.f_globals = (PyObject*)0xaaa3;
-    entry->frame.f_builtins = (PyObject*)0xaaa4;
 #endif
     entry->frame.f_executable = NULL;
     entry->frame.f_funcobj = NULL;
@@ -1478,12 +1474,14 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
 #endif
     /* Push frame */
     entry->frame.previous = tstate->current_frame;
+    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
     frame->previous = &entry->frame;
+    frame->depth = entry->frame.depth + 1;
     tstate->current_frame = frame;
 
     if (throwflag) {
         /* support for generator.throw() */
-        if (_Py_EnterRecursivePy(tstate)) {
+        if (_Py_EnterRecursivePy(tstate, frame)) {
             goto early_exit;
         }
         /* Because this avoids the RESUME, we need to update instrumentation */
@@ -1500,7 +1498,6 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
 
 early_exit:
     assert(_PyErr_Occurred(tstate));
-    _Py_LeaveRecursiveCallPy(tstate);
     assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
     // GH-99729: We need to unlink the frame *before* clearing it:
     _PyInterpreterFrame *dying = frame;
@@ -2040,7 +2037,7 @@ _PyEval_GetBuiltins(PyThreadState *tstate)
 {
     _PyInterpreterFrame *frame = _PyThreadState_GetFrame(tstate);
     if (frame != NULL) {
-        return frame->f_builtins;
+        return _PyFrame_GetBuiltins(frame);
     }
     return tstate->interp->builtins;
 }
@@ -3292,7 +3289,7 @@ _PyEval_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *na
         }
         return found.value;
     }
-    namespace = frame->f_builtins;
+    namespace = _PyFrame_GetBuiltins(frame);
     found = _PyEval_value_load_from_dict(tstate, namespace, name);
     if (found.status != 0) {
         return found.value;

@@ -217,7 +217,7 @@ macro obj.GetItemFrameReady(%t: Thread, %o: B)
 
 // The guards of GetItem.Getitem: no PEP 523 hook, a unit of the recursion
 // budget, and a frame for the cached __getitem__
-macro obj.GetItemFrameClaimable(%t: Thread, %o: B)
+macro obj.GetItemFrameClaimable(%t: Thread, %f: Frame, %o: B)
   -> Bool
   effects(reads)
   feedback()
@@ -226,7 +226,7 @@ macro obj.GetItemFrameClaimable(%t: Thread, %o: B)
   %default_eval_frame = frame.DefaultEvalFrame %t : Bool
   cf.Branch %default_eval_frame -> ^Budget, ^No
 ^Budget:
-  %recursion_budget = frame.RecursionBudget %t : Bool
+  %recursion_budget = frame.RecursionBudget %t, %f : Bool
   cf.Branch %recursion_budget -> ^Ready, ^No
 ^Ready:
   %ready = obj.GetItemFrameReady %t, %o : Bool
@@ -246,14 +246,12 @@ extern frame.PushGetitem(%t: Thread, %f: Frame, %o: O, %k: O)
               "Drains nothing: its closes queue finalizers for a later drain point."
               "Writes: the caller's container and subscript homes, the new frame and the thread's arena (_PyRop_PushGetItem, _PyFrame_PushUnchecked).");
 
-arm py.GetItem.Getitem split
+arm py.GetItem.Getitem split in_place
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback()
   exits(enter, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %obj_v = frame.Use obj : B
   %get_item_frame_ready = obj.GetItemFrameReady %thread, %obj_v : Bool
   cf.Check %get_item_frame_ready
@@ -274,7 +272,7 @@ arm py.GetItem.Generic split
   cf.Exit again(%t)
 ^Run:
   %obj_v = frame.Use obj : B
-  %getitem_frame_claimable = obj.GetItemFrameClaimable %thread, %obj_v : Bool
+  %getitem_frame_claimable = obj.GetItemFrameClaimable %thread, %frame, %obj_v : Bool
   cf.Branch %getitem_frame_claimable -> ^Framed, ^Lookup
 // The new frame and the switch into __getitem__: one function, as
 // Call.Generic's Python callee

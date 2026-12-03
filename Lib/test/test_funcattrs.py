@@ -1,4 +1,5 @@
 import gc
+import sys
 import textwrap
 import types
 import typing
@@ -312,6 +313,33 @@ class FunctionPropertiesTest(FuncAttrsTest):
             func.__kwdefaults__ = [('b', 4)]
         del func.__kwdefaults__
         self.assertIsNone(func.__kwdefaults__)
+
+    def test___code___assignment_while_running(self):
+        # The running frames of a function keep its old code, which nothing
+        # else refers to once the function drops it, until they return
+        source = textwrap.dedent("""
+            def f(depth, replacement, seen):
+                if depth == 0:
+                    f.__code__ = replacement
+                    gc.collect()
+                else:
+                    f(depth - 1, replacement, seen)
+                frame = sys._getframe()
+                seen.append(frame.f_code.co_name)
+                return frame
+            """)
+        def g(depth, replacement, seen):
+            return "new"
+        for _ in range(3):
+            ns = {"gc": gc, "sys": sys}
+            exec(source, ns)
+            f = ns["f"]
+            seen = []
+            frame = f(4, g.__code__, seen)
+            self.assertEqual(seen, ["f"] * 5)
+            self.assertEqual(frame.f_code.co_name, "f")
+            del frame
+            self.assertEqual(f(0, None, None), "new")
 
     def test_invalid___code___deletion(self):
         def func(): pass

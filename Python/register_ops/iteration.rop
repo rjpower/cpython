@@ -87,17 +87,14 @@ extern obj.GenericStep(%t: Thread, %f: Frame, %it: B, %c: B)
               "exception is set.");
 
 // Whether the receiver is a generator that the evaluator can enter in place:
-// no PEP 523 hook, exactly a generator, one that is created or suspended (a
-// read of its state; the claim decides).  A cursor is vacant for a generator.
-macro obj.ClaimableForGenerator(%t: Thread, %g: B)
+// exactly a generator, one that is created or suspended (a read of its
+// state; the claim decides).  A cursor is vacant for a generator.
+macro obj.ClaimableForGenerator(%g: B)
   -> Bool
-  effects(reads(Thread.interp, Interp.eval_frame, Object.type, Gen.frame_state))
+  effects(reads(Object.type, Gen.frame_state))
   feedback()
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %t : Bool
-  cf.Branch %default_eval_frame -> ^Receiver, ^No
-^Receiver:
   %exact_generator = obj.ExactGenerator %g : Bool
   cf.Branch %exact_generator -> ^State, ^No
 ^State:
@@ -813,15 +810,13 @@ arm py.IterOpen.Indexed inline
 
 // The type's __iter__ is a generator function of one argument: the generator
 // is the iterator, and the source moves into its frame
-arm py.IterOpen.GenMethod split
+arm py.IterOpen.GenMethod split in_place
   effects(reads, writes, allocates, runs_python, raises, releases)
   feedback()
   exits(next, miss, raise)
 {
 ^entry:
   %v = frame.Use source : B
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %iter_gen_method = obj.IterGenMethod %v : Bool
   cf.Check %iter_gen_method
   obj.NewIterGenerator %thread, %frame, %v -> ok ^Made, cold err ^Failed
@@ -924,7 +919,7 @@ arm py.ForIter.Indexed split
 // frame returns the item to the loop's body, or, when it returns, completes
 // the loop at ForIter.Complete.  Free-threaded, another thread can claim it
 // between the guard and the claim.
-arm py.ForIter.Gen split
+arm py.ForIter.Gen split in_place
   effects(runs_python, reads, writes, raises, switches_frame)
   feedback()
   exits(enter, raise, miss)
@@ -934,7 +929,7 @@ arm py.ForIter.Gen split
   %cursor_is_vacant = val.CursorIsVacant %pair_cursor_v : Bool
   cf.Check %cursor_is_vacant
   %pair_receiver_v = frame.Use pair.receiver : B
-  %claimable_for_generator = obj.ClaimableForGenerator %thread, %pair_receiver_v : Bool
+  %claimable_for_generator = obj.ClaimableForGenerator %pair_receiver_v : Bool
   cf.Check %claimable_for_generator
   %pair_receiver_v1 = frame.Use pair.receiver : B
   frame.EnterForGenerator %thread, %frame, %pair_receiver_v1 ->

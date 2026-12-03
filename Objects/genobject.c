@@ -807,6 +807,7 @@ _gen_throw(PyGenObject *gen, int close_on_genexit,
                ceval.c. */
             _PyInterpreterFrame *prev = tstate->current_frame;
             frame->previous = prev;
+            frame->depth = _PyThreadState_FrameDepth(tstate) + 1;
             tstate->current_frame = frame;
             /* Close the generator that we are currently iterating with
                'yield from' or awaiting on with 'await'. */
@@ -831,6 +832,7 @@ _gen_throw(PyGenObject *gen, int close_on_genexit,
 
             _PyInterpreterFrame *prev = tstate->current_frame;
             frame->previous = prev;
+            frame->depth = _PyThreadState_FrameDepth(tstate) + 1;
             tstate->current_frame = frame;
             ret = PyObject_CallFunctionObjArgs(meth, typ, val, tb, NULL);
             _PyThreadState_UpdateLastProfiledFrame(tstate, frame, prev);
@@ -1312,6 +1314,7 @@ _PyGen_NewCall(PyThreadState *tstate, PyValue function, PyObject *locals,
     _PyFrame_Initialize(tstate, frame, function, locals, code,
                         frame->owned_slots, NULL);
     frame->owner = FRAME_OWNED_BY_GENERATOR;
+    Py_INCREF(code);
     // The first send resumes after RETURN_GENERATOR, the word before the
     // first traceable one, and its value goes to the discard slot
     frame->instr_ptr = frame->ir_words + _PyCode_FirstTraceable(code);

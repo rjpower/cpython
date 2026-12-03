@@ -527,7 +527,8 @@ _PyTrace_SideHot(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyTraceExitInfo *info = &trace->exits[exit];
     _PyTrace *root = trace->base.tree;
     if (root == NULL || mgr->mode == _PyTRACE_OFF || root->nsides >= _PyTRACE_MAX_SIDES ||
-        _PyFrame_Exec(frame) != root->owner->exec) {
+        _PyFrame_Exec(frame) != root->owner->exec ||
+        _PyInterpreterState_CallsHooked(tstate->interp)) {
         /* An unlinked tree, a full one, or an exit in a frame other than
          * the root's: no side trace from this exit */
         return 0;
@@ -644,7 +645,10 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
     switch ((_PyTraceState)entry->state) {
         case _PyTRACE_COUNTING:
             drain_dead(interp);
-            if (_PyTrace_StartRecording(tstate, frame, target, slot->word) == 0) {
+            /* A trace inlines the in-place calls that a PEP 523 hook
+             * forbids */
+            if (!_PyInterpreterState_CallsHooked(interp) &&
+                _PyTrace_StartRecording(tstate, frame, target, slot->word) == 0) {
                 entry->state = _PyTRACE_RECORDING;
                 arm(entry, armed_count(entry));
                 return _PyTRACE_RECORD;
@@ -780,6 +784,22 @@ death_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *exec)
         _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_ROOT_DEAD);
         remove_entry(manager_of(interp), entry);
     }
+}
+
+static void
+hooked_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *arg)
+{
+    (void)arg;
+    _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_HOOKED);
+}
+
+void
+_PyTrace_UnlinkAll(PyInterpreterState *interp)
+{
+    if (interp->ceval.trace == NULL) {
+        return;
+    }
+    for_each_entry(manager_of(interp), hooked_entry, interp, NULL);
 }
 
 void

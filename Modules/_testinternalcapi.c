@@ -208,7 +208,7 @@ get_recursion_depth(PyObject *self, PyObject *Py_UNUSED(args))
 {
     PyThreadState *tstate = _PyThreadState_GET();
 
-    return PyLong_FromLong(tstate->py_recursion_limit - tstate->py_recursion_remaining);
+    return PyLong_FromLong(_PyThreadState_FrameDepth(tstate));
 }
 
 
@@ -1314,6 +1314,7 @@ staged_eval(PyThreadState *tstate, _PyInterpreterFrame *frame, int exc)
         case STAGED_EVAL_ACTIVATE: {
             _PyInterpreterFrame *previous = tstate->current_frame;
             frame->previous = previous;
+            frame->depth = previous->depth + 1;
             tstate->current_frame = frame;
             int observed = observe_staged_eval(state, "active");
             tstate->current_frame = previous;

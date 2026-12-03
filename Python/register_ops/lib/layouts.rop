@@ -154,6 +154,8 @@ layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_
   // __code__ assignment sets it and changes the version
   code: Ptr<Code> mutable c func_code
       cast(Object, "funcobject.c: func_code is always a code object (func_set_code checks)");
+  // Set at creation; a frame's builtins are its function's
+  builtins: Ptr<Object> init c func_builtins;
 }
 
 // A builtin function: its method definition, which a binding is keyed by
@@ -186,7 +188,10 @@ layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
 }
 
 layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
-  executable: Own<Ptr<Code>> init c f_executable;
+  // Borrowed from funcobj in a thread frame, unless the frame owns it (a
+  // __code__ assignment while it ran sets owns_code); owned where owner says
+  // so (generator, frame object)
+  executable: Ptr<Code> init c f_executable;
   previous: Ptr<Frame> mutable c previous;
   // The word the frame runs or waits at: a caller's call word while its
   // callee runs (ROP_ENTER), a trace's flushes and exits
@@ -194,10 +199,10 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   // frame.Allocate places them on the arena
   slots: Ptr<Array<V>> mutable c base;
   funcobj: Own<Ptr<Function>> init c f_funcobj;
-  // Borrowed from the function, which the frame counts
+  // Borrowed from the function, which the frame counts; the builtins are
+  // the function's (Function.builtins)
   globals: Ptr<Dict> init c f_globals
       cast(Object, "funcobject.c, ceval.c: globals are a dict or a subclass (PyDict_Check)");
-  builtins: Ptr<Object> init c f_builtins;
   locals: Own<Ptr<Object>> mutable c f_locals;
   frame_obj: Ptr<Raw> mutable c frame_obj;
   // Where a callee's result goes, and the head where the frame goes on
@@ -206,6 +211,9 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   // Set by a frame-locals write while the frame waits on a call (jit.md
   // 2.6), from any thread; a trace tests it after a call that runs Python
   disturbed: U8 shared c disturbed;
+  // The Python frames on the thread's chain up to this one: the allocation writes
+  // the caller's + 1, and the start compares it with the recursion limit
+  depth: I32 init c depth;
 }
 
 layout Thread c PyThreadState {
@@ -215,8 +223,8 @@ layout Thread c PyThreadState {
   datastack_limit: Ptr<Raw> mutable c datastack_limit;
   // Signals, other threads and the GC set its event bits
   eval_breaker: U64 shared c eval_breaker;
-  // Python calls take a unit on frame start and return it on frame exit
-  recursion_remaining: I32 mutable c py_recursion_remaining;
+  // The recursion limit, which each frame's start compares its depth with
+  recursion_limit: I32 mutable c py_recursion_limit;
   // The innermost frame of the thread: a call's enter sets it to the
   // callee, a return's departure back to the caller
   current_frame: Ptr<Frame> mutable c current_frame;

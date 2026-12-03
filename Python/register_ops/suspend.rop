@@ -281,18 +281,15 @@ point py.Send.Abandoned(current, site, pending) keep() spent(send) defs();
 point py.Send.ExitEvent(current, site, pending) keep() spent(send) defs(completed);
 
 // Whether the receiver is a generator or coroutine that the evaluator can
-// enter in place: no PEP 523 hook, an exact type, a created generator that
+// enter in place: an exact type, a created generator that
 // accepts only None given None, and one that is created or suspended (a read
 // of its state; gen_claim claims it)
-macro obj.ClaimableGenerator(%t: Thread, %g: B, %v: B)
+macro obj.ClaimableGenerator(%g: B, %v: B)
   -> Bool
-  effects(reads(Thread.interp, Interp.eval_frame, Object.type, Gen.frame_state))
+  effects(reads(Object.type, Gen.frame_state))
   feedback()
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %t : Bool
-  cf.Branch %default_eval_frame -> ^Receiver, ^No
-^Receiver:
   %exact_generator = obj.ExactGenerator %g : Bool
   cf.Branch %exact_generator -> ^Generator, ^Other
 ^Generator:
@@ -518,7 +515,7 @@ arm py.Send.Generic split
 // SEND_GEN: a generator or coroutine that is created or suspended, entered
 // in place.  Free-threaded, another thread can claim it between the guard and
 // the claim: that is the ValueError of an executing generator.
-arm py.Send.Gen split chain(send)
+arm py.Send.Gen split chain(send) in_place
   effects(runs_python, reads, writes, raises, switches_frame)
   feedback()
   exits(enter, raise, miss)
@@ -526,7 +523,7 @@ arm py.Send.Gen split chain(send)
 ^entry outline:
   %send_receiver_v = frame.Use send.receiver : B
   %send_value_v = frame.Use send.value : B
-  %claimable_generator = obj.ClaimableGenerator %thread, %send_receiver_v, %send_value_v : Bool
+  %claimable_generator = obj.ClaimableGenerator %send_receiver_v, %send_value_v : Bool
   cf.Check %claimable_generator
   %g = frame.Use send.receiver : B
   %sent = own.Take send.value : O

@@ -364,9 +364,10 @@ _PyTraceReduce_Residual(compiler *c, int block)
     return _PyTraceExpand_From(c, block);
 }
 
-/* The guards an inlined call's words need before them: the call's
- * recursion budget (which frame.EnterLinks takes and IR_ENTER_FRAME tests), and the
- * return's head of a caller that waited while a row ran Python */
+/* The guards an inlined call's words need before them: the callee's depth
+ * under the recursion limit (the caller's depth below it, which the callee's
+ * start tests as IR_ENTER_FRAME does), and the return's head of a caller
+ * that waited while a row ran Python */
 int
 _PyTraceReduce_PrepareWord(compiler *c)
 {
@@ -383,17 +384,21 @@ _PyTraceReduce_PrepareWord(compiler *c)
         }
     }
     if (c->w.inlining) {
-        _PyTraceRef left = emit_node(
-            c, _PyTraceB_obj_LoadField(c->thread, _PyTRACE_NO_REF,
-                                       _PyTRACE_FIELD_Thread_recursion_remaining, 0),
+        _PyTraceRef depth = emit_node(
+            c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
+                                       _PyTRACE_FIELD_Frame_depth, 0),
             _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-        _PyTraceRef ok = emit_node(c, _PyTraceB_arith_Lt(konst(c, _PyTRACE_REP_I64, 0), left),
+        _PyTraceRef limit = emit_node(
+            c, _PyTraceB_obj_LoadField(c->thread, _PyTRACE_NO_REF,
+                                       _PyTRACE_FIELD_Thread_recursion_limit, 0),
+            _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        _PyTraceRef ok = emit_node(c, _PyTraceB_arith_Lt(depth, limit),
                                    _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
                                    _PyTRACE_NO_SNAP);
         if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
             return -1;
         }
-        _PyTraceState_Budget(c, left);
+        _PyTraceState_Budget(c, ok);
         /* The push reads the site's callee entry when the trace compiles,
          * and frame_exec_init reads it when the trace runs: the entry still
          * describes the function the version guard admits, which a

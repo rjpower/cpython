@@ -1394,7 +1394,7 @@ do_specialize_instance_load_attr(PyObject* owner, _PyInstr *instr, PyObject* nam
                 return -1;
             }
             /* Don't specialize if PEP 523 is active */
-            if (!_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET())) {
+            if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET())) {
                 SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OTHER);
                 return -1;
             }
@@ -1480,7 +1480,7 @@ do_specialize_instance_load_attr(PyObject* owner, _PyInstr *instr, PyObject* nam
                 return -1;
             }
             /* Don't specialize if PEP 523 is active */
-            if (!_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET())) {
+            if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET())) {
                 SPECIALIZATION_FAIL(IR_FAMILY_GetAttr, SPEC_FAIL_OTHER);
                 return -1;
             }
@@ -2244,7 +2244,7 @@ _PyGlobal_Classify(_PyInterpreterFrame *frame, _PyInstr *site,
 {
     (void)site;
     PyObject *globals = frame->f_globals;
-    PyObject *builtins = frame->f_builtins;
+    PyObject *builtins = _PyFrame_GetBuiltins(frame);
     int result;
 #ifdef Py_GIL_DISABLED
     if (PyMutex_IsLocked(&globals->ob_mutex) || PyMutex_IsLocked(&builtins->ob_mutex)) {
@@ -2390,7 +2390,7 @@ _PyAttr_FrameTargetPossible(PyObject *owner, PyObject *name)
 PyObject *
 _PyAttr_FrameTarget(PyObject *owner, PyObject *name, bool *getattribute)
 {
-    if (!_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET())) {
+    if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET())) {
         return NULL;
     }
     PyValue descr = PyValue_NULL;
@@ -2732,7 +2732,7 @@ static bool
 item_getitem_cached(PyTypeObject *tp)
 {
     if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
-        !_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()))
+        _PyInterpreterState_CallsHooked(_PyInterpreterState_GET()))
     {
         return false;
     }
@@ -2828,7 +2828,7 @@ call_classify_function(_PyFbCall *fb, PyFunctionObject *func, int nargs,
                        bool generator)
 {
     PyCodeObject *code = (PyCodeObject *)func->func_code;
-    if (!_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()) ||
+    if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET()) ||
         func->vectorcall != _PyFunction_Vectorcall ||
         function_signature(code) != SIMPLE_SIGNATURE ||
         code->co_argcount != nargs ||
@@ -2857,7 +2857,7 @@ static bool
 call_classify_plan(_PyFbCall *fb, PyFunctionObject *func, int nargs, int skip)
 {
     PyCodeObject *code = (PyCodeObject *)func->func_code;
-    if (!_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()) ||
+    if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET()) ||
         func->vectorcall != _PyFunction_Vectorcall ||
         function_signature(code) == UNOPTIMIZED_SIGNATURE ||
         !prepare_function_exec(code))
@@ -2881,7 +2881,7 @@ static bool
 call_classify_bound_general(_PyFbCall *fb, PyFunctionObject *func)
 {
     PyCodeObject *code = (PyCodeObject *)func->func_code;
-    if (!_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()) ||
+    if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET()) ||
         func->vectorcall != _PyFunction_Vectorcall ||
         function_signature(code) == UNOPTIMIZED_SIGNATURE ||
         !prepare_function_exec(code))
@@ -3013,7 +3013,8 @@ call_classify_builtin_class(PyTypeObject *tp, _PyIRWord word)
 static bool
 call_classify_class(_PyFbCall *fb, PyTypeObject *tp)
 {
-    if ((tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) ||
+    if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET()) ||
+        (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) ||
         Py_TYPE(tp) != &PyType_Type || tp->tp_new != PyBaseObject_Type.tp_new) {
         return false;
     }
@@ -3184,6 +3185,11 @@ _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
     PyObject *callable = PyValue_AsKnownObjectBorrow(fn);
     memset(&fb->h + 1, 0, _PyFbCall_SPECIALISED_SIZE);
     fb->callable_type_version = fb_type_version(Py_TYPE(callable));
+    if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET())) {
+        // Plan, Generator and BoundMethod enter a frame in place
+        return PyMethod_Check(callable) || PyFunction_Check(callable)
+            ? CALLKW_CASE_OTHER : CALLKW_CASE_NONPY;
+    }
     if (PyMethod_Check(callable)) {
         PyObject *func = ((PyMethodObject *)callable)->im_func;
         // A generator function takes the vectorcall (python_target)
@@ -3260,7 +3266,9 @@ _PyRop_ClassifyCallEx(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
     if (Py_TYPE(func) == &PyFunction_Type &&
         ((PyFunctionObject *)func)->vectorcall == _PyFunction_Vectorcall)
     {
-        return CALLEX_CASE_PY;
+        // CallEx.Py enters a frame in place
+        return _PyInterpreterState_CallsHooked(_PyInterpreterState_GET())
+            ? CALLEX_CASE_OTHER : CALLEX_CASE_PY;
     }
     return CALLEX_CASE_NONPY;
 }
@@ -3459,7 +3467,7 @@ _PyRop_ValidateGenMethod(PyValueBorrow v)
     PyTypeObject *tp = PyValue_TYPE(v);
     if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
         tp->tp_iter != _PyType_SlotIter ||
-        !_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()))
+        _PyInterpreterState_CallsHooked(_PyInterpreterState_GET()))
     {
         return false;
     }

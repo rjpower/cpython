@@ -462,15 +462,14 @@ _PyEval_RetireThreadFrameWithResult(PyThreadState *tstate,
     assert(frame->owner == FRAME_OWNED_BY_THREAD);
     assert(tstate->current_frame != frame);
     assert((PyObject **)frame == tstate->datastack_limit);
-    if (Py_UNLIKELY(frame->frame_obj != NULL
-                    || tstate->last_profiled_frame == frame)) {
+    if (Py_UNLIKELY(frame->cold || tstate->last_profiled_frame == frame)) {
         return _PyEval_FrameClearAndPopGeneralWithResult(tstate, frame, result);
     }
     _PyFrame_ClearFixedSlots(frame);
-    // The frame holds both, and is dead: nothing reads the pointers again
-    assert(frame->f_funcobj != NULL);
+    // The frame borrows its code from the function (not cold), and is
+    // dead: nothing reads the pointers again
+    assert(frame->f_funcobj != NULL && !frame->owns_code);
     Py_DECREF(frame->f_funcobj);
-    Py_DECREF(frame->f_executable);
     _PyThreadState_PopFrame(tstate, frame);
     return result;
 }
@@ -585,7 +584,6 @@ _PyRop_FrameExecInit(_PyInterpreterFrame *child, const _PyFbCallee *callee)
     PyCodeObject *code = (PyCodeObject *)func->func_code;
     assert(callee->nslots == _PyFrame_NumSlotsForCodeObject(code));
     assert(callee->closure == (code->co_nfreevars != 0));
-    child->f_builtins = func->func_builtins;
     child->f_globals = func->func_globals;
     _PyFrame_InitializeExecFields(child, code, callee->exec);
     if (callee->closure) {
@@ -897,7 +895,7 @@ retire_thread_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyObject **limit = tstate->datastack_limit;
 #endif
     _PyFrame_ClearExceptCode(frame, extent);
-    Py_CLEAR(frame->f_executable);
+    _PyFrame_ReleaseThreadCode(frame);
 #ifndef NDEBUG
     assert(tstate->datastack_chunk == chunk);
     assert(tstate->datastack_top == top);
@@ -925,13 +923,13 @@ _PyRop_RetireFrame(PyThreadState *tstate, _PyInterpreterFrame *dying)
     (void)retire_thread_frame(tstate, dying, PyValue_NULL, _PyFrame_NumSlots(dying));
 }
 
-/* Whether a frame that returns is seen by no frame object and is not the
- * thread's last profiled frame: the plain retire (_PyRop_RetireFrameEmpty)
+/* Whether a frame that returns is not cold (no frame object sees it and it
+ * borrows its code) and is not the thread's last profiled frame: the plain retire (_PyRop_RetireFrameEmpty)
  * applies, and otherwise the general one (_PyRop_RetireFrame) */
 static inline bool
 _PyRop_FrameUnobserved(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
-    return dying->frame_obj == NULL && tstate->last_profiled_frame != dying;
+    return !dying->cold && tstate->last_profiled_frame != dying;
 }
 
 /* Close the owner in slot p, if any, and NULL the slot */
@@ -986,7 +984,8 @@ _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
     if (funcobj != NULL) {
         Py_DECREF(funcobj);
     }
-    Py_DECREF((PyObject *)dying->f_executable);
+    // Not cold: the code is borrowed
+    assert(!dying->owns_code);
     _PyThreadState_PopFrame(tstate, dying);
 }
 

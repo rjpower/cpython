@@ -108,17 +108,19 @@ macro frame.ExactPositional(%f: Frame, a: Args, %fb: Fb<Call>)
   cf.Exit true
 }
 
-// More than one unit of the thread's budget is left
+// Frame f can enter two frames under the recursion limit
 // (_CHECK_RECURSION_REMAINING); the frame-claim tests in ceval_leaves.h call
 // it too
-macro frame.RecursionBudget(%t: Thread)
+macro frame.RecursionBudget(%t: Thread, %f: Frame)
   -> Bool
-  effects(reads(Thread.recursion_remaining))
+  effects(reads(Thread.recursion_limit, Frame.depth))
   feedback()
   c _PyRop_RecursionBudget
 {
 ^entry:
-  %left = obj.LoadField %t, Thread.recursion_remaining : I32
+  %limit = obj.LoadField %t, Thread.recursion_limit : I32
+  %depth = obj.LoadField %f, Frame.depth : I32
+  %left = arith.Sub %limit, %depth : I64
   %enough = arith.Lt 1, %left : Bool
   cf.Exit %enough
 }
@@ -128,14 +130,15 @@ macro frame.RecursionBudget(%t: Thread)
 // links, the function and the arguments, which the macro sets
 extern frame.FrameExecInit(%c: NewFrame, %ce: Obj<Callee>)
   -> Unit
-  effects(writes(Frame.executable, Frame.globals, Frame.builtins))
+  effects(writes(Frame.executable, Frame.globals))
   borrows(c)
-  inits(Frame.executable, Frame.globals, Frame.builtins)
+  inits(Frame.executable, Frame.globals)
   c _PyRop_FrameExecInit as unit inline
   evidence(
     review: "P4. pycore_interpframe.h _PyFrame_InitializeExec and _PyFrame_CopyFreeVars, as"
             "_PyFrame_PushKnownUnchecked ran them; the entry's exec is the code's.",
-    contract: "Writes the new frame only; counts the code. No memory, no failure.");
+    contract: "Writes the new frame only; the code is borrowed from the function. No memory, no"
+              "failure.");
 
 // The child frame of an exact call (_INIT_CALL_PY_EXACT_ARGS): the
 // function and the arguments move to it (a temporary moves, a local is
@@ -144,9 +147,9 @@ extern frame.FrameExecInit(%c: NewFrame, %ce: Obj<Callee>)
 // queue.
 macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
-  effects(reads(Callee.nslots, Callee.first, Callee.operands),
+  effects(reads(Callee.nslots, Callee.first, Callee.operands, Frame.depth),
           writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
-                 Frame.globals, Frame.builtins))
+                 Frame.globals, Frame.depth))
   feedback(read(entry.callee))
   spends(fn, a)
   requires(obj.IsExact(fn, function), frame.Space(t, fb))
@@ -157,6 +160,10 @@ macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   %func = own.Take fn : O
   %c = frame.Allocate %t, %n : NewFrame
   obj.InitField %c, Frame.previous, %f
+  %depth = obj.LoadField %f, Frame.depth : I32
+  %deeper = arith.Add %depth, 1 : I64
+  %c_depth = arith.Add %deeper, 0 : I32
+  obj.InitField %c, Frame.depth, %c_depth
   obj.InitField %c, Frame.funcobj, %func
   obj.InitField %c, Frame.locals, 0
   obj.InitField %c, Frame.frame_obj, 0
@@ -234,9 +241,10 @@ macro obj.NoWeakrefs(%fn: B)
 // its parts
 macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
-  effects(reads(Callee.nslots, Callee.first, Callee.operands, Method.func, Method.self),
+  effects(reads(Callee.nslots, Callee.first, Callee.operands, Method.func, Method.self,
+                Frame.depth),
           writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
-                 Frame.globals, Frame.builtins),
+                 Frame.globals, Frame.depth),
           releases(nodrain))
   feedback(read(entry.callee))
   spends(fn, a)
@@ -254,6 +262,10 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
   %receiver = own.Dup %im_self : O
   %c = frame.Allocate %t, %n : NewFrame
   obj.InitField %c, Frame.previous, %f
+  %depth = obj.LoadField %f, Frame.depth : I32
+  %deeper = arith.Add %depth, 1 : I64
+  %c_depth = arith.Add %deeper, 0 : I32
+  obj.InitField %c, Frame.depth, %c_depth
   obj.InitField %c, Frame.funcobj, %func
   obj.InitField %c, Frame.locals, 0
   obj.InitField %c, Frame.frame_obj, 0
@@ -891,9 +903,10 @@ extern own.RetireFrame(%t: Thread, %d: DeadFrame)
               "for drain_finalizers."
               "Drains nothing: its closes queue finalizers for a later drain point.");
 
-// Whether no frame object sees the returning frame and it is not the
-// thread's last profiled frame; the other case, which retire_frame
-// handles, is cold.  Tested before the frame departs.
+// Whether the returning frame is not cold (no frame object sees it and it
+// borrows its code) and is not the thread's last profiled frame; the other
+// case, which retire_frame handles, is cold.  Tested before the frame
+// departs.
 extern frame.Unobserved(%t: Thread, %d: Frame)
   cases(plain(), cold observed())
   effects(reads)
@@ -987,7 +1000,7 @@ extern frame.LeaveActivation(%t: Thread, %f: Frame)
 
 // Arms
 
-arm py.Call.Exact split inlines
+arm py.Call.Exact split inlines in_place
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback(read(entry.func_version), read(entry.callee))
   exits(enter, miss)
@@ -997,8 +1010,6 @@ arm py.Call.Exact split inlines
 // tail-call.  A miss there goes to the generic arm in the evaluator, as
 // a copy's does.
 ^entry outline:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
@@ -1010,14 +1021,12 @@ arm py.Call.Exact split inlines
   frame.Enter %c resume py.Call.Returned
 }
 
-arm py.Call.BoundExact split inlines
+arm py.Call.BoundExact split inlines in_place
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback(read(entry.func_version), read(entry.callee))
   exits(enter, miss)
 {
 ^entry outline:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
@@ -1034,14 +1043,12 @@ arm py.Call.BoundExact split inlines
   frame.Enter %c resume py.Call.Returned
 }
 
-arm py.Call.Init split inlines
+arm py.Call.Init split inlines in_place
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.type_version))
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
@@ -1053,7 +1060,7 @@ arm py.Call.Init split inlines
   // The cleanup frame takes a unit of the budget before the __init__
   // frame's start takes its own: at the last unit the call deopts, so the
   // limit falls where the generic call puts it
-  %recursion_budget = frame.RecursionBudget %thread : Bool
+  %recursion_budget = frame.RecursionBudget %thread, %frame : Bool
   cf.Check %recursion_budget
   call.PushInit %thread, %frame, fn, args -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
@@ -1062,14 +1069,12 @@ arm py.Call.Init split inlines
   cf.Raise py.Call.Failed, %e
 }
 
-arm py.Call.Generator split
+arm py.Call.Generator split in_place
   effects(runs_python, allocates, raises, releases on (dst))
   feedback(read(entry.func_version), read(entry.callee))
   exits(next, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
@@ -1660,14 +1665,12 @@ macro fb.AdaptBeforeUseCallKw(%f: Fb<Call>, fn: Src, a: Args)
 
 // A function of the default call: the site's plan places the keywords, and
 // a call that the plan does not fit binds generally, as the old CALL_KW_PY did
-arm py.CallKw.Plan split inlines
+arm py.CallKw.Plan split inlines in_place
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.func_version), read(entry.plan))
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
@@ -1681,14 +1684,12 @@ arm py.CallKw.Plan split inlines
 // CALL_PY_GENERAL: a function whose arguments the exact arms do not take
 // (defaults, *args, **kwargs, keyword-only parameters), bound by the site's
 // plan; a call that the plan does not fit binds generally
-arm py.Call.PyGeneral split inlines
+arm py.Call.PyGeneral split inlines in_place
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.func_version), read(entry.plan))
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
@@ -1702,18 +1703,16 @@ arm py.Call.PyGeneral split inlines
 // CALL_PY_GENERAL of a generator function: the call creates the generator
 // from the site's plan; a call that the plan does not fit binds generally
 // (the vectorcall)
-arm py.Call.PlanGenerator split
+arm py.Call.PlanGenerator split in_place
   effects(runs_python, reads, writes, allocates, raises, switches_frame, releases on (dst))
   feedback(read(entry.func_version), read(entry.plan))
   exits(next, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
-  %recursion_budget = frame.RecursionBudget %thread : Bool
+  %recursion_budget = frame.RecursionBudget %thread, %frame : Bool
   cf.Check %recursion_budget
   %fn_v1 = frame.Use fn : B
   %plan_fits = call.PlanFits %thread, %frame, %fn_v1, args, %fb : Bool
@@ -1740,14 +1739,12 @@ arm py.Call.PlanGenerator split
 // does not take (a generator function, or arguments that need defaults, *args or
 // keyword-only parameters); the method is expanded, then the call pushes the
 // frame or, for a generator function, creates the generator
-arm py.Call.BoundGeneral split
+arm py.Call.BoundGeneral split in_place
   effects(runs_python, reads, writes, allocates, raises, switches_frame, releases on (dst))
   feedback(read(entry.func_version))
   exits(next, enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
@@ -2220,18 +2217,16 @@ arm py.Call.DescriptorNoargs split
 
 // A generator function of the default call: the call creates the generator
 // from the plan, and the call that the plan does not fit is the vectorcall's
-arm py.CallKw.Generator split
+arm py.CallKw.Generator split in_place
   effects(runs_python, reads, writes, allocates, raises, switches_frame, releases on (dst))
   feedback(read(entry.func_version), read(entry.plan))
   exits(next, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
-  %recursion_budget = frame.RecursionBudget %thread : Bool
+  %recursion_budget = frame.RecursionBudget %thread, %frame : Bool
   cf.Check %recursion_budget
   %fn_v1 = frame.Use fn : B
   %plan_fits = call.PlanFits %thread, %frame, %fn_v1, args, %fb : Bool
@@ -2256,14 +2251,12 @@ arm py.CallKw.Generator split
 
 // A bound method of a function of the default call, which has no self
 // operand: the generic binding of the expanded call
-arm py.CallKw.BoundMethod split
+arm py.CallKw.BoundMethod split in_place
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.func_version))
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
@@ -2512,14 +2505,12 @@ arm py.CallEx.Generic split
 }
 
 // A function with the standard vectorcall: the site's plan binds the tuple
-arm py.CallEx.Py split
+arm py.CallEx.Py split in_place
   effects(runs_python, allocates, raises, polls, switches_frame, releases on (dst))
   feedback(read(entry.func_version), read(entry.plan))
   exits(next, enter, raise, miss, redirect)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %py_callable_ex = call.PyCallableEx %fn_v : Bool
   cf.Check %py_callable_ex

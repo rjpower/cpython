@@ -162,7 +162,7 @@ PyAPI_FUNC(PyValue) _PyEval_value_binary_op(uint32_t oparg, PyValueBorrow lhs, P
 
 
 int _Py_CheckRecursiveCallPy(
-    PyThreadState *tstate);
+    PyThreadState *tstate, int depth);
 
 /* The value that a frame returns or yields to the entry frame lands in
  * entry.stack[0], slot 1 of the entry frame. */

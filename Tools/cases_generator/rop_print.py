@@ -532,7 +532,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         observes = ((" observes" if d.observes else "") + (" trailing" if d.trailing else "")
                     + (" gates" if d.gates else "")
                     + (f" chain({d.chain})" if d.chain else "")
-                    + (" inlines" if d.inlines else ""))
+                    + (" inlines" if d.inlines else "")
+                    + (" in_place" if d.in_place else ""))
         completion = "" if d.completion is None else f" completion({PY}{d.completion})"
         fam = sigs.families.get(d.family)
         params = (fam.params if fam is not None else ()) + element_params(d)

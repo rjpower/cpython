@@ -203,6 +203,42 @@ class PropertyTests(unittest.TestCase):
         self.assertNotIn("GetAttr.Property", word_names(f.__code__))
         self.assertEqual(f(Hooked(2)), 2)
 
+    def test_the_generic_arm_on_a_type_that_gains_a_getattr_hook(self):
+        class Late(WithProperty):
+            pass
+
+        def f(o):
+            return o.value
+        force(f, "LOAD_ATTR", "GetAttr.Generic")
+        for _ in range(3):
+            self.assertEqual(f(Late(6)), 6)
+        Late.__getattr__ = lambda self, name: "hook " + name
+        for _ in range(3):
+            self.assertEqual(f(Late(7)), 7)
+
+        def g(o):
+            return o.missing
+        force(g, "LOAD_ATTR", "GetAttr.Generic")
+        for _ in range(3):
+            self.assertEqual(g(Late()), "hook missing")
+        del Late.__getattr__
+        with self.assertRaises(AttributeError):
+            g(Late())
+
+        # A getter that raises AttributeError reaches the hook
+        class Failing:
+            @property
+            def value(self):
+                raise AttributeError("getter")
+
+            def __getattr__(self, name):
+                return "hook " + name
+
+        h = lambda o: o.value
+        force(h, "LOAD_ATTR", "GetAttr.Generic")
+        for _ in range(3):
+            self.assertEqual(h(Failing()), "hook value")
+
 
 class Overridden:
     def __getattribute__(self, name):

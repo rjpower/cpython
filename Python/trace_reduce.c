@@ -445,7 +445,7 @@ _PyTraceReduce_PrepareWord(compiler *c)
 }
 
 /* An inlined callee's Start word: the header that follows from its code,
- * which the trace's push left (frame.StartImage).  The start's test of the
+ * which the trace's push left (frame.InitImage).  The start's test of the
  * entry RESUME is the trace's: the RESUME that the log shows next, if any,
  * is the callee's poll.  Its entry RESUME, or the first word of a
  * generator's frame that it enters: its poll.  Its instrumentation test is
@@ -459,7 +459,7 @@ _PyTraceReduce_CalleeStart(compiler *c)
     if (_PyRop_Arms[c->w.entry->arm - ROP_FIRST_HANDLER].family == ROP_FAMILY_Start) {
         /* The guard's exit resumes the frame at its Start word, which the
          * interpreter runs: the header is written after it */
-        emit_node(c, _PyTraceB_frame_StartImage(c->act.frame), _PyTRACE_REP_NONE,
+        emit_node(c, _PyTraceB_frame_InitImage(c->act.frame), _PyTRACE_REP_NONE,
                   _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         return failed(c) ? -1 : 0;
     }

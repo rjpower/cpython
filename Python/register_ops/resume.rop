@@ -199,7 +199,7 @@ arm py.Resume.Observed split observes gates
 // code's first instruction's.  A frame that an arm links and enters
 // (frame.Enter) runs it first: the caller wrote the frame's links, its
 // function, its code, its globals and its words, and the start writes the
-// rest of the header, which follows from the code (frame.StartImage).  A frame at word
+// rest of the header, which follows from the code (frame.InitImage).  A frame at word
 // 0 is unstarted; one that C builds whole (_PyFrame_Initialize: the C
 // entry, a generator, a frame object) starts past it.
 //
@@ -208,8 +208,8 @@ arm py.Resume.Observed split observes gates
 // (_Py_set_eval_breaker_bit): one compare for the limit and the poll.  The
 // slow path raises RecursionError or goes on at the entry RESUME, which
 // polls.  The arm on word 0 says whether the code's instrumentation is
-// current and the code unobserved (_Py_SetStartWord, Python/
-// instrumentation.c): Start.Frame then goes on past the entry RESUME, its
+// current and the code unobserved (_PyIR_SetStartWord,
+// Python/ir.c): Start.Frame then goes on past the entry RESUME, its
 // entry, when that word is a Resume.Poll; Start.Resume always runs it, which
 // instruments the code or moves the frame to the observing evaluator.  A
 // change of the instrumentation version sets every code's word 0 to
@@ -221,15 +221,17 @@ point py.Start.Failed(current, site, pending) keep() spent() defs();
 
 // The header fields of a frame at its Start word that follow from its code:
 // the return fields, the constant image and the free variables.  The caller
-// wrote the rest.
-extern frame.StartImage(%f: Frame)
+// wrote the rest.  Every tier's start writes the image with this statement,
+// and so do materialization (_PyFrame_Materialize) and the C entry
+// (_PyFrame_InitEntry).
+extern frame.InitImage(%f: Frame)
   -> Unit
   effects(writes(Frame.return_slot, Frame.return_pc, Frame.disturbed, Frame.slots))
   inits(Frame.return_slot, Frame.return_pc, Frame.disturbed, Frame.slots)
-  c _PyRop_StartImage as unit inline
+  c _PyRop_frame_InitImage as unit inline
   evidence(
-    review: "P4. pycore_interpframe.h _PyFrame_InitImage and _PyFrame_CopyFreeVars, which"
-            "_PyFrame_InitializeExec ran in the caller before; the exec is the frame's words'.",
+    review: "P4. pycore_interpframe.h _PyFrame_InitImage and _PyFrame_CopyFreeVars; the"
+            "exec is the frame's words'.",
     contract: "Writes the frame's header and its constant and free-variable slots only. No"
               "memory, no failure.");
 
@@ -278,7 +280,7 @@ arm py.Start.Frame inline
   exits(next, jump, unwind)
 {
 ^entry:
-  frame.StartImage %frame : Unit
+  frame.InitImage %frame : Unit
   %fast = frame.StartFast %thread, %frame : Bool
   cf.Branch %fast -> ^Fast, cold ^Slow
 ^Fast:
@@ -303,7 +305,7 @@ arm py.Start.Resume split
   exits(next, unwind)
 {
 ^entry:
-  frame.StartImage %frame : Unit
+  frame.InitImage %frame : Unit
   %fast = frame.StartFast %thread, %frame : Bool
   cf.Branch %fast -> ^Resume, cold ^Slow
 ^Slow:

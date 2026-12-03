@@ -367,7 +367,7 @@ typedef enum {
     _PyTRACE_OP_frame_InstrumentIfStale,
     _PyTRACE_OP_frame_ObserveIfStale,
     _PyTRACE_OP_frame_ResumeEvent,
-    _PyTRACE_OP_frame_StartImage,
+    _PyTRACE_OP_frame_InitImage,
     _PyTRACE_OP_frame_StartSlow,
     _PyTRACE_OP_frame_StartEntry,
     _PyTRACE_OP_obj_GetAwaitable,

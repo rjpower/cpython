@@ -1044,7 +1044,7 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * RESUME, the word at resume: a Resume.Poll.  The start's depth compare
  * (frame.StartFast) has seen nothing pending, and the Start.Frame arm on
  * word 0 says that the code's instrumentation is current and the code is not
- * observed (_Py_SetStartWord).  The observing evaluator never skips. */
+ * observed (_PyIR_SetStartWord).  The observing evaluator never skips. */
 static inline bool
 _PyRop_StartEntry(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   _PyInstr *resume)
@@ -1096,12 +1096,8 @@ _PyRop_StartSlow(PyThreadState *tstate, _PyInterpreterFrame *frame)
  * enters a frame runs it in place (DISPATCH_INLINED); the start_frame label
  * runs it for the C entry (Python/ceval_labels.h). */
 #ifdef Py_DEBUG
-/* A pushed frame's Start word sets it (_PyRop_StartImage) */
 #  define IR_START_FRAME_LLTRACE() \
     do { \
-        if (_PyIR_IsStartWord(*frame->instr_ptr)) { \
-            break; \
-        } \
         int lltrace = maybe_lltrace_resume_frame(frame, GLOBALS()); \
         if (lltrace < 0) { \
             PROCESS_ERROR_AT(EXIT, 0, frame->instr_ptr); \

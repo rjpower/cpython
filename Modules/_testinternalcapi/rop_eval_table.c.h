@@ -4111,7 +4111,7 @@ static int rop_leaf_326(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_327(const uint64_t *in, uint64_t *out)
 {
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.StartImage", _PyRop_StartImage((_PyInterpreterFrame *)(uintptr_t)in[0]));
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.InitImage", _PyRop_frame_InitImage((_PyInterpreterFrame *)(uintptr_t)in[0]));
     if (1) {
         return 0;
     }
@@ -5096,7 +5096,7 @@ static const _RopLeaf rop_leaves[] = {
     {"frame.InstrumentIfStale", rop_leaf_324, 3},
     {"frame.ObserveIfStale", rop_leaf_325, 3},
     {"frame.ResumeEvent", rop_leaf_326, 4},
-    {"frame.StartImage", rop_leaf_327, 1},
+    {"frame.InitImage", rop_leaf_327, 1},
     {"frame.StartSlow", rop_leaf_328, 2},
     {"frame.StartEntry", rop_leaf_329, 3},
     {"obj.GetAwaitable", rop_leaf_330, 2},

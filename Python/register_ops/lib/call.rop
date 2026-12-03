@@ -80,7 +80,7 @@ extern arith.BinaryAfterFirst(%op: Enum<Numeric>, %a: B, %b: B)
 // operand in its first two slots
 extern frame.PushBinary(%t: Thread, %f: Frame, %fb: Fb<Binary>, %a: B, %b: B)
   -> NewFrame
-  effects(reads, writes(Frame.*, Thread.*))
+  effects(reads, writes(Thread.datastack_top, Thread.datastack_limit))
   feedback(read(entry.method))
   c _PyRop_PushBinary as pointer
   evidence(
@@ -88,7 +88,8 @@ extern frame.PushBinary(%t: Thread, %f: Frame, %fb: Fb<Binary>, %a: B, %b: B)
             "stay in the caller's homes, counted into the new frame.",
     contract: "Infallible after the guards (obj.BinaryMethodApplies). Takes a count of each operand"
               "and of the function. Drains nothing."
-              "Writes: the new frame and the thread's arena (_PyRop_PushBinary, _PyFrame_PushUnchecked).");
+              "Writes: the thread's arena and the new frame, which no earlier value points into; no home"
+              "of the caller (_PyRop_PushBinary, _PyFrame_PushUnchecked).");
 
 // The guards of the PyMethod arms: no PEP 523 hook, a unit of the recursion
 // budget, the operand types and the dunder as the entry has them, and a

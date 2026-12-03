@@ -20,22 +20,128 @@
    - a row whose writes are all of the virtual frame it is passed
      (writes_through) and are all derived (frame.PushHead, frame.InitImage)
      is dropped;
-   - a load of a field folds by its derivation.
-   Any other use of a virtual frame refuses the trace.
+   - a load of a field folds by its derivation, and one of the thread's
+     arena top (`arena`) counts the virtual frames' sizes, so that the
+     frame.Space guard of a push tests room for the whole chain;
+   - a row of cases that declares `virtual(case)` (frame.Unobserved) takes
+     that case on a virtual frame;
+   - the retiring row of a return (its dead_frame operand) is the frame
+     model's virtual retirement (trace_state.c).
+   Any other use of a virtual frame is an escape.
 
-   Placement: the levels materialize, outermost first, before the first
-   word of the callee's body (after its start and its entry poll, whose
-   snapshot is virtual).  frame.Materialize builds the frame, the trace
-   writes the caller's links after it, and the innermost frame becomes
-   current. */
+   Placement (the registry's vframe bit): the levels materialize, outermost
+   first, before the first row that escapes: a row of class PYTHON, DRAINS
+   or FRAME (_PyTraceState_BeforeCall), a row that takes a virtual frame
+   that no rule above folds, and a read of a free variable, which the image
+   copies from the closure.  own.Close, the IR's release, is DRAINS but
+   needs no frame: its deallocations run C only and queue their
+   finalizers.  frame.Materialize builds the frame, the trace writes the
+   caller's links after it, and the innermost frame becomes current.  With
+   the bit off, every level materializes before its callee's first word
+   (after its start and entry poll). */
 
 #include "Python.h"
 #include "pycore_ceval.h"         // _PyEval_StaticWords
+#include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject
 #include "pycore_trace.h"         // _Py_TRACE_RECORDING
 
 #if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
 
 #include "trace_build.h"
+
+int
+_PyTraceVFrame_On(void)
+{
+    return (_PyTraceOpt_Passes() & _PyTRACE_PASS_VFRAME) != 0;
+}
+
+/* The level whose marker r is */
+static int
+vframe_level(_PyTraceRef r)
+{
+    return (int)(r - VFRAME(0));
+}
+
+static int
+any_virtual(compiler *c)
+{
+    /* The real frames are a prefix of the stack */
+    return c->act.depth > 0 && _PyTraceState_Virtual(c, c->act.depth);
+}
+
+/* Every virtual level, outermost first, then the innermost frame current */
+int
+_PyTraceVFrame_Materialize(compiler *c)
+{
+    if (!any_virtual(c)) {
+        return 0;
+    }
+    for (int d = 1; d <= c->act.depth; d++) {
+        if (_PyTraceState_Virtual(c, d) && _PyTraceState_MaterializeLevel(c, d) < 0) {
+            return -1;
+        }
+    }
+    emit_node(c, _PyTraceB_obj_StoreField(c->thread, _PyTRACE_NO_REF, c->act.frame,
+                                          _PyTRACE_FIELD_Thread_current_frame, 0),
+              _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    return failed(c) ? -1 : 0;
+}
+
+/* The materialization, and args name the frames instead of the markers */
+static int
+escape(compiler *c, _PyTraceRef *args, int n)
+{
+    if (_PyTraceVFrame_Materialize(c) < 0) {
+        return -1;
+    }
+    for (int i = 0; i < n; i++) {
+        if (!is_vframe(args[i])) {
+            continue;
+        }
+        if (vframe_level(args[i]) > c->act.depth) {
+            /* The push in progress, which is no level yet */
+            return refuse(c, "a row takes the frame of a virtual push");
+        }
+        args[i] = _PyTraceState_LevelFrame(c, vframe_level(args[i]));
+    }
+    return 0;
+}
+
+static int
+takes_virtual(_PyTraceRef *args, int n)
+{
+    for (int i = 0; i < n; i++) {
+        if (is_vframe(args[i])) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int
+_PyTraceVFrame_Escape(compiler *c, int op, _PyTraceRef *args, int n)
+{
+    if (!any_virtual(c)) {
+        return 0;
+    }
+    int r = _PyTrace_Ops[op].reentry;
+    if (r == _PyTRACE_REENTRY_NONE && !takes_virtual(args, n)) {
+        return 0;
+    }
+    return escape(c, args, n);
+}
+
+int
+_PyTraceVFrame_Cases(compiler *c, int op, _PyTraceRef *args, int n)
+{
+    if (!takes_virtual(args, n)) {
+        return 0;
+    }
+    if (_PyTrace_Ops[op].virtual_case) {
+        return _PyTrace_Ops[op].virtual_case;
+    }
+    return escape(c, args, n);
+}
 
 static int
 derived(uint8_t derive)
@@ -59,76 +165,117 @@ _PyTraceVFrame_Derived(int op, int arg)
     return 1;
 }
 
-/* The level whose marker r is */
-static int
-vframe_level(_PyTraceRef r)
+static _PyTraceRef
+load(compiler *c, _PyTraceRef obj, int field, uint8_t rep)
 {
-    return (int)(r - VFRAME(0));
+    return emit_node(c, _PyTraceB_obj_LoadField(obj, _PyTRACE_NO_REF, field, 0), rep,
+                     _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
 }
 
-/* A load of field from virtual frame obj, by its derivation */
-static int
-load_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef obj, _PyTraceRef *r)
+_PyTraceRef
+_PyTraceVFrame_Depth(compiler *c, int d)
 {
-    int field = op->aux;
-    int d = vframe_level(obj);
-    const _PyTraceFieldInfo *f = &_PyTrace_Fields[field];
-    if (d != c->act.depth) {
-        return refuse(c, "a load of %s of a virtual frame that is not the innermost", f->name);
+    int real = d;
+    while (_PyTraceState_Virtual(c, real)) {
+        real--;
     }
+    _PyTraceRef depth = load(c, _PyTraceState_LevelFrame(c, real), _PyTRACE_FIELD_Frame_depth,
+                             _PyTRACE_REP_I64);
+    if (real == d) {
+        return depth;
+    }
+    return emit_node(c, _PyTraceB_arith_Add(depth, konst(c, _PyTRACE_REP_I64, d - real)),
+                     _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+}
+
+/* The level's function as its object */
+static _PyTraceRef
+function_object(compiler *c, int d)
+{
+    return emit_node(c, _PyTraceB_val_AsObject(_PyTraceState_LevelFunction(c, d)),
+                     _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+}
+
+/* A load of field from virtual frame args[0], by its derivation: 1 with *r
+ * set, 0 after an escape (no derivation) */
+static int
+load_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, _PyTraceRef *r)
+{
+    int d = vframe_level(args[0]);
+    const _PyTraceFieldInfo *f = &_PyTrace_Fields[op->aux];
     switch (f->derive) {
         case _PyTRACE_DERIVE_CALLER:
             *r = _PyTraceState_LevelFrame(c, d - 1);
             break;
         case _PyTRACE_DERIVE_CODE:
-            *r = konst(c, op->rep, (int64_t)(uintptr_t)c->act.code);
+            *r = konst(c, op->rep, (int64_t)(uintptr_t)_PyTraceState_LevelCode(c, d));
             break;
         case _PyTRACE_DERIVE_ZERO:
             *r = konst(c, op->rep, 0);
             break;
-        case _PyTRACE_DERIVE_DEPTH: {
-            _PyTraceRef caller = _PyTraceState_LevelFrame(c, d - 1);
-            _PyTraceRef depth = emit_node(
-                c, _PyTraceB_obj_LoadField(caller, _PyTRACE_NO_REF, _PyTRACE_FIELD_Frame_depth,
-                                           0),
-                _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-            *r = emit_node(c, _PyTraceB_arith_Add(depth, konst(c, _PyTRACE_REP_I64, 1)),
-                           _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                           _PyTRACE_NO_SNAP);
+        case _PyTRACE_DERIVE_DEPTH:
+            *r = _PyTraceVFrame_Depth(c, d);
             break;
-        }
+        case _PyTRACE_DERIVE_FUNCTION:
+            *r = function_object(c, d);
+            break;
+        case _PyTRACE_DERIVE_VIA:
+            *r = load(c, function_object(c, d), f->derive_via, op->rep);
+            break;
         default:
-            return refuse(c, "a load of %s of a virtual frame", f->name);
+            return escape(c, args, 1);
     }
     return failed(c) ? -1 : 1;
 }
 
-/* A store of field to obj, or of value: the push's header and the enter's
- * links when the frame is virtual */
+/* A load of the thread's arena top while levels are virtual: the top their
+ * materialization would leave, the sum of their frames' sizes higher (a
+ * frame takes its slots above the top and its header below the limit) */
 static int
-store_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef obj, _PyTraceRef value)
+arena_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, _PyTraceRef *r)
 {
+    int64_t bytes = 0;
+    for (int d = 1; d <= c->act.depth; d++) {
+        if (_PyTraceState_Virtual(c, d)) {
+            bytes += (int64_t)(_PyFrame_NumSlotsForCodeObject(_PyTraceState_LevelCode(c, d)) +
+                               FRAME_SPECIALS_SIZE) * (int64_t)sizeof(PyValue);
+        }
+    }
+    _PyTraceRef top = load(c, args[0], op->aux, op->rep);
+    *r = emit_node(c, _PyTraceB_arith_Add(top, konst(c, op->rep, bytes)), op->rep,
+                   _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    return failed(c) ? -1 : 1;
+}
+
+/* A store of field to obj: the push's header, which the materialization
+ * derives; a link of a virtual push or of a virtual level (the enter's,
+ * frame.Depart's), which the materialization writes */
+static int
+store_rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
+{
+    _PyTraceRef obj = args[0], value = args[n - 1];
     const _PyTraceFieldInfo *f = &_PyTrace_Fields[op->aux];
     _PyTraceRef push = _PyTraceState_PushFrame(c);
-    int linking = is_vframe(push) && obj == c->act.frame;
-    if (!is_vframe(obj) && !is_vframe(value) && !(linking && f->derive == _PyTRACE_DERIVE_LINK)) {
+    if (is_vframe(obj) && obj == push) {
+        switch (f->derive) {
+            case _PyTRACE_DERIVE_HOMES:
+                /* An argument: the frame model's (_PyTraceState_FrameRule) */
+                return 0;
+            case _PyTRACE_DERIVE_FUNCTION:
+                return _PyTraceState_PushFunction(c, value) < 0 ? -1 : 1;
+        }
+        if (!derived(f->derive)) {
+            return refuse(c, "a store of %s to a virtual frame's push", f->name);
+        }
+        return 1;
+    }
+    if (f->derive == _PyTRACE_DERIVE_LINK && (is_vframe(push) || is_vframe(c->act.frame))) {
+        return 1;
+    }
+    if (!is_vframe(obj) && !is_vframe(value)) {
         return 0;
     }
-    if (is_vframe(obj) && f->derive == _PyTRACE_DERIVE_HOMES && obj == push) {
-        /* An argument: the frame model's (_PyTraceState_FrameRule) */
-        return 0;
-    }
-    if (is_vframe(obj) && f->derive == _PyTRACE_DERIVE_FUNCTION && obj == push) {
-        return _PyTraceState_PushFunction(c, value) < 0 ? -1 : 1;
-    }
-    if (is_vframe(value) ? f->derive != _PyTRACE_DERIVE_LINK
-                         : !derived(f->derive) || f->derive == _PyTRACE_DERIVE_HOMES ||
-                           f->derive == _PyTRACE_DERIVE_FUNCTION) {
-        return refuse(c, "a store of %s %s a virtual frame", f->name,
-                      is_vframe(value) ? "of" : "to");
-    }
-    /* The materialization writes it */
-    return 1;
+    return escape(c, args, n);
 }
 
 int
@@ -141,51 +288,45 @@ _PyTraceVFrame_Rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int
         return 1;
     }
     if (is_field_op(op->op)) {
-        if (op->op == _PyTRACE_OP_obj_LoadField) {
-            return is_vframe(args[0]) ? load_rule(c, op, args[0], r) : 0;
+        if (c->w.returned && args[0] == c->act.frame) {
+            /* The deliver's reads of the caller's links and its write of
+             * the result's home: the frame model's, virtual caller or not */
+            return 0;
         }
-        return store_rule(c, op, args[0], args[n - 1]);
+        if (op->op != _PyTRACE_OP_obj_LoadField) {
+            return store_rule(c, op, args, n);
+        }
+        if (is_vframe(args[0])) {
+            return load_rule(c, op, args, r);
+        }
+        if (_PyTrace_Fields[op->aux].derive == _PyTRACE_DERIVE_ARENA && any_virtual(c)) {
+            return arena_rule(c, op, args, r);
+        }
+        return 0;
+    }
+    int dead = _PyTrace_Ops[op->op].dead_frame;
+    if (dead && is_vframe(args[dead - 1])) {
+        /* The frame model's virtual retirement (retire_level) */
+        return 0;
     }
     for (int i = 0; i < n; i++) {
-        if (!is_vframe(args[i])) {
-            continue;
+        if (is_vframe(args[i])) {
+            if (_PyTraceVFrame_Derived(op->op, i + 1)) {
+                return 1;
+            }
+            return escape(c, args, n) < 0 ? -1 : 0;
         }
-        if (_PyTraceVFrame_Derived(op->op, i + 1)) {
-            return 1;
-        }
-        return refuse(c, "%s takes a virtual frame", _PyTrace_Ops[op->op].name);
     }
     return 0;
-}
-
-/* Every virtual level, outermost first, then the innermost frame current */
-static int
-materialize(compiler *c)
-{
-    int any = 0;
-    for (int d = 1; d <= c->act.depth; d++) {
-        if (_PyTraceState_Virtual(c, d)) {
-            if (_PyTraceState_MaterializeLevel(c, d) < 0) {
-                return -1;
-            }
-            any = 1;
-        }
-    }
-    if (any) {
-        emit_node(c, _PyTraceB_obj_StoreField(c->thread, _PyTRACE_NO_REF, c->act.frame,
-                                              _PyTRACE_FIELD_Thread_current_frame, 0),
-                  _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    }
-    return failed(c) ? -1 : 0;
 }
 
 int
 _PyTraceVFrame_BeforeWord(compiler *c)
 {
-    if (c->act.depth == 0 || !_PyTraceState_Virtual(c, c->act.depth)) {
+    if (_PyTraceVFrame_On()) {
         return 0;
     }
-    return materialize(c);
+    return _PyTraceVFrame_Materialize(c);
 }
 
 #endif

@@ -69,6 +69,10 @@ struct frame_state {
      * its header takes */
     int push_virtual;
     _PyTraceRef push_func;
+    /* The owners of a virtual level that the word's return retired, which
+     * the deliver closes once the caller's home has the result */
+    _PyTraceRef retired[MAX_PENDING];
+    int nretired;
     _PyTraceRef recursion_left;
     /* The walk's enters so far, and the logical frame of each enter of the
      * peeled iteration, which the loop's same enter shares */
@@ -218,6 +222,11 @@ _PyTraceState_SetHome(compiler *c, int slot, _PyTraceRef r)
 _PyTraceRef
 _PyTraceState_LoadHome(compiler *c, int slot, int tag, int owned, uint32_t word)
 {
+    /* A virtual frame's slot that the image fills from the function (a free
+     * variable) is read from the frame: it materializes */
+    if (is_vframe(c->act.frame) && _PyTraceVFrame_Materialize(c) < 0) {
+        return _PyTRACE_NO_REF;
+    }
     _PyTraceRef r = emit_node(c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
                                                          _PyTRACE_FIELD_Frame_slots, slot),
                               _PyTRACE_REP_WORD,
@@ -438,6 +447,11 @@ _PyTraceState_Snapshot(compiler *c, _PyTraceSnapKind kind, uint32_t word)
 static int
 flush(compiler *c, int window)
 {
+    if (is_vframe(c->act.frame)) {
+        /* The escape before the row materialized the levels
+         * (_PyTraceVFrame_Escape) */
+        return refuse(c, "a flush into a virtual frame");
+    }
     int stores = 0;
     for (int d = 0; d <= c->act.depth; d++) {
         const level *l = &c->fs->lv[d];
@@ -481,8 +495,11 @@ flush(compiler *c, int window)
 
 /* What op's class needs before the call */
 int
-_PyTraceState_BeforeCall(compiler *c, int op)
+_PyTraceState_BeforeCall(compiler *c, int op, _PyTraceRef *args, int n)
 {
+    if (_PyTraceVFrame_Escape(c, op, args, n) < 0) {
+        return -1;
+    }
     int r = _PyTrace_Ops[op].reentry;
     if (c->w.returned && r != _PyTRACE_REENTRY_NONE) {
         /* After an inlined return the snapshots resume the caller at the
@@ -642,6 +659,18 @@ _PyTraceState_LevelFrame(compiler *c, int d)
     return c->fs->lv[d].frame;
 }
 
+PyCodeObject *
+_PyTraceState_LevelCode(compiler *c, int d)
+{
+    return c->fs->lv[d].code;
+}
+
+_PyTraceRef
+_PyTraceState_LevelFunction(compiler *c, int d)
+{
+    return c->fs->lv[d].func;
+}
+
 /* Level d's frame in memory (frame.Materialize), its caller's, which is
  * real, linked to it: the caller waits at its call word, its result goes to
  * the return slot and it goes on at the word after the call, or at the
@@ -716,6 +745,38 @@ _PyTraceState_Budget(compiler *c, _PyTraceRef left)
     c->fs->recursion_left = left;
 }
 
+/* The return of a virtual level: its owners, the homes it owns and its
+ * function, close as the retiring row would close them in its frame, once
+ * the deliver put the result in the caller's home (the trace has no
+ * snapshot of the callee after its retirement), and the level pops.  No
+ * flush, no frame, no unlink: the level never was the thread's frame. */
+static int
+retire_virtual(compiler *c)
+{
+    level *l = TOP(c);
+    struct frame_state *fs = c->fs;
+    fs->nretired = 0;
+    for (int i = 0; i <= l->ndirty; i++) {
+        _PyTraceRef v = i < l->ndirty ? l->home[l->dirty_list[i]] : l->func;
+        assert(i == l->ndirty || l->dirty[l->dirty_list[i]] == HOME_DIRTY);
+        if (v == _PyTRACE_NO_REF || c->ir->ins[v].rep != _PyTRACE_REP_WORD ||
+            c->ir->ins[v].own != _PyTRACE_OWN_OWNED || uncounted(c, v)) {
+            continue;
+        }
+        if (fs->nretired == MAX_PENDING) {
+            return refuse(c, "a virtual frame of more than %d owners", MAX_PENDING);
+        }
+        fs->retired[fs->nretired++] = v;
+        pending_add(c, v);
+    }
+    c->act.depth--;
+    sync_act(c);
+    c->w.returned = 1;
+    c->w.published = 1;
+    c->w.effect = 1;
+    return failed(c) ? -1 : 0;
+}
+
 /* A row that retires a frame (its dead_frame operand): the innermost
  * inlined level's.  The callee's homes go to its slots, where the row
  * closes them, then it pops the frame and the level */
@@ -726,9 +787,6 @@ retire_level(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
     if (c->act.depth == 0 || args[info->dead_frame - 1] != c->act.frame) {
         return refuse(c, "a return from a frame the trace did not push");
     }
-    if (TOP(c)->virt) {
-        return refuse(c, "a return of a virtual level");
-    }
     if (info->reentry != _PyTRACE_REENTRY_NONE) {
         /* It runs Python or tests the queue inside the return, where no
          * snapshot may sit (jit.md 6.5): a retirement queues, and its arm
@@ -737,6 +795,9 @@ retire_level(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
     }
     if (c->w.npending > 1) {
         return refuse(c, "%d owners held at an inlined frame's retirement", c->w.npending);
+    }
+    if (TOP(c)->virt) {
+        return retire_virtual(c);
     }
     /* The row closes the frame's slots, which hold its homes after a frame
      * flush; the callers' homes stay dirty */
@@ -850,6 +911,13 @@ _PyTraceState_FrameRule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args,
         pending_add(c, old);
         _PyTraceState_SetHome(c, slot, v);
         *r = old;
+        /* A virtual callee's owners, which its retirement left to close */
+        for (int i = 0; i < c->fs->nretired; i++) {
+            if (_PyTraceExpand_CloseOwner(c, c->fs->retired[i]) < 0) {
+                return -1;
+            }
+        }
+        c->fs->nretired = 0;
         return failed(c) ? -1 : 1;
     }
     if ((op->op == _PyTRACE_OP_obj_InitField || op->op == _PyTRACE_OP_obj_StoreField) &&

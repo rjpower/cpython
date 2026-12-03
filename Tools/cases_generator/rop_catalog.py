@@ -185,8 +185,9 @@ class Derive(enum.Enum):
     code; `function`: the level's function; `via`: a field of the function
     (`virtual(via(Function.f))`); `zero`: 0 or NULL; `homes`: the level's
     homes; `link`: written when the frame materializes (the caller's links,
-    the thread's frame); `escape`: no derivation: a read materializes the
-    frame first."""
+    the thread's frame); `arena`: the thread's arena top, which counts the
+    virtual frames' sizes, the room their materialization takes; `escape`:
+    no derivation: a read materializes the frame first."""
     caller = "caller"
     depth = "depth"
     code = "code"
@@ -195,6 +196,7 @@ class Derive(enum.Enum):
     zero = "zero"
     homes = "homes"
     link = "link"
+    arena = "arena"
     escape = "escape"
 
 

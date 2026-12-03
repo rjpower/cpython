@@ -593,6 +593,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         lines[-1] += " decides"
     if d.commutative:
         lines.append("  commutative")
+    if d.virtual_case is not None:
+        lines.append(f"  virtual({d.virtual_case})")
     if d.c is None:
         return lines + ["  pending;"]
     lines.append(f"  c {d.c.symbol} as {d.c.convention}" + (" inline" if d.c.inline else ""))

@@ -326,14 +326,15 @@ def check_derive(layouts: Layouts, name: str, f: LayoutField,
                  report: Callable[[SrcSpan, str, str], None]) -> None:
     """`virtual(...)`: how a Frame field derives for a virtual frame (a field
     without one is an escape); elsewhere only `link`, a field a frame's
-    enter writes; `via` names a field of a Function"""
+    enter writes, or `arena`, the thread's arena top; `via` names a field of
+    a Function"""
     where = f"field {name}.{f.name}"
     if f.derive is None:
         # A Frame field without one is an escape: a read of it materializes
         return
-    if name != FRAME_LAYOUT and f.derive is not Derive.link:
+    if name != FRAME_LAYOUT and f.derive not in (Derive.link, Derive.arena):
         report(f.span, name, f"{where}: virtual({f.derive.value}) is of a frame field; "
-               "another layout's field is only a link")
+               "another layout's field is only a link or the arena")
     if f.derive is Derive.via:
         lay, _, field = (f.derive_via or "").partition(".")
         target = layouts.by_name.get(lay)

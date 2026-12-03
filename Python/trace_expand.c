@@ -373,6 +373,9 @@ arg_ref(compiler *c, const _PyTraceTplArg *a, uint8_t rep)
                 (void)refuse(c, "a retiring leaf's home");
                 return _PyTRACE_NO_REF;
             }
+            if (is_vframe(c->act.frame) && _PyTraceVFrame_Materialize(c) < 0) {
+                return _PyTRACE_NO_REF;
+            }
             _PyTraceRef base = emit_node(
                 c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF, _PyTRACE_FIELD_Frame_slots, -1),
                 _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
@@ -889,6 +892,12 @@ close_owner(compiler *c, _PyTraceRef r)
     return failed(c) ? -1 : 0;
 }
 
+int
+_PyTraceExpand_CloseOwner(compiler *c, _PyTraceRef r)
+{
+    return close_owner(c, r);
+}
+
 /* ---- Calls ------------------------------------------------------------
 
    What a call needs before it is the frame model's
@@ -1320,8 +1329,9 @@ release_callable(compiler *c)
         return 0;
     }
     int slot = (int)IR_B(w);
+    _PyTraceRef frame = c->act.frame;
     if (_PyTraceState_ReadSlot(c, slot, 0) == _PyTRACE_NO_REF ||
-        _PyTraceState_BeforeCall(c, _PyTRACE_OP_own_ReleaseCallable) < 0) {
+        _PyTraceState_BeforeCall(c, _PyTRACE_OP_own_ReleaseCallable, &frame, 1) < 0) {
         return -1;
     }
     _PyTraceRef base = emit_node(c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
@@ -1450,7 +1460,7 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
             return -1;
         }
         else {
-            if (_PyTraceState_BeforeCall(c, op->op) < 0) {
+            if (_PyTraceState_BeforeCall(c, op->op, args, n) < 0) {
                 return -1;
             }
             _PyTraceRef keeper;
@@ -1518,7 +1528,7 @@ expand_view(compiler *c, const _PyTraceTplOp *op)
     if (r == _PyTRACE_NO_REF) {
         return -1;
     }
-    if (op->rep == _PyTRACE_REP_PTR && c->ir->ins[r].rep == _PyTRACE_REP_WORD) {
+    if (!is_vframe(r) && op->rep == _PyTRACE_REP_PTR && c->ir->ins[r].rep == _PyTRACE_REP_WORD) {
         /* A layout's view of an object's word is its pointer */
         int pos = root_of(c, r);
         r = emit_node(c, _PyTraceB_val_AsObject(r), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
@@ -1923,13 +1933,22 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
     _PyTraceRef args[_PyTRACE_MAX_ARGS + 1];
     int64_t imm, index, value;
     int n = op_args(c, op, args, &imm);
-    if (n < 0 || require(c, op->op, args, n) < 0) {
+    int vcase = n < 0 ? -1 : _PyTraceVFrame_Cases(c, op->op, args, n);
+    if (vcase < 0 || require(c, op->op, args, n) < 0) {
         return -1;
     }
     const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
     _PyTraceRef payload = _PyTRACE_NO_REF;
     int chosen;
-    if (_PyTraceEmit_FoldCases(c->em, op->op, args, n, &index, &value)) {
+    if (vcase > 0) {
+        /* The case it declares for a virtual frame, which it takes there */
+        chosen = vcase - 1;
+        if (chosen >= op->flags) {
+            return refuse(c, "%s's virtual case %d is not a case of the template", info->name,
+                          chosen);
+        }
+    }
+    else if (_PyTraceEmit_FoldCases(c->em, op->op, args, n, &index, &value)) {
         chosen = (int)index;
         if (chosen < 0 || chosen >= op->flags) {
             return refuse(c, "%s folds to case %d", info->name, chosen);
@@ -1963,7 +1982,7 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
             return refuse(c, "a post-action case not taken of %s, which is not a call",
                           info->name);
         }
-        if (_PyTraceState_BeforeCall(c, op->op) < 0) {
+        if (_PyTraceState_BeforeCall(c, op->op, args, n) < 0) {
             return -1;
         }
         uint16_t snap = _PyTRACE_NO_SNAP;

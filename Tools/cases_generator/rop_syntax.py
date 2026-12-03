@@ -834,6 +834,11 @@ class Parser:
         # `decides` after the last set: the sets are jointly necessary too
         sufficient_decides = bool(sufficient) and self.accept("decides") is not None
         commutative = self.accept("commutative") is not None
+        virtual_case = None
+        if self.accept("virtual"):
+            self.expect("(")
+            virtual_case = self.ident("the case of a virtual frame").text
+            self.expect(")")
         binding: CBinding | None = None
         if not self.accept("pending"):
             c = self.expect("c")
@@ -849,7 +854,7 @@ class Parser:
         self.expect(";")
         return Extern(kind, name.text, schemas, params, result, contract, test,
                       binding, start.span, pure, test_decides, commutative, tuple(sufficient),
-                      sufficient_decides, build=build)
+                      sufficient_decides, build=build, virtual_case=virtual_case)
 
     def machine(self) -> MachineRow:
         """`machine OP (class, ...) [-> class] reads MODE [reuse] [fuses] [phis]

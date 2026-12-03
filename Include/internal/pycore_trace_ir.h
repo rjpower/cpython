@@ -434,6 +434,10 @@ typedef struct {
     uint8_t sufficient_decides;
     /* Its _PyTraceReentry, from its declared effects */
     uint8_t reentry;
+    /* Its declared `virtual(case)`: the index plus 1 of the case it takes
+     * when its frame operand is a trace's virtual frame (Python/
+     * trace_vframe.c); 0 if none */
+    uint8_t virtual_case;
 } _PyTraceOpInfo;
 
 /* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts
@@ -478,6 +482,7 @@ typedef enum {
     _PyTRACE_DERIVE_ZERO,       // 0 or NULL
     _PyTRACE_DERIVE_HOMES,      // the level's homes
     _PyTRACE_DERIVE_LINK,       // written when the frame materializes
+    _PyTRACE_DERIVE_ARENA,      // the arena top, counting the virtual frames
     _PyTRACE_DERIVE_ESCAPE,     // none: a read materializes the frame
 } _PyTraceDerive;
 

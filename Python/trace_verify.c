@@ -323,6 +323,13 @@ typedef struct {
      * snapshot that names it, or _PyTRACE_NO_SNAP */
     uint32_t *retired;
     uint16_t *last_snap;
+    /* The previous snapshot's frames (I2): logical frame and pointer */
+    uint32_t prev_nframes;
+    uint16_t prev_lframe[_PyTrace_MAX_DEPTH + 1];
+    _PyTraceRef prev_frame[_PyTrace_MAX_DEPTH + 1];
+    /* The trace has loaded the arena top and the recursion limit, which
+     * the guards before a virtual level read (I4) */
+    int loaded_top, loaded_limit;
 } flush_state;
 
 static void
@@ -415,7 +422,12 @@ push_of(const _PyTraceIR *ir, _PyTraceRef v)
  * A virtual frame (no pointer; Python/trace_vframe.c) is a callee's whose
  * callees are all virtual (the real frames are a prefix, I3); it has its
  * function as one home of slot _PyTRACE_SLOT_FUNC, and no committed home:
- * a flush stores into a frame, which a virtual level does not have. */
+ * a flush stores into a frame, which a virtual level does not have.  No
+ * flush and no row of class PYTHON, FRAME or DRAINS but own.Close (the
+ * release, whose deallocations run C only) has a snapshot with a virtual
+ * frame (I1); a logical frame that the previous snapshot named by pointer
+ * keeps that pointer (I2); and a virtual frame follows loads of the arena
+ * top and the recursion limit, which its push's guards test (I4). */
 static int
 verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint32_t at,
               char *msg, size_t size)
@@ -425,6 +437,23 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
         return fail(msg, size, "%%%u: a snapshot of %u frames", at, s->nframes);
     }
     uint32_t funcs = 0, nvirtual = 0;
+    for (uint32_t i = 0; i < s->nframes; i++) {
+        if (ir->frames[s->frames + i].frame == _PyTRACE_NO_REF && i > 0) {
+            const _PyTraceIns *ins = &ir->ins[at];
+            int r = _PyTrace_Ops[ins->op].reentry;
+            if (ins->op == _PyTRACE_OP_trace_Flush || r == _PyTRACE_REENTRY_PYTHON ||
+                r == _PyTRACE_REENTRY_FRAME ||
+                (r == _PyTRACE_REENTRY_DRAINS && ins->op != _PyTRACE_OP_own_Close)) {
+                return fail(msg, size, "%%%u: %s escapes with a virtual frame", at,
+                            _PyTrace_Ops[ins->op].name);
+            }
+            if (!fs->loaded_top || !fs->loaded_limit) {
+                return fail(msg, size, "%%%u: a virtual frame before the guards of the "
+                            "arena's room and the recursion limit", at);
+            }
+            break;
+        }
+    }
     for (uint32_t i = 0; i < s->nframes; i++) {
         const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
         const _PyTraceLFrame *lf = f->lframe < ir->nlframes ? &ir->lframes[f->lframe] : NULL;
@@ -458,6 +487,11 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
         }
         if (ir->ncodes ? lf->code >= ir->ncodes : lf->code != 0) {
             return fail(msg, size, "%%%u: frame %u of its snapshot has no code", at, i);
+        }
+        if (i > 0 && i < fs->prev_nframes && fs->prev_lframe[i] == f->lframe &&
+            fs->prev_frame[i] != _PyTRACE_NO_REF && fs->prev_frame[i] != f->frame) {
+            return fail(msg, size, "%%%u: frame %u of its snapshot is not %%%u, which the "
+                        "snapshot before named", at, i, fs->prev_frame[i]);
         }
         if (i == s->nframes - 1 && f->word != s->word) {
             return fail(msg, size, "%%%u: the innermost frame of its snapshot does not "
@@ -531,6 +565,11 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
     if (funcs != nvirtual) {
         return fail(msg, size, "%%%u: %u virtual frames of its snapshot with %u functions",
                     at, nvirtual, funcs);
+    }
+    fs->prev_nframes = s->nframes;
+    for (uint32_t i = 0; i < s->nframes; i++) {
+        fs->prev_lframe[i] = ir->frames[s->frames + i].lframe;
+        fs->prev_frame[i] = ir->frames[s->frames + i].frame;
     }
     return 0;
 }
@@ -696,6 +735,11 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
                      ins->op == _PyTRACE_OP_trace_Link || info->ncases > 1;
         if (guards && ins->snap == _PyTRACE_NO_SNAP) {
             return fail(msg, size, "%%%u: %s needs a snapshot", k, info->name);
+        }
+        if (ins->op == _PyTRACE_OP_obj_LoadField) {
+            int field = _PyTraceV_obj_LoadField_of(ir, k).field;
+            fs->loaded_top |= field == _PyTRACE_FIELD_Thread_datastack_top;
+            fs->loaded_limit |= field == _PyTRACE_FIELD_Thread_recursion_limit;
         }
         if (ins->op == _PyTRACE_OP_own_Close) {
             const _PyTraceIns *v = &ir->ins[_PyTraceV_own_Close_in(ir, ins).value];

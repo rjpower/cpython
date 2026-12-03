@@ -384,10 +384,10 @@ _PyTraceReduce_PrepareWord(compiler *c)
         }
     }
     if (c->w.inlining) {
-        _PyTraceRef depth = emit_node(
-            c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
-                                       _PyTRACE_FIELD_Frame_depth, 0),
-            _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        /* A virtual caller's depth derives from its nearest real level's:
+         * with no escape in the loop the guard reads loop invariants, and
+         * peeling takes it out of the loop */
+        _PyTraceRef depth = _PyTraceVFrame_Depth(c, c->act.depth);
         _PyTraceRef limit = emit_node(
             c, _PyTraceB_obj_LoadField(c->thread, _PyTRACE_NO_REF,
                                        _PyTRACE_FIELD_Thread_recursion_limit, 0),
@@ -473,6 +473,12 @@ _PyTraceReduce_CalleeStart(compiler *c)
         emit_node(c, _PyTraceB_frame_InitImage(c->act.frame), _PyTRACE_REP_NONE,
                   _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         return failed(c) ? -1 : 0;
+    }
+    if (is_vframe(c->act.frame) && _PyTraceVFrame_On()) {
+        /* Observers see frames only through Python code or a poll: a
+         * virtual callee polls at the trace's backedge, where no level is
+         * virtual */
+        return 0;
     }
     uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->w.entry->word);
     emit_node(c, _PyTraceB_trace_PollGuard(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap);

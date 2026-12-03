@@ -1022,6 +1022,9 @@ class Extern:
     # `build(free_threaded)`: the row exists only in that build, and only a
     # free-threaded body uses it
     build: Build | None = None
+    # `virtual(case)`: the case it takes when its frame operand is a trace's
+    # virtual frame, which no observer has seen (Python/trace_vframe.c)
+    virtual_case: str | None = None
 
 
 def makes_call(x: Extern) -> bool:

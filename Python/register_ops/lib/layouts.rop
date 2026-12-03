@@ -232,7 +232,9 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
 layout Thread c PyThreadState {
   interp: Ptr<Interp> init c interp;
   // The arena: frames above top, headers below limit
-  datastack_top: Ptr<Raw> mutable c datastack_top;
+  // A trace's virtual frames take room that their materialization takes
+  // from the arena: a load of the top counts their sizes (trace_vframe.c)
+  datastack_top: Ptr<Raw> mutable c datastack_top virtual(arena);
   datastack_limit: Ptr<Raw> mutable c datastack_limit;
   // Signals, other threads and the GC set its event bits
   eval_breaker: U64 shared c eval_breaker;

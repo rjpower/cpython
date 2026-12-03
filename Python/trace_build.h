@@ -231,8 +231,9 @@ extern _PyTraceRef _PyTraceState_LoadHome(compiler *c, int slot, int tag, int ow
 extern uint16_t _PyTraceState_SnapshotOf(compiler *c, _PyTraceSnapKind kind, uint32_t word,
                                          int releases);
 extern uint16_t _PyTraceState_Snapshot(compiler *c, _PyTraceSnapKind kind, uint32_t word);
-/* What a call of op needs before it, by its re-entry class */
-extern int _PyTraceState_BeforeCall(compiler *c, int op);
+/* What a call of op, of operands args, needs before it, by its re-entry
+ * class: the virtual levels' materialization rewrites args */
+extern int _PyTraceState_BeforeCall(compiler *c, int op, _PyTraceRef *args, int n);
 /* After a row that ran Python: a guard per frame that it is not disturbed,
  * which leaves through snap */
 extern int _PyTraceState_AfterPython(compiler *c, uint16_t snap);
@@ -258,6 +259,8 @@ extern _PyTraceRef _PyTraceState_VirtualPush(compiler *c);
 extern int _PyTraceState_PushFunction(compiler *c, _PyTraceRef func);
 extern int _PyTraceState_Virtual(compiler *c, int d);
 extern _PyTraceRef _PyTraceState_LevelFrame(compiler *c, int d);
+extern PyCodeObject *_PyTraceState_LevelCode(compiler *c, int d);
+extern _PyTraceRef _PyTraceState_LevelFunction(compiler *c, int d);
 extern int _PyTraceState_MaterializeLevel(compiler *c, int d);
 
 /* ---- Virtual frames (trace_vframe.c) ---------------------------------- */
@@ -270,9 +273,25 @@ extern int _PyTraceVFrame_Rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef
 /* Whether row op, given a virtual frame as operand arg (from 1), writes
  * only fields that the frame's materialization derives: it is dropped */
 extern int _PyTraceVFrame_Derived(int op, int arg);
+/* Whether the registry's vframe bit is on: levels stay virtual until an
+ * escape, and return virtually; off, each materializes at its first word */
+extern int _PyTraceVFrame_On(void);
 /* Before a word of the innermost level other than its start and entry
- * poll: the placement of the virtual levels' materialization */
+ * poll, with the vframe bit off: every level materializes */
 extern int _PyTraceVFrame_BeforeWord(compiler *c);
+/* Every virtual level's materialization, outermost first, and the
+ * innermost frame current */
+extern int _PyTraceVFrame_Materialize(compiler *c);
+/* Before a call of op of operands args (_PyTraceState_BeforeCall): the
+ * materialization if op escapes (class PYTHON, DRAINS or FRAME) or takes a
+ * virtual frame; args then name the frames */
+extern int _PyTraceVFrame_Escape(compiler *c, int op, _PyTraceRef *args, int n);
+/* A row of cases of operands args: the index plus 1 of the case it
+ * declares for a virtual frame operand (virtual(case)), or 0, after the
+ * materialization if it takes a virtual frame otherwise; -1 on a refusal */
+extern int _PyTraceVFrame_Cases(compiler *c, int op, _PyTraceRef *args, int n);
+/* Level d's Frame.depth: its nearest real level's plus the distance */
+extern _PyTraceRef _PyTraceVFrame_Depth(compiler *c, int d);
 
 /* ---- The template walker (trace_expand.c) ----------------------------- */
 
@@ -282,6 +301,8 @@ extern const _PyFbHeader *_PyTraceExpand_FbEntry(compiler *c);
 extern uint32_t _PyTraceExpand_WordLength(compiler *c);
 extern int _PyTraceExpand_GuardWith(compiler *c, _PyTraceRef cond, int want, int cont);
 extern int _PyTraceExpand_KindGuard(compiler *c, _PyTraceRef r, int kind, uint32_t word);
+/* The close of owner r, with its snapshot at the word's continuation */
+extern int _PyTraceExpand_CloseOwner(compiler *c, _PyTraceRef r);
 
 /* ---- The reducer (trace_reduce.c) ------------------------------------- */
 

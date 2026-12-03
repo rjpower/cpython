@@ -242,11 +242,11 @@ class TestTracemallocEnabled(unittest.TestCase):
         # recompiles it once specialisation changes its words, and once more
         # when a word first misses (_PyJIT_MAX_MISS_RECOMPILES), and each
         # unit is traced memory.  Under PYTHON_JIT=always that is calls 1 to
-        # 4; under on it is _PyJIT_WARMUP (32, Include/internal/pycore_jit.h)
+        # 4; under on it is _PyJIT_WARMUP (1024, Include/internal/pycore_jit.h)
         # calls, then a few more.  Run the assertions and the allocation past
         # both before they are measured.
         obj_size = 1024 * 1024
-        for _ in range(40):
+        for _ in range(1100):
             self.assertGreaterEqual(0, 0)
             self.assertLessEqual(0, 0)
             self.assertLess(0, 1)

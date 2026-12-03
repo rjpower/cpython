@@ -58,7 +58,7 @@ class GrammarTests(unittest.TestCase):
         f = rop_syntax.parse(MODULE.read_text(), "bltinmodule.rop")
         text = rop_print.print_file(f)
         self.assertIn("module builtins;", text)
-        self.assertIn('bind "isinstance"(x: Any, c: Exact<type>) -> builtins.Isinstance;',
+        self.assertIn('bind "isinstance"(x: Any, c: Any) -> builtins.Isinstance;',
                       text)
         path = ROOT / "Objects" / "listobject.rop"
         text = rop_print.print_file(rop_syntax.parse(path.read_text(), "listobject.rop"))
@@ -93,7 +93,8 @@ class GrammarTests(unittest.TestCase):
         self.assertTrue(any("a bound body runs no Python" in m for m in found), found)
 
     def test_an_exact_admission_needs_a_deciding_test(self):
-        found = messages('c: Exact<type>', 'c: Exact<bytes>')
+        found = messages('self: Exact<list>', 'self: Exact<bytes>',
+                         ROOT / "Objects" / "listobject.rop")
         self.assertTrue(any("decides obj.IsExact(v, bytes)" in m for m in found), found)
 
     def test_the_bound_arities(self):
@@ -125,7 +126,12 @@ class GeneratedTests(unittest.TestCase):
                 tuple(rop_syntax.parse_file(p) for p in rop_check.source_files()))[1]
                  if "builtins" in name),
             "bindings"))
-        self.assertIn("%c_admitted = obj.ExactType %c : Bool", text)
+        lists = rop_print.print_file(rop_syntax.parse(
+            next(text for name, text in rop_bind.binding_source(
+                tuple(rop_syntax.parse_file(p) for p in rop_check.source_files()))[1]
+                 if "list" in name),
+            "bindings"))
+        self.assertIn("%self_admitted = obj.ExactList %self : Bool", lists)
         self.assertIn("builtins.Isinstance %x, %c -> value ^Case0, refused ^Refused", text)
         self.assertIn("val.TruthObject %r0, false : O", text)
 
@@ -182,6 +188,28 @@ class Proxy:
         return int
 
 
+class Meta(type):
+    """A metaclass that keeps type's __instancecheck__"""
+
+
+class Classed(metaclass=Meta):
+    pass
+
+
+class Subclassed(Classed):
+    pass
+
+
+class Checking(type):
+    """A metaclass whose __instancecheck__ answers for itself"""
+    def __instancecheck__(cls, instance):
+        return instance == 7
+
+
+class Checked(metaclass=Checking):
+    pass
+
+
 NAN = float("nan")
 
 # (function, arguments): every case of each body and every refusal
@@ -193,6 +221,10 @@ CORPUS = [
     (isinstance, (1, Plain)), (isinstance, ([], L)), (isinstance, (Plain(), int)),
     (isinstance, (1.5, str)), (isinstance, (Proxy(), int)), (isinstance, (Proxy(), Proxy)),
     (isinstance, (Proxy(), str)),
+    # classes of a metaclass, tuples of classes, and what is neither
+    *[(isinstance, (x, c)) for x in (Classed(), Subclassed(), Plain(), 1, 7, Proxy())
+      for c in (Classed, Subclassed, Checked, (Classed, int), (Plain, Subclassed), (),
+                (int, Checked), ((int,), str), int | str, 5)],
     (abs, (-3,)), (abs, (3,)), (abs, (0,)), (abs, (-2**50,)), (abs, (2**49,)),
     (abs, (-2**60,)), (abs, (True,)), (abs, (-1.5,)), (abs, (-0.0,)), (abs, (NAN,)),
     (abs, (-math.inf,)), (abs, (Fraction(-1, 2),)),

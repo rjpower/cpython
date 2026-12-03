@@ -1222,18 +1222,39 @@ _PyRop_EdgeEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return result.status;
 }
 
+/* A span has at most IR_FIELD_MAX + 1 homes, whose owners a close holds in an
+ * array on the stack; a frame of that size is probed page by page on entry
+ * (-fstack-clash-protection), a hundred instructions for a close of one
+ * home.  The usual span is short, so it has the short array and the rare
+ * long one its own function. */
+#define CLOSE_SPAN_SHORT 8
+
+#define CLOSE_SPAN_BODY(N) \
+    PyValue taken[N]; \
+    for (int i = 0; i < s->count; i++) { \
+        int slot = _PyRopSpan_Slot(s, i); \
+        taken[i] = _PyFrame_TakeHome(s->frame, &s->frame->base[slot]); \
+    } \
+    for (int i = 0; i < s->count; i++) { \
+        _PyValue_XCloseDraining(taken[i]); \
+    }
+
+static Py_NO_INLINE void
+close_span_long(const _PyRopSpan *s)
+{
+    // Every home is cleared before any close runs a finalizer
+    CLOSE_SPAN_BODY(IR_FIELD_MAX + 1)
+}
+
 void
 _PyRop_CloseSpan(const _PyRopSpan *s)
 {
+    if (s->count > CLOSE_SPAN_SHORT) {
+        close_span_long(s);
+        return;
+    }
     // Every home is cleared before any close runs a finalizer
-    PyValue taken[IR_FIELD_MAX + 1];
-    for (int i = 0; i < s->count; i++) {
-        int slot = _PyRopSpan_Slot(s, i);
-        taken[i] = _PyFrame_TakeHome(s->frame, &s->frame->base[slot]);
-    }
-    for (int i = 0; i < s->count; i++) {
-        _PyValue_XCloseDraining(taken[i]);
-    }
+    CLOSE_SPAN_BODY(CLOSE_SPAN_SHORT)
 }
 
 _PyRopSrcs

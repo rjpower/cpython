@@ -113,7 +113,8 @@ RUNS = {
 def child(source, mode):
     script = textwrap.dedent(PRELUDE) + textwrap.dedent(source)
     res = script_helper.assert_python_ok(
-        "-c", script, PYTHON_JIT="on", PYTHON_TRACE=mode, __isolated=False)
+        "-c", script, PYTHON_JIT="on", PYTHON_JIT_WARMUP="32", PYTHON_TRACE=mode,
+        __isolated=False)
     return ast.literal_eval(res.out.decode().splitlines()[-1])
 
 

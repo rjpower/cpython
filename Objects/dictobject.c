@@ -6163,35 +6163,24 @@ DICTITER_NEXT(dictreviter_next_val, DICTITER_VALUES, 1)
 DICTITER_NEXT(dictreviter_next_item, DICTITER_ITEMS, 1)
 #undef DICTITER_NEXT
 
-/* The step of a dict item iterator for a loop that unpacks each item into two
- * locals: return 1 with the key in TARGETS[0] and the value in TARGETS[1],
- * 0 at the end, or -1 with an exception set (a dict that changed size or keys
- * during the iteration). The pair is never built. The old values of the two
- * locals close after both stores, the first's first, and none changes on 0
- * or -1. */
-int
-_PyDictIterItem_Next(PyObject *self, PyValue *targets)
+/* @obj.DictItemsStep: the step of an exact dict item iterator for a loop that
+ * unpacks each item: status 0 with the pair (the iterator's own, refilled in
+ * place when nothing else holds it), 1 at the end with None, -1 with an
+ * exception set (a dict that changed size or keys during the iteration, or a
+ * failed pair allocation). */
+_PyStatusValue
+_PyRop_DictItemsStep(PyValueBorrow iter)
 {
+    PyObject *self = PyValue_AsKnownObjectBorrow(iter);
     assert(Py_IS_TYPE(self, &PyDictIterItem_Type));
-    dictiterobject *di = (dictiterobject *)self;
-    PyDictObject *d = di->di_dict;
-    if (d == NULL) {
-        return 0;
+    _PyStatusValue step = dictiter_next_value(self, DICTITER_ITEMS, 0);
+    if (step.status == PYGEN_NEXT) {
+        return (_PyStatusValue){0, step.value};
     }
-    PyValue key, value;
-    int found = dictiter_capture(d, di, 0, &key, &value);
-    if (found <= 0) {
-        return found;
+    if (step.status == PYGEN_RETURN) {
+        return (_PyStatusValue){1, PyValue_None};
     }
-    PyValue old_key = targets[0];
-    PyValue old_value = targets[1];
-    targets[0] = key;
-    targets[1] = value;
-    _PyValue_CheckHome(key);
-    _PyValue_CheckHome(value);
-    PyValue_XCLOSE(old_key);
-    PyValue_XCLOSE(old_value);
-    return 1;
+    return (_PyStatusValue){-1, PyValue_NULL};
 }
 
 PyTypeObject PyDictIterKey_Type = {

@@ -3958,6 +3958,12 @@ object_recursive_isinstance_value(PyThreadState *tstate, PyValueBorrow inst,
         return r;
     }
 
+    /* A class whose metaclass keeps type's __instancecheck__ is decided
+       without the call. */
+    if (PyType_Check(cls) && _PyType_HasPlainInstanceCheck(Py_TYPE(cls))) {
+        return object_isinstance_value(inst, obj, cls);
+    }
+
     PyValue res;
     int found = call_special_method(tstate, cls, &_Py_ID(__instancecheck__),
                                     " in __instancecheck__", inst, &res);

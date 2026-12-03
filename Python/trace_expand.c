@@ -338,7 +338,9 @@ arg_ref(compiler *c, const _PyTraceTplArg *a, uint8_t rep)
     switch (a->kind) {
         case _PyTRACE_TPLARG_VALUE: {
             _PyTraceRef r = c->w.val[a->index];
-            if (r == _PyTRACE_NO_REF || r >= REF_RECIPE) {
+            /* A virtual frame's marker is its pointer to the frame rules
+             * (Python/trace_vframe.c), which no instruction takes */
+            if (r == _PyTRACE_NO_REF || (r >= REF_RECIPE && !is_vframe(r))) {
                 (void)refuse(c, "value %u is not a trace value", a->index);
                 return _PyTRACE_NO_REF;
             }

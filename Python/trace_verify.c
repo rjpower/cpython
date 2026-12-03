@@ -411,7 +411,11 @@ push_of(const _PyTraceIR *ir, _PyTraceRef v)
  * word, a call word of its code (an arm that calls a row that runs Python or
  * switches frames).  Each home names a frame of the
  * snapshot and a slot of that frame's code, once, and its restore action
- * is its value's (a committed home's, KEEP, check_committed proves). */
+ * is its value's (a committed home's, KEEP, check_committed proves).
+ * A virtual frame (no pointer; Python/trace_vframe.c) is a callee's whose
+ * callees are all virtual (the real frames are a prefix, I3); it has its
+ * function as one home of slot _PyTRACE_SLOT_FUNC, and no committed home:
+ * a flush stores into a frame, which a virtual level does not have. */
 static int
 verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint32_t at,
               char *msg, size_t size)
@@ -420,16 +424,27 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
                    : s->nframes == 0 || s->nframes > _PyTrace_MAX_DEPTH + 1) {
         return fail(msg, size, "%%%u: a snapshot of %u frames", at, s->nframes);
     }
+    uint32_t funcs = 0, nvirtual = 0;
     for (uint32_t i = 0; i < s->nframes; i++) {
         const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
         const _PyTraceLFrame *lf = f->lframe < ir->nlframes ? &ir->lframes[f->lframe] : NULL;
+        if (f->frame == _PyTRACE_NO_REF && i > 0) {
+            nvirtual++;
+        }
+        else if (nvirtual) {
+            return fail(msg, size, "%%%u: frame %u of its snapshot is real, inside a virtual "
+                        "frame", at, i);
+        }
         if (lf == NULL ||
             (i == 0 ? lf->kind != _PyTRACE_LFRAME_ROOT
                     : lf->kind == _PyTRACE_LFRAME_ROOT || lf->caller != f[-1].lframe)) {
             return fail(msg, size, "%%%u: frame %u of its snapshot is not %s", at, i,
                         i == 0 ? "the root's activation" : "a callee of the frame before it");
         }
-        if (f->frame >= at || ir->ins[f->frame].rep != _PyTRACE_REP_PTR ||
+        if (nvirtual) {
+            /* No pointer, nothing retired */
+        }
+        else if (f->frame >= at || ir->ins[f->frame].rep != _PyTRACE_REP_PTR ||
             (i == 0 ? ir->ins[f->frame].op != _PyTRACE_OP_trace_Frame
                     : push_of(ir, f->frame) == _PyTRACE_NO_REF ||
                       (i > 1 && (push_of(ir, f->frame) < push_of(ir, f[-1].frame) ||
@@ -437,7 +452,7 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
             return fail(msg, size, "%%%u: frame %u of its snapshot is not %s defined before "
                         "it", at, i, i == 0 ? "the trace's frame" : "a pushed frame");
         }
-        if (fs->retired[f->frame]) {
+        else if (fs->retired[f->frame]) {
             return fail(msg, size, "%%%u: frame %u of its snapshot is %%%u, which %%%u "
                         "retired", at, i, f->frame, fs->retired[f->frame] - 1);
         }
@@ -469,7 +484,25 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
             return fail(msg, size, "%%%u: home s%u names no frame of its snapshot", at,
                         (unsigned)home->slot);
         }
-        if (s->nframes && ir->ncodes &&
+        int virt = s->nframes && home->frame > 0 &&
+                   ir->frames[s->frames + home->frame].frame == _PyTRACE_NO_REF;
+        if (virt && home->restore == _PyTRACE_RESTORE_KEEP) {
+            return fail(msg, size, "%%%u: home f%u.s%u of a virtual frame is committed", at,
+                        (unsigned)home->frame, (unsigned)home->slot);
+        }
+        if (home->slot == _PyTRACE_SLOT_FUNC) {
+            if (!virt) {
+                return fail(msg, size, "%%%u: frame %u of its snapshot is real and has a "
+                            "function home", at, (unsigned)home->frame);
+            }
+            if (home->restore != _PyTRACE_RESTORE_STORE &&
+                home->restore != _PyTRACE_RESTORE_DUP) {
+                return fail(msg, size, "%%%u: the function of frame %u is not a word", at,
+                            (unsigned)home->frame);
+            }
+            funcs++;
+        }
+        else if (s->nframes && ir->ncodes &&
             home->slot >= lframe_slots(ir, ir->frames[s->frames + home->frame].lframe)) {
             return fail(msg, size, "%%%u: home f%u.s%u is past its frame's slots", at,
                         (unsigned)home->frame, (unsigned)home->slot);
@@ -494,6 +527,10 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
                         at, (unsigned)home->frame, (unsigned)home->slot,
                         (unsigned)home->value);
         }
+    }
+    if (funcs != nvirtual) {
+        return fail(msg, size, "%%%u: %u virtual frames of its snapshot with %u functions",
+                    at, nvirtual, funcs);
     }
     return 0;
 }
@@ -722,7 +759,10 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
                 return -1;
             }
             for (uint32_t i = 0; i < s->nframes; i++) {
-                fs->last_snap[ir->frames[s->frames + i].frame] = ins->snap;
+                _PyTraceRef f = ir->frames[s->frames + i].frame;
+                if (f != _PyTRACE_NO_REF) {
+                    fs->last_snap[f] = ins->snap;
+                }
             }
             while (_PyTraceUses_Next(&it, &r)) {
                 switch (r.role) {

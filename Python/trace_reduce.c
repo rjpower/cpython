@@ -464,7 +464,12 @@ _PyTraceReduce_CalleeStart(compiler *c)
     c->w.npending = 0;
     if (_PyRop_Arms[c->w.entry->arm - ROP_FIRST_HANDLER].family == ROP_FAMILY_Start) {
         /* The guard's exit resumes the frame at its Start word, which the
-         * interpreter runs: the header is written after it */
+         * interpreter runs: the header is written after it.  A virtual
+         * frame's materialization writes it (trace_vframe.c) */
+        if (is_vframe(c->act.frame) &&
+            _PyTraceVFrame_Derived(_PyTRACE_OP_frame_InitImage, 1)) {
+            return 0;
+        }
         emit_node(c, _PyTraceB_frame_InitImage(c->act.frame), _PyTRACE_REP_NONE,
                   _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         return failed(c) ? -1 : 0;

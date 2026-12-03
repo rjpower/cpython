@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import PurePath
 from typing import Callable, Container, Iterable, Iterator, Mapping, Union
 
-from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole,
+from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Derive, Effect, ExcRole,
                          FieldKind, Keeps, LayoutRole, LINEAR_HANDLES, LINEAR_SCHEMA_CTORS,
                          Mutability,
                          FrameRole, Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
@@ -1092,6 +1092,10 @@ class LayoutField:
     # an ancestor of the field's; the invariant guarantees the narrower one
     cast: str | None = None
     invariant: str = ""
+    # `virtual(kind)` or `virtual(via(Layout.field))`: how the field of a
+    # virtual frame derives (rop_catalog.Derive)
+    derive: Derive | None = None
+    derive_via: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

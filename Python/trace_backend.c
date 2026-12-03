@@ -615,7 +615,7 @@ exits_size(const _PyTraceIR *ir, int *max_exits)
         }
         const _PyTraceSnap *s = &ir->snaps[ir->ins[k].snap];
         n++;
-        NEED(s->nframes, _PyTraceLoc);
+        NEED(s->nframes, _PyTraceExitFrame);
         NEED(s->nhomes, _PyTraceExitHome);
         NEED(s->nreleases, _PyTraceLoc);
         if (s->kind == _PyTRACE_SNAP_CONT) {
@@ -723,7 +723,7 @@ exit_infos(_PyTraceCodegen *c)
         x->nreleases = s->nreleases;
         x->end = c->exits[e].end;
         x->nframes = s->nframes;
-        x->frames = TAKE(c, s->nframes, _PyTraceLoc);
+        x->frames = TAKE(c, s->nframes, _PyTraceExitFrame);
         x->homes = TAKE(c, s->nhomes, _PyTraceExitHome);
         x->releases = TAKE(c, s->nreleases, _PyTraceLoc);
         if ((x->frames == NULL && s->nframes != 0) ||
@@ -732,9 +732,24 @@ exit_infos(_PyTraceCodegen *c)
             exit_cont(c, &c->exits[e], s, x) < 0) {
             return -1;
         }
-        /* The root's pointer is the trace's frame, which the exit has */
+        /* The root's pointer is the trace's frame, which the exit has; a
+         * virtual frame has none, and the exit builds it from its logical
+         * frame */
         for (uint32_t i = 1; i < s->nframes; i++) {
-            x->frames[i] = c->loc[ir->frames[s->frames + i].frame];
+            const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
+            if (f->frame != _PyTRACE_NO_REF) {
+                x->frames[i] = (_PyTraceExitFrame){.frame = c->loc[f->frame]};
+                continue;
+            }
+            const _PyTraceLFrame *lf = &ir->lframes[f->lframe];
+            PyCodeObject *code = (PyCodeObject *)ir->codes[lf->code];
+            x->frames[i] = (_PyTraceExitFrame){
+                .exec = code->_co_exec,
+                .call_word = lf->call_word,
+                .ret_word = lf->ret_word,
+                .return_slot = lf->return_slot,
+                .complete = lf->complete != 0,
+            };
         }
         for (uint32_t h = 0; h < s->nhomes; h++) {
             const _PyTraceHome *home = &ir->homes[s->homes + h];

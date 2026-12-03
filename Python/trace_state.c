@@ -11,8 +11,12 @@
 
    Every other module reaches frames through this file's interface
    (Python/trace_build.h); only the innermost activation (compiler.act) is
-   visible to them, read-only.  The levels are real frames: a frame the
-   trace pushes is allocated and linked when the push runs (jit.md 6.6). */
+   visible to them, read-only.  A level whose frame a binder row returns is
+   a real frame from that row on.  A level that the push of an exact call
+   enters is virtual: it has no frame in memory, its pointer is a marker
+   (VFRAME), and the model holds its homes and its function until the
+   placement (Python/trace_vframe.c) materializes it; an exit's snapshot
+   lists it with its function as a home (_PyTRACE_SLOT_FUNC). */
 
 #include "Python.h"
 #include "pycore_ceval.h"         // _PyEval_StaticWords
@@ -44,6 +48,10 @@ typedef struct {
     /* The frame was bound by a row (push_plan, push_init): its slots are
      * in memory */
     int bound;
+    /* A virtual level (frame is its VFRAME marker) and its function, an
+     * owner the level holds until its materialization takes it */
+    int virt;
+    _PyTraceRef func;
 } level;
 
 struct frame_state {
@@ -57,6 +65,10 @@ struct frame_state {
     uint16_t push_slot[MAX_PENDING];
     _PyTraceRef push_value[MAX_PENDING];
     int npush;
+    /* The push is virtual (push_frame is a VFRAME marker), and the function
+     * its header takes */
+    int push_virtual;
+    _PyTraceRef push_func;
     _PyTraceRef recursion_left;
     /* The walk's enters so far, and the logical frame of each enter of the
      * peeled iteration, which the loop's same enter shares */
@@ -352,13 +364,18 @@ _PyTraceState_SnapshotOf(compiler *c, _PyTraceSnapKind kind, uint32_t word, int 
     int nhomes = 0;
     for (int d = 0; d <= c->act.depth; d++) {
         const level *l = &c->fs->lv[d];
-        /* A caller waits at its callee's call word */
+        /* A caller waits at its callee's call word; a virtual level has no
+         * pointer, and its function is a home */
         frames[d] = (_PyTraceSnapFrame){
-            l->frame, l->lframe,
+            l->virt ? _PyTRACE_NO_REF : l->frame, l->lframe,
             d < c->act.depth ? c->ir->lframes[c->fs->lv[d + 1].lframe].call_word : word};
-        if (nhomes + l->ndirty > (int)Py_ARRAY_LENGTH(homes)) {
+        if (nhomes + l->ndirty + 1 > (int)Py_ARRAY_LENGTH(homes)) {
             (void)refuse(c, "more than %d dirty homes", (int)Py_ARRAY_LENGTH(homes));
             return _PyTRACE_NO_SNAP;
+        }
+        if (l->virt) {
+            homes[nhomes++] = (_PyTraceHome){_PyTRACE_SLOT_FUNC, (uint8_t)d,
+                                             _PyTraceIR_RestoreOf(c->ir, l->func), l->func};
         }
         for (int i = 0; i < l->ndirty; i++) {
             int slot = l->dirty_list[i];
@@ -571,6 +588,109 @@ _PyTraceState_ClearPush(compiler *c)
 {
     c->fs->push_frame = _PyTRACE_NO_REF;
     c->fs->npush = 0;
+    c->fs->push_virtual = 0;
+    c->fs->push_func = _PyTRACE_NO_REF;
+}
+
+/* frame.Allocate of an inlined call's push: the callee's level is virtual,
+ * and the marker stands for its frame */
+_PyTraceRef
+_PyTraceState_VirtualPush(compiler *c)
+{
+    struct frame_state *fs = c->fs;
+    fs->push_frame = VFRAME(c->act.depth + 1);
+    fs->push_bound = 0;
+    fs->push_virtual = 1;
+    fs->push_func = _PyTRACE_NO_REF;
+    fs->npush = 0;
+    c->w.effect = 1;
+    return fs->push_frame;
+}
+
+/* The function that the virtual push's header takes (Frame.funcobj): an
+ * owner the level holds */
+int
+_PyTraceState_PushFunction(compiler *c, _PyTraceRef func)
+{
+    if (!c->fs->push_virtual || c->fs->push_func != _PyTRACE_NO_REF) {
+        return refuse(c, "a function of a frame that is not a virtual push");
+    }
+    if (c->ir->ins[func].rep != _PyTRACE_REP_WORD ||
+        (c->ir->ins[func].own != _PyTRACE_OWN_OWNED && !uncounted(c, func))) {
+        return refuse(c, "a virtual frame's function that the trace does not own");
+    }
+    pending_remove(c, func);
+    c->fs->push_func = func;
+    return 0;
+}
+
+int
+_PyTraceState_Virtual(compiler *c, int d)
+{
+    return c->fs->lv[d].virt;
+}
+
+_PyTraceRef
+_PyTraceState_LevelFrame(compiler *c, int d)
+{
+    return c->fs->lv[d].frame;
+}
+
+/* Level d's frame in memory (frame.Materialize), its caller's, which is
+ * real, linked to it: the caller waits at its call word, its result goes to
+ * the return slot and it goes on at the word after the call, or at the
+ * completion word.  The frame is not the thread's: the placement makes the
+ * innermost frame current.  The function's owner goes to the frame; the
+ * dirty homes stay the level's, which flushes and exits store. */
+int
+_PyTraceState_MaterializeLevel(compiler *c, int d)
+{
+    level *l = &c->fs->lv[d];
+    const level *caller = &c->fs->lv[d - 1];
+    assert(l->virt && !caller->virt);
+    const _PyTraceLFrame *lf = &c->ir->lframes[l->lframe];
+    _PyTraceRef code = konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)l->code);
+    _PyTraceRef f = emit_node(c, _PyTraceB_frame_Materialize(c->thread, caller->frame, l->func,
+                                                             code),
+                              _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+                              _PyTRACE_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    const _PyInstr *call = &caller->words[lf->call_word];
+    const _PyInstr *head = lf->complete ? &_PyEval_StaticWords[1]
+                                        : &caller->words[lf->ret_word];
+    emit_node(c, _PyTraceB_obj_StoreField(caller->frame, _PyTRACE_NO_REF,
+                                          konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)call),
+                                          _PyTRACE_FIELD_Frame_instr_ptr, 0),
+              _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    emit_node(c, _PyTraceB_obj_StoreField(caller->frame, _PyTRACE_NO_REF,
+                                          konst(c, _PyTRACE_REP_I64, lf->return_slot),
+                                          _PyTRACE_FIELD_Frame_return_slot, 0),
+              _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    emit_node(c, _PyTraceB_obj_StoreField(caller->frame, _PyTRACE_NO_REF,
+                                          konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)head),
+                                          _PyTRACE_FIELD_Frame_return_pc, 0),
+              _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    c->ir->opt.materialized++;
+    _PyTraceRef marker = l->frame;
+    l->frame = f;
+    l->virt = 0;
+    l->func = _PyTRACE_NO_REF;
+    if (c->fs->push_frame == marker) {
+        c->fs->push_frame = f;
+    }
+    /* The template's values that stand for the frame */
+    for (int i = 0; i < _PyTRACE_TPL_MAX_VALUES; i++) {
+        if (c->w.val[i] == marker) {
+            c->w.val[i] = f;
+        }
+    }
+    sync_act(c);
+    return 0;
 }
 
 /* A binder's frame (push_plan): the arguments it bound are in the frame's
@@ -599,6 +719,9 @@ retire_level(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
     const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
     if (c->act.depth == 0 || args[info->dead_frame - 1] != c->act.frame) {
         return refuse(c, "a return from a frame the trace did not push");
+    }
+    if (TOP(c)->virt) {
+        return refuse(c, "a return of a virtual level");
     }
     if (info->reentry != _PyTRACE_REENTRY_NONE) {
         /* It runs Python or tests the queue inside the return, where no
@@ -643,6 +766,10 @@ _PyTraceState_FrameRule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args,
                         int64_t imm, _PyTraceRef *r)
 {
     *r = _PyTRACE_NO_REF;
+    int v = _PyTraceVFrame_Rule(c, op, args, n, imm, r);
+    if (v != 0) {
+        return v;
+    }
     if (_PyTrace_Ops[op->op].dead_frame) {
         return retire_level(c, op, args, n) < 0 ? -1 : 1;
     }
@@ -849,15 +976,22 @@ _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst, int complete)
         return refuse(c, "the callee's code has no executing copy");
     }
     uint32_t call = c->w.entry->word, after = call + _PyTraceExpand_WordLength(c);
-    /* The publish rule (HT-R1): the caller waits at the call word, as the
-     * arm's publication before its enter stores it */
-    emit_node(c, _PyTraceB_obj_StoreField(c->act.frame, _PyTRACE_NO_REF,
-                                          konst(c, _PyTRACE_REP_PTR,
-                                                (int64_t)(uintptr_t)&c->act.words[call]),
-                                          _PyTRACE_FIELD_Frame_instr_ptr, 0),
-              _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    if (failed(c)) {
-        return -1;
+    int virt = c->fs->push_virtual;
+    if (virt && c->fs->push_func == _PyTRACE_NO_REF) {
+        return refuse(c, "a virtual push without its function");
+    }
+    if (!virt) {
+        /* The publish rule (HT-R1): the caller waits at the call word, as
+         * the arm's publication before its enter stores it; a virtual
+         * callee's materialization stores it (Frame.instr_ptr is a link) */
+        emit_node(c, _PyTraceB_obj_StoreField(c->act.frame, _PyTRACE_NO_REF,
+                                              konst(c, _PyTRACE_REP_PTR,
+                                                    (int64_t)(uintptr_t)&c->act.words[call]),
+                                              _PyTRACE_FIELD_Frame_instr_ptr, 0),
+                  _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        if (failed(c)) {
+            return -1;
+        }
     }
     level *l = TOP(c);
     l->call_entry = c->w.k;
@@ -867,6 +1001,8 @@ _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst, int complete)
     if (nl == NULL) {
         return -1;
     }
+    nl->virt = virt;
+    nl->func = virt ? c->fs->push_func : _PyTRACE_NO_REF;
     /* The pushed arguments of an exact call are dirty homes */
     for (int i = 0; i < c->fs->npush; i++) {
         int slot = c->fs->push_slot[i];
@@ -879,7 +1015,7 @@ _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst, int complete)
         nl->home[slot] = c->fs->push_value[i];
         nl->dirty[slot] = HOME_DIRTY;
     }
-    c->fs->push_frame = _PyTRACE_NO_REF;
+    _PyTraceState_ClearPush(c);
     c->fs->recursion_left = _PyTRACE_NO_REF;
     return 0;
 }

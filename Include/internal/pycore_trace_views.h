@@ -6756,6 +6756,29 @@ _PyTraceB_obj_DictReadableUnlocked(_PyTraceRef d)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_DictReadableUnlocked, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {d}};
 }
 
+typedef struct { _PyTraceRef t; _PyTraceRef prev; _PyTraceRef func; _PyTraceRef code; } _PyTraceV_frame_Materialize;
+static inline _PyTraceV_frame_Materialize
+_PyTraceV_frame_Materialize_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_frame_Materialize, 4, 4);
+    return (_PyTraceV_frame_Materialize){x[0], x[1], x[2], x[3]};
+}
+static inline _PyTraceV_frame_Materialize
+_PyTraceV_frame_Materialize_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_frame_Materialize_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_frame_Materialize
+_PyTraceV_frame_Materialize_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_frame_Materialize_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_frame_Materialize(_PyTraceRef t, _PyTraceRef prev, _PyTraceRef func, _PyTraceRef code)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_Materialize, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 4}, .args = {t, prev, func, code}};
+}
+
 typedef struct { _PyTraceRef a; _PyTraceRef b; } _PyTraceV_val_BothInlineInt;
 static inline _PyTraceV_val_BothInlineInt
 _PyTraceV_val_BothInlineInt_from(const _PyTraceIns *ins, const _PyTraceRef *x)

@@ -1062,6 +1062,16 @@ _PyFrame_Materialize(PyThreadState *tstate, _PyInterpreterFrame *prev,
     return frame;
 }
 
+/* frame.Materialize (lib/thread.rop): the frame of a trace's virtual level,
+ * of code's executing copy (the trace holds the code) */
+static inline _PyInterpreterFrame *
+_PyRop_frame_Materialize(PyThreadState *tstate, _PyInterpreterFrame *prev, PyValue func,
+                         const PyCodeObject *code)
+{
+    return _PyFrame_Materialize(tstate, prev, func,
+                                (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec));
+}
+
 /* Move n values from the caller's argument window to the first slots of
  * child, a frame that _PyFrame_PushUnchecked pushed at the top of the value
  * stack, for a thread or a heap-owned caller alike. Each home is left NULL,

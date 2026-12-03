@@ -493,13 +493,15 @@ class SettledCaseTests(unittest.TestCase):
                             for i in loop_body(out["trace"])), out["trace"])
 
     def test_entered_callee_is_inlined(self):
-        # The log entered the callee: the call's template pushes its frame,
-        # the callee's words compile against it, and its return retires it
+        # The log entered the callee: the call's template enters its level,
+        # virtual until the trace materializes it, the callee's words
+        # compile against it, and its return retires it
         out = probe("calling_loop(20)")
         self.assertEqual(out["status"], "closed")
         self.assertIsNotNone(out["trace"], out["why"])
         body = "\n".join(loop_body(out["trace"]))
-        self.assertIn("frame.Allocate", body)
+        self.assertIn("f1:virtual", body)
+        self.assertNotIn("frame.Allocate", body)
         self.assertIn("own.RetireFrameEmpty", body)
         self.assertNotIn("call.Native", body)
 
@@ -514,7 +516,7 @@ class SettledCaseTests(unittest.TestCase):
         self.assertIn("py.Call.Exact as Call.Generic", out["trace"])
         self.assertIn("trace.CStackOk", body)
         self.assertIn("call.Native", body)
-        self.assertNotIn("frame.Allocate", body)
+        self.assertNotIn("f1:", body)
 
 
 @JIT

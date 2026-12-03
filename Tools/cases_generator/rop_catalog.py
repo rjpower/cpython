@@ -177,6 +177,27 @@ class Keeps(enum.Enum):
     static = "static"
 
 
+class Derive(enum.Enum):
+    """How a field of a virtual frame (a trace's inlined level that has no
+    frame in memory) derives, `virtual(...)` on a field of the Frame layout,
+    or on a field elsewhere that a frame's enter links.  `caller`: the
+    caller's frame; `depth`: the caller's depth plus one; `code`: the level's
+    code; `function`: the level's function; `via`: a field of the function
+    (`virtual(via(Function.f))`); `zero`: 0 or NULL; `homes`: the level's
+    homes; `link`: written when the frame materializes (the caller's links,
+    the thread's frame); `escape`: no derivation: a read materializes the
+    frame first."""
+    caller = "caller"
+    depth = "depth"
+    code = "code"
+    function = "function"
+    via = "via"
+    zero = "zero"
+    homes = "homes"
+    link = "link"
+    escape = "escape"
+
+
 class DeallocKind(enum.Enum):
     """A layout's destructor class (jit.md §2.3)"""
     leaf = "leaf"

@@ -62,6 +62,17 @@ static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && _PyTRACE_TPL_NTEMPLATES <= 1 <<
 
 typedef struct compiler compiler;
 
+/* The pointer of virtual level d (Python/trace_vframe.c), an inlined
+ * callee that has no frame in memory: a marker that stands for it in the
+ * frame model and the template's values, which no instruction takes */
+#define VFRAME(d) ((_PyTraceRef)(_PyTRACE_MAX_INS + 1 + (d)))
+
+static inline int
+is_vframe(_PyTraceRef r)
+{
+    return r > _PyTRACE_MAX_INS && r <= VFRAME(MAX_LEVELS);
+}
+
 /* The word being expanded (trace_expand.c).  The frame model reads the
  * owners it holds (a snapshot's releases) and ends its effects at a
  * retirement; the reducer decides whether it inlines. */
@@ -239,6 +250,30 @@ extern const _PyTraceLFrame *_PyTraceState_ReturnedLFrame(compiler *c);
 extern int _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst, int complete);
 extern int _PyTraceState_ReturnHeadGuard(compiler *c);
 
+/* Virtual levels (trace_state.c's part): the marker of the push in
+ * progress, now virtual; the function its header takes; whether level d is
+ * virtual; level d's frame and logical frame; its materialization, which
+ * emits frame.Materialize and its caller's links */
+extern _PyTraceRef _PyTraceState_VirtualPush(compiler *c);
+extern int _PyTraceState_PushFunction(compiler *c, _PyTraceRef func);
+extern int _PyTraceState_Virtual(compiler *c, int d);
+extern _PyTraceRef _PyTraceState_LevelFrame(compiler *c, int d);
+extern int _PyTraceState_MaterializeLevel(compiler *c, int d);
+
+/* ---- Virtual frames (trace_vframe.c) ---------------------------------- */
+
+/* The rules for a template op that names a virtual frame (its derivations,
+ * lib/layouts.rop): 1 with *r set when one applies, 0 when none does, -1
+ * on a refusal */
+extern int _PyTraceVFrame_Rule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args,
+                               int n, int64_t imm, _PyTraceRef *r);
+/* Whether row op, given a virtual frame as operand arg (from 1), writes
+ * only fields that the frame's materialization derives: it is dropped */
+extern int _PyTraceVFrame_Derived(int op, int arg);
+/* Before a word of the innermost level other than its start and entry
+ * poll: the placement of the virtual levels' materialization */
+extern int _PyTraceVFrame_BeforeWord(compiler *c);
+
 /* ---- The template walker (trace_expand.c) ----------------------------- */
 
 extern int _PyTraceExpand_From(compiler *c, int block);
@@ -311,6 +346,13 @@ emit(compiler *c, int op, uint8_t rep, uint8_t own, _PyTraceRef keeper,
         c->ir->error = 1;
         return _PyTRACE_NO_REF;
     }
+    for (int i = 0; i < nargs; i++) {
+        if (is_vframe(args[i])) {
+            (void)refuse(c, "%s takes a virtual frame", _PyTrace_Ops[op].name);
+            c->ir->error = 1;
+            return _PyTRACE_NO_REF;
+        }
+    }
     _PyTraceIns proto = {
         .op = (uint16_t)op, .rep = rep, .own = own, .nargs = (uint8_t)nargs,
         .snap = snap, .keeper = keeper, .field = field, .imm = imm};
@@ -336,6 +378,13 @@ emit_node(compiler *c, _PyTraceNode n, uint8_t rep, uint8_t own, _PyTraceRef kee
     if (failed(c)) {
         c->ir->error = 1;
         return _PyTRACE_NO_REF;
+    }
+    for (int i = 0; i < n.ins.nargs; i++) {
+        if (is_vframe(n.args[i]) || is_vframe(keeper)) {
+            (void)refuse(c, "%s takes a virtual frame", _PyTrace_Ops[n.ins.op].name);
+            c->ir->error = 1;
+            return _PyTRACE_NO_REF;
+        }
     }
     _PyTraceRef r = _PyTraceEmit(c->em, &n.ins, n.args);
     if (r == _PyTRACE_NO_REF) {

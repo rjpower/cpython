@@ -1784,9 +1784,12 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         else:
             size = "sizeof(PyValue)"
         signed = int(isinstance(element, ScalarType) and element.scalar in SIGNED)
+        derive = f.derive.name.upper() if f.derive is not None else "NONE"
+        via = field_id(*f.derive_via.split(".")) if f.derive_via is not None else "0"
         out.write(f'    [{field_id(lay.name, f.name)}] = {{"{lay.name}.{f.name}", '
                   f'offsetof({lay.ctype}, {f.member}), {size}, _PyTRACE_SHAPE_{shape.name}, '
-                  f'_PyTRACE_REP_{rep.name}, {signed}, {int(owns_elements(f.kind))}}},\n')
+                  f'_PyTRACE_REP_{rep.name}, {signed}, {int(owns_elements(f.kind))}, '
+                  f'_PyTRACE_DERIVE_{derive}, {via}}},\n')
     out.write("};\n")
     if refused:
         out.write("\n/* Rows with no lowering:\n" + "\n".join(f" * {s}" for s in refused)

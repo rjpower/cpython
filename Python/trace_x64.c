@@ -1360,7 +1360,12 @@ load_snap_frame(_PyTraceCodegen *c, const _PyTraceSnap *s, uint32_t i)
         load(c, R11, RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8, 0);
         return;
     }
-    int r = use_gpr(c, c->ir->frames[s->frames + i].frame, R11);
+    _PyTraceRef f = c->ir->frames[s->frames + i].frame;
+    if (f == _PyTRACE_NO_REF) {
+        /* A flush is an escape: the placement materialized every frame */
+        _PyTRACE_FAIL(c, "a flush into virtual frame %u", (unsigned)i);
+    }
+    int r = use_gpr(c, f, R11);
     if (r != R11) {
         mov_rr(c, R11, r);
     }

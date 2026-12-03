@@ -247,7 +247,7 @@ _PyTraceLoop_Walk(compiler *c)
             return -1;
         }
         c->ir->loc = LOC(c->w.k, c->w.tpl, 0);
-        if (_PyTraceReduce_PrepareWord(c) < 0) {
+        if (_PyTraceVFrame_BeforeWord(c) < 0 || _PyTraceReduce_PrepareWord(c) < 0) {
             return -1;
         }
         int status = c->w.tpl->backedge ? c->rules->backedge(c, c->w.k == log->nentries - 1)

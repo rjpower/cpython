@@ -88,6 +88,23 @@ home_word(const _PyTraceExitHome *home, uint64_t bits)
     Py_UNREACHABLE();
 }
 
+/* A virtual frame of an exit's stack (Python/trace_vframe.c): its frame
+ * under prev, which the trace's guards gave room, with the function (an
+ * owner it takes), then prev's links to it: prev waits at its call word,
+ * the frame's result goes to its return slot and prev goes on at its return
+ * head.  No allocation, no error, no Python. */
+static _PyInterpreterFrame *
+materialize(PyThreadState *tstate, _PyInterpreterFrame *prev, PyValue func,
+            const _PyTraceExitFrame *f)
+{
+    assert(_PyThreadState_HasStackSpace(tstate, _PyFrame_NumSlotsForCodeObject(f->exec->code)));
+    _PyInterpreterFrame *frame = _PyFrame_Materialize(tstate, prev, func, f->exec);
+    prev->instr_ptr = prev->ir_words + f->call_word;
+    prev->return_slot = f->return_slot;
+    prev->return_pc = f->complete ? &_PyEval_StaticWords[1] : prev->ir_words + f->ret_word;
+    return frame;
+}
+
 static const void *
 resume_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
           _PyTraceExitState *state)
@@ -213,21 +230,38 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     assert(exit < trace->nexits);
     _PyTraceExitInfo *info = &trace->exits[exit];
     info->count++;
-    /* The snapshot's frames, the root (the trace's) first: each pushed and
-     * linked to its caller by the trace, so real */
+    /* The snapshot's frames, the root (the trace's) first: the real ones,
+     * which the trace pushed and linked, then the virtual ones, outermost
+     * first, each built under its caller (materialize()) */
     assert(info->nframes >= 1 && info->nframes <= _PyTrace_MAX_DEPTH + 1);
     _PyInterpreterFrame *frames[_PyTrace_MAX_DEPTH + 1];
+    PyValue funcs[_PyTrace_MAX_DEPTH + 1];
     frames[0] = frame;
+    for (uint32_t h = 0; h < info->nhomes; h++) {
+        const _PyTraceExitHome *home = &info->homes[h];
+        if (home->slot == _PyTRACE_SLOT_FUNC) {
+            funcs[home->frame] = home_word(home, read_loc(trace, state, home->loc));
+        }
+    }
     for (uint32_t i = 1; i < info->nframes; i++) {
-        frames[i] = (_PyInterpreterFrame *)(uintptr_t)read_loc(trace, state, info->frames[i]);
+        const _PyTraceExitFrame *f = &info->frames[i];
+        if (f->exec != NULL) {
+            frames[i] = materialize(tstate, frames[i - 1], funcs[i], f);
+            continue;
+        }
+        frames[i] = (_PyInterpreterFrame *)(uintptr_t)read_loc(trace, state, f->frame);
         assert(frames[i]->previous == frames[i - 1]);
     }
     /* Each dirty home over its slot, whose old content is not closed: the
-     * trace closed a dirty home's old owner, and a pushed frame's slot
-     * holds NULL or an owner the trace moved out */
+     * trace closed a dirty home's old owner, and a pushed or materialized
+     * frame's slot holds NULL, its image's constant, or an owner the trace
+     * moved out */
     for (uint32_t h = 0; h < info->nhomes; h++) {
         const _PyTraceExitHome *home = &info->homes[h];
-        frames[home->frame]->base[home->slot] = home_word(home, read_loc(trace, state, home->loc));
+        if (home->slot != _PyTRACE_SLOT_FUNC) {
+            frames[home->frame]->base[home->slot] =
+                home_word(home, read_loc(trace, state, home->loc));
+        }
     }
     /* The callers' instr_ptr, return_slot and return_pc are their call
      * words', which the trace's enter stored */

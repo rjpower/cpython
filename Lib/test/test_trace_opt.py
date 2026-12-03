@@ -58,8 +58,8 @@ def type_named(symbol):
             "PyRangeIter_Type": type(iter(range(0)))}[symbol]
 
 
-LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE, FOLD, CSE, GUARDS, NAN, PEEL, SINK = (
-    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024)
+LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE, FOLD, CSE, GUARDS, NAN, PEEL, SINK, VFRAME = (
+    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048)
 
 
 def optimize(ins, snaps=(), passes=ALL, kernel=True):

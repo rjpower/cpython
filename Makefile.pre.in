@@ -548,6 +548,7 @@ PYTHON_OBJS=	\
 		Python/trace_loop.o \
 		Python/trace_reduce.o \
 		Python/trace_state.o \
+		Python/trace_vframe.o \
 		Python/trace_record.o \
 		Python/thread.o \
 		Python/trace_exit.o \
@@ -3401,7 +3402,7 @@ Python/trace_backend.o: $(srcdir)/Python/generated_trace_machine.c.h
 Python/trace_x64.o: $(srcdir)/Python/generated_trace_x64.c.h
 
 Python/trace_carry.o Python/trace_expand.o Python/trace_loop.o Python/trace_reduce.o \
-Python/trace_state.o: $(srcdir)/Python/generated_trace_templates.h \
+Python/trace_state.o Python/trace_vframe.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h $(srcdir)/Python/trace_build.h
 Python/trace_eval.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h

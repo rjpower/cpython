@@ -235,7 +235,10 @@ IR_THIS_EVALUATOR(Py_IR_TAIL_PARAMS)
 
 /* A frame switch, or a jump whose target has no copy: go on at next_instr
  * of frame, in its code's unit if the code has live entries, otherwise in
- * this evaluator */
+ * this evaluator.  A return into the completion word (IR_COMPLETE_HEAD) of
+ * a frame with live entries runs Completion.Call here and re-enters the
+ * frame's unit (IR_COMPLETE_GO()), so it is not counted as an exit to code
+ * without entries. */
 Py_IR_TAIL_CC PyValue
 _PyEval_JitDispatch(Py_IR_TAIL_PARAMS)
 {
@@ -244,10 +247,15 @@ _PyEval_JitDispatch(Py_IR_TAIL_PARAMS)
     tstate->interp->ceval.jit_switches++;
 #endif
     const void *const *ir_entries = _PyFrame_JitEntries(frame);
-    if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) &&
-        !IR_JIT_TRACED()) {
-        Py_MUSTTAIL return ((_PyIRTailFn)ir_entries[next_instr - frame->ir_words])(
-            tstate, frame, next_instr, ir_word);
+    if (ir_entries != NULL && !IR_JIT_TRACED()) {
+        if (!IR_IS_STATIC_WORD(next_instr)) {
+            Py_MUSTTAIL return ((_PyIRTailFn)ir_entries[next_instr - frame->ir_words])(
+                tstate, frame, next_instr, ir_word);
+        }
+        if (next_instr == IR_COMPLETE_HEAD) {
+            int opcode;
+            DISPATCH();
+        }
     }
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_SWITCH);
     int opcode;

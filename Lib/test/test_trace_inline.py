@@ -698,7 +698,12 @@ class InlineTests(unittest.TestCase):
             def loop(fs, n):
                 s = 0
                 for i in range(n):
-                    s = fs[i & 1](s)
+                    # The bound method is a local: a method object that the
+                    # call takes from the stack as an owned temporary
+                    # (fs[i & 1](s)) loses an owner at the frame push in the
+                    # assert build's verifier, with or without this change
+                    f = fs[i & 1]
+                    s = f(s)
                 return s
             fs = [A().f, B().f]
             # A callee that has not run has no executing copy to inline

@@ -73,20 +73,72 @@ extern builtins.HasObjectClass(%x: B)
             "type cache holds object's __class__ descriptor; the cache read runs no Python.",
     contract: "Reads the value's type and the type cache: no memory, no failure, no Python.");
 
-// isinstance(x, c) of an exact type c.  True when x's type is c or a subtype
-// of it.  False when it is not and x's __class__ is its type, as
-// object_isinstance has no other class to test then; another __class__ may
-// run Python: the generic call's.  An exact type has no __instancecheck__ but
-// type's own.  A trace follows the true case, as the log settles no other
-// edge of the test: a false result leaves it before the word.
+// Whether the type of x is the object c, whatever c is: the quick test that
+// decides isinstance before any __instancecheck__ is looked up
+extern builtins.IsTypeOf(%x: B, %c: B)
+  -> Bool
+  effects(reads)
+  c _PyRop_IsTypeOf as bool
+  evidence(
+    review: "abstract.c object_recursive_isinstance_value: the exact match, tested before the"
+            "class's kind is.",
+    contract: "Reads the value's type: no memory, no failure, no Python.");
+
+// Whether the metaclass keeps type's __instancecheck__, as the type cache
+// shows (_PyType_HasPlainInstanceCheck): isinstance(x, c) of a class c of
+// this metaclass is then the subtype test, as for an exact type, with no
+// call to make
+extern builtins.PlainMetaclass(%m: Obj<Type>)
+  -> Bool
+  effects(reads)
+  c _PyRop_PlainMetaclass as bool
+  evidence(
+    review: "abstract.c object_recursive_isinstance_value: a type whose metaclass's"
+            "__instancecheck__ is type's is decided by object_isinstance, as the call would.",
+    contract: "Reads the type cache: no memory, no failure, no Python.");
+
+// Whether every item of the tuple is such a class
+extern builtins.PlainClasses(%t: Obj<Tuple>)
+  -> Bool
+  effects(reads)
+  c _PyRop_PlainClasses as bool
+  evidence(
+    review: "abstract.c object_recursive_isinstance_value: the tuple's items are tried in order,"
+            "each as a class of the same kind.",
+    contract: "Reads the items and their types and the type cache: no memory, no failure, no Python.");
+
+// Whether the type of x is one of the tuple's classes or a subtype of one;
+// every item is a class of a plain metaclass
+extern builtins.IsInstanceOfAny(%x: B, %t: Obj<Tuple>)
+  -> Bool
+  effects(reads)
+  c _PyRop_IsInstanceOfAny as bool
+  evidence(
+    review: "abstract.c object_recursive_isinstance_value: the first class that x's type is or is"
+            "a subtype of decides.",
+    contract: "Reads the value's type, the items and the mro: no memory, no failure, no Python.");
+
+// isinstance(x, c) of a class c: an exact type, a class of a plain
+// metaclass, or a tuple of such classes.  True when x's type is c or a
+// subtype of it (of one of the tuple's).  False when it is not and x's
+// __class__ is its type, as object_isinstance has no other class to test
+// then; another __class__ may run Python: the generic call's.  So may any
+// other c: a metaclass's __instancecheck__, a union, a nested tuple, or a
+// metaclass that the type cache has not met yet: the generic call fills the
+// cache for the next.  A trace follows an exact type and a true result, as the log settles no other edge
+// of the test: another class or a false result leaves it before the word.
 macro builtins.Isinstance(%x: B, %c: B)
   cases(value(%t: Bool), refused())
   effects(reads)
   feedback()
-  requires(obj.IsExact(c, type))
 {
 ^entry:
-  %ct = obj.As %c, Type : Obj<Type>
+  %exact_type = obj.ExactType %c : Bool
+  cf.Branch %exact_type -> ^Exact, cold ^Other
+^Exact:
+  %et = obj.As %c, Type : Obj<Type>
+  cf.Goto ^Class(%et)
+^Class(%ct: Obj<Type>):
   %sub = builtins.IsInstanceOf %x, %ct : Bool
   cf.Branch %sub -> ^True, cold ^NotSub
 ^True:
@@ -96,6 +148,33 @@ macro builtins.Isinstance(%x: B, %c: B)
   cf.Branch %plain -> ^False, ^Refused
 ^False:
   cf.Exit value(false)
+^Other:
+  %same_type = builtins.IsTypeOf %x, %c : Bool
+  cf.Branch %same_type -> ^True, ^Another
+^Another:
+  %is_object = val.IsObject %c : Bool
+  cf.Branch %is_object -> ^Object, ^Refused
+^Object:
+  %o = val.AsObject %c : Obj
+  %is_type = obj.IsType %o : Bool
+  cf.Branch %is_type -> ^Meta, ^NotType
+^Meta:
+  %meta = obj.LoadField %o, Object.type : Obj<Type>
+  %plain_meta = builtins.PlainMetaclass %meta : Bool
+  cf.Branch %plain_meta -> ^Plain, ^Refused
+^Plain:
+  %pt = obj.As %o, Type : Obj<Type>
+  cf.Goto ^Class(%pt)
+^NotType:
+  %exact_tuple = obj.ExactTuple %c : Bool
+  cf.Branch %exact_tuple -> ^Classes, ^Refused
+^Classes:
+  %tv = obj.As %c, Tuple : Obj<Tuple>
+  %all_plain = builtins.PlainClasses %tv : Bool
+  cf.Branch %all_plain -> ^Any, ^Refused
+^Any:
+  %any = builtins.IsInstanceOfAny %x, %tv : Bool
+  cf.Branch %any -> ^True, cold ^NotSub
 ^Refused:
   cf.Exit refused
 }
@@ -181,7 +260,7 @@ macro builtins.Max2(%a: B, %b: B)
 
 bind "len"(x: Any) -> builtins.Len;
 
-bind "isinstance"(x: Any, c: Exact<type>) -> builtins.Isinstance;
+bind "isinstance"(x: Any, c: Any) -> builtins.Isinstance;
 
 bind "abs"(x: Any) -> builtins.Abs;
 

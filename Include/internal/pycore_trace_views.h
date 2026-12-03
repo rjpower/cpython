@@ -1302,6 +1302,98 @@ _PyTraceB_builtins_HasObjectClass(_PyTraceRef x)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_builtins_HasObjectClass, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {x}};
 }
 
+typedef struct { _PyTraceRef x; _PyTraceRef c; } _PyTraceV_builtins_IsTypeOf;
+static inline _PyTraceV_builtins_IsTypeOf
+_PyTraceV_builtins_IsTypeOf_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_builtins_IsTypeOf, 2, 2);
+    return (_PyTraceV_builtins_IsTypeOf){x[0], x[1]};
+}
+static inline _PyTraceV_builtins_IsTypeOf
+_PyTraceV_builtins_IsTypeOf_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_builtins_IsTypeOf_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_builtins_IsTypeOf
+_PyTraceV_builtins_IsTypeOf_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_builtins_IsTypeOf_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_builtins_IsTypeOf(_PyTraceRef x, _PyTraceRef c)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_builtins_IsTypeOf, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {x, c}};
+}
+
+typedef struct { _PyTraceRef m; } _PyTraceV_builtins_PlainMetaclass;
+static inline _PyTraceV_builtins_PlainMetaclass
+_PyTraceV_builtins_PlainMetaclass_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_builtins_PlainMetaclass, 1, 1);
+    return (_PyTraceV_builtins_PlainMetaclass){x[0]};
+}
+static inline _PyTraceV_builtins_PlainMetaclass
+_PyTraceV_builtins_PlainMetaclass_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_builtins_PlainMetaclass_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_builtins_PlainMetaclass
+_PyTraceV_builtins_PlainMetaclass_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_builtins_PlainMetaclass_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_builtins_PlainMetaclass(_PyTraceRef m)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_builtins_PlainMetaclass, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {m}};
+}
+
+typedef struct { _PyTraceRef t; } _PyTraceV_builtins_PlainClasses;
+static inline _PyTraceV_builtins_PlainClasses
+_PyTraceV_builtins_PlainClasses_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_builtins_PlainClasses, 1, 1);
+    return (_PyTraceV_builtins_PlainClasses){x[0]};
+}
+static inline _PyTraceV_builtins_PlainClasses
+_PyTraceV_builtins_PlainClasses_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_builtins_PlainClasses_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_builtins_PlainClasses
+_PyTraceV_builtins_PlainClasses_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_builtins_PlainClasses_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_builtins_PlainClasses(_PyTraceRef t)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_builtins_PlainClasses, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {t}};
+}
+
+typedef struct { _PyTraceRef x; _PyTraceRef t; } _PyTraceV_builtins_IsInstanceOfAny;
+static inline _PyTraceV_builtins_IsInstanceOfAny
+_PyTraceV_builtins_IsInstanceOfAny_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_builtins_IsInstanceOfAny, 2, 2);
+    return (_PyTraceV_builtins_IsInstanceOfAny){x[0], x[1]};
+}
+static inline _PyTraceV_builtins_IsInstanceOfAny
+_PyTraceV_builtins_IsInstanceOfAny_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_builtins_IsInstanceOfAny_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_builtins_IsInstanceOfAny
+_PyTraceV_builtins_IsInstanceOfAny_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_builtins_IsInstanceOfAny_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_builtins_IsInstanceOfAny(_PyTraceRef x, _PyTraceRef t)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_builtins_IsInstanceOfAny, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {x, t}};
+}
+
 typedef struct { _PyTraceRef a; _PyTraceRef b; int64_t ncase; } _PyTraceV_arith_AddChecked;
 static inline _PyTraceV_arith_AddChecked
 _PyTraceV_arith_AddChecked_from(const _PyTraceIns *ins, const _PyTraceRef *x)

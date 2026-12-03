@@ -543,7 +543,11 @@ callee_field(int field)
            field == _PyTRACE_FIELD_Callee_self_present;
 }
 
-/* A slot of the frame the word's push allocated, filled with value */
+/* A slot of the frame the word's push allocated, filled with value.  Until
+ * the enter makes the slot a home of the callee's level, the value's owner
+ * stays pending: a snapshot between the two (the window flush that
+ * own.ReleaseCallable asks for) lists it, as every snapshot lists the
+ * owners the trace holds. */
 void
 _PyTraceState_PushArg(compiler *c, _PyTraceRef frame, int64_t slot, _PyTraceRef value)
 {
@@ -554,6 +558,7 @@ _PyTraceState_PushArg(compiler *c, _PyTraceRef frame, int64_t slot, _PyTraceRef 
         (void)refuse(c, "a push of more than %d slots", MAX_PENDING);
         return;
     }
+    pending_add(c, value);
     c->fs->push_slot[c->fs->npush] = (uint16_t)slot;
     c->fs->push_value[c->fs->npush++] = value;
 }
@@ -723,9 +728,8 @@ _PyTraceState_FrameRule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args,
         obj == c->fs->push_frame && obj != _PyTRACE_NO_REF) {
         if (field == _PyTRACE_FIELD_Frame_slots && n == 2) {
             /* An argument: a home write of the callee, which a flush or an
-             * exit stores, as the deliver is one of the caller.  The
-             * trace's owner stays the home's, and its value stays known */
-            pending_remove(c, args[1]);
+             * exit stores, as the deliver is one of the caller.  Its value
+             * stays known */
             _PyTraceState_PushArg(c, obj, imm, args[1]);
             return failed(c) ? -1 : 1;
         }
@@ -839,6 +843,10 @@ _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst, int complete)
     }
     if (c->act.depth + 1 >= MAX_LEVELS || c->fs->recursion_left == _PyTRACE_NO_REF) {
         return refuse(c, "a call deeper than %d levels", _PyTrace_MAX_DEPTH);
+    }
+    /* The pushed arguments' owners become the callee's homes */
+    for (int i = 0; i < c->fs->npush; i++) {
+        pending_remove(c, c->fs->push_value[i]);
     }
     if (c->w.npending) {
         return refuse(c, "%d owners left at the enter", c->w.npending);

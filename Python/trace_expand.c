@@ -1994,12 +1994,16 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
             binder_took_operands(c);
             if (op->op == _PyTRACE_OP_call_PushInit) {
                 /* The binder put the new instance in the callable's home
-                 * (a count of its own) and in __init__'s first slot */
+                 * (a count of its own) and in __init__'s first slot.  The
+                 * trace owns the home's count: it loads from the home, not
+                 * from the callee's frame, whose retirement closes the
+                 * callee's slots' owners */
+                int home = (int)IR_B(c->act.words[c->w.entry->word]);
                 _PyTraceRef instance = emit_node(
-                    c, _PyTraceB_obj_LoadField(payload, _PyTRACE_NO_REF,
-                                               _PyTRACE_FIELD_Frame_slots, 0),
+                    c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
+                                               _PyTRACE_FIELD_Frame_slots, home),
                     _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-                _PyTraceState_SetHome(c, (int)IR_B(c->act.words[c->w.entry->word]), instance);
+                _PyTraceState_SetHome(c, home, instance);
             }
         }
         if (pvalue == _PyTRACE_TPL_NO_VALUE) {

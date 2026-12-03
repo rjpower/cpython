@@ -710,6 +710,8 @@ class Interpreter:
             return ws.slots[ws.homes[e.args[0].name]]
         if c == "frame.Slot":
             return ws.homes[e.args[0].name]
+        if c == "frame.DiscardSlot":
+            raise NotModelled(f"{self.arm.name}: the discard slot of a frame")
         if c == "own.Dup":
             return dup(cx, self.eval(e.args[0]))
         if c in ("own.Take", "own.Evict"):

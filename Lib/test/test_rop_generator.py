@@ -871,7 +871,8 @@ class FrameTransitionTests(unittest.TestCase):
             enters += 1
             fg = rop_expand.flatten(self.program, arm)
             with self.subTest(arm=name):
-                self.assertTrue(any(o.chain and o.chain[-1][0] == rop_check.ENTER_LINKS
+                links = (rop_check.ENTER_LINKS, rop_check.ENTER_LINKS_COMPLETING)
+                self.assertTrue(any(o.chain and o.chain[-1][0] in links
                                     for o in fg.origin.values()))
         self.assertGreater(enters, 10)
 
@@ -966,7 +967,7 @@ class TraceTemplateTests(unittest.TestCase):
 
     def test_untraceable_reasons(self):
         observers = [t for t in self.tpls.values()
-                     if t.reason == "an observer or completion arm"]
+                     if t.reason == "an observer arm"]
         self.assertTrue(observers)
         # A call that switches frames compiles from its template, whose
         # enter exit pushes the callee; a row that runs Python is compiled
@@ -2512,7 +2513,8 @@ class TraceContractTests(unittest.TestCase):
         program = self.products.program
         inlines = {name for name, arm in program.arms.items() if arm.inlines}
         self.assertEqual(inlines, {"Call.Exact", "Call.BoundExact", "Call.PyGeneral",
-                                   "CallKw.Plan", "Call.Init"})
+                                   "CallKw.Plan", "Call.Init", "Add.PyMethod",
+                                   "Binary.PyMethod"})
         for name in inlines:
             with self.subTest(arm=name):
                 self.assertTrue(self.tpls[name].traceable)
@@ -2591,6 +2593,10 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
                                      f"arm py.{arm} split in_place\n")
                                     for arm in ("Call.Exact", "Call.BoundExact", "Call.Init",
                                                 "CallKw.Plan", "Call.PyGeneral")]}
+        undeclared["add.rop"] = [("arm py.Add.PyMethod split inlines\n",
+                                  "arm py.Add.PyMethod split\n")]
+        undeclared["numeric.rop"] = [("arm py.Binary.PyMethod split inlines\n",
+                                      "arm py.Binary.PyMethod split\n")]
         products = edited_products("val.rop", [("test(val.IsObject(v)) decides",
                                                 "test(val.IsObject(v))")], undeclared)
         tpls, _, _ = rop_templates.build_all(products)

@@ -605,6 +605,9 @@ class Convention:
     # The callee performs the exit that each case names (TRANSFER_EXITS) and
     # does not return: the cases are stated for the checker and the tracer
     transfer: bool = False
+    # The row reads the frame's pc as the word that entered a child, which a
+    # completion word completes: the arm does not publish its own
+    at_site: bool = False
 
 
 def _conv(name: str, returns: CReturn, *outcomes: COutcome, single: bool = False
@@ -647,6 +650,9 @@ CONVENTIONS: dict[str, Convention] = {c.name: c for c in (
     # A transfer row: the callee leaves the word by the exit its case names
     # (TRANSFER_EXITS), so no C result selects the case
     Convention("transfer", CReturn.void, False, (), transfer=True),
+    # A transfer row that completes the word that entered a child
+    # (frame.CompleteCall): the pc it reads is that word's
+    Convention("completion", CReturn.void, False, (), transfer=True, at_site=True),
     # hit(p)/absent(): a pointer or NULL, no exception
     _conv("pointer_or_null", CReturn.pointer,
           COutcome(CTest.nonnull, _RES, (_RES,), False),
@@ -788,7 +794,7 @@ RETIRING_EXTERNS = frozenset({
 })
 HOME_PERMUTATIONS = frozenset({"frame.RotateHomes"})
 CALLEE_TAKERS = frozenset({
-    "own.ReleaseCallable", "call.PushInit", "call.NewGenerator", "call.PushPython",
+    "own.ReleaseCallable", "call.NewGenerator", "call.PushPython",
     "call.PushPythonHeld", "call.PushPythonEx", "call.PushPlan", "call.PlanGenerator",
 })
 HOME_HANDLES = frozenset({Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free})

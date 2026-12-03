@@ -34,6 +34,16 @@
 #include "frameobject.h"          // PyFrameLocalsProxyObject
 #include "opcode.h"               // EXTENDED_ARG
 
+/* The word is an operator whose dunder runs in a frame of its own, which is
+ * pushed above the caller's frame and writes no home of the caller before
+ * the completion (the family's declared exit `enter`) */
+static bool
+register_operator_frame(_PyIRWord word)
+{
+    int family = _PyIR_HandlerFamily[IR_HANDLER(word)];
+    return family == IR_FAMILY_Add || family == IR_FAMILY_Binary;
+}
+
 /* Physical successors retain trailing Jump.Trailing words as real instructions. */
 static void
 register_resume_successors(PyCodeObject *code, int i, int next[2])
@@ -608,9 +618,13 @@ register_resume_liveness(_PyInterpreterFrame *frame,
                 written |= _PyIR_SpanReadsHome(wp, home);
             }
             /* A frame switch other than a call (a send, a return) may
-             * reuse the scratch tail from its group up. */
+             * reuse the scratch tail from its group up.  An operator that
+             * runs its dunder in a frame (py.Add.PyMethod,
+             * py.Binary.PyMethod) pushes above the caller's frame and keeps
+             * its operands in their homes until it completes. */
             if ((fmt->effects & _PyIR_PUSHES_FRAME) &&
-                !_PyIR_CALL_SHAPED(fmt->operands))
+                !_PyIR_CALL_SHAPED(fmt->operands) &&
+                !register_operator_frame(word))
             {
                 written |= window < 0 || home >= window;
             }
@@ -892,7 +906,7 @@ register_context_forget_reads(PyCodeObject *code, int pc,
         if (_PyIR_ReadsHome(&_PyCode_IRWords(code)[pc], home) ||
             /* A call's child frame lies above the parent's, so it only
              * takes the call's operands, which the read test covers */
-            (fmt->operands == _PyIR_OPERANDS_NONE &&
+            (fmt->operands == _PyIR_OPERANDS_NONE && !register_operator_frame(word) &&
              (fmt->effects & _PyIR_PUSHES_FRAME) && (base < 0 || home >= base)))
         {
             origins[j] = 0;
@@ -1591,7 +1605,7 @@ register_context_cut(PyCodeObject *code, _PyFrameJumpAnalysis *analysis,
             {
                 return true;
             }
-            if (fmt->operands == _PyIR_OPERANDS_NONE &&
+            if (fmt->operands == _PyIR_OPERANDS_NONE && !register_operator_frame(word) &&
                 (fmt->effects & _PyIR_PUSHES_FRAME) && (base < 0 || home >= base))
             {
                 return true;

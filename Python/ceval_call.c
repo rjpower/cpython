@@ -87,21 +87,55 @@ _PyEval_rop_call_retire_operands(_PyInterpreterFrame *frame, const _PyIRWord *he
     PyErr_SetRaisedException(exc);
 }
 
+/* The frame of a class's cached __init__ for Call.Init, called with the call
+ * at head, whose callable operand is the class, a temporary: the guards
+ * (obj.ClassVersion, obj.InitVersion, frame.Space) checked the class and its
+ * cached __init__, which the helper counts, and it allocates the instance.
+ * The instance takes the class's place in the callable's home, where
+ * py.Call.InitReturned finds it, and the frame has a count of its own as its
+ * first argument; the operands fill the arguments after it, a temporary moving
+ * and a local counted.  On failure it has closed the operands, and the error
+ * is set; the caller's unwind clears the homes that remain, the class's
+ * among them. */
 Py_NO_INLINE _PyInterpreterFrame *
-_PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue *fn,
-                const _PyIRWord *head_ro)
+_PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                PyValueBorrow cls, const _PyIRWord *head)
 {
-    // The binding helpers take the word array as mutable
-    _PyInstr *head = (_PyInstr *)head_ro;
-    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
-    _PyInterpreterFrame *child = _PyEval_CreateInitFrame(
-        tstate, frame, head, PyValue_Borrow(*fn), call_return_pc(head));
-    if (child == NULL) {
+    PyTypeObject *tp = (PyTypeObject *)PyValue_AsKnownObjectBorrow(cls);
+    PyFunctionObject *init_func = (PyFunctionObject *)FT_ATOMIC_LOAD_PTR_ACQUIRE(
+        ((PyHeapTypeObject *)tp)->_spec_cache.init);
+    // Counted first: the allocation may collect, and a finalizer may
+    // replace the class's __init__
+    PyValue init = PyValue_DUP(PyValue_FromObjectBorrow(init_func));
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(head[0]);
+    // The classification admits a temporary callable only
+    assert(!(word & IR_F_LOCAL_B));
+    PyValue *slots = _PyFrame_Slots(frame);
+    PyValue *home = &slots[IR_B(word)];
+    PyObject *self_o = PyType_GenericAlloc(tp, 0);
+    if (self_o == NULL) {
+        PyValue_CLOSE(init);
+        // The operands close, and the class stays in its home, which the
+        // caller's unwind closes
+        PyValue class_owner = *home;
+        *home = PyValue_NULL;
         _PyEval_rop_call_retire_operands(frame, head);
+        *home = class_owner;
         return NULL;
     }
-    // _PyEval_CreateInitFrame took the cleanup frame's recursion budget
-    assert(child->previous->previous == frame);
+    PyValue self = PyValue_FromObjectSteal(self_o);
+    // The instance's count keeps the class alive: its closing here runs no
+    // deallocator
+    PyValue class_owner = *home;
+    *home = PyValue_DUP(self);
+    PyValue_CLOSE(class_owner);
+    /* The class call has no self: its operand list starts with the slot of a
+     * self that was NULL at run time, which is not an argument. */
+    int first = (word & IR_F_NO_SELF) ? 0 : 1;
+    int nargs = (int)IR_C(word) - first;
+    _PyInterpreterFrame *child = _PyFrame_PushUnchecked(tstate, init, frame);
+    child->base[0] = self;
+    call_take_operands(slots, head, first, nargs, child->base + 1);
     return child;
 }
 
@@ -1139,213 +1173,6 @@ done:
     Py_DECREF(callargs);
     Py_XDECREF(kwargs);
     return bound;
-}
-
-/* Retire the shim when binding the __init__ frame failed. Its self owner
- * closes with the raised exception set aside. */
-static void
-clear_init_shim(PyThreadState *tstate, _PyInterpreterFrame *shim)
-{
-    PyObject *error = _PyErr_GetRaisedException(tstate);
-    _PyFrame_ClearTemporaries(shim, 0);
-    _PyEval_FrameClearAndPop(tstate, shim);
-    /* Deallocators preserve the raised-exception state they entered with.
-     * Thus restoring the saved error below cannot close a new exception. */
-    assert(!_PyErr_Occurred(tstate));
-    _PyErr_SetRaisedException(tstate, error);
-}
-
-static Py_NO_INLINE _PyInterpreterFrame *
-create_init_frame_slow(PyThreadState *tstate, _PyInterpreterFrame *caller,
-                       PyValue *window, int nargs, int destination,
-                       _PyInstr *next)
-{
-    PyCodeObject *shim_code = (PyCodeObject *)&_Py_InitCleanup;
-    CALL_STAT_INC(frames_pushed);
-    _PyInterpreterFrame *shim = _PyThreadState_PushFrame(
-        tstate, shim_code->co_framesize);
-    if (shim == NULL) {
-        PyErr_NoMemory();
-        return NULL;
-    }
-    _PyFrame_InitializeTrampoline(shim, shim_code, 1, caller);
-    shim->base[0] = PyValue_DUP(window[1]);
-
-    PyValue small[8];
-    int argcount = nargs + 1;
-    PyValue *arguments = small;
-    if (argcount > (int)Py_ARRAY_LENGTH(small)) {
-        arguments = PyMem_Malloc(sizeof(PyValue) * argcount);
-        if (arguments == NULL) {
-            PyErr_NoMemory();
-            clear_init_shim(tstate, shim);
-            /* No input moved: the caller's error unwind still owns them. */
-            return NULL;
-        }
-    }
-    PyValue function = window[0];
-    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(function);
-    PyCodeObject *code = (PyCodeObject *)Py_NewRef(func->func_code);
-    window[0] = PyValue_NULL;
-    for (int i = 0; i < argcount; i++) {
-        arguments[i] = window[i + 1];
-        window[i + 1] = PyValue_NULL;
-    }
-    _PyBound bound = eval_frame_push_and_init_code(
-        tstate, function, NULL, arguments, argcount, NULL, shim, code);
-    /* The binder consumed every argument on both outcomes. */
-    if (arguments != small) {
-        PyMem_Free(arguments);
-    }
-    Py_DECREF(code);
-    _PyInterpreterFrame *child = bound.frame;
-    if (bound.gen != NULL) {
-        /* A generator function as __init__ returns its object, and the
-         * shim's check of the result would reject it. */
-        PyTypeObject *result_type = Py_TYPE(bound.gen);
-        Py_DECREF(bound.gen);
-        PyErr_Format(PyExc_TypeError,
-                     "__init__() should return None, not '%.200s'",
-                     result_type->tp_name);
-        clear_init_shim(tstate, shim);
-        return NULL;
-    }
-    if (child == NULL) {
-        clear_init_shim(tstate, shim);
-        return NULL;
-    }
-    caller->return_slot = (uint16_t)destination;
-    caller->return_pc = next;
-    return child;
-}
-
-/* Reuse the ordinary typed initializer and exact positional mover. All
- * callback-capable binding stays in the outlined continuation above. */
-static Py_NO_INLINE _PyInterpreterFrame *
-create_init_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
-                  PyValue *window, int nargs, int destination,
-                  _PyInstr *next)
-{
-    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(window[0]);
-    PyCodeObject *code = (PyCodeObject *)func->func_code;
-    assert(func->vectorcall == _PyFunction_Vectorcall);
-    if (!(code->co_flags & CO_OPTIMIZED) || code_creates_generator(code) ||
-        (code->co_flags & (CO_VARARGS | CO_VARKEYWORDS)) ||
-        code->co_kwonlyargcount || code->co_argcount != nargs + 1 ||
-        code->_co_exec == NULL ||
-        !_PyThreadState_HasStackSpace(tstate,
-            code->co_framesize + _Py_InitCleanup.co_framesize))
-    {
-        return create_init_frame_slow(
-            tstate, caller, window, nargs, destination, next);
-    }
-    _PyInterpreterFrame *shim = _PyFrame_PushTrampolineUnchecked(
-        tstate, (PyCodeObject *)&_Py_InitCleanup, 1, caller);
-    shim->base[0] = PyValue_DUP(window[1]);
-    PyValue function = window[0];
-    window[0] = PyValue_NULL;
-    _PyInterpreterFrame *child = _PyFrame_PushUnchecked(tstate, function, shim);
-    _PyFrame_MoveArgs(child, window + 1, nargs + 1);
-    caller->return_slot = (uint16_t)destination;
-    caller->return_pc = next;
-    return child;
-}
-
-/* The frame of a class's __init__ that the operands do not fill directly
- * (a defaulted or variadic __init__, or too little stack): the operands are
- * gathered with init and self into a window that create_init_frame binds
- * from. */
-static Py_NO_INLINE _PyInterpreterFrame *
-create_init_frame_window(PyThreadState *tstate, _PyInterpreterFrame *caller,
-                         _PyInstr *current, PyValue init, PyValue self,
-                         _PyInstr *next, _PyIRWord word, int first, int nargs)
-{
-    PyValue small[8];
-    PyValue *window = small;
-    if (nargs + 2 > (int)Py_ARRAY_LENGTH(small)) {
-        window = PyMem_Malloc(sizeof(PyValue) * (nargs + 2));
-        if (window == NULL) {
-            PyErr_NoMemory();
-            PyValue_CLOSE(init);
-            PyValue_CLOSE(self);
-            return NULL;
-        }
-    }
-    window[0] = init;
-    window[1] = self;
-    for (int k = 0; k < nargs; k++) {
-        window[2 + k] = call_operand_take(caller, current, first + k);
-    }
-    _PyInterpreterFrame *child = create_init_frame(
-        tstate, caller, window, nargs, (int)IR_A(word), next);
-    if (child != NULL) {
-        call_release_callable(caller, word);
-    }
-    else {
-        for (int k = nargs + 2; k-- > 0;) {
-            PyValue_CLEAR(window[k]);
-        }
-    }
-    if (window != small) {
-        PyMem_Free(window);
-    }
-    return child;
-}
-
-/* The frame of a class's __init__ for CALL_ALLOC_AND_ENTER_INIT, called with
- * the call at current, whose callable operand is the class: the guards
- * (_CHECK_OBJECT, _CHECK_INIT_FUNCTION) checked the class and its cached
- * __init__, which the helper counts, and it allocates the instance.  The
- * operands fill the arguments after the instance: a temporary moves, a local
- * is counted, and the class operand is released.  On failure it has closed
- * what it took and the error is set; the caller's unwind clears the homes
- * that remain, the class among them. */
-_PyInterpreterFrame *
-_PyEval_CreateInitFrame(PyThreadState *tstate, _PyInterpreterFrame *caller,
-                        _PyInstr *current, PyValueBorrow callable, _PyInstr *next)
-{
-    PyTypeObject *tp = (PyTypeObject *)PyValue_AsKnownObjectBorrow(callable);
-    PyFunctionObject *init_func = (PyFunctionObject *)FT_ATOMIC_LOAD_PTR_ACQUIRE(
-        ((PyHeapTypeObject *)tp)->_spec_cache.init);
-    // Counted first: the allocation may collect, and a finalizer may
-    // replace the class's __init__
-    PyValue init = PyValue_DUP(PyValue_FromObjectBorrow(init_func));
-    PyObject *self_o = PyType_GenericAlloc(tp, 0);
-    if (self_o == NULL) {
-        PyValue_CLOSE(init);
-        return NULL;
-    }
-    PyValue self = PyValue_FromObjectSteal(self_o);
-    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*current);
-    /* The class call has no self: its operand list starts with the slot of a
-     * self that was NULL at run time, which is not an argument. */
-    int first = (word & IR_F_NO_SELF) ? 0 : 1;
-    int nargs = (int)IR_C(word) - first;
-    PyCodeObject *init_code = (PyCodeObject *)init_func->func_code;
-    if ((init_code->co_flags & CO_OPTIMIZED) &&
-        !code_creates_generator(init_code) &&
-        !(init_code->co_flags & (CO_VARARGS | CO_VARKEYWORDS)) &&
-        !init_code->co_kwonlyargcount && init_code->co_argcount == nargs + 1 &&
-        init_code->_co_exec != NULL &&
-        _PyThreadState_HasStackSpace(tstate,
-            init_code->co_framesize + _Py_InitCleanup.co_framesize))
-    {
-        /* The arguments fill the child straight from the operands: the
-         * receiver is its first, a temporary moves and a local is counted. */
-        PyValue *slots = _PyFrame_Slots(caller);
-        _PyInterpreterFrame *shim = _PyFrame_PushTrampolineUnchecked(
-            tstate, (PyCodeObject *)&_Py_InitCleanup, 1, caller);
-        shim->base[0] = PyValue_DUP(self);
-        _PyInterpreterFrame *child = _PyFrame_PushUnchecked(tstate, init, shim);
-        child->base[0] = self;
-        call_take_operands(slots, current, first, nargs, child->base + 1);
-        call_release_callable(caller, word);
-        caller->return_slot = (uint16_t)IR_A(word);
-        caller->return_pc = next;
-        return child;
-    }
-    return create_init_frame_window(tstate, caller, current, init, self, next,
-                                    word, first, nargs);
 }
 
 /* The CALL event, before the call runs.  The callback can run Python. */

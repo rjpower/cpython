@@ -15,6 +15,7 @@
    trace pushes is allocated and linked when the push runs (jit.md 6.6). */
 
 #include "Python.h"
+#include "pycore_ceval.h"         // _PyEval_StaticWords
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
@@ -238,14 +239,10 @@ _PyTraceState_LoadHome(compiler *c, int slot, int tag, int owned, uint32_t word)
 
 /* The slots a binder (push_plan, push_init) fills: the parameters, in order
  * (positional, keyword-only, *args, **kwargs).  Every other slot of the
- * frame it pushes is NULL, as in a frame that frame.Allocate places.  The
- * __init__ shim's two slots hold the instance and, later, the result */
+ * frame it pushes is NULL, as in a frame that frame.Allocate places */
 static int
 bound_slots(PyCodeObject *code)
 {
-    if (code == (PyCodeObject *)&_Py_InitCleanup) {
-        return code->co_nlocalsplus;
-    }
     return code->co_argcount + code->co_kwonlyargcount +
            ((code->co_flags & CO_VARARGS) != 0) + ((code->co_flags & CO_VARKEYWORDS) != 0);
 }
@@ -317,6 +314,39 @@ flush_stores(compiler *c, int window, int d, int slot)
 uint16_t
 _PyTraceState_SnapshotOf(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
 {
+    if (kind == _PyTRACE_SNAP_AT && c->w.returned && c->w.published) {
+        /* A point after a return that delivered into a completing call's
+         * discard slot: the caller's word has not completed, so the exit
+         * runs the completion on the delivered result, not the word after
+         * the call */
+        const _PyTraceLFrame *lf = _PyTraceState_ReturnedLFrame(c);
+        if (lf->complete) {
+            kind = _PyTRACE_SNAP_COMPLETE;
+            word = lf->call_word;
+        }
+    }
+    if (c->w.completing && kind == _PyTRACE_SNAP_BEFORE) {
+        /* A guard of a completion, before it moved the callee's result: the
+         * interpreter runs the completion on the result, which waits in the
+         * discard slot again for the exit to write.  The result is no
+         * pending owner meanwhile */
+        _PyTraceRef v = c->w.complete_value;
+        /* A constant is no owner and is always at hand */
+        int held = uncounted(c, v);
+        for (int i = 0; i < c->w.npending; i++) {
+            held |= c->w.pending[i] == v;
+        }
+        if (!held) {
+            (void)refuse(c, "a guard of a completion after its result moved");
+            return _PyTRACE_NO_SNAP;
+        }
+        pending_remove(c, v);
+        _PyTraceState_SetHome(c, c->w.complete_slot, v);
+        uint16_t snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_COMPLETE, word, releases);
+        _PyTraceState_SetHome(c, c->w.complete_slot, konst(c, _PyTRACE_REP_WORD, 0));
+        pending_add(c, v);
+        return snap;
+    }
     _PyTraceHome homes[256];
     _PyTraceSnapFrame frames[MAX_LEVELS];
     int nhomes = 0;
@@ -599,6 +629,13 @@ retire_level(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
     return 0;
 }
 
+/* The logical frame of the callee that the word's return retired */
+const _PyTraceLFrame *
+_PyTraceState_ReturnedLFrame(compiler *c)
+{
+    return &c->ir->lframes[c->fs->lv[c->act.depth + 1].lframe];
+}
+
 /* The rules for the ops of an inlined call's push and return: 1 with *r
  * set when one applies, 0 when none does, -1 on a refusal */
 int
@@ -655,8 +692,11 @@ _PyTraceState_FrameRule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args,
         }
         if (field == _PyTRACE_FIELD_Frame_return_pc) {
             /* The enter stored it; the return word's guard checked it if
-             * a row ran Python since */
-            *r = konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)&c->act.words[l->ret_word]);
+             * a row ran Python since.  A completing call's is the static
+             * completion word */
+            *r = konst(c, _PyTRACE_REP_PTR, l->complete
+                       ? (int64_t)(uintptr_t)&_PyEval_StaticWords[1]
+                       : (int64_t)(uintptr_t)&c->act.words[l->ret_word]);
             return failed(c) ? -1 : 1;
         }
     }
@@ -712,6 +752,7 @@ same_lframe(const _PyTraceLFrame *a, const _PyTraceLFrame *b)
     return a->code == b->code && a->caller == b->caller && a->kind == b->kind &&
            a->budget == b->budget && a->exc == b->exc && a->return_slot == b->return_slot &&
            a->call_word == b->call_word && a->ret_word == b->ret_word &&
+           a->complete == b->complete &&
            a->nlocals == b->nlocals;
 }
 
@@ -747,14 +788,14 @@ enter_lframe(compiler *c, const _PyTraceLFrame *lf)
 static level *
 push_level(compiler *c, _PyTraceRef f, PyCodeObject *code, int bound,
            _PyTraceLFrameKind kind, uint32_t call_word, uint32_t ret_word,
-           uint16_t return_slot)
+           uint16_t return_slot, uint16_t complete)
 {
     int code_index = _PyTraceIR_Code(c->ir, code);
     int lframe = code_index < 0 ? -1 : enter_lframe(c, &(_PyTraceLFrame){
         .code = (uint16_t)code_index, .caller = TOP(c)->lframe,
         .kind = (uint8_t)kind, .budget = 1, .exc = _PyTRACE_EXC_THREAD,
         .return_slot = return_slot, .call_word = call_word, .ret_word = ret_word,
-        .nlocals = (uint16_t)code->co_nlocalsplus});
+        .complete = complete, .nlocals = (uint16_t)code->co_nlocalsplus});
     int nslots = _PyFrame_NumSlotsForCodeObject(code);
     char *mem = lframe < 0 ? NULL : _PyTraceZone_Alloc(
         c->zone, (size_t)nslots * (sizeof(_PyTraceRef) + sizeof(uint16_t) + 1) + 16);
@@ -783,24 +824,20 @@ push_level(compiler *c, _PyTraceRef f, PyCodeObject *code, int bound,
 
 /* frame.Enter %f (EXIT_ENTER), after frame.EnterLinks linked f: the
  * caller's pc, then a level for the callee, whose first word the log
- * entered next.  A binder that pushed two frames (__init__'s) entered the
- * cleanup shim, which holds the instance and takes the initializer's
- * result, under the initializer */
+ * entered next */
 int
-_PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst)
+_PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst, int complete)
 {
     const _PyTraceLog *log = c->log;
-    int init = c->w.entry->arm == ROP_HANDLER_Call_Init;
-    int levels = init ? 2 : 1;
-    if (f != c->fs->push_frame || f == _PyTRACE_NO_REF || (init && !c->fs->push_bound)) {
+    if (f != c->fs->push_frame || f == _PyTRACE_NO_REF) {
         return refuse(c, "an enter of a frame the word did not push");
     }
     if (c->w.knext >= log->nentries ||
         log->entries[c->w.knext].event != _PyTrace_EVENT_ENTER ||
-        log->entries[c->w.knext].depth != c->act.depth + levels) {
+        log->entries[c->w.knext].depth != c->act.depth + 1) {
         return refuse(c, "the log does not enter the callee after the call");
     }
-    if (c->act.depth + levels >= MAX_LEVELS || c->fs->recursion_left == _PyTRACE_NO_REF) {
+    if (c->act.depth + 1 >= MAX_LEVELS || c->fs->recursion_left == _PyTRACE_NO_REF) {
         return refuse(c, "a call deeper than %d levels", _PyTrace_MAX_DEPTH);
     }
     if (c->w.npending) {
@@ -819,38 +856,14 @@ _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst)
                                                 (int64_t)(uintptr_t)&c->act.words[call]),
                                           _PyTRACE_FIELD_Frame_instr_ptr, 0),
               _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    _PyTraceRef shim = _PyTRACE_NO_REF;
-    if (init) {
-        shim = emit_node(c, _PyTraceB_obj_LoadField(f, _PyTRACE_NO_REF,
-                                                    _PyTRACE_FIELD_Frame_previous, 0),
-                         _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                         _PyTRACE_NO_SNAP);
-    }
     if (failed(c)) {
         return -1;
     }
     level *l = TOP(c);
     l->call_entry = c->w.k;
     l->python = 0;
-    if (init) {
-        /* The shim waits at its first word, where the initializer's result
-         * goes to its slot 1 (_PyFrame_PushTrampolineUnchecked), which the
-         * arena left NULL; its instance is in slot 0 */
-        level *sl = push_level(c, shim, (PyCodeObject *)&_Py_InitCleanup, 1,
-                               _PyTRACE_LFRAME_SHIM, call, after, (uint16_t)dst);
-        if (sl == NULL) {
-            return -1;
-        }
-        sl->call_entry = c->w.k;
-        sl->home[1] = konst(c, _PyTRACE_REP_WORD, 0);
-        /* The instance is the shim's temporary, which its return takes:
-         * the trace holds its owner as a home, which a flush or an exit
-         * stores over the same value */
-        _PyTraceState_SetHome(c, 0, _PyTraceState_LoadHome(c, 0, 0, 1, 0));
-    }
-    level *nl = init ? push_level(c, f, code, c->fs->push_bound, _PyTRACE_LFRAME_CALL, 0, 0, 1)
-                     : push_level(c, f, code, c->fs->push_bound, _PyTRACE_LFRAME_CALL, call,
-                                  after, (uint16_t)dst);
+    level *nl = push_level(c, f, code, c->fs->push_bound, _PyTRACE_LFRAME_CALL, call, after,
+                           (uint16_t)dst, (uint16_t)complete);
     if (nl == NULL) {
         return -1;
     }
@@ -881,13 +894,15 @@ _PyTraceState_ReturnHeadGuard(compiler *c)
         return 0;
     }
     level *l = &c->fs->lv[c->act.depth - 1];
-    uint32_t ret_word = c->ir->lframes[TOP(c)->lframe].ret_word;
+    const _PyTraceLFrame *lf = &c->ir->lframes[TOP(c)->lframe];
+    uint32_t ret_word = lf->ret_word;
     _PyTraceRef head = emit_node(
         c, _PyTraceB_obj_LoadField(l->frame, _PyTRACE_NO_REF,
                                    _PyTRACE_FIELD_Frame_return_pc, 0),
         _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    _PyTraceRef want = konst(c, _PyTRACE_REP_PTR,
-                             (int64_t)(uintptr_t)&l->words[ret_word]);
+    _PyTraceRef want = konst(c, _PyTRACE_REP_PTR, lf->complete
+                             ? (int64_t)(uintptr_t)&_PyEval_StaticWords[1]
+                             : (int64_t)(uintptr_t)&l->words[ret_word]);
     _PyTraceRef same = emit_node(c, _PyTraceB_arith_Eq(head, want), _PyTRACE_REP_BOOL,
                                  _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     if (failed(c) || _PyTraceExpand_GuardWith(c, same, 1, 0) < 0) {
@@ -895,15 +910,6 @@ _PyTraceState_ReturnHeadGuard(compiler *c)
     }
     l->python = 0;
     return 0;
-}
-
-/* Whether the innermost level is an __init__ frame, whose caller is the
- * cleanup shim */
-int
-_PyTraceState_InShimCallee(compiler *c)
-{
-    return c->act.depth > 0 &&
-           c->ir->lframes[c->fs->lv[c->act.depth - 1].lframe].kind == _PyTRACE_LFRAME_SHIM;
 }
 
 #endif

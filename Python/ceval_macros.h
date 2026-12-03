@@ -6,15 +6,14 @@
 #ifndef IR_OBSERVING
 #  define IR_OBSERVING 0
 #endif
-/* IR_COMPLETIONS(SITE): the completions of the consumer's word at SITE,
- * which the observing evaluator takes from its family's observer where a
- * tool observes the word */
+/* IR_COMPLETIONS_OBSERVED(SITE): whether the completion of the consumer's
+ * word at SITE is its family's observer's, which the observing evaluator
+ * runs where a tool observes the word (_PyEval_ir_complete) */
 #if IR_OBSERVING
-#  define IR_COMPLETIONS(SITE) \
-    ((_PyFrame_Observed(frame, (SITE)) & _PyIR_OBSERVE_EVENTS) \
-        ? _PyRop_ObservingCompletions : _PyRop_Completions)
+#  define IR_COMPLETIONS_OBSERVED(SITE) \
+    ((_PyFrame_Observed(frame, (SITE)) & _PyIR_OBSERVE_EVENTS) != 0)
 #else
-#  define IR_COMPLETIONS(SITE) _PyRop_Completions
+#  define IR_COMPLETIONS_OBSERVED(SITE) 0
 #endif
 
 /* Use macros rather than inline functions, to make it as clear as possible
@@ -101,6 +100,62 @@
     IR_STEP_DONE(_PyEval_ir_##NAME(tstate, (F), (IP), _PyValue_ToTransferWord(V)))
 /* The error that a completion arm reported in the activation: unwind it */
 #define GEN_RAISED() JUMP_TO_LABEL(process_error)
+
+/* The consumer's word at SITE has completed with STATUS (a completion arm of
+ * Python/ceval_steps.c): it raised, or the frame's control moved (a redirect:
+ * go on at return_pc), or the frame goes on at the word after the word, at
+ * its target after a branch, with its pc and return_pc there.  GO() goes on
+ * at return_pc: the tail of gen_return (GEN_DISPATCH) and of a plain frame's
+ * completion (ROP_CALL_COMPLETE, IR_REDIRECT, which a compiled copy's
+ * stencil may leave by). */
+#define IR_COMPLETED(SITE, STATUS, GO) \
+    do { \
+        if ((STATUS) & _PyIR_RAISED) { \
+            GEN_RAISED(); \
+        } \
+        if (!((STATUS) & _PyIR_REDIRECT)) { \
+            _PyIRWord ir_consumer = FT_ATOMIC_LOAD_UINT64_RELAXED(*(SITE)); \
+            _PyInstr *ir_after = ((STATUS) & _PyIR_BRANCH) \
+                ? (SITE) + 1 + _PyIR_FormatDistance( \
+                      _PyIR_FormatOf(IR_HANDLER(ir_consumer)), ir_consumer) \
+                : (SITE) + _PyIR_WordLength(ir_consumer); \
+            frame->instr_ptr = frame->return_pc = ir_after; \
+        } \
+        next_instr = frame->return_pc; \
+        LLTRACE_RESUME_FRAME(); \
+        GO(); \
+    } while (0)
+
+/* ROP_CALL_COMPLETE: the transfer row frame.CompleteCall.  The value that
+ * the child left in the caller's discard slot is the child's: the completion
+ * of the word at the caller's pc (a word that entered the child with
+ * `complete A`) takes it, as gen_return's does for a generator. */
+#define ROP_CALL_COMPLETE(CALLER) \
+    do { \
+        _PyInterpreterFrame *ir_consumer_frame = (CALLER); \
+        _PyInstr *ir_site = ir_consumer_frame->instr_ptr; \
+        PyValue *ir_home = &_PyFrame_Slots(ir_consumer_frame)[ \
+            _PyFrame_DiscardSlot(ir_consumer_frame)]; \
+        PyValue ir_result = *ir_home; \
+        *ir_home = PyValue_NULL; \
+        int ir_done = _PyEval_ir_complete(tstate, ir_consumer_frame, ir_site, \
+                                          ir_result, IR_COMPLETIONS_OBSERVED(ir_site)); \
+        /* The completion's closes queued their finalizers, which run before \
+         * the frame goes on, as after the deliver of a return */ \
+        if (!(ir_done & _PyIR_RAISED)) { \
+            ROP_LEAF_DRAIN(); \
+        } \
+        IR_COMPLETED(ir_site, ir_done, IR_COMPLETE_GO); \
+    } while (0)
+
+/* The completion's static word runs in the evaluator: the frame goes on at
+ * return_pc in its code's unit, as a generator's resumer does (GEN_DISPATCH),
+ * so that a loop that calls a completing word stays in its unit */
+#define IR_COMPLETE_GO() \
+    do { \
+        IR_JIT_SWITCH(); \
+        IR_REDIRECT(); \
+    } while (0)
 
 /* The generator transfers.  The plain send, yield and return of a delegation
  * chain run in the VM routine gen_return (Python/ceval_routines.h): a
@@ -365,14 +420,15 @@ do { \
 /* Dispatch the word at next_instr.  The observing evaluator first tests
  * what monitoring observes at the word and the thread's recording bit
  * (observe_word, Python/ceval_evaluator.h): one load and one OR more than
- * the observed test.  The normal one reads neither.  The switch word is no
- * word of the code, and nothing observes or records it. */
+ * the observed test.  The normal one reads neither.  The switch word and
+ * the completion word are no words of the code, and nothing observes or
+ * records them. */
 #if IR_OBSERVING && _Py_TRACE_RECORDING
 #define DISPATCH() \
     { \
         NEXTOPARG(); \
         PRE_DISPATCH_GOTO(); \
-        if (opcode != IR_H_SWITCH && \
+        if (opcode != IR_H_SWITCH && opcode != ROP_HANDLER_Completion_Call && \
             (_PyFrame_Observed(frame, next_instr) | \
              ((_PyThreadStateImpl *)tstate)->trace_recording)) { \
             JUMP_TO_LABEL(observe_word); \
@@ -384,7 +440,8 @@ do { \
     { \
         NEXTOPARG(); \
         PRE_DISPATCH_GOTO(); \
-        if (opcode != IR_H_SWITCH && _PyFrame_Observed(frame, next_instr)) { \
+        if (opcode != IR_H_SWITCH && opcode != ROP_HANDLER_Completion_Call && \
+            _PyFrame_Observed(frame, next_instr)) { \
             JUMP_TO_LABEL(observe_word); \
         } \
         DISPATCH_GOTO(); \
@@ -1152,7 +1209,7 @@ _PyRop_StartSlow(PyThreadState *tstate, _PyInterpreterFrame *frame)
 #define IR_JIT_SWITCH() \
     do { \
         const void *const *ir_entries = _PyFrame_JitEntries(frame); \
-        if (ir_entries != NULL && next_instr != &_PyEval_SwitchWord && \
+        if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) && \
             !IR_JIT_TRACED()) { \
             IR_JIT_ENTER(ir_entries, next_instr); \
         } \
@@ -1173,7 +1230,7 @@ _PyRop_StartSlow(PyThreadState *tstate, _PyInterpreterFrame *frame)
 #define IR_JIT_REJOIN() \
     do { \
         const void *const *ir_entries = _PyFrame_JitEntries(frame); \
-        if (ir_entries != NULL && next_instr != &_PyEval_SwitchWord && \
+        if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) && \
             !IR_JIT_TRACED()) { \
             tstate->interp->ceval.jit_exits[_PyJIT_EXIT_REJOIN]++; \
             Py_MUSTTAIL return ((_PyIRTailFn)ir_entries[next_instr - frame->ir_words])( \

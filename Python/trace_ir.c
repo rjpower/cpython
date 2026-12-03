@@ -497,8 +497,8 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
     }
     if (ins->snap != _PyTRACE_NO_SNAP) {
         const _PyTraceSnap *s = &ir->snaps[ins->snap];
-        static const char *const kinds[] = {"before", "at", "raise", "cont"};
-        if (fprintf(out, " [%s w%u", kinds[s->kind % 4], (unsigned)s->word) < 0) {
+        static const char *const kinds[] = {"before", "at", "raise", "cont", "complete"};
+        if (fprintf(out, " [%s w%u", kinds[s->kind % 5], (unsigned)s->word) < 0) {
             return -1;
         }
         /* The frames past the root: f<i>:%frame@w<word>; a home of frame

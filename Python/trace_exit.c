@@ -116,6 +116,18 @@ redirect_to(_PyInterpreterFrame *frame, _PyTraceExitState *state)
     return (const void *)_PyEval_JitDispatch;
 }
 
+/* The frame's callee returned and its result waits in the discard slot: the
+ * completion word runs it, from the call word at instr_ptr */
+static const void *
+complete_at(_PyInterpreterFrame *frame, _PyTraceExitState *state)
+{
+    _PyInstr *next = &_PyEval_StaticWords[1];
+    state->out_frame = frame;
+    state->out_next = next;
+    state->out_word = *next;
+    return (const void *)_PyEval_JitDispatch;
+}
+
 static const void *
 raise_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t origin, uint32_t entry,
          _PyTraceExitState *state)
@@ -262,6 +274,10 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (info->kind == _PyTRACE_SNAP_RAISE) {
         mgr->exits_to_copy++;
         return raise_at(tstate, frame, info->word, info->raise_entry, state);
+    }
+    if (info->kind == _PyTRACE_SNAP_COMPLETE) {
+        mgr->exits_to_copy++;
+        return complete_at(frame, state);
     }
     const void *link = link_step(info);
     if (link != NULL) {

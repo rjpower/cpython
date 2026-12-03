@@ -97,6 +97,18 @@ _PyValue_INPLACE_DISPATCHERS(_PyValue_DECLARE_INPLACE)
 typedef PyValue (*_PyValue_binaryop)(PyValueBorrow, PyValueBorrow);
 PyAPI_DATA(const _PyValue_binaryop) _PyValue_BinaryOps[];
 
+/* The calling scheme of a binary operator (abstract.c binary_op1) for the
+   arms that run the left operand's Python dunder in a frame of their own
+   (py.Add.PyMethod, py.Binary.PyMethod).  Admits: whether, for operands of
+   tv and tw, the left type's slot runs first and alone, with the right
+   type's slot (if it differs) after it, and no sequence method follows a
+   NotImplemented.  AfterFirst: the rest of the operator once the left slot
+   has returned NotImplemented: the right type's slot, then the TypeError. */
+PyAPI_FUNC(int) _PyNumber_PyMethodAdmits(uint32_t op, PyTypeObject *tv,
+                                         PyTypeObject *tw);
+PyAPI_FUNC(PyValue) _PyNumber_BinaryAfterFirst(uint32_t op, PyValueBorrow v,
+                                               PyValueBorrow w);
+
 // v ** w, or pow(v, w, z); z is None for two operands.
 PyAPI_FUNC(PyValue) _PyValue_Power(PyValueBorrow v, PyValueBorrow w,
                                    PyValueBorrow z);

@@ -145,6 +145,7 @@ _PyEval_value_load_from_dict(PyThreadState *tstate, PyObject *namespace,
                              PyObject *name);
 
 PyAPI_FUNC(PyValue) _PyEval_value_binary_op(uint32_t oparg, PyValueBorrow lhs, PyValueBorrow rhs);
+PyAPI_FUNC(PyValue) _PyEval_value_binary_after_first(uint32_t oparg, PyValueBorrow lhs, PyValueBorrow rhs);
 
 /* The wrappers below keep a runtime-API out-parameter in their own C frame,
  * so that the handler that calls them takes the address of none of its
@@ -343,16 +344,8 @@ _PyEval_SwitchesLoop(_PyInterpreterFrame *frame, int observing)
     if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         return false;
     }
-    _PyCodeExec *exec = _PyFrame_Exec(frame);
-    if (exec == &_PyIR_InitCleanupExec) {
-        /* The cleanup shim of __init__ has no RESUME of its own and returns
-         * to the frame that called the class: it goes on in that frame's
-         * evaluator */
-        frame = frame->previous;
-        exec = _PyFrame_Exec(frame);
-    }
     /* The exec's code: the frame may be unstarted */
-    if (_PyCode_IsObserved(exec->code)) {
+    if (_PyCode_IsObserved(_PyFrame_Exec(frame)->code)) {
         return !observing;
     }
 #if _Py_TRACE_RECORDING
@@ -375,10 +368,7 @@ static inline bool
 _PyEval_SwitchSkips(_PyInterpreterFrame *frame)
 {
 #ifdef _PY_JIT_SUPPORTED
-    /* The __init__ shim has entries (Python/jit.c, shim_init()) but goes on
-     * in its caller's evaluator, which may be the observing one */
     return frame->owner != FRAME_OWNED_BY_INTERPRETER &&
-           _PyFrame_Exec(frame) != &_PyIR_InitCleanupExec &&
            _PyFrame_JitEntries(frame) != NULL;
 #else
     (void)frame;
@@ -889,6 +879,10 @@ extern const _PyRopCompletion _PyRop_Completions[ROP_NUM_HANDLERS];
 
 /* The observing evaluator's: an observer's for each arm of an event family */
 extern const _PyRopCompletion _PyRop_ObservingCompletions[ROP_NUM_HANDLERS];
+
+/* The completion of the consumer's word at site (Python/ceval_steps.c) */
+int _PyEval_ir_complete(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                        _PyInstr *site, PyValue value, int observed);
 
 /* The event of an instrumented branch (Python/ceval_steps.c), which the
  * evaluator calls */

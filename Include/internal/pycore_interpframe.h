@@ -24,7 +24,7 @@ static inline PyCodeObject *_PyFrame_GetCode(_PyInterpreterFrame *f) {
 }
 
 /* The executing copy of the code of f, which f->instr_ptr points into.  Its
- * words follow it in memory (make_exec(), _PyIRStaticExec), so it is found
+ * words follow it in memory (make_exec()), so it is found
  * from the frame's own pointer to them, without the code: an unstarted
  * frame, at its Start word, has no code yet (_PyRop_StartImage). */
 static inline _PyCodeExec *
@@ -786,9 +786,7 @@ _PyFrame_ClearSlots(_PyInterpreterFrame *frame, int n)
     assert(n >= (int)exec->nfixed);
     PyValue *consts = locals + exec->const_first;
     PyValue *discard = consts + exec->nconst;
-    // The cleanup shim of __init__ has no discard slot: its block is empty
-    assert(exec == &_PyIR_InitCleanupExec ||
-           discard == locals + _PyFrame_DiscardSlot(frame));
+    assert(discard == locals + _PyFrame_DiscardSlot(frame));
     if (locals + n > discard + 1) {
         _PyFrame_ClearUpper(discard + 1, locals + n);
     }
@@ -820,9 +818,7 @@ _PyFrame_ClearFixedSlots(_PyInterpreterFrame *frame)
     PyValue *consts = locals + exec->const_first;
     int nconst = exec->nconst;
     PyValue *discard = consts + nconst;
-    // The cleanup shim of __init__ has no discard slot: its block is empty
-    assert(exec == &_PyIR_InitCleanupExec ||
-           discard + 1 == locals + exec->nfixed);
+    assert(discard + 1 == locals + exec->nfixed);
     for (PyValue *p = locals; p < consts; p++) {
         PyValue_XCLOSE(*p);
         *p = PyValue_NULL;
@@ -1022,47 +1018,6 @@ _PyFrame_MoveArgs(_PyInterpreterFrame *child, PyValue *args, int n)
         base[i] = args[i];
         args[i] = PyValue_NULL;
     }
-}
-
-static inline void
-_PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
-                             int return_slot, _PyInterpreterFrame *previous)
-{
-    frame->previous = previous;
-    frame->depth = previous->depth + 1;
-    frame->f_funcobj = NULL;
-    // The cleanup shim's code is static
-    assert(_Py_IsImmortal(code));
-    frame->f_executable = code;
-    frame->f_globals = NULL;
-    frame->f_locals = NULL;
-    frame->frame_obj = NULL;
-    (void)_PyFrame_InitIRInstrPtr(frame, code);
-    frame->owner = FRAME_OWNED_BY_THREAD;
-    frame->visited = 0;
-    frame->cold = 0;
-    frame->owns_code = 0;
-    frame->disturbed = 0;
-#ifdef Py_DEBUG
-    frame->lltrace = 0;
-#endif
-    assert(return_slot < _PyFrame_NumSlotsForCodeObject(code));
-    frame->return_slot = (uint16_t)return_slot;
-    frame->return_pc = frame->instr_ptr;
-    frame->pending_kwargs = IR_NO_DST;
-}
-
-/* Pushes a trampoline frame without checking for space.
- * Must be guarded by _PyThreadState_HasStackSpace() */
-static inline _PyInterpreterFrame *
-_PyFrame_PushTrampolineUnchecked(PyThreadState *tstate, PyCodeObject *code,
-                               int return_slot, _PyInterpreterFrame *previous)
-{
-    CALL_STAT_INC(frames_pushed);
-    _PyInterpreterFrame *frame = _PyThreadState_PushFrameUnchecked(
-        tstate, _PyFrame_NumSlotsForCodeObject(code));
-    _PyFrame_InitializeTrampoline(frame, code, return_slot, previous);
-    return frame;
 }
 
 #ifdef __cplusplus

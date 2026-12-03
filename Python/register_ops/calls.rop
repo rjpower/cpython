@@ -12,9 +12,6 @@ enum Interrupt(INTERRUPTIBLE, UNINTERRUPTED);
 family py.Call(dst: Dst, fn: Src, args: Args, fb: Fb<Call>, interrupt: Enum<Interrupt>)
   exits(next, enter, raise, redirect, miss, again) generic(Generic) events(CALL, C_RETURN, C_RAISE) hot;
 
-family py.InitResult(value: Src)
-  exits(next, raise);
-
 family py.Return(value: Src)
   exits(return, exit, raise, redirect) events(PY_RETURN) hot;
 
@@ -39,10 +36,14 @@ point py.Return.Delivered(caller, resume_head, clear) keep() spent(value) defs()
 // consumer's, at its origin
 point py.Return.ConsumerFailed(consumer, saved_origin, pending) keep() spent(value) defs();
 
-// __init__ returned None, or something else
-point py.InitResult.Done(current, next_head, clear) keep() spent(value) defs();
+// The class call's __init__ runs in a frame whose value the call completes
+// (py.Call.InitReturned): fn holds the instance, which the frame was given a
+// count of, and the arguments have moved
+point py.Call.InitEntered(caller, next_head, clear) keep(fn) spent(args) defs();
 
-point py.InitResult.Wrong(current, site, pending) keep(value) spent() defs();
+// __init__ returned something but None: the instance stays in fn, which the
+// unwind closes
+point py.Call.InitFailed(current, site, pending) keep(fn) spent(args) defs();
 
 // fn is exactly a function whose version is the site's
 // (_CHECK_FUNCTION_VERSION)
@@ -320,31 +321,58 @@ macro obj.ClassVersion(%fn: B, %f: Fb<Call>)
   cf.Exit false
 }
 
-extern call.InitFrameReady(%t: Thread, %fn: B)
+// The class's cached __init__ is the function that the site saw: a heap
+// type's cache holds a function whose version is the entry's.  The type's
+// version (obj.ClassVersion) guards the cache; the function's guards its
+// code, whose frame size and arguments the entry's callee holds
+macro obj.InitVersion(%fn: B, %f: Fb<Call>)
   -> Bool
-  effects(reads)
-  c _PyRop_InitFrameReady as bool
-  evidence(
-    review: "P4. ceval.c: the cached __init__ runs through _PyFunction_Vectorcall and the arena"
-            "holds its frame and the cleanup frame (_CHECK_INIT_FUNCTION).  class_version guards"
-            "the cache.",
-    contract: "Reads the type's cache, the function and the arena; no failure.");
+  effects(reads(Object.type, Type.flags, HeapType.init, Function.version))
+  feedback(read(entry.func_version))
+{
+^entry:
+  %is_object = val.IsObject %fn : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %fn : Obj
+  %is_type = obj.IsType %o : Bool
+  cf.Branch %is_type -> ^Type, ^No
+^Type:
+  %t = obj.As %o, Type : Obj<Type>
+  %is_heap = obj.IsHeapType %t : Bool
+  cf.Branch %is_heap -> ^Heap, ^No
+^Heap:
+  %heap = obj.As %t, HeapType : Obj<HeapType>
+  %init = obj.LoadField %heap, HeapType.init : Obj<Function>
+  %cached = arith.Ne %init, 0 : Bool
+  cf.Branch %cached -> ^Cached, ^No
+^Cached:
+  %version = obj.LoadField %init, Function.version : U32
+  %want = fb.Load %f, func_version : U32
+  %same = arith.Eq %version, %want : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
 
-// The instance, then the cleanup frame (InitResult.Check, Return) and the
-// __init__ frame above it; the class operand is released.  On failure the
-// operands still in their homes are closed with the exception set aside.
-extern call.PushInit(%t: Thread, %f: Frame, fn: Src, a: Args)
+// The instance, and the frame of the class's cached __init__ with the
+// instance first and the operands after it (_CREATE_INIT_FRAME).  The instance
+// takes the class's place in the callable's home, a temporary (a local class
+// is no site of this arm), where the completion finds it; the frame has a
+// count of its own.  On failure the operands still in their homes are closed
+// with the exception set aside.
+extern call.PushInit(%t: Thread, %f: Frame, %cls: B, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes(Frame.*, Thread.*), allocates, raises)
-  spends(fn, a)
+  spends(a)
   c _PyRop_PushInit as pointer_or_raised
   evidence(
-    review: "P4. ceval_call.c: _PyEval_CreateInitFrame (_CREATE_INIT_FRAME), then the operands it left"
-            "in their homes on failure (_PyEval_call_release_rest).",
+    review: "P4. ceval_call.c: _PyRop_PushInit, from _PyEval_CreateInitFrame (_CREATE_INIT_FRAME), then"
+            "the operands it left in their homes on failure (_PyEval_call_release_rest).",
     contract: "The allocation may collect, and a finalizer may run Python before anything moves;"
               "the cache was counted first.  A failure's closes queue their finalizers.  The child"
-              "is current on return: its previous frame is the cleanup frame."
-              "Writes: the caller's return_slot, return_pc and operand homes, the shim and __init__ frames, the thread's frame chain and arena (_PyEval_CreateInitFrame, _PyFrame_PushUnchecked).");
+              "is current on return: its previous frame is the caller, whose links the enter writes."
+              "Writes: the callable's home (the instance takes the class's place), the caller's operand homes, the new frame and the thread's arena (_PyFrame_PushUnchecked).");
 
 // The generator that a call of a generator function creates, with no frame of
 // the thread: the operands fill the generator's frame, and the code's prologue
@@ -885,13 +913,16 @@ macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
   cf.Exit run
 }
 
-extern call.InitResultError(%v: B)
+// __init__'s result that is not None: the TypeError that EXIT_INIT_CHECK
+// raises.  Consumes the result.
+extern call.InitResultError(%v: O)
   cases(err(%e: Err))
-  effects(allocates, raises)
+  effects(allocates, raises, releases)
   c _PyRop_InitResultError as raised
   evidence(
     review: "P4. bytecodes.c EXIT_INIT_CHECK: the TypeError and its message.",
-    contract: "Sets the exception; formats the type's name, runs no Python.");
+    contract: "Takes the value, which it closes once the message names its type.  Sets the"
+              "exception; runs no Python.");
 
 extern own.RetireFrame(%t: Thread, %d: DeadFrame)
   -> Unit
@@ -1045,7 +1076,7 @@ arm py.Call.BoundExact split inlines in_place
 
 arm py.Call.Init split inlines in_place
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
-  feedback(read(entry.type_version))
+  feedback(read(entry.type_version), read(entry.func_version), read(entry.callee))
   exits(enter, raise, miss)
 {
 ^entry:
@@ -1055,18 +1086,38 @@ arm py.Call.Init split inlines in_place
   %class_version = obj.ClassVersion %fn_v, %fb : Bool
   cf.Check %class_version
   %fn_v1 = frame.Use fn : B
-  %init_frame_ready = call.InitFrameReady %thread, %fn_v1 : Bool
-  cf.Check %init_frame_ready
-  // The cleanup frame takes a unit of the budget before the __init__
-  // frame's start takes its own: at the last unit the call deopts, so the
-  // limit falls where the generic call puts it
-  %recursion_budget = frame.RecursionBudget %thread, %frame : Bool
-  cf.Check %recursion_budget
-  call.PushInit %thread, %frame, fn, args -> entered ^Enter, cold err ^Failed
+  %init_version = obj.InitVersion %fn_v1, %fb : Bool
+  cf.Check %init_version
+  %space = frame.Space %thread, %fb : Bool
+  cf.Check %space
+  %cls = frame.Use fn : B
+  call.PushInit %thread, %frame, %cls, args -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
-  frame.Enter %c resume py.Call.Returned
+  frame.Enter %c resume py.Call.InitEntered complete py.Call.InitReturned
 ^Failed(%e: Err):
-  cf.Raise py.Call.Failed, %e
+  cf.Raise py.Call.InitFailed, %e
+}
+
+// The completion of the class call that py.Call.Init entered: __init__ must
+// have returned None, and the call's value is the instance, which waits in
+// the callable's home
+arm py.Call.InitReturned completion(py.Call.InitEntered) split
+  effects(writes(Frame.slots), allocates, raises, releases on (dst))
+  feedback()
+  exits(next, raise)
+{
+^entry(%v: O):
+  %is_none = val.OwnerIsNone %v : Bool
+  cf.Branch %is_none -> ^Done, cold ^Wrong
+^Done:
+  own.Close %v
+  %instance = own.Take fn : O
+  frame.Publish {dst = %instance} retire [old dst] at py.Call.Done
+  cf.Exit next
+^Wrong:
+  call.InitResultError %v -> err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.Call.InitFailed, %e
 }
 
 arm py.Call.Generator split in_place
@@ -1134,25 +1185,6 @@ arm py.Call.Generic split
   cf.Raise py.Call.Failed, %saved
 ^PollSwitched(%ps: Route):
   cf.Exit redirect(%ps)
-}
-
-arm py.InitResult.Check split
-  effects(writes(Frame.slots), allocates, raises, releases)
-  feedback()
-  exits(next, raise)
-{
-^entry:
-  %value_v = frame.Use value : B
-  %is_none = val.IsNone %value_v : Bool
-  cf.Branch %is_none -> ^Done, cold ^Wrong
-^Done:
-  frame.Publish {} retire [spent value] at py.InitResult.Done
-  cf.Exit next
-^Wrong:
-  %value_v1 = frame.Use value : B
-  call.InitResultError %value_v1 -> err ^Raised
-^Raised(%e: Err):
-  cf.Raise py.InitResult.Wrong, %e
 }
 
 // The observed wrapper of every Call arm: the CALL event, then the call as
@@ -1355,6 +1387,50 @@ arm py.Return.External split select(entry_frame)
   %r = own.Take value : O
   frame.LeaveActivation %thread, %frame : Unit
   cf.Exit exit(%r)
+}
+
+// The completion of a plain call: the word that a completing enter
+// (`resume P complete A` of a frame that is no generator's) returns to.  The
+// value is in the caller's discard slot and the caller's pc is the word that
+// entered the frame; the word's family completes it by the routine that
+// completes a generator's consumer (frame.CompleteCall), which leaves the
+// frame's return_pc at the word to go on at.  The word is static, in no code
+// object (_PyEval_CompleteWord).
+family py.Completion()
+  exits(raise, redirect);
+
+// The word's completion raised in the consumer: the error is the consumer's,
+// at its origin
+point py.Completion.Failed(consumer, saved_origin, pending) keep() spent() defs();
+
+// The completion of the consumer's word with the value of the discard slot:
+// the generator completion's tail (ceval_routines.h), which also covers a
+// plain frame.  A transfer row: the routine performs the exit.
+extern frame.CompleteCall(%f: Frame)
+  cases(redirect(%r: Route), raise(%e: Err))
+  effects(runs_python, reads, writes, releases, raises, switches_frame)
+  c ROP_CALL_COMPLETE as completion
+  evidence(
+    review: "ceval_routines.h gen_return: the completion arm of the consumer's word, run with the"
+            "child's value, which a plain frame left in the discard slot.",
+    contract: "Takes the value out of the discard slot, completes the word at the frame's pc by the"
+              "family's completion, and goes on at the word after it, or raises or redirects as"
+              "gen_return does.  Writes: the discard slot and the consumer's homes the completion"
+              "publishes.");
+
+arm py.Completion.Call split trailing
+  effects(runs_python, reads, writes, releases, raises, switches_frame)
+  feedback()
+  exits(raise, redirect)
+{
+^entry:
+  frame.CompleteCall %frame ->
+      redirect ^Moved,
+      raise ^Failed
+^Moved(%rt: Route):
+  cf.Exit redirect(%rt)
+^Failed(%e: Err):
+  cf.Raise py.Completion.Failed, %e
 }
 
 // 2A: keyword and expanded calls

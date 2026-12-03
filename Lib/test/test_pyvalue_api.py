@@ -845,7 +845,7 @@ class CustomEvaluatorTests(unittest.TestCase):
 
 
 @support.requires_specialization
-class InitShimTests(unittest.TestCase):
+class InitCallTests(unittest.TestCase):
     def assert_constructor(self, function):
         names = [row[0] for row in
                  _testinternalcapi.get_ir(function.__code__, True)]
@@ -936,7 +936,8 @@ class InitShimTests(unittest.TestCase):
             next(generator)
             with self.assertRaises(StopIteration):
                 next(generator)
-        self.assert_constructor(instantiate)
+        # The __init__ takes other arguments than the call gives: the call is
+        # generic, binds in C and fails after it allocated the instance.
         generator = instantiate()
         next(generator)
         caller = generator.gi_frame

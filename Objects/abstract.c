@@ -1569,6 +1569,119 @@ binary_op(PyValueBorrow v, PyValueBorrow w, const int op_slot,
 }
 
 
+/* The operators that a Python dunder can run in a frame of its own: the
+ * left type's slot, the right type's, and the error's text.  An in-place
+ * operator names the slot of the in-place method too, which must be unset:
+ * the operator then is the plain one. */
+typedef struct {
+    int slot;
+    int row;
+    int islot;
+    const char *name;
+} binary_op_info;
+
+#define BINARY_INFO(OP, op, name) [OP] = {NB_SLOT(op), NB_ROW(op), -1, name}
+#define INPLACE_INFO(OP, op, iop, name) \
+    [OP] = {NB_SLOT(op), NB_ROW(op), NB_SLOT(iop), name}
+
+static const binary_op_info binary_op_infos[] = {
+    BINARY_INFO(NB_ADD, nb_add, "+"),
+    BINARY_INFO(NB_AND, nb_and, "&"),
+    BINARY_INFO(NB_FLOOR_DIVIDE, nb_floor_divide, "//"),
+    BINARY_INFO(NB_LSHIFT, nb_lshift, "<<"),
+    BINARY_INFO(NB_MATRIX_MULTIPLY, nb_matrix_multiply, "@"),
+    BINARY_INFO(NB_MULTIPLY, nb_multiply, "*"),
+    BINARY_INFO(NB_REMAINDER, nb_remainder, "%"),
+    BINARY_INFO(NB_OR, nb_or, "|"),
+    BINARY_INFO(NB_RSHIFT, nb_rshift, ">>"),
+    BINARY_INFO(NB_SUBTRACT, nb_subtract, "-"),
+    BINARY_INFO(NB_TRUE_DIVIDE, nb_true_divide, "/"),
+    BINARY_INFO(NB_XOR, nb_xor, "^"),
+    INPLACE_INFO(NB_INPLACE_ADD, nb_add, nb_inplace_add, "+="),
+    INPLACE_INFO(NB_INPLACE_AND, nb_and, nb_inplace_and, "&="),
+    INPLACE_INFO(NB_INPLACE_FLOOR_DIVIDE, nb_floor_divide, nb_inplace_floor_divide, "//="),
+    INPLACE_INFO(NB_INPLACE_LSHIFT, nb_lshift, nb_inplace_lshift, "<<="),
+    INPLACE_INFO(NB_INPLACE_MATRIX_MULTIPLY, nb_matrix_multiply, nb_inplace_matrix_multiply, "@="),
+    INPLACE_INFO(NB_INPLACE_MULTIPLY, nb_multiply, nb_inplace_multiply, "*="),
+    INPLACE_INFO(NB_INPLACE_REMAINDER, nb_remainder, nb_inplace_remainder, "%="),
+    INPLACE_INFO(NB_INPLACE_OR, nb_or, nb_inplace_or, "|="),
+    INPLACE_INFO(NB_INPLACE_RSHIFT, nb_rshift, nb_inplace_rshift, ">>="),
+    INPLACE_INFO(NB_INPLACE_SUBTRACT, nb_subtract, nb_inplace_subtract, "-="),
+    INPLACE_INFO(NB_INPLACE_TRUE_DIVIDE, nb_true_divide, nb_inplace_true_divide, "/="),
+    INPLACE_INFO(NB_INPLACE_XOR, nb_xor, nb_inplace_xor, "^="),
+};
+
+static const binary_op_info *
+binary_info_of(uint32_t op)
+{
+    if (op >= Py_ARRAY_LENGTH(binary_op_infos) || binary_op_infos[op].name == NULL) {
+        return NULL;
+    }
+    return &binary_op_infos[op];
+}
+
+static binaryfunc
+number_slot_of(PyTypeObject *tp, int slot)
+{
+    return tp->tp_as_number != NULL ? NB_BINOP(tp->tp_as_number, slot) : NULL;
+}
+
+static int
+has_sequence_fallback(PyTypeObject *tp)
+{
+    PySequenceMethods *m = tp->tp_as_sequence;
+    return m != NULL && (m->sq_concat != NULL || m->sq_repeat != NULL ||
+                         m->sq_inplace_concat != NULL || m->sq_inplace_repeat != NULL);
+}
+
+int
+_PyNumber_PyMethodAdmits(uint32_t op, PyTypeObject *tv, PyTypeObject *tw)
+{
+    const binary_op_info *info = binary_info_of(op);
+    if (info == NULL) {
+        return 0;
+    }
+    binaryfunc slotv = number_slot_of(tv, info->slot);
+    if (slotv == NULL) {
+        return 0;
+    }
+    if (info->islot >= 0 && number_slot_of(tv, info->islot) != NULL) {
+        /* The in-place method runs first */
+        return 0;
+    }
+    if (tw != tv) {
+        /* A subtype of the left type's slot runs first; a right slot that
+         * is the left's (one dunder slot of two heap types) reflects inside
+         * the left's call */
+        if (PyType_IsSubtype(tw, tv) || number_slot_of(tw, info->slot) == slotv) {
+            return 0;
+        }
+    }
+    return !has_sequence_fallback(tv) && !has_sequence_fallback(tw);
+}
+
+PyValue
+_PyNumber_BinaryAfterFirst(uint32_t op, PyValueBorrow v, PyValueBorrow w)
+{
+    const binary_op_info *info = binary_info_of(op);
+    assert(info != NULL);
+    PyTypeObject *tv = PyValue_TYPE(v);
+    PyTypeObject *tw = PyValue_TYPE(w);
+    if (tw != tv && tw->tp_as_number != NULL) {
+        binaryfunc slotw = NB_BINOP(tw->tp_as_number, info->slot);
+        if (slotw != NULL) {
+            PyValue x = call_binary(slotw, read_value_field(tw, info->row), v, w);
+            assert(check_value_slot_result(tw, info->name, !PyValue_IsNull(x)));
+            if (!value_is_notimplemented(x)) {
+                return x;
+            }
+            PyValue_CLOSE(x);
+        }
+    }
+    return binop_type_error(v, w, info->name);
+}
+
+
 /*
   Calling scheme used for ternary operations:
 

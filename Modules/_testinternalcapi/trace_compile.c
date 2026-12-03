@@ -438,7 +438,7 @@ write_dump(FILE *out, void *arg)
 static PyObject *
 lframes_of(const _PyTraceIR *ir)
 {
-    static const char *const kinds[] = {"root", "call", "shim"};
+    static const char *const kinds[] = {"root", "call"};
     PyObject *list = PyList_New(0);
     for (uint32_t i = 0; list != NULL && i < ir->nlframes; i++) {
         const _PyTraceLFrame *lf = &ir->lframes[i];

@@ -2619,7 +2619,7 @@ _PyBindPlan_ForCall(_PyBindPlan *plan, PyCodeObject *code, int positional,
                     int skip, int lead)
 {
     _PyCodeExec *exec = code->_co_exec;
-    if (exec == NULL || exec == &_PyIR_InitCleanupExec || positional < 0 ||
+    if (exec == NULL || positional < 0 ||
         positional > UINT8_MAX)
     {
         return _PyBindPlan_Init(plan, code, positional, skip, lead, NULL, 0);
@@ -2763,6 +2763,90 @@ item_getitem_cached(PyTypeObject *tp)
     }
     PyValue_XCLOSE(descriptor);
     return cached;
+}
+
+/* The dunder that the left operand's type runs for a binary operator
+ * (NB_ADD ... NB_INPLACE_XOR); an in-place operator runs the plain one when
+ * the type has no in-place method, which the admission tests */
+static PyObject *
+binary_dunder_name(uint32_t op)
+{
+    switch (op) {
+        case NB_ADD: case NB_INPLACE_ADD: return &_Py_ID(__add__);
+        case NB_SUBTRACT: case NB_INPLACE_SUBTRACT: return &_Py_ID(__sub__);
+        case NB_MULTIPLY: case NB_INPLACE_MULTIPLY: return &_Py_ID(__mul__);
+        case NB_TRUE_DIVIDE: case NB_INPLACE_TRUE_DIVIDE: return &_Py_ID(__truediv__);
+        case NB_FLOOR_DIVIDE: case NB_INPLACE_FLOOR_DIVIDE: return &_Py_ID(__floordiv__);
+        case NB_REMAINDER: case NB_INPLACE_REMAINDER: return &_Py_ID(__mod__);
+        case NB_AND: case NB_INPLACE_AND: return &_Py_ID(__and__);
+        case NB_OR: case NB_INPLACE_OR: return &_Py_ID(__or__);
+        case NB_XOR: case NB_INPLACE_XOR: return &_Py_ID(__xor__);
+        case NB_LSHIFT: case NB_INPLACE_LSHIFT: return &_Py_ID(__lshift__);
+        case NB_RSHIFT: case NB_INPLACE_RSHIFT: return &_Py_ID(__rshift__);
+        case NB_MATRIX_MULTIPLY: case NB_INPLACE_MATRIX_MULTIPLY: return &_Py_ID(__matmul__);
+        default: return NULL;
+    }
+}
+
+/* py.Add.PyMethod and py.Binary.PyMethod: the left operand is an instance of
+ * a heap type whose dunder for the operator is a simple Python function of
+ * two arguments, and the operator's calling scheme runs that function first
+ * and alone (_PyNumber_PyMethodAdmits).  The entry keeps the operand types'
+ * versions (recorded before: _PyRop_RecordOperands), the function and its
+ * version.  The lookup neither allocates nor runs code. */
+bool
+_PyRop_FindPyMethod(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs, PyValueBorrow rhs)
+{
+    fb->method = NULL;
+    fb->func_version = 0;
+    PyObject *name = binary_dunder_name(op);
+    if (name == NULL || !PyValue_IsObject(lhs) ||
+        is_shared_entry((_PyFbHeader *)fb) ||
+        !_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()))
+    {
+        return false;
+    }
+    /* The right operand is an object or an inline int or float: its type
+     * is what the guard checks, which an inline value shows by its tag */
+    if (PyValue_IsObject(rhs)) {
+        fb->rhs_kind = 0;
+    }
+    else if (PyValue_IsInlineInt(rhs)) {
+        fb->rhs_kind = 1;
+    }
+    else if (PyValue_IsInlineFloat(rhs)) {
+        fb->rhs_kind = 2;
+    }
+    else {
+        return false;
+    }
+    PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(lhs));
+    PyTypeObject *tr = PyValue_TYPE(rhs);
+    if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE) || !_PyNumber_PyMethodAdmits(op, tp, tr)) {
+        return false;
+    }
+    PyValue descriptor = PyValue_NULL;
+    unsigned int tp_version = 0;
+    bool found = false;
+    if (_PyType_TryLookupValueNoAlloc(tp, name, &descriptor, &tp_version) == 1 &&
+        PyValue_IsObject(descriptor) &&
+        PyFunction_Check(PyValue_AsKnownObjectBorrow(descriptor)))
+    {
+        PyObject *func = PyValue_AsKnownObjectBorrow(descriptor);
+        PyCodeObject *code = (PyCodeObject *)PyFunction_GET_CODE(func);
+        uint32_t func_version = _PyFunction_GetVersionForCurrentState((PyFunctionObject *)func);
+        if (function_signature(code) == SIMPLE_SIGNATURE && code->co_argcount == 2 &&
+            prepare_function_for_inline(code) && func_version != 0 &&
+            tp_version != 0 && tp_version == fb->lhs_version &&
+            fb->rhs_version != 0 && fb->rhs_version == fb_type_version(tr))
+        {
+            fb->method = (PyFunctionObject *)func;
+            fb->func_version = func_version;
+            found = true;
+        }
+    }
+    PyValue_XCLOSE(descriptor);
+    return found;
 }
 
 int
@@ -3020,21 +3104,35 @@ call_classify_builtin_class(PyTypeObject *tp, _PyIRWord word)
     return tp->tp_vectorcall != NULL ? CALL_CASE_BUILTIN_CLASS : CALL_CASE_OTHER;
 }
 
+static void call_record_operands(_PyFbCall *fb, int nargs, int self_slot,
+                                 int self_present);
+
+/* A class call that runs the class's cached __init__ in a frame
+ * (Call.Init): the class is a temporary of the call, which the instance
+ * replaces while __init__ runs, and the __init__ takes exactly the call's
+ * operands after the instance.  Its function version is the entry's, as an
+ * exact call's, and its frame's facts the entry's callee; the type's version
+ * guards the cache.  A defaulted or variadic __init__, or a local class,
+ * calls generically. */
 static bool
-call_classify_class(_PyFbCall *fb, PyTypeObject *tp)
+call_classify_class(_PyFbCall *fb, PyTypeObject *tp, _PyIRWord word, int nargs,
+                    int self_slot)
 {
     if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET()) ||
         (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) ||
-        Py_TYPE(tp) != &PyType_Type || tp->tp_new != PyBaseObject_Type.tp_new) {
+        Py_TYPE(tp) != &PyType_Type || tp->tp_new != PyBaseObject_Type.tp_new ||
+        (word & IR_F_LOCAL_B)) {
         return false;
     }
     unsigned int tp_version = 0;
     PyObject *init = get_init_for_simple_managed_python_class(tp, &tp_version);
     bool cached = tp_version != 0 && init != NULL &&
+        call_classify_function(fb, (PyFunctionObject *)init, nargs + 1, false) &&
         _PyType_CacheInitForSpecialization((PyHeapTypeObject *)tp, init, tp_version);
     Py_XDECREF(init);
     if (cached) {
         fb->type_version = tp_version;
+        call_record_operands(fb, nargs, self_slot, 0);
     }
     return cached;
 }
@@ -3143,7 +3241,8 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         if (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) {
             return call_classify_builtin_class(tp, word);
         }
-        return call_classify_class(fb, tp) ? CALL_CASE_INIT : CALL_CASE_OTHER;
+        return call_classify_class(fb, tp, word, nargs, self_slot)
+            ? CALL_CASE_INIT : CALL_CASE_OTHER;
     }
     return CALL_CASE_OTHER;
 }
@@ -3534,65 +3633,3 @@ _PyRop_ValidateSlot(_PyFbUnary *fb, PyValueBorrow v)
 
 
 
-/* Code init cleanup.
- * CALL_ALLOC_AND_ENTER_INIT will set up
- * the frame to execute the EXIT_INIT_CHECK
- * instruction.
- * Starts with a NOP, which never runs: the shim's instr_ptr stays there, and
- * __init__ returns to the word after it.
- * This is used as a plain code object, not a function,
- * so must not access globals or builtins.
- * There are a few other constraints imposed on the code
- * by the free-threaded build:
- *
- * 1. The RESUME instruction must not be executed. Otherwise we may attempt to
- *    free the statically allocated TLBC array.
- * 2. It must contain no specializable instructions. Specializing multiple
- *    copies of the same bytecode is not thread-safe in free-threaded builds.
- *
- * This should be dynamically allocated if either of those restrictions need to
- * be lifted.
- */
-
-#define NO_LOC_2 (128 | (PY_CODE_LOCATION_INFO_NONE << 3) | 1)
-
-/* Static code uses the same normalized positions envelope as allocated code.
- * Its semantic container remains the shared empty bytes object. */
-static const struct _PyStaticPositionsBytes {
-    PyObject_VAR_HEAD
-    Py_hash_t ob_shash;
-    char ob_sval[18];
-} no_location = {
-    PyVarObject_HEAD_INIT(&PyBytes_Type, 17)
-    .ob_shash = -1,
-    .ob_sval = {'I', 'R', 'S', 'M', 2, 0, 0, 0,
-                1, 0, 0, 0, 0, 0, 0, 0, NO_LOC_2, 0}
-};
-static_assert(offsetof(PyBytesObject, ob_sval) ==
-              offsetof(struct _PyStaticPositionsBytes, ob_sval),
-              "static positions bytes must have the PyBytesObject layout");
-
-
-const struct _PyCode4 _Py_InitCleanup = {
-    _PyVarObject_HEAD_INIT(&PyCode_Type, 2),
-    .co_consts = (PyObject *)&_Py_SINGLETON(tuple_empty),
-    .co_names = (PyObject *)&_Py_SINGLETON(tuple_empty),
-    .co_exceptiontable = (PyObject *)&_Py_SINGLETON(bytes_empty),
-    .co_flags = CO_OPTIMIZED | CO_NO_MONITORING_EVENTS,
-    .co_localsplusnames = (PyObject *)&_Py_SINGLETON(tuple_empty),
-    .co_localspluskinds = (PyObject *)&_Py_SINGLETON(bytes_empty),
-    .co_filename = &_Py_ID(__init__),
-    .co_name = &_Py_ID(__init__),
-    .co_qualname = &_Py_ID(__init__),
-    .co_linetable = (PyObject *)&no_location,
-    .co_stacksize = 2,
-    .co_framesize = 2 + FRAME_SPECIALS_SIZE,
-    // The register form of these two instructions is _PyIR_InitCleanupExec
-    // (Python/ir.c), which this static code object holds already lowered
-    ._co_ir = &_PyIR_InitCleanupIR,
-    ._co_exec = &_PyIR_InitCleanupExec,
-    .co_code_adaptive = {
-        EXIT_INIT_CHECK, 0,
-        RETURN_VALUE, 0,
-    }
-};

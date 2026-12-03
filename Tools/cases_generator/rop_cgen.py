@@ -171,6 +171,8 @@ def row_reads_pc(x: Extern) -> bool:
     pure extern with no effects is a function of its operands."""
     if not makes_call(x):
         return False
+    if x.c is not None and CONVENTIONS[x.c.convention].at_site:
+        return False
     return bool(x.contract.effect_set & PC_EFFECTS) or row_sets_pc(x)
 
 
@@ -1022,7 +1024,7 @@ class ArmLowerer:
                 return None
             if e.callee == "val.Count":
                 return ScalarType(Scalar.Size)
-            if e.callee == "frame.Slot":
+            if e.callee in ("frame.Slot", "frame.DiscardSlot"):
                 return ScalarType(Scalar.U16)
             if e.callee == "val.Unwrap":
                 have = self.type_of(e.args[0])
@@ -1548,6 +1550,8 @@ class ArmLowerer:
             (arg,) = e.args
             assert isinstance(arg, Name)
             return f"(uint16_t){self.home_index(arg.name)}"
+        if e.callee == "frame.DiscardSlot":
+            return "(uint16_t)_PyFrame_DiscardSlot(frame)"
         if e.callee == "val.Count":
             (arg,) = e.args
             assert isinstance(arg, Name)

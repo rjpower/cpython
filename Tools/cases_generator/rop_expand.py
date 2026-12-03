@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from rop_catalog import Scalar
-from rop_check import ENTER_LINKS, Program
+from rop_check import ENTER_LINKS, ENTER_LINKS_COMPLETING, Program
 from rop_facts import NO_FACTS, GraphFacts, Point, PointFacts
 from rop_model import (BRANCH_FALSE, BRANCH_TRUE, Arm, Block, BoolLit, Branch, Build, Call,
                        CallTerm, DISCARD, free_threaded_entry,
@@ -177,19 +177,31 @@ def enter_links(program: Program, blocks: dict[str, Block], types: dict[str, Typ
     """Every `frame.Enter %c resume P` runs frame.EnterLinks first: the
     caller's return slot (P's one definition) and return head and the
     thread's frame, stated once in the .rop.  The exit's own binding
-    (ROP_ENTER, EXIT_ENTER) adds only control."""
+    (ROP_ENTER, EXIT_ENTER) adds only control.  An enter that names a
+    completion and whose point defines no home (`resume P complete A`, a
+    plain frame) runs frame.EnterLinksCompleting instead: the value goes to
+    the caller's discard slot and the caller goes on at the static word that
+    runs A."""
     for label, b in list(blocks.items()):
         t = b.term
         if not (isinstance(t, Exit) and t.kind == "enter"):
             continue
         defs = program.points[t.resume].defs if t.resume else ()
-        if len(defs) != 1:
+        completing = t.complete is not None and not defs
+        if len(defs) != 1 and not completing:
             raise Unsupported(f"{label}: an enter whose resume point defines no home")
         types[ENTER_SLOT] = U16_T
-        links = (Let(ENTER_SLOT, U16_T, Call("frame.Slot", (Name(defs[0]),), t.span), t.span),
-                 Let(DISCARD, U16_T, Call(ENTER_LINKS, (
-                     Name("thread"), Name("frame"), t.args[0], Name(ENTER_SLOT),
-                     Name("next_head")), t.span), t.span))
+        if completing:
+            links = (Let(ENTER_SLOT, U16_T, Call("frame.DiscardSlot", (), t.span), t.span),
+                     Let(DISCARD, U16_T, Call(ENTER_LINKS_COMPLETING, (
+                         Name("thread"), Name("frame"), t.args[0], Name(ENTER_SLOT)),
+                         t.span), t.span))
+        else:
+            links = (Let(ENTER_SLOT, U16_T, Call("frame.Slot", (Name(defs[0]),), t.span),
+                         t.span),
+                     Let(DISCARD, U16_T, Call(ENTER_LINKS, (
+                         Name("thread"), Name("frame"), t.args[0], Name(ENTER_SLOT),
+                         Name("next_head")), t.span), t.span))
         blocks[label] = replace(b, stmts=b.stmts + links)
 
 

@@ -396,7 +396,8 @@ arm_exits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
     for (uint32_t e = 0; e < trace->nexits; e++) {
         _PyTraceExitInfo *info = &trace->exits[e];
         info->side_threshold = t_side;
-        info->side_count = info->kind == _PyTRACE_SNAP_RAISE || info->end ||
+        info->side_count = info->kind == _PyTRACE_SNAP_RAISE ||
+                           info->kind == _PyTRACE_SNAP_COMPLETE || info->end ||
                            info->nframes > 1 ||
                            trace->base.depth >= _PyTRACE_MAX_SIDE_DEPTH ? 0 : t_side;
     }

@@ -1180,8 +1180,9 @@ def call_value(w: Walk, st: State, e: Call, name: str | None,
     if e.callee == COUNT:
         # The count is read from the word or the span's header: no token
         return vid
-    if e.callee == "frame.Slot":
-        # The home's index is a field of the word: no read, no token
+    if e.callee in ("frame.Slot", "frame.DiscardSlot"):
+        # The home's index is a field of the word, or a constant of the
+        # code: no read, no token
         return vid
     if e.callee == FRAME_ALLOCATE:
         frame_allocate(w, st, e, vid)
@@ -2367,17 +2368,20 @@ def check_enter(w: Walk, st: State, t: Exit, frame: str | None) -> None:
     returns, except P's definition, which the child's value makes.  It is
     not defined before the transfer.  A generator's frame returns through
     the family's completion, so the enter names it (`complete A`) exactly
-    when generator_frame(c) holds."""
+    when generator_frame(c) holds, or when P defines no home: a plain
+    frame's completion takes the value from the discard slot."""
+    p = w.program.points.get(t.resume or "")
     if frame is not None:
         generator = st.has(FactT(rop_facts.GENERATOR_FRAME, None, (st.canonical(frame),)))
+        plain_completion = p is not None and not p.defs
         if generator and t.complete is None:
             w.report(t.span, Rule.control, f"exit enter({display(frame)}): the frame is "
                      "a generator's, which returns through a completion: name it "
                      "(resume P complete A)")
-        elif not generator and t.complete is not None:
+        elif not generator and t.complete is not None and not plain_completion:
             w.report(t.span, Rule.control, f"exit enter({display(frame)}) complete "
-                     f"{t.complete}: no fact proves generator_frame({display(frame)})")
-    p = w.program.points.get(t.resume or "")
+                     f"{t.complete}: no fact proves generator_frame({display(frame)}), and "
+                     f"{t.resume} defines a home")
     if p is None:
         return
     check_point(w, st, p, t.span, f"exit enter resume {p.name}", resume=True)

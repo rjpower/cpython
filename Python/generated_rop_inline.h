@@ -38,6 +38,10 @@ static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.iter_version) == sizeo
               "layout HeapType.iter_version: PyHeapTypeObject._spec_cache.iter_version is not the size of uint32_t");
 static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.iter_version, uint32_t: 1, default: 0),
               "layout HeapType.iter_version: PyHeapTypeObject._spec_cache.iter_version is not uint32_t");
+static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.init) == sizeof(PyObject *),
+              "layout HeapType.init: PyHeapTypeObject._spec_cache.init is not the size of PyObject *");
+static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.init, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout HeapType.init: PyHeapTypeObject._spec_cache.init is not PyObject *");
 static_assert(sizeof(((PyDictValues *)0)->capacity) == sizeof(uint8_t),
               "layout InlineValues.capacity: PyDictValues.capacity is not the size of uint8_t");
 static_assert(_Generic(((PyDictValues *)0)->capacity, uint8_t: 1, default: 0),
@@ -288,6 +292,26 @@ static_assert(_Generic(((_PyFbCallee *)0)->self_present, uint8_t: 1, default: 0)
               "layout Callee.self_present: _PyFbCallee.self_present is not uint8_t");
 static_assert(sizeof(((_PyFbBinary *)0)->descr) == sizeof(void *),
               "layout BinaryEntry.descr: _PyFbBinary.descr is a pointer");
+static_assert(sizeof(((_PyFbBinary *)0)->lhs_version) == sizeof(uint32_t),
+              "layout BinaryEntry.lhs_version: _PyFbBinary.lhs_version is not the size of uint32_t");
+static_assert(_Generic(((_PyFbBinary *)0)->lhs_version, uint32_t: 1, default: 0),
+              "layout BinaryEntry.lhs_version: _PyFbBinary.lhs_version is not uint32_t");
+static_assert(sizeof(((_PyFbBinary *)0)->rhs_version) == sizeof(uint32_t),
+              "layout BinaryEntry.rhs_version: _PyFbBinary.rhs_version is not the size of uint32_t");
+static_assert(_Generic(((_PyFbBinary *)0)->rhs_version, uint32_t: 1, default: 0),
+              "layout BinaryEntry.rhs_version: _PyFbBinary.rhs_version is not uint32_t");
+static_assert(sizeof(((_PyFbBinary *)0)->method) == sizeof(PyFunctionObject *),
+              "layout BinaryEntry.method: _PyFbBinary.method is not the size of PyFunctionObject *");
+static_assert(_Generic(((_PyFbBinary *)0)->method, PyFunctionObject *: 1, const PyFunctionObject *: 1, default: 0),
+              "layout BinaryEntry.method: _PyFbBinary.method is not PyFunctionObject *");
+static_assert(sizeof(((_PyFbBinary *)0)->func_version) == sizeof(uint32_t),
+              "layout BinaryEntry.func_version: _PyFbBinary.func_version is not the size of uint32_t");
+static_assert(_Generic(((_PyFbBinary *)0)->func_version, uint32_t: 1, default: 0),
+              "layout BinaryEntry.func_version: _PyFbBinary.func_version is not uint32_t");
+static_assert(sizeof(((_PyFbBinary *)0)->rhs_kind) == sizeof(uint32_t),
+              "layout BinaryEntry.rhs_kind: _PyFbBinary.rhs_kind is not the size of uint32_t");
+static_assert(_Generic(((_PyFbBinary *)0)->rhs_kind, uint32_t: 1, default: 0),
+              "layout BinaryEntry.rhs_kind: _PyFbBinary.rhs_kind is not uint32_t");
 static_assert(sizeof(((_PyFbAttr *)0)->read_kind) == sizeof(uint32_t),
               "layout AttrEntry.kind: _PyFbAttr.read_kind is not the size of uint32_t");
 static_assert(_Generic(((_PyFbAttr *)0)->read_kind, uint32_t: 1, default: 0),
@@ -596,9 +620,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperLookupBuiltin
               "extern obj.SuperLookupBuiltinMethod: _PyRop_SuperLookupBuiltinMethod has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LookupSpecial), PyValue (*)(PyValueBorrow, uint32_t, PyValue *)),
               "extern obj.ValueLookupSpecial: _PyRop_LookupSpecial has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InitFrameReady), bool (*)(PyThreadState *, PyValueBorrow)),
-              "extern call.InitFrameReady: _PyRop_InitFrameReady has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushInit), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushInit), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
               "extern call.PushInit: _PyRop_PushInit has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NewGenerator), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
               "extern call.NewGenerator: _PyRop_NewGenerator has another prototype");
@@ -672,7 +694,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallDescriptorO), 
               "extern call.DescriptorO: _PyRop_CallDescriptorO has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallDescriptorNoargs), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
               "extern call.DescriptorNoargs: _PyRop_CallDescriptorNoargs has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InitResultError), void (*)(PyValueBorrow)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InitResultError), void (*)(PyValue)),
               "extern call.InitResultError: _PyRop_InitResultError has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FrameUnobserved), bool (*)(PyThreadState *, _PyInterpreterFrame *)),
               "extern frame.Unobserved: _PyRop_FrameUnobserved has another prototype");
@@ -966,8 +988,18 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ExtensionApplies),
               "extern fb.ExtensionApplies: _PyRop_ExtensionApplies has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FindExtension), bool (*)(_PyFbBinary *, uint32_t, PyValueBorrow, PyValueBorrow)),
               "extern fb.FindExtension: _PyRop_FindExtension has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FindPyMethod), bool (*)(_PyFbBinary *, uint32_t, PyValueBorrow, PyValueBorrow)),
+              "extern fb.FindPyMethod: _PyRop_FindPyMethod has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_OwnerIsNotImplemented), bool (*)(PyValue)),
+              "extern val.OwnerIsNotImplemented: _PyRop_OwnerIsNotImplemented has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyEval_value_binary_after_first), PyValue (*)(uint32_t, PyValueBorrow, PyValueBorrow)),
+              "extern arith.BinaryAfterFirst: _PyEval_value_binary_after_first has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushBinary), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, const _PyFbBinary *, PyValueBorrow, PyValueBorrow)),
+              "extern frame.PushBinary: _PyRop_PushBinary has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsNone), bool (*)(PyValueBorrow)),
               "extern val.IsNone: PyValue_IsNone has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_OwnerIsNone), bool (*)(PyValue)),
+              "extern val.OwnerIsNone: _PyRop_OwnerIsNone has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyFb_TickQuiet), bool (*)(_PyFbHeader *)),
               "extern fb.Tick: _PyFb_TickQuiet has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_Backoff), void (*)(_PyFbHeader *)),
@@ -1193,6 +1225,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_TupleAlloc), PyVal
 /* Externs with no prototype check:
  * frame.GeneratorReturn: ROP_GEN_RETURN is a macro
  * frame.GeneratorReturnEmpty: ROP_GEN_RETURN_EMPTY is a macro
+ * frame.CompleteCall: ROP_CALL_COMPLETE is a macro
  * frame.MarkDeparture: IR_MARK_DEPARTURE is a macro
  * own.RetireFailedCall: _PyRop_RetireFailedCall is a macro
  * frame.JitWarm: ROP_JIT_WARM is a macro

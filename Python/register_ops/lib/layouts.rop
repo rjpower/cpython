@@ -36,6 +36,10 @@ layout HeapType : Type c PyHeapTypeObject view(obj.IsHeapType) dealloc custom(ty
   iter: Ptr<Function> acquire c _spec_cache.iter
       cast(Object, "object.h _specialization_cache: iter, when set, is a Python function");
   iter_version: U32 atomic c _spec_cache.iter_version;
+  // The __init__ that a class call runs (Call.Init), cached under the type's
+  // version tag, which the site's entry records
+  init: Ptr<Function> acquire c _spec_cache.init
+      cast(Object, "object.h _specialization_cache: init, when set, is a Python function");
 }
 
 // The values of an object's managed dictionary while they live in the
@@ -276,6 +280,13 @@ layout Callee c _PyFbCallee {
 
 layout BinaryEntry c _PyFbBinary entry(Binary) {
   descr: Ptr<Raw> mutable c descr;
+  // The operand types' versions, which py.Add.PyMethod and py.Binary.PyMethod
+  // guard, the function that the left type's dunder is, and its version
+  lhs_version: U32 mutable c lhs_version;
+  rhs_version: U32 mutable c rhs_version;
+  method: Ptr<Function> mutable c method;
+  func_version: U32 mutable c func_version;
+  rhs_kind: U32 mutable c rhs_kind;
 }
 
 layout AttrEntry c _PyFbAttr entry(Attr) {

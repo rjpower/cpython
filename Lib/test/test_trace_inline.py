@@ -47,7 +47,8 @@ def first(fn, *args):
     t.trace_configure(-1, 1)
     last = t.trace_compile_last()
     INLINED.append(any(push in (last["trace"] or "")
-                       for push in ("frame.Allocate", "call.PushPlan", "call.PushInit")))
+                       for push in ("frame.Allocate", "call.PushPlan", "call.PushInit",
+                                "frame.PushBinary")))
     return r
 """
 
@@ -506,8 +507,8 @@ class InlineTests(unittest.TestCase):
         """)
 
     def test_init(self):
-        # Call.Init: push_init's two frames, the cleanup shim and __init__;
-        # the shim checks the result and returns the instance
+        # Call.Init: push_init allocates the instance and pushes __init__;
+        # the completion checks the result and moves the instance
         self.check("""
             class P:
                 def __init__(self, x):
@@ -525,9 +526,75 @@ class InlineTests(unittest.TestCase):
             print(first(loop, 500), loop(500))
         """)
 
+    def test_init_kept_across_exits(self):
+        # A guard after __init__ returned, before the completion moved the
+        # instance (the finalizer queue test of the return), exits to the
+        # completion: every instance reaches its variable, once
+        self.check("""
+            class K:
+                def __init__(self, v):
+                    self.v = v
+            def loop(n):
+                out = []
+                for i in range(n):
+                    k = K(i)
+                    out.append(k)
+                return out
+            first(loop, 500)
+            print([k.v for k in loop(500)] == list(range(500)))
+        """)
+
+    def test_dunder_add(self):
+        # Add.PyMethod: the left operand's __add__ runs in an inlined frame,
+        # whose result the completion publishes; Binary.PyMethod does the
+        # same for the other operators, an in-place one included
+        self.check("""
+            class V:
+                __slots__ = ("x", "y")
+                def __init__(self, x, y):
+                    self.x = x
+                    self.y = y
+                def __add__(self, o):
+                    return V(self.x + o.x, self.y + o.y)
+                def __sub__(self, o):
+                    return V(self.x - o.x, self.y - o.y)
+            def loop(n):
+                a = V(1, 2)
+                b = V(3, 5)
+                for i in range(n):
+                    a = a + b
+                    a -= b
+                    a = (a - b) + b
+                return a.x, a.y
+            print(first(loop, 500), loop(500))
+        """)
+
+    def test_dunder_add_not_implemented(self):
+        # A NotImplemented result goes on to the right operand's slot and the
+        # operator's error, without running the dunder again
+        self.check("""
+            calls = []
+            class W:
+                def __add__(self, o):
+                    calls.append(1)
+                    if isinstance(o, W):
+                        return 1
+                    return NotImplemented
+            def loop(n, other):
+                w = W()
+                s = 0
+                for i in range(n):
+                    try:
+                        s += w + other
+                    except TypeError as e:
+                        s -= 1
+                return s
+            print(first(loop, 500, W()), loop(500, W()), loop(500, 1.5), len(calls))
+        """)
+
     def test_init_raises(self):
         # The initializer raises in the trace, with the instance half made;
-        # an __init__ that returns a value fails the shim's check
+        # an __init__ that returns a value fails the completion's check
         out = self.check("""
             class R:
                 def __init__(self, x):
@@ -561,7 +628,9 @@ class InlineTests(unittest.TestCase):
 
     def test_init_code_replaced(self):
         # The initializer's code is replaced: the class's version holds,
-        # the frame's guard sees the other code
+        # the frame's guard sees the other code.  The site respecialises on
+        # the new function version, so which compile is the last (and
+        # whether it inlines) is not fixed; the results are
         self.check("""
             class P:
                 def __init__(self, x):
@@ -577,7 +646,7 @@ class InlineTests(unittest.TestCase):
                 return s
             print(first(loop, 500))
             print(loop(500))
-        """)
+        """, traced=False)
 
     def test_init_getframe(self):
         # sys._getframe() from __init__ under the trace: the caller is the
@@ -658,20 +727,21 @@ class LogicalFrameTests(unittest.TestCase):
         lframes = ast.literal_eval(out[-2])
         nf, nm, ninit, nloop = map(int, out[-1].split())
         names = [lf[0] for lf in lframes]
-        self.assertEqual(names, ["loop", "f", "C.m", "__init__", "P.__init__"])
-        root, fl, ml, shim, init = lframes
+        self.assertEqual(names, ["loop", "f", "C.m", "P.__init__"])
+        root, fl, ml, init = lframes
         self.assertEqual(root, ("loop", -1, "root", 0, 0, 0, 0, nloop))
         # Each call waits at its own word and goes on after it, in order
-        for lf, kind in ((fl, "call"), (ml, "call"), (shim, "shim")):
+        for lf in (fl, ml, init):
             _, caller, got, budget, _, call, ret, _ = lf
-            self.assertEqual((caller, got, budget), (0, kind, 1))
+            self.assertEqual((caller, got, budget), (0, "call", 1))
             self.assertLess(call, ret)
         self.assertLessEqual(fl[6], ml[5])
-        self.assertLessEqual(ml[6], shim[5])
-        self.assertEqual((fl[7], ml[7]), (nf, nm))
-        # The initializer returns to __init__'s shim, which takes its result
-        # in slot 1 at its first word; the binder took the shim's unit
-        self.assertEqual(init, ("P.__init__", 3, "call", 1, 1, 0, 0, ninit))
+        self.assertLessEqual(ml[6], init[5])
+        self.assertEqual((fl[7], ml[7], init[7]), (nf, nm, ninit))
+        # __init__ has one logical frame, and no frame for a cleanup: its
+        # result waits in the caller's discard slot, past the locals, for
+        # the call's completion
+        self.assertGreaterEqual(init[4], nloop)
 
 
 if __name__ == "__main__":

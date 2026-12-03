@@ -188,6 +188,9 @@ PRIMITIVES = {p.name: p for p in (
     # The frame index of a home: a constant of the word, for a row that names
     # the variable the home stands for
     Primitive("frame.Slot", (SRC,), S(Scalar.U16)),
+    # The frame index of the running code's discard slot, where a result
+    # that no word reads goes (_PyFrame_DiscardSlot): a constant of the code
+    Primitive("frame.DiscardSlot", (), S(Scalar.U16)),
     Primitive("own.Dup", (B,), O),
     Primitive("own.Move", (WrapType(Wrap.InOut, O),), O),
     Primitive("own.Take", (SRC,), O),
@@ -224,9 +227,13 @@ FRAME_DEPARTED = "frame.Departed"
 # The macro of an enter's links, which rop_expand.flatten expands before
 # every `frame.Enter` (lib/thread.rop)
 ENTER_LINKS = "frame.EnterLinks"
+# The links of an enter that names a completion and defines no home: the
+# plain frame's value goes to the caller's discard slot and the caller goes
+# on at the static completion word
+ENTER_LINKS_COMPLETING = "frame.EnterLinksCompleting"
 # The frame transitions, the only definitions that store a frame link: the
 # caller's continuation and the thread's frame
-FRAME_TRANSITIONS = (ENTER_LINKS, "frame.Depart")
+FRAME_TRANSITIONS = (ENTER_LINKS, ENTER_LINKS_COMPLETING, "frame.Depart")
 FRAME_LINKS = frozenset((("Frame", "return_slot"), ("Frame", "return_pc"),
                          ("Thread", "current_frame")))
 SPECIAL_PRIMITIVES = frozenset((UNWRAP, CANDIDATE, COUNT, FRAME_ALLOCATE, FRAME_DEPARTED))
@@ -1386,12 +1393,15 @@ def check_result(c: Checker, result: Result, definition: str,
 
 
 def check_constant(c: Checker, x: Extern) -> None:
-    """A `const`: a Bool or integer scalar; a fixed value fits its type"""
+    """A `const`: a Bool or integer scalar, or a Head, the address of a word
+    that no code object holds; a fixed value fits its type"""
     assert isinstance(x.result, Returns) and x.c is not None
     t = x.result.type
+    if t == HandleType(Handle.Head):
+        return
     if not (isinstance(t, ScalarType) and (t.scalar in INTEGERS or t == BOOL)):
-        c.report(x.span, x.name, f"const {x.name}: {type_text(t)} is not Bool or an "
-                 "integer")
+        c.report(x.span, x.name, f"const {x.name}: {type_text(t)} is not Bool, an "
+                 "integer or a Head")
         return
     v = x.c.value
     if v is None:

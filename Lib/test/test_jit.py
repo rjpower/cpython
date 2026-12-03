@@ -663,12 +663,11 @@ class TestHandOff(JitTestCase):
     def test_rare_case_rejoins_the_unit(self):
         # Binary.Generic's slots case is an outlined region; at its end the
         # frame goes back to its unit at the next word (a rejoin), so the
-        # loop's backward jump hands nothing off.  The hand-offs left are
-        # the entries into __mul__, one per iteration.
+        # loop's backward jump hands nothing off.  (A dunder written in
+        # Python runs in a frame of its own and completes in the unit.)
         self.check_hand_off("""
-            class V:
-                def __mul__(self, k):
-                    return k
+            class V(int):
+                pass
             kinds = [type(f"V{i}", (V,), {}) for i in range(12)]
             def f(vs):
                 s = 0
@@ -676,10 +675,10 @@ class TestHandOff(JitTestCase):
                     s += v * 2
                 return s
             for i in range(3):
-                f([k() for k in kinds])
+                f([k(3) for k in kinds])
             settle()
             s0 = t.jit_stats()
-            print(f([k() for k in kinds] * 4))
+            print(f([k(3) for k in kinds] * 4))
             s1 = t.jit_stats()
             rejoins = s1["exits"]["rejoin"] - s0["exits"]["rejoin"]
             handoffs = s1["handoffs"] - s0["handoffs"]
@@ -1996,9 +1995,9 @@ class TestCompilePolicy(JitTestCase):
         self.assertEqual(lines[-1], "2 1")
 
     def test_a_construction_returns_into_compiled_code(self):
-        # The __init__ shim has a unit: an object built in compiled code
-        # returns from __init__ into it, and from it into the caller's
-        # copy, with no switch to code without entries
+        # An object built in compiled code: __init__ returns into the
+        # completion word and from it into the caller's copy, with no
+        # switch to code without entries
         out = run("""
             import _testinternalcapi as t
             class P:

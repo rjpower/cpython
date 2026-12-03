@@ -4401,11 +4401,6 @@ check_frame_code_pin(PyObject *self, PyObject *arg)
     Py_CLEAR(frame.f_executable);
     ok = ok && Py_REFCNT(arg) == before;
 
-    PyCodeObject *immortal = (PyCodeObject *)&_Py_InitCleanup;
-    frame.f_executable = (PyCodeObject *)Py_NewRef(immortal);
-    ok = ok && _Py_IsImmortal((PyObject *)immortal)
-         && _PyFrame_GetCode(&frame) == immortal;
-    Py_CLEAR(frame.f_executable);
     _PyInterpreterFrame sentinel = {.owner = FRAME_OWNED_BY_INTERPRETER};
     PyObject *sentinel_code = PyUnstable_InterpreterFrame_GetCode(&sentinel);
     ok = ok && sentinel_code == Py_None;

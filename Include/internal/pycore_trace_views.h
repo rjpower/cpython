@@ -2038,30 +2038,7 @@ _PyTraceB_own_ReleaseCallable(_PyTraceRef f, _PyTraceRef fn, _PyTraceRef a)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_own_ReleaseCallable, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 3}, .args = {f, fn, a}};
 }
 
-typedef struct { _PyTraceRef t; _PyTraceRef fn; } _PyTraceV_call_InitFrameReady;
-static inline _PyTraceV_call_InitFrameReady
-_PyTraceV_call_InitFrameReady_from(const _PyTraceIns *ins, const _PyTraceRef *x)
-{
-    _PyTraceView_Check(ins, _PyTRACE_OP_call_InitFrameReady, 2, 2);
-    return (_PyTraceV_call_InitFrameReady){x[0], x[1]};
-}
-static inline _PyTraceV_call_InitFrameReady
-_PyTraceV_call_InitFrameReady_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
-{
-    return _PyTraceV_call_InitFrameReady_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyTraceV_call_InitFrameReady
-_PyTraceV_call_InitFrameReady_of(const _PyTraceIR *ir, uint32_t k)
-{
-    return _PyTraceV_call_InitFrameReady_in(ir, &ir->ins[k]);
-}
-static inline _PyTraceNode
-_PyTraceB_call_InitFrameReady(_PyTraceRef t, _PyTraceRef fn)
-{
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_call_InitFrameReady, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {t, fn}};
-}
-
-typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef fn; _PyTraceRef a; int64_t ncase; } _PyTraceV_call_PushInit;
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef cls; _PyTraceRef a; int64_t ncase; } _PyTraceV_call_PushInit;
 static inline _PyTraceV_call_PushInit
 _PyTraceV_call_PushInit_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
@@ -2079,9 +2056,9 @@ _PyTraceV_call_PushInit_of(const _PyTraceIR *ir, uint32_t k)
     return _PyTraceV_call_PushInit_in(ir, &ir->ins[k]);
 }
 static inline _PyTraceNode
-_PyTraceB_call_PushInit(_PyTraceRef t, _PyTraceRef f, _PyTraceRef fn, _PyTraceRef a, int64_t ncase)
+_PyTraceB_call_PushInit(_PyTraceRef t, _PyTraceRef f, _PyTraceRef cls, _PyTraceRef a, int64_t ncase)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_call_PushInit, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, fn, a}};
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_call_PushInit, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, cls, a}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef fn; _PyTraceRef a; int64_t ncase; } _PyTraceV_call_NewGenerator;
@@ -3060,6 +3037,12 @@ static inline _PyTraceNode
 _PyTraceB_frame_LeaveActivation(_PyTraceRef t, _PyTraceRef f)
 {
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_LeaveActivation, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {t, f}};
+}
+
+static inline _PyTraceNode
+_PyTraceB_frame_CompleteCall(void)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_CompleteCall, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 0}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef fo; _PyTraceRef a; } _PyTraceV_call_PythonTargetHeld;
@@ -6341,6 +6324,98 @@ _PyTraceB_fb_FindExtension(_PyTraceRef f, _PyTraceRef op, _PyTraceRef a, _PyTrac
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_fb_FindExtension, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {f, op, a, b}};
 }
 
+typedef struct { _PyTraceRef f; _PyTraceRef op; _PyTraceRef a; _PyTraceRef b; int64_t ncase; } _PyTraceV_fb_FindPyMethod;
+static inline _PyTraceV_fb_FindPyMethod
+_PyTraceV_fb_FindPyMethod_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_fb_FindPyMethod, 4, 4);
+    return (_PyTraceV_fb_FindPyMethod){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_fb_FindPyMethod
+_PyTraceV_fb_FindPyMethod_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_fb_FindPyMethod_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_fb_FindPyMethod
+_PyTraceV_fb_FindPyMethod_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_fb_FindPyMethod_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_fb_FindPyMethod(_PyTraceRef f, _PyTraceRef op, _PyTraceRef a, _PyTraceRef b, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_fb_FindPyMethod, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {f, op, a, b}};
+}
+
+typedef struct { _PyTraceRef v; } _PyTraceV_val_OwnerIsNotImplemented;
+static inline _PyTraceV_val_OwnerIsNotImplemented
+_PyTraceV_val_OwnerIsNotImplemented_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_val_OwnerIsNotImplemented, 1, 1);
+    return (_PyTraceV_val_OwnerIsNotImplemented){x[0]};
+}
+static inline _PyTraceV_val_OwnerIsNotImplemented
+_PyTraceV_val_OwnerIsNotImplemented_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_val_OwnerIsNotImplemented_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_val_OwnerIsNotImplemented
+_PyTraceV_val_OwnerIsNotImplemented_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_val_OwnerIsNotImplemented_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_val_OwnerIsNotImplemented(_PyTraceRef v)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_val_OwnerIsNotImplemented, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {v}};
+}
+
+typedef struct { _PyTraceRef op; _PyTraceRef a; _PyTraceRef b; int64_t ncase; } _PyTraceV_arith_BinaryAfterFirst;
+static inline _PyTraceV_arith_BinaryAfterFirst
+_PyTraceV_arith_BinaryAfterFirst_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_arith_BinaryAfterFirst, 3, 3);
+    return (_PyTraceV_arith_BinaryAfterFirst){x[0], x[1], x[2], ins->imm};
+}
+static inline _PyTraceV_arith_BinaryAfterFirst
+_PyTraceV_arith_BinaryAfterFirst_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_arith_BinaryAfterFirst_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_arith_BinaryAfterFirst
+_PyTraceV_arith_BinaryAfterFirst_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_arith_BinaryAfterFirst_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_arith_BinaryAfterFirst(_PyTraceRef op, _PyTraceRef a, _PyTraceRef b, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_arith_BinaryAfterFirst, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {op, a, b}};
+}
+
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef fb; _PyTraceRef a; _PyTraceRef b; } _PyTraceV_frame_PushBinary;
+static inline _PyTraceV_frame_PushBinary
+_PyTraceV_frame_PushBinary_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_frame_PushBinary, 5, 5);
+    return (_PyTraceV_frame_PushBinary){x[0], x[1], x[2], x[3], x[4]};
+}
+static inline _PyTraceV_frame_PushBinary
+_PyTraceV_frame_PushBinary_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_frame_PushBinary_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_frame_PushBinary
+_PyTraceV_frame_PushBinary_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_frame_PushBinary_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_frame_PushBinary(_PyTraceRef t, _PyTraceRef f, _PyTraceRef fb, _PyTraceRef a, _PyTraceRef b)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_PushBinary, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 5}, .args = {t, f, fb, a, b}};
+}
+
 typedef struct { _PyTraceRef v; } _PyTraceV_val_IsNone;
 static inline _PyTraceV_val_IsNone
 _PyTraceV_val_IsNone_from(const _PyTraceIns *ins, const _PyTraceRef *x)
@@ -6362,6 +6437,29 @@ static inline _PyTraceNode
 _PyTraceB_val_IsNone(_PyTraceRef v)
 {
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_val_IsNone, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {v}};
+}
+
+typedef struct { _PyTraceRef v; } _PyTraceV_val_OwnerIsNone;
+static inline _PyTraceV_val_OwnerIsNone
+_PyTraceV_val_OwnerIsNone_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_val_OwnerIsNone, 1, 1);
+    return (_PyTraceV_val_OwnerIsNone){x[0]};
+}
+static inline _PyTraceV_val_OwnerIsNone
+_PyTraceV_val_OwnerIsNone_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_val_OwnerIsNone_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_val_OwnerIsNone
+_PyTraceV_val_OwnerIsNone_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_val_OwnerIsNone_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_val_OwnerIsNone(_PyTraceRef v)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_val_OwnerIsNone, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {v}};
 }
 
 static inline _PyTraceNode

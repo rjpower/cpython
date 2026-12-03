@@ -434,6 +434,9 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                 case _PyTRACE_TPL_SLOT:
                     out = e->opd[op->aux];
                     break;
+                case _PyTRACE_TPL_DISCARD:
+                    out = (uint64_t)_PyFrame_DiscardSlot(e->frame);
+                    break;
                 case _PyTRACE_TPL_TAKE_RANGE:
                     eval_take_range(e, op);
                     break;

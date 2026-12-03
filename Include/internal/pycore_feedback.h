@@ -28,7 +28,7 @@ extern "C" {
  *     | entries | entry 0 | _PyFbBlock | _PyCodeExec | words |
  *
  * Entry 0 is shared by every instruction that has no entry of its own: the
- * instructions past the limit of the vector and _Py_InitCleanup.  It never
+ * instructions past the limit of the vector.  It never
  * specialises, because its counter never triggers.  dis reads the entries of the executing copy for
  * show_caches and adaptive.
  *
@@ -106,9 +106,14 @@ typedef struct {
 // BINARY_OP, STORE_SUBSCR
 typedef struct {
     _PyFbHeader h;
-    uint32_t lhs_version;           // operand types, recorded but not guarded
+    uint32_t lhs_version;           // operand types; the PyMethod arm guards them
     uint32_t rhs_version;
     const void *descr;              // _PyBinaryOpSpecializationDescr for BINARY_OP_EXTEND
+    PyFunctionObject *method;       // the PyMethod arms' function, non-owning: it is the
+                                    // left type's dunder, which the type's version keeps
+    uint32_t func_version;          // the function's version
+    uint32_t rhs_kind;              // the PyMethod arms' right operand: 0 an object, 1 an inline
+                                    // int, 2 an inline float
 } _PyFbBinary;
 
 /* LOAD_ATTR, STORE_ATTR, LOAD_SUPER_ATTR.  The shape fields are used with
@@ -265,11 +270,11 @@ typedef struct {
 
 typedef struct {
     _PyFbHeader h;
+    uint32_t func_version;          // the callee's, or Call.Init's cached __init__'s
     union {
-        uint32_t func_version;
-        uint32_t type_version;      // CALL_ALLOC_AND_ENTER_INIT: the class
+        uint32_t callable_type_version; // recorded but not guarded
+        uint32_t type_version;      // Call.Init: the class, which it guards
     };
-    uint32_t callable_type_version; // recorded but not guarded
     // A general call's plan, or an exact call's callee
     union {
         _PyBindPlan plan;

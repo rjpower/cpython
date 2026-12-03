@@ -46,40 +46,6 @@ static_assert(sizeof(_PyFbUnary) % 8 == 0 && sizeof(_PyFbBinary) % 8 == 0
 static_assert(FB_COUNTER < 16 && FB_CONTAINS < 16, "a kind has 4 bits in co_fbinit");
 
 
-/* _Py_InitCleanup (Python/specialize.c) runs with self in slot 0 and the
- * result of __init__ in slot 1: InitResult.Check checks slot 1 and retires
- * it, and the Return arm of a thread frame returns slot 0 with no other
- * slot live (Return.Empty, as rule_return_value selects for a return that
- * finds only its value). The explicit continuation names the first
- * real word. Both slots are temporaries, so the words carry no slot-class
- * flag, and the header precedes the words, as in every executing copy, for
- * IR_IS_LOCAL(). */
-_PyIRStaticExec _PyIR_InitCleanup = {
-    .exec = {
-        .words = _PyIR_InitCleanup.words,
-        .nwords = 2,
-        .first_traceable = 2,
-        .nfixed = 0,
-    },
-    .words = {
-        IR_WORD(ROP_HANDLER_InitResult_Check, 1, 0, 0, 0),
-        IR_WORD(_PyRop_SelectReturn(ROP_SELECT_THREAD_FRAME, ROP_SELECT_VACANT_SCRATCH),
-                0, 0, 0, 0),
-    },
-};
-
-/* The IR that the code object of the shim holds: no feedback, constant or
- * exception, and each word stands for the instruction of its index. */
-static uint32_t init_cleanup_pcmap[2] = {0, 1};
-_PyCodeIR _PyIR_InitCleanupIR = {
-    .nwords = 2,
-    .nslots = 2,
-    .first_traceable = 2,
-    .words = _PyIR_InitCleanup.words,
-    .pcmap = init_cleanup_pcmap,
-};
-
-
 /* Decoding */
 
 const char *
@@ -566,9 +532,6 @@ _PyCode_ClearExec(PyCodeObject *co)
      * the frame runs (pyjit/design/register-ir.md 1.10). */
     assert(Py_REFCNT(co) == 0);
     _PyCodeExec *exec = co->_co_exec;
-    if (exec == &_PyIR_InitCleanupExec) {
-        return;
-    }
     if (exec != NULL) {
         co->_co_exec = NULL;
         unregister_exec(exec);
@@ -590,7 +553,7 @@ size_t
 _PyCode_ExecSizeOf(PyCodeObject *co)
 {
     _PyCodeExec *exec = FT_ATOMIC_LOAD_PTR_ACQUIRE(co->_co_exec);
-    if (exec == NULL || exec == &_PyIR_InitCleanupExec) {
+    if (exec == NULL) {
         return 0;
     }
     size_t res = sizeof(_PyCodeExec) + exec->nwords * sizeof(_PyIRWord);

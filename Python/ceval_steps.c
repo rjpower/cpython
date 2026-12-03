@@ -56,6 +56,7 @@ _PyEval_ir_event_edge(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #undef ROP_TAIL_CLOSE
 #undef ROP_TAIL_PARK_FIRST
 #undef ROP_TAIL_PARK
+#undef ROP_TAIL_DISPATCH
 #undef ROP_TAIL_BRANCH
 #define DISPATCH() return 0
 #define PROCESS_ERROR_AT(ingress, checkpoint, origin) \
@@ -79,6 +80,23 @@ _PyEval_ir_event_edge(PyThreadState *tstate, _PyInterpreterFrame *frame,
     } while (0)
 #define ROP_TAIL_PARK_FIRST(V) ((void)(V))
 #define ROP_TAIL_PARK(V) ((void)(V))
+#define ROP_TAIL_DISPATCH() DISPATCH()
 #define ROP_TAIL_BRANCH(T) IR_BRANCH(T)
 
 #include "generated_rop_completions.c.h"
+
+/* The completion of the consumer's word at site with value, which a child it
+ * entered returned (gen_return, ROP_CALL_COMPLETE): the arm of the word's
+ * handler as it is now, so a word respecialized or instrumented while the
+ * child ran completes as it now is.  Returns the arm's status. */
+int
+_PyEval_ir_complete(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    _PyInstr *site, PyValue value, int observed)
+{
+    int handler = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*site));
+    assert(handler >= ROP_FIRST_HANDLER);
+    const _PyRopCompletion *table = observed ? _PyRop_ObservingCompletions
+                                             : _PyRop_Completions;
+    assert(table[handler - ROP_FIRST_HANDLER] != NULL);
+    return table[handler - ROP_FIRST_HANDLER](tstate, frame, site, value);
+}

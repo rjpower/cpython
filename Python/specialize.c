@@ -2355,8 +2355,14 @@ function_pushes_frame(PyObject *func, int argcount)
 /* A necessary condition of _PyAttr_FrameTarget finding a function, cheap
  * enough for every execution of the generic load.  It mirrors
  * analyze_descriptor_load and may accept more than it, never fewer:
- * - a type whose tp_getattro is a slot hook may have a Python
- *   __getattribute__, and is accepted without a lookup;
+ * - a type whose tp_getattro is slot_tp_getattro has a Python
+ *   __getattribute__ and no __getattr__, and is accepted without a lookup;
+ * - a type that keeps the __getattr__ hook has a target in no case, for
+ *   analyze_descriptor_load takes neither a property nor a Python
+ *   __getattribute__ beside a __getattr__.  The hook is installed on every
+ *   type that defines either name and reduces itself at its first call, so
+ *   the type cache's answer for __getattr__ decides: a value rejects, and
+ *   anything else (not yet cached, or absent) accepts;
  * - any other type must read attributes with the generic value getattr
  *   (else GETSET_OVERRIDDEN), and the result must be a property, which
  *   classify_descriptor takes only for exactly PyProperty_Type.  The lookup
@@ -2368,13 +2374,17 @@ _PyAttr_FrameTargetPossible(PyObject *owner, PyObject *name)
 {
     PyTypeObject *type = Py_TYPE(owner);
     getattrofunc slot = type->tp_getattro;
-    if (slot == _Py_slot_tp_getattr_hook || slot == _Py_slot_tp_getattro) {
+    PyValueBorrow hit;
+    if (slot == _Py_slot_tp_getattr_hook) {
+        return _PyTypeCache_Lookup(type, &_Py_ID(__getattr__), &hit) == 0 ||
+            PyValue_IsNull(hit);
+    }
+    if (slot == _Py_slot_tp_getattro) {
         return true;
     }
     if (_PyType_VALUE_SLOT(type, getattro) != _PyObject_GenericGetAttrValue) {
         return false;
     }
-    PyValueBorrow hit;
     if (_PyTypeCache_Lookup(type, name, &hit) == 0) {
         return true;
     }

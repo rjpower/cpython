@@ -196,7 +196,7 @@ layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
 // Each field says how it derives for a virtual frame, an inlined level of a
 // trace that has no frame in memory until it materializes
 // (_PyFrame_Materialize; pyjit/design/jit.md): a load of it folds by that,
-// and a store of it by the push or the enter's links is the
+// and a store of it by the allocation or the enter's links is the
 // materialization's.
 layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   // Borrowed from funcobj in a thread frame, unless the frame owns it (a

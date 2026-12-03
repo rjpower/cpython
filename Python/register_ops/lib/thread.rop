@@ -133,7 +133,7 @@ macro frame.Depart(%t: Thread, %f: Frame)
 
 // The frame of a trace's virtual level, an inlined callee that has had no
 // frame in memory (Python/trace_vframe.c): the frame of code's executing copy
-// under prev that the push and the start would build (_PyFrame_Materialize),
+// under prev that the allocation and the start would build (_PyFrame_Materialize),
 // the function moved in.  It is not yet current and its caller's links are
 // unwritten: the trace writes the fields declared virtual(link) after it.
 // The trace's guards proved the arena's room.
@@ -142,7 +142,7 @@ extern frame.Materialize(%t: Thread, %prev: Frame, %func: O, %code: Obj<Code>)
   effects(writes(Thread.datastack_top, Thread.datastack_limit))
   c _PyRop_frame_Materialize as pointer
   evidence(
-    review: "P4. pycore_interpframe.h _PyFrame_Materialize: the unchecked push, the push's"
+    review: "P4. pycore_interpframe.h _PyFrame_Materialize: the unchecked allocation, its"
             "header (_PyFrame_InitPushed) and the image (_PyRop_frame_InitImage).",
     contract: "Writes the new frame and the thread's arena top; takes the function's owner."
               "No memory, no failure, no Python: the room is proved.");

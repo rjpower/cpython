@@ -260,6 +260,7 @@ typedef enum {
     _PyTRACE_OP_obj_HasIternextValue,
     _PyTRACE_OP_obj_IndexedStep,
     _PyTRACE_OP_obj_SlotStep,
+    _PyTRACE_OP_obj_DictItemsStep,
     _PyTRACE_OP_obj_PairIdle,
     _PyTRACE_OP_obj_RefillPair,
     _PyTRACE_OP_obj_ValidateGenMethod,

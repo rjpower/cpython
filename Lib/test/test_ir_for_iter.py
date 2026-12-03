@@ -177,6 +177,47 @@ for _ in range(WARM):
     assert sum(d) == sum(range(COUNT))
     assert "".join(c for c in "abcde") == "abcde"
     assert [v.n for v in d.values()] == list(range(COUNT))
+# A dict's items unpack through the iterator's own pair, refilled in place; a
+# pair that the loop keeps is never refilled
+def items_total(d):
+    seen = 0
+    for k, v in d.items():
+        seen += v.n
+    return seen
+
+def items_kept(d):
+    kept = []
+    for kv in d.items():
+        kept.append(kv)
+    return kept
+
+Value.released.clear()
+for round_ in range(WARM):
+    values = fresh(round_ * 10 + 4_000_000)
+    pairs = dict(zip(range(COUNT), values))
+    assert items_total(pairs) == sum(v.n for v in values)
+    kept = items_kept(pairs)
+    assert [(k, v.n) for k, v in kept] == [(i, v.n) for i, v in enumerate(values)]
+    assert len({id(p) for p in kept}) == COUNT
+    del values, pairs, kept
+gc.collect()
+assert "ForIter.DictItems" in handlers(items_total), sorted(handlers(items_total))
+assert len(Value.released) == len(set(Value.released)) == COUNT * WARM, len(Value.released)
+
+# A dict that changes size under the loop raises, and nothing is leaked
+def grows(d):
+    try:
+        for k, v in d.items():
+            d[k + 1000] = v
+    except RuntimeError:
+        return True
+    return False
+
+Value.released.clear()
+for round_ in range(WARM):
+    assert grows({n: Value(n + 5_000_000 + round_ * 10) for n in range(COUNT)})
+gc.collect()
+assert len(Value.released) == len(set(Value.released)) == COUNT * WARM, len(Value.released)
 print("ok")
 """
 

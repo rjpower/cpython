@@ -5559,6 +5559,29 @@ _PyTraceB_obj_SlotStep(_PyTraceRef t, _PyTraceRef f, _PyTraceRef it, int64_t nca
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_SlotStep, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 3}, .args = {t, f, it}};
 }
 
+typedef struct { _PyTraceRef it; int64_t ncase; } _PyTraceV_obj_DictItemsStep;
+static inline _PyTraceV_obj_DictItemsStep
+_PyTraceV_obj_DictItemsStep_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_obj_DictItemsStep, 1, 1);
+    return (_PyTraceV_obj_DictItemsStep){x[0], ins->imm};
+}
+static inline _PyTraceV_obj_DictItemsStep
+_PyTraceV_obj_DictItemsStep_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_obj_DictItemsStep_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_obj_DictItemsStep
+_PyTraceV_obj_DictItemsStep_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_obj_DictItemsStep_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_obj_DictItemsStep(_PyTraceRef it, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_DictItemsStep, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 1}, .args = {it}};
+}
+
 typedef struct { _PyTraceRef t; } _PyTraceV_obj_PairIdle;
 static inline _PyTraceV_obj_PairIdle
 _PyTraceV_obj_PairIdle_from(const _PyTraceIns *ins, const _PyTraceRef *x)

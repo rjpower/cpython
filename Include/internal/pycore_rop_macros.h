@@ -374,6 +374,18 @@ _PyGlobal_AdmittedBuiltin(const _PyFbGlobal *f, _PyGlobalRecipe *out)
     return true;
 }
 
+static inline bool
+_PyRop_StartFast(PyThreadState *t, _PyInterpreterFrame *f)
+{
+    int32_t soft;
+    int32_t depth;
+    bool within;
+    soft = _Py_atomic_load_int32_relaxed(&((PyThreadState *)(t))->depth_soft);
+    depth = ((_PyInterpreterFrame *)(f))->depth;
+    within = ((int64_t)(depth) <= (int64_t)(soft));
+    return within;
+}
+
 static inline int
 _PyRop_Bind_math_sqrt(PyValueBorrow x, PyValue *out)
 {

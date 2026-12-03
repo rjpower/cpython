@@ -1010,10 +1010,10 @@ class ObservationTests(unittest.TestCase):
         monitor = Monitor(self, snapshot=sample)
         monitor.run(sample)
         self.assertTrue(monitor.observed)
-        # Under the JIT the head (word 1, after the Start word) is
-        # Resume.Poll while the code's unit publishes its entries, and
-        # Resume.Warm once monitoring retires it
-        self.assertEqual(monitor.words[0], names[0])
+        # The Start word is Start.Resume while the code is observed.  Under
+        # the JIT the head (word 1) is Resume.Poll while the code's unit
+        # publishes its entries, and Resume.Warm once monitoring retires it
+        self.assertEqual(monitor.words[0], "Start.Resume")
         self.assertEqual(monitor.words[2:], names[2:])
         calls = [n for n in monitor.words if n.startswith("Call.")]
         self.assertEqual(len(calls), 9)

@@ -201,12 +201,23 @@ arm py.Resume.Observed split observes gates
 // function, its code, its globals and its words, and the start writes the
 // rest of the header, which follows from the code (frame.StartImage).  A frame at word
 // 0 is unstarted; one that C builds whole (_PyFrame_Initialize: the C
-// entry, a generator, a frame object) starts past it.  The start then goes
-// on past the entry RESUME, its entry, when that word would do nothing,
-// which the frame start skipped before (_PyRop_StartSkips,
-// Python/ceval_macros.h), else at the next word.
+// entry, a generator, a frame object) starts past it.
+//
+// The start then compares the frame's depth with the thread's soft limit,
+// which is the recursion limit while no event is pending and 0 while one is
+// (_Py_set_eval_breaker_bit): one compare for the limit and the poll.  The
+// slow path raises RecursionError or goes on at the entry RESUME, which
+// polls.  The arm on word 0 says whether the code's instrumentation is
+// current and the code unobserved (_Py_SetStartWord, Python/
+// instrumentation.c): Start.Frame then goes on past the entry RESUME, its
+// entry, when that word is a Resume.Poll; Start.Resume always runs it, which
+// instruments the code or moves the frame to the observing evaluator.  A
+// change of the instrumentation version sets every code's word 0 to
+// Start.Resume.
 family py.Start(entry: NearHead)
-  exits(next, jump);
+  exits(next, jump, unwind);
+
+point py.Start.Failed(current, site, pending) keep() spent() defs();
 
 // The header fields of a frame at its Start word that follow from its code:
 // the return fields, the constant image and the free variables.  The caller
@@ -221,27 +232,83 @@ extern frame.StartImage(%f: Frame)
     contract: "Writes the frame's header and its constant and free-variable slots only. No"
               "memory, no failure.");
 
-// Whether the start goes on past the entry RESUME, the word at %h: a
-// Resume.Poll whose instrumentation is current, with nothing pending
-extern frame.StartSkips(%t: Thread, %f: Frame, %h: Head)
+// Whether the frame's depth is within the thread's soft limit
+macro frame.StartFast(%t: Thread, %f: Frame)
+  -> Bool
+  effects(reads(Thread.depth_soft, Frame.depth))
+  feedback()
+  c _PyRop_StartFast
+{
+^entry:
+  %soft = obj.LoadField %t, Thread.depth_soft : I32
+  %depth = obj.LoadField %f, Frame.depth : I32
+  %within = arith.Le %depth, %soft : Bool
+  cf.Exit %within
+}
+
+// The slow path: past the recursion limit, RecursionError (fatal past a
+// handler's headroom); otherwise the soft limit comes back unless an event
+// is still pending
+extern frame.StartSlow(%t: Thread, %f: Frame)
+  cases(ok(), err(%e: Err))
+  effects(reads, raises, writes(Thread.depth_soft))
+  c _PyRop_StartSlow as int_zero_ok
+  evidence(
+    review: "RS. ceval_macros.h _Py_EnterRecursivePy, which the frame start ran, and the"
+            "restore of the soft limit (_Py_RestoreDepthSoft).",
+    contract: "RecursionError with the exception set, or a store, a fence and a load. No"
+              "callback.");
+
+// Whether Start.Frame goes on past the entry RESUME, the word at %h: a
+// Resume.Poll (not a Resume.Warm, which counts the warm-up event)
+extern frame.StartEntry(%t: Thread, %f: Frame, %h: Head)
   -> Bool
   effects(reads)
-  c _PyRop_StartSkips as bool
+  c _PyRop_StartEntry as bool
   evidence(
-    review: "RS. The frame start's ROP_ENTER_GATE, which tested the word at instr_ptr.",
+    review: "RS. The frame start's ROP_ENTER_GATE, less the version compare, which word 0's"
+            "arm stands for.",
     contract: "Loads and compares: no failure, no callback.");
 
 arm py.Start.Frame inline
-  effects(reads, writes(Frame.return_slot, Frame.return_pc, Frame.disturbed, Frame.slots))
+  effects(reads, raises, writes(Frame.return_slot, Frame.return_pc, Frame.disturbed,
+                                Frame.slots, Thread.depth_soft))
   feedback()
-  exits(next, jump)
+  exits(next, jump, unwind)
 {
 ^entry:
   frame.StartImage %frame : Unit
-  %skips = frame.StartSkips %thread, %frame, %next_head : Bool
+  %fast = frame.StartFast %thread, %frame : Bool
+  cf.Branch %fast -> ^Fast, cold ^Slow
+^Fast:
+  %skips = frame.StartEntry %thread, %frame, %next_head : Bool
   cf.Branch %skips -> ^Entry, ^Resume
 ^Entry:
   cf.Exit jump(%entry)
+^Slow:
+  frame.StartSlow %thread, %frame -> ok ^Resume, cold err ^Failed
 ^Resume:
   cf.Exit next
+^Failed(%e: Err):
+  cf.Exit unwind(py.Start.Failed, %e)
+}
+
+// A code whose instrumentation is stale, or that is observed: the entry
+// RESUME always runs
+arm py.Start.Resume split
+  effects(reads, raises, writes(Frame.return_slot, Frame.return_pc, Frame.disturbed,
+                                Frame.slots, Thread.depth_soft))
+  feedback()
+  exits(next, unwind)
+{
+^entry:
+  frame.StartImage %frame : Unit
+  %fast = frame.StartFast %thread, %frame : Bool
+  cf.Branch %fast -> ^Resume, cold ^Slow
+^Slow:
+  frame.StartSlow %thread, %frame -> ok ^Resume, cold err ^Failed
+^Resume:
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Exit unwind(py.Start.Failed, %e)
 }

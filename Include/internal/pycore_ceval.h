@@ -543,10 +543,28 @@ extern void _PyEval_SwitchResolve(PyThreadState *tstate,
 #define _PY_EVAL_EVENTS_BITS 11
 #define _PY_EVAL_EVENTS_MASK ((1 << _PY_EVAL_EVENTS_BITS)-1)
 
+/* A request: the event's bit, then the thread's soft depth limit to 0, so
+ * that the next frame start goes to its slow path (frame.StartSlow) and runs
+ * the entry RESUME, which polls.  A restore that races with the request
+ * either sees the bit or comes before the store. */
 static inline void
 _Py_set_eval_breaker_bit(PyThreadState *tstate, uintptr_t bit)
 {
     _Py_atomic_or_uintptr(&tstate->eval_breaker, bit);
+    _Py_atomic_store_int_relaxed(&tstate->depth_soft, 0);
+}
+
+/* The owning thread raises its soft depth limit to the recursion limit,
+ * unless an event is pending: the store, a full fence, then the breaker
+ * again, so that a request between the two is not lost */
+static inline void
+_Py_RestoreDepthSoft(PyThreadState *tstate)
+{
+    _Py_atomic_store_int_relaxed(&tstate->depth_soft, tstate->py_recursion_limit);
+    _Py_atomic_fence_seq_cst();
+    if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+        _Py_atomic_store_int_relaxed(&tstate->depth_soft, 0);
+    }
 }
 
 static inline void

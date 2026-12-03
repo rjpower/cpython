@@ -453,6 +453,7 @@ SCALAR_CTYPE = {
 ATOMIC_WIDTH = {
     Scalar.U8: "UINT8", Scalar.U16: "UINT16", Scalar.U32: "UINT32",
     Scalar.U64: "UINT64", Scalar.Size: "SSIZE", Scalar.I64: "INT64", Scalar.I8: "INT8",
+    Scalar.I32: "INT32",
 }
 
 

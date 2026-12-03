@@ -258,6 +258,10 @@ static_assert(sizeof(((PyThreadState *)0)->py_recursion_limit) == sizeof(int32_t
               "layout Thread.recursion_limit: PyThreadState.py_recursion_limit is not the size of int32_t");
 static_assert(_Generic(((PyThreadState *)0)->py_recursion_limit, int32_t: 1, default: 0),
               "layout Thread.recursion_limit: PyThreadState.py_recursion_limit is not int32_t");
+static_assert(sizeof(((PyThreadState *)0)->depth_soft) == sizeof(int32_t),
+              "layout Thread.depth_soft: PyThreadState.depth_soft is not the size of int32_t");
+static_assert(_Generic(((PyThreadState *)0)->depth_soft, int32_t: 1, default: 0),
+              "layout Thread.depth_soft: PyThreadState.depth_soft is not int32_t");
 static_assert(sizeof(((PyThreadState *)0)->current_frame) == sizeof(_PyInterpreterFrame *),
               "layout Thread.current_frame: PyThreadState.current_frame is not the size of _PyInterpreterFrame *");
 static_assert(_Generic(((PyThreadState *)0)->current_frame, _PyInterpreterFrame *: 1, const _PyInterpreterFrame *: 1, default: 0),
@@ -1088,8 +1092,10 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ObserveIfStale), i
               "extern frame.ObserveIfStale: _PyRop_ObserveIfStale has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResumeEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, uint32_t)),
               "extern frame.ResumeEvent: _PyRop_ResumeEvent has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StartSkips), bool (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
-              "extern frame.StartSkips: _PyRop_StartSkips has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StartSlow), int (*)(PyThreadState *, _PyInterpreterFrame *)),
+              "extern frame.StartSlow: _PyRop_StartSlow has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StartEntry), bool (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
+              "extern frame.StartEntry: _PyRop_StartEntry has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GetAwaitable), PyValue (*)(PyValue, uint32_t)),
               "extern obj.GetAwaitable: _PyRop_GetAwaitable has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyEval_GetAIter), PyValue (*)(PyThreadState *, PyValue)),

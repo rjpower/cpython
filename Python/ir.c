@@ -432,6 +432,47 @@ _PyIR_DespecializeInPlace(PyInterpreterState *interp)
     HEAD_UNLOCK(interp->runtime);
 }
 
+/* Word 0 of exec: Start.Frame while its code's instrumentation is current
+ * and the code is not observed (the code's version, which carries the
+ * observed mark, equals the interpreter's), else Start.Resume, whose start
+ * always runs the entry RESUME (Python/register_ops/resume.rop).  A unit's
+ * copy of the word is diverted when the word changes. */
+void
+_PyIR_SetStartWord(_PyCodeExec *exec, PyInterpreterState *interp)
+{
+    if (!_PyIR_StartWords(exec->words)) {
+        return;
+    }
+    uintptr_t version =
+        _Py_atomic_load_uintptr_relaxed(&interp->ceval.instrumentation_version);
+    int want = FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(
+                   exec->code->_co_instrumentation_version) == version
+               ? ROP_HANDLER_Start_Frame : ROP_HANDLER_Start_Resume;
+    if (IR_HANDLER(exec->words[0]) == want) {
+        return;
+    }
+    _PyIR_SetHandler(&exec->words[0], want);
+#ifdef _PY_JIT_SUPPORTED
+    if (exec->jit_unit != NULL) {
+        _PyJit_MarkWordChanged(exec, &exec->words[0], 1);
+    }
+#endif
+}
+
+/* The interpreter's instrumentation version changed: the start of every
+ * code runs its entry RESUME, which instruments it, until the code is
+ * current again.  The world is stopped. */
+void
+_PyIR_StartsStale(PyInterpreterState *interp)
+{
+    _PyCodeExecLink *head = &interp->code_execs;
+    HEAD_LOCK(interp->runtime);
+    for (_PyCodeExecLink *l = head->next; l != head; l = l->next) {
+        _PyIR_SetStartWord(EXEC_OF_LINK(l), interp);
+    }
+    HEAD_UNLOCK(interp->runtime);
+}
+
 /* Lowering needs no GC allocation and no Python code, so it cannot re-enter
  * itself on the same code object. */
 _PyCodeIR *
@@ -479,6 +520,7 @@ _PyCode_GetExec(PyCodeObject *co)
         }
         exec = ir == NULL ? NULL : make_exec(co, ir);
         if (exec != NULL) {
+            _PyIR_SetStartWord(exec, _PyInterpreterState_GET());
             register_exec(_PyInterpreterState_GET(), exec);
             FT_ATOMIC_STORE_PTR_RELEASE(co->_co_exec, exec);
         }

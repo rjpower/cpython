@@ -758,6 +758,10 @@ set_observed_mark(PyCodeObject *code, bool observed)
         version &= ~_PyCode_OBSERVED_MARK;
     }
     FT_ATOMIC_STORE_UINTPTR_RELEASE(code->_co_instrumentation_version, version);
+    /* Word 0 follows the code's version and its observed mark */
+    if (code->_co_exec != NULL) {
+        _PyIR_SetStartWord(code->_co_exec, _PyInterpreterState_GET());
+    }
 }
 
 /* After DISABLE removed tools at word i, where a tool listened before if
@@ -1008,6 +1012,7 @@ set_global_version(PyThreadState *tstate, uint32_t version)
     assert(((uintptr_t)version & _PyCode_OBSERVED_MARK) == 0);
     PyInterpreterState *interp = tstate->interp;
     set_version_raw(&interp->ceval.instrumentation_version, version);
+    _PyIR_StartsStale(interp);
 
 #ifdef Py_GIL_DISABLED
     // Set the version on all threads in free-threaded builds.
@@ -2440,6 +2445,7 @@ done:;
     if (observed) {
         set_observed_mark(code, true);
     }
+    _PyIR_SetStartWord(exec, interp);
 
 #ifdef INSTRUMENT_DEBUG
     sanity_check_instrumentation(code);

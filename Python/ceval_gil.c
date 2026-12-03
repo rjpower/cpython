@@ -1456,6 +1456,7 @@ _Py_HandlePending(PyThreadState *tstate)
     _PyRunRemoteDebugger(tstate);
 #endif
 
+    _Py_RestoreDepthSoft(tstate);
     return 0;
 }
 

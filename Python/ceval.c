@@ -23,6 +23,8 @@ Py_SetRecursionLimit(int new_limit)
     interp->ceval.recursion_limit = new_limit;
     _Py_FOR_EACH_TSTATE_BEGIN(interp, p) {
         p->py_recursion_limit = new_limit;
+        /* The thread's next start raises it to the new limit */
+        _Py_atomic_store_int_relaxed(&p->depth_soft, 0);
     }
     _Py_FOR_EACH_TSTATE_END(interp);
     _PyEval_StartTheWorld(interp);

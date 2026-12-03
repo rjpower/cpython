@@ -610,17 +610,6 @@ _PyRop_StartImage(_PyInterpreterFrame *frame)
 #endif
 }
 
-/* Before an error leaves frame at its start (the recursion limit,
- * IR_START_FRAME): a pushed frame that has not run its Start word gets the
- * header, so that the unwind can retire it */
-static inline void
-_PyRop_StartUnstarted(_PyInterpreterFrame *frame)
-{
-    if (_PyIR_IsStartWord(*frame->instr_ptr)) {
-        _PyRop_StartImage(frame);
-    }
-}
-
 static inline bool
 _PyRop_InitFrameReady(PyThreadState *tstate, PyValueBorrow fn)
 {

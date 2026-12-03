@@ -667,6 +667,8 @@ extern void _PyIR_FiniExecRegistry(PyInterpreterState *interp);
 /* A PEP 523 hook was installed: every word of an `in_place` arm runs its
  * family's generic arm */
 extern void _PyIR_DespecializeInPlace(PyInterpreterState *interp);
+extern void _PyIR_SetStartWord(_PyCodeExec *exec, PyInterpreterState *interp);
+extern void _PyIR_StartsStale(PyInterpreterState *interp);
 PyAPI_FUNC(const _PyCodeIR *) _PyCode_GetIR(PyCodeObject *co);
 
 /* The IR of a code object that has one.  The words never change. */

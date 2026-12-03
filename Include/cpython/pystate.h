@@ -130,6 +130,11 @@ struct _ts {
     /* The recursion limit, which the start of each frame compares with its
      * depth (_PyInterpreterFrame.depth) */
     int py_recursion_limit;
+    /* The limit that the start of each frame compares its depth with: the
+     * recursion limit while no event is pending, 0 while one is.  A request
+     * (_Py_set_eval_breaker_bit) stores 0; the owning thread raises it again
+     * (_Py_RestoreDepthSoft) */
+    int depth_soft;
     int recursion_headroom; /* Allow 50 more calls to handle any errors. */
 
     /* 'tracing' keeps track of the execution depth when tracing/profiling.

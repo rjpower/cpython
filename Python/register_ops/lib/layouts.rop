@@ -225,6 +225,9 @@ layout Thread c PyThreadState {
   eval_breaker: U64 shared c eval_breaker;
   // The recursion limit, which each frame's start compares its depth with
   recursion_limit: I32 mutable c py_recursion_limit;
+  // The limit that a frame's start compares its depth with: the recursion
+  // limit, or 0 while an event is pending (other threads store the 0)
+  depth_soft: I32 shared c depth_soft;
   // The innermost frame of the thread: a call's enter sets it to the
   // callee, a return's departure back to the caller
   current_frame: Ptr<Frame> mutable c current_frame;

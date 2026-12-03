@@ -983,6 +983,42 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return ROP_ENTER_GATE_TLBC() && ROP_ENTER_GATE_EMSCRIPTEN();
 #endif
 }
+/* Whether a frame's Start word (py.Start.Frame) goes on past the entry
+ * RESUME, the word at resume: a Resume.Poll.  The start's depth compare
+ * (frame.StartFast) has seen nothing pending, and the Start.Frame arm on
+ * word 0 says that the code's instrumentation is current and the code is not
+ * observed (_Py_SetStartWord).  The observing evaluator never skips. */
+static inline bool
+_PyRop_StartEntry(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  _PyInstr *resume)
+{
+#if IR_OBSERVING
+    (void)tstate;
+    (void)frame;
+    (void)resume;
+    return false;
+#else
+    (void)frame;
+    return IR_HANDLER(*resume) == ROP_HANDLER_Resume_Poll &&
+           ROP_ENTER_GATE_TLBC() && ROP_ENTER_GATE_EMSCRIPTEN();
+#endif
+}
+
+/* The start's slow path: the frame's depth passed the thread's soft limit
+ * (Thread.depth_soft).  Past the recursion limit, RecursionError in the
+ * frame (fatal past a handler's headroom); otherwise an event is pending,
+ * and the soft limit comes back if none is still.  The frame then goes on
+ * at its entry RESUME, which polls. */
+static inline int
+_PyRop_StartSlow(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    if (_Py_EnterRecursivePy(tstate, frame)) {
+        return -1;
+    }
+    _Py_RestoreDepthSoft(tstate);
+    return 0;
+}
+
 #define ROP_ENTER_GATE() \
     do { \
         assert(next_instr == frame->instr_ptr); \
@@ -990,15 +1026,16 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
             next_instr++; \
         } \
     } while (0)
-/* The start of frame, which has just become the current frame: the
- * recursion limit, which raises RecursionError in the frame before its
- * first word runs (an unstarted frame first gets its header, so that the
- * unwind can retire it), then the word at its instr_ptr, in its code's unit
- * if the code has live entries (IR_JIT_SWITCH(): a compiled code's heads
- * are Resume.Poll, which no longer counts the event that entered the unit).
- * A pushed frame is at its Start word (py.Start), which writes its header
- * and skips a RESUME that would do nothing; a frame that C built whole is
- * past it, and the gate skips that RESUME (ROP_ENTER_GATE()).  An arm that
+/* The start of frame, which has just become the current frame: the word at
+ * its instr_ptr, in its code's unit if the code has live entries
+ * (IR_JIT_SWITCH(): a compiled code's heads are Resume.Poll, which no longer
+ * counts the event that entered the unit).  A linked frame is at its Start
+ * word (py.Start), which writes its header, compares its depth with the
+ * soft limit (RecursionError and pending events on the slow path) and skips
+ * a RESUME that would do nothing.  A frame that C built whole is past it:
+ * here it compares its depth with the recursion limit, which raises
+ * RecursionError in the frame before its first word runs, and the gate
+ * skips that RESUME (ROP_ENTER_GATE()).  An arm that
  * enters a frame runs it in place (DISPATCH_INLINED); the start_frame label
  * runs it for the C entry (Python/ceval_labels.h). */
 #ifdef Py_DEBUG
@@ -1020,8 +1057,8 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #endif
 #define IR_START_FRAME() \
     do { \
-        if (_Py_EnterRecursivePy(tstate, frame)) { \
-            _PyRop_StartUnstarted(frame); \
+        if (!_PyIR_IsStartWord(*frame->instr_ptr) && \
+            _Py_EnterRecursivePy(tstate, frame)) { \
             PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr); \
         } \
         IR_RUN_FRAME(); \

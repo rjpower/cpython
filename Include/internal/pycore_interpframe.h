@@ -505,19 +505,18 @@ _PyFrame_ZeroConstSlots(PyValue *dst, int n)
 /* The header fields of a frame that follow from its code, with the constant
  * image: what a pushed frame's Start word writes (_PyRop_StartImage), and
  * _PyFrame_InitializeExec with the rest.  The return head is the frame's
- * word, which the push or the initializer set. */
+ * word, which the push or the initializer set.  The code and the ownership
+ * bits are the push's: the frame is current before it starts, and code that
+ * runs then (a release's finalizer) may walk it or assign __code__, which
+ * makes the unstarted frame own its code (_PyFrame_OwnCodeOfFunction). */
 static inline Py_ALWAYS_INLINE void
 _PyFrame_InitImage(_PyInterpreterFrame *frame, PyCodeObject *code,
                    const _PyCodeExec *exec)
 {
-    // Borrowed from the function: an owner other than the thread counts it
-    frame->f_executable = code;
+    assert(frame->f_executable == code);
+    (void)code;
     frame->return_pc = frame->instr_ptr;
     frame->return_slot = 0;
-    frame->owner = FRAME_OWNED_BY_THREAD;
-    frame->visited = 0;
-    frame->cold = 0;
-    frame->owns_code = 0;
     frame->disturbed = 0;
 
     // The constant slots, which are NULL: copy the image
@@ -528,16 +527,25 @@ _PyFrame_InitImage(_PyInterpreterFrame *frame, PyCodeObject *code,
 }
 
 /* The header fields that a push writes besides the links and the function:
- * the globals, the frame's words with the frame at word 0, unstarted, and
- * the fields that a binder may write before the start (pending_kwargs) or
- * that the frame's first dispatch sets (lltrace) */
+ * the globals, the code, the owner and the ownership bits (the frame is
+ * current, and may be walked, before it starts), the frame's words with the
+ * frame at word 0, unstarted, and the fields that a binder may write before
+ * the start (pending_kwargs) or that the frame's first dispatch sets
+ * (lltrace) */
 static inline Py_ALWAYS_INLINE void
 _PyFrame_InitPushHead(_PyInterpreterFrame *frame, PyFunctionObject *func,
                       const _PyCodeExec *exec)
 {
     frame->f_globals = func->func_globals;
+    // Borrowed from the function unless the frame comes to own it: an owner
+    // other than the thread counts it
+    frame->f_executable = exec->code;
+    frame->owner = FRAME_OWNED_BY_THREAD;
     _PyFrame_InitIRInstrPtrExec(frame, exec);
     frame->pending_kwargs = IR_NO_DST;
+    frame->visited = 0;
+    frame->cold = 0;
+    frame->owns_code = 0;
 #ifdef Py_DEBUG
     frame->lltrace = 0;
 #endif

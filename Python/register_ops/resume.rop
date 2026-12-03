@@ -198,8 +198,8 @@ arm py.Resume.Observed split observes gates
 // writes it; no source instruction stands for it, and its location is the
 // code's first instruction's.  A frame that an arm links and enters
 // (frame.Enter) runs it first: the caller wrote the frame's links, its
-// function, its globals and its words, and the start writes the rest of the
-// header, which follows from the code (frame.StartImage).  A frame at word
+// function, its code, its globals and its words, and the start writes the
+// rest of the header, which follows from the code (frame.StartImage).  A frame at word
 // 0 is unstarted; one that C builds whole (_PyFrame_Initialize: the C
 // entry, a generator, a frame object) starts past it.  The start then goes
 // on past the entry RESUME, its entry, when that word would do nothing,
@@ -209,12 +209,11 @@ family py.Start(entry: NearHead)
   exits(next, jump);
 
 // The header fields of a frame at its Start word that follow from its code:
-// the code itself (borrowed from the function), the packed fields, the
-// constant image and the free variables.  The caller wrote the rest.
+// the return fields, the constant image and the free variables.  The caller
+// wrote the rest.
 extern frame.StartImage(%f: Frame)
   -> Unit
-  effects(writes(Frame.executable, Frame.return_slot, Frame.return_pc, Frame.disturbed,
-                 Frame.slots))
+  effects(writes(Frame.return_slot, Frame.return_pc, Frame.disturbed, Frame.slots))
   c _PyRop_StartImage as unit inline
   evidence(
     review: "P4. pycore_interpframe.h _PyFrame_InitImage and _PyFrame_CopyFreeVars, which"
@@ -233,8 +232,7 @@ extern frame.StartSkips(%t: Thread, %f: Frame, %h: Head)
     contract: "Loads and compares: no failure, no callback.");
 
 arm py.Start.Frame inline
-  effects(reads, writes(Frame.executable, Frame.return_slot, Frame.return_pc, Frame.disturbed,
-                        Frame.slots))
+  effects(reads, writes(Frame.return_slot, Frame.return_pc, Frame.disturbed, Frame.slots))
   feedback()
   exits(next, jump)
 {

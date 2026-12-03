@@ -571,9 +571,11 @@ class ObservationTests(unittest.TestCase):
         self.addCleanup(monitoring.set_local_events, tool, f.__code__, 0)
         self.assertEqual(f(1), 2)
         rows = _testinternalcapi.get_ir(f.__code__)
-        # The Resume word, at offset 0, has no event of its own
+        # The Start word and the Resume word, at offset 0, have no event of
+        # their own
         heads = [i for i, row in enumerate(rows)
-                 if row[0] != "IR_OPERANDS" and not row[0].startswith("Resume.")]
+                 if row[0] != "IR_OPERANDS"
+                 and not row[0].startswith(("Start.", "Resume."))]
         operand_words = [i for i, row in enumerate(rows)
                          if row[0] == "IR_OPERANDS"]
         self.assertTrue(operand_words)

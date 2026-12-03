@@ -588,18 +588,19 @@ _PyRop_PushHead(_PyInterpreterFrame *child, const _PyFbCallee *callee)
 }
 
 /* The header of a frame at its Start word (py.Start) that follows from its
- * code: the code, borrowed from the function, the packed fields, the
- * constant image and the free variables.  The push wrote the links, the
- * function, the globals and the words, which name the exec. */
+ * code: the return fields, the constant image and the free variables.  The
+ * push wrote the links, the function, the code, the globals and the words,
+ * which name the exec. */
 static inline Py_ALWAYS_INLINE void
 _PyRop_StartImage(_PyInterpreterFrame *frame)
 {
-    // The exec precedes its words; _PyFrame_Exec() checks f_executable,
-    // which this writes
+    // The exec precedes its words
     const _PyCodeExec *exec = (const _PyCodeExec *)frame->ir_words - 1;
     PyCodeObject *code = exec->code;
     assert(frame->instr_ptr == exec->words && _PyIR_IsStartWord(exec->words[0]));
-    assert(code == (PyCodeObject *)_PyFrame_GetFunction(frame)->func_code);
+    // A __code__ assignment since the push left the frame owning its code
+    assert(frame->owns_code ||
+           code == (PyCodeObject *)_PyFrame_GetFunction(frame)->func_code);
     _PyFrame_InitImage(frame, code, exec);
     _PyFrame_CopyFreeVars(frame, code);
 #ifdef Py_DEBUG
@@ -1139,18 +1140,18 @@ call_is_python_function(PyThreadState *tstate, PyValueBorrow callable)
 }
 
 /* The child frame is bound and the caller's operands are in it: the
- * caller's links for the call.  The child is unstarted (at its Start word)
- * or a generator's, and becomes the thread's frame when the arm enters it
- * (frame.EnterLinks): a release after this runs with the caller current. */
+ * caller's links for the call, and the child, unstarted (at its Start word)
+ * or a generator's, current.  A release after this runs with the child
+ * current, so that a frame walk (a __code__ assignment in a finalizer,
+ * _PyFrame_OwnCodeOfFunction) sees it; the push wrote its code and owner. */
 static inline Py_ALWAYS_INLINE void
 call_commit(PyThreadState *tstate, _PyInterpreterFrame *frame,
             _PyInstr *head, _PyInterpreterFrame *child)
 {
-    (void)tstate;
     assert(child->previous == frame);
-    (void)child;
     frame->return_slot = (uint16_t)IR_A(*head);
     frame->return_pc = call_return_pc(head);
+    tstate->current_frame = child;
 }
 
 /* The most arguments that fill a *args tuple, and the most keyword-only

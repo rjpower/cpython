@@ -176,13 +176,6 @@ extern void _PyEval_Fini(void);
 
 extern PyObject* _PyEval_GetBuiltins(PyThreadState *tstate);
 
-/* The frame of the cached __init__ of the class callable (borrowed) for the
- * call at current, with a new instance and the call's operands as its
- * arguments.  Success releases the call's class operand and returns an
- * unpublished child.  On failure it has closed what it took. */
-extern _PyInterpreterFrame *_PyEval_CreateInitFrame(
-    PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, _PyInstr *);
-
 // Trampoline API
 
 typedef struct {
@@ -449,7 +442,19 @@ PyAPI_FUNC(void) _PyEval_FrameClearAndPop(PyThreadState *tstate,
  * JIT's places that take a transfer's word for a unit, a unit's transfer to
  * another frame (emit_other_frame(), Python/jit.c), the driver and
  * _PyEval_JitSwitch() (Python/ceval.c), hand it back. */
-extern _PyInstr _PyEval_SwitchWord;
+PyAPI_DATA(_PyInstr) _PyEval_StaticWords[2];
+#define _PyEval_SwitchWord (_PyEval_StaticWords[0])
+
+/* The completion word (handler Completion.Call), the other static word: a
+ * completing enter of a plain frame (`frame.Enter %c resume P complete A`)
+ * sets the caller's return_pc to it, and the callee's value waits in the
+ * caller's discard slot.  The word runs the completion A of the word at the
+ * caller's instr_ptr (frame.CompleteCall).  Like the switch word it lies in
+ * no code object, no unit has an entry for it, and nothing observes it. */
+#define _PyEval_CompleteWord (_PyEval_StaticWords[1])
+#define IR_COMPLETE_HEAD (&_PyEval_CompleteWord)
+#define IR_IS_STATIC_WORD(P) \
+    ((uintptr_t)(P) - (uintptr_t)_PyEval_StaticWords < sizeof(_PyEval_StaticWords))
 
 /* Distinct semantic outcomes share one completion/ownership protocol. */
 enum _PyIRStepKind { _PY_IR_FOR_ITER, _PY_IR_SEND };

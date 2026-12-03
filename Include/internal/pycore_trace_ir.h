@@ -565,9 +565,6 @@ typedef struct {
 typedef enum {
     _PyTRACE_LFRAME_ROOT,   // the trace's frame
     _PyTRACE_LFRAME_CALL,   // a callee that the trace entered
-    _PyTRACE_LFRAME_SHIM,   // __init__'s cleanup frame, which a binder pushed
-                            // under the initializer: it holds the instance and
-                            // takes the initializer's result at its first word
 } _PyTraceLFrameKind;
 
 typedef enum {

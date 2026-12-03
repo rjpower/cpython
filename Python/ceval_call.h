@@ -593,27 +593,12 @@ _PyRop_FrameExecInit(_PyInterpreterFrame *child, const _PyFbCallee *callee)
     }
 }
 
-static inline bool
-_PyRop_InitFrameReady(PyThreadState *tstate, PyValueBorrow fn)
-{
-    PyHeapTypeObject *cls = (PyHeapTypeObject *)PyValue_AsKnownObjectBorrow(fn);
-    assert(cls->ht_type.tp_new == PyBaseObject_Type.tp_new);
-    PyFunctionObject *init =
-        (PyFunctionObject *)FT_ATOMIC_LOAD_PTR_ACQUIRE(cls->_spec_cache.init);
-    if (init->vectorcall != _PyFunction_Vectorcall) {
-        return false;
-    }
-    PyCodeObject *code = (PyCodeObject *)init->func_code;
-    return _PyThreadState_HasStackSpace(
-        tstate, code->co_framesize + _Py_InitCleanup.co_framesize);
-}
-
 Py_NO_INLINE PyAPI_FUNC(void)
 _PyEval_rop_call_retire_operands(_PyInterpreterFrame *frame, const _PyIRWord *head);
 
 Py_NO_INLINE PyAPI_FUNC(_PyInterpreterFrame *)
-_PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue *fn,
-                const _PyIRWord *head);
+_PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                PyValueBorrow cls, const _PyIRWord *head);
 
 static inline void
 _PyRop_RetireFailedArgs(_PyInterpreterFrame *frame, PyValue *fn,
@@ -920,9 +905,7 @@ _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
     PyValue *consts = locals + exec->const_first;
     int nconst = exec->nconst;
     PyValue *discard = consts + nconst;
-    // The cleanup shim of __init__ has no discard slot: its block is empty
-    assert(exec == &_PyIR_InitCleanupExec ||
-           discard + 1 == locals + exec->nfixed);
+    assert(discard + 1 == locals + exec->nfixed);
     // The zeroing writes the discard slot for an odd count: close it first
     _PyRop_CloseSlot(discard);
     if (nconst) {
@@ -936,11 +919,7 @@ _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
         dying->f_locals = NULL;
         Py_DECREF(f_locals);
     }
-    // __init__'s cleanup shim is a trampoline, with no function
-    PyObject *funcobj = (PyObject *)dying->f_funcobj;
-    if (funcobj != NULL) {
-        Py_DECREF(funcobj);
-    }
+    Py_DECREF((PyObject *)dying->f_funcobj);
     Py_DECREF((PyObject *)dying->f_executable);
     _PyThreadState_PopFrame(tstate, dying);
 }

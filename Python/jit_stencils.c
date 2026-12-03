@@ -182,7 +182,7 @@ IR_JIT_EXIT(_JIT_LABEL_gen_return);
 #define IR_DISPATCH_SWITCHED() \
     do { \
         const void *const *ir_entries = _PyFrame_JitEntries(frame); \
-        if (ir_entries != NULL && next_instr != &_PyEval_SwitchWord && \
+        if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) && \
             !IR_JIT_TRACED()) { \
             ((_PyThreadStateImpl *)tstate)->jit_departing = 0; \
             IR_JIT_SWITCH_STAT(); \

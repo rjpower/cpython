@@ -344,7 +344,7 @@ class ArmTests(unittest.TestCase):
         "cells": ("CellRead.Get", "CellStore.Set"),
         "feedback entries": ("GetMethod.Generic", "Binary.Generic"),
         "call operands": ("Call.BuiltinFast_TT", "Call.BuiltinClass"),
-        "the thread and the frame": ("Raise.Throw", "ExceptMatch.Match", "InitResult.Check"),
+        "the thread and the frame": ("Raise.Throw", "ExceptMatch.Match"),
     }
 
     def test_supported_operands_and_state(self):

@@ -244,7 +244,7 @@ _PyEval_JitDispatch(Py_IR_TAIL_PARAMS)
     tstate->interp->ceval.jit_switches++;
 #endif
     const void *const *ir_entries = _PyFrame_JitEntries(frame);
-    if (ir_entries != NULL && next_instr != &_PyEval_SwitchWord &&
+    if (ir_entries != NULL && !IR_IS_STATIC_WORD(next_instr) &&
         !IR_JIT_TRACED()) {
         Py_MUSTTAIL return ((_PyIRTailFn)ir_entries[next_instr - frame->ir_words])(
             tstate, frame, next_instr, ir_word);

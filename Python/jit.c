@@ -891,29 +891,6 @@ static void reclaim(PyInterpreterState *interp, _PyInterpreterFrame *evaluating)
 static void supersede(PyInterpreterState *interp, _PyJitUnit *unit,
                       _PyInterpreterFrame *evaluating);
 
-/* The __init__ shim (_Py_InitCleanup, _PyIR_InitCleanupExec), which every
- * object built by Call.Init returns through, is compiled once per process
- * with the first compile, so that a construction in compiled code returns
- * into compiled code.  Its two words (InitResult.Check and a return) have
- * no feedback and never change: the unit is never stale, and like the
- * static exec it lives until the process ends.  The exec is shared by
- * every interpreter, so its entries are published once, under the lock. */
-static struct {
-    PyMutex lock;
-    int state;                      // 0 not tried, 1 compiled, -1 failed
-} shim;
-
-static void
-shim_init(void)
-{
-    PyMutex_Lock(&shim.lock);
-    if (shim.state == 0) {
-        shim.state = compile((PyCodeObject *)&_Py_InitCleanup,
-                             &_PyIR_InitCleanupExec, NULL) != NULL ? 1 : -1;
-    }
-    PyMutex_Unlock(&shim.lock);
-}
-
 /* Compile the words of exec, the executing copy of code, into a new unit
  * and make it the exec's; the unit it replaces is superseded.  evaluating
  * is the frame whose warm-up event compiles, which runs in the evaluator,
@@ -936,10 +913,6 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
          * will compile */
         never_again(exec);
         return NULL;
-    }
-    int is_shim = exec == &_PyIR_InitCleanupExec;
-    if (!is_shim && shim.state == 0) {
-        shim_init();
     }
     const _PyIRWord *words = exec->words;
     uint32_t nwords = exec->nwords;
@@ -964,7 +937,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
                                      ROP_HANDLER_Resume_Poll) > 0;
     /* always, a test mode, compiles every word */
     _PyJitCompiler c = {.code = code, .exec = exec,
-                        .stubs = interp->ceval.jit == _PyJIT_ON && !is_shim,
+                        .stubs = interp->ceval.jit == _PyJIT_ON,
                         .words = words, .nwords = nwords, .copies = copies};
     size_t frame_offset = emit_unit(&c, unit);
     PyMem_RawFree(copies);
@@ -1086,10 +1059,8 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
     if (unit != NULL && unit->invalid == 0) {
         return unit;
     }
-    if (exec == &_PyIR_InitCleanupExec ||
-        tstate->interp->ceval.jit == _PyJIT_OFF) {
-        /* The static exec is shared by every interpreter and never freed;
-         * a code lowered with the JIT on may run in an interpreter that has
+    if (tstate->interp->ceval.jit == _PyJIT_OFF) {
+        /* A code lowered with the JIT on may run in an interpreter that has
          * it off. */
         return NULL;
     }
@@ -1126,7 +1097,7 @@ _PyJitUnit *
 _PyJit_Compile(PyCodeObject *code)
 {
     _PyCodeExec *exec = _PyCode_GetExec(code);
-    if (exec == NULL || exec == &_PyIR_InitCleanupExec) {
+    if (exec == NULL) {
         return NULL;
     }
     return compile(code, exec, NULL);

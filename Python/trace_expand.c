@@ -2063,8 +2063,8 @@ check_destinations(compiler *c)
                 if (c->w.wrote[m] != slot) {
                     continue;
                 }
-                /* An immortal object (None returned to __init__'s shim) is
-                 * an object's tag class */
+                /* An immortal object (None returned to __init__) is an
+                 * object's tag class */
                 uint8_t have = home_kind(c, _PyTraceState_Home(c, slot));
                 if (have == _PyTRACE_KIND_IMMORTAL && kind == _PyTRACE_KIND_OBJECT) {
                     continue;
@@ -2295,6 +2295,10 @@ _PyTraceExpand_From(compiler *c, int block)
                     break;
                 case _PyTRACE_TPL_SLOT:
                     c->w.val[op->dst] = konst(c, _PyTRACE_REP_I64, (int64_t)c->w.opd[op->aux]);
+                    break;
+                case _PyTRACE_TPL_DISCARD:
+                    c->w.val[op->dst] = konst(c, _PyTRACE_REP_I64,
+                                              (int64_t)_PyFrame_DiscardSlotForCodeObject(c->act.code));
                     break;
                 case _PyTRACE_TPL_TAKE_RANGE:
                     status = expand_take_range(c, op);

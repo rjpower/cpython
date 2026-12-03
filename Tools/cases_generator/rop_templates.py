@@ -97,6 +97,9 @@ class Code(enum.IntEnum):
     # The owners of the homes of span operand aux, taken in order and every
     # home cleared before CLOSE_ITEMS closes them (_PyRop_CloseSpan)
     TAKE_HOMES = 30
+    # dst = the frame index of the running code's discard slot
+    # (frame.DiscardSlot), a constant of the code
+    DISCARD = 31
     # Terminators
     CHECK = 16      # cf.Check args[0]: continue, else restart (a guard before the word)
     BRANCH = 17     # cf.Branch args[0]: edges aux (true), aux + 1 (false)
@@ -617,6 +620,8 @@ class Builder:
             return [Op(Code.COUNT, dst=dst, aux=self.operand(name), rep="SIZE")]
         if callee == "frame.Slot":
             return [Op(Code.SLOT, dst=dst, aux=self.operand(args[0].name), rep=rep)]
+        if callee == "frame.DiscardSlot":
+            return [Op(Code.DISCARD, dst=dst, rep=rep)]
         if callee == rop_check.FRAME_DEPARTED:
             # The departing frame's own value: the trace's frame of the level
             return [Op(Code.VIEW, dst=dst, args=[self.arg(args[0])], rep=rep)]
@@ -1330,7 +1335,7 @@ def static_values(tpl: Template, inp: ContractInput) -> set[int]:
                     continue
                 ok = False
                 if op.code in (Code.CONST, Code.VIEW, Code.RECIPE, Code.FB_LOAD, Code.COUNT,
-                               Code.SLOT):
+                               Code.SLOT, Code.DISCARD):
                     ok = all(is_static(a) for a in op.args)
                 elif op.code is Code.OP and op.op in inp.pure:
                     ok = all(is_static(a) for a in op.args)

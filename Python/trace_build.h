@@ -223,7 +223,6 @@ extern void _PyTraceState_Bound(compiler *c, _PyTraceRef frame);
 extern void _PyTraceState_Budget(compiler *c, _PyTraceRef left);
 extern int _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst);
 extern int _PyTraceState_ReturnHeadGuard(compiler *c);
-extern int _PyTraceState_InShimCallee(compiler *c);
 
 /* ---- The template walker (trace_expand.c) ----------------------------- */
 

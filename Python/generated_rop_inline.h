@@ -38,6 +38,10 @@ static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.iter_version) == sizeo
               "layout HeapType.iter_version: PyHeapTypeObject._spec_cache.iter_version is not the size of uint32_t");
 static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.iter_version, uint32_t: 1, default: 0),
               "layout HeapType.iter_version: PyHeapTypeObject._spec_cache.iter_version is not uint32_t");
+static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.init) == sizeof(PyObject *),
+              "layout HeapType.init: PyHeapTypeObject._spec_cache.init is not the size of PyObject *");
+static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.init, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout HeapType.init: PyHeapTypeObject._spec_cache.init is not PyObject *");
 static_assert(sizeof(((PyDictValues *)0)->capacity) == sizeof(uint8_t),
               "layout InlineValues.capacity: PyDictValues.capacity is not the size of uint8_t");
 static_assert(_Generic(((PyDictValues *)0)->capacity, uint8_t: 1, default: 0),
@@ -577,9 +581,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperLookupBuiltin
               "extern obj.SuperLookupBuiltinMethod: _PyRop_SuperLookupBuiltinMethod has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LookupSpecial), PyValue (*)(PyValueBorrow, uint32_t, PyValue *)),
               "extern obj.ValueLookupSpecial: _PyRop_LookupSpecial has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InitFrameReady), bool (*)(PyThreadState *, PyValueBorrow)),
-              "extern call.InitFrameReady: _PyRop_InitFrameReady has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushInit), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushInit), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
               "extern call.PushInit: _PyRop_PushInit has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NewGenerator), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
               "extern call.NewGenerator: _PyRop_NewGenerator has another prototype");
@@ -653,8 +655,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallDescriptorO), 
               "extern call.DescriptorO: _PyRop_CallDescriptorO has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallDescriptorNoargs), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
               "extern call.DescriptorNoargs: _PyRop_CallDescriptorNoargs has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InitResultError), void (*)(PyValueBorrow)),
-              "extern call.InitResultError: _PyRop_InitResultError has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_InitResult), int (*)(PyValue)),
+              "extern call.InitResult: _PyRop_InitResult has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_FrameUnobserved), bool (*)(PyThreadState *, _PyInterpreterFrame *)),
               "extern frame.Unobserved: _PyRop_FrameUnobserved has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyFinalizerQueue_DrainPending), void (*)(PyThreadState *)),
@@ -1168,6 +1170,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_TupleAlloc), PyVal
 /* Externs with no prototype check:
  * frame.GeneratorReturn: ROP_GEN_RETURN is a macro
  * frame.GeneratorReturnEmpty: ROP_GEN_RETURN_EMPTY is a macro
+ * frame.CompleteCall: ROP_CALL_COMPLETE is a macro
  * frame.MarkDeparture: IR_MARK_DEPARTURE is a macro
  * own.RetireFailedCall: _PyRop_RetireFailedCall is a macro
  * frame.JitWarm: ROP_JIT_WARM is a macro

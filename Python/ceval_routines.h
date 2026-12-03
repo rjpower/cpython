@@ -28,9 +28,11 @@
  * value to the consumer.  A consumer that the evaluator entered from C takes it
  * as its return value.  The word of a frame that entered the generator is a
  * Send, whose completion arm runs in that frame with the value
- * (IR_COMPLETIONS, from the family's declaration, or its observer's in the
- * observing evaluator): it publishes the
- * completed value and the head to go on at, or raises or redirects.  A
+ * (_PyEval_ir_complete, from the family's declaration, or its observer's in
+ * the observing evaluator): it publishes the
+ * completed value and the head to go on at, or raises or redirects
+ * (IR_COMPLETED, which the completion of a plain frame, ROP_CALL_COMPLETE,
+ * shares).  A
  * finalizer that runs during the retirement can redirect the resumer; a
  * changed pc or control generation is taken as a redirect. */
 IR_ROUTINE(gen_return)
@@ -65,24 +67,9 @@ IR_ROUTINE(gen_return)
         generator_control_generation(frame) != generation) {
         GEN_STEP_JUMP(GEN_REDIRECT_EFFECT, frame, frame->instr_ptr, value);
     }
-    int handler = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*site));
-    assert(handler >= ROP_FIRST_HANDLER &&
-           IR_COMPLETIONS(site)[handler - ROP_FIRST_HANDLER] != NULL);
-    int status = IR_COMPLETIONS(site)[handler - ROP_FIRST_HANDLER](
-        tstate, frame, site, value);
-    if (status & _PyIR_RAISED) {
-        GEN_RAISED();
-    }
-    if (status & _PyIR_REDIRECT) {
-        next_instr = frame->return_pc;
-        LLTRACE_RESUME_FRAME();
-        GEN_DISPATCH();
-    }
-    assert(status & _PyIR_BRANCH);
-    next_instr = site + 1 + _PyIR_FormatDistance(_PyIR_FormatOf(handler), *site);
-    frame->instr_ptr = frame->return_pc = next_instr;
-    LLTRACE_RESUME_FRAME();
-    GEN_DISPATCH();
+    int status = _PyEval_ir_complete(tstate, frame, site, value,
+                                     IR_COMPLETIONS_OBSERVED(site));
+    IR_COMPLETED(site, status, GEN_DISPATCH);
 }
 
 /* An error at exit_next unwinds by the exception table, with the ingress

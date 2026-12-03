@@ -568,7 +568,9 @@ class TestCallCache(TestBase):
         for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD):
             with self.assertRaises(TypeError):
                 instantiate()
-        self.assert_specialized(instantiate, "Call.Init")
+        # An __init__ that takes another number of arguments is not exact:
+        # the generic call binds it and raises
+        self.assert_specialized(instantiate, "Call.Generic")
 
         with self.assertRaises(TypeError):
             instantiate()

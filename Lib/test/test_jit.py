@@ -1968,9 +1968,9 @@ class TestCompilePolicy(JitTestCase):
         self.assertEqual(lines[-1], "2 1")
 
     def test_a_construction_returns_into_compiled_code(self):
-        # The __init__ shim has a unit: an object built in compiled code
-        # returns from __init__ into it, and from it into the caller's
-        # copy, with no switch to code without entries
+        # An object built in compiled code: __init__ returns into the
+        # completion word and from it into the caller's copy, with no
+        # switch to code without entries
         out = run("""
             import _testinternalcapi as t
             class P:

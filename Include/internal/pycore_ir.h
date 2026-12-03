@@ -620,16 +620,6 @@ typedef struct _PyCodeExec {
 #define _PyIR_FBINIT_UNIT(V)     ((int)_PyIR_FBINIT_FIELD(V) - IR_FB_SHARED)
 #define _PyIR_FBINIT_ARG(V)      ((uint32_t)(V) & 0xFFFF)
 
-/* The executing copy of _Py_InitCleanup (Python/specialize.c), which runs
- * with self in slot 0 and the result of __init__ in slot 1. */
-typedef struct {
-    _PyCodeExec exec;
-    _PyIRWord words[2];
-} _PyIRStaticExec;
-PyAPI_DATA(_PyIRStaticExec) _PyIR_InitCleanup;
-#define _PyIR_InitCleanupExec (_PyIR_InitCleanup.exec)
-extern _PyCodeIR _PyIR_InitCleanupIR;
-
 /* The register IR of co and its executing copy, made if this is the first
  * call, or NULL with an exception set (RuntimeError for a stack code that the
  * IR cannot hold).  Everything that needs the IR of code that has not run

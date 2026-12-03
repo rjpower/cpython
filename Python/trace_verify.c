@@ -394,23 +394,11 @@ check_committed(const flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap 
 }
 
 /* The push that defines frame value v: v, the result of a push (an op
- * whose declared result is a NewFrame), or for a frame that a binder
- * pushed under the one it returns (__init__'s cleanup shim), the push
- * whose frame's previous v loads; _PyTRACE_NO_REF for another value */
+ * whose declared result is a NewFrame); _PyTRACE_NO_REF for another value */
 static _PyTraceRef
 push_of(const _PyTraceIR *ir, _PyTraceRef v)
 {
-    const _PyTraceIns *ins = &ir->ins[v];
-    if (_PyTrace_Ops[ins->op].new_frame) {
-        return v;
-    }
-    if (ins->op == _PyTRACE_OP_obj_LoadField && ins->field == _PyTRACE_FIELD_Frame_previous) {
-        _PyTraceRef child = _PyTraceV_obj_LoadField_of(ir, v).obj;
-        if (_PyTrace_Ops[ir->ins[child].op].new_frame) {
-            return child;
-        }
-    }
-    return _PyTRACE_NO_REF;
+    return _PyTrace_Ops[ir->ins[v].op].new_frame ? v : _PyTRACE_NO_REF;
 }
 
 /* Snapshot s's frame stack, at instruction at: a kernel's has no frame,
@@ -418,11 +406,10 @@ push_of(const _PyTraceIR *ir, _PyTraceRef v)
  * above the innermost.  Each frame names a logical frame, the root's for
  * frame 0 and for a frame i > 0 a callee of frame i - 1's.  Frame 0's
  * pointer is the trace's trace.Frame, a frame i > 0's is defined before it
- * by a push after its caller's (push_of(): a push's result, or, for
- * __init__'s shim, the frame under it).  Each logical frame is of a code of
- * the trace, and a caller waits at its callee's call word, a call word of
- * its code (an arm that calls a row that runs Python or switches frames;
- * __init__'s shim at its first word).  Each home names a frame of the
+ * by a push after its caller's (push_of(): a push's result).  Each logical
+ * frame is of a code of the trace, and a caller waits at its callee's call
+ * word, a call word of its code (an arm that calls a row that runs Python or
+ * switches frames).  Each home names a frame of the
  * snapshot and a slot of that frame's code, once, and its restore action
  * is its value's (a committed home's, KEEP, check_committed proves). */
 static int
@@ -450,12 +437,6 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
             return fail(msg, size, "%%%u: frame %u of its snapshot is not %s defined before "
                         "it", at, i, i == 0 ? "the trace's frame" : "a pushed frame");
         }
-        int shim = lf->kind == _PyTRACE_LFRAME_SHIM;
-        if (i > 0 && shim != (ir->ins[f->frame].op == _PyTRACE_OP_obj_LoadField)) {
-            return fail(msg, size, "%%%u: frame %u of its snapshot is %s__init__'s shim, "
-                        "but its pointer is %s", at, i, shim ? "" : "not ",
-                        shim ? "a push's" : "the frame under a push");
-        }
         if (fs->retired[f->frame]) {
             return fail(msg, size, "%%%u: frame %u of its snapshot is %%%u, which %%%u "
                         "retired", at, i, f->frame, fs->retired[f->frame] - 1);
@@ -475,9 +456,7 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
             return fail(msg, size, "%%%u: frame %u of its snapshot waits at w%u, not its "
                         "callee's call word w%u", at, i, (unsigned)f->word, (unsigned)call);
         }
-        /* __init__'s shim waits at its first word, which takes the
-         * initializer's result */
-        if (ir->ncodes && !(shim && f->word == 0) &&
+        if (ir->ncodes &&
             !_PyTrace_IsCallWord((PyCodeObject *)ir->codes[lf->code], f->word)) {
             return fail(msg, size, "%%%u: frame %u of its snapshot waits at w%u, not a "
                         "call word", at, i, (unsigned)f->word);

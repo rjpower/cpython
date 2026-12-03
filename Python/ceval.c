@@ -995,7 +995,10 @@ _PyEval_LocationEvents(PyThreadState *tstate, _PyInterpreterFrame *frame,
 /* The switch word (IR_H_SWITCH): its handler, in either evaluator, goes on at
  * the word that the thread's switch list keeps for the frame, in the
  * evaluator that the frame's code asks for (Python/ceval_evaluator.h) */
-_PyInstr _PyEval_SwitchWord = IR_H_SWITCH;
+_PyInstr _PyEval_StaticWords[2] = {
+    [0] = IR_H_SWITCH,
+    [1] = ROP_HANDLER_Completion_Call,
+};
 
 /* Remove the newest entry of frame and return its word.  The entries are in
  * the order of their frames on the stack, so the newest is usually last. */

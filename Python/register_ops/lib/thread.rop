@@ -97,6 +97,34 @@ macro frame.EnterLinks(%t: Thread, %f: Frame, %c: Frame, %slot: U16, %next: Head
   cf.Exit %less
 }
 
+// The static word that a completed plain frame returns to: it runs the
+// completion of the word that entered the frame (Call.Completion)
+const frame.CompletionHead: Head c IR_COMPLETE_HEAD;
+
+// The links of an enter that names a completion and defines no home (a plain
+// frame, as `resume P complete A`): the value goes to the caller's discard
+// slot, and the caller goes on at the static completion word, which finds the
+// completion A by the handler of the word at the caller's pc.  The thread's
+// frame and the budget are as frame.EnterLinks'.
+macro frame.EnterLinksCompleting(%t: Thread, %f: Frame, %c: Frame, %slot: U16)
+  -> I32
+  effects(reads(Thread.recursion_remaining),
+          writes(Frame.return_slot, Frame.return_pc, Thread.current_frame,
+                 Thread.recursion_remaining))
+  feedback()
+{
+^entry:
+  %word = frame.CompletionHead : Head
+  obj.StoreField %f, Frame.return_slot, %slot : Unit
+  obj.StoreField %f, Frame.return_pc, %word : Unit
+  obj.StoreField %t, Thread.current_frame, %c : Unit
+  %left = obj.LoadField %t, Thread.recursion_remaining : I32
+  %wide = arith.Sub %left, 1 : I64
+  %less = arith.Add %wide, 0 : I32
+  obj.StoreField %t, Thread.recursion_remaining, %less : Unit
+  cf.Exit %less
+}
+
 // The frame leaves the thread's chain: its caller is the thread's frame
 // again and its unit goes back to the budget (GH-99729: it is unlinked
 // before it is cleared).  The result is the frame as the token its

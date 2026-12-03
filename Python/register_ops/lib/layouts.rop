@@ -36,6 +36,10 @@ layout HeapType : Type c PyHeapTypeObject view(obj.IsHeapType) dealloc custom(ty
   iter: Ptr<Function> acquire c _spec_cache.iter
       cast(Object, "object.h _specialization_cache: iter, when set, is a Python function");
   iter_version: U32 atomic c _spec_cache.iter_version;
+  // The __init__ that a class call runs (Call.Init), cached under the type's
+  // version tag, which the site's entry records
+  init: Ptr<Function> acquire c _spec_cache.init
+      cast(Object, "object.h _specialization_cache: init, when set, is a Python function");
 }
 
 // The values of an object's managed dictionary while they live in the

@@ -238,14 +238,10 @@ _PyTraceState_LoadHome(compiler *c, int slot, int tag, int owned, uint32_t word)
 
 /* The slots a binder (push_plan, push_init) fills: the parameters, in order
  * (positional, keyword-only, *args, **kwargs).  Every other slot of the
- * frame it pushes is NULL, as in a frame that frame.Allocate places.  The
- * __init__ shim's two slots hold the instance and, later, the result */
+ * frame it pushes is NULL, as in a frame that frame.Allocate places */
 static int
 bound_slots(PyCodeObject *code)
 {
-    if (code == (PyCodeObject *)&_Py_InitCleanup) {
-        return code->co_nlocalsplus;
-    }
     return code->co_argcount + code->co_kwonlyargcount +
            ((code->co_flags & CO_VARARGS) != 0) + ((code->co_flags & CO_VARKEYWORDS) != 0);
 }
@@ -783,24 +779,20 @@ push_level(compiler *c, _PyTraceRef f, PyCodeObject *code, int bound,
 
 /* frame.Enter %f (EXIT_ENTER), after frame.EnterLinks linked f: the
  * caller's pc, then a level for the callee, whose first word the log
- * entered next.  A binder that pushed two frames (__init__'s) entered the
- * cleanup shim, which holds the instance and takes the initializer's
- * result, under the initializer */
+ * entered next */
 int
 _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst)
 {
     const _PyTraceLog *log = c->log;
-    int init = c->w.entry->arm == ROP_HANDLER_Call_Init;
-    int levels = init ? 2 : 1;
-    if (f != c->fs->push_frame || f == _PyTRACE_NO_REF || (init && !c->fs->push_bound)) {
+    if (f != c->fs->push_frame || f == _PyTRACE_NO_REF) {
         return refuse(c, "an enter of a frame the word did not push");
     }
     if (c->w.knext >= log->nentries ||
         log->entries[c->w.knext].event != _PyTrace_EVENT_ENTER ||
-        log->entries[c->w.knext].depth != c->act.depth + levels) {
+        log->entries[c->w.knext].depth != c->act.depth + 1) {
         return refuse(c, "the log does not enter the callee after the call");
     }
-    if (c->act.depth + levels >= MAX_LEVELS || c->fs->recursion_left == _PyTRACE_NO_REF) {
+    if (c->act.depth + 1 >= MAX_LEVELS || c->fs->recursion_left == _PyTRACE_NO_REF) {
         return refuse(c, "a call deeper than %d levels", _PyTrace_MAX_DEPTH);
     }
     if (c->w.npending) {
@@ -819,38 +811,14 @@ _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst)
                                                 (int64_t)(uintptr_t)&c->act.words[call]),
                                           _PyTRACE_FIELD_Frame_instr_ptr, 0),
               _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    _PyTraceRef shim = _PyTRACE_NO_REF;
-    if (init) {
-        shim = emit_node(c, _PyTraceB_obj_LoadField(f, _PyTRACE_NO_REF,
-                                                    _PyTRACE_FIELD_Frame_previous, 0),
-                         _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                         _PyTRACE_NO_SNAP);
-    }
     if (failed(c)) {
         return -1;
     }
     level *l = TOP(c);
     l->call_entry = c->w.k;
     l->python = 0;
-    if (init) {
-        /* The shim waits at its first word, where the initializer's result
-         * goes to its slot 1 (_PyFrame_PushTrampolineUnchecked), which the
-         * arena left NULL; its instance is in slot 0 */
-        level *sl = push_level(c, shim, (PyCodeObject *)&_Py_InitCleanup, 1,
-                               _PyTRACE_LFRAME_SHIM, call, after, (uint16_t)dst);
-        if (sl == NULL) {
-            return -1;
-        }
-        sl->call_entry = c->w.k;
-        sl->home[1] = konst(c, _PyTRACE_REP_WORD, 0);
-        /* The instance is the shim's temporary, which its return takes:
-         * the trace holds its owner as a home, which a flush or an exit
-         * stores over the same value */
-        _PyTraceState_SetHome(c, 0, _PyTraceState_LoadHome(c, 0, 0, 1, 0));
-    }
-    level *nl = init ? push_level(c, f, code, c->fs->push_bound, _PyTRACE_LFRAME_CALL, 0, 0, 1)
-                     : push_level(c, f, code, c->fs->push_bound, _PyTRACE_LFRAME_CALL, call,
-                                  after, (uint16_t)dst);
+    level *nl = push_level(c, f, code, c->fs->push_bound, _PyTRACE_LFRAME_CALL, call, after,
+                           (uint16_t)dst);
     if (nl == NULL) {
         return -1;
     }
@@ -895,15 +863,6 @@ _PyTraceState_ReturnHeadGuard(compiler *c)
     }
     l->python = 0;
     return 0;
-}
-
-/* Whether the innermost level is an __init__ frame, whose caller is the
- * cleanup shim */
-int
-_PyTraceState_InShimCallee(compiler *c)
-{
-    return c->act.depth > 0 &&
-           c->ir->lframes[c->fs->lv[c->act.depth - 1].lframe].kind == _PyTRACE_LFRAME_SHIM;
 }
 
 #endif

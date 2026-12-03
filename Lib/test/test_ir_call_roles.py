@@ -447,17 +447,18 @@ class CallRoleTests(unittest.TestCase):
 
     def test_class_call_counts_init_and_releases_the_class(self):
         # Call.Init: the helper counts the cached __init__,
-        # allocates the instance and releases the class operand after the
-        # push; the arguments and the class keep their counts
+        # allocates the instance in the callable's home (which releases the
+        # class) and pushes __init__; the arguments and the class keep their
+        # counts.  The class is read from a cell, so the home is a temporary.
         class Point:
             def __init__(self, x, y):
                 self.x, self.y = x, y
-        def make(cls, x, y):
-            return cls(x, y)
+        def make(x, y):
+            return Point(x, y)
         x, y = object(), object()
         counts = sys.getrefcount(Point), sys.getrefcount(x), sys.getrefcount(y)
         for _ in range(200):
-            p = make(Point, x, y)
+            p = make(x, y)
             self.assertIs(p.x, x)
             self.assertIs(p.y, y)
             self.assertIs(type(p), Point)
@@ -528,22 +529,21 @@ class CallRoleTests(unittest.TestCase):
         self.assertEqual([ref() for ref in gone], [None, None])
 
     def test_class_call_failure_leaves_the_operands_to_the_unwinder(self):
-        # A binding error in the helper (create_init_frame_window: the
-        # cached __init__ takes another number of arguments) raises at the
-        # word, which stays specialized; the class, the argument and each
-        # instance are released once
+        # An __init__ that raises unwinds into the word, which stays
+        # specialized; the class, the argument and each instance are
+        # released once
         freed = []
         class Missing:
-            def __init__(self, a, b):
-                self.a = a
+            def __init__(self, a):
+                raise ValueError(a)
             def __del__(self):
                 freed.append(1)
-        def make(cls, value):
-            return cls(value)
+        def make(value):
+            return Missing(value)
         def calls(arg):
             for _ in range(300):
-                with self.assertRaises(TypeError):
-                    make(Missing, arg)
+                with self.assertRaises(ValueError):
+                    make(arg)
         arg = object()
         counts = sys.getrefcount(Missing), sys.getrefcount(arg)
         calls(arg)

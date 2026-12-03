@@ -4,6 +4,42 @@
 // Do not edit!
 
 static Py_NO_INLINE int
+_PyRop_Complete_Call_InitReturned(
+    PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site,
+    PyValue ir_value)
+{
+    _PyIRWord ir_word = *site;
+    // Call.InitReturned (completion at Call.InitEntered)
+    int opcode = IR_HANDLER(ir_word);
+    (void)opcode;
+    _PyIRWord *const this_instr = site;
+    (void)this_instr;
+    int ret1;
+    PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValue instance;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValue v;
+    v = ir_value;
+    ret1 = _PyRop_Extern(0, "call.InitResult", _PyRop_InitResult(v));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(ret1 < 0)) {
+        goto rop_Call_InitReturned_Wrong;
+    }
+    instance = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_fn, B, 0)) : IR_HOME_TAKE(home_fn, B, 0));
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, instance);
+    _PyValue_CheckHome(*home_dst);
+    ROP_TAIL_CLOSE(old_dst, rop_Call_InitReturned_Tail0_0);
+    DISPATCH();
+    rop_Call_InitReturned_Tail0_0:
+    ROP_TAIL_PARK_FIRST(old_dst);
+    ROP_TAIL_DISPATCH();
+    rop_Call_InitReturned_Wrong:
+    PROCESS_ERROR_AT(RAISE, 46, this_instr);
+}
+
+static Py_NO_INLINE int
 _PyRop_Complete_ForIter_Complete(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site,
     PyValue ir_value)
@@ -82,11 +118,11 @@ _PyRop_Complete_ForIter_CompleteObserved(
     }
     IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_ForIter_CompleteObserved_StopFailed:
-    PROCESS_ERROR_AT(RAISE, 86, this_instr);
+    PROCESS_ERROR_AT(RAISE, 89, this_instr);
     rop_ForIter_CompleteObserved_StopMoved:
     IR_REDIRECT();
     rop_ForIter_CompleteObserved_ExitEventFailed:
-    PROCESS_ERROR_AT(RAISE, 89, this_instr);
+    PROCESS_ERROR_AT(RAISE, 92, this_instr);
     rop_ForIter_CompleteObserved_ExitMoved:
     IR_REDIRECT();
 }
@@ -187,11 +223,11 @@ _PyRop_Complete_Send_CompleteObserved(
     }
     IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_Send_CompleteObserved_Failed:
-    PROCESS_ERROR_AT(RAISE, 168, this_instr);
+    PROCESS_ERROR_AT(RAISE, 169, this_instr);
     rop_Send_CompleteObserved_Moved:
     IR_REDIRECT();
     rop_Send_CompleteObserved_ExitFailed:
-    PROCESS_ERROR_AT(RAISE, 170, this_instr);
+    PROCESS_ERROR_AT(RAISE, 171, this_instr);
     rop_Send_CompleteObserved_ExitMoved:
     IR_REDIRECT();
 }
@@ -200,6 +236,35 @@ typedef int (*_PyRopCompletion)(PyThreadState *, _PyInterpreterFrame *,
                                  _PyIRWord *, PyValue);
 
 const _PyRopCompletion _PyRop_Completions[ROP_NUM_HANDLERS] = {
+    [ROP_HANDLER_Call_Exact - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BoundExact - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Init - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Generator - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Generic - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Observed - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_PyGeneral - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_PlanGenerator - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BoundGeneral - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Type1_LT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Type1 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Str1 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Tuple1 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinClass - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinO - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinFast_LT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinFast_TT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinFast - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinFastKeywords - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Bound1 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Bound2_TT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Bound2 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BoundMethod2 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorO - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorFast_TT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorFast_LT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorFast - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorFastKeywords - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorNoargs - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
     [ROP_HANDLER_ForIter_Generic - ROP_FIRST_HANDLER] = _PyRop_Complete_ForIter_Complete,
     [ROP_HANDLER_ForIter_List - ROP_FIRST_HANDLER] = _PyRop_Complete_ForIter_Complete,
     [ROP_HANDLER_ForIter_Tuple - ROP_FIRST_HANDLER] = _PyRop_Complete_ForIter_Complete,
@@ -217,6 +282,35 @@ const _PyRopCompletion _PyRop_Completions[ROP_NUM_HANDLERS] = {
 
 /* The completions of the observing evaluator */
 const _PyRopCompletion _PyRop_ObservingCompletions[ROP_NUM_HANDLERS] = {
+    [ROP_HANDLER_Call_Exact - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BoundExact - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Init - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Generator - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Generic - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Observed - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_PyGeneral - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_PlanGenerator - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BoundGeneral - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Type1_LT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Type1 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Str1 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Tuple1 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinClass - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinO - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinFast_LT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinFast_TT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinFast - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BuiltinFastKeywords - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Bound1 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Bound2_TT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_Bound2 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_BoundMethod2 - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorO - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorFast_TT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorFast_LT - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorFast - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorFastKeywords - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_Call_DescriptorNoargs - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
     [ROP_HANDLER_ForIter_Generic - ROP_FIRST_HANDLER] = _PyRop_Complete_ForIter_CompleteObserved,
     [ROP_HANDLER_ForIter_List - ROP_FIRST_HANDLER] = _PyRop_Complete_ForIter_CompleteObserved,
     [ROP_HANDLER_ForIter_Tuple - ROP_FIRST_HANDLER] = _PyRop_Complete_ForIter_CompleteObserved,

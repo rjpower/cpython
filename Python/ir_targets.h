@@ -46,14 +46,14 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(35, Call_Init) \
     X(36, Call_Generator) \
     X(37, Call_Generic) \
-    X(38, InitResult_Check) \
-    X(39, Call_Observed) \
-    X(40, Return_Ordinary) \
-    X(41, Return_Empty) \
-    X(42, Return_Generator) \
-    X(43, Return_GeneratorEmpty) \
-    X(44, Return_Observed) \
-    X(45, Return_External) \
+    X(38, Call_Observed) \
+    X(39, Return_Ordinary) \
+    X(40, Return_Empty) \
+    X(41, Return_Generator) \
+    X(42, Return_GeneratorEmpty) \
+    X(43, Return_Observed) \
+    X(44, Return_External) \
+    X(45, Completion_Call) \
     X(46, MaterializeKwargs_Pending) \
     X(47, CallKw_Plan) \
     X(48, Call_PyGeneral) \
@@ -561,14 +561,14 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(35, Call_Init) \
     X(36, Call_Generator) \
     X(37, Call_Generic) \
-    X(38, InitResult_Check) \
-    X(39, Call_Observed) \
-    X(40, Return_Ordinary) \
-    X(41, Return_Empty) \
-    X(42, Return_Generator) \
-    X(43, Return_GeneratorEmpty) \
-    X(44, Return_Observed) \
-    X(45, Return_External) \
+    X(38, Call_Observed) \
+    X(39, Return_Ordinary) \
+    X(40, Return_Empty) \
+    X(41, Return_Generator) \
+    X(42, Return_GeneratorEmpty) \
+    X(43, Return_Observed) \
+    X(44, Return_External) \
+    X(45, Completion_Call) \
     X(46, MaterializeKwargs_Pending) \
     X(47, CallKw_Plan) \
     X(48, Call_PyGeneral) \
@@ -1294,7 +1294,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(SuperMethodExplicit_Builtin) \
     X(SuperMethodExplicit_Observed) \
     X(SpecialLookup_Generic) \
-    X(InitResult_Check) \
+    X(Completion_Call) \
     X(MaterializeKwargs_Pending) \
     X(CallKw_Plan) \
     X(CallKw_Generator) \

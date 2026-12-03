@@ -24,7 +24,7 @@ static inline PyCodeObject *_PyFrame_GetCode(_PyInterpreterFrame *f) {
 }
 
 /* The executing copy of the code of f, which f->instr_ptr points into.  Its
- * words follow it in memory (make_exec(), _PyIRStaticExec), so it is found
+ * words follow it in memory (make_exec()), so it is found
  * from the frame's own pointer to them, without the code. */
 static inline _PyCodeExec *
 _PyFrame_Exec(_PyInterpreterFrame *f)
@@ -729,9 +729,7 @@ _PyFrame_ClearSlots(_PyInterpreterFrame *frame, int n)
     assert(n >= (int)exec->nfixed);
     PyValue *consts = locals + exec->const_first;
     PyValue *discard = consts + exec->nconst;
-    // The cleanup shim of __init__ has no discard slot: its block is empty
-    assert(exec == &_PyIR_InitCleanupExec ||
-           discard == locals + _PyFrame_DiscardSlot(frame));
+    assert(discard == locals + _PyFrame_DiscardSlot(frame));
     if (locals + n > discard + 1) {
         _PyFrame_ClearUpper(discard + 1, locals + n);
     }
@@ -763,9 +761,7 @@ _PyFrame_ClearFixedSlots(_PyInterpreterFrame *frame)
     PyValue *consts = locals + exec->const_first;
     int nconst = exec->nconst;
     PyValue *discard = consts + nconst;
-    // The cleanup shim of __init__ has no discard slot: its block is empty
-    assert(exec == &_PyIR_InitCleanupExec ||
-           discard + 1 == locals + exec->nfixed);
+    assert(discard + 1 == locals + exec->nfixed);
     for (PyValue *p = locals; p < consts; p++) {
         PyValue_XCLOSE(*p);
         *p = PyValue_NULL;

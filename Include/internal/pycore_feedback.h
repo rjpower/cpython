@@ -28,7 +28,7 @@ extern "C" {
  *     | entries | entry 0 | _PyFbBlock | _PyCodeExec | words |
  *
  * Entry 0 is shared by every instruction that has no entry of its own: the
- * instructions past the limit of the vector and _Py_InitCleanup.  It never
+ * instructions past the limit of the vector.  It never
  * specialises, because its counter never triggers.  dis reads the entries of the executing copy for
  * show_caches and adaptive.
  *

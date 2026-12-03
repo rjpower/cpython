@@ -407,9 +407,8 @@ _PyTraceReduce_PrepareWord(compiler *c)
          * word's guard admits the function the entry names: the two agree
          * (a site that saw two functions may have respecialised between
          * the recording and the compile).  An __init__ call's entry names
-         * the class (its type_version); its frame's guard checks the code */
-        if (c->w.entry->arm != ROP_HANDLER_Call_Init &&
-            log->codes[log->entries[c->w.knext].code].func_version != fb->func_version) {
+         * the class's cached __init__ */
+        if (log->codes[log->entries[c->w.knext].code].func_version != fb->func_version) {
             (void)refuse(c, "the call's entry names another function than the log entered");
             /* A retry runs this call residually (_PyTrace_CompileLog) */
             c->rd.refused_call = c->w.k;
@@ -433,26 +432,9 @@ _PyTraceReduce_PrepareWord(compiler *c)
     return 0;
 }
 
-/* At an __init__ frame's first word: the frame runs the code the log
- * entered.  push_init takes the initializer from the class's cache, which
- * the class's version guard keeps, but the function's code may be
- * replaced */
-static int
-init_code_guard(compiler *c)
-{
-    _PyTraceRef ex = emit_node(c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
-                                                          _PyTRACE_FIELD_Frame_executable, 0),
-                               _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
-                               _PyTRACE_NO_SNAP);
-    _PyTraceRef same = emit_node(
-        c, _PyTraceB_arith_Eq(ex, konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)c->act.code)),
-        _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    return failed(c) || _PyTraceExpand_GuardWith(c, same, 1, 0) < 0 ? -1 : 0;
-}
-
 /* An inlined callee's first word (its RESUME): its poll.  Its
  * instrumentation test is the trace's: a code that becomes observed unlinks
- * every trace that inlines it.  An __init__ frame checks its code too. */
+ * every trace that inlines it. */
 int
 _PyTraceReduce_CalleeStart(compiler *c)
 {
@@ -460,9 +442,6 @@ _PyTraceReduce_CalleeStart(compiler *c)
     c->w.npending = 0;
     uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->w.entry->word);
     emit_node(c, _PyTraceB_trace_PollGuard(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap);
-    if (_PyTraceState_InShimCallee(c) && init_code_guard(c) < 0) {
-        return -1;
-    }
     return 0;
 }
 

@@ -93,14 +93,12 @@ ALLOWED: tuple[Allowed, ...] = (
     # to answer which one a word came from
     Allowed(DISASSEMBLER, ("origin_opcode",), r".",
             "the one function that reads co_code at a word's origin offset"),
-    Allowed("Python/specialize.c", None, r"\b(?:EXIT_INIT_CHECK|RETURN_VALUE)\b",
-            "the static init-cleanup code object holds co_code_adaptive"),
 )
 
 
 # Families that no translator rule emits: code that is not translated holds them
 NOT_TRANSLATED = {
-    "InitResult": "the static init-cleanup code object holds it already lowered",
+    "Completion": "the static completion word is in no translated code",
 }
 
 

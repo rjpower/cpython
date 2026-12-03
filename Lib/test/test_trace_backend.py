@@ -86,6 +86,12 @@ class GeneratorTests(unittest.TestCase):
                 self.assertEqual(info[0], e.lowering.name.lower())
 
 
+# The backend verifies a trace before it compiles it in an assert build only;
+# capi.trace_verify refuses the same traces in every build.
+VERIFIES_IN_COMPILE = unittest.skipUnless(
+    hasattr(capi, "honesty_run"), "the backend verifies in an assert build")
+
+
 class VerifierTests(unittest.TestCase):
     def refuse(self, ins, snaps=(), kernel=True):
         msg = capi.trace_verify(ins, list(snaps), kernel)
@@ -115,6 +121,7 @@ class VerifierTests(unittest.TestCase):
             refused += 1
         self.assertGreater(refused, 10)
 
+    @VERIFIES_IN_COMPILE
     def test_refuses_kernel_ops_in_a_frame_trace(self):
         ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Return")]
         self.assertIsNone(capi.trace_verify(ins, [], True))
@@ -129,6 +136,7 @@ class VerifierTests(unittest.TestCase):
             with self.subTest(op=op):
                 self.assertIn("needs a frame", self.refuse([I(op), I("trace.Return")]))
 
+    @VERIFIES_IN_COMPILE
     def test_refuses_a_home_of_a_frame_the_snapshot_lacks(self):
         def f():
             a = 1
@@ -140,6 +148,7 @@ class VerifierTests(unittest.TestCase):
         snaps = [dict(word=0, homes=[(0, 1)])]
         capi.trace_compile(ins, snaps, f.__code__, 0)
 
+    @VERIFIES_IN_COMPILE
     def test_refuses_a_frame_trace_snapshot_without_its_root(self):
         def f():
             pass

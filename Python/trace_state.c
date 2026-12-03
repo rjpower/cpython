@@ -613,7 +613,8 @@ _PyTraceState_VirtualPush(compiler *c)
 }
 
 /* The function that the virtual push's header takes (Frame.funcobj): an
- * owner the level holds */
+ * owner the level holds from the enter on, and pending until then, as the
+ * arguments are (_PyTraceState_PushArg) */
 int
 _PyTraceState_PushFunction(compiler *c, _PyTraceRef func)
 {
@@ -624,7 +625,7 @@ _PyTraceState_PushFunction(compiler *c, _PyTraceRef func)
         (c->ir->ins[func].own != _PyTRACE_OWN_OWNED && !uncounted(c, func))) {
         return refuse(c, "a virtual frame's function that the trace does not own");
     }
-    pending_remove(c, func);
+    pending_add(c, func);
     c->fs->push_func = func;
     return 0;
 }
@@ -971,10 +972,12 @@ _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst, int complete)
     if (c->act.depth + 1 >= MAX_LEVELS || c->fs->recursion_left == _PyTRACE_NO_REF) {
         return refuse(c, "a call deeper than %d levels", _PyTrace_MAX_DEPTH);
     }
-    /* The pushed arguments' owners become the callee's homes */
+    /* The pushed arguments' owners become the callee's homes, and a
+     * virtual push's function its level's */
     for (int i = 0; i < c->fs->npush; i++) {
         pending_remove(c, c->fs->push_value[i]);
     }
+    pending_remove(c, c->fs->push_func);
     if (c->w.npending) {
         return refuse(c, "%d owners left at the enter", c->w.npending);
     }

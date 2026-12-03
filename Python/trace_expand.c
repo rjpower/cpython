@@ -1477,6 +1477,12 @@ expand_op(compiler *c, const _PyTraceTplOp *op)
         }
         consume(c, op, args, n);
     }
+    if (op->op == _PyTRACE_OP_frame_PushBinary && c->w.inlining && r != _PyTRACE_NO_REF) {
+        /* An operator's dunder frame: its operands are in its first slots,
+         * which the callee's reads load, and the caller's homes keep their
+         * own counts until the completion */
+        _PyTraceState_Bound(c, r);
+    }
     if (op->dst != _PyTRACE_TPL_NO_VALUE) {
         c->w.val[op->dst] = r;
         /* A view of a logged operand is that operand for its facts */
@@ -1888,7 +1894,12 @@ expand_branch(compiler *c, const _PyTraceTplOp *op, int *block)
                       (unsigned)(op - TPL_OP(c->w.tpl, 0)));
     }
     if (guard) {
-        int cont = (c->w.python && c->w.effect) || post_action_untaken(c, op->aux, 2, chosen);
+        /* A completion's own result is its one outstanding owner, which
+         * makes its other edges post-action; before its effects a guard
+         * exits to the completion word, which dispatches it afresh */
+        int cont = (c->w.python && c->w.effect) ||
+                   ((!c->w.completing || c->w.effect) &&
+                    post_action_untaken(c, op->aux, 2, chosen));
         if (_PyTraceExpand_GuardWith(c, cond, chosen == 0, cont) < 0) {
             return -1;
         }
@@ -1991,11 +2002,7 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
             /* A binder's frame (push_plan): the arguments it bound are in
              * the frame's slots, which the callee's reads load */
             _PyTraceState_Bound(c, payload);
-            if (op->op != _PyTRACE_OP_frame_PushBinary) {
-                /* The operator's operands stay in their homes until the
-                 * completion; the frame holds counts of its own */
-                binder_took_operands(c);
-            }
+            binder_took_operands(c);
             if (op->op == _PyTRACE_OP_call_PushInit) {
                 /* The binder put the new instance in the callable's home
                  * (a count of its own) and in __init__'s first slot.  The

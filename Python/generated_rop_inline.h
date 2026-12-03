@@ -292,10 +292,10 @@ static_assert(sizeof(((_PyFbBinary *)0)->rhs_version) == sizeof(uint32_t),
               "layout BinaryEntry.rhs_version: _PyFbBinary.rhs_version is not the size of uint32_t");
 static_assert(_Generic(((_PyFbBinary *)0)->rhs_version, uint32_t: 1, default: 0),
               "layout BinaryEntry.rhs_version: _PyFbBinary.rhs_version is not uint32_t");
-static_assert(sizeof(((_PyFbBinary *)0)->method) == sizeof(PyObject *),
-              "layout BinaryEntry.method: _PyFbBinary.method is not the size of PyObject *");
-static_assert(_Generic(((_PyFbBinary *)0)->method, PyObject *: 1, const PyObject *: 1, default: 0),
-              "layout BinaryEntry.method: _PyFbBinary.method is not PyObject *");
+static_assert(sizeof(((_PyFbBinary *)0)->method) == sizeof(PyFunctionObject *),
+              "layout BinaryEntry.method: _PyFbBinary.method is not the size of PyFunctionObject *");
+static_assert(_Generic(((_PyFbBinary *)0)->method, PyFunctionObject *: 1, const PyFunctionObject *: 1, default: 0),
+              "layout BinaryEntry.method: _PyFbBinary.method is not PyFunctionObject *");
 static_assert(sizeof(((_PyFbBinary *)0)->func_version) == sizeof(uint32_t),
               "layout BinaryEntry.func_version: _PyFbBinary.func_version is not the size of uint32_t");
 static_assert(_Generic(((_PyFbBinary *)0)->func_version, uint32_t: 1, default: 0),

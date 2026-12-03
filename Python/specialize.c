@@ -2791,7 +2791,7 @@ _PyRop_FindPyMethod(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs, PyValueBorr
     fb->func_version = 0;
     PyObject *name = binary_dunder_name(op);
     if (name == NULL || !PyValue_IsObject(lhs) || !PyValue_IsObject(rhs) ||
-        is_shared_entry(&fb->h) ||
+        is_shared_entry((_PyFbHeader *)fb) ||
         !_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()))
     {
         return false;
@@ -2816,7 +2816,7 @@ _PyRop_FindPyMethod(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs, PyValueBorr
             tp_version != 0 && tp_version == fb->lhs_version &&
             fb->rhs_version != 0 && fb->rhs_version == fb_type_version(tr))
         {
-            fb->method = func;
+            fb->method = (PyFunctionObject *)func;
             fb->func_version = func_version;
             found = true;
         }

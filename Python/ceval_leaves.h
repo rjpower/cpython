@@ -1011,7 +1011,7 @@ static inline _PyInterpreterFrame *
 _PyRop_PushBinary(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   const _PyFbBinary *fb, PyValueBorrow lhs, PyValueBorrow rhs)
 {
-    PyObject *func = fb->method;
+    PyObject *func = (PyObject *)fb->method;
     assert(func != NULL);
     _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(
         tstate, PyValue_DUP(PyValue_FromObjectBorrow(func)), frame);

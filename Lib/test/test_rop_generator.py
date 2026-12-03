@@ -2514,7 +2514,8 @@ class TraceContractTests(unittest.TestCase):
         program = self.products.program
         inlines = {name for name, arm in program.arms.items() if arm.inlines}
         self.assertEqual(inlines, {"Call.Exact", "Call.BoundExact", "Call.PyGeneral",
-                                   "CallKw.Plan", "Call.Init"})
+                                   "CallKw.Plan", "Call.Init", "Add.PyMethod",
+                                   "Binary.PyMethod"})
         for name in inlines:
             with self.subTest(arm=name):
                 self.assertTrue(self.tpls[name].traceable)

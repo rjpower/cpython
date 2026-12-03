@@ -242,19 +242,20 @@ arm py.Add.Returned completion(py.Add.Entered) split
 {
 ^entry(%v: O):
   %not_implemented = val.OwnerIsNotImplemented %v : Bool
-  cf.Branch %not_implemented -> ^Reflect, ^Done
+  cf.Branch %not_implemented -> cold ^Reflect, ^Done
 ^Done:
   frame.Publish {dst = %v} retire [spent y, spent x, old dst] at py.Add.Done
   cf.Exit next
 ^Reflect:
-  own.Close %v
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
   frame.BinaryAfterFirstAtOrigin NB_ADD, %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  own.Close %v
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
   cf.Exit next
 ^Failed(%e: Err):
+  own.Close %v
   %saved = own.RetireFailedCall [y, x], %e : Err
   cf.Raise py.Add.OpFailed, %saved
 }

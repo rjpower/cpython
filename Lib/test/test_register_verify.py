@@ -2525,6 +2525,9 @@ class PilotTests(unittest.TestCase):
         retire = at("add.rop", "%saved = own.RetireFailedCall ", last=True)
         retire_ext = at("add.rop", "%saved = own.RetireFailedCall ")
         raise_ext = at("add.rop", "cf.Raise py.Add.OpFailed, %saved", 3)
+        # Add.Returned, the completion of Add.PyMethod, is between them
+        raise_returned = at("add.rop", "cf.Raise py.Add.OpFailed, %saved", 3, nth=1)
+        retire_returned = at("add.rop", "%saved = own.RetireFailedCall ", nth=1)
         cell_map = at("cells.rop", "cf.Raise py.CellMapRead.Failed, %saved", 3)
         # The mutation moves unwrap and dup up over the present test, which
         # ends at the line where the test now sits, two below the check's own
@@ -2596,6 +2599,7 @@ class PilotTests(unittest.TestCase):
         format_ = at("text.rop", "cf.Raise py.Format.Failed, %saved", 3)
         format_spec = at("text.rop", "cf.Raise py.FormatSpec.Failed, %saved", 3)
         binary_extended = at("numeric.rop", "cf.Raise py.Binary.OpFailed, %saved", 3)
+        binary_returned = at("numeric.rop", "cf.Raise py.Binary.OpFailed, %saved", 3, nth=1)
         binary_raise = at("numeric.rop", "cf.Raise py.Binary.OpFailed, %saved", 3, last=True)
         append_text = at("numeric.rop", "cf.Raise py.AppendText.Failed, %saved", 3)
         append_raise = at("numeric.rop", "cf.Raise py.AppendText.OpFailed, %saved", 3)
@@ -2636,6 +2640,9 @@ class PilotTests(unittest.TestCase):
              [f"{raise_ext}: Add.Extended: points: raise at Add.OpFailed: Add.OpFailed "
               f"lists {name} in keep, but {name} is spent by "
               f"own.RetireFailedCall at {retire_ext}" for name in ("x", "y")]
+             + [f"{raise_returned}: Add.Returned: points: raise at Add.OpFailed: Add.OpFailed "
+                f"lists {name} in keep, but {name} is spent by "
+                f"own.RetireFailedCall at {retire_returned}" for name in ("x", "y")]
              + [f"{raise_}: Add.Generic: points: raise at Add.OpFailed: Add.OpFailed "
                 f"lists {name} in keep, but {name} is spent by "
                 f"own.RetireFailedCall at {retire}" for name in ("x", "y")]),
@@ -2659,6 +2666,10 @@ class PilotTests(unittest.TestCase):
               f"{raise_ext}: Add.Extended: points: raise at Add.OpFailed: Add.OpFailed "
               "lists x in spent, but x is intact",
               f"{raise_ext}: Add.Extended: points: raise at Add.OpFailed: Add.OpFailed "
+              "lists y in spent, but y is intact",
+              f"{raise_returned}: Add.Returned: points: raise at Add.OpFailed: Add.OpFailed "
+              "lists x in spent, but x is intact",
+              f"{raise_returned}: Add.Returned: points: raise at Add.OpFailed: Add.OpFailed "
               "lists y in spent, but y is intact",
               f"{raise_}: Add.Generic: points: raise at Add.OpFailed: Add.OpFailed "
               "lists x in spent, but x is intact",
@@ -2684,6 +2695,10 @@ class PilotTests(unittest.TestCase):
               f"{binary_extended}: Binary.Extended: points: raise at Binary.OpFailed: "
               "Binary.OpFailed lists x in spent, but x is intact",
               f"{binary_extended}: Binary.Extended: points: raise at Binary.OpFailed: "
+              "Binary.OpFailed lists y in spent, but y is intact",
+              f"{binary_returned}: Binary.Returned: points: raise at Binary.OpFailed: "
+              "Binary.OpFailed lists x in spent, but x is intact",
+              f"{binary_returned}: Binary.Returned: points: raise at Binary.OpFailed: "
               "Binary.OpFailed lists y in spent, but y is intact",
               f"{binary_raise}: Binary.Generic: points: raise at Binary.OpFailed: "
               "Binary.OpFailed lists x in spent, but x is intact",

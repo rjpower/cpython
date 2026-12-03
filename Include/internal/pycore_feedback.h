@@ -109,7 +109,7 @@ typedef struct {
     uint32_t lhs_version;           // operand types; the PyMethod arm guards them
     uint32_t rhs_version;
     const void *descr;              // _PyBinaryOpSpecializationDescr for BINARY_OP_EXTEND
-    PyObject *method;               // the PyMethod arms' function, non-owning: it is the
+    PyFunctionObject *method;       // the PyMethod arms' function, non-owning: it is the
                                     // left type's dunder, which the type's version keeps
     uint32_t func_version;          // the function's version
     uint32_t _pad;

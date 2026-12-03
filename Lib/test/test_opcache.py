@@ -2586,17 +2586,20 @@ class TestBinaryPyMethod(TestBase):
                 self.v += o.v
                 return self
 
+        # A list item keeps the target out of a local's text append
         def inplace(a, b):
-            a += b
-            return a
+            box = [a]
+            box[0] += b
+            return box[0]
 
         x = A(1)
         self.assertEqual(self.warm(inplace, x, A(2)).v, 3)
         self.assert_specialized(inplace, "Binary.PyMethod")
         # The in-place method of the type runs first: another site
         def inplace2(a, b):
-            a += b
-            return a
+            box = [a]
+            box[0] += b
+            return box[0]
 
         y = B(1)
         self.assertEqual(self.warm(inplace2, y, B(2)).v, 1 + 2 * (_testinternalcapi.SPECIALIZATION_THRESHOLD + 2))
@@ -2717,10 +2720,12 @@ class TestBinaryPyMethod(TestBase):
         a = A()
         self.assertEqual(self.warm(add, a, a), 1)
         self.assert_specialized(add, "Add.PyMethod")
-        with self.assertRaises(ValueError) as ctx:
+        # assertRaises drops the traceback, which this test reads
+        try:
             add(a, None)
+        except ValueError as exc:
+            names = [frame.name for frame in traceback.extract_tb(exc.__traceback__)]
         self.assertEqual(add(a, a), 1)
-        names = [frame.name for frame in traceback.extract_tb(ctx.exception.__traceback__)]
         self.assertEqual(names, ["test_dunder_raises", "add", "__add__"])
 
 

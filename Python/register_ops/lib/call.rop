@@ -43,7 +43,7 @@ extern fb.FindExtension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
 extern fb.FindPyMethod(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
   cases(hit(), absent())
   effects(reads, writes(BinaryEntry.method, BinaryEntry.func_version))
-  feedback(write(entry.method), write(entry.func_version))
+  feedback(read(entry.lhs_version), read(entry.rhs_version), write(entry.method), write(entry.func_version))
   c _PyRop_FindPyMethod as bool_cases
   evidence(
     review: "Reviewed C7. specialize.c: the lookup of the dunder as item_getitem_cached does,"

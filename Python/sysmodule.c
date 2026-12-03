@@ -1488,7 +1488,7 @@ sys_setrecursionlimit_impl(PyObject *module, int new_limit)
 
     /* Reject too low new limit if the current recursion depth is higher than
        the new low-water mark. */
-    int depth = tstate->py_recursion_limit - tstate->py_recursion_remaining;
+    int depth = _PyThreadState_FrameDepth(tstate);
     if (depth >= new_limit) {
         _PyErr_Format(tstate, PyExc_RecursionError,
                       "cannot set the recursion limit to %i at "

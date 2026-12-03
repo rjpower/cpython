@@ -472,10 +472,6 @@ static PyValue
 builtin_abs_impl(PyObject *module, PyValueBorrow number)
 /*[clinic end generated code: output=8fd99d9f045359ce input=a356196903543505]*/
 {
-    PyValue bound;
-    if (_PyRop_Bind_builtins_abs_Scoped(number, &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
     return _PyValue_Absolute(number);
 }
 
@@ -2224,10 +2220,6 @@ static PyValue
 builtin_len_impl(PyObject *module, PyValueBorrow obj)
 /*[clinic end generated code: output=f62bb6f5aa2d1e95 input=bc55598da9e9c9b5]*/
 {
-    PyValue bound;
-    if (_PyRop_Bind_builtins_len_Scoped(obj, &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
     Py_ssize_t res;
 
     res = _PyValue_Size(obj);
@@ -2414,12 +2406,6 @@ Fail_it:
 static PyValue
 builtin_min(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
 {
-    PyValue bound;
-    if (nargs == 2 && kwnames == NULL &&
-        _PyRop_Bind_builtins_min_Scoped(PyValue_Borrow(args[0]), PyValue_Borrow(args[1]),
-                                        &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
     return min_max(args, nargs, kwnames, Py_LT);
 }
 
@@ -2437,12 +2423,6 @@ With two or more positional arguments, return the smallest argument.");
 static PyValue
 builtin_max(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs, PyObject *kwnames)
 {
-    PyValue bound;
-    if (nargs == 2 && kwnames == NULL &&
-        _PyRop_Bind_builtins_max_Scoped(PyValue_Borrow(args[0]), PyValue_Borrow(args[1]),
-                                        &bound) == _PyRop_BOUND_VALUE) {
-        return bound;
-    }
     return min_max(args, nargs, kwnames, Py_GT);
 }
 
@@ -3527,11 +3507,6 @@ builtin_isinstance_impl(PyObject *module, PyValueBorrow obj,
                         PyValueBorrow class_or_tuple)
 /*[clinic end generated code: output=9c12944ffb21cef7 input=5d74d547df498f38]*/
 {
-    PyValue bound;
-    if (_PyRop_Bind_builtins_isinstance_Scoped(obj, class_or_tuple, &bound) ==
-        _PyRop_BOUND_VALUE) {
-        return bound;
-    }
     int retval;
 
     retval = _PyValue_IsInstance(obj, class_or_tuple);

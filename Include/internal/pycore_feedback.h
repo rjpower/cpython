@@ -112,7 +112,8 @@ typedef struct {
     PyFunctionObject *method;       // the PyMethod arms' function, non-owning: it is the
                                     // left type's dunder, which the type's version keeps
     uint32_t func_version;          // the function's version
-    uint32_t _pad;
+    uint32_t rhs_kind;              // the PyMethod arms' right operand: 0 an object, 1 an inline
+                                    // int, 2 an inline float
 } _PyFbBinary;
 
 /* LOAD_ATTR, STORE_ATTR, LOAD_SUPER_ATTR.  The shape fields are used with

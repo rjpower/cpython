@@ -316,7 +316,7 @@ PyAPI_FUNC(int) _Py_CheckRecursiveCall(
     const char *where);
 
 PyAPI_FUNC(int) _Py_CheckRecursiveCallPy(
-    PyThreadState *tstate);
+    PyThreadState *tstate, int depth);
 
 static inline int _Py_EnterRecursiveCallTstate(PyThreadState *tstate,
                                                const char *where) {

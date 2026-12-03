@@ -27,7 +27,9 @@ enum _frameowner {
 };
 
 struct _PyInterpreterFrame {
-    /* Strong executing-code reference, or NULL for an interpreter sentinel. */
+    /* The executing code, or NULL for an interpreter sentinel.  A thread
+     * frame borrows it from f_funcobj unless owns_code is set; a generator's
+     * or a frame object's frame owns it. */
     PyCodeObject *f_executable;
     struct _PyInterpreterFrame *previous;
     /* Slot 0: co_nlocalsplus locals, cells and free variables, then
@@ -39,8 +41,9 @@ struct _PyInterpreterFrame {
     PyValue *base;
     /* Strong reference, NULL for interpreter entry and trampoline frames. */
     PyFunctionObject *f_funcobj;
+    /* Borrowed from f_funcobj, which the caller writes too; the builtins
+     * are read through f_funcobj (_PyFrame_GetBuiltins()) */
     PyObject *f_globals; /* Borrowed reference. Only valid if not on C stack */
-    PyObject *f_builtins; /* Borrowed reference. Only valid if not on C stack */
     PyObject *f_locals; /* Strong reference, may be NULL. Only valid if not on C stack */
     PyFrameObject *frame_obj; /* Strong reference, may be NULL. Only valid if not on C stack */
     _PyInstr *instr_ptr; /* Instruction currently executing (or about to begin) */
@@ -50,6 +53,11 @@ struct _PyInterpreterFrame {
     _PyInstr *ir_words;
     /* Real executable continuation while this frame awaits a child result. */
     _PyInstr *return_pc;
+    /* The Python frames on the thread's chain up to this one: previous's
+     * depth + 1, and an entry frame repeats its previous's.  Its push (or
+     * the link of a generator's frame) writes it; the start compares it with
+     * the recursion limit (tstate->py_recursion_limit) */
+    int32_t depth;
 #ifdef Py_GIL_DISABLED
     /* Index of thread-local bytecode containing instr_ptr. */
     int32_t tlbc_index;
@@ -64,6 +72,12 @@ struct _PyInterpreterFrame {
     char owner;
     uint8_t visited:1;
     uint8_t external:1; /* Set when the frame was pushed by something other than the VM */
+    /* A thread frame's rare retirement: it has a frame object or owns its
+     * code.  The plain return tests this bit alone (_PyRop_FrameUnobserved) */
+    uint8_t cold:1;
+    /* A thread frame that counts f_executable: assigning __code__ to its
+     * function while it ran (func_set_code) */
+    uint8_t owns_code:1;
     /* Set when a write through the frame-locals proxy changes a home while
      * the frame waits on an operation (its old owner is parked on the frame
      * object).  The interpreter never reads it; compiled code that keeps

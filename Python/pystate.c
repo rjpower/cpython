@@ -15,6 +15,7 @@
 #include "pycore_freelist.h"      // _PyObject_ClearFreeLists()
 #include "pycore_gc_verify.h"      // _PyGC_TRACE_CAPTURE_THREAD()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
+#include "pycore_ir.h"            // _PyIR_DespecializeInPlace()
 #include "pycore_jit.h"           // _PyJit_FiniInterpreter()
 #include "pycore_trace.h"         // _PyTrace_FiniInterpreter(), _PyTrace_ClearThread()
 #include "pycore_long_value.h"    // _PyValue_AsLongLong()
@@ -566,6 +567,7 @@ init_interpreter(PyInterpreterState *interp,
     // if interp->feature_flags were alredy set.
 
     _PyEval_InitState(interp);
+    _PyIR_InitExecRegistry(interp);
     _PyGC_InitState(&interp->gc);
     PyConfig_InitPythonConfig(&interp->config);
 #ifdef Py_GIL_DISABLED
@@ -878,6 +880,7 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
     /* The codes are gone, and no thread runs in a unit */
     _PyJit_FiniInterpreter(interp);
     _PyTrace_FiniInterpreter(interp);
+    _PyIR_FiniExecRegistry(interp);
     // XXX Once we have one allocator per interpreter (i.e.
     // per-interpreter GC) we must ensure that all of the interpreter's
     // objects have been cleaned up at the point.
@@ -1482,7 +1485,6 @@ init_threadstate(_PyThreadStateImpl *_tstate,
     // thread_id and native_thread_id are set in bind_tstate().
 
     tstate->py_recursion_limit = interp->ceval.recursion_limit;
-    tstate->py_recursion_remaining = interp->ceval.recursion_limit;
     tstate->exc_info = &tstate->exc_state;
 
     // PyGILState_Release must not try to delete this thread state.
@@ -1493,10 +1495,10 @@ init_threadstate(_PyThreadStateImpl *_tstate,
 
     // Initialize the embedded base frame - sentinel at the bottom of the frame stack
     _tstate->base_frame.previous = NULL;
+    _tstate->base_frame.depth = 0;
     _tstate->base_frame.f_executable = NULL;
     _tstate->base_frame.f_funcobj = NULL;
     _tstate->base_frame.f_globals = NULL;
-    _tstate->base_frame.f_builtins = NULL;
     _tstate->base_frame.f_locals = NULL;
     _tstate->base_frame.frame_obj = NULL;
     _tstate->base_frame.instr_ptr = NULL;
@@ -3091,9 +3093,17 @@ _PyInterpreterState_SetEvalFrameFunc(PyInterpreterState *interp,
     }
     RARE_EVENT_INC(set_eval_frame_func);
     _PyEval_StopTheWorld(interp);
+    int hooks = interp->eval_frame == NULL;
     interp->eval_frame = eval_frame;
     // reset when evaluator is reset
     interp->eval_frame_allow_specialization = 0;
+    if (hooks) {
+        /* No word enters a frame in place under a hook, and no specializer
+         * installs one that does (_PyInterpreterState_CallsHooked()):
+         * compiled code that did leaves */
+        _PyIR_DespecializeInPlace(interp);
+        _PyTrace_UnlinkAll(interp);
+    }
     _PyEval_StartTheWorld(interp);
 }
 

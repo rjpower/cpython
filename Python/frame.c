@@ -37,7 +37,10 @@ _PyFrame_Traverse(_PyInterpreterFrame *frame, visitproc visit, void *arg)
     Py_VISIT(frame->frame_obj);
     Py_VISIT(frame->f_locals);
     Py_VISIT(frame->f_funcobj);
-    Py_VISIT(frame->f_executable);
+    // A thread frame borrows its code unless it owns it
+    if (frame->owner != FRAME_OWNED_BY_THREAD || frame->owns_code) {
+        Py_VISIT(frame->f_executable);
+    }
     return _PyGC_VisitFrameStack(frame, visit, arg);
 }
 
@@ -76,6 +79,8 @@ _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame)
     assert(frame->frame_obj == NULL);
     frame->frame_obj = f;
 #endif
+    // The frame's return takes the general retire
+    frame->cold = 1;
     return f;
 }
 
@@ -109,9 +114,9 @@ take_ownership(PyFrameObject *f, _PyInterpreterFrame *frame)
     assert(frame->owner != FRAME_OWNED_BY_FRAME_OBJECT);
     _PyInterpreterFrame *new_frame = (_PyInterpreterFrame *)f->_f_frame_data;
     _PyFrame_Copy(frame, new_frame);
-    // _PyFrame_Copy moves the reference to the executable, but the caller
-    // still clears frame->f_executable, so give the source frame its own.
-    frame->f_executable = (PyCodeObject *)Py_NewRef(new_frame->f_executable);
+    // The frame object counts the code; the source frame keeps what it had
+    // (a thread frame borrows it unless owns_code)
+    Py_INCREF(new_frame->f_executable);
     f->f_frame = new_frame;
     new_frame->owner = FRAME_OWNED_BY_FRAME_OBJECT;
     if (_PyFrame_IsIncomplete(new_frame)) {
@@ -285,4 +290,22 @@ PyUnstable_InterpreterFrame_GetLine(_PyInterpreterFrame *frame)
 {
     return PyCode_Addr2Line(_PyFrame_GetCode(frame),
                             PyUnstable_InterpreterFrame_GetLasti(frame));
+}
+
+void
+_PyFrame_OwnCodeOfFunction(PyInterpreterState *interp, PyFunctionObject *func)
+{
+    HEAD_LOCK(interp->runtime);
+    _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
+        for (_PyInterpreterFrame *f = ts->current_frame; f != NULL; f = f->previous) {
+            if (f->owner == FRAME_OWNED_BY_THREAD && f->f_funcobj == func &&
+                !f->owns_code)
+            {
+                Py_INCREF(f->f_executable);
+                f->owns_code = 1;
+                f->cold = 1;
+            }
+        }
+    }
+    HEAD_UNLOCK(interp->runtime);
 }

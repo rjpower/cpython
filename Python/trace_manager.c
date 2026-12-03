@@ -371,7 +371,10 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
      * instructions of tracing off) and the next meets it too: the loop
      * is blacklisted at the first. */
     entry->aborts += at_first(mgr, cause) ? _PyTRACE_MAX_ABORTS : 1;
-    if (entry->aborts >= _PyTRACE_MAX_ABORTS) {
+    entry->call_aborts = cause == _PyTrace_ABORT_CALL || cause == _PyTrace_ABORT_RETURN
+                         ? entry->call_aborts + 1 : 0;
+    if (entry->aborts >= _PyTRACE_MAX_ABORTS ||
+        (mgr->mode == _PyTRACE_ON && entry->call_aborts >= _PyTRACE_MAX_CALL_ABORTS)) {
         /* The jump is already the plain one: no trace was linked */
         entry->state = _PyTRACE_BLACKLISTED;
     }
@@ -410,6 +413,7 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
     trace->nsides = 0;
     trace->depth = 0;
     entry->tree++;
+    entry->call_aborts = 0;
     arm_exits(manager_of(interp), (_PyCompiledTrace *)trace);
     entry->trace = trace;
     entry->state = _PyTRACE_COMPILED;
@@ -524,7 +528,8 @@ _PyTrace_SideHot(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyTraceExitInfo *info = &trace->exits[exit];
     _PyTrace *root = trace->base.tree;
     if (root == NULL || mgr->mode == _PyTRACE_OFF || root->nsides >= _PyTRACE_MAX_SIDES ||
-        _PyFrame_Exec(frame) != root->owner->exec) {
+        _PyFrame_Exec(frame) != root->owner->exec ||
+        _PyInterpreterState_CallsHooked(tstate->interp)) {
         /* An unlinked tree, a full one, or an exit in a frame other than
          * the root's: no side trace from this exit */
         return 0;
@@ -641,7 +646,10 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
     switch ((_PyTraceState)entry->state) {
         case _PyTRACE_COUNTING:
             drain_dead(interp);
-            if (_PyTrace_StartRecording(tstate, frame, target, slot->word) == 0) {
+            /* A trace inlines the in-place calls that a PEP 523 hook
+             * forbids */
+            if (!_PyInterpreterState_CallsHooked(interp) &&
+                _PyTrace_StartRecording(tstate, frame, target, slot->word) == 0) {
                 entry->state = _PyTRACE_RECORDING;
                 arm(entry, armed_count(entry));
                 return _PyTRACE_RECORD;
@@ -685,6 +693,13 @@ _PyTrace_UnitPublished(PyInterpreterState *interp, _PyCodeExec *exec,
             }
         }
         assert(!entry->linked);
+        if (entry->state == _PyTRACE_BLACKLISTED &&
+            entry->call_aborts >= _PyTRACE_MAX_CALL_ABORTS && entry->aborts < _PyTRACE_MAX_ABORTS) {
+            /* The code was re-specialised: its calls and returns may differ */
+            entry->state = _PyTRACE_COUNTING;
+            entry->call_aborts = 0;
+            entry->aborts = 0;
+        }
         entry->site = sites[i];
         memcpy(&entry->plain_rel, sites[i].jump, sizeof(entry->plain_rel));
         if (entry->trace != NULL) {
@@ -770,6 +785,22 @@ death_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *exec)
         _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_ROOT_DEAD);
         remove_entry(manager_of(interp), entry);
     }
+}
+
+static void
+hooked_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *arg)
+{
+    (void)arg;
+    _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_HOOKED);
+}
+
+void
+_PyTrace_UnlinkAll(PyInterpreterState *interp)
+{
+    if (interp->ceval.trace == NULL) {
+        return;
+    }
+    for_each_entry(manager_of(interp), hooked_entry, interp, NULL);
 }
 
 void

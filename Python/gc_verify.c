@@ -1077,7 +1077,6 @@ _PyGC_TraceVisitFrames(PyThreadState *p, visitproc visit, void *arg)
             continue;
         }
         Py_VISIT(f->f_globals);
-        Py_VISIT(f->f_builtins);
         int err = _PyFrame_Traverse(f, visit, arg);
         if (err) {
             return err;

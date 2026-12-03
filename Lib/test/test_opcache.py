@@ -2574,6 +2574,34 @@ class TestBinaryPyMethod(TestBase):
         self.assertEqual(add(A(1), A(2)).v, 3)
 
     @requires_specialization
+    def test_inline_number_on_the_right(self):
+        # An inline int or float is a right operand of a known type: the
+        # guard checks its tag, and another kind misses
+        class A:
+            def __init__(self, v):
+                self.v = v
+            def __add__(self, o):
+                return A(self.v + o)
+            def __mul__(self, o):
+                return A(self.v * o)
+
+        def add(a, b):
+            return a + b
+
+        def mul(a, b):
+            return a * b
+
+        x = A(5)
+        self.assertEqual(self.warm(add, x, 3).v, 8)
+        self.assertEqual(self.warm(mul, x, 1.5).v, 7.5)
+        self.assert_specialized(add, "Add.PyMethod")
+        self.assert_specialized(mul, "Binary.PyMethod")
+        self.assertEqual(add(x, 2.5).v, 7.5)
+        self.assertEqual(add(x, 1 << 70).v, 5 + (1 << 70))
+        self.assertEqual(mul(x, 4).v, 20)
+        self.assertEqual(add(x, 3).v, 8)
+
+    @requires_specialization
     def test_in_place_without_an_in_place_method(self):
         class A:
             def __init__(self, v):

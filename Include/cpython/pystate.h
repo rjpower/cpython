@@ -127,7 +127,8 @@ struct _ts {
     /* Thread state. See Include/internal/pycore_pystate.h for details. */
     int state;
 
-    int py_recursion_remaining;
+    /* The recursion limit, which the start of each frame compares with its
+     * depth (_PyInterpreterFrame.depth) */
     int py_recursion_limit;
     int recursion_headroom; /* Allow 50 more calls to handle any errors. */
 

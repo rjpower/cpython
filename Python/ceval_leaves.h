@@ -783,7 +783,7 @@ static inline bool
 _PyAttr_FrameClaimable(PyThreadState *tstate, PyValueBorrow owner, PyObject *name)
 {
     if (!_PyRop_IsObject(owner) || IS_PEP523_HOOKED(tstate) ||
-        !_PyRop_RecursionBudget(tstate))
+        !_PyRop_RecursionBudget(tstate, tstate->current_frame))
     {
         return false;
     }
@@ -1142,6 +1142,7 @@ _PyRop_LinkFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     _PyInterpreterFrame *resumed = &gen->gi_iframe;
     resumed->previous = frame;
+    resumed->depth = frame->depth + 1;
     gen->gi_exc_state.previous_item = tstate->exc_info;
     tstate->exc_info = &gen->gi_exc_state;
     return resumed;
@@ -1203,7 +1204,7 @@ _PyRop_ChainSend(PyThreadState *tstate, _PyInterpreterFrame *level,
 {
     _PyInstr *resume = level->instr_ptr;
     if (!_PyRop_ChainResumes(IR_HANDLER(resume[-1])) ||
-        tstate->py_recursion_remaining <= 0) {
+        level->depth >= tstate->py_recursion_limit) {
         return NULL;
     }
 #ifdef Py_DEBUG
@@ -1247,7 +1248,6 @@ _PyRop_EnterChain(PyThreadState *tstate, _PyInterpreterFrame *child,
     assert(!IS_PEP523_HOOKED(tstate));
     _PyInstr *send;
     while ((send = _PyRop_ChainSend(tstate, child, sent)) != NULL) {
-        tstate->py_recursion_remaining--;
         assert(PyValue_IsNull(child->base[child->return_slot]));
         child->instr_ptr = send;
         child->return_pc = send + 1;
@@ -1297,7 +1297,7 @@ static inline bool
 _PyRop_ExactGeneratorIter(PyValueBorrow receiver)
 {
     return _PyRop_IsObject(receiver) &&
-        _PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()) &&
+        !_PyInterpreterState_CallsHooked(_PyInterpreterState_GET()) &&
         Py_TYPE(PyValue_AsKnownObjectBorrow(receiver)) == &PyGen_Type;
 }
 
@@ -1499,7 +1499,6 @@ _PyRop_SuspendFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
     frame->instr_ptr = resume;
     tstate->exc_info = gen->gi_exc_state.previous_item;
     gen->gi_exc_state.previous_item = NULL;
-    _Py_LeaveRecursiveCallPy(tstate);
     _PyInterpreterFrame *consumer = frame->previous;
     _PyThreadState_UpdateLastProfiledFrame(tstate, frame, consumer);
     tstate->current_frame = consumer;
@@ -1560,7 +1559,7 @@ static inline bool
 _PyRop_GeneratorReceiver(PyValueBorrow receiver)
 {
     if (!_PyRop_IsObject(receiver) ||
-        !_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()))
+        _PyInterpreterState_CallsHooked(_PyInterpreterState_GET()))
     {
         return false;
     }

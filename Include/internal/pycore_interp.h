@@ -103,6 +103,16 @@ PyAPI_FUNC(PyStatus) _PyInterpreterState_New(
 extern const PyConfig* _PyInterpreterState_GetConfig(
     PyInterpreterState *interp);
 
+/* Whether a PEP 523 hook evaluates the interpreter's frames.  No word
+ * enters a frame in place under one: the specializers do not install an
+ * `in_place` arm, and installing the hook rewrites every word that runs one
+ * (_PyIR_DespecializeInPlace()). */
+static inline int
+_PyInterpreterState_CallsHooked(PyInterpreterState *interp)
+{
+    return interp->eval_frame != NULL;
+}
+
 #ifdef __cplusplus
 }
 #endif

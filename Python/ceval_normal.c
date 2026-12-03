@@ -260,7 +260,7 @@ PyValue
 _PyRop_LoadBuildClass(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     _PyStatusValue found = _PyValue_GetOptionalItem(
-        PyValue_FromObjectBorrow(frame->f_builtins),
+        PyValue_FromObjectBorrow(_PyFrame_GetBuiltins(frame)),
         PyValue_FromObjectBorrow(&_Py_ID(__build_class__)));
     if (found.status < 0) {
         return PyValue_NULL;
@@ -277,7 +277,7 @@ PyValue
 _PyRop_LoadGlobalOrBuiltin(_PyInterpreterFrame *frame, uint16_t index)
 {
     PyObject *name = _PyRop_NameAt(frame, index);
-    return value_load_global(frame->f_globals, frame->f_builtins, name);
+    return value_load_global(frame->f_globals, _PyFrame_GetBuiltins(frame), name);
 }
 
 /* A NULL value deletes: _PyEval_StoreName's convention */

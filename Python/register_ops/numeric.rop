@@ -472,13 +472,14 @@ arm py.Binary.Extended shared
 // result goes on to the right operand's slot and the operator's error
 arm py.Binary.PyMethod split inlines
   effects(runs_python, reads, writes, releases, switches_frame)
-  feedback(read(entry.lhs_version), read(entry.rhs_version), read(entry.method), read(entry.func_version))
+  feedback(read(entry.lhs_version), read(entry.rhs_version), read(entry.method), read(entry.func_version),
+           read(entry.rhs_kind))
   exits(enter, miss)
 {
 ^entry:
   %l = frame.Use x : B
   %r = frame.Use y : B
-  %applies = obj.BinaryMethodApplies %thread, %fb, %l, %r : Bool
+  %applies = obj.BinaryMethodApplies %thread, %frame, %fb, %l, %r : Bool
   cf.Check %applies
   %l1 = frame.Use x : B
   %r1 = frame.Use y : B
@@ -569,7 +570,7 @@ arm py.Binary.Generic split
 ^Slots:
   %sl = frame.Use x : B
   %sr = frame.Use y : B
-  %applies = obj.BinaryMethodApplies %thread, %fb, %sl, %sr : Bool
+  %applies = obj.BinaryMethodApplies %thread, %frame, %fb, %sl, %sr : Bool
   cf.Branch %applies -> ^Framed, ^Lookup
 ^Framed:
   %fl = frame.Use x : B

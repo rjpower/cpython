@@ -33,6 +33,16 @@ typedef uint64_t _PyIRWord;
 /* What an interpreter instruction pointer points at */
 typedef _PyIRWord _PyInstr;
 
+/* A link of the interpreter's exec registry (PyInterpreterState.code_execs),
+ * a circular list under HEAD_LOCK: every exec of a code object of the
+ * interpreter, which the walks that rewrite every code's words visit
+ * (_PyIR_DespecializeInPlace).  A node that is not on a list links to
+ * itself. */
+typedef struct _PyCodeExecLink {
+    struct _PyCodeExecLink *prev;
+    struct _PyCodeExecLink *next;
+} _PyCodeExecLink;
+
 
 /* Abstract tree node. */
 typedef struct {

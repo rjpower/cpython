@@ -554,6 +554,9 @@ typedef struct _PyCodeIR {
 
 typedef struct _PyCodeExec {
     _PyIRWord *words;
+    /* The code object whose executing copy this is, which owns it */
+    PyCodeObject *code;
+    _PyCodeExecLink registry;
     /* The constant slots (CO_FAST_CONST), which are consecutive: nconst of
      * them from const_first, and the discard slot follows.  A code with no
      * constant has const_first at the discard slot.  const_image holds the
@@ -625,6 +628,13 @@ typedef struct _PyCodeExec {
  * IR cannot hold).  Everything that needs the IR of code that has not run
  * calls one of these; the accessors below assert that it exists. */
 PyAPI_FUNC(_PyCodeExec *) _PyCode_GetExec(PyCodeObject *co);
+
+/* The exec registry (PyInterpreterState.code_execs) */
+extern void _PyIR_InitExecRegistry(PyInterpreterState *interp);
+extern void _PyIR_FiniExecRegistry(PyInterpreterState *interp);
+/* A PEP 523 hook was installed: every word of an `in_place` arm runs its
+ * family's generic arm */
+extern void _PyIR_DespecializeInPlace(PyInterpreterState *interp);
 PyAPI_FUNC(const _PyCodeIR *) _PyCode_GetIR(PyCodeObject *co);
 
 /* The IR of a code object that has one.  The words never change. */

@@ -261,7 +261,7 @@ extern frame.PushGetattribute(%t: Thread, %f: Frame, %o: O, %n: Name, %r: Recipe
               "function's count; no finalizer or weakref callback is reachable."
               "Writes: as push_property (_PyAttr_PushGetattribute).");
 
-arm py.GetAttr.Property split entry(property)
+arm py.GetAttr.Property split entry(property) in_place
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback(read(entry))
   exits(enter, miss)
@@ -275,8 +275,6 @@ arm py.GetAttr.Property split entry(property)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %attr_frame_ready = frame.AttrFrameReady %thread, %r : Bool
   cf.Check %attr_frame_ready
   %owner = own.Take obj : O
@@ -284,7 +282,7 @@ arm py.GetAttr.Property split entry(property)
   frame.Enter %c resume py.GetAttr.Returned
 }
 
-arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden)
+arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden) in_place
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback(read(entry))
   exits(enter, miss)
@@ -298,8 +296,6 @@ arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %attr_frame_ready = frame.AttrFrameReady %thread, %r : Bool
   cf.Check %attr_frame_ready
   %owner = own.Take obj : O

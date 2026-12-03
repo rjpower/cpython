@@ -221,13 +221,14 @@ arm py.Add.Extended shared
 // to the right operand's slot and the operator's error
 arm py.Add.PyMethod split inlines
   effects(runs_python, reads, writes, releases, switches_frame)
-  feedback(read(entry.lhs_version), read(entry.rhs_version), read(entry.method), read(entry.func_version))
+  feedback(read(entry.lhs_version), read(entry.rhs_version), read(entry.method), read(entry.func_version),
+           read(entry.rhs_kind))
   exits(enter, miss)
 {
 ^entry:
   %l = frame.Use x : B
   %r = frame.Use y : B
-  %applies = obj.BinaryMethodApplies %thread, %fb, %l, %r : Bool
+  %applies = obj.BinaryMethodApplies %thread, %frame, %fb, %l, %r : Bool
   cf.Check %applies
   %l1 = frame.Use x : B
   %r1 = frame.Use y : B
@@ -275,7 +276,7 @@ arm py.Add.Generic split
 ^Run:
   %l = frame.Use x : B
   %r = frame.Use y : B
-  %applies = obj.BinaryMethodApplies %thread, %fb, %l, %r : Bool
+  %applies = obj.BinaryMethodApplies %thread, %frame, %fb, %l, %r : Bool
   cf.Branch %applies -> ^Framed, ^Lookup
 ^Framed outline:
   %l1 = frame.Use x : B

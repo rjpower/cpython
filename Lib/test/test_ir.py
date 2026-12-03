@@ -1738,6 +1738,35 @@ class GuardedPythonCallTest(unittest.TestCase):
         testcapi.function_set_test_vectorcall(target)
         self.assertEqual(caller(target), "custom vectorcall")
 
+    def test_pep523_hook_despecializes_in_place_calls(self):
+        # Installing a hook rewrites every word that enters a frame in place
+        # to its generic arm, which calls through the hook; with
+        # allow_specialization the in-place arms stay out
+        def target(a, b):
+            return a + b
+        def caller(func):
+            return func(1, 2)
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 3):
+            self.assertEqual(caller(target), 3)
+        if SPECIALIZES:
+            self.assertIn("Call.Exact+NO_SELF", handlers(caller))
+        for allow in (False, True):
+            with self.subTest(allow=allow):
+                calls = []
+                try:
+                    if allow:
+                        _testinternalcapi.set_eval_frame_interp(calls)
+                    else:
+                        _testinternalcapi.set_eval_frame_record(calls)
+                    self.assertNotIn("Call.Exact+NO_SELF", handlers(caller))
+                    for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 3):
+                        self.assertEqual(caller(target), 3)
+                    self.assertNotIn("Call.Exact+NO_SELF", handlers(caller))
+                finally:
+                    _testinternalcapi.set_eval_frame_default()
+                self.assertEqual(calls.count("target"),
+                                 _testinternalcapi.SPECIALIZATION_THRESHOLD + 3)
+
     def test_monitoring_after_specialization(self):
         def target(a=3, *args, **kwargs):
             return a, args, kwargs

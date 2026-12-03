@@ -194,11 +194,15 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
 }
 
 static inline bool
-_PyRop_RecursionBudget(PyThreadState *t)
+_PyRop_RecursionBudget(PyThreadState *t, _PyInterpreterFrame *f)
 {
-    int32_t left;
+    int32_t limit;
+    int32_t depth;
+    int64_t left;
     bool enough;
-    left = ((PyThreadState *)(t))->py_recursion_remaining;
+    limit = ((PyThreadState *)(t))->py_recursion_limit;
+    depth = ((_PyInterpreterFrame *)(f))->depth;
+    left = ((int64_t)((uint64_t)(limit) - (uint64_t)(depth)));
     enough = ((int64_t)(1) < (int64_t)(left));
     return enough;
 }
@@ -1692,6 +1696,7 @@ _PyRop_Bind_builtins_isinstance(PyValueBorrow x, PyValueBorrow c, PyValue *out)
     bool c_admitted;
     const PyTypeObject * isinstance1_ct;
     bool isinstance1_sub;
+    bool isinstance1_plain;
     bool r0;
     PyValue z0;
     PyValue z;
@@ -1723,14 +1728,23 @@ _PyRop_Bind_builtins_isinstance(PyValueBorrow x, PyValueBorrow c, PyValue *out)
     L_isinstance1_entry:
     isinstance1_ct = ((PyTypeObject *)(PyValue_AsKnownObjectBorrow(c)));
     isinstance1_sub = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.IsInstanceOf", _PyRop_IsInstanceOfType(x, isinstance1_ct));
-    if (isinstance1_sub) {
-        goto L_isinstance1_True;
+    if (Py_UNLIKELY(!(isinstance1_sub))) {
+        goto L_isinstance1_NotSub;
+    }
+    goto L_isinstance1_True;
+    L_isinstance1_NotSub:
+    isinstance1_plain = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.HasObjectClass", _PyRop_HasObjectClass(x));
+    if (isinstance1_plain) {
+        goto L_isinstance1_False;
     }
     goto L_isinstance1_Refused;
     L_isinstance1_Refused:
     goto L_Refused;
     L_Refused:
     return 1;
+    L_isinstance1_False:
+    r0 = false;
+    goto L_Case0;
     L_isinstance1_True:
     r0 = true;
     goto L_Case0;

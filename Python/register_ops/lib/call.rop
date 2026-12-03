@@ -42,8 +42,9 @@ extern fb.FindExtension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
 // and its version
 extern fb.FindPyMethod(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
   cases(hit(), absent())
-  effects(reads, writes(BinaryEntry.method, BinaryEntry.func_version))
-  feedback(read(entry.lhs_version), read(entry.rhs_version), write(entry.method), write(entry.func_version))
+  effects(reads, writes(BinaryEntry.method, BinaryEntry.func_version, BinaryEntry.rhs_kind))
+  feedback(read(entry.lhs_version), read(entry.rhs_version), write(entry.method), write(entry.func_version),
+           write(entry.rhs_kind))
   c _PyRop_FindPyMethod as bool_cases
   evidence(
     review: "Reviewed C7. specialize.c: the lookup of the dunder as item_getitem_cached does,"
@@ -92,13 +93,14 @@ extern frame.PushBinary(%t: Thread, %f: Frame, %fb: Fb<Binary>, %a: B, %b: B)
 // The guards of the PyMethod arms: no PEP 523 hook, a unit of the recursion
 // budget, the operand types and the dunder as the entry has them, and a
 // frame for the function
-macro obj.BinaryMethodApplies(%t: Thread, %f: Fb<Binary>, %a: B, %b: B)
+macro obj.BinaryMethodApplies(%t: Thread, %fr: Frame, %f: Fb<Binary>, %a: B, %b: B)
   -> Bool
   effects(reads(Object.type, Type.version, Function.version, Function.code, Code.framesize,
       BinaryEntry.lhs_version, BinaryEntry.rhs_version, BinaryEntry.method,
-      BinaryEntry.func_version, Thread.datastack_top, Thread.datastack_limit,
-      Thread.recursion_remaining, Thread.interp, Interp.eval_frame))
-  feedback(read(entry.lhs_version), read(entry.rhs_version), read(entry.method), read(entry.func_version))
+      BinaryEntry.func_version, BinaryEntry.rhs_kind, Thread.datastack_top, Thread.datastack_limit,
+      Thread.recursion_limit, Frame.depth, Thread.interp, Interp.eval_frame))
+  feedback(read(entry.lhs_version), read(entry.rhs_version), read(entry.method), read(entry.func_version),
+           read(entry.rhs_kind))
 {
 ^entry:
   %m = fb.Load %f, method : Obj<Function>
@@ -108,7 +110,7 @@ macro obj.BinaryMethodApplies(%t: Thread, %f: Fb<Binary>, %a: B, %b: B)
   %default_eval_frame = frame.DefaultEvalFrame %t : Bool
   cf.Branch %default_eval_frame -> ^Budget, ^No
 ^Budget:
-  %recursion_budget = frame.RecursionBudget %t : Bool
+  %recursion_budget = frame.RecursionBudget %t, %fr : Bool
   cf.Branch %recursion_budget -> ^Left, ^No
 ^Left:
   %a_is_object = val.IsObject %a : Bool
@@ -122,8 +124,25 @@ macro obj.BinaryMethodApplies(%t: Thread, %f: Fb<Binary>, %a: B, %b: B)
   cf.Branch %a_same -> ^Right, ^No
 ^Right:
   %b_is_object = val.IsObject %b : Bool
-  cf.Branch %b_is_object -> ^RightObject, ^No
+  cf.Branch %b_is_object -> ^RightObject, ^RightInline
+^RightInline:
+  %kind = fb.Load %f, rhs_kind : U32
+  %int_kind = arith.Eq %kind, 1 : Bool
+  cf.Branch %int_kind -> ^RightInt, ^RightFloatKind
+^RightInt:
+  %inline_int = val.BothInlineInt %b, %b : Bool
+  cf.Branch %inline_int -> ^Method, ^No
+^RightFloatKind:
+  %float_kind = arith.Eq %kind, 2 : Bool
+  cf.Branch %float_kind -> ^RightFloat, ^No
+^RightFloat:
+  %inline_float = val.BothInlineFloat %b, %b : Bool
+  cf.Branch %inline_float -> ^Method, ^No
 ^RightObject:
+  %object_kind = fb.Load %f, rhs_kind : U32
+  %is_object_kind = arith.Eq %object_kind, 0 : Bool
+  cf.Branch %is_object_kind -> ^RightType, ^No
+^RightType:
   %bo = val.AsObject %b : Obj
   %bt = obj.LoadField %bo, Object.type : Obj<Type>
   %bv = obj.LoadField %bt, Type.version : U32

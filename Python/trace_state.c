@@ -50,8 +50,8 @@ struct frame_state {
     level lv[MAX_LEVELS];
     /* The frame that the word's push allocated (frame.Allocate) and the
      * slots it filled, which are the callee's dirty homes at the enter, or
-     * that a row bound in memory (push_bound); the budget the call word's
-     * recursion guard read */
+     * that a row bound in memory (push_bound); the call word's recursion
+     * guard */
     _PyTraceRef push_frame;
     int push_bound;
     uint16_t push_slot[MAX_PENDING];
@@ -583,7 +583,7 @@ _PyTraceState_Bound(compiler *c, _PyTraceRef frame)
     c->fs->npush = 0;
 }
 
-/* The recursion budget that the call word's guard read */
+/* The depth guard of the call word (_PyTraceReduce_PrepareWord) */
 void
 _PyTraceState_Budget(compiler *c, _PyTraceRef left)
 {

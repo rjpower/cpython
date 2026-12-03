@@ -970,6 +970,9 @@ struct _is {
     // Initialized to _PyEval_EvalFrameDefault().
     _PyFrameEvalFunction eval_frame;
     int eval_frame_allow_specialization;
+    /* The executing copies of the interpreter's code objects
+     * (_PyCodeExec.registry), under HEAD_LOCK */
+    _PyCodeExecLink code_execs;
 
     PyFunction_WatchCallback func_watchers[FUNC_MAX_WATCHERS];
     // One bit is set for each non-NULL entry in func_watchers

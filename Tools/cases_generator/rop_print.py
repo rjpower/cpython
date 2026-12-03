@@ -497,6 +497,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         return [f"lower {d.target} {d.op} family {d.family}{tail};"]
     if isinstance(d, EngineRule):
         on = f"on {d.selector}" + (" operands_only" if d.operands_only else "")
+        if d.constant is not None:
+            on += " true" if d.constant else " false"
         return [f"rule {d.name} in {d.pass_name} {on} c {d.symbol};"]
     if isinstance(d, RewriteRule):
         lines = [f"rule {d.name} in {d.pass_name}", f"  {_term(d.pattern)}"]

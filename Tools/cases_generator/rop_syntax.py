@@ -864,7 +864,7 @@ class Parser:
 
     def rule(self) -> RewriteRule | EngineRule:
         """`rule NAME in PASS PATTERN [when COND and ...] => RESULT;` or
-        `rule NAME in PASS on SELECTOR [operands_only] c SYMBOL;`"""
+        `rule NAME in PASS on SELECTOR [operands_only] [true|false] c SYMBOL;`"""
         start = self.take()
         name = self.ident("a rule name")
         self.where = name.text
@@ -873,10 +873,14 @@ class Parser:
         if self.accept("on"):
             selector = self.qname().text
             operands_only = self.accept("operands_only") is not None
+            constant = None
+            if self.peek("true") or self.peek("false"):
+                constant = self.take().text == "true"
             self.expect("c")
             symbol = self.ident("a C symbol").text
             self.expect(";")
-            return EngineRule(name.text, pass_name, selector, operands_only, symbol, start.span)
+            return EngineRule(name.text, pass_name, selector, operands_only, symbol, start.span,
+                              constant)
         pattern = self.pattern_term()
         if not isinstance(pattern, PatternApp):
             raise self.error("a rule's pattern is an op applied to operands", self.tok)

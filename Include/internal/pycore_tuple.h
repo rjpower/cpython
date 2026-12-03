@@ -57,6 +57,7 @@ PyAPI_FUNC(PyObject *) _PyTuple_FromPairTakeValue(PyValue, PyValue);
  * the export, because the evaluator's leaf table calls them. */
 PyAPI_FUNC(PyValue) _PyRop_TupleAlloc(Py_ssize_t n);
 PyAPI_FUNC(void) _PyRop_TupleTrack(PyTupleObject *tuple);
+PyAPI_FUNC(void) _PyRop_RefillPair(PyValue pair, PyValue index, PyValue item);
 
 extern _PyValueIndexPair _PyTuple_IterValue(PyObject *, Py_ssize_t);
 

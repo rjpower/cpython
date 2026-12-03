@@ -356,7 +356,9 @@ offset, removes the allocation, the stores and the link writer, and
 replaces the close by a close of each stored owner that is not uncounted,
 where the object's close stood.  The refcount pass then cancels those
 closes against the dups of the loads.  `for i, x in enumerate(a_list)`
-builds no pair this way: the macro `obj.EnumerateListStep` allocates it,
+builds no pair this way: the macro `obj.EnumerateListStep` allocates it
+(the interpreter refills the enumerate's own pair when nothing else holds it;
+the rule `no_pair_recycling` makes `obj.PairIdle` false in a trace),
 `py.Unpack.Tuple` reads its two items and closes it.
 
 `_PyTraceVirtual` (`pycore_trace_pass.h`) is the pass's record of such an

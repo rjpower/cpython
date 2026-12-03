@@ -462,19 +462,43 @@ macro obj.ExactListIterObject(%o: Obj<Object>)
   cf.Exit %exact
 }
 
+// Whether the pair is held by its owner alone: a reference count of 1.  The
+// enumerate hands out its pair only then, so no other holder sees it refilled.
+extern obj.PairIdle(%t: Obj<Object>)
+  -> Bool
+  effects(reads)
+  c _PyRop_PairIdle as bool
+  evidence(
+    review: "enumobject.c enum_next_value: _PyObject_IsUniquelyReferenced of en_result.",
+    contract: "Reads the reference count: no memory, no failure.");
+
+// A pair that only its owner held, given new items: the old items close, and
+// the hash and the collector's links are reset (_PyTuple_Recycle)
+extern obj.RefillPair(%t: O, %index: O, %item: O)
+  -> Unit
+  effects(writes(Tuple.items, GcLinks.*), releases)
+  borrows(t)
+  c _PyRop_RefillPair as unit
+  evidence(
+    review: "tupleobject.c _PyRop_RefillPair: enum_next_value's recycling of en_result.",
+    contract: "The pair is borrowed, and the caller holds a count of it, so nothing else does."
+              "index and item move into it; the old items close, which may run a finalizer. No"
+              "failure.");
+
 // The step of an exact enumerate over an exact list iterator, the loop of
-// `for i, x in enumerate(a_list)`: the list iterator's step and a new
+// `for i, x in enumerate(a_list)`: the list iterator's step and an
 // (index, item) pair.  other() leaves what is not this step to
 // obj.SlotStep, which also ends the loop: an exhausted list iterator, a
 // count past int51 or PY_SSIZE_T_MAX.  It writes the two counts only when it
-// gives the pair, after its one failure, the allocation.  The enumerate's own
-// recycled pair is not used: a trace that unpacks the pair at once needs no
-// tuple (Python/trace_sink.c), and the interpreter makes one as the list
-// iterator would.
+// gives the pair, after its one failure, the allocation.  The pair is the
+// enumerate's own, refilled in place, when nothing else holds it, as the
+// iterator of the C step recycled it; otherwise a new one.  A trace never
+// recycles (obj.PairIdle is false there, rules.rop): it builds the pair, and
+// allocation sinking (Python/trace_sink.c) removes it when the loop unpacks
+// the pair at once.
 macro obj.EnumerateListStep(%it: B)
   cases(item(%pair: O), cold other())
-  effects(reads(Object.type, Enumerate.index, Enumerate.sit, ListIter.seq, ListIter.index, List.size,
-      List.items), writes(Enumerate.index, ListIter.index, GcLinks.*), allocates)
+  effects(reads, writes(Enumerate.index, ListIter.index, Tuple.items, GcLinks.*), allocates, releases)
   feedback()
   requires(obj.IsExact(it, enumerate))
 gil {
@@ -498,6 +522,23 @@ gil {
   %outside_inline = val.IntOutsideInline %n : Bool
   cf.Branch %outside_inline -> cold ^Other, ^Step
 ^Step:
+  %held = obj.LoadField %e, Enumerate.result : Obj<Object>
+  %idle = obj.PairIdle %held : Bool
+  cf.Branch %idle -> ^Refill, ^Build
+^Refill:
+  %rword = obj.LoadField %seq, List.items[%i] : B
+  %rx = own.Dup %rword : O
+  %rj = arith.Add %i, 1 : Size
+  obj.StoreField %li, ListIter.index, %rj : Unit
+  %rm = arith.Add %n, 1 : I64
+  obj.StoreField %e, Enumerate.index, %rm : Unit
+  %rindex = val.FromInlineInt %n : O
+  %pair = obj.LoadField %e, Enumerate.result : Obj<Object>
+  %pword = val.FromObject %pair : B
+  %given = own.Dup %pword : O
+  obj.RefillPair %given, %rindex, %rx : Unit
+  cf.Exit item(%given)
+^Build:
   %t = obj.Allocate Tuple, 2 : O
   %tv = obj.As %t, Tuple : Obj<Tuple>
   %word = obj.LoadField %seq, List.items[%i] : B

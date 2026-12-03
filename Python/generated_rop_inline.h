@@ -134,6 +134,10 @@ static_assert(sizeof(((enumobject *)0)->en_sit) == sizeof(PyObject *),
               "layout Enumerate.sit: enumobject.en_sit is not the size of PyObject *");
 static_assert(_Generic(((enumobject *)0)->en_sit, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Enumerate.sit: enumobject.en_sit is not PyObject *");
+static_assert(sizeof(((enumobject *)0)->en_result) == sizeof(PyObject *),
+              "layout Enumerate.result: enumobject.en_result is not the size of PyObject *");
+static_assert(_Generic(((enumobject *)0)->en_result, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout Enumerate.result: enumobject.en_result is not PyObject *");
 static_assert(sizeof(((_PyTupleIterObject *)0)->it_seq) == sizeof(PyTupleObject *),
               "layout TupleIter.seq: _PyTupleIterObject.it_seq is not the size of PyTupleObject *");
 static_assert(_Generic(((_PyTupleIterObject *)0)->it_seq, PyTupleObject *: 1, const PyTupleObject *: 1, default: 0),
@@ -875,6 +879,10 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IndexedStep), _PyS
               "extern obj.IndexedStep: _PyRop_IndexedStep has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SlotStep), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow)),
               "extern obj.SlotStep: _PyRop_SlotStep has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PairIdle), bool (*)(const PyObject *)),
+              "extern obj.PairIdle: _PyRop_PairIdle has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RefillPair), void (*)(PyValue, PyValue, PyValue)),
+              "extern obj.RefillPair: _PyRop_RefillPair has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ValidateGenMethod), bool (*)(PyValueBorrow)),
               "extern obj.ValidateGenMethod: _PyRop_ValidateGenMethod has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NewIterGenerator), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow)),

@@ -1688,45 +1688,148 @@ _PyRop_Bind_builtins_len(PyValueBorrow x, PyValue *out)
 static inline int
 _PyRop_Bind_builtins_isinstance(PyValueBorrow x, PyValueBorrow c, PyValue *out)
 {
-    bool exact_type2_is_object;
-    PyObject * exact_type2_o;
-    const PyTypeObject * exact_type2_of_v;
-    const PyTypeObject * exact_type2_of;
-    bool exact_type2_exact;
-    bool c_admitted;
+    bool exact_type4_is_object;
+    PyObject * exact_type4_o;
+    const PyTypeObject * exact_type4_of_v;
+    const PyTypeObject * exact_type4_of;
+    bool exact_type4_exact;
+    bool isinstance1_exact_type;
+    bool isinstance1_same_type;
+    bool isinstance1_is_object;
+    PyObject * isinstance1_o;
+    const PyTypeObject * is_type3_type;
+    uint64_t is_type3_flags;
+    uint64_t is_type3_type_subclass_flag;
+    uint64_t is_type3_subclass;
+    bool is_type3_is_type;
+    bool isinstance1_is_type;
+    bool exact_tuple2_is_object;
+    PyObject * exact_tuple2_o;
+    const PyTypeObject * exact_tuple2_type;
+    const PyTypeObject * exact_tuple2_of;
+    bool exact_tuple2_exact;
+    bool isinstance1_exact_tuple;
+    const PyTupleObject * isinstance1_tv;
+    bool isinstance1_all_plain;
+    bool isinstance1_any;
+    const PyTypeObject * isinstance1_meta;
+    bool isinstance1_plain_meta;
+    const PyTypeObject * isinstance1_pt;
+    const PyTypeObject * isinstance1_et;
     const PyTypeObject * isinstance1_ct;
     bool isinstance1_sub;
     bool isinstance1_plain;
     bool r0;
     PyValue z0;
     PyValue z;
-    goto L_exact_type2_entry;
-    L_exact_type2_entry:
-    exact_type2_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(c));
-    if (exact_type2_is_object) {
-        goto L_exact_type2_Object;
-    }
-    goto L_exact_type2_No;
-    L_exact_type2_No:
-    c_admitted = false;
-    goto L_exact_type2_rest;
-    L_exact_type2_Object:
-    exact_type2_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(c));
-    exact_type2_of_v = ((PyObject *)(exact_type2_o))->ob_type;
-    exact_type2_of = (&PyType_Type);
-    exact_type2_exact = (exact_type2_of_v == exact_type2_of);
-    c_admitted = exact_type2_exact;
-    goto L_exact_type2_rest;
-    L_exact_type2_rest:
-    (void)c_admitted;
-    if (c_admitted) {
-        goto L_Admitted_c;
-    }
-    goto L_Refused;
-    L_Admitted_c:
     goto L_isinstance1_entry;
     L_isinstance1_entry:
-    isinstance1_ct = ((PyTypeObject *)(PyValue_AsKnownObjectBorrow(c)));
+    goto L_exact_type4_entry;
+    L_exact_type4_entry:
+    exact_type4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(c));
+    if (exact_type4_is_object) {
+        goto L_exact_type4_Object;
+    }
+    goto L_exact_type4_No;
+    L_exact_type4_No:
+    isinstance1_exact_type = false;
+    goto L_exact_type4_rest;
+    L_exact_type4_Object:
+    exact_type4_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(c));
+    exact_type4_of_v = ((PyObject *)(exact_type4_o))->ob_type;
+    exact_type4_of = (&PyType_Type);
+    exact_type4_exact = (exact_type4_of_v == exact_type4_of);
+    isinstance1_exact_type = exact_type4_exact;
+    goto L_exact_type4_rest;
+    L_exact_type4_rest:
+    (void)isinstance1_exact_type;
+    if (Py_UNLIKELY(!(isinstance1_exact_type))) {
+        goto L_isinstance1_Other;
+    }
+    goto L_isinstance1_Exact;
+    L_isinstance1_Other:
+    isinstance1_same_type = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.IsTypeOf", _PyRop_IsTypeOf(x, c));
+    if (isinstance1_same_type) {
+        goto L_isinstance1_True;
+    }
+    goto L_isinstance1_Another;
+    L_isinstance1_Another:
+    isinstance1_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(c));
+    if (isinstance1_is_object) {
+        goto L_isinstance1_Object;
+    }
+    goto L_isinstance1_Refused;
+    L_isinstance1_Object:
+    isinstance1_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(c));
+    goto L_is_type3_entry;
+    L_is_type3_entry:
+    is_type3_type = ((PyObject *)(isinstance1_o))->ob_type;
+    is_type3_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type3_type))->tp_flags);
+    is_type3_type_subclass_flag = ((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS));
+    is_type3_subclass = ((uint64_t)(is_type3_flags) & (uint64_t)(is_type3_type_subclass_flag));
+    is_type3_is_type = (is_type3_subclass != 0);
+    isinstance1_is_type = is_type3_is_type;
+    goto L_is_type3_rest;
+    L_is_type3_rest:
+    (void)isinstance1_is_type;
+    if (isinstance1_is_type) {
+        goto L_isinstance1_Meta;
+    }
+    goto L_isinstance1_NotType;
+    L_isinstance1_NotType:
+    goto L_exact_tuple2_entry;
+    L_exact_tuple2_entry:
+    exact_tuple2_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(c));
+    if (exact_tuple2_is_object) {
+        goto L_exact_tuple2_Object;
+    }
+    goto L_exact_tuple2_No;
+    L_exact_tuple2_No:
+    isinstance1_exact_tuple = false;
+    goto L_exact_tuple2_rest;
+    L_exact_tuple2_Object:
+    exact_tuple2_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(c));
+    exact_tuple2_type = ((PyObject *)(exact_tuple2_o))->ob_type;
+    exact_tuple2_of = (&PyTuple_Type);
+    exact_tuple2_exact = (exact_tuple2_type == exact_tuple2_of);
+    isinstance1_exact_tuple = exact_tuple2_exact;
+    goto L_exact_tuple2_rest;
+    L_exact_tuple2_rest:
+    (void)isinstance1_exact_tuple;
+    if (isinstance1_exact_tuple) {
+        goto L_isinstance1_Classes;
+    }
+    goto L_isinstance1_Refused;
+    L_isinstance1_Classes:
+    isinstance1_tv = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(c)));
+    isinstance1_all_plain = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.PlainClasses", _PyRop_PlainClasses(isinstance1_tv));
+    if (isinstance1_all_plain) {
+        goto L_isinstance1_Any;
+    }
+    goto L_isinstance1_Refused;
+    L_isinstance1_Any:
+    isinstance1_any = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.IsInstanceOfAny", _PyRop_IsInstanceOfAny(x, isinstance1_tv));
+    if (Py_UNLIKELY(!(isinstance1_any))) {
+        goto L_isinstance1_NotSub;
+    }
+    goto L_isinstance1_True;
+    L_isinstance1_Meta:
+    isinstance1_meta = ((PyObject *)(isinstance1_o))->ob_type;
+    isinstance1_plain_meta = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.PlainMetaclass", _PyRop_PlainMetaclass(isinstance1_meta));
+    if (isinstance1_plain_meta) {
+        goto L_isinstance1_Plain;
+    }
+    goto L_isinstance1_Refused;
+    L_isinstance1_Plain:
+    isinstance1_pt = ((PyTypeObject *)(isinstance1_o));
+    isinstance1_ct = isinstance1_pt;
+    goto L_isinstance1_Class;
+    L_isinstance1_Exact:
+    isinstance1_et = ((PyTypeObject *)(PyValue_AsKnownObjectBorrow(c)));
+    isinstance1_ct = isinstance1_et;
+    goto L_isinstance1_Class;
+    L_isinstance1_Class:
+    (void)isinstance1_ct;
     isinstance1_sub = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "builtins.IsInstanceOf", _PyRop_IsInstanceOfType(x, isinstance1_ct));
     if (Py_UNLIKELY(!(isinstance1_sub))) {
         goto L_isinstance1_NotSub;

@@ -8652,6 +8652,28 @@ _PyType_HasObjectClass(PyTypeObject *tp)
 }
 
 
+/* Whether isinstance(x, cls) for a class whose metaclass is meta is
+   type.__instancecheck__: meta's __instancecheck__ is type's own, by the type
+   cache alone.  A metaclass with no cache entry answers no; the caller then
+   makes the full lookup, which fills the cache. */
+int
+_PyType_HasPlainInstanceCheck(PyTypeObject *meta)
+{
+    if (meta == &PyType_Type) {
+        return 1;
+    }
+    PyValueBorrow descr;
+    if (_PyTypeCache_Lookup(meta, &_Py_ID(__instancecheck__), &descr) == 0
+        || !PyValue_IsObject(descr)) {
+        return 0;
+    }
+    PyObject *descr_obj = PyValue_AsKnownObjectBorrow(descr);
+    return Py_IS_TYPE(descr_obj, &PyMethodDescr_Type)
+           && ((PyMethodDescrObject *)descr_obj)->d_method->ml_meth
+              == _PyCFunction_CAST(type___instancecheck__);
+}
+
+
 /* Stuff to implement __reduce_ex__ for pickle protocols >= 2.
    We fall back to helpers in copyreg for:
    - pickle protocols < 2

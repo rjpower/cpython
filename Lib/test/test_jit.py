@@ -93,6 +93,34 @@ class TestSwitches(unittest.TestCase):
                     __isolated=False)
                 self.assertIn(b"PYTHON_JIT_WARMUP", err)
 
+    @unittest.skipUnless(AVAILABLE, "the JIT is not available")
+    def test_code_budget_variable(self):
+        # Once the copies pass the budget, the warm-up is at least the over
+        # value; the budget 0 is no budget
+        src = """
+            import _testinternalcapi as c
+            def hot(): return 1
+            for i in range(10):
+                hot()
+            print(c.set_jit_warmup(7))
+        """
+        env = {"PYTHON_JIT_WARMUP": "2", "PYTHON_JIT_WARMUP_OVER": "5000"}
+        self.assertEqual(
+            run(src, "jit=on", env=dict(env, PYTHON_JIT_CODE_BUDGET="1")).split(),
+            ["5000"])
+        self.assertEqual(
+            run(src, "jit=on", env=dict(env, PYTHON_JIT_CODE_BUDGET="0")).split(),
+            ["2"])
+        for name, value in (("PYTHON_JIT_WARMUP_OVER", "0"),
+                            ("PYTHON_JIT_WARMUP_OVER", "x"),
+                            ("PYTHON_JIT_CODE_BUDGET", "-1"),
+                            ("PYTHON_JIT_CODE_BUDGET", "12x")):
+            with self.subTest(name=name, value=value):
+                rc, _, err = script_helper.assert_python_failure(
+                    "-c", "pass", PYTHON_JIT="on", __isolated=False,
+                    **{name: value})
+                self.assertIn(name.encode(), err)
+
     def test_isolated_ignores_variable(self):
         out = script_helper.assert_python_ok(
             "-I", "-c", "import sys; print(sys._jit.is_enabled())",
@@ -483,11 +511,11 @@ class TestCompiled(JitTestCase):
             def hot(): return 2
             def loop():
                 s = 0
-                for i in range(100):
+                for i in range(3000):
                     s += i
                 return s
             once()
-            for i in range(100):
+            for i in range(3000):
                 hot()
             loop()
             print(t.jit_unit(once.__code__) is None,
@@ -514,7 +542,7 @@ class TestCompiled(JitTestCase):
                   after["compiles"] > before["compiles"],
                   after["words"] > before["words"])
         """, "jit=on")
-        self.assertEqual(out.split(), ["32", "True", "True", "True", "True"])
+        self.assertEqual(out.split(), ["1024", "True", "True", "True", "True"])
 
     def test_perf_map(self):
         if not sys.platform.startswith("linux"):

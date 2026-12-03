@@ -425,6 +425,41 @@ extern obj.SlotStep(%t: Thread, %f: Frame, %it: B)
     review: "FI. _PyForIter_VirtualIteratorNextInline, the value-slot branch.",
     contract: "item: a new owner of the item; end: the completion value; err: set.");
 
+// An exact dict item iterator
+macro obj.ExactDictItemIter(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(v, dict_itemiterator)) decides
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject dict_itemiterator : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
+// The step of an exact dict item iterator, the loop of `for k, v in
+// d.items()`: the (key, value) pair.  The pair is the iterator's own,
+// refilled in place when nothing else holds it, as the iterator of the C step
+// recycled it; otherwise a new one.  The end is the completion value.
+extern obj.DictItemsStep(%it: B)
+  cases(item(%pair: O), end(%v: O), err(%e: Err))
+  effects(allocates, runs_python, raises)
+  c _PyRop_DictItemsStep as status_value
+  evidence(
+    review: "dictobject.c dictiter_next_value: the item kind of the forward iterator, as the"
+            "iterator's value slot steps it, without the slot call.",
+    contract: "item: a new owner of the pair. end: the completion value, None. err: set, a"
+              "changed dict or a failed allocation. Refilling the pair closes its old items,"
+              "which may run a finalizer.");
+
 // An exact enumerate (the type's own object, with en_sit)
 macro obj.ExactEnumerate(%v: B)
   -> Bool
@@ -678,7 +713,10 @@ macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
   cf.Branch %exact_range_iter -> ^PickRange, ^TryGen
 ^TryGen:
   %exact_generator_iter = obj.ExactGeneratorIter %r : Bool
-  cf.Branch %exact_generator_iter -> ^PickGen, ^TrySlot
+  cf.Branch %exact_generator_iter -> ^PickGen, ^TryItems
+^TryItems:
+  %exact_dict_items = obj.ExactDictItemIter %r : Bool
+  cf.Branch %exact_dict_items -> ^PickItems, ^TrySlot
 ^TrySlot:
   %has_iternext_value = obj.HasIternextValue %r : Bool
   cf.Branch %has_iternext_value -> ^PickSlot, ^Backoff
@@ -697,6 +735,9 @@ macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
 ^PickGen:
   %c_gen = fb.Candidate py.ForIter.Gen : Candidate<Iter>
   fb.Install %site, %f, %c_gen -> cold changed ^Changed, same ^Run, blocked ^Run
+^PickItems:
+  %c_items = fb.Candidate py.ForIter.DictItems : Candidate<Iter>
+  fb.Install %site, %f, %c_items -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickSlot:
   %c_slot = fb.Candidate py.ForIter.Slot : Candidate<Iter>
   fb.Install %site, %f, %c_slot -> cold changed ^Changed, same ^Run, blocked ^Run
@@ -970,6 +1011,30 @@ arm py.ForIter.Complete completion(py.ForIter.Entered) split
   own.CloseCompletedReceiver %rcv : Unit
   frame.Publish {} retire [spent pair.cursor, owned %v] at py.ForIter.Exhausted
   cf.Exit branch(%done)
+}
+
+// An exact dict item iterator, and a vacant cursor
+arm py.ForIter.DictItems split
+  effects(reads, writes, allocates, runs_python, raises, releases on (item))
+  feedback()
+  exits(next, branch, miss, raise)
+{
+^entry:
+  %pair_cursor_v = frame.Use pair.cursor : B
+  %cursor_is_vacant = val.CursorIsVacant %pair_cursor_v : Bool
+  cf.Check %cursor_is_vacant
+  %a0 = frame.Use pair.receiver : B
+  %exact_dict_items = obj.ExactDictItemIter %a0 : Bool
+  cf.Check %exact_dict_items
+  obj.DictItemsStep %a0 -> item ^Item, end ^Exhausted, cold err ^Failed
+^Item(%iv: O):
+  frame.Publish {item = %iv} retire [old item] at py.ForIter.Advanced
+  cf.Exit next
+^Exhausted(%ev: O):
+  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
+  cf.Exit branch(%done)
+^Failed(%e: Err):
+  cf.Raise py.ForIter.Failed, %e
 }
 
 // A receiver with the iternext value slot, and a vacant cursor

@@ -39,6 +39,27 @@ mode_named(const char *value)
     return -1;
 }
 
+/* The integer in the environment variable name, in lo..hi: 1 if it is set
+ * and valid (stored in *value), 0 if it is not set, -1 if it is invalid */
+static int
+env_number(const PyConfig *config, const char *name, uint64_t lo, uint64_t hi,
+           uint64_t *value)
+{
+    const char *text = _Py_GetEnv(config->use_environment, name);
+    if (text == NULL) {
+        return 0;
+    }
+    char *end = NULL;
+    errno = 0;
+    unsigned long long n = isdigit((unsigned char)text[0])
+                           ? strtoull(text, &end, 10) : 0;
+    if (end == NULL || *end != '\0' || errno != 0 || n < lo || n > hi) {
+        return -1;
+    }
+    *value = n;
+    return 1;
+}
+
 PyStatus
 _PyJit_InitInterpreter(PyInterpreterState *interp)
 {
@@ -74,20 +95,33 @@ _PyJit_InitInterpreter(PyInterpreterState *interp)
     interp->ceval.jit_warmup = mode == _PyJIT_ALWAYS ? 1 : _PyJIT_WARMUP;
     interp->ceval.jit_max_deopts = mode == _PyJIT_ALWAYS
         ? _PyJIT_MAX_COMPILES : _PyJIT_MAX_DEOPTS_ON;
-    /* PYTHON_JIT_WARMUP=N: the warm-up events before a code compiles under
-     * on, from startup (always compiles at the first event) */
-    const char *warmup = _Py_GetEnv(config->use_environment, "PYTHON_JIT_WARMUP");
-    if (warmup != NULL) {
-        char *end = NULL;
-        errno = 0;
-        unsigned long n = isdigit((unsigned char)warmup[0])
-                          ? strtoul(warmup, &end, 10) : 0;
-        if (end == NULL || *end != '\0' || errno != 0 || n == 0 || n > UINT32_MAX) {
-            return _PyStatus_ERR("PYTHON_JIT_WARMUP: expected an integer in 1..2**32-1");
-        }
-        if (mode == _PyJIT_ON) {
-            interp->ceval.jit_warmup = (uint32_t)n;
-        }
+    interp->ceval.jit_warmup_over = _PyJIT_WARMUP_OVER;
+    interp->ceval.jit_code_budget = mode == _PyJIT_ON ? _PyJIT_CODE_BUDGET : UINT64_MAX;
+    /* Measurement knobs, honoured under on: PYTHON_JIT_WARMUP=N, the
+     * warm-up events before a code compiles; PYTHON_JIT_WARMUP_OVER=N, the
+     * warm-up once the copies pass PYTHON_JIT_CODE_BUDGET=N bytes (0: no
+     * budget) */
+    uint64_t value;
+    int rc = env_number(config, "PYTHON_JIT_WARMUP", 1, UINT32_MAX, &value);
+    if (rc < 0) {
+        return _PyStatus_ERR("PYTHON_JIT_WARMUP: expected an integer in 1..2**32-1");
+    }
+    if (rc > 0 && mode == _PyJIT_ON) {
+        interp->ceval.jit_warmup = (uint32_t)value;
+    }
+    rc = env_number(config, "PYTHON_JIT_WARMUP_OVER", 1, UINT32_MAX, &value);
+    if (rc < 0) {
+        return _PyStatus_ERR("PYTHON_JIT_WARMUP_OVER: expected an integer in 1..2**32-1");
+    }
+    if (rc > 0) {
+        interp->ceval.jit_warmup_over = (uint32_t)value;
+    }
+    rc = env_number(config, "PYTHON_JIT_CODE_BUDGET", 0, UINT64_MAX, &value);
+    if (rc < 0) {
+        return _PyStatus_ERR("PYTHON_JIT_CODE_BUDGET: expected an integer in 0..2**64-1");
+    }
+    if (rc > 0 && mode == _PyJIT_ON) {
+        interp->ceval.jit_code_budget = value == 0 ? UINT64_MAX : value;
     }
     return _PyStatus_OK();
 }
@@ -962,6 +996,14 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     }
     interp->ceval.jit_hot_bytes += unit->hot_bytes;
     interp->ceval.jit_cold_bytes += unit->cold_bytes;
+    /* A process that has compiled its budget compiles only very hot code
+     * from now on */
+    if (interp->ceval.jit_hot_bytes + interp->ceval.jit_cold_bytes >
+        interp->ceval.jit_code_budget)
+    {
+        interp->ceval.jit_warmup = Py_MAX(interp->ceval.jit_warmup,
+                                          interp->ceval.jit_warmup_over);
+    }
     interp->ceval.jit_plt_holes += c.via_plt;
     _PyJitUnit *old = exec->jit_unit;
     exec->jit_unit = unit;

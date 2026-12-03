@@ -1010,6 +1010,56 @@ _PyRop_HasObjectClass(PyValueBorrow x)
     return _PyType_HasObjectClass(PyValue_TYPE(x));
 }
 
+/* isinstance's other classes: one whose metaclass keeps type's
+ * __instancecheck__, and a tuple of them */
+static inline bool
+_PyRop_IsTypeOf(PyValueBorrow x, PyValueBorrow c)
+{
+    return PyValue_IsObject(c)
+           && (PyObject *)PyValue_TYPE(x) == PyValue_AsKnownObjectBorrow(c);
+}
+
+static inline bool
+_PyRop_PlainMetaclass(const PyTypeObject *meta)
+{
+    return _PyType_HasPlainInstanceCheck((PyTypeObject *)meta);
+}
+
+static inline bool
+_PyRop_PlainClass(PyValueBorrow c)
+{
+    if (!PyValue_IsObject(c)) {
+        return false;
+    }
+    PyObject *o = PyValue_AsKnownObjectBorrow(c);
+    return PyType_Check(o) && _PyType_HasPlainInstanceCheck(Py_TYPE(o));
+}
+
+static inline bool
+_PyRop_PlainClasses(const PyTupleObject *t)
+{
+    for (Py_ssize_t i = 0; i < Py_SIZE(t); i++) {
+        if (!_PyRop_PlainClass(PyValue_Borrow(_PyTuple_ITEMS(t)[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static inline bool
+_PyRop_IsInstanceOfAny(PyValueBorrow x, const PyTupleObject *t)
+{
+    PyTypeObject *type = PyValue_TYPE(x);
+    for (Py_ssize_t i = 0; i < Py_SIZE(t); i++) {
+        PyTypeObject *cls = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
+            PyValue_Borrow(_PyTuple_ITEMS(t)[i]));
+        if (type == cls || PyType_IsSubtype(type, cls)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static inline bool
 _PyRop_BothInlineFloat(PyValueBorrow a, PyValueBorrow b)
 {

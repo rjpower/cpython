@@ -557,6 +557,14 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IsInstanceOfType),
               "extern builtins.IsInstanceOf: _PyRop_IsInstanceOfType has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_HasObjectClass), bool (*)(PyValueBorrow)),
               "extern builtins.HasObjectClass: _PyRop_HasObjectClass has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IsTypeOf), bool (*)(PyValueBorrow, PyValueBorrow)),
+              "extern builtins.IsTypeOf: _PyRop_IsTypeOf has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PlainMetaclass), bool (*)(const PyTypeObject *)),
+              "extern builtins.PlainMetaclass: _PyRop_PlainMetaclass has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PlainClasses), bool (*)(const PyTupleObject *)),
+              "extern builtins.PlainClasses: _PyRop_PlainClasses has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IsInstanceOfAny), bool (*)(PyValueBorrow, const PyTupleObject *)),
+              "extern builtins.IsInstanceOfAny: _PyRop_IsInstanceOfAny has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_AddCheckedScaled), bool (*)(int64_t, int64_t, int64_t *)),
               "extern arith.AddChecked: _PyValue_AddCheckedScaled has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_BoxInt64), PyValue (*)(int64_t)),
@@ -907,6 +915,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IndexedStep), _PyS
               "extern obj.IndexedStep: _PyRop_IndexedStep has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SlotStep), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow)),
               "extern obj.SlotStep: _PyRop_SlotStep has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictItemsStep), _PyStatusValue (*)(PyValueBorrow)),
+              "extern obj.DictItemsStep: _PyRop_DictItemsStep has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PairIdle), bool (*)(const PyObject *)),
               "extern obj.PairIdle: _PyRop_PairIdle has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_RefillPair), void (*)(PyValue, PyValue, PyValue)),

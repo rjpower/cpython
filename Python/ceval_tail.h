@@ -106,8 +106,19 @@ typedef PyValue (Py_IR_TAIL_CC *_PyIRTailFn)(Py_IR_TAIL_PARAMS);
 #else
 #  define IR_TAIL_NO_REORDER
 #endif
+/* An arm that passes the address of a local (an out parameter of a row) would
+ * get a stack-protector canary where the compiler defaults to
+ * -fstack-protector-strong: five instructions on every run of the word, since
+ * each word is a function.  The arms take no input from outside the
+ * interpreter's own words, so they go without. */
+#if defined(__has_attribute) && __has_attribute(no_stack_protector)
+#  define IR_TAIL_NO_PROTECTOR no_stack_protector
+#else
+#  define IR_TAIL_NO_PROTECTOR
+#endif
 #define IR_TAIL_HEAD(FN) \
-    static Py_NO_INLINE __attribute__((section(IR_TAIL_SECTION), IR_TAIL_NO_REORDER)) \
+    static Py_NO_INLINE \
+    __attribute__((section(IR_TAIL_SECTION), IR_TAIL_NO_REORDER, IR_TAIL_NO_PROTECTOR)) \
     Py_IR_TAIL_CC PyValue FN(Py_IR_TAIL_PARAMS)
 #define IR_TAIL_FN(NAME) IR_TAIL_HEAD(IR_TAIL_ID(NAME))
 

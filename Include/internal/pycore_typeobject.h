@@ -139,6 +139,9 @@ PyAPI_FUNC(int) _PyType_TryLookupValueNoAlloc(
 /* Whether obj.__class__ is Py_TYPE(obj) for an instance of the type, by the
    type cache alone (typeobject.c). */
 PyAPI_FUNC(int) _PyType_HasObjectClass(PyTypeObject *);
+/* Whether a class of this metaclass is tested by type.__instancecheck__ (the
+   metaclass's own is type's), by the type cache alone (typeobject.c). */
+PyAPI_FUNC(int) _PyType_HasPlainInstanceCheck(PyTypeObject *);
 // Visit what a static type refers to; for the tracing verifier.
 extern int _PyType_TraverseStatic(PyTypeObject *, visitproc, void *);
 

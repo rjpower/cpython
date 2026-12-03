@@ -500,7 +500,7 @@ class SettledCaseTests(unittest.TestCase):
         self.assertIsNotNone(out["trace"], out["why"])
         body = "\n".join(loop_body(out["trace"]))
         self.assertIn("frame.Allocate", body)
-        self.assertIn("own.RetireFrameEmpty", body)
+        self.assertIn("own.RetireFixed", body)
         self.assertNotIn("call.Native", body)
 
     def test_callee_refused_inside_runs_residually(self):
@@ -1102,7 +1102,7 @@ class ReentryClassTests(unittest.TestCase):
         self.assertIsNotNone(out["trace"], out["why"])
         self.assertEqual(set(flushes(out["trace"])), {2}, out["trace"])
         full = out["full"].splitlines()
-        retire = next(i for i, ins in enumerate(full) if "own.RetireFrameEmpty" in ins)
+        retire = next(i for i, ins in enumerate(full) if "own.RetireFixed" in ins)
         flush = max(i for i in range(retire) if "trace.Flush" in full[i])
         self.assertIn("trace.Flush #2 [", full[flush])
         after = "\n".join(full[retire:retire + 8])

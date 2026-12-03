@@ -207,6 +207,7 @@ typedef struct _PyRegCfg {
     int nlocalsplus;
     int virtual_kwargs;     // compiler-proven immutable, uncaptured kwargs local
     int generator;          // a return leaves a generator's frame
+    int namespace_locals;   // not CO_OPTIMIZED: the frame may keep a locals namespace
     int nvregs;             // registers allocated, fresh included
     _PyRegOp *ops;
     int nops;

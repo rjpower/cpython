@@ -443,7 +443,7 @@ def required_inits(layouts: Layouts, layout: str) -> list[str]:
 # C binding
 
 SCALAR_CTYPE = {
-    Scalar.Bool: "bool", Scalar.U8: "uint8_t", Scalar.U16: "uint16_t",
+    Scalar.Bool: "bool", Scalar.U8: "uint8_t", Scalar.U12: "uint16_t", Scalar.U16: "uint16_t",
     Scalar.U32: "uint32_t", Scalar.U64: "uint64_t", Scalar.I8: "int8_t", Scalar.I32: "int32_t",
     Scalar.I64: "int64_t", Scalar.F64: "double", Scalar.Size: "Py_ssize_t",
 }

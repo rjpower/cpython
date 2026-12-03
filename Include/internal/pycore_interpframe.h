@@ -1033,12 +1033,19 @@ _PyRop_frame_InitImage(_PyInterpreterFrame *frame)
 
 /* A frame of exec's code that C pushed under previous and enters past its
  * Start word (the C entry and the binders), whole: the push's part, the
- * locals (moved in) and the image.  The evaluator's entry compares its
- * depth with the recursion limit (IR_START_FRAME). */
+ * locals (moved in) and the image.  Optimized code never reads a locals
+ * namespace (exec() of a function's code may pass one), so its frame keeps
+ * none, which its return's fixed retire relies on (_PyRop_RetireFixed).
+ * The evaluator's entry compares its depth with the recursion limit
+ * (IR_START_FRAME). */
 static inline Py_ALWAYS_INLINE void
 _PyFrame_InitEntry(_PyInterpreterFrame *frame, _PyInterpreterFrame *previous,
                    PyValue func, PyObject *locals, const _PyCodeExec *exec)
 {
+    if (locals != NULL && (exec->code->co_flags & CO_OPTIMIZED)) {
+        Py_DECREF(locals);
+        locals = NULL;
+    }
     _PyFrame_InitPushed(frame, previous, func, exec);
     frame->f_locals = locals;
     frame->instr_ptr = exec->words + _PyIR_StartWords(exec->words);

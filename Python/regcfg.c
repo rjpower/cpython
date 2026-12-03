@@ -2522,7 +2522,9 @@ rule_yield_value(_PyRegTr *t, const _PyRegOp *src)
  * whether a scratch slot may still own a value select the arm: a return
  * that finds only its value on the stack leaves none, since each op
  * retires the inputs it takes and the unwinder the stack above a
- * handler's depth. */
+ * handler's depth.  A frame of code that keeps a locals namespace takes the
+ * general retire (live_scratch admits a vacant scratch), so the fixed
+ * retire of Return.Empty never meets f_locals. */
 static int
 rule_return_value(_PyRegTr *t, const _PyRegOp *src)
 {
@@ -2532,7 +2534,8 @@ rule_return_value(_PyRegTr *t, const _PyRegOp *src)
     int cfg_op = _PyRop_SelectReturn(
         t->cfg->generator ? ROP_SELECT_GENERATOR_FRAME
                           : ROP_SELECT_THREAD_FRAME,
-        t->sp == 1 ? ROP_SELECT_VACANT_SCRATCH : ROP_SELECT_LIVE_SCRATCH);
+        t->sp == 1 && !t->cfg->namespace_locals ? ROP_SELECT_VACANT_SCRATCH
+                                                : ROP_SELECT_LIVE_SCRATCH);
     RETURN_IF_ERROR(_PyRegTr_Emit(t, src, cfg_op, &t->stack[t->sp - 1], 1,
                                   NULL, 0, NULL));
     t->sp--;

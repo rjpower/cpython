@@ -1578,15 +1578,25 @@ class FrameStack:
         return capi.trace_verify(self.ins, self.snaps, False, self.codes)
 
 
+def retire_fixed(fs, frame, code):
+    """own.RetireFixed of frame, a frame of code, with the layout its
+    return word carries (nlocals, nconst)"""
+    ret = capi.get_ir(code, True)[word_named(code, "Return.")]
+    nlocals = fs.add("trace.Const", imm=ret[2], rep="i64")
+    nconst = fs.add("trace.Const", imm=ret[3], rep="i64")
+    return fs.add("own.RetireFixed", fs.thread, frame, nlocals, nconst)
+
+
 def retire_callee(fs, homes):
     """At the innermost level's return word: a flush that stores homes (the
     callee's dirty homes), the departure (the caller current), and
-    own.RetireFrameEmpty, which closes the callee's slots
+    own.RetireFixed, which closes the callee's slots
     and pops it; the caller is the innermost level after it"""
-    ret = word_named(fs.codes[fs.levels[-1][1]], "Return.")
+    code = fs.codes[fs.levels[-1][1]]
+    ret = word_named(code, "Return.")
     fs.add("trace.Flush", snap=fs.snap("before", ret, homes))
     fs.add("obj.StoreField", fs.thread, fs.levels[-2][0], field="Thread.current_frame")
-    retire = fs.add("own.RetireFrameEmpty", fs.thread, fs.frame)
+    retire = retire_fixed(fs, fs.frame, code)
     fs.levels.pop()
     return retire
 
@@ -1966,9 +1976,9 @@ class InlinedVerifierTests(unittest.TestCase):
                snap=fs.snap("before", ret, [(y, owned, 1)]))
         fs.levels[-1][2] = ret
         fs.add("obj.StoreField", fs.thread, 1, field="Thread.current_frame")
-        retire = fs.add("own.RetireFrameEmpty", fs.thread, callee)
+        retire = retire_fixed(fs, callee, Leaf.__getitem__.__code__)
         fs.levels.pop()
-        self.assertIn(f"%{retire}: own.RetireFrameEmpty retires %{callee} with the dirty "
+        self.assertIn(f"%{retire}: own.RetireFixed retires %{callee} with the dirty "
                       f"owner home f1.s{y} %{owned}", fs.verify() or "")
 
     def test_refuses_a_retired_frame_named_after(self):

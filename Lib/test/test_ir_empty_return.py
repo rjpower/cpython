@@ -70,6 +70,37 @@ class EmptyReturnTests(unittest.TestCase):
             monitor.register_callback(tool, event, None)
             monitor.free_tool_id(tool)
 
+    def test_the_word_carries_the_frame_layout(self):
+        # nlocals and nconst: the slots below the constant homes, and the
+        # constant homes, which Return.Empty retires as a fixed layout
+        def f(a, b):
+            x = a + b
+            return x
+        word = next(row for row in _testinternalcapi.get_ir(f.__code__)
+                    if row[0] == "Return.Empty")
+        self.assertEqual(word[2:4], (3, 0))
+        self.assertEqual(f(1, 2), 3)
+
+    def test_a_namespace_frame_takes_the_general_return(self):
+        # Code that keeps a locals namespace (module, class body) never
+        # selects the fixed retire, even with only its result on the stack
+        code = compile("x = 1", "<module>", "exec")
+        self.assertEqual(returns(code), ["Return.Ordinary"])
+        ns = {}
+        exec(code, ns)
+        self.assertEqual(ns["x"], 1)
+
+    def test_optimized_code_run_with_a_namespace(self):
+        # exec() of a function's code passes a locals mapping, which
+        # optimized code never reads: the frame keeps none, and the fixed
+        # retire releases everything the frame owned
+        local = {}
+        before = sys.getrefcount(local)
+        for _ in range(10):
+            self.assertIsNone(exec(constant.__code__, {}, local))
+        self.assertEqual(sys.getrefcount(local), before)
+        self.assertEqual(returns(constant.__code__), ["Return.Empty"])
+
 
 if __name__ == "__main__":
     unittest.main()

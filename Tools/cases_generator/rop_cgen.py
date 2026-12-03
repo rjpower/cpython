@@ -45,7 +45,7 @@ from rop_catalog import BuiltinType, Mutability, TestKind
 
 
 SCALAR_C = {
-    Scalar.Bool: "bool", Scalar.U8: "uint8_t", Scalar.U16: "uint16_t",
+    Scalar.Bool: "bool", Scalar.U8: "uint8_t", Scalar.U12: "uint16_t", Scalar.U16: "uint16_t",
     Scalar.U32: "uint32_t", Scalar.U64: "uint64_t", Scalar.I8: "int8_t", Scalar.I32: "int32_t",
     Scalar.I64: "int64_t", Scalar.F64: "double", Scalar.I51: "int64_t",
     Scalar.Scaled51: "int64_t", Scalar.Size: "size_t",

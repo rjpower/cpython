@@ -510,7 +510,7 @@ static Py_ALWAYS_INLINE void _PyRop_RecordCallTarget(PyValueBorrow, _PyFbCall *)
 static Py_ALWAYS_INLINE void _PyRop_PushHead(_PyInterpreterFrame *, const _PyFbCallee *);
 static Py_ALWAYS_INLINE void _PyRop_ReleaseCallable(_PyInterpreterFrame *, PyValue *, const _PyIRWord *);
 static Py_ALWAYS_INLINE void _PyRop_RetireFrame(PyThreadState *, _PyInterpreterFrame *);
-static Py_ALWAYS_INLINE void _PyRop_RetireFrameEmpty(PyThreadState *, _PyInterpreterFrame *);
+static Py_ALWAYS_INLINE void _PyRop_RetireFixed(PyThreadState *, _PyInterpreterFrame *, uint16_t, uint16_t);
 static Py_ALWAYS_INLINE bool _PyRop_PlanFits(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *, const _PyFbCall *);
 static Py_ALWAYS_INLINE bool _PyRop_NotPythonCallable(PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_PyCallableEx(PyValueBorrow);

@@ -1355,7 +1355,7 @@ static int rop_leaf_91(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_92(const uint64_t *in, uint64_t *out)
 {
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireFrameEmpty", _PyRop_RetireFrameEmpty((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]));
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireFixed", _PyRop_RetireFixed((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1], (uint16_t)in[2], (uint16_t)in[3]));
     if (1) {
         return 0;
     }
@@ -4867,7 +4867,7 @@ static const _RopLeaf rop_leaves[] = {
     {"own.RetireFrame", rop_leaf_89, 2},
     {"frame.Unobserved", rop_leaf_90, 2},
     {"frame.DrainFinalizers", rop_leaf_91, 1},
-    {"own.RetireFrameEmpty", rop_leaf_92, 2},
+    {"own.RetireFixed", rop_leaf_92, 4},
     {"frame.LeaveActivation", rop_leaf_93, 2},
     {"call.PythonTargetHeld", rop_leaf_94, 4},
     {"call.PushPythonHeld", rop_leaf_95, 5},

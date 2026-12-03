@@ -1594,6 +1594,8 @@ static const _PyRopOperand _PyRop_Operands_Retire[] = {
 };
 static const _PyRopOperand _PyRop_Operands_Return[] = {
     {"value", ROP_FIELD_HOME, ROP_ROLE_SRC, 0, 12, 16, IR_F_LOCAL_A},  /* Src */
+    {"nlocals", ROP_FIELD_IMM, ROP_ROLE_NONE, 0, 12, 28, 0},  /* U12 */
+    {"nconst", ROP_FIELD_IMM, ROP_ROLE_NONE, 0, 12, 40, 0},  /* U12 */
 };
 static const _PyRopOperand _PyRop_Operands_Rotate[] = {
     {"homes", ROP_FIELD_VECTOR, ROP_ROLE_SRC, 1, 12, 16, 0},  /* Span<Src> */
@@ -1782,7 +1784,7 @@ static const _PyRopFamily _PyRop_Families[ROP_NUM_FAMILIES] = {
     [ROP_FAMILY_Reraise] = {"Reraise", 2, 0, _PyRop_Operands_Reraise},
     [ROP_FAMILY_Resume] = {"Resume", 2, 0, _PyRop_Operands_Resume},
     [ROP_FAMILY_Retire] = {"Retire", 1, 0, _PyRop_Operands_Retire},
-    [ROP_FAMILY_Return] = {"Return", 1, 0, _PyRop_Operands_Return},
+    [ROP_FAMILY_Return] = {"Return", 3, 0, _PyRop_Operands_Return},
     [ROP_FAMILY_Rotate] = {"Rotate", 1, 0, _PyRop_Operands_Rotate},
     [ROP_FAMILY_SaveLocal] = {"SaveLocal", 2, 0, _PyRop_Operands_SaveLocal},
     [ROP_FAMILY_Send] = {"Send", 4, 0, _PyRop_Operands_Send},

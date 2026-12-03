@@ -82,7 +82,7 @@ def S(s: Scalar) -> ScalarType:
 
 
 BOOL, UNIT, SIZE = S(Scalar.Bool), S(Scalar.Unit), S(Scalar.Size)
-INDEX_TYPES = frozenset(S(x) for x in (Scalar.Size, Scalar.U8, Scalar.U16, Scalar.U32,
+INDEX_TYPES = frozenset(S(x) for x in (Scalar.Size, Scalar.U8, Scalar.U12, Scalar.U16, Scalar.U32,
                                        Scalar.U64))
 SRC, DST, B, O = T(Handle.Src), T(Handle.Dst), T(Handle.B), T(Handle.O)
 
@@ -3121,7 +3121,7 @@ def type_of_make_recipe(c: Checker, scope: Scope, e: Call, block: str, i: int
     return SchemaType(SchemaCtor.Recipe, lay.schema)
 
 
-INTEGERS = frozenset((Scalar.U8, Scalar.U16, Scalar.U32, Scalar.U64, Scalar.I8, Scalar.I32,
+INTEGERS = frozenset((Scalar.U8, Scalar.U12, Scalar.U16, Scalar.U32, Scalar.U64, Scalar.I8, Scalar.I32,
                       Scalar.I64, Scalar.Size))
 SIGNED = frozenset((Scalar.I8, Scalar.I32, Scalar.I64, Scalar.Size))
 

@@ -3004,27 +3004,27 @@ _PyTraceB_frame_DrainFinalizers(_PyTraceRef t)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_DrainFinalizers, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {t}};
 }
 
-typedef struct { _PyTraceRef t; _PyTraceRef d; } _PyTraceV_own_RetireFrameEmpty;
-static inline _PyTraceV_own_RetireFrameEmpty
-_PyTraceV_own_RetireFrameEmpty_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+typedef struct { _PyTraceRef t; _PyTraceRef d; _PyTraceRef nlocals; _PyTraceRef nconst; } _PyTraceV_own_RetireFixed;
+static inline _PyTraceV_own_RetireFixed
+_PyTraceV_own_RetireFixed_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    _PyTraceView_Check(ins, _PyTRACE_OP_own_RetireFrameEmpty, 2, 2);
-    return (_PyTraceV_own_RetireFrameEmpty){x[0], x[1]};
+    _PyTraceView_Check(ins, _PyTRACE_OP_own_RetireFixed, 4, 4);
+    return (_PyTraceV_own_RetireFixed){x[0], x[1], x[2], x[3]};
 }
-static inline _PyTraceV_own_RetireFrameEmpty
-_PyTraceV_own_RetireFrameEmpty_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+static inline _PyTraceV_own_RetireFixed
+_PyTraceV_own_RetireFixed_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
 {
-    return _PyTraceV_own_RetireFrameEmpty_from(ins, &ir->operands[ins->args]);
+    return _PyTraceV_own_RetireFixed_from(ins, &ir->operands[ins->args]);
 }
-static inline _PyTraceV_own_RetireFrameEmpty
-_PyTraceV_own_RetireFrameEmpty_of(const _PyTraceIR *ir, uint32_t k)
+static inline _PyTraceV_own_RetireFixed
+_PyTraceV_own_RetireFixed_of(const _PyTraceIR *ir, uint32_t k)
 {
-    return _PyTraceV_own_RetireFrameEmpty_in(ir, &ir->ins[k]);
+    return _PyTraceV_own_RetireFixed_in(ir, &ir->ins[k]);
 }
 static inline _PyTraceNode
-_PyTraceB_own_RetireFrameEmpty(_PyTraceRef t, _PyTraceRef d)
+_PyTraceB_own_RetireFixed(_PyTraceRef t, _PyTraceRef d, _PyTraceRef nlocals, _PyTraceRef nconst)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_own_RetireFrameEmpty, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {t, d}};
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_own_RetireFixed, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 4}, .args = {t, d, nlocals, nconst}};
 }
 
 static inline _PyTraceNode

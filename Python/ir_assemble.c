@@ -1561,6 +1561,25 @@ check_delegation_loops(const _PyIRWord *words, int nwords)
     return SUCCESS;
 }
 
+/* The slot layout that a return word carries (py.Return's nlocals and
+ * nconst): the slots below the constant homes, and the constant homes,
+ * which the discard slot follows.  Without constants the block is empty and
+ * begins at the discard slot (make_exec, Python/ir.c). */
+static void
+set_return_layout(_PyIRWord *words, int nwords, const _PyRegCfg *cfg, int nfixed)
+{
+    int nconst = cfg->nconst;
+    int nlocals = nconst > 0 ? cfg->const_first : nfixed - 1;
+    assert(nlocals <= IR_FIELD_MAX && nconst <= IR_FIELD_MAX);
+    _PyIRWord fields = (_PyIRWord)nlocals << 28 | (_PyIRWord)nconst << 40;
+    _PyIRWord mask = (_PyIRWord)IR_FIELD_MAX << 28 | (_PyIRWord)IR_FIELD_MAX << 40;
+    for (int i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
+        if (handler_family(IR_HANDLER(words[i])) == ROP_FAMILY_Return) {
+            words[i] = (words[i] & ~mask) | fields;
+        }
+    }
+}
+
 int
 _PyIR_Assemble(PyCodeObject *co, _PyRegCfg *cfg, _PyCodeIR **result)
 {
@@ -1578,6 +1597,9 @@ _PyIR_Assemble(PyCodeObject *co, _PyRegCfg *cfg, _PyCodeIR **result)
     }
     if (res == SUCCESS) {
         res = check_delegation_loops(a.a_words, a.a_nwords);
+    }
+    if (res == SUCCESS) {
+        set_return_layout(a.a_words, a.a_nwords, cfg, nfixed);
     }
     if (res == SUCCESS) {
         res = assemble_exception_table(&a, cfg);

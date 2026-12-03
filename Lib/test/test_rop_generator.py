@@ -570,13 +570,14 @@ class ColdRegionTests(unittest.TestCase):
                 self.assertIn("PyValue_FromDouble(", "\n".join(c.body))
 
     def test_an_observed_frame_returns_out_of_line(self):
-        # frame_unobserved's observed case is cold: Return.Empty's declared
-        # region tests it first and retires a frame with a frame object, or
-        # the profiled one, in a cold region of its own, which the declared
-        # one tail-calls before any effect
-        pop = "\n".join(self.region("Return.Empty", "entry").body)
+        # frame_unobserved's observed case is cold: Return.Empty tests it
+        # first and retires a frame with a frame object, or the profiled
+        # one, in a cold region of its own, which the arm tail-calls before
+        # any effect
+        pop = "\n".join(self.p.lowered["Return.Empty"].body)
         c = self.region("Return.Empty", "Observed")
-        self.assertIn('"own.RetireFrameEmpty", _PyRop_RetireFrameEmpty(tstate, dying));', pop)
+        self.assertIn('"own.RetireFixed", _PyRop_RetireFixed(tstate, dying, (uint32_t)IR_B(ir_word), '
+                      '(uint32_t)IR_C(ir_word)));', pop)
         self.assertNotIn("_PyRop_RetireFrame(", pop)
         self.assertIn(f"IR_OUTLINE_GOTO({c.name});", pop)
         self.assertLess(pop.index("_PyRop_FrameUnobserved("), pop.index("IR_DEPARTED("))
@@ -600,18 +601,15 @@ class ColdRegionTests(unittest.TestCase):
         self.assertIn("_PyRop_PushPython(", body)
         self.assertIn("ROP_ENTER(c);", body)
 
-    def test_an_outlined_entry_leaves_the_arm_its_decode(self):
-        # `entry() outline:` in Return.Empty and Call.Exact: the whole
-        # retirement, and the guards with the callee's entry, are the
-        # function
+    def test_exact_call_and_empty_return_run_in_the_arm(self):
+        # Return.Empty's retirement and Call.Exact's guards and push run in
+        # each copy of the arm, with no hot outlined region
         arm = self.p.lowered["Return.Empty"].body
-        self.assertEqual([line for line in arm if "IR_OUTLINE" in line],
-                         ["IR_OUTLINE_HOT_GOTO(Out_Return_Empty_entry);"])
-        self.assertNotIn("IR_DEPARTED(", "\n".join(arm))
+        self.assertNotIn("IR_OUTLINE_HOT_GOTO(", "\n".join(arm))
+        self.assertIn("IR_DEPARTED(", "\n".join(arm))
         arm = self.p.lowered["Call.Exact"].body
-        self.assertEqual([line for line in arm if "IR_OUTLINE" in line],
-                         ["IR_OUTLINE_HOT_GOTO(Out_Call_Exact_entry);"])
-        self.assertNotIn("_PyRop_FunctionVersion(", "\n".join(arm))
+        self.assertNotIn("IR_OUTLINE_HOT_GOTO(", "\n".join(arm))
+        self.assertIn("ROP_ENTER(c);", "\n".join(arm))
 
     def test_exact_pushes_move_their_operands(self):
         # The exact pushes move their arguments by own.TakeRange, which
@@ -622,8 +620,7 @@ class ColdRegionTests(unittest.TestCase):
         out = io.StringIO()
         rop_generator.write_cases(out, self.p, [])
         text = out.getvalue()
-        exact = text[text.index("IR_OUTLINED_FN(Out_Call_Exact_entry) {"):]
-        exact = exact[:exact.index("IR_OUTLINED_FN(", 1)]
+        exact = "\n".join(self.p.lowered["Call.Exact"].body)
         self.assertRegex(exact, r"_PyRop_TakeRange\(frame, this_instr, \(int\)\((push_exact\d+)"
                                 r"_first\), \(int\)\(\1_count\), &\(\(_PyInterpreterFrame \*\)"
                                 r"\(\1_c\)\)->base\[0\]\);")
@@ -668,16 +665,16 @@ class ColdRegionTests(unittest.TestCase):
 
     def test_a_declared_region_follows_its_arm_in_the_layout(self):
         order = rop_generator.layout_order(self.p)
-        at = order.index("Call_Exact")
-        self.assertEqual(order[at + 1], "Out_Call_Exact_entry")
+        at = order.index("Call_Generic")
+        self.assertEqual(order[at + 1], "Out_Call_Generic_Python")
         out = io.StringIO()
         rop_generator.write_cases(out, self.p, [])
         text = out.getvalue()
-        self.assertIn("IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Exact_entry)", text)
+        self.assertIn("IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Generic_Python)", text)
         # Its frame switch is the copies' own (IR_SHARED_REGION)
-        start = text.index("IR_OUTLINED_FN(Out_Call_Exact_entry) {")
+        start = text.index("IR_OUTLINED_FN(Out_Call_Generic_Python) {")
         self.assertEqual(text[:start].rsplit("#define IR_SHARED_REGION", 1)[1][:3], " 1\n")
-        end = text.index("IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Exact_entry)")
+        end = text.index("IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Generic_Python)")
         self.assertIn("#define IR_SHARED_REGION 0", text[start:end])
 
     def test_arms_share_a_region_of_the_same_text(self):
@@ -2921,10 +2918,10 @@ class TraceOpNamesTests(unittest.TestCase):
         DeadFrame operand (from 1) that the row does not borrow"""
         flags = {name: (self.entries[name].new_frame, self.entries[name].dead_frame)
                  for name in ("frame.Allocate", "frame.PushGetitem", "own.RetireFrame",
-                              "own.RetireFrameEmpty", "frame.Unobserved")}
+                              "own.RetireFixed", "frame.Unobserved")}
         self.assertEqual(flags, {"frame.Allocate": (True, 0), "frame.PushGetitem": (True, 0),
                                  "own.RetireFrame": (False, 2),
-                                 "own.RetireFrameEmpty": (False, 2),
+                                 "own.RetireFixed": (False, 2),
                                  "frame.Unobserved": (False, 0)})
 
     def test_row_view(self):

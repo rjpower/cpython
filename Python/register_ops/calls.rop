@@ -12,7 +12,11 @@ enum Interrupt(INTERRUPTIBLE, UNINTERRUPTED);
 family py.Call(dst: Dst, fn: Src, args: Args, fb: Fb<Call>, interrupt: Enum<Interrupt>)
   exits(next, enter, raise, redirect, miss, again) generic(Generic) events(CALL, C_RETURN, C_RAISE) hot;
 
-family py.Return(value: Src)
+// nlocals and nconst are the code's slot layout, which the assembler
+// writes: the slots below the constant homes, and the constant homes
+// (_PyCodeExec.const_first and nconst), so that Return.Empty retires a fixed
+// layout (own.RetireFixed)
+family py.Return(value: Src, nlocals: U12, nconst: U12)
   exits(return, exit, raise, redirect) events(PY_RETURN) hot;
 
 // The caller goes on here when the child returns: the child's value is dst
@@ -963,7 +967,7 @@ extern frame.Unobserved(%t: Thread, %d: Frame)
   effects(reads)
   c _PyRop_FrameUnobserved as bool_cases
   evidence(
-    review: "J5. ceval_call.h: the test that _PyRop_RetireFrameEmpty made before it retired the"
+    review: "J5. ceval_call.h: the test that _PyRop_RetireFixed makes before it retired the"
             "frame itself.",
     contract: "Reads the frame and the thread: no memory, no failure.");
 
@@ -981,14 +985,16 @@ extern frame.DrainFinalizers(%t: Thread)
     contract: "Runs the queued entries in order, if any; keeps the pending exception, and an"
               "entry's exception goes to the unraisable hook.");
 
-// An unobserved frame (frame_unobserved) whose scratch is vacant: only the
-// locals can own values
-extern own.RetireFrameEmpty(%t: Thread, %d: DeadFrame)
+// An unobserved frame (frame_unobserved) of optimized code whose scratch is
+// vacant: only the locals can own values.  The layout is the word's: nlocals
+// slots, then nconst constant homes and the discard slot
+extern own.RetireFixed(%t: Thread, %d: DeadFrame, %nlocals: U12, %nconst: U12)
   -> Unit
   effects(releases(nodrain))
-  c _PyRop_RetireFrameEmpty as unit inline
+  c _PyRop_RetireFixed as unit inline
   evidence(
-    review: "P4. ceval_call.h: _PyEval_RetireThreadFrameWithResult without a result.",
+    review: "P4. ceval_call.h: _PyEval_RetireThreadFrameWithResult without a result, over the"
+            "layout that the word carries; optimized code has no locals namespace.",
     contract: "As retire_frame, over the fixed slots only, which close in any order: nothing sees"
               "the frame while they close.  Drains nothing: its closes queue finalizers, which"
               "Return.Empty drains after the deliver (frame.FinalizersPending).");
@@ -1056,11 +1062,9 @@ arm py.Call.Exact split inlines in_place
   feedback(read(entry.func_version), read(entry.callee))
   exits(enter, miss)
 {
-// The guards, the new frame and the switch into the callee: one
-// function, which the interpreter's arm and every compiled copy
-// tail-call.  A miss there goes to the generic arm in the evaluator, as
-// a copy's does.
-^entry outline:
+// The guards, the new frame and the switch into the callee, in each copy
+// of the arm.  A miss goes to the generic arm in the evaluator.
+^entry:
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
@@ -1077,7 +1081,7 @@ arm py.Call.BoundExact split inlines in_place
   feedback(read(entry.func_version), read(entry.callee))
   exits(enter, miss)
 {
-^entry outline:
+^entry:
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
@@ -1174,8 +1178,8 @@ arm py.Call.Generic split inlines(call.ClassifyLogged: exact -> py.Call.Exact, b
   %fn_python_target = frame.Use fn : B
   %python_target = call.PythonTarget %thread, %frame, %fn_python_target, args : Bool
   cf.Branch %python_target -> ^Python, ^Native
-// The new frame and the switch into a Python callee: one function, as
-// Call.Exact's
+// The new frame and the switch into a Python callee: one function, which
+// the interpreter's arm and every compiled copy tail-call
 ^Python outline:
   call.PushPython %thread, %frame, fn, args -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
@@ -1281,17 +1285,17 @@ arm py.Return.Empty split select(thread_frame, vacant_scratch)
   feedback()
   exits(return)
 {
-// The frame's retirement and the switch back to the caller: one
-// function, which the interpreter's arm and every compiled copy tail-call
-// The observed test comes first, before any effect, so that a compiled
-// copy guards it before the word (a trace's return from an inlined frame)
-^entry outline:
+// The frame's retirement and the switch back to the caller, in each copy
+// of the arm.  The observed test comes first, before any effect, so that a
+// compiled copy guards it before the word (a trace's return from an
+// inlined frame)
+^entry:
   frame.Unobserved %thread, %frame -> plain ^Plain, cold observed ^Observed
 ^Plain:
   %r = own.Take value : O
   %caller = obj.LoadField %frame, Frame.previous : Frame
   %dying = frame.Depart %thread, %frame : DeadFrame
-  own.RetireFrameEmpty %thread, %dying : Unit
+  own.RetireFixed %thread, %dying, nlocals, nconst : Unit
   cf.Goto ^Deliver(%caller, %r)
 ^Observed:
   %or = own.Take value : O

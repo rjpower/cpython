@@ -754,8 +754,9 @@ PyAPI_FUNC(PyValue) _PyRop_NewKwargs(_PyInterpreterFrame *frame);
 static inline void _PyRop_RetireFrame(PyThreadState *tstate,
                                       _PyInterpreterFrame *dying);
 
-static inline void _PyRop_RetireFrameEmpty(PyThreadState *tstate,
-                                           _PyInterpreterFrame *dying);
+static inline void _PyRop_RetireFixed(PyThreadState *tstate,
+                                      _PyInterpreterFrame *dying,
+                                      uint16_t nlocals, uint16_t nconst);
 
 Py_NO_INLINE int
 _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *code);
@@ -907,7 +908,7 @@ _PyRop_RetireFrame(PyThreadState *tstate, _PyInterpreterFrame *dying)
 }
 
 /* Whether a frame that returns is not cold (no frame object sees it and it
- * borrows its code) and is not the thread's last profiled frame: the plain retire (_PyRop_RetireFrameEmpty)
+ * borrows its code) and is not the thread's last profiled frame: the plain retire (_PyRop_RetireFixed)
  * applies, and otherwise the general one (_PyRop_RetireFrame) */
 static inline bool
 _PyRop_FrameUnobserved(PyThreadState *tstate, _PyInterpreterFrame *dying)
@@ -927,26 +928,33 @@ _PyRop_CloseSlot(PyValue *p)
     PyValue_XCLOSE(v);
 }
 
-/* The retirement of an unobserved frame (_PyRop_FrameUnobserved) whose
- * scratch is vacant, so that only its locals can own values
- * (_PyEval_RetireThreadFrameWithResult).  The frame is unlinked and nothing
- * sees it, so its owners close in any order, from the bottom.  It drains
- * nothing: what the closes queue runs at Return.Empty's drain point, once
- * the result is delivered (frame.FinalizersPending,
- * pycore_finalizer_queue.h). */
+/* The retirement of an unobserved frame (_PyRop_FrameUnobserved) of
+ * optimized code whose scratch is vacant, so that only its locals can own
+ * values (_PyEval_RetireThreadFrameWithResult): nlocals slots, then the
+ * nconst constant homes and the discard slot, the word's immediates
+ * (py.Return).  The frame is unlinked and nothing sees it, so its owners
+ * close in any order, from the bottom.  Optimized code keeps no locals
+ * namespace (_PyFrame_InitEntry drops one), and a frame object or an owned
+ * code makes the frame cold.  It drains nothing: what the closes queue runs
+ * at Return.Empty's drain point, once the result is delivered
+ * (frame.FinalizersPending, pycore_finalizer_queue.h). */
 static inline Py_ALWAYS_INLINE void
-_PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
+_PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
+                   uint16_t nlocals, uint16_t nconst)
 {
     assert(dying->owner == FRAME_OWNED_BY_THREAD);
     assert(tstate->current_frame != dying);
     assert((PyObject **)dying == tstate->datastack_limit);
     assert(_PyRop_FrameUnobserved(tstate, dying));
+    assert(dying->f_locals == NULL);
+    // Not cold: the code is borrowed
+    assert(!dying->owns_code);
     PyValue *locals = dying->base;
-    const _PyCodeExec *exec = _PyFrame_Exec(dying);
-    PyValue *consts = locals + exec->const_first;
-    int nconst = exec->nconst;
+    PyValue *consts = locals + nlocals;
     PyValue *discard = consts + nconst;
-    assert(discard + 1 == locals + exec->nfixed);
+    assert(nlocals == _PyFrame_Exec(dying)->const_first);
+    assert(nconst == _PyFrame_Exec(dying)->nconst);
+    assert(discard + 1 == locals + _PyFrame_Exec(dying)->nfixed);
     // The zeroing writes the discard slot for an odd count: close it first
     _PyRop_CloseSlot(discard);
     if (nconst) {
@@ -955,14 +963,7 @@ _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
     for (PyValue *p = locals; p < consts; p++) {
         _PyRop_CloseSlot(p);
     }
-    PyObject *f_locals = dying->f_locals;
-    if (f_locals != NULL) {
-        dying->f_locals = NULL;
-        Py_DECREF(f_locals);
-    }
     Py_DECREF((PyObject *)dying->f_funcobj);
-    // Not cold: the code is borrowed
-    assert(!dying->owns_code);
     _PyThreadState_PopFrame(tstate, dying);
 }
 

@@ -966,7 +966,7 @@ def access_name(kind) -> str:
         # A handle field (Frame.return_pc, a Head) is a pointer
         return "u64"
     return {
-        Scalar.Bool: "bool", Scalar.U8: "u8", Scalar.U16: "u16", Scalar.U32: "u32",
+        Scalar.Bool: "bool", Scalar.U8: "u8", Scalar.U12: "u16", Scalar.U16: "u16", Scalar.U32: "u32",
         Scalar.U64: "u64", Scalar.I32: "i32", Scalar.I64: "i64", Scalar.F64: "f64",
         Scalar.Size: "i64",
     }[kind.scalar]

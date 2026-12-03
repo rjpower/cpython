@@ -143,7 +143,7 @@ typedef enum {
     _PyTRACE_OP_own_RetireFrame,
     _PyTRACE_OP_frame_Unobserved,
     _PyTRACE_OP_frame_DrainFinalizers,
-    _PyTRACE_OP_own_RetireFrameEmpty,
+    _PyTRACE_OP_own_RetireFixed,
     _PyTRACE_OP_frame_GeneratorReturn,
     _PyTRACE_OP_frame_GeneratorReturnEmpty,
     _PyTRACE_OP_frame_LeaveActivation,

@@ -646,15 +646,21 @@ def _layout(d: Layout) -> list[str]:
         keeps = f" keeps{_names(tuple(k.value for k in f.keeps))}" if f.keeps else ""
         alias = f" alias{_names(f.aliases)}" if f.aliases else ""
         head = f"  {f.name}: {field_type_text(f.kind)} {f.mutability.value}{keeps} c {f.member}{alias}"
+        virt = "" if f.derive is None else (
+            f" virtual(via({f.derive_via}))" if f.derive_via is not None
+            else f" virtual({f.derive.value})")
         if f.cast is None:
-            lines.append(head + ";")
+            lines.append(head + virt + ";")
             continue
-        cast = f" cast({f.cast}, \"{f.invariant}\");"
-        if len(head) + len(cast) <= WIDTH:
-            lines.append(head + cast)
+        cast = f" cast({f.cast}, \"{f.invariant}\")"
+        if len(head) + len(cast) + len(virt) + 1 <= WIDTH:
+            lines.append(head + cast + virt + ";")
         else:
             lines.append(head)
             lines.extend(_wrap_cast(f.cast, f.invariant))
+            if virt:
+                lines[-1] = lines[-1][:-1]
+                lines.append("      " + virt.lstrip() + ";")
     return lines + ["}"]
 
 

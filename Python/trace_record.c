@@ -273,6 +273,10 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
         return;
     }
     const _PyRopArmLog *spec = &_PyRop_ArmLog[handler - ROP_FIRST_HANDLER];
+    if (spec->noperands == 0) {
+        /* Nothing to read: the frame may be unstarted (py.Start) */
+        return;
+    }
     int nslots = _PyFrame_NumSlots(frame);
     for (int i = 0; i < spec->noperands; i++) {
         const _PyRopLogOperand *op = &spec->operands[i];
@@ -382,7 +386,8 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
     if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
         return _PyTrace_ABORT_GENERATOR;
     }
-    PyCodeObject *callee = _PyFrame_GetCode(frame);
+    /* The exec's code: the callee is at its Start word, unstarted */
+    PyCodeObject *callee = _PyFrame_Exec(frame)->code;
     if (_PyCode_IsObserved(callee)) {
         return _PyTrace_ABORT_OBSERVED;
     }

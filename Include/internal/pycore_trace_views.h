@@ -1877,27 +1877,27 @@ _PyTraceB_fb_RecordCallTarget(_PyTraceRef fn, _PyTraceRef f)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_fb_RecordCallTarget, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {fn, f}};
 }
 
-typedef struct { _PyTraceRef c; _PyTraceRef ce; } _PyTraceV_frame_FrameExecInit;
-static inline _PyTraceV_frame_FrameExecInit
-_PyTraceV_frame_FrameExecInit_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+typedef struct { _PyTraceRef c; _PyTraceRef ce; } _PyTraceV_frame_PushHead;
+static inline _PyTraceV_frame_PushHead
+_PyTraceV_frame_PushHead_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    _PyTraceView_Check(ins, _PyTRACE_OP_frame_FrameExecInit, 2, 2);
-    return (_PyTraceV_frame_FrameExecInit){x[0], x[1]};
+    _PyTraceView_Check(ins, _PyTRACE_OP_frame_PushHead, 2, 2);
+    return (_PyTraceV_frame_PushHead){x[0], x[1]};
 }
-static inline _PyTraceV_frame_FrameExecInit
-_PyTraceV_frame_FrameExecInit_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+static inline _PyTraceV_frame_PushHead
+_PyTraceV_frame_PushHead_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
 {
-    return _PyTraceV_frame_FrameExecInit_from(ins, &ir->operands[ins->args]);
+    return _PyTraceV_frame_PushHead_from(ins, &ir->operands[ins->args]);
 }
-static inline _PyTraceV_frame_FrameExecInit
-_PyTraceV_frame_FrameExecInit_of(const _PyTraceIR *ir, uint32_t k)
+static inline _PyTraceV_frame_PushHead
+_PyTraceV_frame_PushHead_of(const _PyTraceIR *ir, uint32_t k)
 {
-    return _PyTraceV_frame_FrameExecInit_in(ir, &ir->ins[k]);
+    return _PyTraceV_frame_PushHead_in(ir, &ir->ins[k]);
 }
 static inline _PyTraceNode
-_PyTraceB_frame_FrameExecInit(_PyTraceRef c, _PyTraceRef ce)
+_PyTraceB_frame_PushHead(_PyTraceRef c, _PyTraceRef ce)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_FrameExecInit, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {c, ce}};
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_PushHead, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {c, ce}};
 }
 
 typedef struct { _PyTraceRef f; _PyTraceRef fn; _PyTraceRef a; } _PyTraceV_own_ReleaseCallable;
@@ -7680,6 +7680,52 @@ static inline _PyTraceNode
 _PyTraceB_frame_ResumeEvent(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTraceRef kind, int64_t ncase)
 {
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_ResumeEvent, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, at, kind}};
+}
+
+typedef struct { _PyTraceRef f; } _PyTraceV_frame_StartImage;
+static inline _PyTraceV_frame_StartImage
+_PyTraceV_frame_StartImage_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_frame_StartImage, 1, 1);
+    return (_PyTraceV_frame_StartImage){x[0]};
+}
+static inline _PyTraceV_frame_StartImage
+_PyTraceV_frame_StartImage_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_frame_StartImage_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_frame_StartImage
+_PyTraceV_frame_StartImage_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_frame_StartImage_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_frame_StartImage(_PyTraceRef f)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_StartImage, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {f}};
+}
+
+typedef struct { _PyTraceRef t; _PyTraceRef f; _PyTraceRef h; } _PyTraceV_frame_StartSkips;
+static inline _PyTraceV_frame_StartSkips
+_PyTraceV_frame_StartSkips_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_frame_StartSkips, 3, 3);
+    return (_PyTraceV_frame_StartSkips){x[0], x[1], x[2]};
+}
+static inline _PyTraceV_frame_StartSkips
+_PyTraceV_frame_StartSkips_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_frame_StartSkips_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_frame_StartSkips
+_PyTraceV_frame_StartSkips_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_frame_StartSkips_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_frame_StartSkips(_PyTraceRef t, _PyTraceRef f, _PyTraceRef h)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_StartSkips, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 3}, .args = {t, f, h}};
 }
 
 typedef struct { _PyTraceRef x; _PyTraceRef origin; int64_t ncase; } _PyTraceV_obj_GetAwaitable;

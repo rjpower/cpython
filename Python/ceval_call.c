@@ -168,7 +168,9 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
         PyValue_XCLOSE(argument);
     }
     _PyCodeExec *exec = code->_co_exec;
-    if (exec->first_traceable > 1) {
+    // Past the Start word, which a generator's frame never runs
+    int opener = _PyIR_StartWords(exec->words) + 1;
+    if ((int)exec->first_traceable > opener) {
         /* A generator expression: its code begins with RESUME, a bound
          * LocalRead of the argument and GET_ITER, or AsyncIterOpen, before its
          * RETURN_GENERATOR, and nothing executes them.  The iterator, and for GET_ITER the
@@ -177,17 +179,17 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
          * the language requires, and the code takes any iterable as its
          * argument.  Its errors are those of the call. */
         PyValue *stack = frame->base + exec->nfixed;
-        if (IR_HANDLER(exec->words[1]) == ROP_HANDLER_AsyncIterOpen_Open) {
+        if (IR_HANDLER(exec->words[opener]) == ROP_HANDLER_AsyncIterOpen_Open) {
             // The register instruction reads the argument itself
-            assert(IR_A(exec->words[1]) == exec->nfixed);
+            assert(IR_A(exec->words[opener]) == exec->nfixed);
             stack[0] = _PyEval_GetAIter(tstate, PyValue_DUP(frame->base[0]));
         }
         else {
             // A word of IterOpen, whichever arm the site has adapted to: the
             // argument is its source and its pair is the first two slots of
             // the stack
-            assert(IR_A(exec->words[1]) == exec->nfixed);
-            assert(IR_B(exec->words[1]) == 0);
+            assert(IR_A(exec->words[opener]) == exec->nfixed);
+            assert(IR_B(exec->words[opener]) == 0);
             _PyStatusValue opened = _PyRop_OpenIter(
                 frame, PyValue_Borrow(frame->base[0]), ROP_ITERMODE_ORDINARY_ITER);
             stack[0] = opened.value;

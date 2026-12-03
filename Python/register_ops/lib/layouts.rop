@@ -190,8 +190,9 @@ layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
 layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   // Borrowed from funcobj in a thread frame, unless the frame owns it (a
   // __code__ assignment while it ran sets owns_code); owned where owner says
-  // so (generator, frame object)
-  executable: Ptr<Code> init c f_executable;
+  // so (generator, frame object).  The Start word of a frame that an arm
+  // links writes it (frame.StartImage), not the caller.
+  executable: Ptr<Code> mutable c f_executable;
   previous: Ptr<Frame> mutable c previous;
   // The word the frame runs or waits at: a caller's call word while its
   // callee runs (ROP_ENTER), a trace's flushes and exits

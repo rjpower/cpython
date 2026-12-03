@@ -479,7 +479,7 @@ static_assert((FRAME_SUSPENDED_YIELD_FROM_LOCKED) == 3,
 #pragma clang diagnostic error "-Wignored-attributes"
 #endif
 static Py_ALWAYS_INLINE void _PyRop_RecordCallTarget(PyValueBorrow, _PyFbCall *);
-static Py_ALWAYS_INLINE void _PyRop_FrameExecInit(_PyInterpreterFrame *, const _PyFbCallee *);
+static Py_ALWAYS_INLINE void _PyRop_PushHead(_PyInterpreterFrame *, const _PyFbCallee *);
 static Py_ALWAYS_INLINE void _PyRop_ReleaseCallable(_PyInterpreterFrame *, PyValue *, const _PyIRWord *);
 static Py_ALWAYS_INLINE void _PyRop_RetireFrame(PyThreadState *, _PyInterpreterFrame *);
 static Py_ALWAYS_INLINE void _PyRop_RetireFrameEmpty(PyThreadState *, _PyInterpreterFrame *);
@@ -492,6 +492,7 @@ static Py_ALWAYS_INLINE _PyRopItems _PyRop_TupleItemsHeld(PyValueBorrow, Py_ssiz
 static Py_ALWAYS_INLINE int _PyRop_ListCopyItems(PyValueBorrow, Py_ssize_t, _PyRopItems *);
 static Py_ALWAYS_INLINE int _PyRop_UnpackStar(PyValueBorrow, uint16_t, _PyRopItems *);
 static Py_ALWAYS_INLINE PyValue PyValue_FromDouble(double);
+static Py_ALWAYS_INLINE void _PyRop_StartImage(_PyInterpreterFrame *);
 #ifdef __clang__
 #pragma clang diagnostic pop
 #endif
@@ -1075,6 +1076,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ObserveIfStale), i
               "extern frame.ObserveIfStale: _PyRop_ObserveIfStale has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResumeEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, uint32_t)),
               "extern frame.ResumeEvent: _PyRop_ResumeEvent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StartSkips), bool (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *)),
+              "extern frame.StartSkips: _PyRop_StartSkips has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GetAwaitable), PyValue (*)(PyValue, uint32_t)),
               "extern obj.GetAwaitable: _PyRop_GetAwaitable has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyEval_GetAIter), PyValue (*)(PyThreadState *, PyValue)),

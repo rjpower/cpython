@@ -438,15 +438,19 @@ _PyTraceReduce_PrepareWord(compiler *c)
     return 0;
 }
 
-/* At an __init__ frame's first word: the frame runs the code the log
- * entered.  push_init takes the initializer from the class's cache, which
- * the class's version guard keeps, but the function's code may be
- * replaced */
+/* At an __init__ frame's first word, its Start word: the frame runs the
+ * code the log entered.  push_init takes the initializer from the class's
+ * cache, which the class's version guard keeps, but the function's code
+ * may be replaced.  The frame's own code is the start's to write. */
 static int
 init_code_guard(compiler *c)
 {
-    _PyTraceRef ex = emit_node(c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
-                                                          _PyTRACE_FIELD_Frame_executable, 0),
+    _PyTraceRef fn = emit_node(c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
+                                                          _PyTRACE_FIELD_Frame_funcobj, 0),
+                               _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+                               _PyTRACE_NO_SNAP);
+    _PyTraceRef ex = emit_node(c, _PyTraceB_obj_LoadField(fn, _PyTRACE_NO_REF,
+                                                          _PyTRACE_FIELD_Function_code, 0),
                                _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
                                _PyTRACE_NO_SNAP);
     _PyTraceRef same = emit_node(
@@ -455,17 +459,33 @@ init_code_guard(compiler *c)
     return failed(c) || _PyTraceExpand_GuardWith(c, same, 1, 0) < 0 ? -1 : 0;
 }
 
-/* An inlined callee's first word (its RESUME): its poll.  Its
- * instrumentation test is the trace's: a code that becomes observed unlinks
- * every trace that inlines it.  An __init__ frame checks its code too. */
+/* An inlined callee's Start word: the header that follows from its code,
+ * which the trace's push left (frame.StartImage).  The start's test of the
+ * entry RESUME is the trace's: the RESUME that the log shows next, if any,
+ * is the callee's poll.
+ * Its entry RESUME, or the first word of a generator's frame that it
+ * enters: its poll.  Its instrumentation test is the trace's: a code that
+ * becomes observed unlinks every trace that inlines it.  An __init__ frame
+ * checks its code too. */
 int
 _PyTraceReduce_CalleeStart(compiler *c)
 {
     c->w.effect = 0;
     c->w.npending = 0;
+    if (_PyRop_Arms[c->w.entry->arm - ROP_FIRST_HANDLER].family == ROP_FAMILY_Start) {
+        /* The guard's exit resumes the frame at its Start word, which the
+         * interpreter runs: the header is written after it */
+        if (_PyTraceState_InShimCallee(c) && init_code_guard(c) < 0) {
+            return -1;
+        }
+        emit_node(c, _PyTraceB_frame_StartImage(c->act.frame), _PyTRACE_REP_NONE,
+                  _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        return failed(c) ? -1 : 0;
+    }
     uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->w.entry->word);
     emit_node(c, _PyTraceB_trace_PollGuard(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap);
-    if (_PyTraceState_InShimCallee(c) && init_code_guard(c) < 0) {
+    if (c->w.entry->event == _PyTrace_EVENT_ENTER && _PyTraceState_InShimCallee(c) &&
+        init_code_guard(c) < 0) {
         return -1;
     }
     return 0;

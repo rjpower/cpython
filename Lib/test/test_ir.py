@@ -1446,11 +1446,11 @@ class RelaxationTest(unittest.TestCase):
 
 
 def words(func):
-    """The handler and slot fields of each word of func, RESUME excluded:
-    (handler, dst or None, srcs)"""
+    """The handler and slot fields of each word of func, the Start word and
+    RESUME excluded: (handler, dst or None, srcs)"""
     return [(instr.handler, instr.dst, instr.srcs)
             for instr in dis.get_instructions(func)
-            if instr.family != "Resume"]
+            if instr.family not in ("Start", "Resume")]
 
 
 class FoldTest(unittest.TestCase):

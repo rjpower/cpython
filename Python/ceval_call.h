@@ -573,21 +573,50 @@ rop_call_argcount(_PyInterpreterFrame *frame, const _PyIRWord *head)
     return n;
 }
 
-/* The header fields of a new frame that follow from its function, which
- * frame.PushExact set, and from its code, whose facts the site's entry holds
- * (_PyFbCallee): the constant image and the free variables too */
+/* The fields of a new frame that its start reads, beside those that
+ * frame.PushExact set: its function's globals and its code's words, whose
+ * exec the site's entry holds (_PyFbCallee), with the frame at its Start
+ * word */
 static inline Py_ALWAYS_INLINE void
-_PyRop_FrameExecInit(_PyInterpreterFrame *child, const _PyFbCallee *callee)
+_PyRop_PushHead(_PyInterpreterFrame *child, const _PyFbCallee *callee)
 {
     CALL_STAT_INC(frames_pushed);
     PyFunctionObject *func = child->f_funcobj;
-    PyCodeObject *code = (PyCodeObject *)func->func_code;
-    assert(callee->nslots == _PyFrame_NumSlotsForCodeObject(code));
-    assert(callee->closure == (code->co_nfreevars != 0));
-    child->f_globals = func->func_globals;
-    _PyFrame_InitializeExecFields(child, code, callee->exec);
-    if (callee->closure) {
-        _PyFrame_CopyFreeVars(child, code);
+    assert(callee->exec == ((PyCodeObject *)func->func_code)->_co_exec);
+    assert(callee->nslots == _PyFrame_NumSlotsForCodeObject(callee->exec->code));
+    _PyFrame_InitPushHead(child, func, callee->exec);
+}
+
+/* The header of a frame at its Start word (py.Start) that follows from its
+ * code: the code, borrowed from the function, the packed fields, the
+ * constant image and the free variables.  The push wrote the links, the
+ * function, the globals and the words, which name the exec. */
+static inline Py_ALWAYS_INLINE void
+_PyRop_StartImage(_PyInterpreterFrame *frame)
+{
+    // The exec precedes its words; _PyFrame_Exec() checks f_executable,
+    // which this writes
+    const _PyCodeExec *exec = (const _PyCodeExec *)frame->ir_words - 1;
+    PyCodeObject *code = exec->code;
+    assert(frame->instr_ptr == exec->words && _PyIR_IsStartWord(exec->words[0]));
+    assert(code == (PyCodeObject *)_PyFrame_GetFunction(frame)->func_code);
+    _PyFrame_InitImage(frame, code, exec);
+    _PyFrame_CopyFreeVars(frame, code);
+#ifdef Py_DEBUG
+    // The frame start's lltrace (IR_START_FRAME_LLTRACE), which needs the
+    // header
+    frame->lltrace = maybe_lltrace_resume_frame(frame, frame->f_globals);
+#endif
+}
+
+/* Before an error leaves frame at its start (the recursion limit,
+ * IR_START_FRAME): a pushed frame that has not run its Start word gets the
+ * header, so that the unwind can retire it */
+static inline void
+_PyRop_StartUnstarted(_PyInterpreterFrame *frame)
+{
+    if (_PyIR_IsStartWord(*frame->instr_ptr)) {
+        _PyRop_StartImage(frame);
     }
 }
 
@@ -736,11 +765,13 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
 
 /* _PyEval_gen_prologue_run() for the code that has one: most generator functions have
  * no cell variables and are not generator expressions (whose first traceable
- * word follows the prelude). */
+ * word follows the prelude); their entry RESUME follows the Start word. */
 static inline Py_ALWAYS_INLINE int
 gen_prologue(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *code)
 {
-    if (code->co_ncellvars == 0 && code->_co_exec->first_traceable == 0) {
+    const _PyCodeExec *exec = code->_co_exec;
+    if (code->co_ncellvars == 0 &&
+        exec->first_traceable == (uint32_t)_PyIR_StartWords(exec->words)) {
         return 0;
     }
     return _PyEval_gen_prologue_run(tstate, gen, code);
@@ -1062,18 +1093,19 @@ call_is_python_function(PyThreadState *tstate, PyValueBorrow callable)
         ((PyFunctionObject *)object)->vectorcall == _PyFunction_Vectorcall;
 }
 
-/* The child frame is complete and the caller's operands are in it: make it
- * the call's callee.  Nothing may fail or run Python between the first
- * write and the last. */
+/* The child frame is bound and the caller's operands are in it: the
+ * caller's links for the call.  The child is unstarted (at its Start word)
+ * or a generator's, and becomes the thread's frame when the arm enters it
+ * (frame.EnterLinks): a release after this runs with the caller current. */
 static inline Py_ALWAYS_INLINE void
 call_commit(PyThreadState *tstate, _PyInterpreterFrame *frame,
             _PyInstr *head, _PyInterpreterFrame *child)
 {
+    (void)tstate;
     assert(child->previous == frame);
-    assert(child->ir_words == _PyFrame_GetCode(child)->_co_exec->words);
+    (void)child;
     frame->return_slot = (uint16_t)IR_A(*head);
     frame->return_pc = call_return_pc(head);
-    tstate->current_frame = child;
 }
 
 /* The most arguments that fill a *args tuple, and the most keyword-only
@@ -1144,11 +1176,11 @@ _PyEval_call_publish_object(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * Every test and every allocation precedes the first move, so on a miss
  * (status 1) nothing happened and the operands are as they were: the caller
  * runs the call generically, which binds anything else and reports each
- * error with its message.  A hit leaves the child current and complete.  An
+ * error with its message.  A hit leaves the child bound and unstarted.  An
  * allocation failure is an error (status -1) with the operands untouched.
  * receiver, if it is not NULL, is the self of an expanded bound method:
  * callable is its function, and the method operand is released once the
- * child is current.  A tuple call leaves the operands and the tuple to the
+ * child is linked.  A tuple call leaves the operands and the tuple to the
  * caller.
  *
  * A call of a generator function (_Py_CALL_BIND_GENERATOR) creates the
@@ -1333,8 +1365,8 @@ call_bind_core(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (lead && tuple == NULL) {
         /* The method operand has kept the function and the receiver alive;
          * releasing it can run a weakref callback or a finalizer, with the
-         * child current and not started.  A tuple call's caller releases
-         * its operands. */
+         * caller current and the child not started.  A tuple call's caller
+         * releases its operands. */
         call_release_callable(frame, word);
     }
     return (_PyCallResult){0, target};

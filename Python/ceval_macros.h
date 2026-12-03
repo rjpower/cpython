@@ -322,11 +322,15 @@
 
 /* Whether frame runs the executing copy of its code, as it must at every
  * dispatch (pyjit/design/register-ir.md 1.10).  An entry frame runs the
- * trampoline's words and has no code. */
+ * trampoline's words and has no code.  A frame at its Start word may be
+ * unstarted, with no code yet: its exec names the code. */
 #define IR_EXECUTING_COPY_OK(frame) \
-    ((frame)->owner == FRAME_OWNED_BY_INTERPRETER || \
-     (_PyFrame_GetCode(frame)->_co_exec != NULL && \
-      (frame)->ir_words == _PyFrame_GetCode(frame)->_co_exec->words))
+    (_PyIR_IsStartWord(*(frame)->instr_ptr) \
+     ? ((const _PyCodeExec *)(frame)->ir_words - 1)->code->_co_exec == \
+           (const _PyCodeExec *)(frame)->ir_words - 1 \
+     : ((frame)->owner == FRAME_OWNED_BY_INTERPRETER || \
+        (_PyFrame_GetCode(frame)->_co_exec != NULL && \
+         (frame)->ir_words == _PyFrame_GetCode(frame)->_co_exec->words)))
 
 /* PRE_DISPATCH_GOTO() checks the handlers' state and does lltrace if
  * enabled, in a debug build.  Normally a no-op.  The first check fails if a
@@ -960,7 +964,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
  * evaluator. */
 static inline bool
 _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  const _PyInstr *resume)
+                  _PyInstr *resume)
 {
 #if IR_OBSERVING
     (void)tstate;
@@ -986,17 +990,24 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
             next_instr++; \
         } \
     } while (0)
-/* The start of frame, which has just become the current frame: its
- * recursion debit, which raises RecursionError in the frame before its
- * first word runs, then its first word, past a RESUME that would do nothing
- * (ROP_ENTER_GATE()), in its code's unit if the code has live entries
- * (IR_JIT_SWITCH(): a compiled code's heads are Resume.Poll, which no longer
- * counts the event that entered the unit).  An arm that enters a frame runs it in place
- * (DISPATCH_INLINED); the start_frame label runs it for the C entry
- * (Python/ceval_labels.h). */
+/* The start of frame, which has just become the current frame: the
+ * recursion limit, which raises RecursionError in the frame before its
+ * first word runs (an unstarted frame first gets its header, so that the
+ * unwind can retire it), then the word at its instr_ptr, in its code's unit
+ * if the code has live entries (IR_JIT_SWITCH(): a compiled code's heads
+ * are Resume.Poll, which no longer counts the event that entered the unit).
+ * A pushed frame is at its Start word (py.Start), which writes its header
+ * and skips a RESUME that would do nothing; a frame that C built whole is
+ * past it, and the gate skips that RESUME (ROP_ENTER_GATE()).  An arm that
+ * enters a frame runs it in place (DISPATCH_INLINED); the start_frame label
+ * runs it for the C entry (Python/ceval_labels.h). */
 #ifdef Py_DEBUG
+/* A pushed frame's Start word sets it (_PyRop_StartImage) */
 #  define IR_START_FRAME_LLTRACE() \
     do { \
+        if (_PyIR_IsStartWord(*frame->instr_ptr)) { \
+            break; \
+        } \
         int lltrace = maybe_lltrace_resume_frame(frame, GLOBALS()); \
         if (lltrace < 0) { \
             PROCESS_ERROR_AT(EXIT, 0, frame->instr_ptr); \
@@ -1010,6 +1021,7 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #define IR_START_FRAME() \
     do { \
         if (_Py_EnterRecursivePy(tstate, frame)) { \
+            _PyRop_StartUnstarted(frame); \
             PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr); \
         } \
         IR_RUN_FRAME(); \

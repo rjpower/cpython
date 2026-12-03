@@ -343,13 +343,16 @@ _PyEval_SwitchesLoop(_PyInterpreterFrame *frame, int observing)
     if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         return false;
     }
-    if (_PyFrame_Exec(frame) == &_PyIR_InitCleanupExec) {
+    _PyCodeExec *exec = _PyFrame_Exec(frame);
+    if (exec == &_PyIR_InitCleanupExec) {
         /* The cleanup shim of __init__ has no RESUME of its own and returns
          * to the frame that called the class: it goes on in that frame's
          * evaluator */
         frame = frame->previous;
+        exec = _PyFrame_Exec(frame);
     }
-    if (_PyCode_IsObserved(_PyFrame_GetCode(frame))) {
+    /* The exec's code: the frame may be unstarted */
+    if (_PyCode_IsObserved(exec->code)) {
         return !observing;
     }
 #if _Py_TRACE_RECORDING

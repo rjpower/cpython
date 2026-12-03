@@ -987,47 +987,6 @@ _PyFrame_MoveArgs(_PyInterpreterFrame *child, PyValue *args, int n)
     }
 }
 
-static inline void
-_PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
-                             int return_slot, _PyInterpreterFrame *previous)
-{
-    frame->previous = previous;
-    frame->depth = previous->depth + 1;
-    frame->f_funcobj = NULL;
-    // The cleanup shim's code is static
-    assert(_Py_IsImmortal(code));
-    frame->f_executable = code;
-    frame->f_globals = NULL;
-    frame->f_locals = NULL;
-    frame->frame_obj = NULL;
-    (void)_PyFrame_InitIRInstrPtr(frame, code);
-    frame->owner = FRAME_OWNED_BY_THREAD;
-    frame->visited = 0;
-    frame->cold = 0;
-    frame->owns_code = 0;
-    frame->disturbed = 0;
-#ifdef Py_DEBUG
-    frame->lltrace = 0;
-#endif
-    assert(return_slot < _PyFrame_NumSlotsForCodeObject(code));
-    frame->return_slot = (uint16_t)return_slot;
-    frame->return_pc = frame->instr_ptr;
-    frame->pending_kwargs = IR_NO_DST;
-}
-
-/* Pushes a trampoline frame without checking for space.
- * Must be guarded by _PyThreadState_HasStackSpace() */
-static inline _PyInterpreterFrame *
-_PyFrame_PushTrampolineUnchecked(PyThreadState *tstate, PyCodeObject *code,
-                               int return_slot, _PyInterpreterFrame *previous)
-{
-    CALL_STAT_INC(frames_pushed);
-    _PyInterpreterFrame *frame = _PyThreadState_PushFrameUnchecked(
-        tstate, _PyFrame_NumSlotsForCodeObject(code));
-    _PyFrame_InitializeTrampoline(frame, code, return_slot, previous);
-    return frame;
-}
-
 #ifdef __cplusplus
 }
 #endif

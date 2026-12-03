@@ -587,40 +587,6 @@ _PyRop_PushHead(_PyInterpreterFrame *child, const _PyFbCallee *callee)
     _PyFrame_InitPushHead(child, func, callee->exec);
 }
 
-/* The header of a frame at its Start word (py.Start) that follows from its
- * code: the return fields, the constant image and the free variables.  The
- * push wrote the links, the function, the code, the globals and the words,
- * which name the exec. */
-static inline Py_ALWAYS_INLINE void
-_PyRop_StartImage(_PyInterpreterFrame *frame)
-{
-    // The exec precedes its words
-    const _PyCodeExec *exec = (const _PyCodeExec *)frame->ir_words - 1;
-    PyCodeObject *code = exec->code;
-    assert(frame->instr_ptr == exec->words && _PyIR_IsStartWord(exec->words[0]));
-    // A __code__ assignment since the push left the frame owning its code
-    assert(frame->owns_code ||
-           code == (PyCodeObject *)_PyFrame_GetFunction(frame)->func_code);
-    _PyFrame_InitImage(frame, code, exec);
-    _PyFrame_CopyFreeVars(frame, code);
-#ifdef Py_DEBUG
-    // The frame start's lltrace (IR_START_FRAME_LLTRACE), which needs the
-    // header
-    frame->lltrace = maybe_lltrace_resume_frame(frame, frame->f_globals);
-#endif
-}
-
-/* Before an error leaves frame at its start (the recursion limit,
- * IR_START_FRAME): a pushed frame that has not run its Start word gets the
- * header, so that the unwind can retire it */
-static inline void
-_PyRop_StartUnstarted(_PyInterpreterFrame *frame)
-{
-    if (_PyIR_IsStartWord(*frame->instr_ptr)) {
-        _PyRop_StartImage(frame);
-    }
-}
-
 Py_NO_INLINE PyAPI_FUNC(void)
 _PyEval_rop_call_retire_operands(_PyInterpreterFrame *frame, const _PyIRWord *head);
 
@@ -1799,10 +1765,9 @@ eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
             _PyErr_NoMemory(tstate);
             return PyValue_NULL;
         }
-        _PyFrame_Initialize(tstate, frame,
-                            PyValue_DUP(PyValue_FromObjectBorrow(func)),
-                            locals, code, frame->base, NULL);
-        _PyFrame_CopyFreeVars(frame, code);
+        _PyFrame_InitEntry(frame, NULL, PyValue_DUP(PyValue_FromObjectBorrow(func)),
+                           locals,
+                           (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec));
         for (Py_ssize_t i = 0; i < nargs; i++) {
             frame->base[i] = PyValue_DUP(vector_arg(args, i, objects));
         }

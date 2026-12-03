@@ -1096,8 +1096,8 @@ eval_frame_push_and_init_code(PyThreadState *tstate, PyValue func,
         PyErr_NoMemory();
         goto fail;
     }
-    _PyFrame_Initialize(tstate, frame, func, locals, code, frame->base, previous);
-    _PyFrame_CopyFreeVars(frame, code);
+    _PyFrame_InitEntry(frame, previous, func, locals,
+                       (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec));
     if (initialize_locals(tstate, func_obj, code, frame->base, args, argcount, kwnames)) {
         assert(frame->owner == FRAME_OWNED_BY_THREAD);
         _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);

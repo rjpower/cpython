@@ -290,9 +290,13 @@ class WalkerTests(unittest.TestCase):
                   | monitoring.events.CALL | monitoring.events.BRANCH)
         monitoring.set_local_events(tool, code, events)
         # Monitoring observes the code in the observing evaluator and
-        # rewrites no word, the heads' as well as the operand words
+        # rewrites no word, the heads' as well as the operand words, but the
+        # Start word: an observed code's frames always run the entry RESUME
         self.assertTrue(_testinternalcapi.code_is_observed(code))
-        self.assertEqual(rows(code, True), before)
+        observed = rows(code, True)
+        self.assertEqual(before[0][0], "Start.Frame")
+        self.assertEqual(observed[0], ("Start.Resume", *before[0][1:]))
+        self.assertEqual(observed[1:], before[1:])
         monitoring.set_local_events(tool, code, 0)
         self.assertEqual(rows(code), before)
 

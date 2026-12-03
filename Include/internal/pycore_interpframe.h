@@ -26,7 +26,7 @@ static inline PyCodeObject *_PyFrame_GetCode(_PyInterpreterFrame *f) {
 /* The executing copy of the code of f, which f->instr_ptr points into.  Its
  * words follow it in memory (make_exec()), so it is found
  * from the frame's own pointer to them, without the code: an unstarted
- * frame, at its Start word, has no code yet (_PyRop_StartImage). */
+ * frame, at its Start word, has no code yet (_PyRop_frame_InitImage). */
 static inline _PyCodeExec *
 _PyFrame_Exec(_PyInterpreterFrame *f)
 {
@@ -503,7 +503,7 @@ _PyFrame_ZeroConstSlots(PyValue *dst, int n)
 }
 
 /* The header fields of a frame that follow from its code, with the constant
- * image: what a pushed frame's Start word writes (_PyRop_StartImage), and
+ * image: what a pushed frame's Start word writes (_PyRop_frame_InitImage), and
  * _PyFrame_InitializeExec with the rest.  The return head is the frame's
  * word, which the push or the initializer set.  The code and the ownership
  * bits are the push's: the frame is current before it starts, and code that
@@ -551,6 +551,25 @@ _PyFrame_InitPushHead(_PyInterpreterFrame *frame, PyFunctionObject *func,
 #endif
 }
 
+/* The header of a frame of exec's code that the push writes: the links, the
+ * function (func, moved in), no locals and no frame object, and the push's
+ * head (_PyFrame_InitPushHead).  The frame is unstarted, at its Start word,
+ * which writes the rest (frame.InitImage) when an arm enters it (py.Start).
+ * previous is NULL for a frame that the evaluator's entry links, which
+ * writes its depth then. */
+static inline Py_ALWAYS_INLINE void
+_PyFrame_InitPushed(_PyInterpreterFrame *frame, _PyInterpreterFrame *previous,
+                    PyValue func, const _PyCodeExec *exec)
+{
+    PyFunctionObject *func_obj = _PyValue_FunctionOwnerSteal(func);
+    frame->previous = previous;
+    frame->depth = previous == NULL ? 0 : previous->depth + 1;
+    frame->f_funcobj = func_obj;
+    frame->f_locals = NULL;
+    frame->frame_obj = NULL;
+    _PyFrame_InitPushHead(frame, func_obj, exec);
+}
+
 /* _PyFrame_Initialize() given exec, code's executing copy: the whole
  * header, with the frame past its Start word (_PyIR_StartWords) */
 static inline Py_ALWAYS_INLINE void
@@ -560,17 +579,10 @@ _PyFrame_InitializeExec(
     PyValue *base, _PyInterpreterFrame *previous)
 {
     assert(exec == code->_co_exec);
-    frame->previous = previous;
-    // A frame pushed with no previous gets its depth when the evaluator's
-    // entry links it
-    frame->depth = previous == NULL ? 0 : previous->depth + 1;
-    frame->base = base;
-    PyFunctionObject *func_obj = _PyValue_FunctionOwnerSteal(func);
-    frame->f_funcobj = func_obj;
-    frame->f_locals = locals;
-    frame->frame_obj = NULL;
     (void)tstate;
-    _PyFrame_InitPushHead(frame, func_obj, exec);
+    frame->base = base;
+    _PyFrame_InitPushed(frame, previous, func, exec);
+    frame->f_locals = locals;
     frame->instr_ptr = exec->words + _PyIR_StartWords(exec->words);
     _PyFrame_InitImage(frame, code, exec);
 }
@@ -980,8 +992,7 @@ _PyThreadState_PopFrame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 
 /* Pushes a frame without checking for space, at the top of the value stack:
  * the child of a call never shares the slots of its caller.  The frame is
- * unstarted, at its Start word, which writes the rest of its header when an
- * arm enters it (py.Start).
+ * unstarted (_PyFrame_InitPushed).
  * Must be guarded by _PyThreadState_HasStackSpace()
  * Consumes reference to func. */
 static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
@@ -997,13 +1008,58 @@ _PyFrame_PushUnchecked(PyThreadState *tstate, PyValue func, _PyInterpreterFrame 
     const _PyCodeExec *exec =
         (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
     assert(exec != NULL);
-    new_frame->previous = previous;
-    new_frame->depth = previous->depth + 1;
-    new_frame->f_funcobj = _PyValue_FunctionOwnerSteal(func);
-    new_frame->f_locals = NULL;
-    new_frame->frame_obj = NULL;
-    _PyFrame_InitPushHead(new_frame, func_obj, exec);
+    assert(previous != NULL);
+    _PyFrame_InitPushed(new_frame, previous, func, exec);
     return new_frame;
+}
+
+/* The header of a frame at its Start word that follows from its code: the
+ * return fields, the constant image and the free variables (frame.InitImage).
+ * The start of every tier writes it, as do materialization and the C entry,
+ * after the push's part (_PyFrame_InitPushed).  The exec is the frame's
+ * words'. */
+static inline Py_ALWAYS_INLINE void
+_PyRop_frame_InitImage(_PyInterpreterFrame *frame)
+{
+    // The exec precedes its words
+    const _PyCodeExec *exec = (const _PyCodeExec *)frame->ir_words - 1;
+    PyCodeObject *code = exec->code;
+    // A __code__ assignment since the push left the frame owning its code
+    assert(frame->owns_code ||
+           code == (PyCodeObject *)_PyFrame_GetFunction(frame)->func_code);
+    _PyFrame_InitImage(frame, code, exec);
+    _PyFrame_CopyFreeVars(frame, code);
+}
+
+/* A frame of exec's code that C pushed under previous and enters past its
+ * Start word (the C entry and the binders), whole: the push's part, the
+ * locals (moved in) and the image.  The evaluator's entry compares its
+ * depth with the recursion limit (IR_START_FRAME). */
+static inline Py_ALWAYS_INLINE void
+_PyFrame_InitEntry(_PyInterpreterFrame *frame, _PyInterpreterFrame *previous,
+                   PyValue func, PyObject *locals, const _PyCodeExec *exec)
+{
+    _PyFrame_InitPushed(frame, previous, func, exec);
+    frame->f_locals = locals;
+    frame->instr_ptr = exec->words + _PyIR_StartWords(exec->words);
+    _PyRop_frame_InitImage(frame);
+}
+
+/* Push and build a frame of exec's code under prev, as the caller's push and
+ * the start would, without polling, checking a limit or allocating: the
+ * caller has proved the room (a trace's entry guards).  func, a function of
+ * exec's code, is moved in.  The frame is at its Start word and not current:
+ * the caller sets its instr_ptr and links it. */
+static inline _PyInterpreterFrame *
+_PyFrame_Materialize(PyThreadState *tstate, _PyInterpreterFrame *prev,
+                     PyValue func, const _PyCodeExec *exec)
+{
+    CALL_STAT_INC(frames_pushed);
+    _PyInterpreterFrame *frame = _PyThreadState_PushFrameUnchecked(
+        tstate, _PyFrame_NumSlotsForCodeObject(exec->code));
+    _PyFrame_InitPushed(frame, prev, func, exec);
+    _PyRop_frame_InitImage(frame);
+    return frame;
 }
 
 /* Move n values from the caller's argument window to the first slots of

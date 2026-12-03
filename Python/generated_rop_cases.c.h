@@ -40743,7 +40743,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Start_Frame_Slow)
             int ret1;
             bool fast;
             IR_PUBLISH_IP();
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.StartImage", _PyRop_StartImage(frame));
+            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.InitImage", _PyRop_frame_InitImage(frame));
             start_fast1_soft = _Py_atomic_load_int32_relaxed(&((PyThreadState *)(tstate))->depth_soft);
             start_fast1_depth = ((_PyInterpreterFrame *)(frame))->depth;
             start_fast1_within = ((int64_t)(start_fast1_depth) <= (int64_t)(start_fast1_soft));
@@ -40809,7 +40809,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Start_Resume_Slow)
             int ret1;
             bool fast;
             IR_PUBLISH_IP();
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.StartImage", _PyRop_StartImage(frame));
+            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.InitImage", _PyRop_frame_InitImage(frame));
             start_fast1_soft = _Py_atomic_load_int32_relaxed(&((PyThreadState *)(tstate))->depth_soft);
             start_fast1_depth = ((_PyInterpreterFrame *)(frame))->depth;
             start_fast1_within = ((int64_t)(start_fast1_depth) <= (int64_t)(start_fast1_soft));

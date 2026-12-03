@@ -7941,27 +7941,27 @@ _PyTraceB_frame_ResumeEvent(_PyTraceRef t, _PyTraceRef f, _PyTraceRef at, _PyTra
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_ResumeEvent, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, at, kind}};
 }
 
-typedef struct { _PyTraceRef f; } _PyTraceV_frame_StartImage;
-static inline _PyTraceV_frame_StartImage
-_PyTraceV_frame_StartImage_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+typedef struct { _PyTraceRef f; } _PyTraceV_frame_InitImage;
+static inline _PyTraceV_frame_InitImage
+_PyTraceV_frame_InitImage_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    _PyTraceView_Check(ins, _PyTRACE_OP_frame_StartImage, 1, 1);
-    return (_PyTraceV_frame_StartImage){x[0]};
+    _PyTraceView_Check(ins, _PyTRACE_OP_frame_InitImage, 1, 1);
+    return (_PyTraceV_frame_InitImage){x[0]};
 }
-static inline _PyTraceV_frame_StartImage
-_PyTraceV_frame_StartImage_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+static inline _PyTraceV_frame_InitImage
+_PyTraceV_frame_InitImage_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
 {
-    return _PyTraceV_frame_StartImage_from(ins, &ir->operands[ins->args]);
+    return _PyTraceV_frame_InitImage_from(ins, &ir->operands[ins->args]);
 }
-static inline _PyTraceV_frame_StartImage
-_PyTraceV_frame_StartImage_of(const _PyTraceIR *ir, uint32_t k)
+static inline _PyTraceV_frame_InitImage
+_PyTraceV_frame_InitImage_of(const _PyTraceIR *ir, uint32_t k)
 {
-    return _PyTraceV_frame_StartImage_in(ir, &ir->ins[k]);
+    return _PyTraceV_frame_InitImage_in(ir, &ir->ins[k]);
 }
 static inline _PyTraceNode
-_PyTraceB_frame_StartImage(_PyTraceRef f)
+_PyTraceB_frame_InitImage(_PyTraceRef f)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_StartImage, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {f}};
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_frame_InitImage, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 1}, .args = {f}};
 }
 
 typedef struct { _PyTraceRef t; _PyTraceRef f; int64_t ncase; } _PyTraceV_frame_StartSlow;

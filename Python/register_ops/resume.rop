@@ -225,6 +225,7 @@ point py.Start.Failed(current, site, pending) keep() spent() defs();
 extern frame.StartImage(%f: Frame)
   -> Unit
   effects(writes(Frame.return_slot, Frame.return_pc, Frame.disturbed, Frame.slots))
+  inits(Frame.return_slot, Frame.return_pc, Frame.disturbed, Frame.slots)
   c _PyRop_StartImage as unit inline
   evidence(
     review: "P4. pycore_interpframe.h _PyFrame_InitImage and _PyFrame_CopyFreeVars, which"

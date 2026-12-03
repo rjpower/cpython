@@ -981,14 +981,15 @@ def row_new_frame(x: Extern) -> bool:
 
 def row_writes_through(x: Extern, writes, index: dict[str, int]) -> int:
     """The wired operand, counting from 1, that the row's writes are of: its
-    one NewFrame parameter, when its declared `inits` cover every field it
-    writes (they are fields of that new frame, jit.md 3.9); else 0"""
+    one frame parameter, when its declared `inits` cover every field it
+    writes (they are fields of that frame, jit.md 3.9: a new frame, or an
+    unstarted one whose start writes its image); else 0"""
     if not x.contract.inits or writes is ALL_FIELDS or not writes:
         return 0
     if not writes <= {index[name] for name in x.contract.inits}:
         return 0
     frames = [k for k, p in enumerate(wired_params(x))
-              if p.type == HandleType(Handle.NewFrame)]
+              if p.type in (HandleType(Handle.NewFrame), HandleType(Handle.Frame))]
     return frames[0] + 1 if len(frames) == 1 else 0
 
 

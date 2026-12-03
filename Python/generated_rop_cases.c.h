@@ -2165,7 +2165,32 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call4_Sample) {
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
-    _PyRop_SpendArgs(frame, this_instr, home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
     polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -2474,7 +2499,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -2705,7 +2755,32 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw3_Sample) {
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
-    _PyRop_SpendArgs(frame, this_instr, home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
     events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
@@ -2898,7 +2973,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
@@ -3103,7 +3203,32 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex3_Sample) {
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
-    _PyRop_SpendArgs(frame, this_instr, home_dst);
+    switch (_PyIR_CallSlotOperands(ir_word)) {
+        case 0:
+            break;
+        case 1:
+            if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                _PyRop_SpendArgs1(frame, this_instr, home_dst);
+            }
+            break;
+        case 2:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                _PyRop_SpendArgs2(frame, this_instr, home_dst);
+            }
+            break;
+        case 3:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                _PyRop_SpendArgs3(frame, this_instr, home_dst);
+            }
+            break;
+        case 4:
+            if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                _PyRop_SpendArgs4(frame, this_instr, home_dst);
+            }
+            break;
+        default:
+            _PyRop_SpendArgs(frame, this_instr, home_dst);
+    }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
     events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
@@ -3477,7 +3602,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
@@ -18635,7 +18785,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -19500,7 +19675,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, r);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             ROP_TAIL_CLOSE(own_fn, rop_Call_PlanGenerator_Tail1_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_PlanGenerator_Tail1_1);
             DISPATCH();
@@ -19686,7 +19886,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             ROP_TAIL_CLOSE(own_fn, rop_Call_BoundGeneral_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_BoundGeneral_Tail0_1);
             DISPATCH();
@@ -19762,7 +19987,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             ROP_TAIL_CLOSE(own_fn, rop_Call_Type1_LT_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_Type1_LT_Tail0_1);
             DISPATCH();
@@ -19841,7 +20091,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             ROP_TAIL_CLOSE(own_fn, rop_Call_Type1_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_Type1_Tail0_1);
             DISPATCH();
@@ -20025,7 +20300,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -20124,7 +20424,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -20202,7 +20527,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -20274,7 +20624,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -20345,7 +20720,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -20415,7 +20815,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
             polls = polls2_polls;
@@ -20486,7 +20911,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -20558,7 +21008,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -20649,7 +21124,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             ROP_TAIL_CLOSE(own_fn, rop_Call_Bound1_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_Bound1_Tail0_1);
             DISPATCH();
@@ -20739,7 +21239,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             ROP_TAIL_CLOSE(own_fn, rop_Call_Bound2_TT_Tail0_0);
             DISPATCH();
             rop_Call_Bound2_TT_Tail0_0:
@@ -20823,7 +21348,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             ROP_TAIL_CLOSE(own_fn, rop_Call_Bound2_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_Bound2_Tail0_1);
             DISPATCH();
@@ -20903,7 +21453,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             ROP_TAIL_CLOSE(own_fn, rop_Call_BoundMethod2_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_BoundMethod2_Tail0_1);
             DISPATCH();
@@ -20967,7 +21542,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -21037,7 +21637,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
             polls = polls2_polls;
@@ -21107,7 +21732,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -21179,7 +21829,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -21251,7 +21926,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -21323,7 +22023,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
@@ -21468,7 +22193,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, r);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             ROP_TAIL_CLOSE(own_fn, rop_CallKw_Generator_Tail1_0);
             ROP_TAIL_CLOSE(old_dst, rop_CallKw_Generator_Tail1_1);
             DISPATCH();
@@ -21714,7 +22464,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_NonPy_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
@@ -21927,7 +22702,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
@@ -22172,7 +22972,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
@@ -22324,7 +23149,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
@@ -22673,7 +23523,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_events_pending1_Pending)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_SpendArgs(frame, this_instr, home_dst);
+            switch (_PyIR_CallSlotOperands(ir_word)) {
+                case 0:
+                    break;
+                case 1:
+                    if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
+                        _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 2:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
+                        _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 3:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
+                        _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                    }
+                    break;
+                case 4:
+                    if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
+                        _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                    }
+                    break;
+                default:
+                    _PyRop_SpendArgs(frame, this_instr, home_dst);
+            }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);

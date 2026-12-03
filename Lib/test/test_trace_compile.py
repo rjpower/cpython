@@ -537,9 +537,11 @@ class GenericArmTests(unittest.TestCase):
     def test_a_missed_arm_is_logged_as_the_generic_arm(self):
         # The site specialises for the first cell's class; the recorded
         # iteration meets the second cell's, so the call's function-version
-        # guard misses and the generic arm runs it.  The log names the arm
-        # that ran and the loop compiles; the specialised arm would claim
-        # a callee that the log's entry names differently
+        # guard misses and the generic arm runs it.  The callee it enters is
+        # an exact call's, so the log holds the word as Call.Exact with a
+        # record of that callee in place of the site's entry (which names
+        # the first cell's); a callee that is no exact call's stays
+        # Call.Generic (test_callee_with_defaults_is_opaque)
         out = child("""
             class Cell1:
                 def execute(self):
@@ -565,8 +567,8 @@ class GenericArmTests(unittest.TestCase):
         self.assertEqual(out["status"], "closed")
         self.assertIsNotNone(out["trace"], out["why"])
         arms = [arm for _, arm in out["entries"]]
-        self.assertIn("Call.Generic", arms)
-        self.assertNotIn("Call.Exact", arms)
+        self.assertIn("Call.Exact", arms)
+        self.assertNotIn("Call.Generic", arms)
 
     def test_candidate_of_another_family_with_the_same_operands(self):
         # An in-place add of a local starts on AppendText.Generic, whose

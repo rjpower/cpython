@@ -320,7 +320,15 @@ const _PyFbHeader *
 _PyTraceExpand_FbEntry(compiler *c)
 {
     int i = operand_of_kind(c, _PyTRACE_TPLOPD_FB);
-    return i < 0 ? NULL : _PyIR_FbEntry(c->act.words, (uint32_t)c->w.opd[i]);
+    if (i < 0) {
+        return NULL;
+    }
+    /* A generic call word whose log entered its callee has the record of
+     * that callee in place of the site's entry */
+    if (c->w.entry->callee != 0) {
+        return &c->rd.callees[c->w.entry->callee - 1].h;
+    }
+    return _PyIR_FbEntry(c->act.words, (uint32_t)c->w.opd[i]);
 }
 
 /* A template operand as a trace value of rep */

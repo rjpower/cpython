@@ -1190,6 +1190,8 @@ PyAPI_FUNC(int) _PyRop_ClassifyGetItem(_PyFbBinary *fb, PyValueBorrow v, PyValue
 PyAPI_FUNC(int) _PyRop_ClassifySetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k);
 PyAPI_FUNC(int) _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
                                     const _PyIRWord *head);
+PyAPI_FUNC(int) _PyRop_ClassifyCallLogged(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
+                                          const _PyIRWord *head);
 PyAPI_FUNC(int) _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
                                       const _PyIRWord *head);
 PyAPI_FUNC(int) _PyRop_ClassifyCallEx(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,

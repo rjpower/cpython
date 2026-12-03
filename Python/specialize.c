@@ -2917,9 +2917,26 @@ enum { CALL_CASE_EXACT, CALL_CASE_BOUND_EXACT, CALL_CASE_INIT,
        CALL_CASE_DESCRIPTOR_FAST_KEYWORDS, CALL_CASE_DESCRIPTOR_NOARGS,
        CALL_CASE_OTHER };
 
+static bool call_function_facts(_PyFbCall *fb, PyFunctionObject *func, int nargs,
+                                bool generator);
+
 static bool
 call_classify_function(_PyFbCall *fb, PyFunctionObject *func, int nargs,
                        bool generator)
+{
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    if (!prepare_function_exec(code)) {
+        return false;
+    }
+    return call_function_facts(fb, func, nargs, generator);
+}
+
+/* The facts of an exact call's callee, from a function whose code has its
+ * executing copy.  Reads only: it neither lowers the code nor assigns a
+ * version (the logged classification, which the recorder runs before the
+ * word, is this and nothing else). */
+static bool
+call_function_facts(_PyFbCall *fb, PyFunctionObject *func, int nargs, bool generator)
 {
     PyCodeObject *code = (PyCodeObject *)func->func_code;
     if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET()) ||
@@ -2927,7 +2944,7 @@ call_classify_function(_PyFbCall *fb, PyFunctionObject *func, int nargs,
         function_signature(code) != SIMPLE_SIGNATURE ||
         code->co_argcount != nargs ||
         code_creates_generator(code) != generator ||
-        !prepare_function_exec(code))
+        code->_co_exec == NULL)
     {
         return false;
     }
@@ -3245,6 +3262,50 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
             ? CALL_CASE_INIT : CALL_CASE_OTHER;
     }
     return CALL_CASE_OTHER;
+}
+
+/* The cases of call.ClassifyLogged, in the row's declared order */
+enum { LOGGED_CASE_EXACT, LOGGED_CASE_BOUND_EXACT, LOGGED_CASE_OTHER };
+
+/* The evidence row of the path log (call.ClassifyLogged): what
+ * _PyRop_ClassifyCall answers for the exact cases, without its effects.  It
+ * writes fb, the recorder's scratch entry, and nothing else: no feedback of
+ * the site, no version, no cache; it lowers nothing and runs no Python.  A
+ * callee whose code has no executing copy is "other" (it has not run, so
+ * the generic arm lowers it when the word runs). */
+int
+_PyRop_ClassifyCallLogged(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
+                          const _PyIRWord *head)
+{
+    assert(site == head);
+    (void)site;
+    memset(fb, 0, sizeof(*fb));
+    if (!PyValue_IsObject(fn)) {
+        return LOGGED_CASE_OTHER;
+    }
+    _PyIRWord word = head[0];
+    int self_slot = (word & IR_F_NO_SELF) == 0;
+    int self_present = self_slot && !PyValue_IsNull(
+        _PyFrame_Slots(current_frame())[_PyIR_CallOperand(head, 0)]);
+    int nargs = (int)IR_C(word) - (self_slot && !self_present);
+    PyObject *callable = PyValue_AsKnownObjectBorrow(fn);
+    if (PyFunction_Check(callable)) {
+        if (call_function_facts(fb, (PyFunctionObject *)callable, nargs, false)) {
+            call_record_operands(fb, nargs, self_slot, self_present);
+            return LOGGED_CASE_EXACT;
+        }
+        return LOGGED_CASE_OTHER;
+    }
+    if (self_present || !PyMethod_Check(callable)) {
+        return LOGGED_CASE_OTHER;
+    }
+    PyObject *func = ((PyMethodObject *)callable)->im_func;
+    if (PyFunction_Check(func) &&
+        call_function_facts(fb, (PyFunctionObject *)func, nargs + 1, false)) {
+        call_record_operands(fb, nargs, self_slot, 0);
+        return LOGGED_CASE_BOUND_EXACT;
+    }
+    return LOGGED_CASE_OTHER;
 }
 
 /* The evidence row of CallKw (classify_call_kw, Python/register_ops/calls.rop):

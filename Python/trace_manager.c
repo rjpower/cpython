@@ -371,7 +371,10 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
      * instructions of tracing off) and the next meets it too: the loop
      * is blacklisted at the first. */
     entry->aborts += at_first(mgr, cause) ? _PyTRACE_MAX_ABORTS : 1;
-    if (entry->aborts >= _PyTRACE_MAX_ABORTS) {
+    entry->call_aborts = cause == _PyTrace_ABORT_CALL || cause == _PyTrace_ABORT_RETURN
+                         ? entry->call_aborts + 1 : 0;
+    if (entry->aborts >= _PyTRACE_MAX_ABORTS ||
+        (mgr->mode == _PyTRACE_ON && entry->call_aborts >= _PyTRACE_MAX_CALL_ABORTS)) {
         /* The jump is already the plain one: no trace was linked */
         entry->state = _PyTRACE_BLACKLISTED;
     }
@@ -409,6 +412,7 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
     trace->nsides = 0;
     trace->depth = 0;
     entry->tree++;
+    entry->call_aborts = 0;
     arm_exits(manager_of(interp), (_PyCompiledTrace *)trace);
     entry->trace = trace;
     entry->state = _PyTRACE_COMPILED;
@@ -684,6 +688,13 @@ _PyTrace_UnitPublished(PyInterpreterState *interp, _PyCodeExec *exec,
             }
         }
         assert(!entry->linked);
+        if (entry->state == _PyTRACE_BLACKLISTED &&
+            entry->call_aborts >= _PyTRACE_MAX_CALL_ABORTS && entry->aborts < _PyTRACE_MAX_ABORTS) {
+            /* The code was re-specialised: its calls and returns may differ */
+            entry->state = _PyTRACE_COUNTING;
+            entry->call_aborts = 0;
+            entry->aborts = 0;
+        }
         entry->site = sites[i];
         memcpy(&entry->plain_rel, sites[i].jump, sizeof(entry->plain_rel));
         if (entry->trace != NULL) {

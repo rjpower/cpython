@@ -48,20 +48,44 @@ that fails leaves through an exit that rebuilds the interpreter state.
    [observing evaluator](interpreter.md#observation). It writes a path log,
    one entry per word that one iteration ran, with the arm, the case taken
    and the facts that the arm's guards tested.
-3. **Log compiler** (`Python/trace_compile.c`, `Python/trace_eval.c`). It
-   expands each word's template (`Python/generated_trace_templates.h`,
+3. **Log compiler** (`Python/trace_loop.c`, `trace_reduce.c`,
+   `trace_expand.c`, `trace_state.c`, `trace_carry.c`, `trace_eval.c`).
+   It expands each word's template (`Python/generated_trace_templates.h`,
    written from the arm's `.rop` body) into trace IR instructions, running
-   the emitter's rules as it goes. `trace_eval.c` runs the same templates
-   on concrete values, for continuation exits and differential tests.
+   the emitter's rules as it goes.
+   - `trace_loop.c` walks the log: entry, header, phis, backedge, peeling,
+     side traces, `_PyTrace_CompileLog` and the dumps.
+   - `trace_reduce.c` decides which template a word expands and whether a
+     call is inlined, bound or residual. An arm that enters a frame
+     declares `inlines` in its `.rop` row; the generator checks that it has
+     a traceable template.
+   - `trace_expand.c` expands a template into guards, operands, spans,
+     calls, continuations and case edges.
+   - `trace_state.c` holds the frame model: logical frames, homes, dirty
+     sets, snapshots and flushes, and the push, entry and retirement of
+     inlined frames, including the `__init__` shim.
+   - `trace_carry.c` finds what one iteration does to the root frame's
+     homes, whether it flushes, and its length.
+   - `trace_eval.c` runs the same templates on concrete values, for
+     continuation exits and differential tests.
+
+   A call to a builtin function or method that has a `bind` or
+   `bind method` body in a `.rop` file (`Modules/mathmodule.rop`,
+   `Objects/listobject.rop`) expands that body in place. The registry is
+   keyed by the method definition and the arity.
 4. **Trace IR and passes** (`Python/trace_ir.c`, `trace_fold.c`,
    `trace_mem.c`, `trace_rc.c`, `trace_dce.c`, `trace_nan.c`,
-   `trace_share.c`, `trace_verify.c`, and the framework in `trace_pass.c`,
+   `trace_share.c`, `trace_sink.c`, `trace_verify.c`, and the framework in `trace_pass.c`,
    `trace_rewrite.c`, `trace_analysis.c`, `trace_facts.c`). See
    [trace_passes.md](trace_passes.md).
 5. **Backend** (`Python/trace_backend.c`, `trace_alloc.c`, `trace_abi.c`,
    `trace_x64.c`). The target-neutral driver and the register allocator
    (a linear scan over SSA order), the C call classifier, and the x86-64
-   encoder, instruction selection and exit stubs. Code goes to the JIT's code
+   encoder, instruction selection and exit stubs. A `machine` row declares
+   how any target treats an op, and a `lower x64` row names the family
+   function that encodes it (`lib/machine.rop`, `lib/x64.rop`, or the op's
+   module file). The generator writes `_PyTrace_Machine` and
+   `_PyTraceTarget_Rows` from them. Code goes to the JIT's code
    memory.
 6. **Exits** (`Python/trace_exit.c`). An exit's handler saves the trace's
    registers and calls `_PyTrace_Exit()`, which turns the exit's snapshot

@@ -205,6 +205,16 @@ sufficient_holds(const _PyTraceEmitter *em, const _PyTraceOpInfo *info,
     return none ? 0 : -1;
 }
 
+/* mandatory: obj.PairIdle is false in a trace, which builds the enumerate's
+ * pair (obj.EnumerateListStep) */
+_PyTraceRef
+_PyTraceRule_NoPairRecycling(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+{
+    (void)proto;
+    (void)args;
+    return _PyTraceEmit_Const(em, _PyTRACE_REP_BOOL, 0);
+}
+
 /* fold: a test row whose operands' facts decide it is the Bool it gives */
 _PyTraceRef
 _PyTraceRule_FoldTest(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)

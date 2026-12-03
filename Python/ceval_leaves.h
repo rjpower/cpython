@@ -1055,6 +1055,12 @@ _PyRop_ListStepsHere(PyListObject *list)
 #endif
 
 static inline bool
+_PyRop_PairIdle(const PyObject *pair)
+{
+    return _PyObject_IsUniquelyReferenced((PyObject *)pair);
+}
+
+static inline bool
 _PyRop_CursorIsIndex(PyValueBorrow c)
 {
     return PyValue_IsTaggedIndex(c);

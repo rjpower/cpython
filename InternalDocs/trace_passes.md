@@ -8,7 +8,7 @@ framework its passes are written in, and how to add a pass.  The design is
 
 ```mermaid
 flowchart LR
-    log[path log] --> compile[log compiler<br>trace_compile.c]
+    log[path log] --> compile[log compiler<br>trace_loop.c, trace_expand.c]
     compile -->|_PyTraceEmit| emitter[emitter and rules<br>trace_fold.c, trace_mem.c]
     emitter --> trace[trace]
     trace --> passes[whole-trace passes<br>trace_rc.c, trace_dce.c, trace_nan.c, trace_share.c]
@@ -292,7 +292,7 @@ counts the answers admitted.
 Exits of either copy resume at the same word with their own snapshots; a
 side trace grows from either and links to the root's start.  A peeled
 trace counts its first pass of the header at its entry, so the thrash rule
-counts passes the same way.  A loop whose first walk emits more than
+counts passes the same way.  A loop whose carry analysis emits more than
 `_PyTRACE_PEEL_MAX_INS` instructions is not peeled: peeling doubles the
 emitted iteration, and the cap bounds the code a long iteration costs.
 
@@ -356,7 +356,9 @@ offset, removes the allocation, the stores and the link writer, and
 replaces the close by a close of each stored owner that is not uncounted,
 where the object's close stood.  The refcount pass then cancels those
 closes against the dups of the loads.  `for i, x in enumerate(a_list)`
-builds no pair this way: the macro `obj.EnumerateListStep` allocates it,
+builds no pair this way: the macro `obj.EnumerateListStep` allocates it
+(the interpreter refills the enumerate's own pair when nothing else holds it;
+the rule `no_pair_recycling` makes `obj.PairIdle` false in a trace),
 `py.Unpack.Tuple` reads its two items and closes it.
 
 `_PyTraceVirtual` (`pycore_trace_pass.h`) is the pass's record of such an
@@ -478,7 +480,8 @@ contract.
   `reuse` (the result may take operand 0's register), `fuses` (a flag
   result may fuse into the guard that follows, so its lowering ends in
   `test_done`), `phis`, `leaves` and `calls(Py_REF_DEBUG)`.  `lower x64` in
-  `Python/register_ops/lib/x64.rop` says what the target adds:
+  `Python/register_ops/lib/x64.rop` says what the target adds (an op's
+  module file may hold both rows, as `Objects/listobject.rop` does):
   `lower x64 arith.FloorDivChecked family scaled clobbers(rax, rdx);` names
   the family function `lower_scaled` in `Python/trace_x64.c` that encodes
   it, and the fixed registers it writes beyond its result and the scratch

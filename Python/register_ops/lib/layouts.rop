@@ -122,12 +122,13 @@ layout ListIter : Object c _PyListIterObject exact(list_iterator) dealloc owns(s
   index: Size mutable c it_index;
 }
 
-// An enumerate steps the iterator in sit and counts from index; en_result,
-// the pair that its C step recycles, and en_longindex, the count past
-// PY_SSIZE_T_MAX, are the C step's alone
+// An enumerate steps the iterator in sit and counts from index, and hands
+// out the pair in result when nothing else holds it, refilled in place;
+// en_longindex, the count past PY_SSIZE_T_MAX, is the C step's alone
 layout Enumerate : Object c enumobject exact(enumerate) dealloc custom(enum_dealloc) {
   index: I64 mutable c en_index;
   sit: Ptr<Object> init c en_sit;
+  result: Ptr<Object> init c en_result;
 }
 
 layout TupleIter : Object c _PyTupleIterObject exact(tuple_iterator) dealloc owns(seq) {

@@ -1268,14 +1268,18 @@ class RewriteRule:
 
 @dataclass(frozen=True, slots=True)
 class EngineRule:
-    """`rule NAME in PASS on SELECTOR [operands_only] c SYMBOL;`: a rule
-    that is a C function (rop_rules) on the ops the selector names"""
+    """`rule NAME in PASS on SELECTOR [operands_only] [true|false] c SYMBOL;`:
+    a rule that is a C function (rop_rules) on the ops the selector names.
+    `true` or `false` declares that, on the one Bool op the selector names,
+    the rule always answers that constant, so a template's branch on the op
+    is settled (rop_templates.settle_source)"""
     name: str
     pass_name: str
     selector: str
     operands_only: bool
     symbol: str
     span: SrcSpan = _span()
+    constant: bool | None = None
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 

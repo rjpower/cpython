@@ -32,6 +32,7 @@ import rop_bind
 import rop_check
 import rop_layouts
 import rop_record
+import rop_rules
 import rop_trace_ops
 from generators_common import write_header
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExitKind, FieldKind, Handle,
@@ -43,7 +44,7 @@ from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBE
                        IS_TAGGED_INDEX, PRESENT, EXACT_ANY_DICT, EXACT_ANY_SET,
                        HAS_ITERNEXT_VALUE, ITER_BY_INDEX, ITER_SELF, FactT)
 from rop_model import (ADAPTS_COUNTER, ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call, CallTerm,
-                       Cases, Each, Edge, Exit, Extern, FieldRef, Freq, GuardedKind, Goto, Guard,
+                       Cases, Each, Edge, EngineRule, Exit, Extern, FieldRef, Freq, GuardedKind, Goto, Guard,
                        HandleType, InlineKind, Let, Macro, Name, Nat, Null, Operand, Publish,
                        Resume, ScalarType, SchemaType, SpanLit, Target, Type, WrapType, successors,
                        term_edges)
@@ -1303,6 +1304,7 @@ class ContractInput:
     pure: frozenset[str]              # op ids that fold on constants
     python: frozenset[str] = frozenset()  # op ids of rows that run Python, poll or bind a frame
     calls: frozenset[str] = frozenset()   # op ids of the rows the backend calls
+    constant: frozenset[str] = frozenset()  # op ids whose mandatory rule always answers a constant
 
 
 def static_values(tpl: Template, inp: ContractInput) -> set[int]:
@@ -1510,6 +1512,12 @@ def settle_source(tpl, term, edges, b, inp, static, root, defs, keys, checked) -
         return Settle.LIVE
     if folds(term, static, inp):
         return Settle.FOLD
+    if term.code is Code.BRANCH and term.args[0][0] is Arg.VALUE:
+        # A test that a mandatory rule answers with a constant, whatever its
+        # operands: the emitter's fold takes the edge (rules.rop `constant`)
+        answer = defs.get(term.args[0][1])
+        if answer is not None and answer.code is Code.OP and answer.op in inp.constant:
+            return Settle.FOLD
     if all(e.trail != NO_TRAIL for e in live):
         return Settle.TRAIL
     if term.code is Code.BRANCH and term.args[0][0] is Arg.VALUE and \
@@ -1673,7 +1681,9 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
     calls = frozenset(rop_trace_ops.op_id(n) for n, e in table.items()
                       if e.lowering is rop_trace_ops.Lowering.CALL)
     out: list[Template] = []
-    inp = ContractInput(program, frozenset(), tests, pure, python, calls)
+    constant = frozenset(rop_trace_ops.op_id(r.selector) for r in rop_rules.rules_of(program)
+                         if isinstance(r, EngineRule) and r.constant is not None)
+    inp = ContractInput(program, frozenset(), tests, pure, python, calls, constant)
 
     def build(arm: Arm, built: Arm) -> Template:
         """The template of built, which is arm or its binding variant"""

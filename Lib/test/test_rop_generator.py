@@ -1683,6 +1683,14 @@ class RuleTests(unittest.TestCase):
         row = [d for d in parsed.decls if getattr(d, "name", None) == "val.Mix"][0]
         self.assertIn("\n  commutative\n", printed(parsed, row))
 
+    def test_a_constant_engine_rule_prints_as_parsed(self):
+        text = "rule never in mandatory on val.Mix operands_only false c never_c;\n"
+        parsed = rop_syntax.parse(RULE_ROWS + text, "r.rop")
+        decl = parsed.decls[-1]
+        self.assertIs(decl.constant, False)
+        self.assertEqual(printed(parsed, decl).rstrip("\n"), text.rstrip("\n"))
+        self.assertEqual(rop_rules.check(self.program(text)), ())
+
     def test_the_real_rules_are_the_old_inverses(self):
         program = rop_verify.load(rop_check.source_files())
         self.assertEqual(program.diagnostics, ())
@@ -1724,6 +1732,11 @@ class RuleTests(unittest.TestCase):
              "(or pure, tests, any)"),
             ("rule r in fold on pure c f_g h;", "expected ';', found 'h'"),
             ("rule r in fold on pure c 3;", "expected a C symbol, found '3'"),
+            ("rule r in fold on val.Mix false c f;",
+             "a constant rule is mandatory: a pass mask must not unsettle the branches that "
+             "rely on it"),
+            ("rule r in mandatory on val.Box false c f;",
+             "a constant rule names one op with a Bool result"),
         ]
         for text, message in cases:
             with self.subTest(text=text):

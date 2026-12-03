@@ -132,6 +132,7 @@ typedef enum {
     _PyTRACE_UNLINK_INLINED_OBSERVED,   // a code the trace inlines is monitored
     _PyTRACE_UNLINK_SUPERSEDED,         // the root's unit has no such backedge now
     _PyTRACE_UNLINK_EXITS,              // too many exits per entry
+    _PyTRACE_UNLINK_HOOKED,             // a PEP 523 hook was installed
 } _PyTraceUnlink;
 
 /* bits of _PyCodeExec.trace_flags */
@@ -278,6 +279,8 @@ extern void _PyTrace_UnitSuperseded(PyInterpreterState *interp, _PyCodeExec *exe
 /* After the superseding unit's _PyTrace_UnitPublished() */
 extern void _PyTrace_UnitBound(PyInterpreterState *interp, _PyCodeExec *exec);
 extern void _PyTrace_CodeDied(PyInterpreterState *interp, _PyCodeExec *exec);
+/* A PEP 523 hook was installed: every trace leaves its entry */
+extern void _PyTrace_UnlinkAll(PyInterpreterState *interp);
 extern void _PyTrace_CodeObserved(PyInterpreterState *interp, _PyCodeExec *exec);
 
 PyAPI_FUNC(_PyTraceEntry *) _PyTrace_Lookup(PyInterpreterState *interp,

@@ -2575,7 +2575,8 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
         self.assertTrue(before.traceable)
         # The edit leaves the inlined call arms untraceable too, which their
         # `inlines` declarations refuse: they go
-        undeclared = {"calls.rop": [(f"arm py.{arm} split inlines\n", f"arm py.{arm} split\n")
+        undeclared = {"calls.rop": [(f"arm py.{arm} split inlines in_place\n",
+                                     f"arm py.{arm} split in_place\n")
                                     for arm in ("Call.Exact", "Call.BoundExact", "Call.Init",
                                                 "CallKw.Plan", "Call.PyGeneral")]}
         products = edited_products("val.rop", [("test(val.IsObject(v)) decides",

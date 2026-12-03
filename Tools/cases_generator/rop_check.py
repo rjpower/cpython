@@ -2193,6 +2193,7 @@ def check_arm(c: Checker, a: Arm) -> None:
                  "it: it is not selected, observed or adaptive, and fires no event")
     if a.chain is not None:
         check_chain_role(c, a)
+    check_in_place(c, a, fam)
     edges = {n: () for n in a.contract.exits}
     check_contract(c, a.contract, a.name, fam.params, edges, True)
     for n in a.contract.exits:
@@ -2216,6 +2217,16 @@ def check_arm(c: Checker, a: Arm) -> None:
     check_signature(c, a, fam)
     check_element_use(c, a)
     check_graph(c, a.name, a.graph, fam.params + element_params(a), fam, None)
+
+
+def check_in_place(c: Checker, a: Arm, fam: Family) -> None:
+    """`in_place`: a specialized arm that runs a Python frame in this
+    evaluator, with no test of a PEP 523 hook.  Installing a hook rewrites its
+    words to the family's generic arm, so it misses to one."""
+    generic = fam.generic is not None and a.name == f"{fam.name}.{fam.generic}"
+    if a.in_place and (generic or a.observes or "miss" not in a.contract.exits):
+        c.report(a.span, a.name, "in_place: only a specialized arm that misses to "
+                 "its family's generic arm enters a frame in place")
 
 
 def observer_of(arms: Iterable[Arm], family: str) -> Arm | None:

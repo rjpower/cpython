@@ -1274,7 +1274,7 @@ static inline bool
 _PyRop_ExactGeneratorIter(PyValueBorrow receiver)
 {
     return _PyRop_IsObject(receiver) &&
-        _PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()) &&
+        !_PyInterpreterState_CallsHooked(_PyInterpreterState_GET()) &&
         Py_TYPE(PyValue_AsKnownObjectBorrow(receiver)) == &PyGen_Type;
 }
 
@@ -1537,7 +1537,7 @@ static inline bool
 _PyRop_GeneratorReceiver(PyValueBorrow receiver)
 {
     if (!_PyRop_IsObject(receiver) ||
-        !_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()))
+        _PyInterpreterState_CallsHooked(_PyInterpreterState_GET()))
     {
         return false;
     }

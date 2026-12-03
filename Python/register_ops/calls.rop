@@ -987,7 +987,7 @@ extern frame.LeaveActivation(%t: Thread, %f: Frame)
 
 // Arms
 
-arm py.Call.Exact split inlines
+arm py.Call.Exact split inlines in_place
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback(read(entry.func_version), read(entry.callee))
   exits(enter, miss)
@@ -997,8 +997,6 @@ arm py.Call.Exact split inlines
 // tail-call.  A miss there goes to the generic arm in the evaluator, as
 // a copy's does.
 ^entry outline:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
@@ -1010,14 +1008,12 @@ arm py.Call.Exact split inlines
   frame.Enter %c resume py.Call.Returned
 }
 
-arm py.Call.BoundExact split inlines
+arm py.Call.BoundExact split inlines in_place
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback(read(entry.func_version), read(entry.callee))
   exits(enter, miss)
 {
 ^entry outline:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
@@ -1034,14 +1030,12 @@ arm py.Call.BoundExact split inlines
   frame.Enter %c resume py.Call.Returned
 }
 
-arm py.Call.Init split inlines
+arm py.Call.Init split inlines in_place
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.type_version))
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
@@ -1062,14 +1056,12 @@ arm py.Call.Init split inlines
   cf.Raise py.Call.Failed, %e
 }
 
-arm py.Call.Generator split
+arm py.Call.Generator split in_place
   effects(runs_python, allocates, raises, releases on (dst))
   feedback(read(entry.func_version), read(entry.callee))
   exits(next, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
@@ -1660,14 +1652,12 @@ macro fb.AdaptBeforeUseCallKw(%f: Fb<Call>, fn: Src, a: Args)
 
 // A function of the default call: the site's plan places the keywords, and
 // a call that the plan does not fit binds generally, as the old CALL_KW_PY did
-arm py.CallKw.Plan split inlines
+arm py.CallKw.Plan split inlines in_place
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.func_version), read(entry.plan))
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
@@ -1681,14 +1671,12 @@ arm py.CallKw.Plan split inlines
 // CALL_PY_GENERAL: a function whose arguments the exact arms do not take
 // (defaults, *args, **kwargs, keyword-only parameters), bound by the site's
 // plan; a call that the plan does not fit binds generally
-arm py.Call.PyGeneral split inlines
+arm py.Call.PyGeneral split inlines in_place
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.func_version), read(entry.plan))
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
@@ -1702,14 +1690,12 @@ arm py.Call.PyGeneral split inlines
 // CALL_PY_GENERAL of a generator function: the call creates the generator
 // from the site's plan; a call that the plan does not fit binds generally
 // (the vectorcall)
-arm py.Call.PlanGenerator split
+arm py.Call.PlanGenerator split in_place
   effects(runs_python, reads, writes, allocates, raises, switches_frame, releases on (dst))
   feedback(read(entry.func_version), read(entry.plan))
   exits(next, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
@@ -1740,14 +1726,12 @@ arm py.Call.PlanGenerator split
 // does not take (a generator function, or arguments that need defaults, *args or
 // keyword-only parameters); the method is expanded, then the call pushes the
 // frame or, for a generator function, creates the generator
-arm py.Call.BoundGeneral split
+arm py.Call.BoundGeneral split in_place
   effects(runs_python, reads, writes, allocates, raises, switches_frame, releases on (dst))
   feedback(read(entry.func_version))
   exits(next, enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
@@ -2220,14 +2204,12 @@ arm py.Call.DescriptorNoargs split
 
 // A generator function of the default call: the call creates the generator
 // from the plan, and the call that the plan does not fit is the vectorcall's
-arm py.CallKw.Generator split
+arm py.CallKw.Generator split in_place
   effects(runs_python, reads, writes, allocates, raises, switches_frame, releases on (dst))
   feedback(read(entry.func_version), read(entry.plan))
   exits(next, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
@@ -2256,14 +2238,12 @@ arm py.CallKw.Generator split
 
 // A bound method of a function of the default call, which has no self
 // operand: the generic binding of the expanded call
-arm py.CallKw.BoundMethod split
+arm py.CallKw.BoundMethod split in_place
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.func_version))
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
@@ -2512,14 +2492,12 @@ arm py.CallEx.Generic split
 }
 
 // A function with the standard vectorcall: the site's plan binds the tuple
-arm py.CallEx.Py split
+arm py.CallEx.Py split in_place
   effects(runs_python, allocates, raises, polls, switches_frame, releases on (dst))
   feedback(read(entry.func_version), read(entry.plan))
   exits(next, enter, raise, miss, redirect)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %py_callable_ex = call.PyCallableEx %fn_v : Bool
   cf.Check %py_callable_ex

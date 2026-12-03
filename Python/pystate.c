@@ -15,6 +15,7 @@
 #include "pycore_freelist.h"      // _PyObject_ClearFreeLists()
 #include "pycore_gc_verify.h"      // _PyGC_TRACE_CAPTURE_THREAD()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
+#include "pycore_ir.h"            // _PyIR_DespecializeInPlace()
 #include "pycore_jit.h"           // _PyJit_FiniInterpreter()
 #include "pycore_trace.h"         // _PyTrace_FiniInterpreter(), _PyTrace_ClearThread()
 #include "pycore_long_value.h"    // _PyValue_AsLongLong()
@@ -566,6 +567,7 @@ init_interpreter(PyInterpreterState *interp,
     // if interp->feature_flags were alredy set.
 
     _PyEval_InitState(interp);
+    _PyIR_InitExecRegistry(interp);
     _PyGC_InitState(&interp->gc);
     PyConfig_InitPythonConfig(&interp->config);
 #ifdef Py_GIL_DISABLED
@@ -878,6 +880,7 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
     /* The codes are gone, and no thread runs in a unit */
     _PyJit_FiniInterpreter(interp);
     _PyTrace_FiniInterpreter(interp);
+    _PyIR_FiniExecRegistry(interp);
     // XXX Once we have one allocator per interpreter (i.e.
     // per-interpreter GC) we must ensure that all of the interpreter's
     // objects have been cleaned up at the point.
@@ -3091,9 +3094,17 @@ _PyInterpreterState_SetEvalFrameFunc(PyInterpreterState *interp,
     }
     RARE_EVENT_INC(set_eval_frame_func);
     _PyEval_StopTheWorld(interp);
+    int hooks = interp->eval_frame == NULL;
     interp->eval_frame = eval_frame;
     // reset when evaluator is reset
     interp->eval_frame_allow_specialization = 0;
+    if (hooks) {
+        /* No word enters a frame in place under a hook, and no specializer
+         * installs one that does (_PyInterpreterState_CallsHooked()):
+         * compiled code that did leaves */
+        _PyIR_DespecializeInPlace(interp);
+        _PyTrace_UnlinkAll(interp);
+    }
     _PyEval_StartTheWorld(interp);
 }
 

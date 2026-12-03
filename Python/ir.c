@@ -264,6 +264,7 @@ make_exec(PyCodeObject *co, const _PyCodeIR *ir)
     _PyIRWord *words = (_PyIRWord *)(exec + 1);
     *exec = (_PyCodeExec){
         .words = words,
+        .code = co,
         .nwords = (uint32_t)nwords,
         .nfixed = ir->nfixed,
         .first_traceable = ir->first_traceable,
@@ -342,6 +343,95 @@ make_exec(PyCodeObject *co, const _PyCodeIR *ir)
     return exec;
 }
 
+/* The exec registry (PyInterpreterState.code_execs) */
+
+static void
+register_exec(PyInterpreterState *interp, _PyCodeExec *exec)
+{
+    _PyCodeExecLink *head = &interp->code_execs;
+    HEAD_LOCK(interp->runtime);
+    exec->registry.prev = head;
+    exec->registry.next = head->next;
+    head->next->prev = &exec->registry;
+    head->next = &exec->registry;
+    HEAD_UNLOCK(interp->runtime);
+}
+
+static void
+unregister_exec(_PyCodeExec *exec)
+{
+    _PyCodeExecLink *link = &exec->registry;
+    if (link->next == NULL) {
+        // Made by a test's evaluator, never registered
+        return;
+    }
+    HEAD_LOCK(&_PyRuntime);
+    link->prev->next = link->next;
+    link->next->prev = link->prev;
+    link->prev = link->next = link;
+    HEAD_UNLOCK(&_PyRuntime);
+}
+
+void
+_PyIR_InitExecRegistry(PyInterpreterState *interp)
+{
+    interp->code_execs.prev = interp->code_execs.next = &interp->code_execs;
+}
+
+/* The interpreter goes: the code objects that outlive it (immortal ones)
+ * leave its list, so that their deallocation unlinks nothing of it */
+void
+_PyIR_FiniExecRegistry(PyInterpreterState *interp)
+{
+    _PyCodeExecLink *head = &interp->code_execs;
+    HEAD_LOCK(interp->runtime);
+    while (head->next != head) {
+        _PyCodeExecLink *link = head->next;
+        head->next = link->next;
+        link->prev = link->next = link;
+    }
+    head->prev = head;
+    HEAD_UNLOCK(interp->runtime);
+}
+
+#define EXEC_OF_LINK(L) \
+    ((_PyCodeExec *)((char *)(L) - offsetof(_PyCodeExec, registry)))
+
+/* A PEP 523 hook was installed: every word that enters a frame in place
+ * (an `in_place` arm) runs its family's generic arm from now on, which
+ * calls through the hook.  A unit's copy of such a word is diverted to the
+ * evaluator (_PyJit_MarkWordChanged()), so that a frame running in the unit
+ * leaves it there.  The world is stopped, or the caller holds the GIL. */
+void
+_PyIR_DespecializeInPlace(PyInterpreterState *interp)
+{
+    _PyCodeExecLink *head = &interp->code_execs;
+    HEAD_LOCK(interp->runtime);
+    for (_PyCodeExecLink *l = head->next; l != head; l = l->next) {
+        _PyCodeExec *exec = EXEC_OF_LINK(l);
+        for (uint32_t i = 0; i < exec->nwords;
+             i += _PyIR_WordLength(exec->words[i]))
+        {
+            int handler = IR_HANDLER(exec->words[i]);
+            if (handler < ROP_FIRST_HANDLER ||
+                handler >= ROP_FIRST_HANDLER + ROP_NUM_ARMS ||
+                !_PyRop_Arms[handler - ROP_FIRST_HANDLER].in_place)
+            {
+                continue;
+            }
+            int generic = _PyCode_InstrHandler(exec->code, (int)i);
+            _PyIR_SetHandler(&exec->words[i],
+                             _PyIR_LocalsArm(generic, exec->words[i]));
+#ifdef _PY_JIT_SUPPORTED
+            if (exec->jit_unit != NULL) {
+                _PyJit_MarkWordChanged(exec, &exec->words[i], 0);
+            }
+#endif
+        }
+    }
+    HEAD_UNLOCK(interp->runtime);
+}
+
 /* Lowering needs no GC allocation and no Python code, so it cannot re-enter
  * itself on the same code object. */
 _PyCodeIR *
@@ -389,6 +479,7 @@ _PyCode_GetExec(PyCodeObject *co)
         }
         exec = ir == NULL ? NULL : make_exec(co, ir);
         if (exec != NULL) {
+            register_exec(_PyInterpreterState_GET(), exec);
             FT_ATOMIC_STORE_PTR_RELEASE(co->_co_exec, exec);
         }
     }
@@ -437,6 +528,7 @@ _PyCode_ClearExec(PyCodeObject *co)
     }
     if (exec != NULL) {
         co->_co_exec = NULL;
+        unregister_exec(exec);
         _PyJit_FreeUnits(exec);
         PyMem_Free(exec->observe);
         char *base = (char *)exec;

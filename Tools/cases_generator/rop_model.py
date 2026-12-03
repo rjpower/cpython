@@ -895,6 +895,12 @@ class Arm:
     # the template generator holds the arm to a traceable template that
     # enters (rop_templates.build_all)
     inlines: bool = False
+    # An arm that enters a Python frame in place (`in_place`): it runs that
+    # frame in this evaluator, not through a PEP 523 hook.  Under a hook no
+    # specializer installs it, and installing the hook rewrites every word
+    # that runs it to its family's generic arm (Python/ir.c,
+    # _PyIR_DespecializeInPlace)
+    in_place: bool = False
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)

@@ -864,6 +864,11 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTraceIR 
     if (interp->ceval.trace == NULL) {
         return;
     }
+    if (ir != NULL && _PyInterpreterState_CallsHooked(interp)) {
+        /* A PEP 523 hook was installed while the log was recorded: its
+         * in-place calls may not run */
+        ir = NULL;
+    }
     if (log->side) {
         report_side_end(interp, log, ir);
         return;

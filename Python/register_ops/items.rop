@@ -246,14 +246,12 @@ extern frame.PushGetitem(%t: Thread, %f: Frame, %o: O, %k: O)
               "Drains nothing: its closes queue finalizers for a later drain point."
               "Writes: the caller's container and subscript homes, the new frame and the thread's arena (_PyRop_PushGetItem, _PyFrame_PushUnchecked).");
 
-arm py.GetItem.Getitem split
+arm py.GetItem.Getitem split in_place
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback()
   exits(enter, miss)
 {
 ^entry:
-  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
-  cf.Check %default_eval_frame
   %obj_v = frame.Use obj : B
   %get_item_frame_ready = obj.GetItemFrameReady %thread, %obj_v : Bool
   cf.Check %get_item_frame_ready

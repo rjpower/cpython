@@ -2898,10 +2898,17 @@ class TraceOpNamesTests(unittest.TestCase):
             if row is None:
                 continue
             with self.subTest(op=name):
-                # An out slot is the last operand (rop_trace_ops)
-                self.assertEqual(e.names,
-                                 tuple(p.name for p in rop_trace_ops.wired_params(row))
-                                 + (("out_slot",) if e.out else ()))
+                # A value-span parameter expands to (ptr, length), and an out
+                # slot is the last operand (rop_trace_ops).
+                expected = []
+                for p in rop_trace_ops.wired_params(row):
+                    if rop_trace_ops.value_span(p.type) is not None:
+                        expected.extend((p.name, f"{p.name}_n"))
+                    else:
+                        expected.append(p.name)
+                if e.out:
+                    expected.append("out_slot")
+                self.assertEqual(e.names, tuple(expected))
 
     def test_refused_names(self):
         e = self.entries["arith.AddChecked"]
@@ -3161,4 +3168,4 @@ class TraceCallTests(unittest.TestCase):
         self.assertEqual(sorted(r.split(":")[0] for r in self.refused if "no C type" in r),
                          ["frame.RotateHomes", "own.RetireFailedCall",
                           "own.RetireSources"])
-        self.assertEqual(count("a value span"), 7)
+        self.assertEqual(count("a value span"), 0)

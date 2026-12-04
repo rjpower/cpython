@@ -11,7 +11,7 @@
    frames of inlined calls are the frame model's (Python/trace_state.c). */
 
 #include "Python.h"
-#include "pycore_ceval.h"         // _PyEval_StaticWords
+#include "pycore_ceval.h"         // IR_COMPLETE_HEAD
 #include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
 #include "pycore_frame.h"
 #include "pycore_object.h"
@@ -2458,7 +2458,7 @@ _PyTraceExpand_From(compiler *c, int block)
                         const _PyTraceLFrame *lf = _PyTraceState_ReturnedLFrame(c);
                         if (lf->complete) {
                             if ((const _PyInstr *)(uintptr_t)const_value(c, head) !=
-                                &_PyEval_StaticWords[1]) {
+                                IR_COMPLETE_HEAD) {
                                 return refuse(c, "a completing call returns to a word");
                             }
                             if (c->w.npending) {

@@ -101,7 +101,7 @@ materialize(PyThreadState *tstate, _PyInterpreterFrame *prev, PyValue func,
     _PyInterpreterFrame *frame = _PyFrame_Materialize(tstate, prev, func, f->exec);
     prev->instr_ptr = prev->ir_words + f->call_word;
     prev->return_slot = f->return_slot;
-    prev->return_pc = f->complete ? &_PyEval_StaticWords[1] : prev->ir_words + f->ret_word;
+    prev->return_pc = f->complete ? IR_COMPLETE_HEAD : prev->ir_words + f->ret_word;
     return frame;
 }
 
@@ -138,7 +138,7 @@ redirect_to(_PyInterpreterFrame *frame, _PyTraceExitState *state)
 static const void *
 complete_at(_PyInterpreterFrame *frame, _PyTraceExitState *state)
 {
-    _PyInstr *next = &_PyEval_StaticWords[1];
+    _PyInstr *next = IR_COMPLETE_HEAD;
     state->out_frame = frame;
     state->out_next = next;
     state->out_word = *next;

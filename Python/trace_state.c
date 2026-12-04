@@ -19,7 +19,7 @@
    lists it with its function as a home (_PyTRACE_SLOT_FUNC). */
 
 #include "Python.h"
-#include "pycore_ceval.h"         // _PyEval_StaticWords
+#include "pycore_ceval.h"         // IR_COMPLETE_HEAD
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
@@ -693,7 +693,7 @@ _PyTraceState_MaterializeLevel(compiler *c, int d)
         return -1;
     }
     const _PyInstr *call = &caller->words[lf->call_word];
-    const _PyInstr *head = lf->complete ? &_PyEval_StaticWords[1]
+    const _PyInstr *head = lf->complete ? IR_COMPLETE_HEAD
                                         : &caller->words[lf->ret_word];
     emit_node(c, _PyTraceB_obj_StoreField(caller->frame, _PyTRACE_NO_REF,
                                           konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)call),
@@ -889,7 +889,7 @@ _PyTraceState_FrameRule(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args,
              * a row ran Python since.  A completing call's is the static
              * completion word */
             *r = konst(c, _PyTRACE_REP_PTR, l->complete
-                       ? (int64_t)(uintptr_t)&_PyEval_StaticWords[1]
+                       ? (int64_t)(uintptr_t)IR_COMPLETE_HEAD
                        : (int64_t)(uintptr_t)&c->act.words[l->ret_word]);
             return failed(c) ? -1 : 1;
         }
@@ -1116,7 +1116,7 @@ _PyTraceState_ReturnHeadGuard(compiler *c)
                                    _PyTRACE_FIELD_Frame_return_pc, 0),
         _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     _PyTraceRef want = konst(c, _PyTRACE_REP_PTR, lf->complete
-                             ? (int64_t)(uintptr_t)&_PyEval_StaticWords[1]
+                             ? (int64_t)(uintptr_t)IR_COMPLETE_HEAD
                              : (int64_t)(uintptr_t)&l->words[ret_word]);
     _PyTraceRef same = emit_node(c, _PyTraceB_arith_Eq(head, want), _PyTRACE_REP_BOOL,
                                  _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);

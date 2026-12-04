@@ -419,8 +419,6 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
     /* The copy has not run in a unit */
     /* Copy/takeover has a different lifecycle until a supported producer
      * publishes its exact site/phase. */
-    // visited is GC bookkeeping for the current stack walk, not frame state.
-    dest->visited = 0;
     // dest's owner counts its code
     dest->cold = 0;
     dest->owns_code = 0;
@@ -543,7 +541,6 @@ _PyFrame_InitPushHead(_PyInterpreterFrame *frame, PyFunctionObject *func,
     frame->owner = FRAME_OWNED_BY_THREAD;
     _PyFrame_InitIRInstrPtrExec(frame, exec);
     frame->pending_kwargs = IR_NO_DST;
-    frame->visited = 0;
     frame->cold = 0;
     frame->owns_code = 0;
 #ifdef Py_DEBUG

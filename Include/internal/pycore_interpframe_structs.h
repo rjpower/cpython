@@ -70,8 +70,6 @@ struct _PyInterpreterFrame {
     /* Virtual empty **kwargs local, or IR_NO_DST when no binding is pending. */
     uint16_t pending_kwargs;
     char owner;
-    uint8_t visited:1;
-    uint8_t external:1; /* Set when the frame was pushed by something other than the VM */
     /* A thread frame's rare retirement: it has a frame object or owns its
      * code.  The plain return tests this bit alone (_PyRop_FrameUnobserved) */
     uint8_t cold:1;

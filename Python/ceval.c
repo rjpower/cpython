@@ -1468,7 +1468,6 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     entry->frame.instr_ptr = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
     entry->frame.ir_words = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
     entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
-    entry->frame.visited = 0;
     entry->frame.disturbed = 0;
     /* What the frame returns or yields lands in entry->stack[0] */
     entry->frame.return_slot = 1;

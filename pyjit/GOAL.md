@@ -6,8 +6,8 @@ extensions. Preserve Python behavior, explicit ownership and useful
 observation APIs.
 
 Selected runtime: `pyjit/golden`, the one running golden branch, at
-`412063ffe16` (tag `pyjit-golden-20261202-struct96`), selected on
-2026-12-02. [STATUS](STATUS.md) has its state and numbers. Earlier goldens
+`62833e39b71` (tag `pyjit-golden-20261203-frames96`), selected on
+2026-12-03. [STATUS](STATUS.md) has its state and numbers. Earlier goldens
 are tags (`pyjit-golden-*`); golden87 (`684a98eb30e`, tag
 `pyjit-golden-20261123-contract87`) is the timing control.
 

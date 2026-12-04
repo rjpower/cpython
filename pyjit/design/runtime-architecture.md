@@ -60,6 +60,10 @@ rebuilt against the private ABI.
 
 ## Next steps
 
-The next round's plan is pending review. Candidates are recordings that
-survive a return, calls inlined in traces, and the ten operation rows that
-take more than six arguments. [Status](../STATUS.md) lists them.
+Round tj96 Stage 2 (frame contract, `Call.Init` without the shim,
+`Binary.PyMethod`, logged/opaque generic calls, and virtual inlined frames)
+is promoted as `pyjit-golden-20261203-frames96`. Next: a bounded structural
+cleanup pass (`trace_x64.c`, `trace_expand.c`, static-word constants, dead
+header bits), then Stage 3 (polymorphic receivers, inlined side exits,
+register-state linking, recordings surviving returns, representation &
+ownership passes). [Status](../STATUS.md) lists current measurements and gaps.

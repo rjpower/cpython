@@ -19,12 +19,12 @@ or NULL. NULL is the only mark of an empty home; no bitmap shadows it.
 
 | State | Fields |
 | --- | --- |
-| Lifetime | `f_executable` (code) and `f_funcobj` are separate owners, because `function.__code__` is mutable |
-| Storage | `previous`, `base` (the homes), `owner` |
+| Lifetime | `f_funcobj` (owner); `f_executable` (code) is borrowed from `f_funcobj` in thread frames unless `owns_code` is set on `__code__` reassignment (owned in generator, frame-object, and entry frames) |
+| Storage | `previous`, `base` (the homes), `owner`, `depth` (Python frames up to this one; compared with `tstate->depth_soft` at `py.Start`) |
 | Execution | `instr_ptr`, `ir_words`, `return_pc`, `return_slot` |
-| Derived caches | `f_globals`, `f_builtins`, borrowed |
+| Derived caches | `f_globals` (borrowed, stored by caller); `f_builtins` is derived from `f_funcobj` (`_PyFrame_GetBuiltins()`) |
 | Dynamic bindings | `f_locals` (owner, may be NULL), `pending_kwargs` (a local index, or `IR_NO_DST`) |
-| Observation | `frame_obj` (owner, may be NULL), `visited`, `external`, `disturbed` |
+| Observation & cold path | `frame_obj` (owner, may be NULL), `cold` (frame object or `owns_code`: single test for fast retirement), `owns_code`, `disturbed` |
 
 The header is 96 bytes in the GIL build; a static assert keeps it. `owner`
 says where the homes live: `FRAME_OWNED_BY_THREAD` (the thread's value stack),
@@ -101,14 +101,22 @@ stay with the function and each call reads them.
   goes to `**kwargs` only if it and every parameter name are interned;
   otherwise the site does not specialize. A plan holds at most three keywords.
 
-### Pushing the callee
+### Pushing and starting the callee
 
-The guards, the push and the switch into the callee are one outlined function
-that the arm and every compiled copy tail-call (`frame.Enter %c resume P`).
-The exact pushes are the macros `frame.PushExact` and `frame.PushBoundExact`
-over `frame.Allocate`, which needs a dominating `frame.Space`, and
-`obj.InitField`.
+The frame header is split by who knows each value:
 
+- **Caller side:** guards (callee version, argument shape, arena room — PEP 523
+  is watched via `interp->code_execs` rather than tested per call), arena push,
+  `previous`, `f_funcobj`, `f_globals`, `depth`, operands, and caller links
+  (`return_slot`, `return_pc`, `instr_ptr`). `Call.Exact`, `Call.BoundExact`
+  and `Return.Empty` are emitted per site (not outlined).
+- **Callee start (`py.Start` at word 0, entered via `exec->start`):** writes
+  the code-invariant image (`f_executable`, `ir_words`, `instr_ptr`, small
+  header flags, `f_locals`/`frame_obj`, constant image, free variables) through
+  `frame.InitImage`, makes the frame current, and checks `depth` against
+  `tstate->depth_soft` (one compare covering both recursion limits and pending
+  eval-breaker events). `_PyFrame_Materialize` shares `frame.InitImage` for
+  C entry and trace exits.
 - **Operand moves.** `own.TakeRange` moves operand `first + k` of the window
   into callee local `k + d`. A temporary moves; a local is duplicated. Its C
   lowering is `_PyRop_TakeRange`. `frame.SelfPresent`, `SelfAbsent` and
@@ -117,26 +125,35 @@ over `frame.Allocate`, which needs a dominating `frame.Space`, and
   and receiver. `own.ReleaseCallable` then closes the temporary method with
   `releases(nodrain)`: `obj.NoWeakrefs` guards that it has no weakrefs, and the
   callee counts both parts, so no finalizer runs.
-- **Classes.** `py.Call.Init` pushes the instance, a cleanup shim frame and
-  the `__init__` frame (`call.PushInit`); `py.InitResult.Check` checks the
-  result.
-- **Frame start.** `frame.EnterLinks` stores `return_slot` and `return_pc` in
-  the caller, makes the callee the thread's frame and debits the recursion
-  budget.
+- **Classes & dunder methods.** `py.Call.Init` allocates the instance into the
+  temporary callable's home, enters `__init__` as an exact call, and returns
+  through the static completion word `Completion.Call` (`IR_COMPLETE_HEAD`),
+  which runs `py.Call.InitReturned` and re-enters the caller's compiled unit
+  with no cleanup shim frame. `py.Add.PyMethod` and `py.Binary.PyMethod` use
+  the same completion mechanism (`py.Binary.Returned`).
+- **Virtual inlined frames (traces).** In traces, exact inlined calls keep
+  their callee frames virtual (`Python/trace_vframe.c`, driven by `virtual(...)`
+  derivations in `lib/layouts.rop` and `calls.rop`). Virtual frames materialize
+  outermost first through `_PyFrame_Materialize` only before a declared escape
+  (`PYTHON`, `FRAME`, `DRAINS`) or at an exit, with hoisted depth and arena
+  room guards so exits never allocate or raise. A virtual return pops the level
+  without a frame or retirement row.
 
 ### Return slots and continuations
 
 `return_slot` is the home of the caller that receives the result.
-`return_pc` is the real word the caller continues at. Both are written when
-the call enters; `instr_ptr` stays at the call word. A monitoring change
-rewrites a waiting caller's `return_pc` to the switch word, and a finalizer
-can change the caller's tracing, so the head is read after anything that can
-run one.
+`return_pc` is the real word (or `IR_COMPLETE_HEAD` for completing calls) the
+caller continues at. Keeping `return_pc` as a word pointer rather than a live
+JIT code address (`resume`, deferred by decision) ensures waiting frames never
+pin compiled units. Both are written when the call enters; `instr_ptr` stays at
+the call word. A monitoring change rewrites a waiting caller's `return_pc` to
+the switch word, and a finalizer can change the caller's tracing, so the head
+is read after anything that can run one.
 
 | Arm | Selected for | Order |
 | --- | --- | --- |
-| `py.Return.Ordinary` | thread frame, live scratch | take the result, `frame.Depart` (unlink, credit recursion), retire the frame, drain finalizers, `frame.Deliver` |
-| `py.Return.Empty` | thread frame, vacant scratch | close only the fixed homes if no frame object sees the frame; `frame.Deliver`; drain if the queue is pending, then read `return_pc` again |
+| `py.Return.Ordinary` | thread frame, live scratch or non-`CO_OPTIMIZED` locals namespace | take the result, `frame.Depart`, `own.RetireFrame`, drain finalizers, `frame.Deliver` |
+| `py.Return.Empty` | optimized thread frame, vacant scratch | `frame.Unobserved` tests `cold`; `own.RetireFixed` uses `py.Return`'s `nlocals`/`nconst` immediates to close locals/discard, zero constants, close function, and pop; `frame.Deliver`; drain if pending, then re-read `return_pc` |
 | `py.Return.Generator`, `GeneratorEmpty` | generator frame | depart, then routine `gen_return` (Generators) |
 | `py.Return.External`, `Observed` | entry frame; monitored code | the result leaves the activation; PY_RETURN first, then as above |
 

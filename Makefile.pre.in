@@ -1548,6 +1548,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_qsbr.h \
 		$(srcdir)/Include/internal/pycore_range.h \
 		$(srcdir)/Include/internal/pycore_regcfg.h \
+		$(srcdir)/Include/internal/pycore_rop_leaves.h \
 		$(srcdir)/Include/internal/pycore_runtime.h \
 		$(srcdir)/Include/internal/pycore_runtime_init.h \
 		$(srcdir)/Include/internal/pycore_runtime_init_generated.h \
@@ -2359,7 +2360,7 @@ Python/compile.o Python/codegen.o Python/assemble.o Python/ir_assemble.o Python/
                 $(srcdir)/Include/internal/pycore_regcfg.h
 
 # Python/ceval_shared.h and the headers it includes.  Every object that
-# includes it lists these: the evaluator's objects, the trace IR and
+# includes it lists these: the evaluator's objects and
 # _testinternalcapi's reference evaluator (MODULE__TESTINTERNALCAPI_DEPS).
 # Tools/build/check_header_deps.py checks that each object's rule names the
 # Python/*.h headers its source includes.
@@ -3399,8 +3400,8 @@ Python/generated_jit_stencils.h: Python/jit_stencils.o $(srcdir)/Tools/jit/stenc
 	$(PYTHON_FOR_REGEN) $(srcdir)/Tools/jit/stencils.py Python/jit_stencils.o -o $@
 
 Python/jit_support.o: Python/generated_jit_stencils.h
-Python/trace_ir.o: $(srcdir)/Python/generated_trace_ops.c.h $(CEVAL_SHARED_HEADERS)
-Python/trace_fold.o: $(srcdir)/Python/generated_trace_rules.c.h $(CEVAL_SHARED_HEADERS)
+Python/trace_ir.o: $(srcdir)/Python/generated_trace_ops.c.h
+Python/trace_fold.o: $(srcdir)/Python/generated_trace_rules.c.h
 Python/trace_backend.o: $(srcdir)/Python/generated_trace_machine.c.h
 Python/trace_x64.o: $(srcdir)/Python/trace_x64_emit.h
 Python/trace_x64_lower.o: $(srcdir)/Python/trace_x64_emit.h $(srcdir)/Python/generated_trace_x64.c.h

@@ -6,6 +6,21 @@
 
 /* ---- Python/register_ops/lib/call.rop ---- */
 
+/* The pending events of a poll, with the loop switch first: the poll's word
+ * runs again at the switch word, real, and the other events wait for it */
+Py_NO_INLINE _Py_COLD_FUNCTION int
+_PyRop_HandlePoll(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  _PyInstr *real)
+{
+    if (_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT)) {
+        _Py_unset_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
+        if (!_PyEval_SwitchSkips(frame)) {
+            return _PyEval_SwitchAt(tstate, frame, real);
+        }
+    }
+    return _Py_HandlePending(tstate);
+}
+
 static int _PyRop_EdgeEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             _PyInstr *site, bool taken, int event);
 

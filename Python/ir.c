@@ -27,7 +27,6 @@
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"    // _PyRop_SelectReturn(), ROP_HANDLER_*
 #include "pycore_value.h"
-#include "pycore_rop_metadata.h"     // ROP_HANDLER_LocalWrite_Store
 
 static_assert(sizeof(_PyCodeExec) % sizeof(_PyIRWord) == 0,
               "words must follow the header aligned");

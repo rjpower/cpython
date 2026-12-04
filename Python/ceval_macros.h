@@ -1,11 +1,7 @@
 // Macros and other things needed by ceval.c and the generated arms
 
-/* The compilation of the evaluator (Python/ceval_evaluator.h): 0 for the
- * normal one in Python/ceval_normal.c, 1 for the observing evaluator in
- * Python/ceval_observing.c. */
-#ifndef IR_OBSERVING
-#  define IR_OBSERVING 0
-#endif
+#include "pycore_rop_leaves.h"
+
 /* IR_COMPLETIONS_OBSERVED(SITE): whether the completion of the consumer's
  * word at SITE is its family's observer's, which the observing evaluator
  * runs where a tool observes the word (_PyEval_ir_complete) */
@@ -410,13 +406,6 @@ do { \
 #define LLTRACE_RESUME_FRAME() ((void)0)
 #endif
 
-#ifdef Py_GIL_DISABLED
-#define QSBR_QUIESCENT_STATE(tstate) _Py_qsbr_quiescent_state(((_PyThreadStateImpl *)tstate)->qsbr)
-#else
-#define QSBR_QUIESCENT_STATE(tstate)
-#endif
-
-
 /* Dispatch the word at next_instr.  The observing evaluator first tests
  * what monitoring observes at the word and the thread's recording bit
  * (observe_word, Python/ceval_evaluator.h): one load and one OR more than
@@ -548,29 +537,6 @@ _PyRop_EntersBelow(_PyInterpreterFrame *new_frame, _PyInterpreterFrame *frame)
 
 
 
-// Try to lock an object in the free threading build, if it's not already
-// locked. Use with a DEOPT_IF() to deopt if the object is already locked.
-// These are no-ops in the default GIL build. The general pattern is:
-//
-// DEOPT_IF(!LOCK_OBJECT(op));
-// if (/* condition fails */) {
-//     UNLOCK_OBJECT(op);
-//     DEOPT_IF(true);
-//  }
-//  ...
-//  UNLOCK_OBJECT(op);
-//
-// NOTE: The object must be unlocked on every exit code path and you should
-// avoid any potentially escaping calls (like PyValue_CLOSE) while the
-// object is locked.
-#ifdef Py_GIL_DISABLED
-#  define LOCK_OBJECT(op) PyMutex_LockFast(&(_PyObject_CAST(op))->ob_mutex)
-#  define UNLOCK_OBJECT(op) PyMutex_Unlock(&(_PyObject_CAST(op))->ob_mutex)
-#else
-#  define LOCK_OBJECT(op) (1)
-#  define UNLOCK_OBJECT(op) ((void)0)
-#endif
-
 #define GLOBALS() frame->f_globals
 #define BUILTINS() _PyFrame_GetBuiltins(frame)
 #define LOCALS() frame->f_locals
@@ -597,62 +563,12 @@ void _PyEval_dtrace_function_return(_PyInterpreterFrame *);
 #define DTRACE_FUNCTION_RETURN_EXPR() ((void)0)
 #endif
 
-/* Counters live in feedback entries (pycore_feedback.h).  fb is the entry
- * header of the instruction, or NULL if it has none, which never triggers.
- * Entry 0, the header that the sites without an entry share, never triggers
- * either: its counter is unreachable (make_exec() in ir.c), which
- * backoff_counter_triggers() never reports, so nothing after a trigger
- * writes past a header there (asserted where a handler gets its entry,
- * IR_FB()).  Every specializing op tests and advances its
- * counter with these two functions. */
-static inline int
-_PyFb_CounterTriggers(_PyFbHeader *fb)
-{
-    return fb != NULL && backoff_counter_triggers(fb->counter);
-}
-
-static inline void
-_PyFb_AdvanceCounter(_PyFbHeader *fb)
-{
-    if (fb == NULL) {
-        return;
-    }
-#ifdef Py_GIL_DISABLED
-    /* Counters are unreachable when thread-local bytecode is disabled,
-     * so there is no need to update them. */
-    if (backoff_counter_is_unreachable(fb->counter)) {
-        return;
-    }
-#endif
-    fb->counter = advance_backoff_counter(fb->counter);
-}
-
-/* The `tick` row (Python/register_ops/lib/call.rop): quiet when the counter has
- * not triggered, which advances it. */
-static inline bool
-_PyFb_TickQuiet(_PyFbHeader *fb)
-{
-    if (_PyFb_CounterTriggers(fb)) {
-        return false;
-    }
-    _PyFb_AdvanceCounter(fb);
-    return true;
-}
-
 #define UNBOUNDLOCAL_ERROR_MSG \
     "cannot access local variable '%s' where it is not associated with a value"
 #define UNBOUNDFREE_ERROR_MSG \
     "cannot access free variable '%s' where it is not associated with a value" \
     " in enclosing scope"
 #define NAME_ERROR_MSG "name '%.200s' is not defined"
-
-/* The start of frame: past the recursion limit, RecursionError (or a fatal
- * error past the headroom of a handler) */
-static inline int _Py_EnterRecursivePy(PyThreadState *tstate,
-                                       _PyInterpreterFrame *frame) {
-    return Py_UNLIKELY(frame->depth > tstate->py_recursion_limit) &&
-        _Py_CheckRecursiveCallPy(tstate, frame->depth);
-}
 
 /* Implementation of "macros" that modify the instruction pointer,
  * stack pointer, or frame pointer. */
@@ -666,12 +582,6 @@ static inline int _Py_EnterRecursivePy(PyThreadState *tstate,
 
 /* Value/object bridge macros */
 
-static inline bool
-IS_PEP523_HOOKED(PyThreadState *tstate)
-{
-    return tstate->interp->eval_frame != NULL;
-}
-
 /* Store the attribute that SET_FUNCTION_ATTRIBUTE's oparg selects into its
  * slot of the function, which takes the attribute's reference. */
 static inline void
@@ -683,38 +593,6 @@ _PyFunction_StoreAttribute(PyFunctionObject *func, int oparg, PyObject *attr)
     assert(*ptr == NULL);
     *ptr = attr;
 }
-
-/* Whether the thread has an event for _Py_HandlePending(): one load and test
- * of its eval breaker, the periodic checks' fast path. */
-static inline bool
-_Py_EvalBreakerHasEvents(PyThreadState *tstate)
-{
-    return (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) != 0;
-}
-
-/* The thread's eval breaker: its event bits and the global instrumentation
- * version, by a relaxed load as _Py_EvalBreakerHasEvents() reads it.  The
- * entry check of a frame (_RESUME_CHECK) compares it with the frame's
- * code's version: equal when no event is pending and the code is
- * instrumented as the interpreter is. */
-static inline uintptr_t
-_Py_EvalBreaker(PyThreadState *tstate)
-{
-    return _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker);
-}
-
-/* The instrumentation version of the code that frame runs, by an acquire
- * load.  It has no event bits, so the eval breaker equals it only when no
- * event is pending. */
-static inline uintptr_t
-_PyFrame_CodeInstrumentationVersion(_PyInterpreterFrame *frame)
-{
-    uintptr_t version = FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(
-        _PyFrame_GetCode(frame)->_co_instrumentation_version);
-    assert((version & _PY_EVAL_EVENTS_MASK) == 0);
-    return version;
-}
-#define FRAME_CODE_INSTRUMENTATION_VERSION() _PyFrame_CodeInstrumentationVersion(frame)
 
 static inline int
 check_periodics(PyThreadState *tstate) {
@@ -741,70 +619,6 @@ check_periodics_at_end(PyThreadState *tstate, _PyInterpreterFrame *frame) {
         return handle_periodics_at_end(tstate, frame);
     }
     return 0;
-}
-
-// Mark the generator as executing. Returns true if the state was changed,
-// false if it was already executing or finished.
-static inline bool
-gen_try_set_executing(PyGenObject *gen)
-{
-#ifdef Py_GIL_DISABLED
-    if (!_PyObject_IsUniquelyReferenced((PyObject *)gen)) {
-        int8_t frame_state = _Py_atomic_load_int8_relaxed(&gen->gi_frame_state);
-        while (frame_state < FRAME_SUSPENDED_YIELD_FROM_LOCKED) {
-            if (_Py_atomic_compare_exchange_int8(&gen->gi_frame_state,
-                                                 &frame_state,
-                                                 FRAME_EXECUTING)) {
-                return true;
-            }
-        }
-        // NB: We return false for FRAME_SUSPENDED_YIELD_FROM_LOCKED as well.
-        // That case is rare enough that we can just handle it in the deopt.
-        return false;
-    }
-#endif
-    // Use faster non-atomic modifications in the GIL-enabled build and when
-    // the object is uniquely referenced in the free-threaded build.
-    if (gen->gi_frame_state < FRAME_EXECUTING) {
-        assert(gen->gi_frame_state != FRAME_SUSPENDED_YIELD_FROM_LOCKED);
-        gen->gi_frame_state = FRAME_EXECUTING;
-        return true;
-    }
-    return false;
-}
-
-/* Whether a specialized send or loop step can claim gen for the frame that
- * it pushes: gen is created or suspended, and no other thread holds it.  A
- * read, for the handler's guard; gen_claim() then claims it. */
-static inline bool
-gen_may_claim(PyGenObject *gen)
-{
-    int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
-#ifndef Py_GIL_DISABLED
-    assert(frame_state != FRAME_SUSPENDED_YIELD_FROM_LOCKED);
-#endif
-    return frame_state < _PyGen_CLAIM_BOUND;
-}
-
-/* Claim gen, which gen_may_claim() accepted.  With the GIL the claim is a
- * store.  Free-threaded, another thread can claim gen between the guard and
- * the claim; gen is then executing, and the claim raises what the generic
- * send raises for an executing generator, and returns 0. */
-static inline int
-gen_claim(PyThreadState *tstate, PyGenObject *gen)
-{
-#ifdef Py_GIL_DISABLED
-    if (!gen_try_set_executing(gen)) {
-        _PyErr_SetString(tstate, PyExc_ValueError,
-                         PyCoro_CheckExact(gen) ? "coroutine already executing"
-                                                : "generator already executing");
-        return 0;
-    }
-#else
-    (void)tstate;
-    gen->gi_frame_state = FRAME_EXECUTING;
-#endif
-    return 1;
 }
 
 /* Operands of the register IR handlers (Python/register_ops).
@@ -993,89 +807,6 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 #endif
 }
 
-/* On entry to a frame at next_instr, its instr_ptr: if the word there is a
- * RESUME that would do nothing, because the eval breaker has nothing pending
- * and the code's instrumentation is current, start at the word after it, as
- * if it had run.  An instrumented RESUME always runs. */
-#if defined(__EMSCRIPTEN__)
-#  define ROP_ENTER_GATE_EMSCRIPTEN() \
-    (_Py_emscripten_signal_clock != 0 && \
-     (_Py_emscripten_signal_clock -= Py_EMSCRIPTEN_SIGNAL_HANDLING, 1))
-#else
-#  define ROP_ENTER_GATE_EMSCRIPTEN() 1
-#endif
-#ifdef Py_GIL_DISABLED
-#  define ROP_ENTER_GATE_TLBC() \
-    (frame->tlbc_index == ((_PyThreadStateImpl *)tstate)->tlbc_index)
-#else
-#  define ROP_ENTER_GATE_TLBC() 1
-#endif
-/* Whether the start of frame skips the word at RESUME, its instr_ptr: a
- * Resume.Poll that would do nothing.  One test per fact, each a predicted
- * branch, not arithmetic on the loads: dispatch from the next word does not
- * wait on them.  The frame start (ROP_ENTER_GATE()) and a delegation chain's
- * entry (_PyRop_EnterChain, Python/ceval_shared.h), which runs a level's
- * words only where its start would skip them, both test it.  The observing
- * evaluator never skips: RESUME's observer reports PY_START, and the RESUME
- * of code that is not observed sends the frame back to the normal
- * evaluator. */
-static inline bool
-_PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  _PyInstr *resume)
-{
-#if IR_OBSERVING
-    (void)tstate;
-    (void)frame;
-    (void)resume;
-    return false;
-#else
-    if (IR_HANDLER(*resume) != ROP_HANDLER_Resume_Poll) {
-        return false;
-    }
-    if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) !=
-        FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(
-            _PyFrame_GetCode(frame)->_co_instrumentation_version)) {
-        return false;
-    }
-    return ROP_ENTER_GATE_TLBC() && ROP_ENTER_GATE_EMSCRIPTEN();
-#endif
-}
-/* Whether a frame's Start word (py.Start.Frame) goes on past the entry
- * RESUME, the word at resume: a Resume.Poll.  The start's depth compare
- * (frame.StartFast) has seen nothing pending, and the Start.Frame arm on
- * word 0 says that the code's instrumentation is current and the code is not
- * observed (_PyIR_SetStartWord).  The observing evaluator never skips. */
-static inline bool
-_PyRop_StartEntry(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  _PyInstr *resume)
-{
-#if IR_OBSERVING
-    (void)tstate;
-    (void)frame;
-    (void)resume;
-    return false;
-#else
-    (void)frame;
-    return IR_HANDLER(*resume) == ROP_HANDLER_Resume_Poll &&
-           ROP_ENTER_GATE_TLBC() && ROP_ENTER_GATE_EMSCRIPTEN();
-#endif
-}
-
-/* The start's slow path: the frame's depth passed the thread's soft limit
- * (Thread.depth_soft).  Past the recursion limit, RecursionError in the
- * frame (fatal past a handler's headroom); otherwise an event is pending,
- * and the soft limit comes back if none is still.  The frame then goes on
- * at its entry RESUME, which polls. */
-static inline int
-_PyRop_StartSlow(PyThreadState *tstate, _PyInterpreterFrame *frame)
-{
-    if (_Py_EnterRecursivePy(tstate, frame)) {
-        return -1;
-    }
-    _Py_RestoreDepthSoft(tstate);
-    return 0;
-}
-
 #define ROP_ENTER_GATE() \
     do { \
         assert(next_instr == frame->instr_ptr); \
@@ -1256,12 +987,6 @@ _PyRop_StartSlow(PyThreadState *tstate, _PyInterpreterFrame *frame)
         IR_JIT_EVENT_AT(rop_target); \
         IR_BRANCH(rop_target); \
     } while (0)
-
-/* A departing arm opens the thread's departure window after its last guard
- * (Python/jit.c, _PyJit_Reclaim()).  The evaluator runs in no unit: nothing
- * to mark.  The stencils (Python/jit_stencils.c) bind it to the thread's
- * flag. */
-#define IR_MARK_DEPARTURE() ((void)0)
 
 /* frame.Departed %f (Python/register_ops/lib/thread.rop): F, the frame the
  * arm runs in, has left the thread's chain.  Its DTrace return probe, and the

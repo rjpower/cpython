@@ -78,7 +78,7 @@ macro obj.FunctionVersion(%fn: B, %f: Fb<Call>)
 extern fb.RecordCallTarget(%fn: B, %f: Fb<Call>)
   -> Unit
   effects(writes(CallEntry.*))
-  feedback(write(entry.target), write(entry.count))
+  feedback(read(entry), write(entry.target), write(entry.count))
   c _PyRop_RecordCallTarget as unit inline
   evidence(
     review: "Item 11. A function's identity is its version, so closures of one code are one"

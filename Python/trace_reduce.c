@@ -10,6 +10,7 @@
    residual (_PyTraceReduce_Retry()). */
 
 #include "Python.h"
+#include "pycore_code.h"          // ADAPTIVE_WARMUP_BACKOFF
 #include "pycore_frame.h"
 #include "pycore_pystate.h"        // _PyInterpreterState_GET()
 #include "pycore_rop_bind.h"      // _PyRopBinding
@@ -49,7 +50,9 @@ is_residual_op_family(int family)
 {
     return family == ROP_FAMILY_CallEx ||
            family == ROP_FAMILY_GetAttr ||
-           family == ROP_FAMILY_GetItem;
+           family == ROP_FAMILY_GetItem ||
+           family == ROP_FAMILY_Binary ||
+           family == ROP_FAMILY_Add;
 }
 
 /* ---- Templates -------------------------------------------------------- */
@@ -216,7 +219,11 @@ template_for_entry(compiler *c, int quiet)
         (void)refuse(c, "handler %u has no arm", (unsigned)c->w.entry->arm);
         return NULL;
     }
-    if (t->traceable && t->ncands == 0 && !facts_admit(c, t)) {
+    const _PyTraceTpl *orig = t;
+    int fam = _PyRop_Arms[c->w.entry->arm - ROP_FIRST_HANDLER].family;
+    int skip_orig = c->w.entry->missed && t->ncands == 0 &&
+                    (fam == ROP_FAMILY_Binary || fam == ROP_FAMILY_Add);
+    if (t->traceable && t->ncands == 0 && (skip_orig || !facts_admit(c, t))) {
         const _PyTraceTpl *g = generic_template(c->w.entry->arm);
         if (g != NULL) {
             t = g;
@@ -228,7 +235,8 @@ template_for_entry(compiler *c, int quiet)
     for (int calls = 0; calls < 2; calls++) {
         for (int i = 0; i < t->ncands; i++) {
             const _PyTraceTpl *cand = template_of(_PyTrace_TplCandidates[t->cands + i]);
-            if (cand != NULL && cand->traceable && !cand->backedge && cand->calls == calls &&
+            if (cand != NULL && (!skip_orig || cand != orig) &&
+                cand->traceable && !cand->backedge && cand->calls == calls &&
                 admits(c, cand)) {
                 return bound_template(c, cand);
             }
@@ -307,6 +315,32 @@ residual_template(const _PyTraceLogEntry *entry, int *block)
     return NULL;
 }
 
+/* Whether a generic arm has already attempted and backed off (or exhausted)
+ * adaptation, so compiling it residually will not freeze an unadapted site
+ * before the interpreter specialises it. */
+static int
+generic_tried_adapting(compiler *c, const _PyTraceTpl *own)
+{
+    if ((int)IR_HANDLER(c->act.words[c->w.entry->word]) != c->w.entry->arm) {
+        return 0;
+    }
+    const _PyIRWord *w = &c->act.words[c->w.entry->word];
+    for (int j = 0; j < own->noperands; j++) {
+        const _PyTraceTplOperand *o = TPL_OPERAND(own, j);
+        if (o->kind == _PyTRACE_TPLOPD_FB) {
+            uint32_t k = (uint32_t)field_bits(w, o->offset, o->bits);
+            const _PyFbHeader *fb = _PyIR_FbEntry(c->act.words, k);
+            if (fb == NULL || fb->kind == FB_COUNTER || fb->state == FB_MEGA) {
+                return 1;
+            }
+            uint16_t backoff =
+                FT_ATOMIC_LOAD_UINT16_RELAXED(fb->counter.value_and_backoff) & BACKOFF_MASK;
+            return backoff > ADAPTIVE_WARMUP_BACKOFF;
+        }
+    }
+    return 1;
+}
+
 /* The template of entry k and the block it starts at; for a residual call,
    c->w.knext and c->w.next become the caller's word after it */
 const _PyTraceTpl *
@@ -368,8 +402,31 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
     *block = native;
     if (t == NULL) {
         int family = _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].family;
-        if ((r >= 0 || family == ROP_FAMILY_CallEx) && is_residual_op_family(family)) {
-            const _PyTraceTpl *own = template_of(e->arm);
+        const _PyTraceTpl *own = template_of(e->arm);
+        int generic_fallback =
+            own != NULL &&
+            (e->arm == ROP_HANDLER_Binary_Generic ||
+             e->arm == ROP_HANDLER_Add_Generic ||
+             (e->arm == ROP_HANDLER_GetAttr_Generic &&
+              (c->act.depth == 0 || !c->rd.plan->retry))) &&
+            generic_tried_adapting(c, own);
+        int missed_fallback =
+            e->missed &&
+            (family == ROP_FAMILY_Binary || family == ROP_FAMILY_Add ||
+             (family == ROP_FAMILY_GetAttr &&
+              (c->act.depth == 0 || !c->rd.plan->retry)));
+        int untraceable_fallback =
+            own != NULL && !own->traceable && own->ncands == 0 &&
+            family == ROP_FAMILY_GetAttr &&
+            (c->act.depth == 0 || !c->rd.plan->retry);
+        int residual_fallback =
+            e->arm != ROP_HANDLER_CallEx_Observed &&
+            ((r >= 0 && is_residual_op_family(family)) ||
+             family == ROP_FAMILY_CallEx ||
+             generic_fallback ||
+             missed_fallback ||
+             untraceable_fallback);
+        if (residual_fallback) {
             if (own != NULL) {
                 c->w.tpl = own;
                 if (r >= 0) {

@@ -756,6 +756,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResidualGetAttr), 
               "extern call.ResidualGetAttr: _PyRop_ResidualGetAttr has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResidualGetItem), PyValue (*)(_PyInterpreterFrame *, PyValueBorrow, PyValueBorrow, const _PyIRWord *)),
               "extern call.ResidualGetItem: _PyRop_ResidualGetItem has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResidualBinary), PyValue (*)(_PyInterpreterFrame *, PyValueBorrow, PyValueBorrow, int64_t, const _PyIRWord *)),
+              "extern call.ResidualBinary: _PyRop_ResidualBinary has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MakeCell), PyValue (*)(PyValue)),
               "extern obj.MakeCell: _PyRop_MakeCell has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CellGet), bool (*)(PyValueBorrow, PyValue *)),

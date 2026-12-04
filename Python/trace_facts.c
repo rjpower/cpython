@@ -139,35 +139,42 @@ establish_truth(_PyTraceFacts *f, _PyTraceRef v, int truth, uint32_t k)
     }
 }
 
+/* Establish a constant word's facts on target value v at position k */
+static void
+word_facts_on(_PyTraceFacts *f, _PyTraceRef v, uint64_t bits, uint32_t k)
+{
+    PyValue w = {(uintptr_t)bits};
+    if (PyValue_IsNull(w)) {
+        establish(f, v, _PyTRACE_FACT_IMMORTAL, NULL, k);
+    }
+    else if (PyValue_IsInlineInt(w)) {
+        establish(f, v, _PyTRACE_FACT_INLINE_INT, NULL, k);
+    }
+    else if (PyValue_IsInlineFloat(w)) {
+        establish(f, v, _PyTRACE_FACT_INLINE_FLOAT, NULL, k);
+    }
+    else if (PyValue_IsTaggedIndex(w)) {
+        establish(f, v, _PyTRACE_FACT_TAGGED_INDEX, NULL, k);
+    }
+    else if (PyValue_IsPointerSpace(w)) {
+        PyObject *o = PyValue_AsKnownObjectBorrow(w);
+        establish(f, v, _PyTRACE_FACT_EXACT, Py_TYPE(o), k);
+        if (_Py_IsImmortal(o)) {
+            establish(f, v, _PyTRACE_FACT_IMMORTAL, NULL, k);
+        }
+        else if (_PyValue_OwnsCountNotNull(w)) {
+            establish(f, v, _PyTRACE_FACT_COUNTED, NULL, k);
+        }
+    }
+}
+
 /* A constant word's facts, from its bits: the compiler makes a word
  * constant only of NULL and of what a pure row gives on constants, an
  * inline number or an immortal object */
 static void
 word_facts(_PyTraceFacts *f, uint32_t k, uint64_t bits)
 {
-    PyValue w = {(uintptr_t)bits};
-    if (PyValue_IsNull(w)) {
-        establish(f, (_PyTraceRef)k, _PyTRACE_FACT_IMMORTAL, NULL, k);
-    }
-    else if (PyValue_IsInlineInt(w)) {
-        establish(f, (_PyTraceRef)k, _PyTRACE_FACT_INLINE_INT, NULL, k);
-    }
-    else if (PyValue_IsInlineFloat(w)) {
-        establish(f, (_PyTraceRef)k, _PyTRACE_FACT_INLINE_FLOAT, NULL, k);
-    }
-    else if (PyValue_IsTaggedIndex(w)) {
-        establish(f, (_PyTraceRef)k, _PyTRACE_FACT_TAGGED_INDEX, NULL, k);
-    }
-    else if (PyValue_IsPointerSpace(w)) {
-        PyObject *o = PyValue_AsKnownObjectBorrow(w);
-        establish(f, (_PyTraceRef)k, _PyTRACE_FACT_EXACT, Py_TYPE(o), k);
-        if (_Py_IsImmortal(o)) {
-            establish(f, (_PyTraceRef)k, _PyTRACE_FACT_IMMORTAL, NULL, k);
-        }
-        else if (_PyValue_OwnsCountNotNull(w)) {
-            establish(f, (_PyTraceRef)k, _PyTRACE_FACT_COUNTED, NULL, k);
-        }
-    }
+    word_facts_on(f, (_PyTraceRef)k, bits, k);
 }
 
 /* A guard that cond is true: its truth, its row's test facts, and the
@@ -186,15 +193,50 @@ guarded(_PyTraceFacts *f, _PyTraceRef cond, uint32_t k)
             establish(f, args[info->tests[i].arg], info->tests[i].fact, info->tests[i].type, k);
         }
     }
+    /* arith.SameBool(const 1, x) or (x, const 1) guarded true proves x true */
+    if (c->op == _PyTRACE_OP_arith_SameBool) {
+        _PyTraceV_arith_SameBool sb = _PyTraceV_arith_SameBool_in(ir, c);
+        if (ir->ins[sb.a].op == _PyTRACE_OP_trace_Const &&
+            _PyTraceV_trace_Const_of(ir, sb.a).value != 0) {
+            guarded(f, sb.b, k);
+        }
+        else if (ir->ins[sb.b].op == _PyTRACE_OP_trace_Const &&
+                 _PyTraceV_trace_Const_of(ir, sb.b).value != 0) {
+            guarded(f, sb.a, k);
+        }
+        return;
+    }
     if (c->op != _PyTRACE_OP_arith_Eq) {
         return;
     }
     _PyTraceV_arith_Eq eq = _PyTraceV_arith_Eq_in(ir, c);
     const _PyTraceIns *a = &ir->ins[eq.a], *b = &ir->ins[eq.b];
-    /* arith.Eq(b, 0) of a Bool: b is false */
+    /* arith.Eq(b, 0) of a Bool: b is false; if b is SameBool(0, x), x is true */
     if (b->op == _PyTRACE_OP_trace_Const && _PyTraceV_trace_Const_in(ir, b).value == 0 &&
         a->rep == _PyTRACE_REP_BOOL) {
         establish_truth(f, eq.a, 0, k);
+        if (a->op == _PyTRACE_OP_arith_SameBool) {
+            _PyTraceV_arith_SameBool sb = _PyTraceV_arith_SameBool_in(ir, a);
+            if (ir->ins[sb.a].op == _PyTRACE_OP_trace_Const &&
+                _PyTraceV_trace_Const_of(ir, sb.a).value == 0) {
+                guarded(f, sb.b, k);
+            }
+            else if (ir->ins[sb.b].op == _PyTRACE_OP_trace_Const &&
+                     _PyTraceV_trace_Const_of(ir, sb.b).value == 0) {
+                guarded(f, sb.a, k);
+            }
+        }
+        return;
+    }
+    /* arith.Eq(word, const_word): the word has the constant's facts */
+    if (a->rep == _PyTRACE_REP_WORD && b->op == _PyTRACE_OP_trace_Const &&
+        b->rep == _PyTRACE_REP_WORD) {
+        word_facts_on(f, eq.a, (uint64_t)_PyTraceV_trace_Const_in(ir, b).value, k);
+        return;
+    }
+    if (b->rep == _PyTRACE_REP_WORD && a->op == _PyTRACE_OP_trace_Const &&
+        a->rep == _PyTRACE_REP_WORD) {
+        word_facts_on(f, eq.b, (uint64_t)_PyTraceV_trace_Const_in(ir, a).value, k);
         return;
     }
     /* obj.IsExact(v, T) of a static type T: v's Object.type is T, which
@@ -202,13 +244,14 @@ guarded(_PyTraceFacts *f, _PyTraceRef cond, uint32_t k)
     if (a->op == _PyTRACE_OP_obj_LoadField && a->field == _PyTRACE_FIELD_Object_type &&
         a->nargs == 1 && b->op == _PyTRACE_OP_trace_Const &&
         _PyTraceV_trace_Const_in(ir, b).value != 0) {
-        const _PyTraceIns *view = &ir->ins[_PyTraceV_obj_LoadField_of(ir, eq.a).obj];
-        if (view->op != _PyTRACE_OP_val_AsObject) {
-            return;
-        }
         PyTypeObject *type = (PyTypeObject *)(uintptr_t)_PyTraceV_trace_Const_in(ir, b).value;
         if (!(type->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
-            establish(f, _PyTraceV_val_AsObject_in(ir, view).v, _PyTRACE_FACT_EXACT, type, k);
+            _PyTraceRef obj_ref = _PyTraceV_obj_LoadField_of(ir, eq.a).obj;
+            establish(f, obj_ref, _PyTRACE_FACT_EXACT, type, k);
+            const _PyTraceIns *view = &ir->ins[obj_ref];
+            if (view->op == _PyTRACE_OP_val_AsObject) {
+                establish(f, _PyTraceV_val_AsObject_in(ir, view).v, _PyTRACE_FACT_EXACT, type, k);
+            }
         }
     }
 }
@@ -289,10 +332,19 @@ _PyTraceFacts_Add(_PyTraceFacts *f, uint32_t k)
             return 0;
         case _PyTRACE_OP_val_FromObject: {
             /* The word of a new object (an allocator's case 0) has no tag:
-             * no new object is immortal */
-            const _PyTraceIns *o = &ir->ins[_PyTraceV_val_FromObject_of(ir, k).o];
+             * no new object is immortal.  A pointer with a proven exact type
+             * or object fact keeps that fact when wrapped as a word. */
+            _PyTraceRef obj = _PyTraceV_val_FromObject_of(ir, k).o;
+            const _PyTraceIns *o = &ir->ins[obj];
             if (_PyTrace_Ops[o->op].fresh && _PyTraceIR_Case(o) == 0) {
                 establish(f, (_PyTraceRef)k, _PyTRACE_FACT_COUNTED, NULL, k);
+            }
+            const _PyTraceFactRoot *oroot = &f->of[f->root[obj]];
+            if (oroot->type != NULL) {
+                establish(f, (_PyTraceRef)k, _PyTRACE_FACT_EXACT, oroot->type, k);
+            }
+            else if (oroot->facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT)) {
+                establish(f, (_PyTraceRef)k, _PyTRACE_FACT_OBJECT, NULL, k);
             }
             break;
         }

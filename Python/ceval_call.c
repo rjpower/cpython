@@ -2046,6 +2046,24 @@ _PyRop_ResidualGetAttr(_PyInterpreterFrame *frame, PyValueBorrow obj,
     return result;
 }
 
+/* Retire temporary B/C operands (C first, then B) on residual failure,
+ * preserving the active exception. */
+static void
+retire_bc_temps_on_error(_PyInterpreterFrame *frame, _PyIRWord word)
+{
+    PyObject *exc = PyErr_GetRaisedException();
+    PyValue c_own = PyValue_NULL, b_own = PyValue_NULL;
+    if (!(word & IR_F_LOCAL_C)) {
+        c_own = _PyFrame_TakeHome(frame, &_PyFrame_Slots(frame)[IR_C(word)]);
+    }
+    if (!(word & IR_F_LOCAL_B)) {
+        b_own = _PyFrame_TakeHome(frame, &_PyFrame_Slots(frame)[IR_B(word)]);
+    }
+    _PyValue_XCloseDraining(c_own);
+    _PyValue_XCloseDraining(b_own);
+    PyErr_SetRaisedException(exc);
+}
+
 /* Residual GetItem helper for compiled traces (e.g. GetItem.Getitem entering
  * an uninlined callee): runs _PyRop_Subscript and retires temporary operands
  * on failure so the trace can exit via _PyTRACE_SNAP_RAISE. */
@@ -2055,18 +2073,22 @@ _PyRop_ResidualGetItem(_PyInterpreterFrame *frame, PyValueBorrow obj,
 {
     PyValue result = _PyRop_Subscript(obj, key);
     if (PyValue_IsNull(result)) {
-        _PyIRWord word = head[0];
-        PyObject *exc = PyErr_GetRaisedException();
-        PyValue k_own = PyValue_NULL, o_own = PyValue_NULL;
-        if (!(word & IR_F_LOCAL_C)) {
-            k_own = _PyFrame_TakeHome(frame, &_PyFrame_Slots(frame)[IR_C(word)]);
-        }
-        if (!(word & IR_F_LOCAL_B)) {
-            o_own = _PyFrame_TakeHome(frame, &_PyFrame_Slots(frame)[IR_B(word)]);
-        }
-        _PyValue_XCloseDraining(k_own);
-        _PyValue_XCloseDraining(o_own);
-        PyErr_SetRaisedException(exc);
+        retire_bc_temps_on_error(frame, head[0]);
+    }
+    return result;
+}
+
+/* Residual Binary / Add helper for compiled traces when no specialized
+ * candidate admits the logged facts (or a Python dunder is residual): runs
+ * _PyEval_value_binary_op and retires temporary operands on failure so the
+ * trace can exit via _PyTRACE_SNAP_RAISE. */
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_ResidualBinary(_PyInterpreterFrame *frame, PyValueBorrow lhs,
+                      PyValueBorrow rhs, int64_t op, const _PyIRWord *head)
+{
+    PyValue result = _PyEval_value_binary_op((uint32_t)op, lhs, rhs);
+    if (PyValue_IsNull(result)) {
+        retire_bc_temps_on_error(frame, head[0]);
     }
     return result;
 }

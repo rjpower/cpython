@@ -176,6 +176,7 @@ typedef enum {
     _PyTRACE_OP_call_NativeExDirect,
     _PyTRACE_OP_call_ResidualGetAttr,
     _PyTRACE_OP_call_ResidualGetItem,
+    _PyTRACE_OP_call_ResidualBinary,
     _PyTRACE_OP_obj_MakeCell,
     _PyTRACE_OP_obj_CellGet,
     _PyTRACE_OP_obj_CellSwap,

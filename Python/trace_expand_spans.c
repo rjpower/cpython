@@ -466,6 +466,75 @@ guard_no_pending_finalizers_at_next(compiler *c)
     return failed(c) ? -1 : 0;
 }
 
+/* Obtain an owned (or uncounted) reference to home `dst`'s current value so
+ * the caller can overwrite `dst` and close the previous owner.  In an inlined
+ * callee whose bound parameter or free-variable slot was read by borrow
+ * (HOME_UNTOUCHED), promote it via an owned load of Frame.slots[dst] right
+ * before publishing the replacement value. */
+static _PyTraceRef
+take_old_home(compiler *c, int dst)
+{
+    _PyTraceRef old_dst = _PyTraceState_ReadSlot(c, dst, 0);
+    if (failed(c)) {
+        return _PyTRACE_NO_REF;
+    }
+    if (uncounted(c, old_dst) || c->ir->ins[old_dst].own == _PyTRACE_OWN_OWNED) {
+        return old_dst;
+    }
+    if (c->act.depth > 0 && !is_vframe(c->act.frame) &&
+        c->ir->ins[old_dst].own == _PyTRACE_OWN_BORROWED &&
+        c->ir->ins[old_dst].op == _PyTRACE_OP_obj_LoadField &&
+        c->ir->ins[old_dst].field == _PyTRACE_FIELD_Frame_slots &&
+        c->ir->ins[old_dst].nargs == 1 &&
+        _PyTraceV_obj_LoadField_of(c->ir, old_dst).obj == c->act.frame &&
+        _PyTraceV_obj_LoadField_of(c->ir, old_dst).at == dst) {
+        _PyTraceRef owned = emit_node(
+            c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
+                                       _PyTRACE_FIELD_Frame_slots, dst),
+            _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        return failed(c) ? _PyTRACE_NO_REF : owned;
+    }
+    (void)refuse(c, "a write of a home the trace does not own");
+    return _PyTRACE_NO_REF;
+}
+
+/* Take a temporary operand home for closing after publish. */
+static int
+take_temp_for_close(compiler *c, int slot, _PyTraceRef *to_close, int *nclose,
+                    int max_close)
+{
+    if (*nclose >= max_close) {
+        return refuse(c, "too many temporaries in residual op");
+    }
+    _PyTraceRef r = _PyTraceState_ReadSlot(c, slot, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+        return refuse(c, "a take of a home the trace does not own");
+    }
+    pending_add(c, r);
+    _PyTraceState_SetHome(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
+    to_close[(*nclose)++] = r;
+    return failed(c) ? -1 : 0;
+}
+
+/* Publish `z` into home `dst` after taking its previous owner via
+ * take_old_home(), returning that old owner in *old_out (still pending). */
+static int
+publish_dst_home(compiler *c, int dst, _PyTraceRef z, _PyTraceRef *old_out)
+{
+    _PyTraceRef old_dst = take_old_home(c, dst);
+    if (old_dst == _PyTRACE_NO_REF) {
+        return -1;
+    }
+    pending_remove(c, z);
+    pending_add(c, old_dst);
+    _PyTraceState_SetHome(c, dst, z);
+    *old_out = old_dst;
+    return failed(c) ? -1 : 0;
+}
+
 /* Gather a Span<O> into a trace.Slot buffer and invoke the matching builder
  * (Build.List, Build.Map, Build.Set, BuildText.Join, BuildSlice.Generic). */
 int
@@ -529,12 +598,11 @@ _PyTraceExpand_SpanBuild(compiler *c)
             }
         }
     }
-    _PyTraceRef old_dst = _PyTraceState_ReadSlot(c, dst, 0);
+    /* Prime dst before BeforeCall so carry analysis records root reads and any
+     * virtual-frame free-var materialization precedes the call's snapshot. */
+    (void)_PyTraceState_ReadSlot(c, dst, 0);
     if (failed(c)) {
         return -1;
-    }
-    if (!uncounted(c, old_dst) && c->ir->ins[old_dst].own != _PyTRACE_OWN_OWNED) {
-        return refuse(c, "a write of a home the trace does not own");
     }
     _PyTraceRef args[2] = {vals_ptr, konst(c, _PyTRACE_REP_SIZE, (int64_t)n)};
     if (failed(c) || _PyTraceState_BeforeCall(c, row_op, args, 2) < 0) {
@@ -556,9 +624,10 @@ _PyTraceExpand_SpanBuild(compiler *c)
             return -1;
         }
     }
-    pending_remove(c, z);
-    pending_add(c, old_dst);
-    _PyTraceState_SetHome(c, dst, z);
+    _PyTraceRef old_dst;
+    if (publish_dst_home(c, dst, z, &old_dst) < 0) {
+        return -1;
+    }
     c->w.published = 1;
     if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
         return -1;
@@ -571,7 +640,7 @@ _PyTraceExpand_SpanBuild(compiler *c)
     return failed(c) ? -1 : 0;
 }
 
-/* Expand a residual CallEx, GetAttr, or GetItem word cleanly in a trace. */
+/* Expand a residual CallEx, GetAttr, GetItem, Binary, or Add word cleanly in a trace. */
 int
 _PyTraceExpand_ResidualOp(compiler *c)
 {
@@ -590,7 +659,7 @@ _PyTraceExpand_ResidualOp(compiler *c)
     }
 
     int row_op, cont_handler;
-    _PyTraceRef args[4];
+    _PyTraceRef args[5];
     int nargs = 0;
     if (family == ROP_FAMILY_CallEx) {
         row_op = _PyTRACE_OP_call_NativeExDirect;
@@ -633,6 +702,24 @@ _PyTraceExpand_ResidualOp(compiler *c)
         args[3] = konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)head);
         nargs = 4;
     }
+    else if (family == ROP_FAMILY_Binary || family == ROP_FAMILY_Add) {
+        row_op = _PyTRACE_OP_call_ResidualBinary;
+        cont_handler = family == ROP_FAMILY_Add ? ROP_HANDLER_Add_Extended
+                                                : ROP_HANDLER_Binary_Extended;
+        _PyTraceRef lhs_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
+        _PyTraceRef rhs_v = _PyTraceState_ReadSlot(c, (int)IR_C(w0), 0);
+        if (failed(c)) {
+            return -1;
+        }
+        int64_t binop = family == ROP_FAMILY_Add ? (int64_t)ROP_NUMERIC_NB_ADD
+                                                 : (int64_t)IR_D(w0);
+        args[0] = c->act.frame;
+        args[1] = lhs_v;
+        args[2] = rhs_v;
+        args[3] = konst(c, _PyTRACE_REP_I64, binop);
+        args[4] = konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)head);
+        nargs = 5;
+    }
     else {
         return refuse(c, "unsupported residual family %d", family);
     }
@@ -664,29 +751,16 @@ _PyTraceExpand_ResidualOp(compiler *c)
      * spent temporaries + old dst in trace SSA. */
     _PyTraceRef to_close[_PyTRACE_MAX_ARGS * 4 + 3];
     int nclose = 0;
-    _PyTraceRef old_dst = _PyTraceState_ReadSlot(c, dst, 0);
-    if (failed(c)) {
+    int max_close = (int)Py_ARRAY_LENGTH(to_close) - 1;
+    _PyTraceRef old_dst;
+    if (publish_dst_home(c, dst, z, &old_dst) < 0) {
         return -1;
     }
-    if (!uncounted(c, old_dst) && c->ir->ins[old_dst].own != _PyTRACE_OWN_OWNED) {
-        return refuse(c, "a write of a home the trace does not own");
-    }
-    pending_remove(c, z);
-    pending_add(c, old_dst);
-    _PyTraceState_SetHome(c, dst, z);
     if (family == ROP_FAMILY_CallEx) {
         int fn_slot = (int)IR_B(w0);
-        if (!(w0 & IR_F_LOCAL_B) && fn_slot != dst) {
-            _PyTraceRef fn_own = _PyTraceState_ReadSlot(c, fn_slot, 0);
-            if (failed(c)) {
-                return -1;
-            }
-            if (!uncounted(c, fn_own) && c->ir->ins[fn_own].own != _PyTRACE_OWN_OWNED) {
-                return refuse(c, "a take of a home the trace does not own");
-            }
-            pending_add(c, fn_own);
-            _PyTraceState_SetHome(c, fn_slot, konst(c, _PyTRACE_REP_WORD, 0));
-            to_close[nclose++] = fn_own;
+        if (!(w0 & IR_F_LOCAL_B) && fn_slot != dst &&
+            take_temp_for_close(c, fn_slot, to_close, &nclose, max_close) < 0) {
+            return -1;
         }
         int operands = _PyIR_CallSlotOperands(w0);
         for (int w = 1, left = operands; left > 0; w++, left -= IR_OPERANDS_PER_WORD) {
@@ -698,63 +772,30 @@ _PyTraceExpand_ResidualOp(compiler *c)
                 if (slot == dst || (ops & (IR_F_LOCAL_A << k))) {
                     continue;
                 }
-                if (nclose >= (int)Py_ARRAY_LENGTH(to_close) - 1) {
-                    return refuse(c, "too many temporaries in residual CallEx");
-                }
-                _PyTraceRef r = _PyTraceState_ReadSlot(c, slot, 0);
-                if (failed(c)) {
+                if (take_temp_for_close(c, slot, to_close, &nclose, max_close) < 0) {
                     return -1;
                 }
-                if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
-                    return refuse(c, "a take of a home the trace does not own");
-                }
-                pending_add(c, r);
-                _PyTraceState_SetHome(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
-                to_close[nclose++] = r;
             }
         }
     }
     else if (family == ROP_FAMILY_GetAttr) {
         int obj_slot = (int)IR_B(w0);
-        if (!(w0 & IR_F_LOCAL_B) && obj_slot != dst) {
-            _PyTraceRef obj_own = _PyTraceState_ReadSlot(c, obj_slot, 0);
-            if (failed(c)) {
-                return -1;
-            }
-            if (!uncounted(c, obj_own) && c->ir->ins[obj_own].own != _PyTRACE_OWN_OWNED) {
-                return refuse(c, "a take of a home the trace does not own");
-            }
-            pending_add(c, obj_own);
-            _PyTraceState_SetHome(c, obj_slot, konst(c, _PyTRACE_REP_WORD, 0));
-            to_close[nclose++] = obj_own;
+        if (!(w0 & IR_F_LOCAL_B) && obj_slot != dst &&
+            take_temp_for_close(c, obj_slot, to_close, &nclose, max_close) < 0) {
+            return -1;
         }
     }
-    else if (family == ROP_FAMILY_GetItem) {
-        int obj_slot = (int)IR_B(w0);
-        int key_slot = (int)IR_C(w0);
-        if (!(w0 & IR_F_LOCAL_B) && obj_slot != dst) {
-            _PyTraceRef obj_own = _PyTraceState_ReadSlot(c, obj_slot, 0);
-            if (failed(c)) {
-                return -1;
-            }
-            if (!uncounted(c, obj_own) && c->ir->ins[obj_own].own != _PyTRACE_OWN_OWNED) {
-                return refuse(c, "a take of a home the trace does not own");
-            }
-            pending_add(c, obj_own);
-            _PyTraceState_SetHome(c, obj_slot, konst(c, _PyTRACE_REP_WORD, 0));
-            to_close[nclose++] = obj_own;
+    else if (family == ROP_FAMILY_GetItem || family == ROP_FAMILY_Binary ||
+             family == ROP_FAMILY_Add) {
+        int b_slot = (int)IR_B(w0);
+        int c_slot = (int)IR_C(w0);
+        if (!(w0 & IR_F_LOCAL_B) && b_slot != dst &&
+            take_temp_for_close(c, b_slot, to_close, &nclose, max_close) < 0) {
+            return -1;
         }
-        if (!(w0 & IR_F_LOCAL_C) && key_slot != dst && key_slot != obj_slot) {
-            _PyTraceRef key_own = _PyTraceState_ReadSlot(c, key_slot, 0);
-            if (failed(c)) {
-                return -1;
-            }
-            if (!uncounted(c, key_own) && c->ir->ins[key_own].own != _PyTRACE_OWN_OWNED) {
-                return refuse(c, "a take of a home the trace does not own");
-            }
-            pending_add(c, key_own);
-            _PyTraceState_SetHome(c, key_slot, konst(c, _PyTRACE_REP_WORD, 0));
-            to_close[nclose++] = key_own;
+        if (!(w0 & IR_F_LOCAL_C) && c_slot != dst && c_slot != b_slot &&
+            take_temp_for_close(c, c_slot, to_close, &nclose, max_close) < 0) {
+            return -1;
         }
     }
     c->w.published = 1;

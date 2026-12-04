@@ -419,8 +419,13 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
             own != NULL && !own->traceable && own->ncands == 0 &&
             family == ROP_FAMILY_GetAttr &&
             (c->act.depth == 0 || !c->rd.plan->retry);
+        int unadapted_binary_generic =
+            (e->arm == ROP_HANDLER_Binary_Generic ||
+             e->arm == ROP_HANDLER_Add_Generic) &&
+            (own == NULL || !generic_tried_adapting(c, own));
         int residual_fallback =
             e->arm != ROP_HANDLER_CallEx_Observed &&
+            !unadapted_binary_generic &&
             ((r >= 0 && is_residual_op_family(family)) ||
              family == ROP_FAMILY_CallEx ||
              generic_fallback ||

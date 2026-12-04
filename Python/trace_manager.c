@@ -134,7 +134,9 @@ static void
 slot_push(_PyTraceManager *mgr, _PyTraceSlot *slot)
 {
     /* A free slot's 8 bytes hold the next free slot */
-    memcpy(slot, &mgr->free_slots, sizeof(mgr->free_slots));
+    static_assert(sizeof(_PyTraceSlot) >= sizeof(void *),
+                  "_PyTraceSlot must hold a freelist pointer");
+    memcpy((void *)slot, &mgr->free_slots, sizeof(void *));
     mgr->free_slots = slot;
 }
 
@@ -161,7 +163,7 @@ _PyTrace_SlotAlloc(PyInterpreterState *interp)
         }
     }
     _PyTraceSlot *slot = mgr->free_slots;
-    memcpy(&mgr->free_slots, slot, sizeof(mgr->free_slots));
+    memcpy(&mgr->free_slots, (const void *)slot, sizeof(void *));
     return slot;
 }
 

@@ -1153,7 +1153,7 @@ arm py.Call.BoundExact split inlines in_place
 
 // Up to 4 exact Python functions or bound exact methods at one call site:
 // probes the site's poly table and enters the matching callee frame in-place.
-arm py.Call.PolyExact split in_place
+arm py.Call.PolyExact split in_place poly
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback(read(entry))
   exits(enter, miss)
@@ -2879,48 +2879,6 @@ extern call.ResidualGetItem(%f: Frame, %o: B, %k: B, a: Args)
             "GetItem in a compiled trace, retiring temporary operands on failure.",
     contract: "Borrows o and k; returns a new owner on success, or NULL with temporaries"
               "retired and exception set on failure.");
-
-extern obj.SpanBuildList(%vals: Obj<Raw>, %n: Size)
-  -> O
-  effects(writes(GcLinks.*), allocates, releases(nodrain))
-  ensures(result.obj.IsExact(result, list))
-  c _PyRop_SpanBuildList as value_or_null
-  evidence(
-    review: "P8A. ceval_call.c: _PyRop_SpanBuildList -> _PyRop_BuildList on a gathered trace.Slot.",
-    contract: "Consumes all n owned items in vals on both outcomes; returns a new list or NULL.");
-
-extern obj.SpanBuildMap(%vals: Obj<Raw>, %n: Size)
-  cases(ok(%z: O), err(%e: Err))
-  effects(runs_python, writes, allocates, raises, releases)
-  c _PyRop_SpanBuildMap as value_or_null
-  evidence(
-    review: "P8A. ceval_call.c: _PyRop_SpanBuildMap -> _PyRop_BuildMap on a gathered trace.Slot.",
-    contract: "Consumes all n owned items in vals on both outcomes; returns a new dict or NULL.");
-
-extern obj.SpanBuildSet(%vals: Obj<Raw>, %n: Size)
-  cases(ok(%z: O), err(%e: Err))
-  effects(runs_python, writes, allocates, raises, releases)
-  c _PyRop_SpanBuildSet as value_or_null
-  evidence(
-    review: "P8A. ceval_call.c: _PyRop_SpanBuildSet -> _PyRop_BuildSet on a gathered trace.Slot.",
-    contract: "Consumes all n owned items in vals on both outcomes; returns a new set or NULL.");
-
-extern obj.SpanJoinText(%vals: Obj<Raw>, %n: Size)
-  cases(ok(%z: O), err(%e: Err))
-  effects(writes(Frame.slots), allocates, raises, releases(nodrain))
-  ensures(ok.obj.IsExact(z, str))
-  c _PyRop_SpanJoinText as value_or_null
-  evidence(
-    review: "P8A. ceval_call.c: _PyRop_SpanJoinText -> _PyRop_JoinText on a gathered trace.Slot.",
-    contract: "Consumes all n owned items in vals on both outcomes; returns a new str or NULL.");
-
-extern obj.SpanBuildSlice(%vals: Obj<Raw>, %n: Size)
-  -> O
-  effects(allocates, releases(nodrain))
-  c _PyRop_SpanBuildSlice as value_or_null
-  evidence(
-    review: "P8A. ceval_call.c: _PyRop_SpanBuildSlice -> _PyRop_SliceFromParts on a gathered trace.Slot.",
-    contract: "Consumes all n owned items in vals on both outcomes; returns a new slice or NULL.");
 
 // 2C: async iteration, await, send, yield
 

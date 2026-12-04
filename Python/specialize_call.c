@@ -516,25 +516,6 @@ call_poly_is_exact_handler(uint16_t handler)
            handler == ROP_HANDLER_Call_BoundExact;
 }
 
-static _PyFbPoly *
-call_poly_alloc(_PyInstr *site, _PyFbHeader *h)
-{
-    _PyFbBlock *block = _PySpec_FbBlock(site);
-    uint32_t n = block->npoly;
-    if ((n & (n - 1)) == 0) {
-        size_t capacity = n ? 2 * (size_t)n : 1;
-        _PyFbPoly *poly = _PyMem_NoScanRealloc(block->poly, capacity * sizeof(_PyFbPoly));
-        if (poly == NULL) {
-            return NULL;
-        }
-        block->poly = poly;
-    }
-    memset(&block->poly[n], 0, sizeof(_PyFbPoly));
-    block->npoly = n + 1;
-    h->poly = (n + 1) * sizeof(_PyFbPoly);
-    return &block->poly[n];
-}
-
 static bool
 call_poly_contains(const _PyFbPoly *poly, uint32_t version, uint16_t handler)
 {
@@ -603,7 +584,7 @@ call_poly_promote(_PyInstr *site, _PyFbCall *fb, int cur_arm,
         }
         _PyFbPoly *poly = fb->h.poly != 0
             ? _PyFb_PolyOf(_PySpec_FbBlock(site), &fb->h)
-            : call_poly_alloc(site, &fb->h);
+            : _PySpec_FbPolyAlloc(site, &fb->h, true);
         if (poly == NULL) {
             return result;
         }

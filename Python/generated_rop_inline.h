@@ -756,16 +756,6 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResidualGetAttr), 
               "extern call.ResidualGetAttr: _PyRop_ResidualGetAttr has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResidualGetItem), PyValue (*)(_PyInterpreterFrame *, PyValueBorrow, PyValueBorrow, const _PyIRWord *)),
               "extern call.ResidualGetItem: _PyRop_ResidualGetItem has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SpanBuildList), PyValue (*)(const void *, Py_ssize_t)),
-              "extern obj.SpanBuildList: _PyRop_SpanBuildList has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SpanBuildMap), PyValue (*)(void *, Py_ssize_t)),
-              "extern obj.SpanBuildMap: _PyRop_SpanBuildMap has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SpanBuildSet), PyValue (*)(void *, Py_ssize_t)),
-              "extern obj.SpanBuildSet: _PyRop_SpanBuildSet has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SpanJoinText), PyValue (*)(const void *, Py_ssize_t)),
-              "extern obj.SpanJoinText: _PyRop_SpanJoinText has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SpanBuildSlice), PyValue (*)(const void *, Py_ssize_t)),
-              "extern obj.SpanBuildSlice: _PyRop_SpanBuildSlice has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MakeCell), PyValue (*)(PyValue)),
               "extern obj.MakeCell: _PyRop_MakeCell has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CellGet), bool (*)(PyValueBorrow, PyValue *)),

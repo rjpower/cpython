@@ -347,6 +347,9 @@ fb_type_version(PyTypeObject *tp)
 /* Core feedback lattice and shared specialization helpers (Python/specialize.c) */
 _PyFbBlock *_PySpec_FbBlock(_PyInstr *instr);
 _PyFbHeader *_PySpec_FbBegin(_PyInstr *instr);
+_PyFbPoly *_PySpec_FbPolyAlloc(_PyInstr *instr, _PyFbHeader *h, bool may_allocate);
+bool _PySpec_FbTypeVersionLive(uint32_t ver, uint32_t keep_version);
+int _PySpec_FbPolyPruneDeadTypes(_PyFbPoly *poly, uint32_t keep_version);
 void _PySpec_FbRecord(_PyInstr *instr, _PyFbHeader *h, int opcode);
 int _PySpec_FbShapeReadSet(_PyInstr *instr, _PyFbHeader *h);
 int _PySpec_FbMethodPolySet(_PyInstr *instr, _PyFbHeader *h);

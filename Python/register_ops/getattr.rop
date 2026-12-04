@@ -460,7 +460,7 @@ extern fb.PolyInstance(%fr: Frame, %f: Fb<Attr>, %o: Obj)
               "inline-values offset that it matched.");
 
 // Two to four compatible inline-values types (including types with multiple shapes)
-arm py.GetAttr.PolyInstance inline over(locals: TL; rest)
+arm py.GetAttr.PolyInstance inline over(locals: TL; rest) poly
   effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry))
   exits(next, miss)
@@ -484,7 +484,7 @@ arm py.GetAttr.PolyInstance inline over(locals: TL; rest)
 }
 
 // Two to four compatible recipes of one site: the row of the owner's type
-arm py.GetAttr.PolyShape inline over(locals: TL; rest)
+arm py.GetAttr.PolyShape inline over(locals: TL; rest) poly
   effects(reads, writes(Frame.slots), releases on (dst))
   feedback(read(entry))
   exits(next, miss)
@@ -1083,7 +1083,7 @@ arm py.GetMethod.Module inline entry(module)
 
 // Two to four method rows of one site: the row of the receiver's type, with
 // its own shadowing guard
-arm py.GetMethod.PolyMethod inline over(locals: TTL; rest)
+arm py.GetMethod.PolyMethod inline over(locals: TTL; rest) poly
   effects(reads, writes(Frame.slots), releases on (callable, self_dst))
   feedback(read(entry.kind), read(entry.rows))
   exits(next, miss)

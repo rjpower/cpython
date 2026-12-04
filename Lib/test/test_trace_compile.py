@@ -521,8 +521,10 @@ class SettledCaseTests(unittest.TestCase):
 
     def test_overflow_taken_by_the_log_is_refused(self):
         # The add overflows the inline range in the recorded iteration: the
-        # next entry's tag class of the destination is an object's
-        out = probe("overflowing(20)")
+        # next entry's tag class of the destination is an object's.  Use 4
+        # iterations so the refused backoff (threshold 1 -> 2) cannot start a
+        # second recording on the final backedge regardless of startup rng.
+        out = probe("overflowing(4)")
         self.assertIsNone(out["trace"])
         self.assertIn("overflow or NaN", out["why"])
 
@@ -1552,7 +1554,10 @@ class TemplateTests(unittest.TestCase):
         self.assertNotIn("no trace lowering", reason)
 
     def test_untraceable_word_is_refused_with_its_reason(self):
-        out = probe("pattern_matching(20)")
+        # Use 6 iterations: iter 0-1 adapts GlobalRead and refuses recording 1
+        # (backoff 1 -> 2), iter 3-4 closes recording 2 on the specialized arm,
+        # and iter 5 exits without starting a 3rd recording regardless of rng.
+        out = probe("pattern_matching(6)")
         self.assertEqual(out["status"], "closed")
         self.assertIsNone(out["trace"])
         self.assertIn("the arm is not traceable", out["why"])

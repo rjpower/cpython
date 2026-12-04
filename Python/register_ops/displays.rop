@@ -60,16 +60,15 @@ arm py.Build.Tuple shared select(tuple)
 
 extern obj.BuildList(%items: Span<O>)
   -> O
-  effects(writes(Frame.slots, GcLinks.*), allocates, releases(nodrain))
+  effects(writes(GcLinks.*), allocates, releases(nodrain))
   ensures(result.obj.IsExact(result, list))
   c _PyRop_BuildList as value_or_null
   evidence(
-    review: "ceval_leaves.c _PyRop_BuildList: each item's owner is taken out of its home (a local's gets"
-            "a count of its own), then _PyList_FromValueStealOnSuccess.",
+    review: "ceval_leaves.c _PyRop_BuildList: _PyList_FromValueStealOnSuccess over the already-taken items.",
     contract: "Every item is spent on every outcome: it moves into the new object or, on failure,"
               "is closed (which may queue a finalizer). NULL with an exception set on failure."
               "Drains nothing: its closes queue finalizers for a later drain point."
-              "Writes: the items' homes (_PyEval_rop_take_items); the new list is GC-tracked, which links its neighbour.");
+              "Writes: the new list is GC-tracked, which links its neighbour (own.Take writes Frame.slots).");
 
 arm py.Build.List shared select(list)
   effects(writes(Frame.slots, GcLinks.*), allocates, releases on (dst))

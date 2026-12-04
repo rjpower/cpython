@@ -97,15 +97,15 @@ extern obj.ValueStoreSlice(%c: B, %a: B, %b: B, %v: B)
 // home and closed on every path, a local is left as it is.
 extern obj.SliceFromParts(%parts: Span<O>)
   -> O
-  effects(allocates, writes(Frame.slots), releases(nodrain))
+  effects(allocates, releases(nodrain))
   c _PyRop_SliceFromParts as value_or_null
   evidence(
-    review: "Reviewed IT. sliceobject.c _PySlice_FromValues, then the closes of the old"
-            "BUILD_SLICE's DECREF_INPUTS, before the error is raised.",
+    review: "Reviewed IT. sliceobject.c _PySlice_FromValues over the already-taken parts, then"
+            "closing them before returning or restoring the pending error.",
     contract: "Two or three parts. The slice takes counts of its own; a finalizer may be queued"
-              "when a temporary closes. The pending error is set aside while it does."
+              "when a part closes. The pending error is set aside while it does."
               "Drains nothing: its closes queue finalizers for a later drain point."
-              "Writes: the temporary parts' homes (_PyFrame_TakeHome); the new slice is unpublished.");
+              "Writes nothing in the heap: own.Take writes Frame.slots; the new slice is unpublished.");
 
 // Each macro runs its row once on the operands as read before the call
 macro frame.GetitemAtOrigin(%a0: B, %a1: B)

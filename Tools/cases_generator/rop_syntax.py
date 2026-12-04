@@ -494,12 +494,13 @@ class Parser:
             else:
                 inlines = True
         in_place = self.accept("in_place") is not None
+        poly = self.accept("poly") is not None
         contract = self.contract(exits=True)
         graph = self.graph()
         return Arm(name.text, region, contract, graph, start.span, select, entry, observes,
                    completion, trailing, gates, over, chain=chain,
                    locals_over=locals_over, signature=signature, inlines=inlines,
-                   in_place=in_place, logged=logged)
+                   in_place=in_place, poly=poly, logged=logged)
 
     def logged_inlines(self) -> LoggedInlines:
         """`inlines(call.Classifier: case -> py.Arm, ...)`, after the paren"""

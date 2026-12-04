@@ -913,6 +913,10 @@ class Arm:
     # that runs it to its family's generic arm (Python/ir.c,
     # _PyIR_DespecializeInPlace)
     in_place: bool = False
+    # A polymorphic dispatch arm (`poly`): reads the site's _PyFbPoly table
+    # that its nomination built, so _PyRop_Install does not append the poly
+    # arm itself as an observation row in _PyFbPoly.
+    poly: bool = False
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)

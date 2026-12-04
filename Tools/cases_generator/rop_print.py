@@ -536,7 +536,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
                     + ("" if d.logged is None else
                        f" inlines({d.logged.classifier}: "
                        + ", ".join(f"{c} -> {PY}{a}" for c, a in d.logged.cases) + ")")
-                    + (" in_place" if d.in_place else ""))
+                    + (" in_place" if d.in_place else "")
+                    + (" poly" if d.poly else ""))
         completion = "" if d.completion is None else f" completion({PY}{d.completion})"
         fam = sigs.families.get(d.family)
         params = (fam.params if fam is not None else ()) + element_params(d)

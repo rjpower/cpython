@@ -593,10 +593,11 @@ _PyTraceExpand_Op(compiler *c, const _PyTraceTplOp *op)
         }
         _PyTraceExpand_Consume(c, op, args, n);
     }
-    if (op->op == _PyTRACE_OP_frame_PushBinary && c->w.inlining && r != _PyTRACE_NO_REF) {
-        /* An operator's dunder frame: its operands are in its first slots,
-         * which the callee's reads load, and the caller's homes keep their
-         * own counts until the completion */
+    if (info->binds_args && c->w.inlining && r != _PyTRACE_NO_REF) {
+        /* A direct-operand NewFrame extern (e.g. frame.PushBinary / PushGetitem /
+         * PushProperty): its operands are already bound in the callee's first
+         * slots, which the callee's reads load, while the caller's homes keep
+         * their own counts until completion. */
         _PyTraceState_Bound(c, r);
     }
     if (op->dst != _PyTRACE_TPL_NO_VALUE) {

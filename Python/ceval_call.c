@@ -2070,36 +2070,3 @@ _PyRop_ResidualGetItem(_PyInterpreterFrame *frame, PyValueBorrow obj,
     }
     return result;
 }
-
-/* Span<O> builders invoked from trace IR after gathering items into a
- * trace.Slot buffer.  Each consumes all n owned items on both success and
- * failure (matching ceval_leaves.c). */
-PyAPI_FUNC(PyValue)
-_PyRop_SpanBuildList(const void *vals, Py_ssize_t n)
-{
-    return _PyRop_BuildList((PyValue *)vals, n);
-}
-
-PyAPI_FUNC(PyValue)
-_PyRop_SpanBuildMap(void *vals, Py_ssize_t n)
-{
-    return _PyRop_BuildMap((PyValue *)vals, n);
-}
-
-PyAPI_FUNC(PyValue)
-_PyRop_SpanBuildSet(void *vals, Py_ssize_t n)
-{
-    return _PyRop_BuildSet((PyValue *)vals, n);
-}
-
-PyAPI_FUNC(PyValue)
-_PyRop_SpanJoinText(const void *vals, Py_ssize_t n)
-{
-    return _PyRop_JoinText((PyValue *)vals, n);
-}
-
-PyAPI_FUNC(PyValue)
-_PyRop_SpanBuildSlice(const void *vals, Py_ssize_t n)
-{
-    return _PyRop_SliceFromParts((PyValue *)vals, n);
-}

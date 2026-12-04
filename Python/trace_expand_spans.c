@@ -475,19 +475,19 @@ _PyTraceExpand_SpanBuild(compiler *c)
     int row_op;
     switch (arm) {
         case ROP_HANDLER_Build_List:
-            row_op = _PyTRACE_OP_obj_SpanBuildList;
+            row_op = _PyTRACE_OP_obj_BuildList;
             break;
         case ROP_HANDLER_Build_Map:
-            row_op = _PyTRACE_OP_obj_SpanBuildMap;
+            row_op = _PyTRACE_OP_obj_BuildMap;
             break;
         case ROP_HANDLER_Build_Set:
-            row_op = _PyTRACE_OP_obj_SpanBuildSet;
+            row_op = _PyTRACE_OP_obj_BuildSet;
             break;
         case ROP_HANDLER_BuildText_Join:
-            row_op = _PyTRACE_OP_obj_SpanJoinText;
+            row_op = _PyTRACE_OP_obj_JoinText;
             break;
         case ROP_HANDLER_BuildSlice_Generic:
-            row_op = _PyTRACE_OP_obj_SpanBuildSlice;
+            row_op = _PyTRACE_OP_obj_SliceFromParts;
             break;
         default:
             return refuse(c, "unsupported span build arm %d", arm);

@@ -2204,6 +2204,7 @@ def check_arm(c: Checker, a: Arm) -> None:
     if a.chain is not None:
         check_chain_role(c, a)
     check_in_place(c, a, fam)
+    check_poly(c, a, fam)
     edges = {n: () for n in a.contract.exits}
     check_contract(c, a.contract, a.name, fam.params, edges, True)
     for n in a.contract.exits:
@@ -2237,6 +2238,15 @@ def check_in_place(c: Checker, a: Arm, fam: Family) -> None:
     if a.in_place and (generic or a.observes or "miss" not in a.contract.exits):
         c.report(a.span, a.name, "in_place: only a specialized arm that misses to "
                  "its family's generic arm enters a frame in place")
+
+
+def check_poly(c: Checker, a: Arm, fam: Family) -> None:
+    """`poly`: a specialized polymorphic dispatch arm that reads the site's
+    _PyFbPoly table instead of appending itself as a feedback observation."""
+    generic = fam.generic is not None and a.name == f"{fam.name}.{fam.generic}"
+    if a.poly and (generic or a.observes or not a.contract.feedback):
+        c.report(a.span, a.name, "poly: only a specialized arm with feedback "
+                 "reads the site's poly table")
 
 
 def observer_of(arms: Iterable[Arm], family: str) -> Arm | None:

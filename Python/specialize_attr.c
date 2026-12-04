@@ -1078,9 +1078,9 @@ attr_restore_entry(_PyFbAttr *fb, const _PyFbAttr *before)
            sizeof(_PyFbAttr) - sizeof(_PyFbHeader));
 }
 
-/* Keep a site's poly table compact when upgrading a type from Shape to
- * Instance (so one type with multiple shapes uses a single row) and strip any
- * PolyInstance bookkeeping rows added by _PyRop_Install(). */
+/* Keep a site's poly table compact by pruning dead type versions and
+ * upgrading a type from Shape to Instance when another live type is present
+ * (so one type with multiple shapes uses a single row). */
 static void
 fb_normalize_instance_poly(_PyInstr *site, _PyFbAttr *fb, int arm)
 {
@@ -1089,36 +1089,19 @@ fb_normalize_instance_poly(_PyInstr *site, _PyFbAttr *fb, int arm)
         return;
     }
     _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(site), h);
+    int count = _PySpec_FbPolyPruneDeadTypes(poly, fb->type_version);
     bool has_other_live_type = false;
-    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
-        if (poly->handler[i] == ROP_HANDLER_GetAttr_PolyInstance) {
-            continue;
-        }
+    for (int i = 0; i < count; i++) {
         if (poly->type_version[i] != 0 && poly->type_version[i] != fb->type_version) {
-#ifndef Py_GIL_DISABLED
-            if (_PyType_LookupByVersion(poly->type_version[i]) == NULL) {
-                continue;
-            }
-#endif
             has_other_live_type = true;
             break;
         }
     }
-    int dst = 0;
-    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
-        if (poly->handler[i] == ROP_HANDLER_GetAttr_PolyInstance) {
-            continue;
-        }
-#ifndef Py_GIL_DISABLED
-        if (poly->type_version[i] != 0 &&
-            poly->type_version[i] != fb->type_version &&
-            _PyType_LookupByVersion(poly->type_version[i]) == NULL)
-        {
-            continue;
-        }
-#endif
-        if (has_other_live_type &&
-            arm == ROP_HANDLER_GetAttr_Instance &&
+    if (!has_other_live_type) {
+        return;
+    }
+    for (int i = 0; i < count; i++) {
+        if (arm == ROP_HANDLER_GetAttr_Instance &&
             poly->handler[i] == ROP_HANDLER_GetAttr_Shape &&
             poly->type_version[i] == fb->type_version &&
             poly->index[i] == fb->index)
@@ -1127,8 +1110,7 @@ fb_normalize_instance_poly(_PyInstr *site, _PyFbAttr *fb, int arm)
             poly->aux[i] = 0;
             poly->payload[i].read_kind = 0;
         }
-        else if (has_other_live_type &&
-                 arm == ROP_HANDLER_AttrWrite_Instance &&
+        else if (arm == ROP_HANDLER_AttrWrite_Instance &&
                  (poly->handler[i] == ROP_HANDLER_AttrWrite_Shape ||
                   poly->handler[i] == ROP_HANDLER_AttrWrite_ShapeAdd) &&
                  poly->type_version[i] == fb->type_version &&
@@ -1138,21 +1120,6 @@ fb_normalize_instance_poly(_PyInstr *site, _PyFbAttr *fb, int arm)
             poly->aux[i] = 0;
             poly->payload[i].read_kind = 0;
         }
-        if (dst != i) {
-            poly->type_version[dst] = poly->type_version[i];
-            poly->aux[dst] = poly->aux[i];
-            poly->index[dst] = poly->index[i];
-            poly->payload[dst] = poly->payload[i];
-            poly->handler[dst] = poly->handler[i];
-        }
-        dst++;
-    }
-    for (int i = dst; i < FB_POLY_SIZE; i++) {
-        poly->type_version[i] = 0;
-        poly->aux[i] = 0;
-        poly->index[i] = 0;
-        poly->payload[i] = (_PyFbPayload){0};
-        poly->handler[i] = 0;
     }
 }
 
@@ -1261,22 +1228,15 @@ _PyAttr_PolyInstanceReady(_PyInstr *site, const _PyFbAttr *fb)
     int distinct = 0;
     for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
         int op = poly->handler[i];
-        if (op == ROP_HANDLER_GetAttr_PolyInstance) {
-            continue;
-        }
         if ((op != ROP_HANDLER_GetAttr_Shape &&
              op != ROP_HANDLER_GetAttr_Instance) ||
             poly->type_version[i] == 0)
         {
             return false;
         }
-#ifndef Py_GIL_DISABLED
-        if (poly->type_version[i] != fb->type_version &&
-            _PyType_LookupByVersion(poly->type_version[i]) == NULL)
-        {
+        if (!_PySpec_FbTypeVersionLive(poly->type_version[i], fb->type_version)) {
             continue;
         }
-#endif
         int found = -1;
         for (int j = 0; j < distinct; j++) {
             if (seen[j] == poly->type_version[i]) {

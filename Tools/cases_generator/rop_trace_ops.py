@@ -624,20 +624,24 @@ def row_call(x: Extern, program: Program) -> RowCall:
     conv = CONVENTIONS[x.c.convention]
     if conv.transfer:
         raise Unsupported("a transfer row")
-    if any(value_span(p.type) is not None for p in x.params):
-        raise Unsupported("a value span: the compiler does not gather one yet")
     ret, ctypes = c_signature(x, program.layouts)
     params = list(wired_params(x))
     args: list[Rep] = []
     structs = 0
     slot: list[str] = []
-    for i, (p, c) in enumerate(zip(params, ctypes)):
-        if struct_layout(p.type, program) is not None:
-            structs |= 1 << i
-            slot.append(c)
+    ci = 0
+    for p in params:
+        if value_span(p.type) is not None:
+            args.extend((Rep.PTR, Rep.SIZE))
+            ci += 2
+        elif struct_layout(p.type, program) is not None:
+            structs |= 1 << ci
+            slot.append(ctypes[ci])
             args.append(Rep.PTR)
+            ci += 1
         else:
-            args.append(type_rep(p.type, c))
+            args.append(type_rep(p.type, ctypes[ci]))
+            ci += 1
     out: list[str] = []
 
     def payload_rep(t: Type) -> Rep:
@@ -694,13 +698,13 @@ def row_call(x: Extern, program: Program) -> RowCall:
                      else type_rep(rt, ret))
     if len(set(out)) > 1 or len(set(slot + [o for o in out if o != "uint64_t"])) > 1:
         raise Unsupported("structs of two types, or a struct and a second payload word")
-    pointee = ctypes[-1][:-1].strip() if len(ctypes) > len(params) else None
+    pointee = ctypes[-1][:-1].strip() if len(ctypes) > ci else None
     if pointee is not None and not out and pointee not in RESULT_STRUCTS:
         # A word that the area holds for the call
         scalar_shape(pointee)
     struct_out = bool(out) and out[0] != "uint64_t"
     outcomes = row_outcomes(x, conv, ret, cases, struct_out, held)
-    return RowCall(x, tuple(args), tuple(ctypes[:len(params)]), tuple(cases), owned,
+    return RowCall(x, tuple(args), tuple(ctypes[:ci]), tuple(cases), owned,
                    structs, out[0] if out else None, second, held, ret, pointee, outcomes)
 
 
@@ -906,6 +910,9 @@ class Entry:
     # Its declared result is a NewFrame: a frame it pushes, which a
     # snapshot may name as a callee frame
     new_frame: bool = False
+    # A NewFrame-returning extern that also binds the callee's arguments into
+    # the new frame's slots (unlike frame.Allocate or a resumed generator)
+    binds_args: bool = False
     # The wired operand, counting from 1, of declared type DeadFrame that it
     # does not borrow: the frame it retires, closing every owner in its
     # slots; 0 if none
@@ -971,6 +978,17 @@ def written_fields(effects, index: dict[str, int]) -> frozenset[int] | None:
     return frozenset(out)
 
 
+def wired_arg_index(x: Extern) -> dict[str, int]:
+    """Map each wired parameter name to its starting trace-op operand index
+    (a value-span parameter expands to two operands: ptr and length)."""
+    out: dict[str, int] = {}
+    i = 0
+    for p in wired_params(x):
+        out[p.name] = i
+        i += 2 if value_span(p.type) is not None else 1
+    return out
+
+
 def row_new_frame(x: Extern) -> bool:
     """Whether the row's result is a frame it pushed (NewFrame), or its
     first case's one payload is the frame it bound a call's operands (Args)
@@ -982,6 +1000,15 @@ def row_new_frame(x: Extern) -> bool:
     return x.result.type == HandleType(Handle.NewFrame)
 
 
+def row_binds_args(x: Extern) -> bool:
+    """Whether a NewFrame-returning extern directly binds the callee's
+    arguments into the pushed frame (unlike frame.Allocate or a resumed
+    generator frame)."""
+    if not row_new_frame(x):
+        return False
+    return not any(ef.fact.fact == "generator_frame" for ef in x.contract.ensures)
+
+
 def row_writes_through(x: Extern, writes, index: dict[str, int]) -> int:
     """The wired operand, counting from 1, that the row's writes are of: its
     one frame parameter, when its declared `inits` cover every field it
@@ -991,7 +1018,8 @@ def row_writes_through(x: Extern, writes, index: dict[str, int]) -> int:
         return 0
     if not writes <= {index[name] for name in x.contract.inits}:
         return 0
-    frames = [k for k, p in enumerate(wired_params(x))
+    arg_idx = wired_arg_index(x)
+    frames = [arg_idx[p.name] for p in wired_params(x)
               if p.type in (HandleType(Handle.NewFrame), HandleType(Handle.Frame))]
     return frames[0] + 1 if len(frames) == 1 else 0
 
@@ -1014,7 +1042,8 @@ def row_dead_frame(x: Extern) -> int:
     """The wired operand, counting from 1, of declared type DeadFrame that
     `borrows` does not list (the frame the row retires), or 0; a row
     retires one frame at most"""
-    dead = [i + 1 for i, p in enumerate(wired_params(x))
+    arg_idx = wired_arg_index(x)
+    dead = [arg_idx[p.name] + 1 for p in wired_params(x)
             if p.type == HandleType(Handle.DeadFrame) and p.name not in x.contract.borrows]
     if len(dead) > 1:
         raise ValueError(f"{x.name}: retires {len(dead)} frames")
@@ -1024,10 +1053,11 @@ def row_dead_frame(x: Extern) -> int:
 def row_spends(x: Extern) -> int:
     """The wired operands whose owner the row takes: an `O` parameter that
     `borrows` does not list"""
+    arg_idx = wired_arg_index(x)
     out = 0
-    for i, p in enumerate(wired_params(x)):
+    for p in wired_params(x):
         if is_owner(p.type) and p.name not in x.contract.borrows:
-            out |= 1 << i
+            out |= 1 << arg_idx[p.name]
     return out
 
 
@@ -1101,15 +1131,15 @@ def row_requires(x: Extern) -> tuple[tuple, tuple, tuple[str, ...]]:
     carries as a dependence on the check that establishes it.  A fact that
     fits none is refused (ContractError)."""
     params = list(wired_params(x))
-    wired = [p.name for p in params]
+    arg_idx = wired_arg_index(x)
     # A row that reads the frame takes a callable's home by its address
     # (rop_templates' Arg.HOME): a fact of the value is not one of an operand
     frame_args = any(is_args(p.type) for p in params)
     by_address = {p.name for p in params if frame_args and p.type in HOME_TYPES}
     out, homes, witnessed = [], [], []
     for f in x.contract.requires:
-        if f.fact in FACTS and len(f.subjects) == 1 and f.subjects[0] in wired:
-            entry = (FACTS[f.fact], wired.index(f.subjects[0]), type_symbol(f))
+        if f.fact in FACTS and len(f.subjects) == 1 and f.subjects[0] in arg_idx:
+            entry = (FACTS[f.fact], arg_idx[f.subjects[0]], type_symbol(f))
             (homes if f.subjects[0] in by_address else out).append(entry)
         elif f.fact in FACTS:
             raise ContractError(f"{x.name}: requires {fact_text(f)}, a fact of a value that "
@@ -1134,7 +1164,7 @@ def row_ensures(x: Extern) -> tuple[tuple, tuple[str, ...]]:
     the trace's facts cannot state: the case is their witness (a relation,
     a heap or context fact).  A fact of a value that is neither the
     payload nor an operand is refused (ContractError)."""
-    wired = [p.name for p in wired_params(x)]
+    arg_idx = wired_arg_index(x)
     names = case_names(x)
     payload = {RESULT_CASE: RESULT_CASE}
     if isinstance(x.result, Cases):
@@ -1146,8 +1176,8 @@ def row_ensures(x: Extern) -> tuple[tuple, tuple[str, ...]]:
         if len(f.subjects) == 1 and ef.edge in names:
             if payload.get(ef.edge) == f.subjects[0]:
                 subject = RESULT
-            elif f.subjects[0] in wired:
-                subject = wired.index(f.subjects[0])
+            elif f.subjects[0] in arg_idx:
+                subject = arg_idx[f.subjects[0]]
         if f.fact not in FACTS:
             unchecked.append(f"{ef.edge}.{fact_text(f)}")
             continue
@@ -1318,6 +1348,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                         and x.pure,
                         frame_args=any(is_args(p.type) for p in wired_params(x)),
                         new_frame=row_new_frame(x),
+                        binds_args=row_binds_args(x),
                         dead_frame=row_dead_frame(x),
                         virtual_case=row_virtual_case(x),
                         writes_through=row_writes_through(x, contract["writes"], index),
@@ -1326,7 +1357,13 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
         # A row lowered to machine code keeps its adapter: the log compiler
         # folds constant operands and evaluates templates through it
         lowering = Lowering.MACHINE if name in machine else Lowering.CALL
-        names = tuple(p.name for p in wired_params(x))
+        names_list: list[str] = []
+        for p in wired_params(x):
+            if value_span(p.type) is not None:
+                names_list.extend((p.name, f"{p.name}_n"))
+            else:
+                names_list.append(p.name)
+        names = tuple(names_list)
         args = call.args
         struct = next((c for k, c in enumerate(call.ctypes) if call.structs & (1 << k)), None)
         if call.slot is not None:
@@ -1387,7 +1424,7 @@ def contract_tests(program: Program) -> list[ContractTest]:
         if e is None or e.callee is None or not ((e.tests and e.tests_decide) or e.sufficient or e.ensures):
             continue
         excluded = None
-        if e.spends:
+        if e.spends or any(value_span(p.type) is not None for p in x.params):
             excluded = "it takes the owner of an operand"
         elif Effect.runs_python in e.effects or Effect.writes in e.effects:
             excluded = "it writes or runs Python"
@@ -1761,7 +1798,7 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{e.area}, {e.scope}, '
                   f'{len(e.tests)}, {tests_text(e.tests)}, {int(e.tests_decide)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
-                  f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {e.dead_frame}, {int(e.nodrain)}, '
+                  f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {int(e.binds_args)}, {e.dead_frame}, {int(e.nodrain)}, '
                   f'{e.writes_through}, '
                   f'{sets_text(e.sets)}, '
                   f'{len(e.requires) + len(e.home_requires)}, '

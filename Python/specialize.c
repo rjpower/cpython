@@ -73,6 +73,11 @@ fb_row_of(_PyFbHeader *h, int opcode)
         case FB_CALL:
             row.type_version = ((_PyFbCall *)h)->func_version;
             row.aux = ((_PyFbCall *)h)->callable_type_version;
+            if (opcode == ROP_HANDLER_Call_Exact ||
+                opcode == ROP_HANDLER_Call_BoundExact)
+            {
+                row.payload.callee = ((_PyFbCall *)h)->callee;
+            }
             break;
         default:
             Py_UNREACHABLE();
@@ -90,28 +95,84 @@ fb_put_row(_PyFbPoly *poly, int i, fb_row row, int opcode)
     poly->handler[i] = (uint16_t)opcode;
 }
 
-/* Save the observation of a specialised MONO site in a new poly table.
- * Losing it to a failed allocation only loses feedback. */
-static void
-fb_save_mono(_PyInstr *instr, _PyFbHeader *h, int opcode, bool may_allocate)
+/* Allocate a fresh zeroed _PyFbPoly table for site H in its feedback block.
+ * Returns NULL when allocation is forbidden or fails. */
+_PyFbPoly *
+_PySpec_FbPolyAlloc(_PyInstr *instr, _PyFbHeader *h, bool may_allocate)
 {
     _PyFbBlock *block = _PySpec_FbBlock(instr);
     uint32_t n = block->npoly;
     if ((n & (n - 1)) == 0) {
         if (!may_allocate) {
-            return;
+            return NULL;
         }
         size_t capacity = n ? 2 * (size_t)n : 1;
         _PyFbPoly *poly = _PyMem_NoScanRealloc(block->poly, capacity * sizeof(_PyFbPoly));
         if (poly == NULL) {
-            return;
+            return NULL;
         }
         block->poly = poly;
     }
     memset(&block->poly[n], 0, sizeof(_PyFbPoly));
-    fb_put_row(&block->poly[n], 0, fb_row_of(h, opcode), opcode);
     block->npoly = n + 1;
     h->poly = (n + 1) * sizeof(_PyFbPoly);
+    return &block->poly[n];
+}
+
+/* Return whether a recorded type version is still live (or matches keep_version). */
+bool
+_PySpec_FbTypeVersionLive(uint32_t ver, uint32_t keep_version)
+{
+    if (ver == 0 || ver == keep_version) {
+        return true;
+    }
+#ifndef Py_GIL_DISABLED
+    return _PyType_LookupByVersion(ver) != NULL;
+#else
+    return true;
+#endif
+}
+
+/* Compact out rows whose type_version is no longer live (e.g. a class whose
+ * tp_version_tag was bumped after ht_cached_keys grew), zeroing tail slots.
+ * Returns the remaining live row count. */
+int
+_PySpec_FbPolyPruneDeadTypes(_PyFbPoly *poly, uint32_t keep_version)
+{
+    int dst = 0;
+    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
+        if (!_PySpec_FbTypeVersionLive(poly->type_version[i], keep_version)) {
+            continue;
+        }
+        if (dst != i) {
+            poly->type_version[dst] = poly->type_version[i];
+            poly->aux[dst] = poly->aux[i];
+            poly->index[dst] = poly->index[i];
+            poly->payload[dst] = poly->payload[i];
+            poly->handler[dst] = poly->handler[i];
+        }
+        dst++;
+    }
+    for (int i = dst; i < FB_POLY_SIZE; i++) {
+        poly->type_version[i] = 0;
+        poly->aux[i] = 0;
+        poly->index[i] = 0;
+        poly->payload[i] = (_PyFbPayload){0};
+        poly->handler[i] = 0;
+    }
+    return dst;
+}
+
+/* Save the observation of a specialised MONO site in a new poly table.
+ * Losing it to a failed allocation only loses feedback. */
+static void
+fb_save_mono(_PyInstr *instr, _PyFbHeader *h, int opcode, bool may_allocate)
+{
+    _PyFbPoly *poly = _PySpec_FbPolyAlloc(instr, h, may_allocate);
+    if (poly == NULL) {
+        return;
+    }
+    fb_put_row(poly, 0, fb_row_of(h, opcode), opcode);
 }
 
 /* Called by each specialiser of a site that keeps poly rows, before it
@@ -203,6 +264,7 @@ _PySpec_FbShapeReadSet(_PyInstr *instr, _PyFbHeader *h)
         return 0;
     }
     _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(instr), h);
+    (void)_PySpec_FbPolyPruneDeadTypes(poly, 0);
     int count = 0;
     for (; count < FB_POLY_SIZE && poly->handler[count] != 0; count++) {
         if (poly->handler[count] != ROP_HANDLER_GetAttr_Shape ||
@@ -237,6 +299,7 @@ _PySpec_FbMethodPolySet(_PyInstr *instr, _PyFbHeader *h)
         return 0;
     }
     _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(instr), h);
+    (void)_PySpec_FbPolyPruneDeadTypes(poly, 0);
     int count = 0;
     for (; count < FB_POLY_SIZE && poly->handler[count] != 0; count++) {
         if ((poly->handler[count] != ROP_HANDLER_GetMethod_MethodValues &&
@@ -357,11 +420,9 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
         return 1;
     }
     // A poly arm reads the rows that its own nomination found: it adds none
-    if (handler != ROP_HANDLER_GetAttr_PolyShape &&
-        handler != ROP_HANDLER_GetAttr_PolyInstance &&
-        handler != ROP_HANDLER_GetMethod_PolyMethod &&
-        handler != ROP_HANDLER_Call_PolyExact)
-    {
+    assert(handler >= ROP_FIRST_HANDLER &&
+           handler < ROP_FIRST_HANDLER + ROP_NUM_ARMS);
+    if (!_PyRop_Arms[handler - ROP_FIRST_HANDLER].poly) {
         _PySpec_FbRecord(instr, h, handler);
     }
     return 1;

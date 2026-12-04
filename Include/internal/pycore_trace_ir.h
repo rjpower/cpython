@@ -375,6 +375,7 @@ typedef struct {
     uint8_t pure;
     uint8_t frame_args;
     uint8_t new_frame;
+    uint8_t binds_args;
     uint8_t dead_frame;
     uint8_t nodrain;
     uint8_t writes_through;

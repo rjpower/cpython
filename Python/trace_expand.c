@@ -937,7 +937,7 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
         if (effectful(op->op)) {
             c->w.effect = 1;
         }
-        if (info->new_frame && chosen == 0 && c->w.inlining) {
+        if (info->binds_args && chosen == 0 && c->w.inlining) {
             /* A binder's frame (push_plan): the arguments it bound are in
              * the frame's slots, which the callee's reads load */
             _PyTraceState_Bound(c, payload);

@@ -501,11 +501,11 @@ class TraceSpanBuildTests(unittest.TestCase):
             rsl = probe(loop_slice, 50)
             assert rsl["result"] == sum(len(list(range(20))[i%5:(i%5)+4:1+(i%2)]) for i in range(50))
             print(repr((
-                rl["why"], "SpanBuildList" in rl["full"],
-                rm["why"], "SpanBuildMap" in rm["full"],
-                rs["why"], "SpanBuildSet" in rs["full"],
-                rj["why"], "SpanJoinText" in rj["full"],
-                rsl["why"], "SpanBuildSlice" in rsl["full"],
+                rl["why"], "obj.BuildList" in rl["full"],
+                rm["why"], "obj.BuildMap" in rm["full"],
+                rs["why"], "obj.BuildSet" in rs["full"],
+                rj["why"], "obj.JoinText" in rj["full"],
+                rsl["why"], "obj.SliceFromParts" in rsl["full"],
             )))
         """)
         self.assertEqual(data, (

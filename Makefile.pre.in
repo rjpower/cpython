@@ -568,6 +568,7 @@ PYTHON_OBJS=	\
 		Python/trace_zone.o \
 		Python/trace_verify.o \
 		Python/trace_x64.o \
+		Python/trace_x64_lower.o \
 		Python/traceback.o \
 		Python/tracemalloc.o \
 		Python/typecache.o \
@@ -3399,7 +3400,8 @@ Python/jit_support.o: Python/generated_jit_stencils.h
 Python/trace_ir.o: $(srcdir)/Python/generated_trace_ops.c.h $(CEVAL_SHARED_HEADERS)
 Python/trace_fold.o: $(srcdir)/Python/generated_trace_rules.c.h $(CEVAL_SHARED_HEADERS)
 Python/trace_backend.o: $(srcdir)/Python/generated_trace_machine.c.h
-Python/trace_x64.o: $(srcdir)/Python/generated_trace_x64.c.h
+Python/trace_x64.o: $(srcdir)/Python/trace_x64_emit.h
+Python/trace_x64_lower.o: $(srcdir)/Python/trace_x64_emit.h $(srcdir)/Python/generated_trace_x64.c.h
 
 Python/trace_carry.o Python/trace_expand.o Python/trace_loop.o Python/trace_reduce.o \
 Python/trace_state.o Python/trace_vframe.o: $(srcdir)/Python/generated_trace_templates.h \

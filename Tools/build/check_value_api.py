@@ -229,6 +229,7 @@ ENCODING_FILES = (
     # which box values into homes; and the out-of-line copies of the rows it
     # calls, which return words as integers.
     "Python/trace_x64.c",
+    "Python/trace_x64_",
     "Python/trace_exit.c",
     "Python/generated_trace_ops.c.h",
     # The out-of-process readers, which get the layout through

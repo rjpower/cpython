@@ -399,6 +399,11 @@ PyAPI_FUNC(PyValue) _PyRop_ResidualGetItem(struct _PyInterpreterFrame *frame,
                                            PyValueBorrow obj,
                                            PyValueBorrow key,
                                            const uint64_t *head);
+PyAPI_FUNC(PyValue) _PyRop_ResidualBinary(struct _PyInterpreterFrame *frame,
+                                          PyValueBorrow lhs,
+                                          PyValueBorrow rhs,
+                                          int64_t op,
+                                          const uint64_t *head);
 
 #ifdef __cplusplus
 }

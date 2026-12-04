@@ -250,6 +250,318 @@ sink(_PyTracePass *p, const _PyTraceVirtual *v)
     return 0;
 }
 
+/* Resolve a test operand through any pending replacements and own.Dup wrappers
+ * (which refcount has not removed yet when sink runs), setting *changed if
+ * sinking replaced any value along the chain. */
+static _PyTraceRef
+sunk_fact_arg(const _PyTracePass *p, _PyTraceRef a, int *changed)
+{
+    const _PyTraceIR *ir = p->ir;
+    _PyTraceRef r = _PyTraceRw_Resolve(p, a);
+    if (r != a) {
+        *changed = 1;
+    }
+    a = r;
+    for (int depth = 0; depth < 8 && a < p->n && ir->ins[a].op == _PyTRACE_OP_own_Dup; depth++) {
+        _PyTraceRef inner = _PyTraceV_own_Dup_of(ir, a).value;
+        r = _PyTraceRw_Resolve(p, inner);
+        if (r != inner) {
+            *changed = 1;
+        }
+        a = r;
+    }
+    return a;
+}
+
+/* Check whether pure test instruction `cond` is now proven true at `at` after
+ * sinking replaced one or more of its load operands with their stored values. */
+static int
+sunk_test_proven(const _PyTracePass *p, const _PyTraceFacts *facts, _PyTraceRef cond,
+                 uint32_t at)
+{
+    const _PyTraceIR *ir = p->ir;
+    const _PyTraceIns *c = &ir->ins[cond];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[c->op];
+    if (!info->pure || (info->ntests == 0 && info->nsufficient == 0)) {
+        return 0;
+    }
+    const _PyTraceRef *args = _PyTraceIR_Operands(ir, c);
+    int replaced = 0;
+    for (int i = 0; i < c->nargs; i++) {
+        (void)sunk_fact_arg(p, args[i], &replaced);
+    }
+    if (!replaced) {
+        return 0;
+    }
+    if (info->ntests > 0 && info->tests_decide) {
+        int all = 1;
+        for (int i = 0; i < info->ntests && all; i++) {
+            if (info->tests[i].arg >= c->nargs) {
+                all = 0;
+                break;
+            }
+            int dummy = 0;
+            _PyTraceRef a = sunk_fact_arg(p, args[info->tests[i].arg], &dummy);
+            all = _PyTraceFacts_Decide(facts, info->tests[i].fact, info->tests[i].type,
+                                       a, at) == 1;
+        }
+        if (all) {
+            return 1;
+        }
+    }
+    for (int i = 0; i < info->nsufficient;) {
+        int set = info->sufficient[i].set, holds = 1;
+        for (; i < info->nsufficient && info->sufficient[i].set == set; i++) {
+            if (info->sufficient[i].arg >= c->nargs) {
+                holds = 0;
+                continue;
+            }
+            int dummy = 0;
+            _PyTraceRef a = sunk_fact_arg(p, args[info->sufficient[i].arg], &dummy);
+            for (int b = 0; b < _PyTRACE_FACT_COUNT && holds; b++) {
+                if (info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
+                    holds = _PyTraceFacts_Decide(facts, b, NULL, a, at) == 1;
+                }
+            }
+        }
+        if (holds) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Drop guards whose pure test is now proven true by the values that sinking
+ * forwarded (e.g., val.BothInlineInt on a sunk val.FromInlineInt from
+ * enumerate()).  Skips any condition referenced by elided guards or witnesses. */
+static int
+elide_sunk_guards(_PyTracePass *p)
+{
+    const _PyTraceIR *ir = p->ir;
+    const _PyTraceFacts *facts = _PyTracePass_Facts(p);
+    uint8_t *pinned = _PyTraceZone_Alloc(ir->zone, p->n + 1);
+    if (pinned == NULL) {
+        return -1;
+    }
+    memset(pinned, 0, p->n + 1);
+    for (uint32_t i = 0; i < ir->nelided; i++) {
+        if (ir->elided[i].cond < p->n) {
+            pinned[ir->elided[i].cond] = 1;
+        }
+    }
+    for (uint32_t i = 0; i < ir->ndeps; i++) {
+        if (ir->deps[i].by < p->n) {
+            pinned[ir->deps[i].by] = 1;
+        }
+    }
+    _PyTracePass_ForIns(p, k) {
+        if (p->erased[k] || ir->ins[k].op != _PyTRACE_OP_trace_Guard) {
+            continue;
+        }
+        _PyTraceRef cond = _PyTraceRw_Resolve(p, _PyTraceV_trace_Guard_of(ir, k).cond);
+        if (cond < p->n && !p->erased[cond] && !pinned[cond] &&
+            sunk_test_proven(p, facts, cond, k)) {
+            _PyTraceRw_Erase(p, k);
+            p->stats->guards_elided++;
+        }
+    }
+    return 0;
+}
+
+/* Same stopping rule as trace_verify.c's elided_walk_stop(): elided guard
+ * checks walk operands through pure ops, obj.LoadField, and own.Dup, stopping
+ * at phis and effectful ops. */
+static inline int
+sink_elided_stop(const _PyTraceIns *ins)
+{
+    return ins->op == _PyTRACE_OP_trace_Phi ||
+           (ins->op != _PyTRACE_OP_obj_LoadField &&
+            ins->op != _PyTRACE_OP_own_Dup &&
+            _PyTrace_Ops[ins->op].effects != 0);
+}
+
+/* Seed reach[] with the operands of elided guard `cond` that are NOT direct
+ * operands of `at`, matching trace_verify.c's elided_reads() stopping rule. */
+static void
+mark_elided_roots(const _PyTraceIR *ir, uint8_t *reach, uint32_t at, _PyTraceRef cond, uint32_t n)
+{
+    if (cond >= n) {
+        return;
+    }
+    const _PyTraceRef *at_args = at < n ? _PyTraceIR_Operands(ir, &ir->ins[at]) : NULL;
+    int at_nargs = at < n ? ir->ins[at].nargs : 0;
+    for (int j = 0; j < at_nargs; j++) {
+        if (at_args[j] == cond) {
+            return;
+        }
+    }
+    const _PyTraceIns *c = &ir->ins[cond];
+    if (c->op == _PyTRACE_OP_obj_LoadField) {
+        reach[cond] = 1;
+        return;
+    }
+    if (sink_elided_stop(c)) {
+        return;
+    }
+    const _PyTraceRef *c_args = _PyTraceIR_Operands(ir, c);
+    for (int i = 0; i < c->nargs; i++) {
+        _PyTraceRef a = c_args[i];
+        if (a >= n) {
+            continue;
+        }
+        int stopped = 0;
+        for (int j = 0; j < at_nargs; j++) {
+            if (at_args[j] == a) {
+                stopped = 1;
+                break;
+            }
+        }
+        if (!stopped) {
+            reach[a] = 1;
+        }
+    }
+}
+
+/* Whether pure condition `cond` in ir->elided has no live uses (dead, as DCE
+ * would erase it) and is not a witness in ir->deps. */
+static int
+is_dead_elided_cond(_PyTracePass *p, _PyTraceRef cond, const uint8_t *is_dep)
+{
+    const _PyTraceIR *ir = p->ir;
+    if (cond >= p->n || p->erased[cond] || is_dep[cond]) {
+        return 0;
+    }
+    const _PyTraceIns *ins = &ir->ins[cond];
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    if (!info->pure || info->ncases > 1 || ins->snap != _PyTRACE_NO_SNAP) {
+        return 0;
+    }
+    _PyTraceUsesOf it;
+    _PyTraceUseOf u;
+    _PyTracePass_UsesOf(p, &it, cond);
+    return !_PyTracePass_NextUse(&it, &u);
+}
+
+/* Linear O(n) precomputation for elided-guard safety:
+ * - elided_reach[x]: 1 if any live ir->elided or ir->deps check walks to x.
+ * - dirty_load[x]: 1 if x walks to an obj.LoadField of a field written later
+ *   (or written in the loop body when x is before the loop).
+ * Replacing a load reachable from an elided guard with a dirty_load value
+ * would cause trace_verify.c's check_elided() to see that write. */
+static int
+build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty_load_out,
+                    uint8_t **is_dep_out)
+{
+    const _PyTraceIR *ir = p->ir;
+    *elided_reach_out = NULL;
+    *dirty_load_out = NULL;
+    *is_dep_out = NULL;
+    if (ir->nelided == 0 && ir->ndeps == 0) {
+        return 0;
+    }
+    uint32_t n = p->n;
+    uint8_t *reach = _PyTraceZone_Alloc(ir->zone, n + 1);
+    uint8_t *dirty = _PyTraceZone_Alloc(ir->zone, n + 1);
+    uint8_t *is_dep = _PyTraceZone_Alloc(ir->zone, n + 1);
+    if (reach == NULL || dirty == NULL || is_dep == NULL) {
+        return -1;
+    }
+    memset(reach, 0, n + 1);
+    memset(dirty, 0, n + 1);
+    memset(is_dep, 0, n + 1);
+    for (uint32_t i = 0; i < ir->ndeps; i++) {
+        if (ir->deps[i].by < n) {
+            is_dep[ir->deps[i].by] = 1;
+        }
+        mark_elided_roots(ir, reach, ir->deps[i].at, ir->deps[i].by, n);
+    }
+    for (uint32_t i = 0; i < ir->nelided; i++) {
+        if (!is_dead_elided_cond(p, ir->elided[i].cond, is_dep)) {
+            mark_elided_roots(ir, reach, ir->elided[i].at, ir->elided[i].cond, n);
+        }
+    }
+    for (uint32_t x = n; x-- > 0; ) {
+        if (!reach[x]) {
+            continue;
+        }
+        const _PyTraceIns *ins = &ir->ins[x];
+        if (sink_elided_stop(ins)) {
+            continue;
+        }
+        const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
+        for (int i = 0; i < ins->nargs; i++) {
+            if (args[i] < x) {
+                reach[args[i]] = 1;
+            }
+        }
+    }
+    uint32_t last_write[_PyTRACE_FIELD_COUNT] = {0};
+    uint32_t last_reentry = 0;
+    for (uint32_t x = 0; x < n; x++) {
+        const _PyTraceIns *ins = &ir->ins[x];
+        const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+        if (ins->op == _PyTRACE_OP_obj_StoreField) {
+            last_write[ins->field] = x + 1;
+        }
+        else if (info->reentry == _PyTRACE_REENTRY_PYTHON) {
+            last_reentry = x + 1;
+        }
+        else if (info->effects) {
+            for (int f = 0; f < _PyTRACE_FIELD_COUNT; f++) {
+                if (info->writes[f >> 6] & (UINT64_C(1) << (f & 63))) {
+                    last_write[f] = x + 1;
+                }
+            }
+        }
+    }
+    for (uint32_t x = 0; x < n; x++) {
+        const _PyTraceIns *ins = &ir->ins[x];
+        if (ins->op == _PyTRACE_OP_obj_LoadField) {
+            uint32_t lw = last_write[ins->field] > last_reentry
+                              ? last_write[ins->field]
+                              : last_reentry;
+            if (lw > x + 1 || (p->loop != UINT32_MAX && x < p->loop && lw > p->loop)) {
+                dirty[x] = 1;
+            }
+            continue;
+        }
+        if (sink_elided_stop(ins)) {
+            continue;
+        }
+        const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
+        for (int i = 0; i < ins->nargs; i++) {
+            if (args[i] < x && dirty[args[i]]) {
+                dirty[x] = 1;
+                break;
+            }
+        }
+    }
+    *elided_reach_out = reach;
+    *dirty_load_out = dirty;
+    *is_dep_out = is_dep;
+    return 0;
+}
+
+static int
+sink_breaks_elided(const _PyTracePass *p, const _PyTraceVirtual *v,
+                   const uint8_t *elided_reach, const uint8_t *dirty_load)
+{
+    if (elided_reach == NULL) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < v->nloads; i++) {
+        uint32_t ld = v->loads[i];
+        if (ld >= p->n || !elided_reach[ld]) {
+            continue;
+        }
+        _PyTraceRef val = loaded_value(p, v, i);
+        if (val < p->n && dirty_load[val]) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int
 _PyTracePass_Sink(_PyTracePass *p)
 {
@@ -257,14 +569,35 @@ _PyTracePass_Sink(_PyTracePass *p)
     if (_PyTracePass_DefUse(p) == NULL || _PyTracePass_Facts(p) == NULL) {
         return -1;
     }
+    uint8_t *elided_reach = NULL;
+    uint8_t *dirty_load = NULL;
+    uint8_t *is_dep = NULL;
+    if (build_elided_safety(p, &elided_reach, &dirty_load, &is_dep) < 0) {
+        return -1;
+    }
     _PyTracePass_ForIns(p, k) {
         if (p->erased[k] || !_PyTrace_Ops[ir->ins[k].op].fresh) {
             continue;
         }
         _PyTraceVirtual v;
-        if (_PyTraceVirtual_Find(p, k, &v) && sink(p, &v) < 0) {
+        if (_PyTraceVirtual_Find(p, k, &v) &&
+            !sink_breaks_elided(p, &v, elided_reach, dirty_load) &&
+            sink(p, &v) < 0) {
             return -1;
         }
+    }
+    if (p->edited && is_dep != NULL) {
+        /* Drop dead pure elided conditions now so commit drops their stale
+         * ir->elided entries before assert-mode post-sink verification. */
+        for (uint32_t i = 0; i < ir->nelided; i++) {
+            _PyTraceRef cond = ir->elided[i].cond;
+            if (is_dead_elided_cond(p, cond, is_dep)) {
+                _PyTraceRw_Erase(p, cond);
+            }
+        }
+    }
+    if (p->edited && (p->mask & _PyTRACE_PASS_GUARDS)) {
+        return elide_sunk_guards(p);
     }
     return 0;
 }

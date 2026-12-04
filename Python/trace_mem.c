@@ -182,11 +182,31 @@ _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 {
     int stored;
     _PyTraceRef r = known_load(em, proto, args, &stored);
-    if (r == _PyTRACE_NO_REF || stored || em->ir->ins[r].own == _PyTRACE_OWN_OWNED) {
-        return _PyTRACE_RULE_NEXT;
+    if (r != _PyTRACE_NO_REF) {
+        if (stored || em->ir->ins[r].own == _PyTRACE_OWN_OWNED) {
+            return _PyTRACE_RULE_NEXT;
+        }
+        em->stats.loads_cse++;
+        return r;
     }
-    em->stats.loads_cse++;
-    return r;
+    /* An object with a proven exact static type never changes its ob_type,
+     * even across calls or loop backedges that cleared the load cache. */
+    _PyTraceV_obj_LoadField load = _PyTraceV_obj_LoadField_from(proto, args);
+    if (load.field == _PyTRACE_FIELD_Object_type &&
+        load.index == _PyTRACE_NO_REF && load.at == -1) {
+        const _PyTraceIR *ir = em->ir;
+        _PyTraceRef k = load.obj;
+        if (ir->ins[k].op == _PyTRACE_OP_val_AsObject) {
+            k = _PyTraceV_val_AsObject_of(ir, k).v;
+        }
+        const PyTypeObject *tp = (const PyTypeObject *)_PyTraceFacts_Type(
+            &em->facts, k, ir->nins);
+        if (tp != NULL && !(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+            em->stats.loads_cse++;
+            return _PyTraceEmit_Const(em, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)tp);
+        }
+    }
+    return _PyTRACE_RULE_NEXT;
 }
 
 /* A load of the field that the allocator of its object set from its size
@@ -205,12 +225,15 @@ _PyTraceRule_InitField(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *arg
         k = _PyTraceV_val_AsObject_of(ir, k).v;
     }
     const _PyTraceIns *o = &ir->ins[k];
-    /* A new object has the exact type its allocator row ensures */
-    if (load.field == _PyTRACE_FIELD_Object_type && _PyTrace_Ops[o->op].fresh) {
+    if (!_PyTrace_Ops[o->op].fresh) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    if (load.field == _PyTRACE_FIELD_Object_type) {
         const _PyTraceOpInfo *info = &_PyTrace_Ops[o->op];
         for (int i = 0; i < info->nensures; i++) {
             if (info->ensures[i].ncase == 0 && info->ensures[i].fact == _PyTRACE_FACT_EXACT &&
-                info->ensures[i].subject == _PyTRACE_FACT_RESULT && info->ensures[i].type != NULL) {
+                info->ensures[i].subject == _PyTRACE_FACT_RESULT &&
+                info->ensures[i].type != NULL) {
                 return _PyTraceEmit_Const(em, _PyTRACE_REP_PTR,
                                           (int64_t)(uintptr_t)info->ensures[i].type);
             }
@@ -251,10 +274,17 @@ _PyTraceMem_Note(_PyTraceEmitter *em, _PyTraceRef k)
             em->loop = k;
             return 0;
         case _PyTRACE_OP_obj_LoadField: {
+            _PyTraceAccess a = _PyTraceIR_Access(em->ir, k);
             if (ins->own == _PyTRACE_OWN_OWNED) {
+                /* Taking the slot's count invalidates any prior borrowed load */
+                if (em->mem_cap != 0) {
+                    _PyTraceMemEntry *e = mem_slot(em, &a);
+                    if (e->used) {
+                        e->dead = 1;
+                    }
+                }
                 return 0;
             }
-            _PyTraceAccess a = _PyTraceIR_Access(em->ir, k);
             return mem_add(em, &a, k, k);
         }
         case _PyTRACE_OP_obj_StoreField:

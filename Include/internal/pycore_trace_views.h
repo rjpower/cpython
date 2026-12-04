@@ -3712,6 +3712,29 @@ _PyTraceB_call_ResidualGetItem(_PyTraceRef f, _PyTraceRef o, _PyTraceRef k, _PyT
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_call_ResidualGetItem, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {f, o, k, a}};
 }
 
+typedef struct { _PyTraceRef f; _PyTraceRef x; _PyTraceRef y; _PyTraceRef op; _PyTraceRef a; int64_t ncase; } _PyTraceV_call_ResidualBinary;
+static inline _PyTraceV_call_ResidualBinary
+_PyTraceV_call_ResidualBinary_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_call_ResidualBinary, 5, 5);
+    return (_PyTraceV_call_ResidualBinary){x[0], x[1], x[2], x[3], x[4], ins->imm};
+}
+static inline _PyTraceV_call_ResidualBinary
+_PyTraceV_call_ResidualBinary_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_call_ResidualBinary_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_call_ResidualBinary
+_PyTraceV_call_ResidualBinary_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_call_ResidualBinary_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_call_ResidualBinary(_PyTraceRef f, _PyTraceRef x, _PyTraceRef y, _PyTraceRef op, _PyTraceRef a, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_call_ResidualBinary, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {f, x, y, op, a}};
+}
+
 typedef struct { _PyTraceRef x; int64_t ncase; } _PyTraceV_obj_MakeCell;
 static inline _PyTraceV_obj_MakeCell
 _PyTraceV_obj_MakeCell_from(const _PyTraceIns *ins, const _PyTraceRef *x)

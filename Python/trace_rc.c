@@ -15,14 +15,108 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+/* Open-addressed table recording the earliest OWNED obj.LoadField of
+ * Frame.slots[at] per (frame, slot), so borrow_holds() never treats a
+ * borrowed frame slot as alive across a load that took its count. */
+typedef struct {
+    _PyTraceRef frame;
+    int64_t slot;
+    uint32_t pos;
+    uint8_t used;
+} owned_slot_entry;
+
+typedef struct {
+    owned_slot_entry *entries;
+    uint32_t cap;
+} owned_slot_map;
+
+static uint32_t
+owned_slot_hash(_PyTraceRef frame, int64_t slot)
+{
+    uint64_t h = ((uint64_t)frame * 0x9E3779B97F4A7C15ULL) ^ (uint64_t)slot;
+    h *= 0x100000001B3ULL;
+    return (uint32_t)(h ^ (h >> 29));
+}
+
+static int
+owned_slots_build(owned_slot_map *m, const _PyTraceIR *ir)
+{
+    uint32_t count = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyTraceIns *ins = &ir->ins[k];
+        if (ins->op == _PyTRACE_OP_obj_LoadField &&
+            ins->field == _PyTRACE_FIELD_Frame_slots &&
+            ins->own == _PyTRACE_OWN_OWNED && ins->nargs == 1) {
+            count++;
+        }
+    }
+    m->entries = NULL;
+    m->cap = 0;
+    if (count == 0) {
+        return 0;
+    }
+    uint32_t cap = 16;
+    while (cap < count * 2) {
+        cap *= 2;
+    }
+    m->entries = _PyTraceZone_Alloc(ir->zone, cap * sizeof(owned_slot_entry));
+    if (m->entries == NULL) {
+        return -1;
+    }
+    memset(m->entries, 0, cap * sizeof(owned_slot_entry));
+    m->cap = cap;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyTraceIns *ins = &ir->ins[k];
+        if (ins->op != _PyTRACE_OP_obj_LoadField ||
+            ins->field != _PyTRACE_FIELD_Frame_slots ||
+            ins->own != _PyTRACE_OWN_OWNED || ins->nargs != 1) {
+            continue;
+        }
+        _PyTraceV_obj_LoadField ld = _PyTraceV_obj_LoadField_of(ir, k);
+        uint32_t h = owned_slot_hash(ld.obj, ld.at) & (cap - 1);
+        while (m->entries[h].used &&
+               (m->entries[h].frame != ld.obj || m->entries[h].slot != ld.at)) {
+            h = (h + 1) & (cap - 1);
+        }
+        if (!m->entries[h].used) {
+            m->entries[h] = (owned_slot_entry){ld.obj, ld.at, k, 1};
+        }
+    }
+    return 0;
+}
+
+static int
+owned_slot_taken(const owned_slot_map *m, _PyTraceRef frame, int64_t slot,
+                 uint32_t v, uint32_t to, uint32_t loop)
+{
+    if (m->cap == 0) {
+        return 0;
+    }
+    uint32_t h = owned_slot_hash(frame, slot) & (m->cap - 1);
+    while (m->entries[h].used) {
+        if (m->entries[h].frame == frame && m->entries[h].slot == slot) {
+            uint32_t pos = m->entries[h].pos;
+            if (pos > v && pos < to) {
+                return 1;
+            }
+            if (loop != UINT32_MAX && v < loop && to >= loop && pos >= loop) {
+                return 1;
+            }
+            return 0;
+        }
+        h = (h + 1) & (m->cap - 1);
+    }
+    return 0;
+}
+
 /* Whether the borrow v stays alive and unwritten from its definition to
  * instruction to: each link of its keeper chain is a load of a field that
- * nothing may write in between, and the chain ends at the frame or a
- * kernel's argument (whose homes the IR never writes), an uncounted value,
- * or an owner that nothing takes in between */
+ * nothing may write in between, and the chain ends at the root frame, an
+ * unretired pushed frame (new_frame), a kernel's argument, an uncounted
+ * value, or an owner that nothing takes in between */
 static int
-borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, _PyTraceRef v, uint32_t from,
-             uint32_t to)
+borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *retired_at,
+             const owned_slot_map *owned_slots, _PyTraceRef v, uint32_t from, uint32_t to)
 {
     const _PyTraceIR *ir = p->ir;
     for (int depth = 0; depth < 16; depth++) {
@@ -40,6 +134,10 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, _PyTraceRef v, uint3
             case _PyTRACE_OP_obj_AddressAt:
                 v = _PyTraceV_obj_AddressAt_in(ir, ins).obj;
                 continue;
+        }
+        if (_PyTrace_Ops[ins->op].new_frame) {
+            return retired_at[v] >= to &&
+                   (p->loop == UINT32_MAX || (v < p->loop) == (to < p->loop));
         }
         if (ins->rep == _PyTRACE_REP_WORD && (ins->own == _PyTRACE_OWN_UNCOUNTED ||
                                               _PyTraceFacts_Uncounted(_PyTracePass_Facts(p),
@@ -65,6 +163,10 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, _PyTraceRef v, uint3
             return 0;
         }
         _PyTraceAccess a = _PyTraceIR_Access(ir, v);
+        if (a.field == _PyTRACE_FIELD_Frame_slots && a.index == _PyTRACE_NO_REF &&
+            owned_slot_taken(owned_slots, a.obj, a.at, v, to, p->loop)) {
+            return 0;
+        }
         if (_PyTraceWrites_Between(writes, &a, v < from ? v : from, to, p->loop,
                                    p->erased) != UINT32_MAX) {
             return 0;
@@ -84,7 +186,7 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, _PyTraceRef v, uint3
  * disposes of it, and the pair lies on one side of the loop header. */
 static int
 cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves,
-            uint32_t dup)
+            const uint32_t *retired_at, const owned_slot_map *owned_slots, uint32_t dup)
 {
     const _PyTraceIR *ir = p->ir;
     _PyTraceRef s = _PyTraceRw_Resolve(p, _PyTraceV_own_Dup_of(ir, dup).value);
@@ -134,7 +236,7 @@ cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves
     if (src->own == _PyTRACE_OWN_OWNED && moves[close] != moves[dup]) {
         return 0;
     }
-    if (!borrow_holds(p, writes, s, dup, close)) {
+    if (!borrow_holds(p, writes, retired_at, owned_slots, s, dup, close)) {
         return 0;
     }
     _PyTraceRw_Erase(p, dup);
@@ -143,13 +245,77 @@ cancel_pair(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *moves
     return 1;
 }
 
+/* An own.Dup s whose value is later proven uncounted (e.g. a GlobalRead or
+ * GetAttr followed by ExactBool / BothInlineInt / ExactNone, so no own.Close
+ * was emitted): on the fast path the dup is a no-op, and on any guard exit
+ * before the proof the snapshot stores s counted (RESTORE_DUP) while s stays
+ * alive. */
+static int
+cancel_uncounted_dup(_PyTracePass *p, const _PyTraceFacts *facts,
+                     const _PyTraceWrites *writes, const uint32_t *moves,
+                     const uint32_t *retired_at, const owned_slot_map *owned_slots,
+                     uint32_t dup)
+{
+    const _PyTraceIR *ir = p->ir;
+    uint32_t u_from = _PyTraceFacts_UncountedFrom(facts, (_PyTraceRef)dup);
+    if (u_from >= ir->nins) {
+        return 0;
+    }
+    _PyTraceRef s = _PyTraceRw_Resolve(p, _PyTraceV_own_Dup_of(ir, dup).value);
+    const _PyTraceIns *src = &ir->ins[s];
+    if (src->rep != _PyTRACE_REP_WORD ||
+        (src->own != _PyTRACE_OWN_BORROWED && src->own != _PyTRACE_OWN_OWNED)) {
+        return 0;
+    }
+    uint32_t last_use = u_from;
+    _PyTraceUsesOf it;
+    _PyTraceUseOf u;
+    _PyTracePass_UsesOf(p, &it, (_PyTraceRef)dup);
+    while (_PyTracePass_NextUse(&it, &u)) {
+        if (u.ins <= dup) {
+            continue;
+        }
+        if (u.takes ||
+            u.role == _PyTRACE_USE_PAYLOAD || u.role == _PyTRACE_USE_CAPTURE ||
+            u.role == _PyTRACE_USE_COMMITTED ||
+            ir->ins[u.ins].op == _PyTRACE_OP_trace_Flush ||
+            ir->ins[u.ins].op == _PyTRACE_OP_trace_Phi) {
+            return 0;
+        }
+        if (u.ins > last_use) {
+            last_use = u.ins;
+        }
+    }
+    if (p->loop != UINT32_MAX && (dup < p->loop) != (last_use < p->loop)) {
+        return 0;
+    }
+    if (src->own == _PyTRACE_OWN_OWNED && moves[last_use] != moves[dup]) {
+        return 0;
+    }
+    if (!borrow_holds(p, writes, retired_at, owned_slots, s, dup, last_use)) {
+        return 0;
+    }
+    _PyTraceRw_Erase(p, dup);
+    _PyTraceRw_Replace(p, (_PyTraceRef)dup, s);
+    return 1;
+}
+
 int
 _PyTracePass_Refcount(_PyTracePass *p)
 {
     const _PyTraceIR *ir = p->ir;
+    const _PyTraceRoots *roots = _PyTracePass_Roots(p);
     const _PyTraceFacts *facts = _PyTracePass_Facts(p);
-    const _PyTraceWrites *writes = _PyTracePass_Writes(p);
-    if (facts == NULL || writes == NULL || _PyTracePass_DefUse(p) == NULL) {
+    if (roots == NULL || facts == NULL || _PyTracePass_DefUse(p) == NULL) {
+        return -1;
+    }
+    /* Match trace_verify.c's write model (skip_home_keepers = 1) so borrows of
+     * untouched Frame.slots survive flushes and keeps_homes calls, guarded by
+     * owned_slots for any slot whose ownership was explicitly taken. */
+    _PyTraceWrites writes_rc;
+    owned_slot_map owned_slots;
+    if (_PyTraceWrites_Build(&writes_rc, ir, roots, 1) < 0 ||
+        owned_slots_build(&owned_slots, ir) < 0) {
         return -1;
     }
     _PyTracePass_ForIns(p, k) {
@@ -171,21 +337,36 @@ _PyTracePass_Refcount(_PyTracePass *p)
             }
         }
     }
-    /* moves[k]: the retirements and binders before k */
+    /* moves[k]: the retirements and binders before k;
+     * retired_at[f]: the earliest dead_frame op retiring pushed frame f */
     uint32_t *moves = _PyTraceZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(uint32_t));
-    if (moves == NULL) {
+    uint32_t *retired_at = _PyTraceZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(uint32_t));
+    if (moves == NULL || retired_at == NULL) {
         return -1;
     }
+    memset(retired_at, 0xFF, (ir->nins + 1) * sizeof(uint32_t));
     uint32_t nmoves = 0;
     _PyTracePass_ForIns(p, k) {
-        const _PyTraceOpInfo *info = &_PyTrace_Ops[ir->ins[k].op];
+        const _PyTraceIns *ins = &ir->ins[k];
+        const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
         moves[k] = nmoves;
         nmoves += info->dead_frame || (info->new_frame && info->frame_args);
+        if (info->dead_frame) {
+            _PyTraceRef f = _PyTraceIR_Operands(ir, ins)[info->dead_frame - 1];
+            if (f < ir->nins && retired_at[f] == UINT32_MAX) {
+                retired_at[f] = k;
+            }
+        }
     }
     _PyTracePass_ForIns(p, k) {
-        if (!p->erased[k] && ir->ins[k].op == _PyTRACE_OP_own_Dup &&
-            cancel_pair(p, writes, moves, k)) {
+        if (p->erased[k] || ir->ins[k].op != _PyTRACE_OP_own_Dup) {
+            continue;
+        }
+        if (cancel_pair(p, &writes_rc, moves, retired_at, &owned_slots, k)) {
             p->stats->pairs++;
+        }
+        else if (cancel_uncounted_dup(p, facts, &writes_rc, moves, retired_at, &owned_slots, k)) {
+            p->stats->dups++;
         }
     }
     return 0;

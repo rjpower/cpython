@@ -141,17 +141,123 @@ result_rep(const _PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *ar
     return rep;
 }
 
-/* fold: a pure op on constants is the constant */
+static int
+is_int_rep(uint8_t r)
+{
+    return r == _PyTRACE_REP_I64 || r == _PyTRACE_REP_SIZE || r == _PyTRACE_REP_BOOL;
+}
+
+static int
+rep_compatible(uint8_t want, uint8_t have)
+{
+    return want == _PyTRACE_REP_NONE || want == _PyTRACE_REP_ANY || want == have ||
+           (is_int_rep(want) && is_int_rep(have));
+}
+
+/* Algebraic and identity folds for pure binary ops with one constant operand:
+ * eliminates arith.Add(x, 0) (obj.ShapeCurrent), arith.SameBool(const, x)
+ * (BranchNone / TestBranch), and double boolean negation arith.Eq(arith.Eq(y, 0), 0). */
+static _PyTraceRef
+fold_algebraic(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
+{
+    if (proto->nargs != 2) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    const _PyTraceIR *ir = em->ir;
+    int c0 = is_const(ir, args[0]);
+    int c1 = is_const(ir, args[1]);
+    if (c0 == c1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    _PyTraceRef c_ref = c0 ? args[0] : args[1];
+    _PyTraceRef x = c0 ? args[1] : args[0];
+    int64_t cv = _PyTraceV_trace_Const_of(ir, c_ref).value;
+    switch (proto->op) {
+        case _PyTRACE_OP_arith_SameBool:
+            if (cv != 0) {
+                em->stats.folds++;
+                return x;
+            }
+            proto->op = _PyTRACE_OP_arith_Eq;
+            args[0] = x;
+            args[1] = c_ref;
+            return _PyTRACE_RULE_RETRY;
+        case _PyTRACE_OP_arith_Eq:
+            if (ir->ins[x].rep == _PyTRACE_REP_BOOL) {
+                if (cv == 1) {
+                    em->stats.folds++;
+                    return x;
+                }
+                if (cv == 0 && ir->ins[x].op == _PyTRACE_OP_arith_Eq) {
+                    _PyTraceV_arith_Eq inner = _PyTraceV_arith_Eq_of(ir, x);
+                    if (is_const(ir, inner.b) &&
+                        _PyTraceV_trace_Const_of(ir, inner.b).value == 0 &&
+                        ir->ins[inner.a].rep == _PyTRACE_REP_BOOL) {
+                        em->stats.folds++;
+                        return inner.a;
+                    }
+                    if (is_const(ir, inner.a) &&
+                        _PyTraceV_trace_Const_of(ir, inner.a).value == 0 &&
+                        ir->ins[inner.b].rep == _PyTRACE_REP_BOOL) {
+                        em->stats.folds++;
+                        return inner.b;
+                    }
+                }
+            }
+            return _PyTRACE_RULE_NEXT;
+        case _PyTRACE_OP_arith_Ne:
+            if (cv == 0 && ir->ins[x].rep == _PyTRACE_REP_BOOL) {
+                em->stats.folds++;
+                return x;
+            }
+            return _PyTRACE_RULE_NEXT;
+        case _PyTRACE_OP_arith_Add:
+        case _PyTRACE_OP_arith_Or:
+        case _PyTRACE_OP_arith_Xor:
+            if (cv == 0 && rep_compatible(proto->rep, ir->ins[x].rep)) {
+                em->stats.folds++;
+                return x;
+            }
+            return _PyTRACE_RULE_NEXT;
+        case _PyTRACE_OP_arith_Sub:
+        case _PyTRACE_OP_arith_Shl:
+        case _PyTRACE_OP_arith_Shr:
+            if (c1 && cv == 0 && rep_compatible(proto->rep, ir->ins[x].rep)) {
+                em->stats.folds++;
+                return x;
+            }
+            return _PyTRACE_RULE_NEXT;
+        case _PyTRACE_OP_arith_Mul:
+            if (cv == 1 && rep_compatible(proto->rep, ir->ins[x].rep)) {
+                em->stats.folds++;
+                return x;
+            }
+            if (cv == 0 && is_int_rep(result_rep(ir, proto, args))) {
+                em->stats.folds++;
+                return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+            }
+            return _PyTRACE_RULE_NEXT;
+        case _PyTRACE_OP_arith_And:
+            if (cv == 0 && is_int_rep(result_rep(ir, proto, args))) {
+                em->stats.folds++;
+                return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+            }
+            return _PyTRACE_RULE_NEXT;
+    }
+    return _PyTRACE_RULE_NEXT;
+}
+
+/* fold: a pure op on constants is the constant, plus algebraic identities */
 _PyTraceRef
 _PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
 {
     int64_t index, value;
-    if (_PyTrace_Ops[proto->op].ncases != 1 ||
-        !fold_const(em->ir, proto->op, args, proto->nargs, &index, &value)) {
-        return _PyTRACE_RULE_NEXT;
+    if (_PyTrace_Ops[proto->op].ncases == 1 &&
+        fold_const(em->ir, proto->op, args, proto->nargs, &index, &value)) {
+        em->stats.folds++;
+        return _PyTraceEmit_Const(em, result_rep(em->ir, proto, args), value);
     }
-    em->stats.folds++;
-    return _PyTraceEmit_Const(em, result_rep(em->ir, proto, args), value);
+    return fold_algebraic(em, proto, args);
 }
 
 /* Mandatory: a pure op the backend cannot lower is evaluated */
@@ -265,9 +371,21 @@ static int
 cseable(const _PyTraceIns *ins)
 {
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
-    return info->ncases == 1 &&
-           (info->pure || ins->op == _PyTRACE_OP_trace_Const ||
-            ins->op == _PyTRACE_OP_trace_Thread || ins->op == _PyTRACE_OP_trace_Frame);
+    if (ins->op == _PyTRACE_OP_trace_Const ||
+        ins->op == _PyTRACE_OP_trace_Thread ||
+        ins->op == _PyTRACE_OP_trace_Frame) {
+        return 1;
+    }
+    if (!info->pure || ins->own == _PyTRACE_OWN_OWNED ||
+        (info->effects & _PyTRACE_EFFECT_allocates)) {
+        return 0;
+    }
+    if (info->ncases == 1) {
+        return 1;
+    }
+    int64_t k = _PyTraceIR_Case(ins);
+    return info->out_size == 0 && k >= 0 && k < info->ncases &&
+           info->cases[k] != _PyTRACE_REP_NONE;
 }
 
 /* A pure instruction is keyed by its operands' word roots: an own.Dup is
@@ -285,7 +403,7 @@ hash_ins(const _PyTraceRoots *roots, const _PyTraceIns *ins, const _PyTraceRef *
 {
     uint64_t h = (uint64_t)ins->op * 0x9E3779B97F4A7C15ULL;
     h ^= (uint64_t)ins->imm * 0xC2B2AE3D27D4EB4FULL;
-    h ^= ((uint64_t)ins->field << 32) | ((uint64_t)ins->rep << 24) | ins->nargs;
+    h ^= ((uint64_t)ins->field << 32) | ins->nargs;
     for (int i = 0; i < ins->nargs; i++) {
         h = (h ^ word_root(roots, args[i])) * 0x100000001B3ULL;
     }
@@ -357,6 +475,17 @@ _PyTraceRule_Cse(_PyTraceEmitter *em, _PyTraceIns *proto, _PyTraceRef *args)
     }
     _PyTrace_Work.queries++;
     _PyTraceRef r = *cse_slot(em, proto, args);
+    if (r == _PyTRACE_NO_REF && proto->op == _PyTRACE_OP_val_DoubleWord &&
+        proto->nargs == 1) {
+        /* val.FloatWord.hit(%d) already computed the exact inline float word */
+        _PyTraceIns fw = {
+            .op = _PyTRACE_OP_val_FloatWord,
+            .rep = _PyTRACE_REP_WORD,
+            .nargs = 1,
+            .imm = 0,
+        };
+        r = *cse_slot(em, &fw, args);
+    }
     if (r == _PyTRACE_NO_REF) {
         return _PyTRACE_RULE_NEXT;
     }

@@ -598,8 +598,10 @@ class RefcountTests(unittest.TestCase):
         out = optimize(ins, snaps)
         self.assertIsNone(out["verify_after"], out)
         self.assertEqual(out["stats"]["closes"], 1)
-        self.assertEqual(out["stats"]["dups"], 1)
-        self.assertEqual(ops(out).count("own.Dup"), 1)
+        # Both #6 (already uncounted) and #1 (proven uncounted at #3 with no
+        # consuming/flush/phi use) are eliminated while keeping the exit balance.
+        self.assertEqual(out["stats"]["dups"], 2)
+        self.assertEqual(ops(out).count("own.Dup"), 0)
         self.assertNotIn("own.Close", ops(out))
 
 

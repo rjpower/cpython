@@ -2880,6 +2880,16 @@ extern call.ResidualGetItem(%f: Frame, %o: B, %k: B, a: Args)
     contract: "Borrows o and k; returns a new owner on success, or NULL with temporaries"
               "retired and exception set on failure.");
 
+extern call.ResidualBinary(%f: Frame, %x: B, %y: B, %op: I64, a: Args)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, writes, allocates, raises, releases)
+  c _PyRop_ResidualBinary as value_or_null
+  evidence(
+    review: "R8. ceval_call.c: _PyRop_ResidualBinary, runs _PyEval_value_binary_op for a residual"
+            "Binary or Add in a compiled trace, retiring temporary operands on failure.",
+    contract: "Borrows x and y; returns a new owner on success, or NULL with temporaries"
+              "retired and exception set on failure.");
+
 // 2C: async iteration, await, send, yield
 
 // Send is in suspend.rop

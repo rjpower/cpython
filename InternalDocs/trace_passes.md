@@ -8,13 +8,13 @@ framework its passes are written in, and how to add a pass.  The design is
 
 ```mermaid
 flowchart LR
-    log[path log] --> compile[log compiler<br>trace_loop.c, trace_expand.c]
+    log[path log] --> compile[log compiler<br>trace_loop.c, trace_expand*.c, trace_vframe.c]
     compile -->|_PyTraceEmit| emitter[emitter and rules<br>trace_fold.c, trace_mem.c]
     emitter --> trace[trace]
-    trace --> passes[whole-trace passes<br>trace_rc.c, trace_dce.c, trace_nan.c, trace_share.c]
+    trace --> passes[whole-trace passes<br>trace_sink.c, trace_rc.c, trace_dce.c, trace_nan.c, trace_share.c]
     passes --> compact[compact]
     compact --> verify[verifier and pass 7<br>trace_verify.c]
-    verify --> backend[allocation and code<br>trace_backend.c, trace_alloc.c, trace_x64.c]
+    verify --> backend[allocation and code<br>trace_backend.c, trace_alloc.c, trace_x64.c, trace_x64_lower.c]
 ```
 
 Pass 7 is the verifier's check of borrows and of the facts that rows require
@@ -296,6 +296,25 @@ counts passes the same way.  A loop whose carry analysis emits more than
 `_PyTRACE_PEEL_MAX_INS` instructions is not peeled: peeling doubles the
 emitted iteration, and the cap bounds the code a long iteration costs.
 
+### Virtual inlined frames
+
+With the `vframe` bit (`Python/trace_vframe.c`, bit 2048), an exact call
+that the trace inlines starts as a virtual frame: a marker in the frame
+model (`Python/trace_state.c`) with no `_PyInterpreterFrame` allocated on
+the thread's arena.  Field loads and stores declared with `virtual(...)` in
+`Python/register_ops/lib/layouts.rop` fold directly from the level's model
+state (its code, function, caller, homes, depth, and arena reservation),
+and a virtual callee returns without touching the frame stack.
+
+Before the first escape — a row of re-entry class `PYTHON`, `DRAINS` or
+`FRAME` (other than `own.Close`), an op that takes a virtual frame without
+a `virtual(...)` rule, or a free-variable read — the compiler materializes
+the virtual levels outermost first (`frame.Materialize`) and links the
+callers, counting each materialization in `materialized`.  An exit while
+virtual levels are live materializes them in `_PyTrace_Exit()` from the
+snapshot.  With the `vframe` bit off, each inlined level materializes
+before its first word after `py.Start` and its entry poll.
+
 ### Whole-trace passes and the registry
 
 A reduction that needs later instructions (a close that cancels an
@@ -311,6 +330,7 @@ the passes of both forms in pipeline order:
 | load_cse | 1 | rules | n log n | ROOTS, WRITES | `loads_cse` |
 | forward | 2 | rules | n log n | ROOTS, WRITES | `loads_forwarded` |
 | peel | 512 | rules | n log n | ROOTS, WRITES | `hoisted` |
+| vframe | 2048 | rules | linear | | `materialized` |
 | sink | 1024 | trace | linear | FACTS, USES | `sunk` |
 | refcount | 4 | trace | n log n | ROOTS, FACTS, USES, WRITES | `dups`, `closes`, `pairs` |
 | dce | 8 | trace | linear | | `dead`, `dead_loads` |
@@ -483,7 +503,7 @@ contract.
   `Python/register_ops/lib/x64.rop` says what the target adds (an op's
   module file may hold both rows, as `Objects/listobject.rop` does):
   `lower x64 arith.FloorDivChecked family scaled clobbers(rax, rdx);` names
-  the family function `lower_scaled` in `Python/trace_x64.c` that encodes
+  the family function `lower_scaled` in `Python/trace_x64_lower.c` that encodes
   it, and the fixed registers it writes beyond its result and the scratch
   registers.  Add the op's case to that family function.  The generator
   holds the classes to the op's reps, refuses a flag result that is not a
@@ -504,7 +524,7 @@ contract.
   immediate's name, and add what the op writes or spends to
   `TRACE_WRITES` or `TRACE_SPENDS`.  Every `trace` op has a `machine` and a
   `lower x64` row, so it needs a case in `lower_trace` in
-  `Python/trace_x64.c` too.  Emit it through its builder.
+  `Python/trace_x64_lower.c` too.  Emit it through its builder.
 
 Then check that `git status` is clean after `make regen-cases`, and run
 `test_rop_generator`, `test_trace_backend` and the checklist's step 8.

@@ -79,7 +79,8 @@ that fails leaves through an exit that rebuilds the interpreter state.
    one entry per word that one iteration ran, with the arm, the case taken
    and the facts that the arm's guards tested.
 3. **Log compiler** (`Python/trace_loop.c`, `trace_reduce.c`,
-   `trace_expand.c`, `trace_state.c`, `trace_carry.c`, `trace_eval.c`).
+   `trace_expand.c`, `trace_expand_calls.c`, `trace_expand_spans.c`,
+   `trace_state.c`, `trace_vframe.c`, `trace_carry.c`, `trace_eval.c`).
    It expands each word's template (`Python/generated_trace_templates.h`,
    written from the arm's `.rop` body) into trace IR instructions, running
    the emitter's rules as it goes.
@@ -89,15 +90,30 @@ that fails leaves through an exit that rebuilds the interpreter state.
      call is inlined, bound or residual. An arm that enters a frame
      declares `inlines` in its `.rop` row; the generator checks that it has
      a traceable template.
-   - `trace_expand.c` expands a template into guards, operands, spans,
-     calls, continuations and case edges.
+   - `trace_expand.c` expands a template into guards, operands, case edges
+     and call completions; `trace_expand_calls.c` handles calls,
+     continuations and row/feedback expansion; `trace_expand_spans.c`
+     expands spans and call-operand takes.
    - `trace_state.c` holds the frame model: logical frames, homes, dirty
      sets, snapshots and flushes, and the push, entry and retirement of
-     inlined frames, including the `__init__` shim.
+     inlined frames, including completing calls (`py.Call.Init` /
+     `py.Call.InitReturned` returning through `IR_COMPLETE_HEAD`).
+   - `trace_vframe.c` keeps exact-call inlined frames virtual until an
+     escape, folding `virtual(...)` derivations from `lib/layouts.rop` and
+     emitting `frame.Materialize` only when an operation or exit requires a
+     real frame in memory.
    - `trace_carry.c` finds what one iteration does to the root frame's
      homes, whether it flushes, and its length.
    - `trace_eval.c` runs the same templates on concrete values, for
      continuation exits and differential tests.
+
+   In the Stage 2 call and frame layout, pushed Python frames enter their
+   `py.Start` word (`py.Start.Frame` / `py.Start.Resume`), which writes the
+   rest of the header (`frame.InitImage`) and checks the recursion limit;
+   plain returns retire fixed locals and constant slots in the arm via
+   `own.RetireFixed`; class calls with `__init__` (`py.Call.Init`) complete
+   through `py.Call.InitReturned` (`IR_COMPLETE_HEAD`) rather than a shim
+   frame; and inlined exact calls remain virtual until an escape.
 
    A call to a builtin function or method that has a `bind` or
    `bind method` body in a `.rop` file (`Modules/mathmodule.rop`,
@@ -109,14 +125,17 @@ that fails leaves through an exit that rebuilds the interpreter state.
    `trace_rewrite.c`, `trace_analysis.c`, `trace_facts.c`). See
    [trace_passes.md](trace_passes.md).
 5. **Backend** (`Python/trace_backend.c`, `trace_alloc.c`, `trace_abi.c`,
-   `trace_x64.c`). The target-neutral driver and the register allocator
-   (a linear scan over SSA order), the C call classifier, and the x86-64
-   encoder, instruction selection and exit stubs. A `machine` row declares
-   how any target treats an op, and a `lower x64` row names the family
-   function that encodes it (`lib/machine.rop`, `lib/x64.rop`, or the op's
-   module file). The generator writes `_PyTrace_Machine` and
-   `_PyTraceTarget_Rows` from them. Code goes to the JIT's code
-   memory.
+   `trace_x64.c`, `trace_x64_emit.h`, `trace_x64_lower.c`). The
+   target-neutral driver and the register allocator (a linear scan over SSA
+   order), the C call classifier, and the x86-64 target: `trace_x64_emit.h`
+   holds the register/condition constants and byte encoder, `trace_x64.c`
+   holds the register file, ABI tables, moves, prologue, exit stubs and
+   patching, and `trace_x64_lower.c` holds instruction selection for the
+   `MACHINE` ops. A `machine` row declares how any target treats an op, and
+   a `lower x64` row names the family function that encodes it
+   (`lib/machine.rop`, `lib/x64.rop`, or the op's module file). The
+   generator writes `_PyTrace_Machine` and `_PyTraceTarget_Rows` from them.
+   Code goes to the JIT's code memory.
 6. **Exits** (`Python/trace_exit.c`). An exit's handler saves the trace's
    registers and calls `_PyTrace_Exit()`, which turns the exit's snapshot
    into the state of the word that execution resumes at.

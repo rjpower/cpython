@@ -1124,7 +1124,8 @@ THUNK_FILES = (
 )
 FUNCTION_VECTORCALL_FILES = (
     "Objects/call.c", "Objects/funcobject.c",
-    "Python/generated_", "Python/specialize.c", "Python/ceval.c",
+    "Python/generated_", "Python/specialize.c", "Python/specialize_",
+    "Python/ceval.c",
     "Python/ceval_steps.c", "Python/ceval_shared.h",
     "Python/ceval_call.c", "Python/ceval_call.h",
     "Python/perf_trampoline.c", "Include/internal/pycore_function.h",

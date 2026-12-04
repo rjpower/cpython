@@ -161,7 +161,7 @@ def _load_metadata_from_source():
         "_stats_defines": get_defines(
             Path("Include") / "cpython" / "pystats.h", "EVAL_CALL"
         ),
-        "_defines": get_defines(Path("Python") / "specialize.c"),
+        "_defines": get_defines(Path("Python") / "specialize_internal.h"),
     }
 
 

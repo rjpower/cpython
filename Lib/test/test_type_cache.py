@@ -254,18 +254,21 @@ class TypeCacheWithSpecializationTests(unittest.TestCase):
 
         self._assign_valid_version_or_skip(F)
 
-        def call_class_1(type_):
-            type_()
+        # Call.Init overwrites the callable home with the new instance, so it
+        # specializes a temporary callable (like a global or cell load) rather
+        # than a local parameter.
+        def call_class_1(_):
+            F()
 
-        self._check_specialization(call_class_1, F, "Call.Generic", should_specialize=True)
+        self._check_specialization(call_class_1, None, "Call.Generic", should_specialize=True)
         del call_class_1
 
         self._no_more_versions(F)
 
-        def call_class_2(type_):
-            type_()
+        def call_class_2(_):
+            F()
 
-        self._check_specialization(call_class_2, F, "Call.Generic", should_specialize=False)
+        self._check_specialization(call_class_2, None, "Call.Generic", should_specialize=False)
 
     @requires_specialization
     def test_to_bool_specialization_user_type(self):

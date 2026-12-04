@@ -560,7 +560,11 @@ Important files
     from [Python/register_ops](../Python/register_ops).
 
   * [Python/ir.c](../Python/ir.c), [Python/regcfg.c](../Python/regcfg.c),
+    [Python/regcfg_translate.c](../Python/regcfg_translate.c),
+    [Python/regcfg_rules.c](../Python/regcfg_rules.c),
     [Python/regcfg_passes.c](../Python/regcfg_passes.c),
+    [Python/regcfg_compact.c](../Python/regcfg_compact.c),
+    [Python/regcfg_verify.c](../Python/regcfg_verify.c),
     [Python/ir_assemble.c](../Python/ir_assemble.c):
     Lower a code object's stack bytecode to the register IR at its first call.
 

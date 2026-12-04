@@ -38,7 +38,12 @@ EXCLUDED = {
     "Python/ast_preprocess.c": "the compiler",
     "Python/ir_assemble.c": "the translator's assembler",
     "Python/regcfg.c": "the translator",
+    "Python/regcfg_compact.c": "the translator",
+    "Python/regcfg_internal.h": "the translator",
     "Python/regcfg_passes.c": "the translator",
+    "Python/regcfg_rules.c": "the translator",
+    "Python/regcfg_translate.c": "the translator",
+    "Python/regcfg_verify.c": "the translator",
     "Include/internal/pycore_regcfg.h": "the translator",
     "Include/internal/pycore_regcfg_metadata.h": "the translator's generated stack-op table",
     "Include/internal/pycore_opcode_metadata.h": "the opcode schema",
@@ -164,7 +169,10 @@ class NoStackTests(unittest.TestCase):
             r"ROP_FAMILY_(\w+)",
             (ROOT / "Include/internal/pycore_rop_metadata.h").read_text()))
         translator = "".join((ROOT / name).read_text() for name in (
-            "Python/regcfg.c", "Python/regcfg_passes.c", "Python/ir_assemble.c"))
+            "Python/regcfg.c", "Python/regcfg_compact.c",
+            "Python/regcfg_passes.c", "Python/regcfg_rules.c",
+            "Python/regcfg_translate.c", "Python/regcfg_verify.c",
+            "Python/ir_assemble.c"))
 
         def emitted(family):
             return re.search(rf"ROP_OP_{family}_|ROP_SELECT_{family}_"

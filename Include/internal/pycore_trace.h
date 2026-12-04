@@ -74,22 +74,12 @@ typedef enum {
 /* Side traces of one root, and the depth of a side trace below its root */
 #define _PyTRACE_MAX_SIDES      100
 #define _PyTRACE_MAX_SIDE_DEPTH 8
-/* Exits of a tree between two looks at its iterations, and the passes of
- * the root's header that each exit must have earned over the window: a tree
- * below that ratio costs more in exits than its trace saves, and is
- * retired (default mode).  Every exit counts, and a round trip through a
- * linked side trace counts twice (the parent's exit, the side trace's end),
- * so a branch taken more than one time in 16 retires its loop: the round
- * trip costs about 500 instructions, and the trace loses to the baseline's
- * code from one branch in 7.  Measured over the 29 kernels, instructions per loop with
- * tracing on over off: ratios of 1, 2, 4 and 8 passes leave regex_compile at
- * 1.006, 1.003, 1.003, 1.003 and fannkuch at 1.000, where no rule gives 1.37
- * and 1.12; the winning loops (unpack_sequence) run 160 passes or more per
- * exit.  With calls inlined, an inner list comprehension of comprehensions
- * runs 6 passes per exit: 4 leaves that kernel at 1.031 and 8 at 1.003
- * (geomean 0.992 and 0.991).  Counting only the exits that return to the
- * copy keeps outer traces that cost more than the inner traces they replace
- * (nbody 0.54 against 0.44) and loops that branch one time in four. */
+/* Exits of a tree to the interpreter/copy between two looks at its
+ * iterations, and the passes of the root's header that each such exit must
+ * have earned over the window: a tree below that ratio costs more in exits
+ * than its trace saves, and is retired (default mode).  Linked exits that
+ * stay in compiled code (into a side trace or back to the root) do not
+ * count toward thrash. */
 #define _PyTRACE_THRASH_WINDOW  1024
 #define _PyTRACE_THRASH_ITERS   8
 /* A retired loop counts again from a threshold twice its last one (the
@@ -301,7 +291,9 @@ PyAPI_FUNC(_PyTraceEntry *) _PyTrace_Lookup(PyInterpreterState *interp,
  * kind forbid a side trace. */
 struct _PyCompiledTrace;
 struct _PyTraceLog;
-PyAPI_FUNC(int) _PyTrace_SideHot(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
+PyAPI_FUNC(int) _PyTrace_SideHot(PyThreadState *tstate,
+                                 struct _PyInterpreterFrame *const *frames,
+                                 uint32_t nframes,
                                  struct _PyCompiledTrace *trace, uint32_t exit);
 /* The parent of a side log's recording if its tree is still the one the
  * recording started in and the exit has no link yet, else NULL */
@@ -424,11 +416,23 @@ typedef struct {
     uint32_t func_version;      /* the function's version when entered, or 0 */
 } _PyTraceCode;
 
+/* A pre-existing inlined frame (1..side_depth) on the stack when a side
+ * recording starts inside an inlined callee: its code index in log->codes,
+ * and its caller's waiting call site */
+typedef struct {
+    uint8_t code;
+    uint16_t complete;          /* completion template index, or 0 */
+    uint16_t return_slot;       /* caller->return_slot */
+    uint32_t call_word;         /* caller's waiting call word */
+    uint32_t ret_word;          /* caller's return word (when !complete) */
+} _PyTraceSideFrame;
+
 /* The thread's path log: valid from the end of one recording to the start
  * of the next.  A side trace's log (jit.md 6.11) starts at its parent's exit
- * word and closes at the root's header; it names the parent trace and exit,
- * the root entry's tree number when it started (the parent is alive while
- * the entry's number is the same), and the entry facts: the kind
+ * word (at inline depth side_depth) and closes at the root's header; it names
+ * the parent trace and exit, the root entry's tree number when it started
+ * (the parent is alive while the entry's number is the same), any pre-existing
+ * inlined frames side_frames[0..side_depth-1], and the entry facts: the kind
  * (_PyTraceKind) that the parent proves of each listed home at the exit. */
 typedef struct _PyTraceLog {
     int status;                 /* _PyTraceStatus */
@@ -438,12 +442,15 @@ typedef struct _PyTraceLog {
     int nentries;
     int ncodes;
     uint8_t side;               /* a side trace's log */
+    uint8_t side_depth;         /* initial inline depth (0.._PyTrace_MAX_DEPTH) */
     uint32_t side_exit;
     uint32_t side_tree;
     struct _PyCompiledTrace *side_parent;
+    _PyTraceSideFrame side_frames[_PyTrace_MAX_DEPTH];
     int nkinds;
     struct {
         uint16_t slot;
+        uint8_t frame;
         uint8_t kind;
     } kinds[_PyTrace_MAX_KINDS];
     _PyTraceCode codes[_PyTrace_MAX_CODES];
@@ -471,12 +478,14 @@ PyAPI_FUNC(int) _PyTrace_StartRecording(PyThreadState *tstate,
                                         _PyInterpreterFrame *frame,
                                         _PyInstr *header, uint32_t backedge);
 
-/* Arm a side recording in frame, which resumes at a trace exit's word and
- * closes at the root's header; backedge is the root entry's word.  Returns
- * the log, whose side part the caller (the manager's _PyTrace_SideHot())
+/* Arm a side recording from materialized stack frames[0..nframes-1] (frames[0]
+ * is the root loop frame, frames[nframes-1] resumes at the exit's word), which
+ * closes at the root's header at depth 0; backedge is the root entry's word.
+ * Returns the log, whose side part the caller (the manager's _PyTrace_SideHot())
  * fills, or NULL when refused as _PyTrace_StartRecording() refuses. */
 PyAPI_FUNC(_PyTraceLog *) _PyTrace_StartSide(PyThreadState *tstate,
-                                             _PyInterpreterFrame *frame,
+                                             _PyInterpreterFrame *const *frames,
+                                             uint32_t nframes,
                                              _PyInstr *header, uint32_t backedge);
 
 /* The recorder's hook, before the word at next_instr of frame runs in the
@@ -675,7 +684,7 @@ typedef struct {
     const struct _PyCodeExec *exec;
     uint32_t call_word, ret_word;
     uint16_t return_slot;
-    uint8_t complete;
+    uint16_t complete;
 } _PyTraceExitFrame;
 
 typedef struct {
@@ -697,6 +706,11 @@ typedef struct {
      * written the homes, or NULL.  A side trace's entry, set when one grows
      * from the exit; for an end exit (trace.Link), the tree root's entry. */
     const void *link;
+    /* Direct side-trace linking: patchable 5-byte head of this exit's stub in
+     * trace->code (NOP when unlinked, jmp rel32 to fast_link when fast-linked),
+     * and the generated fast-link trampoline (freed with the trace) */
+    uint8_t *stub;
+    _PyJitCode fast_link;
     /* The exits until a side recording starts from this exit (0: never; the
      * manager arms it when it installs the trace), what it is armed with,
      * and the side recordings that failed */
@@ -729,6 +743,7 @@ typedef struct _PyCompiledTrace {
     uint32_t ninlined;
     uint32_t anchor;        // the word it starts at: a loop's header, a side
                             // trace's first word
+    uint32_t out_bytes;     // outgoing call area bytes in the trace's frame
     uint32_t frame_size;    // bytes below the entry's stack pointer
     uint32_t nexits;
     _PyTraceExitInfo *exits;

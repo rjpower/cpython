@@ -737,18 +737,21 @@ exit_infos(_PyTraceCodegen *c)
          * frame */
         for (uint32_t i = 1; i < s->nframes; i++) {
             const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
+            const _PyTraceLFrame *lf = &ir->lframes[f->lframe];
             if (f->frame != _PyTRACE_NO_REF) {
-                x->frames[i] = (_PyTraceExitFrame){.frame = c->loc[f->frame]};
+                x->frames[i] = (_PyTraceExitFrame){
+                    .frame = c->loc[f->frame],
+                    .complete = lf->complete,
+                };
                 continue;
             }
-            const _PyTraceLFrame *lf = &ir->lframes[f->lframe];
             PyCodeObject *code = (PyCodeObject *)ir->codes[lf->code];
             x->frames[i] = (_PyTraceExitFrame){
                 .exec = code->_co_exec,
                 .call_word = lf->call_word,
                 .ret_word = lf->ret_word,
                 .return_slot = lf->return_slot,
-                .complete = lf->complete != 0,
+                .complete = lf->complete,
             };
         }
         for (uint32_t h = 0; h < s->nhomes; h++) {
@@ -772,6 +775,13 @@ _PyCompiledTrace_Free(_PyCompiledTrace *trace)
 {
     if (trace == NULL) {
         return;
+    }
+    if (trace->exits != NULL) {
+        for (uint32_t e = 0; e < trace->nexits; e++) {
+            if (trace->exits[e].fast_link.start != NULL) {
+                _PyJitMemory_Free(&trace->exits[e].fast_link);
+            }
+        }
     }
     if (trace->code.start != NULL) {
         /* The unwinder reads the frame to forget it: deregister first */
@@ -847,6 +857,11 @@ place(_PyTraceCodegen *c)
     if (_PyJitMemory_Seal(&t->code) < 0) {
         _PyTraceCodegen_Error(c, "the trace's code memory cannot be sealed");
         return -1;
+    }
+    if (!c->kernel) {
+        for (int e = 0; e < c->nexits; e++) {
+            t->exits[e].stub = base + c->labels[c->exits[e].label];
+        }
     }
     t->base.entry = base;
     _PyJitUnwind_Register(&t->unwind, &t->code, frame_offset, t->name);
@@ -1038,6 +1053,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         }
     }
     if (!c.failed) {
+        t->out_bytes = c.out_bytes;
         t->frame_size = c.frame_size;
         place(&c);
     }

@@ -508,6 +508,13 @@ extern void _PyTraceTarget_Constants(_PyTraceCodegen *c);
 /* Write fixup f of the code at code, which is placed, for target; -1 if
  * the field cannot reach it */
 extern int _PyTraceTarget_Patch(uint8_t *code, const _PyTraceFixup *f, uintptr_t target);
+/* Direct side-trace linking: emit a fast-link trampoline for exit of trace
+ * jumping directly to target (updating dirty homes inline and bypassing
+ * _PyTrace_Exit) and patch exit's stub to jump to it; no-op if ineligible.
+ * Unlink restores the stub's 5-byte NOP so the exit returns to the slow path. */
+extern void _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace,
+                                    uint32_t exit, const void *target);
+extern void _PyTraceTarget_UnlinkExit(_PyCompiledTrace *trace, uint32_t exit);
 
 #endif  /* _PY_JIT_SUPPORTED */
 

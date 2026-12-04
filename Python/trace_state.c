@@ -48,6 +48,9 @@ typedef struct {
     /* The frame was bound by a row (push_plan, push_init): its slots are
      * in memory */
     int bound;
+    /* A frame already on the stack at trace entry (level 0 always; levels
+     * 1..log->side_depth for a side trace started inside an inlined frame) */
+    int preexisting;
     /* A virtual level (frame is its VFRAME marker) and its function, an
      * owner the level holds until its materialization takes it */
     int virt;
@@ -140,6 +143,9 @@ _PyTraceState_Begin(compiler *c)
         .code = 0, .caller = _PyTRACE_NO_LFRAME, .kind = _PyTRACE_LFRAME_ROOT,
         .exc = _PyTRACE_EXC_THREAD, .nlocals = (uint16_t)c->act.code->co_nlocalsplus});
     c->fs->lv[0].lframe = 0;
+    c->fs->lv[0].preexisting = 1;
+    c->fs->lv[0].call_entry = -1;
+    c->fs->lv[0].python = 0;
     c->fs->nflush = 0;
     c->fs->recursion_left = _PyTRACE_NO_REF;
     c->fs->push_frame = _PyTRACE_NO_REF;
@@ -163,16 +169,44 @@ _PyTraceState_Home(compiler *c, int slot)
     return TOP(c)->home[slot];
 }
 
+_PyTraceRef
+_PyTraceState_LevelHome(compiler *c, int lev, int slot)
+{
+    return c->fs->lv[lev].home[slot];
+}
+
+void
+_PyTraceState_SetLevelEntryHome(compiler *c, int lev, int slot, _PyTraceRef r)
+{
+    c->fs->lv[lev].home[slot] = r;
+}
+
 void
 _PyTraceState_SetEntryHome(compiler *c, int slot, _PyTraceRef r)
 {
-    c->fs->lv[0].home[slot] = r;
+    _PyTraceState_SetLevelEntryHome(c, 0, slot, r);
+}
+
+void
+_PyTraceState_DirtyLevelHome(compiler *c, int lev, int slot)
+{
+    level *l = &c->fs->lv[lev];
+    if (l->dirty[slot] == HOME_UNTOUCHED) {
+        l->dirty_list[l->ndirty++] = (uint16_t)slot;
+    }
+    l->dirty[slot] = HOME_DIRTY;
+}
+
+int
+_PyTraceState_LevelWritten(compiler *c, int lev, int slot)
+{
+    return c->fs->lv[lev].dirty[slot] != HOME_UNTOUCHED;
 }
 
 int
 _PyTraceState_RootWritten(compiler *c, int slot)
 {
-    return c->fs->lv[0].dirty[slot] != HOME_UNTOUCHED;
+    return _PyTraceState_LevelWritten(c, 0, slot);
 }
 
 int
@@ -217,21 +251,22 @@ _PyTraceState_SetHome(compiler *c, int slot, _PyTraceRef r)
     l->dirty[slot] = HOME_DIRTY;
 }
 
-/* Load slot's value from the frame and guard the kind of its logged tag.
- * owned: the trace takes the slot's count (a home the loop writes). */
+/* Load slot's value from level lev's frame and guard the kind of its logged
+ * tag.  owned: the trace takes the slot's count (a home the trace writes). */
 _PyTraceRef
-_PyTraceState_LoadHome(compiler *c, int slot, int tag, int owned, uint32_t word)
+_PyTraceState_LoadHomeOf(compiler *c, int lev, int slot, int tag, int owned, uint32_t word)
 {
     /* A virtual frame's slot that the image fills from the function (a free
      * variable) is read from the frame: it materializes */
-    if (is_vframe(c->act.frame) && _PyTraceVFrame_Materialize(c) < 0) {
+    if (is_vframe(c->fs->lv[lev].frame) && _PyTraceVFrame_Materialize(c) < 0) {
         return _PyTRACE_NO_REF;
     }
-    _PyTraceRef r = emit_node(c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
+    _PyTraceRef frame = c->fs->lv[lev].frame;
+    _PyTraceRef r = emit_node(c, _PyTraceB_obj_LoadField(frame, _PyTRACE_NO_REF,
                                                          _PyTRACE_FIELD_Frame_slots, slot),
                               _PyTRACE_REP_WORD,
                               owned ? _PyTRACE_OWN_OWNED : _PyTRACE_OWN_BORROWED,
-                              owned ? _PyTRACE_NO_REF : c->act.frame, _PyTRACE_NO_SNAP);
+                              owned ? _PyTRACE_NO_REF : frame, _PyTRACE_NO_SNAP);
     if (failed(c)) {
         return _PyTRACE_NO_REF;
     }
@@ -258,6 +293,12 @@ _PyTraceState_LoadHome(compiler *c, int slot, int tag, int owned, uint32_t word)
     return r;
 }
 
+_PyTraceRef
+_PyTraceState_LoadHome(compiler *c, int slot, int tag, int owned, uint32_t word)
+{
+    return _PyTraceState_LoadHomeOf(c, c->act.depth, slot, tag, owned, word);
+}
+
 /* The slots a binder (push_plan, push_init) fills: the parameters, in order
  * (positional, keyword-only, *args, **kwargs).  Every other slot of the
  * frame it pushes is NULL, as in a frame that frame.Allocate places */
@@ -279,7 +320,7 @@ _PyTraceState_ReadSlot(compiler *c, int slot, int tag)
         (void)refuse(c, "slot %d is not a slot of the frame", slot);
         return _PyTRACE_NO_REF;
     }
-    if (l->home[slot] == _PyTRACE_NO_REF && c->act.depth > 0) {
+    if (l->home[slot] == _PyTRACE_NO_REF && !l->preexisting) {
         /* A callee's slot that the trace has not written or pushed: a
          * constant that frame_exec_init copied from the code's image (an
          * inline scalar or an immortal object), a free variable it copied
@@ -304,7 +345,18 @@ _PyTraceState_ReadSlot(compiler *c, int slot, int tag)
         return word_of(c, l->home[slot]);
     }
     if (l->home[slot] == _PyTRACE_NO_REF) {
-        _PyTraceRef r = c->rules->root_read(c, slot, tag);
+        if (c->act.depth > 0) {
+            /* A pre-existing inlined frame's constant slot is immutable */
+            const _PyCodeExec *exec = l->code->_co_exec;
+            if (slot >= exec->const_first && slot < exec->const_first + exec->nconst) {
+                PyValueBorrow v = exec->const_image[slot - exec->const_first];
+                l->home[slot] = emit_node(c, _PyTraceB_trace_Const((int64_t)v.bits),
+                                          _PyTRACE_REP_WORD, _PyTRACE_OWN_UNCOUNTED,
+                                          _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+                return word_of(c, l->home[slot]);
+            }
+        }
+        _PyTraceRef r = c->rules->entry_read(c, c->act.depth, slot, tag);
         if (r == _PyTRACE_NO_REF) {
             return _PyTRACE_NO_REF;
         }
@@ -809,6 +861,9 @@ retire_level(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args, int n)
     if (failed(c)) {
         return -1;
     }
+    if (TOP(c)->preexisting && c->rules->level_retire != NULL) {
+        c->rules->level_retire(c, c->act.depth);
+    }
     c->act.depth--;
     sync_act(c);
     /* The caller is the frame now: an exit from here on resumes it at the
@@ -1020,6 +1075,51 @@ push_level(compiler *c, _PyTraceRef f, PyCodeObject *code, int bound,
     }
     sync_act(c);
     return nl;
+}
+
+int
+_PyTraceState_EnterSideFrames(compiler *c)
+{
+    const _PyTraceLog *log = c->log;
+    if (!log->side || log->side_depth == 0) {
+        return 0;
+    }
+    int d = log->side_depth;
+    if (d > _PyTrace_MAX_DEPTH) {
+        return refuse(c, "side depth %d exceeds limit %d", d, _PyTrace_MAX_DEPTH);
+    }
+    _PyTraceRef frames[MAX_LEVELS];
+    frames[d] = emit_node(c, _PyTraceB_obj_LoadField(c->thread, _PyTRACE_NO_REF,
+                                                     _PyTRACE_FIELD_Thread_current_frame, 0),
+                          _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    for (int i = d - 1; i >= 1; i--) {
+        frames[i] = emit_node(c, _PyTraceB_obj_LoadField(frames[i + 1], _PyTRACE_NO_REF,
+                                                         _PyTRACE_FIELD_Frame_previous, 0),
+                              _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+                              _PyTRACE_NO_SNAP);
+    }
+    if (failed(c)) {
+        return -1;
+    }
+    for (int i = 1; i <= d; i++) {
+        const _PyTraceSideFrame *sf = &log->side_frames[i - 1];
+        PyCodeObject *code = log->codes[sf->code].code;
+        if (code->_co_exec == NULL) {
+            return refuse(c, "the side frame's code has no executing copy");
+        }
+        /* Guard return_pc before retiring each pre-existing frame in case
+         * a prior Python call redirected the waiting caller's return head */
+        TOP(c)->call_entry = -1;
+        TOP(c)->python = 1;
+        level *nl = push_level(c, frames[i], code, 0, _PyTRACE_LFRAME_CALL,
+                               sf->call_word, sf->ret_word, sf->return_slot, sf->complete);
+        if (nl == NULL) {
+            return -1;
+        }
+        nl->preexisting = 1;
+        nl->call_entry = -1;
+    }
+    return 0;
 }
 
 /* frame.Enter %f (EXIT_ENTER), after frame.EnterLinks linked f: the

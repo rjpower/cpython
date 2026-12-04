@@ -408,6 +408,31 @@ push_of(const _PyTraceIR *ir, _PyTraceRef v)
     return _PyTrace_Ops[ir->ins[v].op].new_frame ? v : _PyTRACE_NO_REF;
 }
 
+/* Whether v is a pre-existing callee frame loaded at entry of a side trace
+ * (Thread.current_frame or a Frame.previous chain from it) */
+static int
+is_entry_frame(const _PyTraceIR *ir, _PyTraceRef v)
+{
+    for (int depth = 0; depth < _PyTrace_MAX_DEPTH; depth++) {
+        if (v >= ir->nins || ir->ins[v].op != _PyTRACE_OP_obj_LoadField ||
+            ir->ins[v].rep != _PyTRACE_REP_PTR) {
+            return 0;
+        }
+        _PyTraceV_obj_LoadField ld = _PyTraceV_obj_LoadField_of(ir, v);
+        if (ld.index != _PyTRACE_NO_REF || ld.at != 0) {
+            return 0;
+        }
+        if (ld.field == _PyTRACE_FIELD_Thread_current_frame) {
+            return ld.obj < ir->nins && ir->ins[ld.obj].op == _PyTRACE_OP_trace_Thread;
+        }
+        if (ld.field != _PyTRACE_FIELD_Frame_previous) {
+            return 0;
+        }
+        v = ld.obj;
+    }
+    return 0;
+}
+
 /* Snapshot s's frame stack, at instruction at: a kernel's has no frame,
  * a frame trace's has the root's first, at most _PyTrace_MAX_DEPTH callers
  * above the innermost.  Each frame names a logical frame, the root's for
@@ -430,7 +455,7 @@ push_of(const _PyTraceIR *ir, _PyTraceRef v)
  * top and the recursion limit, which its push's guards test (I4). */
 static int
 verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint32_t at,
-              char *msg, size_t size)
+              int has_loop, char *msg, size_t size)
 {
     if (ir->kernel ? s->nframes != 0
                    : s->nframes == 0 || s->nframes > _PyTrace_MAX_DEPTH + 1) {
@@ -473,15 +498,32 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
         if (nvirtual) {
             /* No pointer, nothing retired */
         }
-        else if (f->frame >= at || ir->ins[f->frame].rep != _PyTRACE_REP_PTR ||
-            (i == 0 ? ir->ins[f->frame].op != _PyTRACE_OP_trace_Frame
-                    : push_of(ir, f->frame) == _PyTRACE_NO_REF ||
-                      (i > 1 && (push_of(ir, f->frame) < push_of(ir, f[-1].frame) ||
-                                 f->frame == f[-1].frame)))) {
+        else if (f->frame >= at || ir->ins[f->frame].rep != _PyTRACE_REP_PTR) {
             return fail(msg, size, "%%%u: frame %u of its snapshot is not %s defined before "
                         "it", at, i, i == 0 ? "the trace's frame" : "a pushed frame");
         }
-        else if (fs->retired[f->frame]) {
+        else if (i == 0 ? ir->ins[f->frame].op != _PyTRACE_OP_trace_Frame
+                        : (push_of(ir, f->frame) == _PyTRACE_NO_REF &&
+                           (has_loop || !is_entry_frame(ir, f->frame)))) {
+            return fail(msg, size, "%%%u: frame %u of its snapshot is not %s defined before "
+                        "it", at, i, i == 0 ? "the trace's frame" : "a pushed frame");
+        }
+        else if (i > 1) {
+            int cur_entry = !has_loop && is_entry_frame(ir, f->frame);
+            int prev_entry = !has_loop && is_entry_frame(ir, f[-1].frame);
+            int bad_order = f->frame == f[-1].frame ||
+                            (cur_entry
+                             ? (!prev_entry ||
+                                _PyTraceV_obj_LoadField_of(ir, f[-1].frame).obj != f->frame)
+                             : (prev_entry
+                                ? f->frame < f[-1].frame
+                                : push_of(ir, f->frame) < push_of(ir, f[-1].frame)));
+            if (bad_order) {
+                return fail(msg, size, "%%%u: frame %u of its snapshot is not a pushed frame "
+                            "defined before it", at, i);
+            }
+        }
+        if (!nvirtual && fs->retired[f->frame]) {
             return fail(msg, size, "%%%u: frame %u of its snapshot is %%%u, which %%%u "
                         "retired", at, i, f->frame, fs->retired[f->frame] - 1);
         }
@@ -581,14 +623,18 @@ verify_frames(flush_state *fs, const _PyTraceIR *ir, const _PyTraceSnap *s, uint
  * the last snapshot that names it, would leak, as the trace still holds
  * it.  No instruction or snapshot names the frame after it. */
 static int
-retire(flush_state *fs, const _PyTraceIR *ir, uint32_t k, uint32_t loop, char *msg,
-       size_t size)
+retire(flush_state *fs, const _PyTraceIR *ir, uint32_t k, uint32_t loop, int has_loop,
+       char *msg, size_t size)
 {
     const _PyTraceIns *ins = &ir->ins[k];
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
     _PyTraceRef f = _PyTraceIR_Operands(ir, ins)[info->dead_frame - 1];
-    if (push_of(ir, f) == _PyTRACE_NO_REF) {
+    int entry = !has_loop && is_entry_frame(ir, f);
+    if (push_of(ir, f) == _PyTRACE_NO_REF && !entry) {
         return fail(msg, size, "%%%u: %s retires %%%u, not a pushed frame", k, info->name, f);
+    }
+    if (fs->retired[f]) {
+        return fail(msg, size, "%%%u: %s retires %%%u twice", k, info->name, f);
     }
     if (loop != UINT32_MAX && f < loop) {
         return fail(msg, size, "%%%u: %s retires %%%u, pushed before the loop, in it", k,
@@ -652,6 +698,13 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
 {
     if (ir->error) {
         return fail(msg, size, "the trace could not be built");
+    }
+    int has_loop = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        if (ir->ins[k].op == _PyTRACE_OP_trace_Loop) {
+            has_loop = 1;
+            break;
+        }
     }
     uint32_t loop = UINT32_MAX;
     for (uint32_t k = 0; k < ir->nins; k++) {
@@ -799,7 +852,7 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
             _PyTraceUses it;
             _PyTraceUse r;
             _PyTraceUses_Snap(&it, ir, ins->snap);
-            if (verify_frames(fs, ir, s, k, msg, size) < 0) {
+            if (verify_frames(fs, ir, s, k, has_loop, msg, size) < 0) {
                 return -1;
             }
             for (uint32_t i = 0; i < s->nframes; i++) {
@@ -840,7 +893,7 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
                             "trace.Flush stored", k);
             }
         }
-        if (info->dead_frame && retire(fs, ir, k, loop, msg, size) < 0) {
+        if (info->dead_frame && retire(fs, ir, k, loop, has_loop, msg, size) < 0) {
             return -1;
         }
         flush_step(fs, ir, k);

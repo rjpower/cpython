@@ -97,7 +97,7 @@ static _PyInterpreterFrame *
 materialize(PyThreadState *tstate, _PyInterpreterFrame *prev, PyValue func,
             const _PyTraceExitFrame *f)
 {
-    assert(_PyThreadState_HasStackSpace(tstate, _PyFrame_NumSlotsForCodeObject(f->exec->code)));
+    assert(_PyThreadState_HasFrameSpace(tstate, _PyFrame_NumSlotsForCodeObject(f->exec->code)));
     _PyInterpreterFrame *frame = _PyFrame_Materialize(tstate, prev, func, f->exec);
     prev->instr_ptr = prev->ir_words + f->call_word;
     prev->return_slot = f->return_slot;
@@ -289,15 +289,13 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     state->out_next = next;
     state->out_word = *next;
     _PyTraceManager *mgr = tstate->interp->ceval.trace;
-    if (mgr->mode == _PyTRACE_ON && trace->base.tree != NULL) {
-        /* The exits of a tree that has none to spare leave the loop to the
-         * copy; this exit goes there too */
-        (void)_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree);
-    }
     if (info->kind == _PyTRACE_SNAP_CONT) {
         /* The rest of the word, then the interpreter's copy; a continuation
          * exit has no side trace (it starts inside the word) */
         mgr->exits_to_copy++;
+        if (mgr->mode == _PyTRACE_ON && trace->base.tree != NULL) {
+            (void)_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree);
+        }
         /* The template reads the homes, which a write through f_locals into
          * any frame of the stack has reached: every frame's bit is taken */
         for (uint32_t i = 0; i < info->nframes; i++) {
@@ -307,28 +305,41 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     if (info->kind == _PyTRACE_SNAP_RAISE) {
         mgr->exits_to_copy++;
+        if (mgr->mode == _PyTRACE_ON && trace->base.tree != NULL) {
+            (void)_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree);
+        }
         return raise_at(tstate, frame, info->word, info->raise_entry, state);
     }
     if (info->kind == _PyTRACE_SNAP_COMPLETE) {
         mgr->exits_to_copy++;
+        if (mgr->mode == _PyTRACE_ON && trace->base.tree != NULL) {
+            (void)_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree);
+        }
         return complete_at(frame, state);
     }
     const void *link = link_step(info);
     if (link != NULL) {
+        /* Linked exits stay in compiled traces: do not charge thrash.
+         * Every trace in a tree expects frames[0] (the root frame) as its
+         * trace.Frame argument, while tstate->current_frame holds the
+         * innermost frame frames[nframes - 1]. */
         mgr->exits_linked++;
+        state->out_frame = frames[0];
         return link;
     }
-    if (info->nframes > 1) {
-        /* Never armed (_PyTrace_Install) */
-        mgr->side_inlined++;
-    }
     /* A hot exit records its side trace from the word, in the observing
-     * evaluator */
+     * evaluator (which resumes in frames[nframes - 1]) */
     if (info->side_count > 0 && --info->side_count == 0 &&
-        _PyTrace_SideHot(tstate, frame, trace, exit)) {
+        _PyTrace_SideHot(tstate, frames, info->nframes, trace, exit)) {
         return (const void *)_PyEval_EnterObserving;
     }
+    if (info->nframes > 1) {
+        mgr->side_inlined++;
+    }
     mgr->exits_to_copy++;
+    if (mgr->mode == _PyTRACE_ON && trace->base.tree != NULL) {
+        (void)_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree);
+    }
     return resume_at(tstate, frame, info->word, state);
 }
 

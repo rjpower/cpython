@@ -72,8 +72,9 @@
 static const _PyTraceRepInfo *
 phi_rep(compiler *c, int slot)
 {
-    const _PyTraceRepInfo *ri = _PyTraceIR_RepOfKind(tag_kind(c->lp.carry.tag[slot]));
-    return ri != NULL && c->lp.carry.back_rep[slot] == ri->rep ? ri : NULL;
+    const carry_level *root = &c->lp.carry.lv[0];
+    const _PyTraceRepInfo *ri = _PyTraceIR_RepOfKind(tag_kind(root->tag[slot]));
+    return ri != NULL && root->back_rep[slot] == ri->rep ? ri : NULL;
 }
 
 /* At the peeled iteration's end: the value each loop-carried home takes
@@ -82,9 +83,10 @@ phi_rep(compiler *c, int slot)
 static int
 carry_entries(compiler *c)
 {
+    const carry_level *root = &c->lp.carry.lv[0];
     for (int slot = 0; slot < c->act.nslots; slot++) {
         c->lp.phi[slot] = _PyTRACE_NO_REF;
-        if (!c->lp.carry.written[slot] || c->lp.carry.cleared[slot]) {
+        if (!root->written[slot] || root->cleared[slot]) {
             continue;
         }
         _PyTraceRef v = _PyTraceState_Home(c, slot);
@@ -108,7 +110,7 @@ carry_entries(compiler *c)
             continue;
         }
         v = word_of(c, v);
-        int kind = tag_kind(c->lp.carry.tag[slot]);
+        int kind = tag_kind(root->tag[slot]);
         if (kind != _PyTRACE_KIND_ANY && kind_of(c, v) != kind &&
             _PyTraceExpand_KindGuard(c, v, kind, c->w.entry->word) < 0) {
             return -1;
@@ -140,7 +142,7 @@ expand_backedge(compiler *c, int last)
     }
     for (int slot = 0; slot < c->act.nslots; slot++) {
         _PyTraceRef h = _PyTraceState_Home(c, slot);
-        if (c->lp.carry.cleared[slot] && !(is_const(c, h) && const_value(c, h) == 0)) {
+        if (c->lp.carry.lv[0].cleared[slot] && !(is_const(c, h) && const_value(c, h) == 0)) {
             return refuse(c, "slot %d is not NULL at the iteration's end", slot);
         }
     }
@@ -231,7 +233,8 @@ _PyTraceLoop_Walk(compiler *c)
         if (c->act.depth > 0 &&
             (family == ROP_FAMILY_Start ||
              (family == ROP_FAMILY_Resume &&
-              (c->w.entry->event == _PyTrace_EVENT_ENTER || started)))) {
+              (c->w.entry->event == _PyTrace_EVENT_ENTER || started ||
+               (c->lp.side && c->w.k == 0))))) {
             c->w.tpl = template_of(c->w.entry->arm);
             c->ir->loc = LOC(c->w.k, c->w.tpl, 0);
             /* An inlined callee's Start word, or its entry RESUME, which
@@ -278,8 +281,9 @@ emit_entry(compiler *c)
     _PyTraceState_SetRootFrame(c, emit_node(c, _PyTraceB_trace_Frame(), _PyTRACE_REP_NONE, 0,
                                             _PyTRACE_NO_REF, _PyTRACE_NO_SNAP));
     const carry_result *carry = &c->lp.carry;
+    const carry_level *root = &carry->lv[0];
     for (int slot = 0; slot < c->act.nslots; slot++) {
-        if (carry->cleared[slot]) {
+        if (root->cleared[slot]) {
             /* Not loop-carried: NULL at the header as at the iteration's
              * end, with no phi.  A flush in the body may have stored a
              * value there that the iteration's end cleared in the trace
@@ -290,17 +294,17 @@ emit_entry(compiler *c)
                 _PyTraceState_SetHome(c, slot, null);
             }
         }
-        else if (carry->read_first[slot] || carry->written[slot]) {
-            _PyTraceRef v = _PyTraceState_LoadHome(c, slot, carry->tag[slot],
-                                                   carry->written[slot], c->lp.start);
+        else if (root->read_first[slot] || root->written[slot]) {
+            _PyTraceRef v = _PyTraceState_LoadHome(c, slot, root->tag[slot],
+                                                   root->written[slot], c->lp.start);
             /* Phi selection: a loop-carried home whose word is of an
              * unboxed rep's kind at the entry, and which the iteration
              * leaves holding a value of that rep, is carried unboxed; a
              * home the loop only reads is held unboxed too.  The entry
              * converts once; a read that wants the word boxes it */
-            const _PyTraceRepInfo *ri = _PyTraceIR_RepOfKind(tag_kind(carry->tag[slot]));
-            if (ri != NULL && (carry->written[slot] ? carry->back_rep[slot] == ri->rep
-                                                    : carry->read_first[slot])) {
+            const _PyTraceRepInfo *ri = _PyTraceIR_RepOfKind(tag_kind(root->tag[slot]));
+            if (ri != NULL && (root->written[slot] ? root->back_rep[slot] == ri->rep
+                                                   : root->read_first[slot])) {
                 v = emit_pure(c, ri->unbox, _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, 0, 0, &v, 1);
             }
             _PyTraceState_SetEntryHome(c, slot, v);
@@ -323,14 +327,15 @@ emit_header(compiler *c, int peeled)
     emit_node(c, _PyTraceB_trace_Loop(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
               _PyTRACE_NO_SNAP);
     const carry_result *carry = &c->lp.carry;
+    const carry_level *root = &carry->lv[0];
     for (int slot = 0; slot < c->act.nslots; slot++) {
-        if (carry->cleared[slot] && carry->flushes) {
+        if (root->cleared[slot] && carry->flushes) {
             /* NULL at the header, and dirty there: the backedge comes from
              * an iteration whose flush may have stored a value in the slot
              * that its end cleared in the trace only */
             _PyTraceState_SetHome(c, slot, _PyTraceState_Home(c, slot));
         }
-        if (!carry->written[slot] || carry->cleared[slot]) {
+        if (!root->written[slot] || root->cleared[slot]) {
             continue;
         }
         _PyTraceRef v = peeled ? c->lp.phi[slot] : _PyTraceState_Home(c, slot);
@@ -362,9 +367,13 @@ emit_header(compiler *c, int peeled)
 static void
 dirty_written(compiler *c)
 {
-    for (int slot = 0; slot < c->act.nslots; slot++) {
-        if (c->lp.carry.written[slot] && !c->lp.carry.cleared[slot]) {
-            _PyTraceState_SetHome(c, slot, _PyTraceState_Home(c, slot));
+    const carry_result *carry = &c->lp.carry;
+    for (int lev = 0; lev < carry->nlevels; lev++) {
+        const carry_level *cl = &carry->lv[lev];
+        for (int slot = 0; slot < cl->nslots; slot++) {
+            if (cl->written[slot] && !cl->cleared[slot]) {
+                _PyTraceState_DirtyLevelHome(c, lev, slot);
+            }
         }
     }
 }
@@ -408,26 +417,35 @@ emit_peeled(compiler *c)
     return 0;
 }
 
-/* A side log: the loads of the homes it reads or writes, the written ones
- * dirty from the start, then the words and the link at the root's header */
+/* A side log: any pre-existing inlined frames, the loads of the homes each
+ * pre-existing level reads or writes, the written ones dirty from the start,
+ * then the words and the link at the root's header */
 static int
 emit_side(compiler *c)
 {
+    c->ir->loc = LOC_HEADER;
     c->thread = emit_node(c, _PyTraceB_trace_Thread(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
                           _PyTRACE_NO_SNAP);
     _PyTraceState_SetRootFrame(c, emit_node(c, _PyTraceB_trace_Frame(), _PyTRACE_REP_NONE, 0,
                                             _PyTRACE_NO_REF, _PyTRACE_NO_SNAP));
+    if (_PyTraceState_EnterSideFrames(c) < 0) {
+        return -1;
+    }
     const carry_result *carry = &c->lp.carry;
-    for (int slot = 0; slot < c->act.nslots; slot++) {
-        if (carry->cleared[slot]) {
-            _PyTraceState_SetEntryHome(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
-        }
-        else if (carry->read_first[slot] || carry->written[slot]) {
-            _PyTraceState_SetEntryHome(
-                c, slot, _PyTraceState_LoadHome(c, slot, carry->tag[slot], carry->written[slot],
-                                                c->lp.start));
-            if (failed(c)) {
-                return -1;
+    for (int lev = 0; lev < carry->nlevels; lev++) {
+        const carry_level *cl = &carry->lv[lev];
+        for (int slot = 0; slot < cl->nslots; slot++) {
+            if (cl->cleared[slot]) {
+                _PyTraceState_SetLevelEntryHome(c, lev, slot, konst(c, _PyTRACE_REP_WORD, 0));
+            }
+            else if (cl->read_first[slot] || cl->written[slot]) {
+                _PyTraceState_SetLevelEntryHome(
+                    c, lev, slot,
+                    _PyTraceState_LoadHomeOf(c, lev, slot, cl->tag[slot], cl->written[slot],
+                                             c->lp.start));
+                if (failed(c)) {
+                    return -1;
+                }
             }
         }
     }
@@ -435,22 +453,26 @@ emit_side(compiler *c)
     if (_PyTraceLoop_Walk(c) < 0) {
         return -1;
     }
+    if (c->act.depth != 0) {
+        return refuse(c, "the side trace did not return to the root frame");
+    }
     uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->log->header);
     emit_node(c, _PyTraceB_trace_Link(), _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, snap);
     return failed(c) ? -1 : 0;
 }
 
-/* The emission's walk: every root home it reads was loaded at the entry */
+/* The emission's walk: every pre-existing home it reads was loaded at entry */
 static _PyTraceRef
-entry_read(compiler *c, int slot, int tag)
+entry_read(compiler *c, int lev, int slot, int tag)
 {
     (void)tag;
-    (void)refuse(c, "slot %d was not loaded before the loop", slot);
+    (void)refuse(c, "frame %d slot %d was not loaded at trace entry", lev, slot);
     return _PyTRACE_NO_REF;
 }
 
 static const walk_rules emission_rules = {
-    .root_read = entry_read,
+    .entry_read = entry_read,
+    .level_retire = NULL,
     .backedge = expand_backedge,
     .callee_start = _PyTraceReduce_CalleeStart,
 };
@@ -464,6 +486,17 @@ check_log(compiler *c)
     }
     if (log->nentries < 1 || log->ncodes < 1) {
         return refuse(c, "an empty log");
+    }
+    if (log->side) {
+        if (log->side_depth > _PyTrace_MAX_DEPTH) {
+            return refuse(c, "side depth %u exceeds limit", (unsigned)log->side_depth);
+        }
+        for (int i = 0; i < log->side_depth; i++) {
+            uint8_t ci = log->side_frames[i].code;
+            if (ci >= log->ncodes || log->codes[ci].code->_co_exec == NULL) {
+                return refuse(c, "side frame %d has no executing code", i + 1);
+            }
+        }
     }
     /* The callees' entries are skipped (residual calls); a RESIDUAL entry
        names its callee's code */
@@ -533,19 +566,31 @@ compile_log(_PyTraceZone *zone, const _PyTraceLog *log, char *why, size_t size,
         (void)refuse(&c, "no memory");
         goto fail;
     }
-    /* One block for the loop's slot arrays (the zone's memory is zeroed) */
+    /* Slot arrays for the loop's phis and each pre-existing frame level's
+     * carry analysis (the zone's memory is zeroed) */
     size_t n = (size_t)c.act.nslots;
-    char *mem = _PyTraceZone_Alloc(zone, n * (sizeof(_PyTraceRef) + 5) + 16);
-    if (mem == NULL) {
+    c.lp.phi = _PyTraceZone_Alloc(zone, n * sizeof(_PyTraceRef) + 16);
+    if (c.lp.phi == NULL) {
         (void)refuse(&c, "no memory");
         goto fail;
     }
-    c.lp.phi = (_PyTraceRef *)mem;
-    c.lp.carry.read_first = (uint8_t *)(c.lp.phi + n);
-    c.lp.carry.written = c.lp.carry.read_first + n;
-    c.lp.carry.tag = c.lp.carry.written + n;
-    c.lp.carry.cleared = c.lp.carry.tag + n;
-    c.lp.carry.back_rep = c.lp.carry.cleared + n;
+    c.lp.carry.nlevels = log->side ? log->side_depth + 1 : 1;
+    for (int lev = 0; lev < c.lp.carry.nlevels; lev++) {
+        PyCodeObject *lcode = lev == 0 ? code : log->codes[log->side_frames[lev - 1].code].code;
+        int lslots = _PyFrame_NumSlotsForCodeObject(lcode);
+        char *lmem = _PyTraceZone_Alloc(zone, (size_t)lslots * 5 + 16);
+        if (lmem == NULL) {
+            (void)refuse(&c, "no memory");
+            goto fail;
+        }
+        carry_level *cl = &c.lp.carry.lv[lev];
+        cl->nslots = lslots;
+        cl->read_first = (uint8_t *)lmem;
+        cl->written = cl->read_first + lslots;
+        cl->tag = cl->written + lslots;
+        cl->cleared = cl->tag + lslots;
+        cl->back_rep = cl->cleared + lslots;
+    }
     c.lp.side = log->side;
     c.lp.start = log->side ? log->entries[0].word : log->header;
 

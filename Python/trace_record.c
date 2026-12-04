@@ -152,18 +152,23 @@ frame_func_version(_PyInterpreterFrame *frame)
     return ((PyFunctionObject *)func)->func_version;
 }
 
-/* Arm the recorder for a recording that closes at header in frame (a loop's
- * or a side trace's), or NULL when refused */
+/* Arm the recorder for a recording over stack frames[0..nframes-1] that closes
+ * at header in frames[0] (a loop's or a side trace's), or NULL when refused */
 static _PyTraceRecorder *
-start(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *header, uint32_t backedge)
+start(PyThreadState *tstate, _PyInterpreterFrame *const *frames, uint32_t nframes,
+      _PyInstr *header, uint32_t backedge)
 {
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
-    if (impl->trace_recording || frame->owner == FRAME_OWNED_BY_INTERPRETER) {
+    if (impl->trace_recording || nframes < 1 || nframes > _PyTrace_MAX_DEPTH + 1) {
         return NULL;
     }
-    PyCodeObject *code = _PyFrame_GetCode(frame);
-    if (_PyCode_IsObserved(code)) {
-        return NULL;
+    for (uint32_t i = 0; i < nframes; i++) {
+        if (frames[i]->owner == FRAME_OWNED_BY_INTERPRETER) {
+            return NULL;
+        }
+        if (_PyCode_IsObserved(_PyFrame_GetCode(frames[i]))) {
+            return NULL;
+        }
     }
     _PyTraceRecorder *rec = impl->trace_recorder;
     if (rec == NULL) {
@@ -177,15 +182,23 @@ start(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *header, uint3
     rec->log.status = _PyTrace_RECORDING;
     rec->log.nentries = 0;
     rec->log.side = 0;
+    rec->log.side_depth = (uint8_t)(nframes - 1);
     rec->log.side_parent = NULL;
     rec->log.nkinds = 0;
-    rec->log.header = (uint32_t)(header - frame->ir_words);
+    rec->log.header = (uint32_t)(header - frames[0]->ir_words);
     rec->log.backedge = backedge;
-    (void)code_index(&rec->log, code, frame_func_version(frame));
+    for (uint32_t i = 0; i < nframes; i++) {
+        PyCodeObject *code = _PyFrame_GetCode(frames[i]);
+        int ci = code_index(&rec->log, code, frame_func_version(frames[i]));
+        assert(ci >= 0);
+        rec->stack[i] = frames[i];
+        rec->stack_code[i] = (uint8_t)ci;
+        if (i > 0) {
+            rec->log.side_frames[i - 1] = (_PyTraceSideFrame){.code = (uint8_t)ci};
+        }
+    }
     rec->header = header;
-    rec->stack[0] = frame;
-    rec->stack_code[0] = 0;
-    rec->depth = 0;
+    rec->depth = (int)(nframes - 1);
     rec->residual = 0;
     rec->logging = 0;
     rec->callee_arm = 0;
@@ -201,14 +214,14 @@ int
 _PyTrace_StartRecording(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         _PyInstr *header, uint32_t backedge)
 {
-    return start(tstate, frame, header, backedge) != NULL ? 0 : -1;
+    return start(tstate, &frame, 1, header, backedge) != NULL ? 0 : -1;
 }
 
 _PyTraceLog *
-_PyTrace_StartSide(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   _PyInstr *header, uint32_t backedge)
+_PyTrace_StartSide(PyThreadState *tstate, _PyInterpreterFrame *const *frames,
+                   uint32_t nframes, _PyInstr *header, uint32_t backedge)
 {
-    _PyTraceRecorder *rec = start(tstate, frame, header, backedge);
+    _PyTraceRecorder *rec = start(tstate, frames, nframes, header, backedge);
     return rec != NULL ? &rec->log : NULL;
 }
 
@@ -708,13 +721,18 @@ _PyTrace_WriteLog(FILE *out, const _PyTraceLog *log)
     if (log->side) {
         static const char *const kinds[] = {"any", "int", "float", "index", "object",
                                             "immortal"};
-        if (fprintf(out, "side parent %p exit %u tree %u kinds", (void *)log->side_parent,
-                    (unsigned)log->side_exit, (unsigned)log->side_tree) < 0) {
+        if (fprintf(out, "side parent %p exit %u tree %u depth %u kinds",
+                    (void *)log->side_parent, (unsigned)log->side_exit,
+                    (unsigned)log->side_tree, (unsigned)log->side_depth) < 0) {
             return -1;
         }
         for (int i = 0; i < log->nkinds; i++) {
-            if (fprintf(out, " s%u=%s", (unsigned)log->kinds[i].slot,
-                        kinds[log->kinds[i].kind % 6]) < 0) {
+            int rc = log->kinds[i].frame > 0
+                ? fprintf(out, " f%u.s%u=%s", (unsigned)log->kinds[i].frame,
+                          (unsigned)log->kinds[i].slot, kinds[log->kinds[i].kind % 6])
+                : fprintf(out, " s%u=%s", (unsigned)log->kinds[i].slot,
+                          kinds[log->kinds[i].kind % 6]);
+            if (rc < 0) {
                 return -1;
             }
         }

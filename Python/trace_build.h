@@ -153,13 +153,19 @@ typedef struct {
     _PyFbCall *callees;
 } reduce_state;
 
-/* What one iteration does to the root frame's homes (trace_carry.c), by
- * slot: read before written, written, the logged tag at the first read (or
- * the kind the iteration leaves), NULL at the iteration's end (a temporary
- * that the iteration writes and clears), and the rep of the home's value at
- * the end, which selects an unboxed phi (jit.md 4.6) */
+/* What one iteration (or a side trace) does to one pre-existing frame's
+ * homes (trace_carry.c), by slot: read before written, written, the logged
+ * tag at the first read (or the kind the iteration leaves), NULL at the
+ * end (a temporary that is written and cleared), and the rep of the home's
+ * value at the end, which selects an unboxed phi (jit.md 4.6) */
 typedef struct {
+    int nslots;
     uint8_t *read_first, *written, *tag, *cleared, *back_rep;
+} carry_level;
+
+typedef struct {
+    carry_level lv[MAX_LEVELS];
+    int nlevels;            // 1 for a loop, log->side_depth + 1 for a side trace
     int flushes;            // the iteration emits a trace.Flush
     uint32_t length;        // the iteration's instructions
 } carry_result;
@@ -174,12 +180,13 @@ typedef struct {
     carry_result carry;
 } loop_state;
 
-/* What a walk of the log does where the root frame's slot has no value yet,
- * at a backedge word, and at an inlined callee's Start word and entry
- * RESUME: the emission's rules (trace_loop.c) or the carry analysis's
- * (trace_carry.c) */
+/* What a walk of the log does where a pre-existing frame's slot has no
+ * value yet, when a pre-existing inlined frame retires, at a backedge word,
+ * and at an inlined callee's Start word and entry RESUME: the emission's
+ * rules (trace_loop.c) or the carry analysis's (trace_carry.c) */
 typedef struct {
-    _PyTraceRef (*root_read)(compiler *c, int slot, int tag);
+    _PyTraceRef (*entry_read)(compiler *c, int lev, int slot, int tag);
+    void (*level_retire)(compiler *c, int lev);
     int (*backedge)(compiler *c, int last);
     int (*callee_start)(compiler *c);
 } walk_rules;
@@ -211,13 +218,20 @@ extern int _PyTraceState_New(compiler *c, PyCodeObject *code);
  * and logical frame in the trace */
 extern void _PyTraceState_Begin(compiler *c);
 extern void _PyTraceState_SetRootFrame(compiler *c, _PyTraceRef frame);
+/* Enter any pre-existing inlined frames (1..log->side_depth) of a side trace,
+ * loading their pointers from Thread.current_frame / Frame.previous */
+extern int _PyTraceState_EnterSideFrames(compiler *c);
 /* The value the trace has for the innermost frame's slot, or
  * _PyTRACE_NO_REF */
 extern _PyTraceRef _PyTraceState_Home(compiler *c, int slot);
-/* A root home's value at the trace's entry, which the frame holds */
+extern _PyTraceRef _PyTraceState_LevelHome(compiler *c, int lev, int slot);
+/* A pre-existing level's home value at the trace's entry, which its frame holds */
 extern void _PyTraceState_SetEntryHome(compiler *c, int slot, _PyTraceRef r);
-/* Whether the trace has written the root's slot */
+extern void _PyTraceState_SetLevelEntryHome(compiler *c, int lev, int slot, _PyTraceRef r);
+extern void _PyTraceState_DirtyLevelHome(compiler *c, int lev, int slot);
+/* Whether the trace has written a pre-existing level's slot */
 extern int _PyTraceState_RootWritten(compiler *c, int slot);
+extern int _PyTraceState_LevelWritten(compiler *c, int lev, int slot);
 /* The trace.Flush instructions emitted so far */
 extern int _PyTraceState_Flushes(compiler *c);
 /* The peeled iteration's walk (on) and the loop's after it share the
@@ -230,6 +244,8 @@ extern _PyTraceRef _PyTraceState_ReadSlot(compiler *c, int slot, int tag);
 extern void _PyTraceState_SetHome(compiler *c, int slot, _PyTraceRef r);
 extern _PyTraceRef _PyTraceState_LoadHome(compiler *c, int slot, int tag, int owned,
                                           uint32_t word);
+extern _PyTraceRef _PyTraceState_LoadHomeOf(compiler *c, int lev, int slot, int tag, int owned,
+                                            uint32_t word);
 
 extern uint16_t _PyTraceState_SnapshotOf(compiler *c, _PyTraceSnapKind kind, uint32_t word,
                                          int releases);

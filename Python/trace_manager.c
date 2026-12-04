@@ -6,12 +6,15 @@
  * traces as compiled traces, whose exits it arms and links. */
 
 #include "Python.h"
+#include "pycore_ceval.h"           // IR_COMPLETE_HEAD
+#include "pycore_code.h"            // _PyCode_IsObserved()
 #include "pycore_interp.h"          // PyInterpreterState
 #include "pycore_initconfig.h"      // _PyStatus_ERR(), _Py_GetEnv()
 #include "pycore_interpframe.h"     // _PyFrame_Exec()
 #include "pycore_jit.h"             // _PyJIT_OFF
 #include "pycore_pystate.h"         // _PyThreadState_GET()
 #include "pycore_trace.h"           // _PyTraceManager
+#include "pycore_trace_target.h"    // _PyTraceTarget_LinkExit()
 
 #include <ctype.h>
 #include <string.h>
@@ -398,9 +401,9 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
 }
 
 /* Arm the exits of trace, a new node of a tree, for side recordings: none
- * from a raise exit, an end exit, an exit inside an inlined frame (whose
- * snapshot has more than one frame; _PyTrace_Exit() counts those it takes
- * in side_inlined) or a trace at the depth limit */
+ * from a raise, complete, or continuation exit, an end exit, or a trace at
+ * the depth limit.  Exits inside inlined frames (info->nframes > 1) are
+ * armed so polymorphic/branching callees grow side traces too. */
 static void
 arm_exits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
 {
@@ -409,8 +412,8 @@ arm_exits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
         _PyTraceExitInfo *info = &trace->exits[e];
         info->side_threshold = t_side;
         info->side_count = info->kind == _PyTRACE_SNAP_RAISE ||
-                           info->kind == _PyTRACE_SNAP_COMPLETE || info->end ||
-                           info->nframes > 1 ||
+                           info->kind == _PyTRACE_SNAP_COMPLETE ||
+                           info->kind == _PyTRACE_SNAP_CONT || info->end ||
                            trace->base.depth >= _PyTRACE_MAX_SIDE_DEPTH ? 0 : t_side;
     }
 }
@@ -445,6 +448,7 @@ unlink_tree(_PyTraceManager *mgr, _PyTrace *root)
     while (t != NULL) {
         _PyCompiledTrace *ct = (_PyCompiledTrace *)t;
         for (uint32_t e = 0; e < ct->nexits; e++) {
+            _PyTraceTarget_UnlinkExit(ct, e);
             ct->exits[e].link = NULL;
             ct->exits[e].side_count = 0;
         }
@@ -533,26 +537,75 @@ drain_dead(PyInterpreterState *interp)
 /* Side traces */
 
 int
-_PyTrace_SideHot(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 _PyCompiledTrace *trace, uint32_t exit)
+_PyTrace_SideHot(PyThreadState *tstate, _PyInterpreterFrame *const *frames,
+                 uint32_t nframes, _PyCompiledTrace *trace, uint32_t exit)
 {
     _PyTraceManager *mgr = manager_of(tstate->interp);
     _PyTraceExitInfo *info = &trace->exits[exit];
     _PyTrace *root = trace->base.tree;
     if (root == NULL || mgr->mode == _PyTRACE_OFF || root->nsides >= _PyTRACE_MAX_SIDES ||
-        _PyFrame_Exec(frame) != root->owner->exec ||
+        nframes < 1 || nframes > _PyTrace_MAX_DEPTH + 1 ||
+        _PyFrame_Exec(frames[0]) != root->owner->exec ||
         _PyInterpreterState_CallsHooked(tstate->interp)) {
-        /* An unlinked tree, a full one, or an exit in a frame other than
-         * the root's: no side trace from this exit */
+        /* An unlinked tree, a full one, or a mismatched root frame: no side
+         * trace from this exit */
         return 0;
+    }
+    /* Validate any pre-existing inlined frames and their waiting callers'
+     * call sites before arming the recorder */
+    _PyTraceSideFrame side_frames[_PyTrace_MAX_DEPTH];
+    for (uint32_t i = 0; i < nframes; i++) {
+        if (frames[i]->owner == FRAME_OWNED_BY_INTERPRETER ||
+            frames[i]->owner == FRAME_OWNED_BY_GENERATOR ||
+            _PyCode_IsObserved(_PyFrame_GetCode(frames[i]))) {
+            return 0;
+        }
+        if (i == 0) {
+            continue;
+        }
+        _PyInterpreterFrame *caller = frames[i - 1];
+        _PyCodeExec *caller_exec = _PyFrame_Exec(caller);
+        ptrdiff_t call_off = caller->instr_ptr - caller->ir_words;
+        if (call_off < 0 || (uint32_t)call_off >= caller_exec->nwords ||
+            !_PyTrace_IsCallWord(caller_exec->code, (uint32_t)call_off)) {
+            return 0;
+        }
+        uint16_t complete = 0;
+        uint32_t ret_word = 0;
+        if (caller->return_pc == IR_COMPLETE_HEAD) {
+            if (info->frames[i].complete == 0) {
+                return 0;
+            }
+            complete = info->frames[i].complete;
+        }
+        else {
+            if (info->frames[i].complete != 0) {
+                return 0;
+            }
+            ptrdiff_t ret_off = caller->return_pc - caller->ir_words;
+            if (ret_off < 0 || (uint32_t)ret_off >= caller_exec->nwords) {
+                return 0;
+            }
+            ret_word = (uint32_t)ret_off;
+        }
+        if (caller->return_slot >= _PyFrame_NumSlotsForCodeObject(caller_exec->code)) {
+            return 0;
+        }
+        side_frames[i - 1] = (_PyTraceSideFrame){
+            .code = 0,
+            .complete = complete,
+            .return_slot = (uint16_t)caller->return_slot,
+            .call_word = (uint32_t)call_off,
+            .ret_word = ret_word,
+        };
     }
     drain_dead(tstate->interp);
     _PyTraceEntry *entry = root->owner;
-    _PyInstr *header = frame->ir_words + ((_PyCompiledTrace *)root)->anchor;
-    _PyTraceLog *log = _PyTrace_StartSide(tstate, frame, header, entry->word);
+    _PyInstr *header = frames[0]->ir_words + ((_PyCompiledTrace *)root)->anchor;
+    _PyTraceLog *log = _PyTrace_StartSide(tstate, frames, nframes, header, entry->word);
     if (log == NULL) {
         /* The thread records already (an activation nested in the
-         * recording one), or the code is observed */
+         * recording one), or a code is observed */
         info->side_count = info->side_threshold;
         return 0;
     }
@@ -560,10 +613,18 @@ _PyTrace_SideHot(PyThreadState *tstate, _PyInterpreterFrame *frame,
     log->side_exit = exit;
     log->side_tree = entry->tree;
     log->side_parent = trace;
+    for (uint32_t i = 1; i < nframes; i++) {
+        /* _PyTrace_StartSide populated side_frames[i - 1].code */
+        uint8_t code_idx = log->side_frames[i - 1].code;
+        log->side_frames[i - 1] = side_frames[i - 1];
+        log->side_frames[i - 1].code = code_idx;
+    }
     log->nkinds = 0;
     for (uint32_t h = 0; h < info->nhomes && log->nkinds < _PyTrace_MAX_KINDS; h++) {
-        if (info->homes[h].kind != _PyTRACE_KIND_ANY) {
+        if (info->homes[h].slot != _PyTRACE_SLOT_FUNC &&
+            info->homes[h].kind != _PyTRACE_KIND_ANY) {
             log->kinds[log->nkinds].slot = info->homes[h].slot;
+            log->kinds[log->nkinds].frame = info->homes[h].frame;
             log->kinds[log->nkinds].kind = info->homes[h].kind;
             log->nkinds++;
         }
@@ -636,10 +697,12 @@ _PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint3
     for (uint32_t e = 0; e < side->nexits; e++) {
         if (side->exits[e].end) {
             side->exits[e].link = root->entry;
+            _PyTraceTarget_LinkExit(mgr, side, e, root->entry);
         }
     }
     /* Last: the parent's exit enters the side trace from now on */
     parent->exits[exit].link = side->base.entry;
+    _PyTraceTarget_LinkExit(mgr, parent, exit, side->base.entry);
     mgr->sides_installed++;
 }
 
@@ -773,11 +836,23 @@ trace_has_words(const _PyTrace *trace, const _PyIRWord *words)
     return 0;
 }
 
+static int
+tree_has_words(const _PyTrace *root, const _PyIRWord *words)
+{
+    for (const _PyTrace *t = root; t != NULL;
+         t = t == root ? root->sides : t->next_side) {
+        if (trace_has_words(t, words)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void
 observe_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *exec_arg)
 {
     _PyCodeExec *exec = exec_arg;
-    if (entry->trace != NULL && trace_has_words(entry->trace, exec->words)) {
+    if (entry->trace != NULL && tree_has_words(entry->trace, exec->words)) {
         _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_INLINED_OBSERVED);
     }
 }

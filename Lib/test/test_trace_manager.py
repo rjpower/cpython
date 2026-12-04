@@ -544,17 +544,17 @@ class TestDefaultModeRules(unittest.TestCase):
         self.assertEqual([point[0][0] for point in seen if point[0][1] == 20],
                          [COMPILED, BLACKLISTED])
 
-    def test_round_trips_through_a_linked_side_trace_count_as_exits(self):
+    def test_round_trips_through_a_linked_side_trace_do_not_thrash(self):
         # A branch taken one time in four: every fourth iteration goes
-        # through the parent's exit into the side trace and back to the
-        # root.  The side trace links, and each round trip still counts
-        # twice, over 4 passes: the loop is retired
+        # through the parent's exit into the linked side trace and back to
+        # the root.  Linked transitions stay in compiled code and do not
+        # charge thrash, so the loop stays compiled.
         got = run(self.SHAPES, """
             seen, thrash = trajectory(quarter, 300, 100, t_side=4)
             print((seen[-1][0][0], thrash, t.trace_side_stats()["exits_linked"]))
         """, jit="always", trace="on")
         state, thrash, linked = got
-        self.assertEqual((state, thrash), (BLACKLISTED, MAX_RETIREMENTS))
+        self.assertEqual((state, thrash), (COMPILED, 0))
         self.assertGreater(linked, 100)
 
     def test_a_loop_with_a_rare_linked_side_trace_is_kept(self):
@@ -570,18 +570,16 @@ class TestDefaultModeRules(unittest.TestCase):
         self.assertEqual(sides, [2])
         self.assertGreater(linked, 1000)
 
-    def test_a_loop_that_alternates_receiver_types_is_blacklisted(self):
-        # Each call has one type, so the tree of one call type fails every
-        # iteration of the other's call, through a side trace that links.
-        # The second tree is retired too, and the loop then stays in the
-        # baseline: its round trips do not go on
+    def test_a_loop_that_alternates_receiver_types_stays_compiled(self):
+        # Each call has one type, so the side trace for the second receiver
+        # type links and stays compiled without thrashing back to baseline.
         got = run(self.SHAPES, """
             print(alternating_receivers(40))
         """, jit="always", trace="on")
         entries, thrash, linked = got
-        self.assertEqual(entries, [(BLACKLISTED, False)])
-        self.assertEqual(thrash, MAX_RETIREMENTS)
-        self.assertEqual(linked[-1], linked[-20])
+        self.assertEqual(entries, [(COMPILED, True)])
+        self.assertEqual(thrash, 0)
+        self.assertGreater(linked[-1], linked[-20])
 
     def test_every_mode_keeps_a_trace_of_floor_division(self):
         for trace in ("on", "always"):

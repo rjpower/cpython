@@ -60,10 +60,9 @@ rebuilt against the private ABI.
 
 ## Next steps
 
-Round tj96 Stage 2 (frame contract, `Call.Init` without the shim,
-`Binary.PyMethod`, logged/opaque generic calls, and virtual inlined frames)
-is promoted as `pyjit-golden-20261203-frames96`. Next: a bounded structural
-cleanup pass (`trace_x64.c`, `trace_expand.c`, static-word constants, dead
-header bits), then Stage 3 (polymorphic receivers, inlined side exits,
-register-state linking, recordings surviving returns, representation &
-ownership passes). [Status](../STATUS.md) lists current measurements and gaps.
+Round tj96 Stage 2 (`frames96` `62833e39b71`) and its structural cleanup pass
+(`clean96` `9ebeff21273`, tag `pyjit-golden-20261203-clean96`) are promoted on
+`pyjit/golden`. Next: Stage 3 planning (polymorphic receivers, inlined side
+exits, register-state linking, recordings surviving returns, dict/shape &
+business-logic coverage, representation & ownership passes). [Status](../STATUS.md)
+lists current measurements and gaps.

@@ -2,10 +2,12 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `62833e39b71`, 2026-12-03** (tag
-`pyjit-golden-20261203-frames96`; round tj96, stage 2). It fast-forwards
-from struct96 (`412063ffe16`, tag `pyjit-golden-20261202-struct96`). Earlier
-goldens are tags (`pyjit-golden-*`).
+**Selected: `pyjit/golden` at `9ebeff21273`, 2026-12-03** (tag
+`pyjit-golden-20261203-clean96`; post-Stage-2 structural cleanup). It
+fast-forwards from frames96 (`62833e39b71`, tag
+`pyjit-golden-20261203-frames96`; round tj96, stage 2) and struct96
+(`412063ffe16`, tag `pyjit-golden-20261202-struct96`). Earlier goldens are
+tags (`pyjit-golden-*`).
 
 What the runtime does:
 - Traces see through their own operations: container bodies are visible,
@@ -16,10 +18,13 @@ What the runtime does:
   time. Traces call externs directly under their own C signatures. Calls
   flush by re-entry class. Assert builds check each extern's declared
   effects at run time.
-- The trace compiler is five modules (`trace_reduce`, `trace_expand`,
-  `trace_state`, `trace_carry`, `trace_loop`) plus virtual-frame placement
-  (`trace_vframe`). Optimizer rules (`lib/rules.rop`) and machine lowerings
-  (`lib/machine.rop`, `lib/x64.rop`) are declared and generated.
+- The trace compiler is modularized across `trace_reduce`, `trace_expand`
+  (`trace_expand_calls`, `trace_expand_spans`), `trace_state`, `trace_carry`,
+  `trace_loop`, and `trace_vframe`; the x86-64 backend is split into
+  `trace_x64_emit.h` (encoder), `trace_x64.c` (ABI, moves, calls, stubs), and
+  `trace_x64_lower.c` (machine lowerings). Optimizer rules (`lib/rules.rop`)
+  and machine lowerings (`lib/machine.rop`, `lib/x64.rop`) are declared and
+  generated.
 - Core primitives run one bound body in every tier: `len`, `isinstance`,
   `abs`, `min`, `max`, the `math` functions, `list.append`, and `enumerate`
   over a list (with pair reuse in the interpreter and allocation sinking in
@@ -69,7 +74,7 @@ session.
 | golden87 | 1.000 | | 0.876 (measured) | |
 | docs95 (`cc56133d72a`) | 1.000 | 0.909 | 0.876 (derived) | 0.796 (derived) |
 | struct96 (`412063ffe16`) | 1.013 | 0.886 | 0.887 (derived) | 0.776 (derived) |
-| frames96 (`62833e39b71`) | 0.962 | 0.835 | 0.843 (derived) | 0.731 (derived) |
+| frames96 / clean96 (`62833e39b71` / `9ebeff21273`) | 0.962 | 0.835 | 0.843 (derived) | 0.731 (derived) |
 
 A derived figure is the golden87 ratio times 0.876. It carries the error of two
 sessions.
@@ -124,16 +129,13 @@ placement (relink with padding) before blaming code.
 
 ## Next steps
 
-1. **Cleanup pass** (before Stage 3): split `trace_x64.c` (encoder vs
-   instruction selection/stubs), decompose `trace_expand.c` (span/ownership
-   helpers), replace hardcoded `&_PyEval_StaticWords[1]` with
-   `IR_COMPLETE_HEAD`, and drop dead frame header bits (`visited`/`external`)
-   so the settled frame contract (keeping `return_pc`/`return_slot`, deferring
-   step 7 `resume`) is clean.
-2. **Stage 3**: polymorphic receivers (`Call.PolyExact`, `trace.Switch`, side
-   exits inside inlined frames, register-state trace linking), recordings that
-   survive a return / stitching, representation & ownership passes, and
-   register allocator upgrades.
+**Stage 3** (paused for architectural planning): polymorphic receivers &
+megamorphic calls (`Call.PolyExact`, `trace.Switch`, side exits inside inlined
+frames, register-state trace linking), recordings that survive a return /
+stitching, dict/shape specialization gaps (`d["k"]` inline probing,
+`AttrWrite.Instance`/`Hint` diamond trace support), representation & ownership
+passes, and evaluating a flat CFG SSA mid-tier for loopless business-logic
+workloads.
 
 Deferred by decision: F7 step 7 (`frame->resume` live code addresses),
 extension ports (until the API settles), and the interpreter's

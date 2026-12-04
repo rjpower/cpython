@@ -346,10 +346,18 @@ fb_saw_other_shape(_PyInstr *instr, unsigned int tp_version, uint8_t shape)
     _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(instr), h);
     for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
         int opcode = poly->handler[i];
+        if (poly->type_version[i] != tp_version) {
+            continue;
+        }
         if ((opcode == ROP_HANDLER_GetAttr_Shape ||
              opcode == ROP_HANDLER_AttrWrite_Shape ||
              opcode == ROP_HANDLER_AttrWrite_ShapeAdd) &&
-            poly->type_version[i] == tp_version && poly->aux[i] != shape)
+            poly->aux[i] != shape)
+        {
+            return true;
+        }
+        if (opcode == ROP_HANDLER_GetAttr_Instance ||
+            opcode == ROP_HANDLER_AttrWrite_Instance)
         {
             return true;
         }
@@ -1070,6 +1078,59 @@ attr_restore_entry(_PyFbAttr *fb, const _PyFbAttr *before)
            sizeof(_PyFbAttr) - sizeof(_PyFbHeader));
 }
 
+/* Keep a site's poly table compact when upgrading a type from Shape to
+ * Instance (so one type with multiple shapes uses a single row) and strip any
+ * PolyInstance bookkeeping rows added by _PyRop_Install(). */
+static void
+fb_normalize_instance_poly(_PyInstr *site, _PyFbAttr *fb, int arm)
+{
+    _PyFbHeader *h = &fb->h;
+    if (h->poly == 0 || h->state == FB_MEGA) {
+        return;
+    }
+    _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(site), h);
+    int dst = 0;
+    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
+        if (poly->handler[i] == ROP_HANDLER_GetAttr_PolyInstance) {
+            continue;
+        }
+        if (arm == ROP_HANDLER_GetAttr_Instance &&
+            poly->handler[i] == ROP_HANDLER_GetAttr_Shape &&
+            poly->type_version[i] == fb->type_version &&
+            poly->index[i] == fb->index)
+        {
+            poly->handler[i] = (uint16_t)ROP_HANDLER_GetAttr_Instance;
+            poly->aux[i] = 0;
+            poly->payload[i].read_kind = 0;
+        }
+        else if (arm == ROP_HANDLER_AttrWrite_Instance &&
+                 (poly->handler[i] == ROP_HANDLER_AttrWrite_Shape ||
+                  poly->handler[i] == ROP_HANDLER_AttrWrite_ShapeAdd) &&
+                 poly->type_version[i] == fb->type_version &&
+                 poly->index[i] == fb->index)
+        {
+            poly->handler[i] = (uint16_t)ROP_HANDLER_AttrWrite_Instance;
+            poly->aux[i] = 0;
+            poly->payload[i].read_kind = 0;
+        }
+        if (dst != i) {
+            poly->type_version[dst] = poly->type_version[i];
+            poly->aux[dst] = poly->aux[i];
+            poly->index[dst] = poly->index[i];
+            poly->payload[dst] = poly->payload[i];
+            poly->handler[dst] = poly->handler[i];
+        }
+        dst++;
+    }
+    for (int i = dst; i < FB_POLY_SIZE; i++) {
+        poly->type_version[i] = 0;
+        poly->aux[i] = 0;
+        poly->index[i] = 0;
+        poly->payload[i] = (_PyFbPayload){0};
+        poly->handler[i] = 0;
+    }
+}
+
 static int
 attr_classify(PyValueBorrow owner, _PyInstr *site, _PyFbAttr *fb,
               PyObject *name, attr_family family, _PyAttrRecipe *recipe)
@@ -1094,6 +1155,12 @@ attr_classify(PyValueBorrow owner, _PyInstr *site, _PyFbAttr *fb,
     if (chosen == NULL) {
         attr_restore_entry(fb, &before);
         return none;
+    }
+    if (chosen->arm == ROP_HANDLER_GetAttr_Instance ||
+        chosen->arm == ROP_HANDLER_GetAttr_Shape ||
+        chosen->arm == ROP_HANDLER_AttrWrite_Instance)
+    {
+        fb_normalize_instance_poly(site, fb, chosen->arm);
     }
     // The first poly observation saves what the entry described before
     _PySpec_FbRecord(site, (_PyFbHeader *)fb, chosen->arm);
@@ -1154,6 +1221,49 @@ bool
 _PyAttr_PolyShapeReady(_PyInstr *site, const _PyFbAttr *fb)
 {
     return _PySpec_FbShapeReadSet(site, (_PyFbHeader *)fb) != 0;
+}
+
+PyAPI_FUNC(bool)
+_PyAttr_PolyInstanceReady(_PyInstr *site, const _PyFbAttr *fb)
+{
+    const _PyFbHeader *h = &fb->h;
+    if (h->state != FB_POLY || h->poly == 0) {
+        return false;
+    }
+    const _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(site), h);
+    uint32_t seen[FB_POLY_SIZE];
+    uint32_t seen_index[FB_POLY_SIZE];
+    int distinct = 0;
+    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
+        int op = poly->handler[i];
+        if (op == ROP_HANDLER_GetAttr_PolyInstance) {
+            continue;
+        }
+        if ((op != ROP_HANDLER_GetAttr_Shape &&
+             op != ROP_HANDLER_GetAttr_Instance) ||
+            poly->type_version[i] == 0)
+        {
+            return false;
+        }
+        int found = -1;
+        for (int j = 0; j < distinct; j++) {
+            if (seen[j] == poly->type_version[i]) {
+                found = j;
+                break;
+            }
+        }
+        if (found >= 0) {
+            if (seen_index[found] != poly->index[i]) {
+                return false;
+            }
+        }
+        else {
+            seen[distinct] = poly->type_version[i];
+            seen_index[distinct] = poly->index[i];
+            distinct++;
+        }
+    }
+    return distinct >= 2;
 }
 
 bool

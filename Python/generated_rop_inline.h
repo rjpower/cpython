@@ -590,10 +590,12 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DelAttr), int (*)(
               "extern obj.ValueDelattr: _PyRop_DelAttr has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_ClassifySetAttr), int (*)(PyValueBorrow, _PyInstr *, _PyFbAttr *, PyObject *, _PyAttrRecipe *)),
               "extern fb.ClassifySetattr: _PyAttr_ClassifySetAttr has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_ShapeTransitionMissing), bool (*)(PyObject *, _PyAttrRecipe)),
-              "extern obj.ShapeTransitionMissing: _PyAttr_ShapeTransitionMissing has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_AppendValuesSlot), void (*)(PyValueBorrow, _PyAttrRecipe)),
-              "extern obj.AppendValuesSlot: _PyAttr_AppendValuesSlot has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ValuesSlotReady), bool (*)(PyObject *, _PyAttrRecipe)),
+              "extern obj.ValuesSlotReady: _PyRop_ValuesSlotReady has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyDict_HintedValuePresent), bool (*)(const PyDictObject *, const PyDictUnicodeEntry *, uint32_t)),
+              "extern obj.HintedValuePresent: _PyDict_HintedValuePresent has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MaybeAppendValuesSlot), void (*)(PyValueBorrow, _PyAttrRecipe, PyValue)),
+              "extern obj.MaybeAppendValuesSlot: _PyRop_MaybeAppendValuesSlot has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_StoreHintedLocked), bool (*)(PyValueBorrow, PyObject *, _PyAttrRecipe, PyValueBorrow, PyValue *)),
               "extern obj.StoreHintedLocked: _PyRop_StoreHintedLocked has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_AppendShapeSlot), void (*)(PyValueBorrow, _PyAttrRecipe)),
@@ -828,6 +830,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_ClassifyGetAttr),
               "extern fb.ClassifyGetattr: _PyAttr_ClassifyGetAttr has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyShapeReady), bool (*)(_PyInstr *, const _PyFbAttr *)),
               "extern fb.PolyShapeReady: _PyAttr_PolyShapeReady has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyInstanceReady), bool (*)(_PyInstr *, const _PyFbAttr *)),
+              "extern fb.PolyInstanceReady: _PyAttr_PolyInstanceReady has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_GetSetRead), PyValue (*)(_PyAttrRecipe, PyValueBorrow)),
               "extern obj.ValueGetsetRead: _PyAttr_GetSetRead has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_FrameReady), bool (*)(PyThreadState *, _PyAttrRecipe)),
@@ -842,6 +846,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PushFrame), _PyIn
               "extern frame.PushAttrFrame: _PyAttr_PushFrame has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyShape), bool (*)(_PyInterpreterFrame *, const _PyFbAttr *, PyObject *, _PyAttrRecipe *)),
               "extern fb.PolyShape: _PyAttr_PolyShape has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyInstance), bool (*)(_PyInterpreterFrame *, const _PyFbAttr *, PyObject *, _PyAttrRecipe *)),
+              "extern fb.PolyInstance: _PyAttr_PolyInstance has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_ClassMethodFunction), PyValueBorrow (*)(_PyAttrRecipe)),
               "extern obj.ClassmethodFunction: _PyAttr_ClassMethodFunction has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyAttr_PolyMethod), bool (*)(_PyInterpreterFrame *, const _PyFbAttr *, PyObject *, _PyAttrRecipe *)),
@@ -880,7 +886,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictSubscriptSlot)
               "extern obj.DictSubscriptSlot: _PyRop_DictSubscriptSlot has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictAssignSlot), bool (*)(PyValueBorrow)),
               "extern obj.DictAssignSlot: _PyRop_DictAssignSlot has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictFirstProbe), bool (*)(PyValueBorrow, PyValueBorrow, PyValue *)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_DictFirstProbe), bool (*)(PyValueBorrow, PyValueBorrow, PyValueBorrow *)),
               "extern obj.DictFirstProbe: _PyRop_DictFirstProbe has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ListSlice), PyValue (*)(PyValueBorrow, PyValueBorrow)),
               "extern obj.ListSlice: _PyRop_ListSlice has another prototype");

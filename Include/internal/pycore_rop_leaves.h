@@ -1035,6 +1035,23 @@ Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_LookupSpecial(PyValueBorrow obj, uint32_t which, PyValue *self);
 
 static inline bool
+_PyRop_ValuesSlotReady(PyObject *o, _PyAttrRecipe r)
+{
+    if (!PyValue_IsNull(*_PyObject_ValueSlot(o, r.offset))) {
+        return true;
+    }
+    return !_PyAttr_ShapeTransitionMissing(o, r);
+}
+
+static inline void
+_PyRop_MaybeAppendValuesSlot(PyValueBorrow owner, _PyAttrRecipe r, PyValue old)
+{
+    if (PyValue_IsNull(old)) {
+        _PyAttr_AppendValuesSlot(owner, r);
+    }
+}
+
+static inline bool
 _PyRop_StoreHintedLocked(PyValueBorrow owner, PyObject *name,
                          _PyAttrRecipe r, PyValueBorrow x, PyValue *old)
 {
@@ -1397,6 +1414,33 @@ PyAPI_FUNC(PyValue) _PyRop_IntrinsicBinary(PyThreadState *tstate, uint32_t id, P
 PyAPI_FUNC(PyValue) _PyRop_IntrinsicAttr(PyThreadState *tstate, uint32_t id, PyValue x, PyValue y);
 
 /* getattr.rop */
+PyAPI_FUNC(bool) _PyAttr_PolyInstanceReady(_PyInstr *site, const _PyFbAttr *fb);
+
+static inline bool
+_PyAttr_PolyInstance(_PyInterpreterFrame *frame, const _PyFbAttr *fb,
+                     PyObject *o, _PyAttrRecipe *out)
+{
+    uint32_t version = FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag);
+    if (version == 0 || fb->h.poly == 0) {
+        return false;
+    }
+    const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
+    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
+        if (poly->type_version[i] == version &&
+            (poly->handler[i] == ROP_HANDLER_GetAttr_Shape ||
+             poly->handler[i] == ROP_HANDLER_GetAttr_Instance))
+        {
+            out->type_version = version;
+            out->aux = 0;
+            out->offset = poly->index[i];
+            out->read_kind = 0;
+            out->values_layout = true;
+            return true;
+        }
+    }
+    return false;
+}
+
 static inline bool
 _PyAttr_FrameReady(PyThreadState *tstate, _PyAttrRecipe r)
 {
@@ -1563,9 +1607,9 @@ _PyRop_DictAssignSlot(PyValueBorrow v)
 }
 
 static inline bool
-_PyRop_DictFirstProbe(PyValueBorrow v, PyValueBorrow k, PyValue *out)
+_PyRop_DictFirstProbe(PyValueBorrow v, PyValueBorrow k, PyValueBorrow *out)
 {
-    PyValue hit = _PyDict_TryGetFirstProbeValue(v, k);
+    PyValueBorrow hit = _PyDict_TryGetFastBorrow(v, k);
     if (PyValue_IsNull(hit)) {
         return false;
     }

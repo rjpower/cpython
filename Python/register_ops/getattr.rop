@@ -87,6 +87,16 @@ extern fb.PolyShapeReady(%at: Site, %f: Fb<Attr>)
             "versions.",
     contract: "Reads the poly table only.");
 
+extern fb.PolyInstanceReady(%at: Site, %f: Fb<Attr>)
+  -> Bool
+  effects(reads)
+  feedback(read(entry))
+  c _PyAttr_PolyInstanceReady as bool
+  evidence(
+    review: "specialize_attr.c _PyAttr_PolyInstanceReady: two to four live inline-values rows"
+            "(shape or instance) of distinct type versions.",
+    contract: "Reads the poly table only.");
+
 // Adaptation policy (addendum section 2): sample when the counter is due,
 // nominate by evidence, and select poly when the site's table is ready.
 macro fb.AdaptBeforeUseGetattr(%f: Fb<Attr>, o: Src, %n: Name)
@@ -114,11 +124,20 @@ macro fb.AdaptBeforeUseGetattr(%f: Fb<Attr>, o: Src, %n: Name)
       getattribute_overridden ^LGetattribute,
       none ^Other
 ^Instance(%ri: Recipe<Attr>):
-  %ci = fb.Candidate py.GetAttr.Instance, %ri : Candidate<Attr>
+  %poly_instance_ready = fb.PolyInstanceReady %site, %f : Bool
+  cf.Branch %poly_instance_ready -> ^PolyInstance, ^MonoInstance(%ri)
+^PolyInstance:
+  %cpi = fb.Candidate py.GetAttr.PolyInstance : Candidate<Attr>
+  fb.Install %site, %f, %cpi -> cold changed ^Changed, same ^Run, blocked ^Run
+^MonoInstance(%rmi: Recipe<Attr>):
+  %ci = fb.Candidate py.GetAttr.Instance, %rmi : Candidate<Attr>
   fb.Install %site, %f, %ci -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Shape(%rs: Recipe<Attr>):
   %poly_shape_ready = fb.PolyShapeReady %site, %f : Bool
-  cf.Branch %poly_shape_ready -> ^Poly, ^Mono(%rs)
+  cf.Branch %poly_shape_ready -> ^Poly, ^ShapePolyCheck(%rs)
+^ShapePolyCheck(%rsi: Recipe<Attr>):
+  %poly_instance_ready2 = fb.PolyInstanceReady %site, %f : Bool
+  cf.Branch %poly_instance_ready2 -> ^PolyInstance, ^Mono(%rsi)
 ^Poly:
   %cp = fb.Candidate py.GetAttr.PolyShape : Candidate<Attr>
   fb.Install %site, %f, %cp -> cold changed ^Changed, same ^Run, blocked ^Run
@@ -423,6 +442,43 @@ arm py.GetAttr.Shape inline over(locals: TL; rest) entry(shape)
   cf.Check %is_shape_read
   %filled_slot = obj.FilledSlot %o, %r : B
   %result = own.Dup %filled_slot : O
+  frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
+  cf.Exit next
+}
+
+// The row of a poly table for the owner's type (shape or instance inline values)
+extern fb.PolyInstance(%fr: Frame, %f: Fb<Attr>, %o: Obj)
+  cases(hit(%r: Recipe<Attr>), absent())
+  effects(reads)
+  feedback(read(entry.rows))
+  ensures(hit.obj.TypeIs(o, r), hit.fb.ValuesRecipe(r))
+  c _PyAttr_PolyInstance as bool_out_hit
+  evidence(
+    review: "pycore_rop_leaves.h _PyAttr_PolyInstance: the inline-values row of the owner's"
+            "type version in the site's poly table.",
+    contract: "Reads the site's poly table; no callee. The hit carries the type version and"
+              "inline-values offset that it matched.");
+
+// Two to four compatible inline-values types (including types with multiple shapes)
+arm py.GetAttr.PolyInstance inline over(locals: TL; rest)
+  effects(reads, writes(Frame.slots), releases on (dst))
+  feedback(read(entry))
+  exits(next, miss)
+{
+^entry:
+  %v = frame.Use obj : B
+  %is_object = val.IsObject %v : Bool
+  cf.Check %is_object
+  %o = val.AsObject %v : Obj
+  fb.PolyInstance %frame, %fb, %o -> hit ^Read, absent miss
+^Read(%r: Recipe<Attr>):
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
+  cf.Check %valid_inline_values
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Check %present
+  %unwrap = val.Unwrap %item : B
+  %result = own.Dup %unwrap : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }

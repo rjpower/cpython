@@ -316,5 +316,67 @@ class SpecializationTests(unittest.TestCase):
         self.assertEqual(shape_of(t), shape_of(tokens[1]))
         self.assertEqual(list(vars(tokens[0])), ["kind", "pos", "mark"])
 
+    def test_poly_instance_multi_type_multi_shape(self):
+        class A:
+            def __init__(self, x, extra=False):
+                self.x = x
+                if extra:
+                    self.y = 1
+
+        class B:
+            def __init__(self, x, extra=False):
+                self.x = x
+                if extra:
+                    self.z = 2
+
+        @reset_code
+        def get_poly_then_second_shape(items):
+            s = 0
+            for o in items:
+                s += o.x
+            return s
+
+        @reset_code
+        def get_second_shape_then_second_type(items):
+            s = 0
+            for o in items:
+                s += o.x
+            return s
+
+        a1, a2 = A(1, False), A(2, True)
+        b1, b2 = B(3, False), B(4, True)
+        self.assertNotEqual(shape_of(a1), shape_of(a2))
+
+        # Order 1: PolyShape(A, B) -> upgraded to PolyInstance on A's second shape
+        self.assertEqual(get_poly_then_second_shape([a1, b1] * (2 * COOLDOWN)),
+                         (1 + 3) * (2 * COOLDOWN))
+        self.assertIn("GetAttr.PolyShape", opnames(get_poly_then_second_shape))
+        self.assertEqual(get_poly_then_second_shape([a1, a2, b1, b2] * (2 * COOLDOWN)),
+                         (1 + 2 + 3 + 4) * (2 * COOLDOWN))
+        self.assertIn("GetAttr.PolyInstance", opnames(get_poly_then_second_shape))
+        self.assertNotIn("GetAttr.Generic", opnames(get_poly_then_second_shape))
+
+        # Order 2: Shape(A) -> Instance(A) -> PolyInstance(A, B)
+        self.assertEqual(get_second_shape_then_second_type([a1, a2] * (2 * COOLDOWN)),
+                         (1 + 2) * (2 * COOLDOWN))
+        self.assertIn("GetAttr.Instance", opnames(get_second_shape_then_second_type))
+        self.assertEqual(get_second_shape_then_second_type([a1, a2, b1, b2] * (2 * COOLDOWN)),
+                         (1 + 2 + 3 + 4) * (2 * COOLDOWN))
+        self.assertIn("GetAttr.PolyInstance", opnames(get_second_shape_then_second_type))
+        self.assertNotIn("GetAttr.Generic", opnames(get_second_shape_then_second_type))
+
+        # Mutation / deletion / dict materialisation / descriptor still work
+        a_del = A(10, True)
+        del a_del.x
+        with self.assertRaises(AttributeError):
+            get_poly_then_second_shape([a_del])
+
+        a_mat = A(11, False)
+        a_mat.__dict__["x"] = 99
+        self.assertEqual(get_poly_then_second_shape([a_mat, b2]), 103)
+
+        A.x = property(lambda self: 77)
+        self.assertEqual(get_poly_then_second_shape([a1, b1]), 80)
+
 if __name__ == "__main__":
     unittest.main()

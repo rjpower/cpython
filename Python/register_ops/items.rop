@@ -550,16 +550,17 @@ extern obj.DictAssignSlot(%v: B)
     review: "Reviewed IT. The old _GUARD_NOS_DICT_STORE_SUBSCRIPT.",
     contract: "Reads the type's slots: no memory, no failure.");
 
-// The first probe of an exact dict by an inline int, which runs no Python
+// Non-reentering probe of an exact dict by an inline int or exact str key
 extern obj.DictFirstProbe(%v: B, %k: B)
-  cases(hit(%z: O), absent())
+  cases(hit(%val: B), absent())
   effects(reads)
   c _PyRop_DictFirstProbe as bool_out_hit
   evidence(
-    review: "Reviewed IT. dictobject.c _PyDict_TryGetFirstProbeValue.",
-    contract: "A hit gives a new owner of the value; declining leaves everything as it was. No"
-              "hash or equality callback."
-              "Writes: nothing: _PyDict_TryGetFirstProbeValue reads the dictionary and counts the value.");
+    review: "Reviewed IT. dictobject.c _PyDict_TryGetFastBorrow: non-reentering lookup for"
+            "exact str and inline int keys (combined, split, and general tables).",
+    contract: "A hit gives a borrow of the value kept alive by the dict until retirement;"
+              "declining leaves everything as it was. No hash or equality callback."
+              "Writes: nothing: _PyDict_TryGetFastBorrow reads the dictionary.");
 
 // Stores a value into a list slot under the list's lock, as the old
 // _STORE_SUBSCR_LIST_INT did: check the bounds again under the lock and swap
@@ -856,7 +857,8 @@ arm py.GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
   %dict_subscript_slot = obj.DictSubscriptSlot %l : Bool
   cf.Check %dict_subscript_slot
   obj.DictFirstProbe %l, %i -> hit ^Hit, absent ^Slow
-^Hit(%first: O):
+^Hit(%val: B):
+  %first = own.Dup %val : O
   frame.Publish {dst = %first} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Slow:

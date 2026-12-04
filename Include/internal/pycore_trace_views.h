@@ -1578,50 +1578,73 @@ _PyTraceB_fb_ClassifySetattr(_PyTraceRef v, _PyTraceRef at, _PyTraceRef f, _PyTr
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_fb_ClassifySetattr, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 5}, .args = {v, at, f, n, out_slot}};
 }
 
-typedef struct { _PyTraceRef o; _PyTraceRef r; } _PyTraceV_obj_ShapeTransitionMissing;
-static inline _PyTraceV_obj_ShapeTransitionMissing
-_PyTraceV_obj_ShapeTransitionMissing_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+typedef struct { _PyTraceRef o; _PyTraceRef r; } _PyTraceV_obj_ValuesSlotReady;
+static inline _PyTraceV_obj_ValuesSlotReady
+_PyTraceV_obj_ValuesSlotReady_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    _PyTraceView_Check(ins, _PyTRACE_OP_obj_ShapeTransitionMissing, 2, 2);
-    return (_PyTraceV_obj_ShapeTransitionMissing){x[0], x[1]};
+    _PyTraceView_Check(ins, _PyTRACE_OP_obj_ValuesSlotReady, 2, 2);
+    return (_PyTraceV_obj_ValuesSlotReady){x[0], x[1]};
 }
-static inline _PyTraceV_obj_ShapeTransitionMissing
-_PyTraceV_obj_ShapeTransitionMissing_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+static inline _PyTraceV_obj_ValuesSlotReady
+_PyTraceV_obj_ValuesSlotReady_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
 {
-    return _PyTraceV_obj_ShapeTransitionMissing_from(ins, &ir->operands[ins->args]);
+    return _PyTraceV_obj_ValuesSlotReady_from(ins, &ir->operands[ins->args]);
 }
-static inline _PyTraceV_obj_ShapeTransitionMissing
-_PyTraceV_obj_ShapeTransitionMissing_of(const _PyTraceIR *ir, uint32_t k)
+static inline _PyTraceV_obj_ValuesSlotReady
+_PyTraceV_obj_ValuesSlotReady_of(const _PyTraceIR *ir, uint32_t k)
 {
-    return _PyTraceV_obj_ShapeTransitionMissing_in(ir, &ir->ins[k]);
+    return _PyTraceV_obj_ValuesSlotReady_in(ir, &ir->ins[k]);
 }
 static inline _PyTraceNode
-_PyTraceB_obj_ShapeTransitionMissing(_PyTraceRef o, _PyTraceRef r)
+_PyTraceB_obj_ValuesSlotReady(_PyTraceRef o, _PyTraceRef r)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_ShapeTransitionMissing, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {o, r}};
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_ValuesSlotReady, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {o, r}};
 }
 
-typedef struct { _PyTraceRef v; _PyTraceRef r; } _PyTraceV_obj_AppendValuesSlot;
-static inline _PyTraceV_obj_AppendValuesSlot
-_PyTraceV_obj_AppendValuesSlot_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+typedef struct { _PyTraceRef d; _PyTraceRef e; _PyTraceRef i; } _PyTraceV_obj_HintedValuePresent;
+static inline _PyTraceV_obj_HintedValuePresent
+_PyTraceV_obj_HintedValuePresent_from(const _PyTraceIns *ins, const _PyTraceRef *x)
 {
-    _PyTraceView_Check(ins, _PyTRACE_OP_obj_AppendValuesSlot, 2, 2);
-    return (_PyTraceV_obj_AppendValuesSlot){x[0], x[1]};
+    _PyTraceView_Check(ins, _PyTRACE_OP_obj_HintedValuePresent, 3, 3);
+    return (_PyTraceV_obj_HintedValuePresent){x[0], x[1], x[2]};
 }
-static inline _PyTraceV_obj_AppendValuesSlot
-_PyTraceV_obj_AppendValuesSlot_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+static inline _PyTraceV_obj_HintedValuePresent
+_PyTraceV_obj_HintedValuePresent_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
 {
-    return _PyTraceV_obj_AppendValuesSlot_from(ins, &ir->operands[ins->args]);
+    return _PyTraceV_obj_HintedValuePresent_from(ins, &ir->operands[ins->args]);
 }
-static inline _PyTraceV_obj_AppendValuesSlot
-_PyTraceV_obj_AppendValuesSlot_of(const _PyTraceIR *ir, uint32_t k)
+static inline _PyTraceV_obj_HintedValuePresent
+_PyTraceV_obj_HintedValuePresent_of(const _PyTraceIR *ir, uint32_t k)
 {
-    return _PyTraceV_obj_AppendValuesSlot_in(ir, &ir->ins[k]);
+    return _PyTraceV_obj_HintedValuePresent_in(ir, &ir->ins[k]);
 }
 static inline _PyTraceNode
-_PyTraceB_obj_AppendValuesSlot(_PyTraceRef v, _PyTraceRef r)
+_PyTraceB_obj_HintedValuePresent(_PyTraceRef d, _PyTraceRef e, _PyTraceRef i)
 {
-    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_AppendValuesSlot, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {v, r}};
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_HintedValuePresent, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 3}, .args = {d, e, i}};
+}
+
+typedef struct { _PyTraceRef v; _PyTraceRef r; _PyTraceRef old; } _PyTraceV_obj_MaybeAppendValuesSlot;
+static inline _PyTraceV_obj_MaybeAppendValuesSlot
+_PyTraceV_obj_MaybeAppendValuesSlot_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_obj_MaybeAppendValuesSlot, 3, 3);
+    return (_PyTraceV_obj_MaybeAppendValuesSlot){x[0], x[1], x[2]};
+}
+static inline _PyTraceV_obj_MaybeAppendValuesSlot
+_PyTraceV_obj_MaybeAppendValuesSlot_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_obj_MaybeAppendValuesSlot_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_obj_MaybeAppendValuesSlot
+_PyTraceV_obj_MaybeAppendValuesSlot_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_obj_MaybeAppendValuesSlot_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_obj_MaybeAppendValuesSlot(_PyTraceRef v, _PyTraceRef r, _PyTraceRef old)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_obj_MaybeAppendValuesSlot, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 3}, .args = {v, r, old}};
 }
 
 typedef struct { _PyTraceRef v; _PyTraceRef n; _PyTraceRef r; _PyTraceRef x; int64_t ncase; } _PyTraceV_obj_StoreHintedLocked;
@@ -4547,6 +4570,29 @@ _PyTraceB_fb_PolyShapeReady(_PyTraceRef at, _PyTraceRef f)
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_fb_PolyShapeReady, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {at, f}};
 }
 
+typedef struct { _PyTraceRef at; _PyTraceRef f; } _PyTraceV_fb_PolyInstanceReady;
+static inline _PyTraceV_fb_PolyInstanceReady
+_PyTraceV_fb_PolyInstanceReady_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_fb_PolyInstanceReady, 2, 2);
+    return (_PyTraceV_fb_PolyInstanceReady){x[0], x[1]};
+}
+static inline _PyTraceV_fb_PolyInstanceReady
+_PyTraceV_fb_PolyInstanceReady_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_fb_PolyInstanceReady_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_fb_PolyInstanceReady
+_PyTraceV_fb_PolyInstanceReady_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_fb_PolyInstanceReady_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_fb_PolyInstanceReady(_PyTraceRef at, _PyTraceRef f)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_fb_PolyInstanceReady, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .nargs = 2}, .args = {at, f}};
+}
+
 typedef struct { _PyTraceRef recipe; _PyTraceRef v; int64_t ncase; } _PyTraceV_obj_ValueGetsetRead;
 static inline _PyTraceV_obj_ValueGetsetRead
 _PyTraceV_obj_ValueGetsetRead_from(const _PyTraceIns *ins, const _PyTraceRef *x)
@@ -4706,6 +4752,29 @@ static inline _PyTraceNode
 _PyTraceB_fb_PolyShape(_PyTraceRef fr, _PyTraceRef f, _PyTraceRef o, _PyTraceRef out_slot, int64_t ncase)
 {
     return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_fb_PolyShape, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {fr, f, o, out_slot}};
+}
+
+typedef struct { _PyTraceRef fr; _PyTraceRef f; _PyTraceRef o; _PyTraceRef out_slot; int64_t ncase; } _PyTraceV_fb_PolyInstance;
+static inline _PyTraceV_fb_PolyInstance
+_PyTraceV_fb_PolyInstance_from(const _PyTraceIns *ins, const _PyTraceRef *x)
+{
+    _PyTraceView_Check(ins, _PyTRACE_OP_fb_PolyInstance, 4, 4);
+    return (_PyTraceV_fb_PolyInstance){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyTraceV_fb_PolyInstance
+_PyTraceV_fb_PolyInstance_in(const _PyTraceIR *ir, const _PyTraceIns *ins)
+{
+    return _PyTraceV_fb_PolyInstance_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyTraceV_fb_PolyInstance
+_PyTraceV_fb_PolyInstance_of(const _PyTraceIR *ir, uint32_t k)
+{
+    return _PyTraceV_fb_PolyInstance_in(ir, &ir->ins[k]);
+}
+static inline _PyTraceNode
+_PyTraceB_fb_PolyInstance(_PyTraceRef fr, _PyTraceRef f, _PyTraceRef o, _PyTraceRef out_slot, int64_t ncase)
+{
+    return (_PyTraceNode){.ins = {.op = _PyTRACE_OP_fb_PolyInstance, .snap = _PyTRACE_NO_SNAP, .keeper = _PyTRACE_NO_REF, .imm = ncase, .nargs = 4}, .args = {fr, f, o, out_slot}};
 }
 
 typedef struct { _PyTraceRef r; } _PyTraceV_obj_ClassmethodFunction;

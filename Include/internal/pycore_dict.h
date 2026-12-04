@@ -19,6 +19,11 @@ extern "C" {
 PyAPI_FUNC(PyValue) _PyDict_TryGetFirstProbeValue(PyValueBorrow container,
                                                  PyValueBorrow key);
 
+// Same nonescaping lookup as _PyDict_TryGetFirstProbeValue, returning a
+// borrowed value (NULL on decline) so callers can duplicate only when needed.
+PyAPI_FUNC(PyValueBorrow) _PyDict_TryGetFastBorrow(PyValueBorrow container,
+                                                   PyValueBorrow key);
+
 // Delete an item from a dict if a predicate is true
 // Returns -1 on error, 1 if the item was deleted, 0 otherwise
 // Export for '_asyncio' shared extension
@@ -713,6 +718,14 @@ _Py_DECREF_BUILTINS(PyObject *op)
     }
 }
 #endif
+
+static inline bool
+_PyDict_HintedValuePresent(const PyDictObject *d,
+                           const PyDictUnicodeEntry *e, uint32_t i)
+{
+    PyValue v = d->ma_values != NULL ? d->ma_values->values[i] : e->me_value;
+    return !PyValue_IsNull(v);
+}
 
 /* frozendict */
 typedef struct {

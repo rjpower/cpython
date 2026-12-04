@@ -60,6 +60,7 @@ IR_JIT_DECL(SuperMethodExplicit_Observed, SuperMethodExplicit_Generic, "A B C D"
 IR_JIT_DECL(SpecialLookup_Generic, -, "A B C D", "next raise")
 IR_JIT_DECL(Call_Exact, Call_Generic, "A B C D", "enter miss")
 IR_JIT_DECL(Call_BoundExact, Call_Generic, "A B C D", "enter miss")
+IR_JIT_DECL(Call_PolyExact, Call_Generic, "A B C D", "enter miss")
 IR_JIT_DECL(Call_Init, Call_Generic, "A B C D", "enter miss raise")
 IR_JIT_DECL(Call_Generator, Call_Generic, "A B C D", "miss next raise")
 IR_JIT_DECL(Call_Observed, Call_Generic, "A B C D", "enter next raise redirect")

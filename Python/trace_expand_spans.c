@@ -5,6 +5,7 @@
  * a span's ops once per element, with the homes the word names. */
 
 #include "Python.h"
+#include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
 
 #if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
@@ -358,6 +359,414 @@ _PyTraceExpand_SpendArgs(compiler *c, const _PyTraceTplOp *op)
         }
     }
     return 0;
+}
+
+/* ---- Value-span gathering & residual helpers (P8A) -------------------- */
+
+/* Maximum number of elements gathered into a trace.Slot buffer */
+#define MAX_GATHER_SPAN 64
+
+/* Find a block in template t that takes 1 parameter (%z: O) and writes dst
+ * (_PyTRACE_TPL_HOME_WRITE), returning its block index and param value id. */
+static int
+find_publish_block(const _PyTraceTpl *t, int *param_out)
+{
+    if (t == NULL || !t->traceable) {
+        return -1;
+    }
+    for (int bi = 0; bi < t->nblocks; bi++) {
+        const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+        if (b->nparams != 1) {
+            continue;
+        }
+        for (int oi = 0; oi < b->nops; oi++) {
+            const _PyTraceTplOp *op = TPL_OP(t, b->ops + oi);
+            if (op->code == _PyTRACE_TPL_HOME_WRITE) {
+                *param_out = TPL_PARAM(t, b, 0);
+                return bi;
+            }
+        }
+    }
+    return -1;
+}
+
+/* Build a _PyTRACE_CONT_AT snapshot into cont_handler's ^Result/%z block
+ * capturing owned result z, and emit the finalizer-queue + disturbed-frame
+ * guards required after a Python-running call. */
+static int
+after_python_publish_cont(compiler *c, int cont_handler, _PyTraceRef z)
+{
+    const _PyTraceTpl *ct = template_of(cont_handler);
+    int param_v = -1;
+    int block = find_publish_block(ct, &param_v);
+    if (block < 0) {
+        return refuse(c, "no publish continuation block for handler %d", cont_handler);
+    }
+    uint16_t snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_AT, c->w.entry->word, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyTraceCont cont = {
+        .handler = (uint16_t)cont_handler,
+        .block = (uint16_t)block,
+        .op = 0,
+        .start = _PyTRACE_CONT_AT,
+        .ncase = 0,
+        .payload = _PyTRACE_NO_REF,
+        .out = _PyTRACE_NO_REF,
+    };
+    _PyTraceContValue cap = {(uint16_t)param_v, z};
+    if (_PyTraceIR_Continue(c->ir, snap, &cont, &cap, 1) < 0) {
+        return refuse(c, "no memory");
+    }
+    /* _PyFinalizerQueue_Pending() == 0 */
+    _PyTraceRef breaker = emit_node(
+        c, _PyTraceB_obj_LoadField(c->thread, _PyTRACE_NO_REF,
+                                   _PyTRACE_FIELD_Thread_eval_breaker, -1),
+        _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    uint8_t rep = c->ir->ins[breaker].rep;
+    _PyTraceRef bit = konst(c, rep, _PY_FINALIZERS_PENDING_BIT);
+    _PyTraceRef pending = emit_node(c, _PyTraceB_arith_And(breaker, bit), _PyTRACE_REP_NONE,
+                                    0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyTraceRef empty = emit_node(c, _PyTraceB_arith_Eq(pending, konst(c, rep, 0)),
+                                  _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    emit_guard(c, empty, snap);
+    if (failed(c)) {
+        return -1;
+    }
+    c->w.python = 1;
+    return _PyTraceState_AfterPython(c, snap);
+}
+
+/* Guard that no finalizers are pending at c->w.next (after publishing). */
+static int
+guard_no_pending_finalizers_at_next(compiler *c)
+{
+    _PyTraceRef breaker = emit_node(
+        c, _PyTraceB_obj_LoadField(c->thread, _PyTRACE_NO_REF,
+                                   _PyTRACE_FIELD_Thread_eval_breaker, -1),
+        _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    uint8_t rep = c->ir->ins[breaker].rep;
+    _PyTraceRef bit = konst(c, rep, _PY_FINALIZERS_PENDING_BIT);
+    _PyTraceRef pending = emit_node(c, _PyTraceB_arith_And(breaker, bit), _PyTRACE_REP_NONE,
+                                    0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    _PyTraceRef empty = emit_node(c, _PyTraceB_arith_Eq(pending, konst(c, rep, 0)),
+                                  _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_AT, c->w.next);
+    if (failed(c)) {
+        return -1;
+    }
+    emit_guard(c, empty, snap);
+    return failed(c) ? -1 : 0;
+}
+
+/* Gather a Span<O> into a trace.Slot buffer and invoke the matching builder
+ * (Build.List, Build.Map, Build.Set, BuildText.Join, BuildSlice.Generic). */
+int
+_PyTraceExpand_SpanBuild(compiler *c)
+{
+    int arm = c->w.entry->arm;
+    int row_op;
+    switch (arm) {
+        case ROP_HANDLER_Build_List:
+            row_op = _PyTRACE_OP_obj_SpanBuildList;
+            break;
+        case ROP_HANDLER_Build_Map:
+            row_op = _PyTRACE_OP_obj_SpanBuildMap;
+            break;
+        case ROP_HANDLER_Build_Set:
+            row_op = _PyTRACE_OP_obj_SpanBuildSet;
+            break;
+        case ROP_HANDLER_BuildText_Join:
+            row_op = _PyTRACE_OP_obj_SpanJoinText;
+            break;
+        case ROP_HANDLER_BuildSlice_Generic:
+            row_op = _PyTRACE_OP_obj_SpanBuildSlice;
+            break;
+        default:
+            return refuse(c, "unsupported span build arm %d", arm);
+    }
+    const _PyIRWord *head = &c->act.words[c->w.entry->word];
+    int dst = (int)IR_A(head[0]);
+    int n = (int)IR_B(head[0]);
+    if (n < 0 || n > MAX_GATHER_SPAN) {
+        return refuse(c, "a value span of %d items exceeds %d", n, MAX_GATHER_SPAN);
+    }
+    c->w.effect = c->w.published = c->w.python = c->w.npending = c->w.nwrote = 0;
+    _PyTraceRef vals_ptr;
+    if (n == 0) {
+        vals_ptr = konst(c, _PyTRACE_REP_PTR, 0);
+    }
+    else {
+        vals_ptr = emit_node(c, _PyTraceB_trace_Slot((uint16_t)(n * sizeof(PyValue))),
+                             _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF,
+                             _PyTRACE_NO_SNAP);
+        const _PyTraceFieldInfo *f = &_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values];
+        _PyTraceRef offset = konst(c, _PyTRACE_REP_I64, -(int64_t)f->offset);
+        _PyTraceRef base = emit_node(c, _PyTraceB_obj_AddressAt(vals_ptr, offset),
+                                     _PyTRACE_REP_PTR, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        if (failed(c)) {
+            return -1;
+        }
+        for (int i = 0; i < n; i++) {
+            int slot = _PyIR_SpanElement(head, arm, i);
+            _PyTraceRef r = take_slot(c, slot);
+            if (r == _PyTRACE_NO_REF) {
+                return -1;
+            }
+            emit_node(c, _PyTraceB_obj_InitField(base, _PyTRACE_NO_REF, r,
+                                                 _PyTRACE_FIELD_InlineValues_values, i),
+                      _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            pending_remove(c, r);
+            if (failed(c)) {
+                return -1;
+            }
+        }
+    }
+    _PyTraceRef old_dst = _PyTraceState_ReadSlot(c, dst, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    if (!uncounted(c, old_dst) && c->ir->ins[old_dst].own != _PyTRACE_OWN_OWNED) {
+        return refuse(c, "a write of a home the trace does not own");
+    }
+    _PyTraceRef args[2] = {vals_ptr, konst(c, _PyTRACE_REP_SIZE, (int64_t)n)};
+    if (failed(c) || _PyTraceState_BeforeCall(c, row_op, args, 2) < 0) {
+        return -1;
+    }
+    uint16_t err_snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_RAISE, c->w.entry->word, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyTraceRef z = emit(c, row_op, _PyTRACE_REP_NONE, _PyTRACE_OWN_OWNED,
+                         _PyTRACE_NO_REF, err_snap, 0, 0, args, 2);
+    if (failed(c)) {
+        return -1;
+    }
+    pending_add(c, z);
+    c->w.effect = 1;
+    if (reentry(row_op) == _PyTRACE_REENTRY_PYTHON) {
+        if (after_python_publish_cont(c, ROP_HANDLER_Build_Tuple, z) < 0) {
+            return -1;
+        }
+    }
+    pending_remove(c, z);
+    pending_add(c, old_dst);
+    _PyTraceState_SetHome(c, dst, z);
+    c->w.published = 1;
+    if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
+        return -1;
+    }
+    if (reentry(row_op) == _PyTRACE_REENTRY_DRAINS) {
+        if (guard_no_pending_finalizers_at_next(c) < 0) {
+            return -1;
+        }
+    }
+    return failed(c) ? -1 : 0;
+}
+
+/* Expand a residual CallEx, GetAttr, or GetItem word cleanly in a trace. */
+int
+_PyTraceExpand_ResidualOp(compiler *c)
+{
+    int arm = c->w.entry->arm;
+    int family = _PyRop_Arms[arm - ROP_FIRST_HANDLER].family;
+    const _PyIRWord *head = &c->act.words[c->w.entry->word];
+    _PyIRWord w0 = head[0];
+    int dst = (int)IR_A(w0);
+    c->w.effect = c->w.published = c->w.python = c->w.npending = c->w.nwrote = 0;
+
+    /* Guard C stack room before entering a residual call */
+    _PyTraceRef ok = emit_node(c, _PyTraceB_trace_CStackOk(), _PyTRACE_REP_BOOL, 0,
+                               _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
+        return -1;
+    }
+
+    int row_op, cont_handler;
+    _PyTraceRef args[4];
+    int nargs = 0;
+    if (family == ROP_FAMILY_CallEx) {
+        row_op = _PyTRACE_OP_call_NativeExDirect;
+        cont_handler = ROP_HANDLER_Call_BuiltinO;
+        _PyTraceRef fn_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
+        if (failed(c)) {
+            return -1;
+        }
+        args[0] = c->thread;
+        args[1] = c->act.frame;
+        args[2] = fn_v;
+        args[3] = konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)head);
+        nargs = 4;
+    }
+    else if (family == ROP_FAMILY_GetAttr) {
+        row_op = _PyTRACE_OP_call_ResidualGetAttr;
+        cont_handler = ROP_HANDLER_GetAttr_GetSet;
+        _PyTraceRef obj_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
+        if (failed(c)) {
+            return -1;
+        }
+        args[0] = c->act.frame;
+        args[1] = obj_v;
+        args[2] = konst(c, _PyTRACE_REP_PTR,
+                        (int64_t)(uintptr_t)_PyTrace_NameAt(c->act.code, IR_C(w0)));
+        args[3] = konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)head);
+        nargs = 4;
+    }
+    else if (family == ROP_FAMILY_GetItem) {
+        row_op = _PyTRACE_OP_call_ResidualGetItem;
+        cont_handler = ROP_HANDLER_GetItem_ListSlice;
+        _PyTraceRef obj_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
+        _PyTraceRef key_v = _PyTraceState_ReadSlot(c, (int)IR_C(w0), 0);
+        if (failed(c)) {
+            return -1;
+        }
+        args[0] = c->act.frame;
+        args[1] = obj_v;
+        args[2] = key_v;
+        args[3] = konst(c, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)head);
+        nargs = 4;
+    }
+    else {
+        return refuse(c, "unsupported residual family %d", family);
+    }
+    if (failed(c) || _PyTraceState_BeforeCall(c, row_op, args, nargs) < 0) {
+        return -1;
+    }
+    /* Refresh frame arg after BeforeCall materialized any virtual frames */
+    if (family == ROP_FAMILY_CallEx) {
+        args[1] = c->act.frame;
+    }
+    else {
+        args[0] = c->act.frame;
+    }
+    uint16_t err_snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_RAISE, c->w.entry->word, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyTraceRef z = emit(c, row_op, _PyTRACE_REP_NONE, _PyTRACE_OWN_OWNED,
+                         _PyTRACE_NO_REF, err_snap, 0, 0, args, nargs);
+    if (failed(c)) {
+        return -1;
+    }
+    pending_add(c, z);
+    c->w.effect = 1;
+    if (after_python_publish_cont(c, cont_handler, z) < 0) {
+        return -1;
+    }
+    /* Now undisturbed & no finalizers pending: publish {dst = z} and retire
+     * spent temporaries + old dst in trace SSA. */
+    _PyTraceRef to_close[_PyTRACE_MAX_ARGS * 4 + 3];
+    int nclose = 0;
+    _PyTraceRef old_dst = _PyTraceState_ReadSlot(c, dst, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    if (!uncounted(c, old_dst) && c->ir->ins[old_dst].own != _PyTRACE_OWN_OWNED) {
+        return refuse(c, "a write of a home the trace does not own");
+    }
+    pending_remove(c, z);
+    pending_add(c, old_dst);
+    _PyTraceState_SetHome(c, dst, z);
+    if (family == ROP_FAMILY_CallEx) {
+        int fn_slot = (int)IR_B(w0);
+        if (!(w0 & IR_F_LOCAL_B) && fn_slot != dst) {
+            _PyTraceRef fn_own = _PyTraceState_ReadSlot(c, fn_slot, 0);
+            if (failed(c)) {
+                return -1;
+            }
+            if (!uncounted(c, fn_own) && c->ir->ins[fn_own].own != _PyTRACE_OWN_OWNED) {
+                return refuse(c, "a take of a home the trace does not own");
+            }
+            pending_add(c, fn_own);
+            _PyTraceState_SetHome(c, fn_slot, konst(c, _PyTRACE_REP_WORD, 0));
+            to_close[nclose++] = fn_own;
+        }
+        int operands = _PyIR_CallSlotOperands(w0);
+        for (int w = 1, left = operands; left > 0; w++, left -= IR_OPERANDS_PER_WORD) {
+            _PyIRWord ops = head[w];
+            uint64_t homes = ops >> 16;
+            int count = Py_MIN(left, IR_OPERANDS_PER_WORD);
+            for (int k = 0; k < count; k++, homes >>= 12) {
+                int slot = (int)(homes & IR_FIELD_MAX);
+                if (slot == dst || (ops & (IR_F_LOCAL_A << k))) {
+                    continue;
+                }
+                if (nclose >= (int)Py_ARRAY_LENGTH(to_close) - 1) {
+                    return refuse(c, "too many temporaries in residual CallEx");
+                }
+                _PyTraceRef r = _PyTraceState_ReadSlot(c, slot, 0);
+                if (failed(c)) {
+                    return -1;
+                }
+                if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+                    return refuse(c, "a take of a home the trace does not own");
+                }
+                pending_add(c, r);
+                _PyTraceState_SetHome(c, slot, konst(c, _PyTRACE_REP_WORD, 0));
+                to_close[nclose++] = r;
+            }
+        }
+    }
+    else if (family == ROP_FAMILY_GetAttr) {
+        int obj_slot = (int)IR_B(w0);
+        if (!(w0 & IR_F_LOCAL_B) && obj_slot != dst) {
+            _PyTraceRef obj_own = _PyTraceState_ReadSlot(c, obj_slot, 0);
+            if (failed(c)) {
+                return -1;
+            }
+            if (!uncounted(c, obj_own) && c->ir->ins[obj_own].own != _PyTRACE_OWN_OWNED) {
+                return refuse(c, "a take of a home the trace does not own");
+            }
+            pending_add(c, obj_own);
+            _PyTraceState_SetHome(c, obj_slot, konst(c, _PyTRACE_REP_WORD, 0));
+            to_close[nclose++] = obj_own;
+        }
+    }
+    else if (family == ROP_FAMILY_GetItem) {
+        int obj_slot = (int)IR_B(w0);
+        int key_slot = (int)IR_C(w0);
+        if (!(w0 & IR_F_LOCAL_B) && obj_slot != dst) {
+            _PyTraceRef obj_own = _PyTraceState_ReadSlot(c, obj_slot, 0);
+            if (failed(c)) {
+                return -1;
+            }
+            if (!uncounted(c, obj_own) && c->ir->ins[obj_own].own != _PyTRACE_OWN_OWNED) {
+                return refuse(c, "a take of a home the trace does not own");
+            }
+            pending_add(c, obj_own);
+            _PyTraceState_SetHome(c, obj_slot, konst(c, _PyTRACE_REP_WORD, 0));
+            to_close[nclose++] = obj_own;
+        }
+        if (!(w0 & IR_F_LOCAL_C) && key_slot != dst && key_slot != obj_slot) {
+            _PyTraceRef key_own = _PyTraceState_ReadSlot(c, key_slot, 0);
+            if (failed(c)) {
+                return -1;
+            }
+            if (!uncounted(c, key_own) && c->ir->ins[key_own].own != _PyTRACE_OWN_OWNED) {
+                return refuse(c, "a take of a home the trace does not own");
+            }
+            pending_add(c, key_own);
+            _PyTraceState_SetHome(c, key_slot, konst(c, _PyTRACE_REP_WORD, 0));
+            to_close[nclose++] = key_own;
+        }
+    }
+    c->w.published = 1;
+    while (nclose > 0) {
+        if (_PyTraceExpand_CloseOwner(c, to_close[--nclose]) < 0) {
+            return -1;
+        }
+    }
+    if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
+        return -1;
+    }
+    return failed(c) ? -1 : 0;
 }
 
 #endif

@@ -101,6 +101,9 @@ typedef enum {
     _PyTRACE_OP_obj_ValueLookupSpecial,
     _PyTRACE_OP_fb_RecordCallTarget,
     _PyTRACE_OP_frame_PushHead,
+    _PyTRACE_OP_call_PolyProbe,
+    _PyTRACE_OP_call_PushPolyExact,
+    _PyTRACE_OP_call_PushPolyBoundExact,
     _PyTRACE_OP_own_ReleaseCallable,
     _PyTRACE_OP_call_PushInit,
     _PyTRACE_OP_call_NewGenerator,
@@ -170,6 +173,14 @@ typedef enum {
     _PyTRACE_OP_call_PyCallableEx,
     _PyTRACE_OP_call_NotPyCallableEx,
     _PyTRACE_OP_call_ClassifyEx,
+    _PyTRACE_OP_call_NativeExDirect,
+    _PyTRACE_OP_call_ResidualGetAttr,
+    _PyTRACE_OP_call_ResidualGetItem,
+    _PyTRACE_OP_obj_SpanBuildList,
+    _PyTRACE_OP_obj_SpanBuildMap,
+    _PyTRACE_OP_obj_SpanBuildSet,
+    _PyTRACE_OP_obj_SpanJoinText,
+    _PyTRACE_OP_obj_SpanBuildSlice,
     _PyTRACE_OP_obj_MakeCell,
     _PyTRACE_OP_obj_CellGet,
     _PyTRACE_OP_obj_CellSwap,
@@ -578,7 +589,7 @@ enum {
 /* The most operands, cases and test facts of any op, and the words of
  * a field bitset */
 #define _PyTRACE_MAX_ARGS 8
-#define _PyTRACE_MAX_CASES 22
+#define _PyTRACE_MAX_CASES 23
 #define _PyTRACE_MAX_TESTS 2
 #define _PyTRACE_MAX_REQUIRES 2
 #define _PyTRACE_MAX_ENSURES 3

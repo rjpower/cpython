@@ -283,6 +283,54 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
   cf.Exit %c
 }
 
+// Probe a Call.PolyExact site's 4-entry poly table for an exact Python
+// function or bound exact method, also checking self presence, no weakrefs,
+// and arena stack space.
+extern call.PolyProbe(%t: Thread, %f: Frame, %fn: B, a: Args, %fb: Fb<Call>)
+  cases(exact(%ce: Obj<Callee>), bound(%ce: Obj<Callee>), absent())
+  effects(reads)
+  feedback(read(entry))
+  c _PyRop_PolyProbe as case_index
+  evidence(
+    review: "P8A. ceval_call.c: _PyRop_PolyProbe, probes the site's 4-entry poly table for an"
+            "exact Python function or bound exact method, checking self presence, no weakrefs,"
+            "and arena stack space.",
+    contract: "Reads the callable, self operand, thread stack limit, and poly table. No memory,"
+              "no Python, no failure.");
+
+// Push an exact Python function frame using the Callee found by call.PolyProbe
+extern call.PushPolyExact(%t: Thread, %f: Frame, %func: O, a: Args, %ce: Obj<Callee>)
+  -> NewFrame
+  effects(reads(Callee.nslots, Callee.first, Callee.operands, Frame.depth),
+          writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
+                 Frame.globals, Frame.depth, Frame.previous, Frame.funcobj, Frame.locals,
+                 Frame.frame_obj))
+  spends(a)
+  c _PyRop_PushPolyExact as handle
+  evidence(
+    review: "P8A. ceval_call.c: _PyRop_PushPolyExact, same frame initialization as frame.PushExact"
+            "using the Callee returned by call.PolyProbe (whose nslots was already checked).",
+    contract: "Pushes the child frame on the thread datastack, steals the function owner, moves or"
+              "dups arguments, and initializes the frame head. No heap allocation, no Python, no failure.");
+
+// Push a bound exact Python method frame using the Callee found by call.PolyProbe
+extern call.PushPolyBoundExact(%t: Thread, %f: Frame, %fn: O, a: Args, %ce: Obj<Callee>)
+  -> NewFrame
+  effects(reads(Callee.nslots, Callee.first, Callee.operands, Method.func, Method.self,
+                Frame.depth),
+          writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
+                 Frame.globals, Frame.depth, Frame.previous, Frame.funcobj, Frame.locals,
+                 Frame.frame_obj),
+          releases(nodrain))
+  spends(a)
+  c _PyRop_PushPolyBoundExact as handle
+  evidence(
+    review: "P8A. ceval_call.c: _PyRop_PushPolyBoundExact, same frame initialization as"
+            "frame.PushBoundExact using the Callee returned by call.PolyProbe.",
+    contract: "Pushes the child frame, dups im_func and im_self from the bound method, closes"
+              "the method (checked to have no weakrefs by call.PolyProbe), and takes arguments."
+              "No heap allocation, no Python, no failure.");
+
 // The method operand, spent: a temporary's owner leaves its home and is
 // closed, a local keeps its binding and its count
 extern own.ReleaseCallable(%f: Frame, fn: Src, a: Args)
@@ -510,7 +558,7 @@ extern call.GeneratorFrame(%f: Frame)
 // Adaptation evidence (specialize.c): the call specializer in collecting
 // mode fills the site's entry and answers with the arm the call stands for
 extern call.Classify(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
-  cases(exact(), bound_exact(), init(), generator(), plan(), plan_generator(), bound_general(), type_1(), str_1(), tuple_1(), builtin_class(), builtin_o(), builtin_fast(), builtin_fast_keywords(), bound_1(), bound_2(), bound_method_2(), descriptor_o(), descriptor_fast(), descriptor_fast_keywords(), descriptor_noargs(), other())
+  cases(exact(), bound_exact(), poly_exact(), init(), generator(), plan(), plan_generator(), bound_general(), type_1(), str_1(), tuple_1(), builtin_class(), builtin_o(), builtin_fast(), builtin_fast_keywords(), bound_1(), bound_2(), bound_method_2(), descriptor_o(), descriptor_fast(), descriptor_fast_keywords(), descriptor_noargs(), other())
   effects(reads, writes(CallEntry.*, Type.version, HeapType.*, Function.version, Code.*), allocates(absorbed))
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyCall as case_index
@@ -836,6 +884,7 @@ macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
   call.Classify %site, %f, %fn_v, a ->
       exact ^Exact,
       bound_exact ^Bound,
+      poly_exact ^PolyExact,
       init ^Init,
       generator ^Generator,
       plan ^Planned,
@@ -862,6 +911,9 @@ macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
 ^Bound:
   %cb = fb.Candidate py.Call.BoundExact : Candidate<Call>
   fb.Install %site, %f, %cb -> cold changed ^Changed, same ^Run, blocked ^Run
+^PolyExact:
+  %cpe = fb.Candidate py.Call.PolyExact : Candidate<Call>
+  fb.Install %site, %f, %cpe -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Init:
   %ci = fb.Candidate py.Call.Init : Candidate<Call>
   fb.Install %site, %f, %ci -> cold changed ^Changed, same ^Run, blocked ^Run
@@ -1099,6 +1151,29 @@ arm py.Call.BoundExact split inlines in_place
   frame.Enter %c resume py.Call.Returned
 }
 
+// Up to 4 exact Python functions or bound exact methods at one call site:
+// probes the site's poly table and pushes the matching callee frame in-place.
+arm py.Call.PolyExact split in_place
+  effects(runs_python, reads, writes, releases, switches_frame)
+  feedback(read(entry))
+  exits(enter, miss)
+{
+^entry:
+  %fn_v = frame.Use fn : B
+  call.PolyProbe %thread, %frame, %fn_v, args, %fb ->
+      exact ^Exact,
+      bound ^Bound,
+      absent miss
+^Exact(%ce: Obj<Callee>):
+  %func = own.Take fn : O
+  %c = call.PushPolyExact %thread, %frame, %func, args, %ce : NewFrame
+  frame.Enter %c resume py.Call.Returned
+^Bound(%bce: Obj<Callee>):
+  %bfn = own.Take fn : O
+  %bc = call.PushPolyBoundExact %thread, %frame, %bfn, args, %bce : NewFrame
+  frame.Enter %bc resume py.Call.Returned
+}
+
 arm py.Call.Init split inlines in_place
   effects(runs_python, reads, writes, allocates, releases, raises, switches_frame)
   feedback(read(entry.type_version), read(entry.func_version), read(entry.callee))
@@ -1231,8 +1306,7 @@ arm py.Call.Observed split observes
   %esaved = own.RetireFailedHeld %frame, fn, %efo, args, %ee : Err
   cf.Raise py.Call.Failed, %esaved
 ^Run(%rfo: O):
-  %python_target_held = call.PythonTargetHeld %thread, %frame, %rfo, args : Bool
-  cf.Branch %python_target_held -> ^Python(%rfo), ^Native(%rfo)
+  call.PythonTargetHeld %thread, %frame, %rfo, args -> python ^Python(%rfo), native ^Native(%rfo)
 ^Python(%pfo: O):
   call.PushPythonHeld %thread, %frame, fn, %pfo, args -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
@@ -1500,10 +1574,10 @@ point py.MaterializeKwargs.Done(current, next_head, clear) keep() spent(local) d
 // the callable was read from
 
 extern call.PythonTargetHeld(%t: Thread, %f: Frame, %fo: O, a: Args)
-  -> Bool
+  cases(python(), native())
   effects(reads)
   borrows(fo)
-  c _PyRop_PythonTargetHeld as bool
+  c _PyRop_PythonTargetHeld as bool_cases
   evidence(
     review: "2A. ceval_call.h: _PyRop_PythonTarget on the held callable.",
     contract: "Reads the callable and the code; no memory, no failure.");
@@ -1619,9 +1693,9 @@ extern call.NativeObservedEx(%t: Thread, %f: Frame, %at: Site, %fo: O, %ko: O, %
 // MaterializeKwargs rows
 
 extern call.KwargsPending(%f: Frame)
-  -> Bool
+  cases(pending(), ready())
   effects(reads)
-  c _PyRop_KwargsPending as bool
+  c _PyRop_KwargsPending as bool_cases
   evidence(
     review: "2A. frame.c: frame->pending_kwargs is the local's slot.",
     contract: "A read of the frame; no memory, no failure.");
@@ -1642,8 +1716,7 @@ arm py.MaterializeKwargs.Pending split
   exits(next)
 {
 ^entry:
-  %kwargs_pending = call.KwargsPending %frame : Bool
-  cf.Branch %kwargs_pending -> ^Make, ^Done
+  call.KwargsPending %frame -> pending ^Make, ready ^Done
 ^Done:
   cf.Exit next
 ^Make:
@@ -2462,8 +2535,7 @@ arm py.CallKw.Observed split observes
   %esaved = own.RetireFailedHeld %frame, fn, %efo, args, %ee : Err
   cf.Raise py.CallKw.Failed, %esaved
 ^Run(%rfo: O):
-  %python_target_held = call.PythonTargetHeld %thread, %frame, %rfo, args : Bool
-  cf.Branch %python_target_held -> ^Python(%rfo), ^Native(%rfo)
+  call.PythonTargetHeld %thread, %frame, %rfo, args -> python ^Python(%rfo), native ^Native(%rfo)
 ^Python(%pfo: O):
   call.PushPythonHeld %thread, %frame, fn, %pfo, args -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
@@ -2572,8 +2644,9 @@ arm py.CallEx.Generic split
   %tsaved = own.RetireFailedHeldEx %frame, fn, %tfo, %tko, args, %te : Err
   cf.Raise py.CallEx.Failed, %tsaved
 ^Prepared(%tup: O, %pfo: O, %pko: O):
-  %python_target_held = call.PythonTargetHeld %thread, %frame, %pfo, args : Bool
-  cf.Branch %python_target_held -> ^Python(%tup, %pfo, %pko), ^Native(%tup, %pfo, %pko)
+  call.PythonTargetHeld %thread, %frame, %pfo, args ->
+      python ^Python(%tup, %pfo, %pko),
+      native ^Native(%tup, %pfo, %pko)
 ^Python(%ptup: O, %qfo: O, %qko: O):
   call.PushPythonEx %thread, %frame, fn, %qfo, %qko, %ptup, args, %fb ->
       entered ^Enter,
@@ -2626,8 +2699,9 @@ arm py.CallEx.Py split in_place
   %tsaved = own.RetireFailedHeldEx %frame, fn, %tfo, %tko, args, %te : Err
   cf.Raise py.CallEx.Failed, %tsaved
 ^Prepared(%tup: O, %pfo: O, %pko: O):
-  %python_target_held = call.PythonTargetHeld %thread, %frame, %pfo, args : Bool
-  cf.Branch %python_target_held -> ^Python(%tup, %pfo, %pko), ^Native(%tup, %pfo, %pko)
+  call.PythonTargetHeld %thread, %frame, %pfo, args ->
+      python ^Python(%tup, %pfo, %pko),
+      native ^Native(%tup, %pfo, %pko)
 ^Python(%ptup: O, %qfo: O, %qko: O):
   call.PushPythonEx %thread, %frame, fn, %qfo, %qko, %ptup, args, %fb ->
       entered ^Enter,
@@ -2681,8 +2755,9 @@ arm py.CallEx.NonPy split
   %tsaved = own.RetireFailedHeldEx %frame, fn, %tfo, %tko, args, %te : Err
   cf.Raise py.CallEx.Failed, %tsaved
 ^Prepared(%tup: O, %pfo: O, %pko: O):
-  %python_target_held = call.PythonTargetHeld %thread, %frame, %pfo, args : Bool
-  cf.Branch %python_target_held -> ^Python(%tup, %pfo, %pko), ^Native(%tup, %pfo, %pko)
+  call.PythonTargetHeld %thread, %frame, %pfo, args ->
+      python ^Python(%tup, %pfo, %pko),
+      native ^Native(%tup, %pfo, %pko)
 ^Python(%ptup: O, %qfo: O, %qko: O):
   call.PushPythonEx %thread, %frame, fn, %qfo, %qko, %ptup, args, %fb ->
       entered ^Enter,
@@ -2738,8 +2813,9 @@ arm py.CallEx.Observed split observes
   %esaved = own.RetireFailedHeldEx %frame, fn, %efo, %eko, args, %ee : Err
   cf.Raise py.CallEx.Failed, %esaved
 ^Run(%etup: O, %rfo: O, %rko: O):
-  %python_target_held = call.PythonTargetHeld %thread, %frame, %rfo, args : Bool
-  cf.Branch %python_target_held -> ^Python(%etup, %rfo, %rko), ^Native(%etup, %rfo, %rko)
+  call.PythonTargetHeld %thread, %frame, %rfo, args ->
+      python ^Python(%etup, %rfo, %rko),
+      native ^Native(%etup, %rfo, %rko)
 ^Python(%ptup: O, %qfo: O, %qko: O):
   call.PushPythonEx %thread, %frame, fn, %qfo, %qko, %ptup, args, %fb ->
       entered ^Enter,
@@ -2770,6 +2846,81 @@ arm py.CallEx.Observed split observes
 ^PollSwitched(%ps: Route):
   cf.Exit redirect(%ps)
 }
+
+// Trace-compiler helpers for residual CallEx, GetAttr, GetItem, and gathered
+// Span<O> builders (invoked from Python/trace_expand_spans.c & trace_reduce.c).
+
+extern call.NativeExDirect(%t: Thread, %f: Frame, %fn: B, a: Args)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, writes, allocates, raises, releases)
+  c _PyRop_CallNativeExDirect as value_or_null
+  evidence(
+    review: "P8A. ceval_call.c: _PyRop_CallNativeExDirect, runs StarTuple and CallNativeEx for a"
+            "residual CallEx in a compiled trace, retiring temporary operands on failure.",
+    contract: "Borrows fn and args; returns a new owner on success, or NULL with temporaries"
+              "retired and exception set on failure.");
+
+extern call.ResidualGetAttr(%f: Frame, %o: B, %n: Name, a: Args)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, writes, allocates, raises, releases)
+  c _PyRop_ResidualGetAttr as value_or_null
+  evidence(
+    review: "P8A. ceval_call.c: _PyRop_ResidualGetAttr, runs _PyValue_GetAttr for a residual"
+            "GetAttr in a compiled trace, retiring a temporary receiver on failure.",
+    contract: "Borrows o; returns a new owner on success, or NULL with temporary receiver"
+              "retired and exception set on failure.");
+
+extern call.ResidualGetItem(%f: Frame, %o: B, %k: B, a: Args)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, writes, allocates, raises, releases)
+  c _PyRop_ResidualGetItem as value_or_null
+  evidence(
+    review: "P8A. ceval_call.c: _PyRop_ResidualGetItem, runs _PyRop_Subscript for a residual"
+            "GetItem in a compiled trace, retiring temporary operands on failure.",
+    contract: "Borrows o and k; returns a new owner on success, or NULL with temporaries"
+              "retired and exception set on failure.");
+
+extern obj.SpanBuildList(%vals: Obj<Raw>, %n: Size)
+  cases(ok(%z: O), err(%e: Err))
+  effects(writes(GcLinks.*), allocates, raises, releases(nodrain))
+  ensures(ok.obj.IsExact(z, list))
+  c _PyRop_SpanBuildList as value_or_null
+  evidence(
+    review: "P8A. ceval_call.c: _PyRop_SpanBuildList -> _PyRop_BuildList on a gathered trace.Slot.",
+    contract: "Consumes all n owned items in vals on both outcomes; returns a new list or NULL.");
+
+extern obj.SpanBuildMap(%vals: Obj<Raw>, %n: Size)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, writes, allocates, raises, releases)
+  c _PyRop_SpanBuildMap as value_or_null
+  evidence(
+    review: "P8A. ceval_call.c: _PyRop_SpanBuildMap -> _PyRop_BuildMap on a gathered trace.Slot.",
+    contract: "Consumes all n owned items in vals on both outcomes; returns a new dict or NULL.");
+
+extern obj.SpanBuildSet(%vals: Obj<Raw>, %n: Size)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, writes, allocates, raises, releases)
+  c _PyRop_SpanBuildSet as value_or_null
+  evidence(
+    review: "P8A. ceval_call.c: _PyRop_SpanBuildSet -> _PyRop_BuildSet on a gathered trace.Slot.",
+    contract: "Consumes all n owned items in vals on both outcomes; returns a new set or NULL.");
+
+extern obj.SpanJoinText(%vals: Obj<Raw>, %n: Size)
+  cases(ok(%z: O), err(%e: Err))
+  effects(writes(Frame.slots), allocates, raises, releases(nodrain))
+  ensures(ok.obj.IsExact(z, str))
+  c _PyRop_SpanJoinText as value_or_null
+  evidence(
+    review: "P8A. ceval_call.c: _PyRop_SpanJoinText -> _PyRop_JoinText on a gathered trace.Slot.",
+    contract: "Consumes all n owned items in vals on both outcomes; returns a new str or NULL.");
+
+extern obj.SpanBuildSlice(%vals: Obj<Raw>, %n: Size)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, raises, releases(nodrain))
+  c _PyRop_SpanBuildSlice as value_or_null
+  evidence(
+    review: "P8A. ceval_call.c: _PyRop_SpanBuildSlice -> _PyRop_SliceFromParts on a gathered trace.Slot.",
+    contract: "Consumes all n owned items in vals on both outcomes; returns a new slice or NULL.");
 
 // 2C: async iteration, await, send, yield
 

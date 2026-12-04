@@ -2002,3 +2002,212 @@ _PyEval_Vector(PyThreadState *tstate, PyFunctionObject *func,
                                  argcount, kwnames);
     return _PyValue_THUNK_EXIT(result, BOX_SITE_CALL);
 }
+
+/* Probe a Call.PolyExact site's 4-entry poly table for an exact Python
+ * function (case 0) or bound exact Python method (case 1), returning 2 on
+ * miss.  Also verifies self presence, no weakrefs (for bound methods), and
+ * frame stack space so the caller can push the frame directly in-place. */
+PyAPI_FUNC(int)
+_PyRop_PolyProbe(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                 PyValueBorrow fn, const _PyIRWord *head,
+                 const _PyFbCall *fb, _PyFbCallee **out)
+{
+    if (!PyValue_IsObject(fn) || fb->h.poly == 0) {
+        return 2;
+    }
+    PyObject *obj = PyValue_AsKnownObjectBorrow(fn);
+    _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
+    if (Py_IS_TYPE(obj, &PyFunction_Type)) {
+        uint32_t ver = ((PyFunctionObject *)obj)->func_version;
+        if (ver == 0) {
+            return 2;
+        }
+        int self_slot = (head[0] & IR_F_NO_SELF) == 0;
+        int self_present = self_slot && !PyValue_IsNull(
+            _PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)]);
+        for (int i = 0; i < FB_POLY_SIZE; i++) {
+            if (FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]) == ROP_HANDLER_Call_Exact &&
+                poly->type_version[i] == ver)
+            {
+                _PyFbCallee *ce = &poly->payload[i].callee;
+                if (self_present != (int)ce->self_present ||
+                    !_PyThreadState_HasStackSpace(tstate, ce->nslots))
+                {
+                    return 2;
+                }
+                *out = ce;
+                return 0;
+            }
+        }
+        return 2;
+    }
+    if (Py_IS_TYPE(obj, &PyMethod_Type)) {
+        if (rop_call_self_state(frame, head)) {
+            return 2;
+        }
+        PyMethodObject *method = (PyMethodObject *)obj;
+        if (method->im_weakreflist != NULL ||
+            !Py_IS_TYPE(method->im_func, &PyFunction_Type))
+        {
+            return 2;
+        }
+        uint32_t ver = ((PyFunctionObject *)method->im_func)->func_version;
+        if (ver == 0) {
+            return 2;
+        }
+        for (int i = 0; i < FB_POLY_SIZE; i++) {
+            if (FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]) == ROP_HANDLER_Call_BoundExact &&
+                poly->type_version[i] == ver)
+            {
+                _PyFbCallee *ce = &poly->payload[i].callee;
+                if (!_PyThreadState_HasStackSpace(tstate, ce->nslots)) {
+                    return 2;
+                }
+                *out = ce;
+                return 1;
+            }
+        }
+        return 2;
+    }
+    return 2;
+}
+
+PyAPI_FUNC(_PyInterpreterFrame *)
+_PyRop_PushPolyExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                     PyValue func, const _PyIRWord *head,
+                     const _PyFbCallee *ce)
+{
+    _PyInterpreterFrame *c = _PyThreadState_PushFrameUnchecked(tstate, (int)ce->nslots);
+    c->previous = frame;
+    c->depth = frame->depth + 1;
+    c->f_funcobj = (PyFunctionObject *)_PyValue_ObjectOwnerSteal(func);
+    c->f_locals = NULL;
+    c->frame_obj = NULL;
+    _PyRop_TakeRange(frame, head, (int)ce->first, (int)ce->operands, &c->base[0]);
+    _PyRop_PushHead(c, ce);
+    return c;
+}
+
+PyAPI_FUNC(_PyInterpreterFrame *)
+_PyRop_PushPolyBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          PyValue fn,
+                          const _PyIRWord *head,
+                          const _PyFbCallee *ce)
+{
+    PyMethodObject *m = (PyMethodObject *)PyValue_AsKnownObjectBorrow(PyValue_Borrow(fn));
+    PyValue func = PyValue_DUP(PyValue_FromObjectBorrow(m->im_func));
+    PyValue receiver = PyValue_DUP(PyValue_Borrow(m->im_self));
+    _PyInterpreterFrame *c = _PyThreadState_PushFrameUnchecked(tstate, (int)ce->nslots);
+    c->previous = frame;
+    c->depth = frame->depth + 1;
+    c->f_funcobj = (PyFunctionObject *)PyValue_AsKnownObjectSteal(func);
+    c->f_locals = NULL;
+    c->frame_obj = NULL;
+    c->base[0] = receiver;
+    _PyValue_CheckHome(c->base[0]);
+    PyValue_CLOSE(fn);
+    _PyRop_TakeRange(frame, head, (int)ce->first, (int)ce->operands, &c->base[1]);
+    _PyRop_PushHead(c, ce);
+    return c;
+}
+
+/* Residual CALL_FUNCTION_EX helper for compiled traces: unpacks *args and **kwargs
+ * and runs _PyValue_Call; on error retires temporary operands before returning
+ * NULL so the trace can exit via _PyTRACE_SNAP_RAISE. */
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallNativeExDirect(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          PyValueBorrow fn, const _PyIRWord *head)
+{
+    PyValue fo = PyValue_DUP(fn);
+    PyValue ko = _PyRop_HoldKwargs(frame, head);
+    PyValue tup = _PyRop_StarTuple(tstate, frame, fn, head);
+    if (PyValue_IsNull(tup)) {
+        PyValue_XCLOSE(ko);
+        PyValue_XCLOSE(fo);
+        _PyEval_rop_call_retire_operands(frame, head);
+        return PyValue_NULL;
+    }
+    PyValue result = _PyRop_CallNativeEx(tstate, frame, fo, ko, tup, head);
+    if (PyValue_IsNull(result)) {
+        _PyEval_rop_call_retire_operands(frame, head);
+    }
+    return result;
+}
+
+/* Residual GetAttr helper for compiled traces (e.g. GetAttr.Property entering
+ * an uninlined callee): runs _PyValue_GetAttr and retires a temporary receiver
+ * on failure so the trace can exit via _PyTRACE_SNAP_RAISE. */
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_ResidualGetAttr(_PyInterpreterFrame *frame, PyValueBorrow obj,
+                       PyObject *name, const _PyIRWord *head)
+{
+    PyValue result = _PyValue_GetAttr(obj, name);
+    if (PyValue_IsNull(result)) {
+        _PyIRWord word = head[0];
+        if (!(word & IR_F_LOCAL_B)) {
+            PyObject *exc = PyErr_GetRaisedException();
+            PyValue owner = _PyFrame_TakeHome(frame, &_PyFrame_Slots(frame)[IR_B(word)]);
+            _PyValue_XCloseDraining(owner);
+            PyErr_SetRaisedException(exc);
+        }
+    }
+    return result;
+}
+
+/* Residual GetItem helper for compiled traces (e.g. GetItem.Getitem entering
+ * an uninlined callee): runs _PyRop_Subscript and retires temporary operands
+ * on failure so the trace can exit via _PyTRACE_SNAP_RAISE. */
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_ResidualGetItem(_PyInterpreterFrame *frame, PyValueBorrow obj,
+                       PyValueBorrow key, const _PyIRWord *head)
+{
+    PyValue result = _PyRop_Subscript(obj, key);
+    if (PyValue_IsNull(result)) {
+        _PyIRWord word = head[0];
+        PyObject *exc = PyErr_GetRaisedException();
+        PyValue k_own = PyValue_NULL, o_own = PyValue_NULL;
+        if (!(word & IR_F_LOCAL_C)) {
+            k_own = _PyFrame_TakeHome(frame, &_PyFrame_Slots(frame)[IR_C(word)]);
+        }
+        if (!(word & IR_F_LOCAL_B)) {
+            o_own = _PyFrame_TakeHome(frame, &_PyFrame_Slots(frame)[IR_B(word)]);
+        }
+        _PyValue_XCloseDraining(k_own);
+        _PyValue_XCloseDraining(o_own);
+        PyErr_SetRaisedException(exc);
+    }
+    return result;
+}
+
+/* Span<O> builders invoked from trace IR after gathering items into a
+ * trace.Slot buffer.  Each consumes all n owned items on both success and
+ * failure (matching ceval_leaves.c). */
+PyAPI_FUNC(PyValue)
+_PyRop_SpanBuildList(const void *vals, Py_ssize_t n)
+{
+    return _PyRop_BuildList((PyValue *)vals, n);
+}
+
+PyAPI_FUNC(PyValue)
+_PyRop_SpanBuildMap(void *vals, Py_ssize_t n)
+{
+    return _PyRop_BuildMap((PyValue *)vals, n);
+}
+
+PyAPI_FUNC(PyValue)
+_PyRop_SpanBuildSet(void *vals, Py_ssize_t n)
+{
+    return _PyRop_BuildSet((PyValue *)vals, n);
+}
+
+PyAPI_FUNC(PyValue)
+_PyRop_SpanJoinText(const void *vals, Py_ssize_t n)
+{
+    return _PyRop_JoinText((PyValue *)vals, n);
+}
+
+PyAPI_FUNC(PyValue)
+_PyRop_SpanBuildSlice(const void *vals, Py_ssize_t n)
+{
+    return _PyRop_SliceFromParts((PyValue *)vals, n);
+}

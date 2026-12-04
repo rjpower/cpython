@@ -332,11 +332,16 @@ extern int _PyBindPlan_ForCall(_PyBindPlan *plan, PyCodeObject *code,
  * the entry's index and non-owning payload, interpreted by handler[i]. */
 typedef struct {
     union {
-        const void *descr;
-        uint32_t shape_to;
-        uint32_t read_kind;         // scalar SHAPE-read capability, never a pointer
+        struct {
+            union {
+                const void *descr;
+                uint32_t shape_to;
+                uint32_t read_kind;         // scalar SHAPE-read capability, never a pointer
+            };
+            _PyValueGuarded class_value;
+        };
+        _PyFbCallee callee;
     };
-    _PyValueGuarded class_value;
 } _PyFbPayload;
 
 static_assert(sizeof(_PyFbPayload) == 16, "feedback payload size changed");
@@ -379,6 +384,42 @@ _PyFb_Clear(_PyFbBlock *block)
     block->poly = NULL;
     block->npoly = 0;
 }
+
+/* Call.PolyExact, residual call/attr/item helpers, and Span<O> builders
+ * (defined in Python/ceval_call.c). */
+struct _PyInterpreterFrame;
+PyAPI_FUNC(int) _PyRop_PolyProbe(PyThreadState *tstate,
+                                 struct _PyInterpreterFrame *frame,
+                                 PyValueBorrow fn, const uint64_t *head,
+                                 const _PyFbCall *fb,
+                                 _PyFbCallee **out);
+PyAPI_FUNC(struct _PyInterpreterFrame *) _PyRop_PushPolyExact(
+                                 PyThreadState *tstate,
+                                 struct _PyInterpreterFrame *frame,
+                                 PyValue func, const uint64_t *head,
+                                 const _PyFbCallee *ce);
+PyAPI_FUNC(struct _PyInterpreterFrame *) _PyRop_PushPolyBoundExact(
+                                 PyThreadState *tstate,
+                                 struct _PyInterpreterFrame *frame,
+                                 PyValue fn,
+                                 const uint64_t *head,
+                                 const _PyFbCallee *ce);
+PyAPI_FUNC(PyValue) _PyRop_CallNativeExDirect(PyThreadState *tstate,
+                                              struct _PyInterpreterFrame *frame,
+                                              PyValueBorrow fn,
+                                              const uint64_t *head);
+PyAPI_FUNC(PyValue) _PyRop_ResidualGetAttr(struct _PyInterpreterFrame *frame,
+                                           PyValueBorrow obj, PyObject *name,
+                                           const uint64_t *head);
+PyAPI_FUNC(PyValue) _PyRop_ResidualGetItem(struct _PyInterpreterFrame *frame,
+                                           PyValueBorrow obj,
+                                           PyValueBorrow key,
+                                           const uint64_t *head);
+PyAPI_FUNC(PyValue) _PyRop_SpanBuildList(const void *vals, Py_ssize_t n);
+PyAPI_FUNC(PyValue) _PyRop_SpanBuildMap(void *vals, Py_ssize_t n);
+PyAPI_FUNC(PyValue) _PyRop_SpanBuildSet(void *vals, Py_ssize_t n);
+PyAPI_FUNC(PyValue) _PyRop_SpanJoinText(const void *vals, Py_ssize_t n);
+PyAPI_FUNC(PyValue) _PyRop_SpanBuildSlice(const void *vals, Py_ssize_t n);
 
 #ifdef __cplusplus
 }

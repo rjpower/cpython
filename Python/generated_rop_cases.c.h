@@ -2294,10 +2294,12 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     int ret21;
     int adapt_before_use_call4_ci;
     int ret22;
-    int adapt_before_use_call4_cb;
+    int adapt_before_use_call4_cpe;
     int ret23;
+    int adapt_before_use_call4_cb;
+    int ret24;
     PyValueBorrow fn_call_native;
-    PyValue ret24;
+    PyValue ret25;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -2305,7 +2307,7 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    int ret25;
+    int ret26;
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
@@ -2388,10 +2390,12 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call4_Sample) {
     int ret21;
     int adapt_before_use_call4_ci;
     int ret22;
-    int adapt_before_use_call4_cb;
+    int adapt_before_use_call4_cpe;
     int ret23;
+    int adapt_before_use_call4_cb;
+    int ret24;
     PyValueBorrow fn_call_native;
-    PyValue ret24;
+    PyValue ret25;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -2399,7 +2403,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call4_Sample) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    int ret25;
+    int ret26;
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
@@ -2424,63 +2428,66 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call4_Sample) {
         goto rop_Call_Generic_adapt_before_use_call4_Bound;
     }
     if (ret2 == 2) {
-        goto rop_Call_Generic_adapt_before_use_call4_Init;
+        goto rop_Call_Generic_adapt_before_use_call4_PolyExact;
     }
     if (ret2 == 3) {
-        goto rop_Call_Generic_adapt_before_use_call4_Generator;
+        goto rop_Call_Generic_adapt_before_use_call4_Init;
     }
     if (ret2 == 4) {
-        goto rop_Call_Generic_adapt_before_use_call4_Planned;
+        goto rop_Call_Generic_adapt_before_use_call4_Generator;
     }
     if (ret2 == 5) {
-        goto rop_Call_Generic_adapt_before_use_call4_PlannedGenerator;
+        goto rop_Call_Generic_adapt_before_use_call4_Planned;
     }
     if (ret2 == 6) {
-        goto rop_Call_Generic_adapt_before_use_call4_BoundGeneral;
+        goto rop_Call_Generic_adapt_before_use_call4_PlannedGenerator;
     }
     if (ret2 == 7) {
-        goto rop_Call_Generic_adapt_before_use_call4_NType1;
+        goto rop_Call_Generic_adapt_before_use_call4_BoundGeneral;
     }
     if (ret2 == 8) {
-        goto rop_Call_Generic_adapt_before_use_call4_NStr1;
+        goto rop_Call_Generic_adapt_before_use_call4_NType1;
     }
     if (ret2 == 9) {
-        goto rop_Call_Generic_adapt_before_use_call4_NTuple1;
+        goto rop_Call_Generic_adapt_before_use_call4_NStr1;
     }
     if (ret2 == 10) {
-        goto rop_Call_Generic_adapt_before_use_call4_NBuiltinClass;
+        goto rop_Call_Generic_adapt_before_use_call4_NTuple1;
     }
     if (ret2 == 11) {
-        goto rop_Call_Generic_adapt_before_use_call4_NBuiltinO;
+        goto rop_Call_Generic_adapt_before_use_call4_NBuiltinClass;
     }
     if (ret2 == 12) {
-        goto rop_Call_Generic_adapt_before_use_call4_NBuiltinFast;
+        goto rop_Call_Generic_adapt_before_use_call4_NBuiltinO;
     }
     if (ret2 == 13) {
-        goto rop_Call_Generic_adapt_before_use_call4_NBuiltinFastKeywords;
+        goto rop_Call_Generic_adapt_before_use_call4_NBuiltinFast;
     }
     if (ret2 == 14) {
-        goto rop_Call_Generic_adapt_before_use_call4_NBound1;
+        goto rop_Call_Generic_adapt_before_use_call4_NBuiltinFastKeywords;
     }
     if (ret2 == 15) {
-        goto rop_Call_Generic_adapt_before_use_call4_NBound2;
+        goto rop_Call_Generic_adapt_before_use_call4_NBound1;
     }
     if (ret2 == 16) {
-        goto rop_Call_Generic_adapt_before_use_call4_NBoundMethod2;
+        goto rop_Call_Generic_adapt_before_use_call4_NBound2;
     }
     if (ret2 == 17) {
-        goto rop_Call_Generic_adapt_before_use_call4_NDescriptorO;
+        goto rop_Call_Generic_adapt_before_use_call4_NBoundMethod2;
     }
     if (ret2 == 18) {
-        goto rop_Call_Generic_adapt_before_use_call4_NDescriptorFast;
+        goto rop_Call_Generic_adapt_before_use_call4_NDescriptorO;
     }
     if (ret2 == 19) {
-        goto rop_Call_Generic_adapt_before_use_call4_NDescriptorFastKeywords;
+        goto rop_Call_Generic_adapt_before_use_call4_NDescriptorFast;
     }
     if (ret2 == 20) {
-        goto rop_Call_Generic_adapt_before_use_call4_NDescriptorNoargs;
+        goto rop_Call_Generic_adapt_before_use_call4_NDescriptorFastKeywords;
     }
     if (ret2 == 21) {
+        goto rop_Call_Generic_adapt_before_use_call4_NDescriptorNoargs;
+    }
+    if (ret2 == 22) {
         goto rop_Call_Generic_adapt_before_use_call4_Other;
     }
     adapt_before_use_call4_ce = ROP_HANDLER_Call_Exact;
@@ -2687,9 +2694,9 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call4_Sample) {
         goto rop_Call_Generic_adapt_before_use_call4_Run;
     }
     goto rop_Call_Generic_adapt_before_use_call4_Run;
-    rop_Call_Generic_adapt_before_use_call4_Bound:
-    adapt_before_use_call4_cb = ROP_HANDLER_Call_BoundExact;
-    ret23 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call4_cb));
+    rop_Call_Generic_adapt_before_use_call4_PolyExact:
+    adapt_before_use_call4_cpe = ROP_HANDLER_Call_PolyExact;
+    ret23 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call4_cpe));
     if (Py_UNLIKELY(ret23 > 0)) {
         goto rop_Call_Generic_adapt_before_use_call4_Changed;
     }
@@ -2697,14 +2704,24 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call4_Sample) {
         goto rop_Call_Generic_adapt_before_use_call4_Run;
     }
     goto rop_Call_Generic_adapt_before_use_call4_Run;
+    rop_Call_Generic_adapt_before_use_call4_Bound:
+    adapt_before_use_call4_cb = ROP_HANDLER_Call_BoundExact;
+    ret24 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbCall *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_call4_cb));
+    if (Py_UNLIKELY(ret24 > 0)) {
+        goto rop_Call_Generic_adapt_before_use_call4_Changed;
+    }
+    if (ret24 == 0) {
+        goto rop_Call_Generic_adapt_before_use_call4_Run;
+    }
+    goto rop_Call_Generic_adapt_before_use_call4_Run;
     rop_Call_Generic_Native:
     fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    ret24 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
+    ret25 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
     ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(PyValue_IsNull(ret24))) {
+    if (Py_UNLIKELY(PyValue_IsNull(ret25))) {
         goto rop_Call_Generic_NativeFailed;
     }
-    z = ret24;
+    z = ret25;
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_fn = IR_HOME_TAKE(home_fn, B, 0);
     }
@@ -2818,10 +2835,12 @@ IR_OUTLINED_FN(Cold_Call_Generic_NativeFailed) {
     int ret21;
     int adapt_before_use_call4_ci;
     int ret22;
-    int adapt_before_use_call4_cb;
+    int adapt_before_use_call4_cpe;
     int ret23;
+    int adapt_before_use_call4_cb;
+    int ret24;
     PyValueBorrow fn_call_native;
-    PyValue ret24;
+    PyValue ret25;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -2829,7 +2848,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_NativeFailed) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    int ret25;
+    int ret26;
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
@@ -2898,10 +2917,12 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
     int ret21;
     int adapt_before_use_call4_ci;
     int ret22;
-    int adapt_before_use_call4_cb;
+    int adapt_before_use_call4_cpe;
     int ret23;
+    int adapt_before_use_call4_cb;
+    int ret24;
     PyValueBorrow fn_call_native;
-    PyValue ret24;
+    PyValue ret25;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -2909,7 +2930,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
-    int ret25;
+    int ret26;
     _PyInterpreterFrame * c;
     PyValue z;
     bool polls;
@@ -2918,12 +2939,12 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
     rop_Call_Generic_Next:
     IR_OUTLINE_DISPATCH();
     rop_Call_Generic_events_pending1_Pending:
-    ret25 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
+    ret26 = _PyRop_Extern(0, "frame.EndPoll", _PyRop_EndPoll(tstate, frame, next_instr));
     ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(ret25 < 0)) {
+    if (Py_UNLIKELY(ret26 < 0)) {
         goto rop_Call_Generic_PollFailed;
     }
-    if (ret25 == 0) {
+    if (ret26 == 0) {
         goto rop_Call_Generic_Next;
     }
     IR_REDIRECT();
@@ -2990,10 +3011,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_events_pending1_Pending)
             int ret21;
             int adapt_before_use_call4_ci;
             int ret22;
-            int adapt_before_use_call4_cb;
+            int adapt_before_use_call4_cpe;
             int ret23;
+            int adapt_before_use_call4_cb;
+            int ret24;
             PyValueBorrow fn_call_native;
-            PyValue ret24;
+            PyValue ret25;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -3001,7 +3024,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_events_pending1_Pending)
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
-            int ret25;
+            int ret26;
             _PyInterpreterFrame * c;
             PyValue z;
             bool polls;
@@ -3024,12 +3047,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_events_pending1_Pending)
             IR_OUTLINE_GOTO(Cold_Call_Generic_adapt_before_use_call4_Sample);
             rop_Call_Generic_Native:
             fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            ret24 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
+            ret25 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
             ROP_LEAF_DRAIN();
-            if (Py_UNLIKELY(PyValue_IsNull(ret24))) {
+            if (Py_UNLIKELY(PyValue_IsNull(ret25))) {
                 goto rop_Call_Generic_NativeFailed;
             }
-            z = ret24;
+            z = ret25;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_fn = IR_HOME_TAKE(home_fn, B, 0);
             }
@@ -3572,7 +3595,6 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex3_Sample) {
     PyValue arg4;
     PyValue arg5;
     PyValue arg6;
-    bool python_target_held;
     PyValue arg7;
     PyValue arg8;
     PyValue arg9;
@@ -3632,24 +3654,21 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex3_Sample) {
     tup = arg4;
     pfo = arg5;
     pko = arg6;
-    python_target_held = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr));
-    if (python_target_held) {
+    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr))) {
         arg7 = tup;
         arg8 = pfo;
         arg9 = pko;
-        ptup = arg7;
-        qfo = arg8;
-        qko = arg9;
-        goto rop_CallEx_Generic_Python;
+        ntup = arg7;
+        nfo = arg8;
+        nko = arg9;
+        goto rop_CallEx_Generic_Native;
     }
     arg10 = tup;
     arg11 = pfo;
     arg12 = pko;
-    ntup = arg10;
-    nfo = arg11;
-    nko = arg12;
-    goto rop_CallEx_Generic_Native;
-    rop_CallEx_Generic_Python:
+    ptup = arg10;
+    qfo = arg11;
+    qko = arg12;
     ret13 = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret13 == NULL)) {
@@ -3778,7 +3797,6 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_TupleFailed) {
     PyValue arg4;
     PyValue arg5;
     PyValue arg6;
-    bool python_target_held;
     PyValue arg7;
     PyValue arg8;
     PyValue arg9;
@@ -3846,7 +3864,6 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_NativeFailed) {
     PyValue arg4;
     PyValue arg5;
     PyValue arg6;
-    bool python_target_held;
     PyValue arg7;
     PyValue arg8;
     PyValue arg9;
@@ -3910,7 +3927,6 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_events_pending1_Pending) {
     PyValue arg4;
     PyValue arg5;
     PyValue arg6;
-    bool python_target_held;
     PyValue arg7;
     PyValue arg8;
     PyValue arg9;
@@ -3986,7 +4002,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_events_pending1_Pending)
             PyValue arg4;
             PyValue arg5;
             PyValue arg6;
-            bool python_target_held;
             PyValue arg7;
             PyValue arg8;
             PyValue arg9;
@@ -4046,24 +4061,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_events_pending1_Pending)
             tup = arg4;
             pfo = arg5;
             pko = arg6;
-            python_target_held = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr));
-            if (python_target_held) {
+            if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr))) {
                 arg7 = tup;
                 arg8 = pfo;
                 arg9 = pko;
-                ptup = arg7;
-                qfo = arg8;
-                qko = arg9;
-                goto rop_CallEx_Generic_Python;
+                ntup = arg7;
+                nfo = arg8;
+                nko = arg9;
+                goto rop_CallEx_Generic_Native;
             }
             arg10 = tup;
             arg11 = pfo;
             arg12 = pko;
-            ntup = arg10;
-            nfo = arg11;
-            nko = arg12;
-            goto rop_CallEx_Generic_Native;
-            rop_CallEx_Generic_Python:
+            ptup = arg10;
+            qfo = arg11;
+            qko = arg12;
             ret13 = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret13 == NULL)) {
@@ -19849,6 +19861,57 @@ IR_OUTLINED_JIT_ENTRY(Cold_SpecialLookup_Generic_special_at_origin1_Failed)
             goto rop_Call_BoundExact_method_version2_rest;
         }
 
+        TARGET(Call_PolyExact) {
+            // Call.PolyExact (split)
+            int opcode = ROP_HANDLER_Call_PolyExact;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            IR_PUBLISH_IP_ENTRY();
+            next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+            INSTRUCTION_STATS(ROP_HANDLER_Call_PolyExact);
+            PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            _PyFbCallee * out1;
+            int ret2;
+            PyValue func;
+            _PyInterpreterFrame * c;
+            uint16_t enter_slot;
+            PyValue bfn;
+            _PyInterpreterFrame * bc;
+            _PyFbCallee * ce;
+            _PyFbCallee * bce;
+            uint16_t _;
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            IR_PUBLISH_IP();
+            ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PolyProbe", _PyRop_PolyProbe(tstate, frame, fn_v, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), &out1));
+            if (Py_UNLIKELY(ret2 == 2)) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
+            if (ret2 == 1) {
+                bce = out1;
+                goto rop_Call_PolyExact_Bound;
+            }
+            ce = out1;
+            func = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_fn, B, 0)) : IR_HOME_TAKE(home_fn, B, 0));
+            c = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PushPolyExact", _PyRop_PushPolyExact(tstate, frame, func, this_instr, ce));
+            enter_slot = (uint16_t)IR_A(ir_word);
+            ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
+            ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
+            ((PyThreadState *)(tstate))->current_frame = c;
+            _ = enter_slot;
+            ROP_ENTER(c);
+            rop_Call_PolyExact_Bound:
+            bfn = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_fn, B, 0)) : IR_HOME_TAKE(home_fn, B, 0));
+            bc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PushPolyBoundExact", _PyRop_PushPolyBoundExact(tstate, frame, bfn, this_instr, bce));
+            enter_slot = (uint16_t)IR_A(ir_word);
+            ((_PyInterpreterFrame *)(frame))->return_slot = enter_slot;
+            ((_PyInterpreterFrame *)(frame))->return_pc = next_instr;
+            ((PyThreadState *)(tstate))->current_frame = bc;
+            _ = enter_slot;
+            ROP_ENTER(bc);
+        }
+
         TARGET(Call_Init) {
             // Call.Init (split)
             int opcode = ROP_HANDLER_Call_Init;
@@ -20189,7 +20252,6 @@ IR_OUTLINED_FN(Cold_Call_Observed_EventFailed) {
     PyValue fo;
     PyValueBorrow fn_call_event;
     int ret1;
-    bool python_target_held;
     void * ret2;
     uint16_t enter_slot;
     PyValue ret3;
@@ -20233,7 +20295,6 @@ IR_OUTLINED_FN(Cold_Call_Observed_events_pending1_Pending) {
     PyValue fo;
     PyValueBorrow fn_call_event;
     int ret1;
-    bool python_target_held;
     void * ret2;
     uint16_t enter_slot;
     PyValue ret3;
@@ -20286,7 +20347,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_events_pending1_Pending)
             PyValue fo;
             PyValueBorrow fn_call_event;
             int ret1;
-            bool python_target_held;
             void * ret2;
             uint16_t enter_slot;
             PyValue ret3;
@@ -20317,14 +20377,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_events_pending1_Pending)
                 goto rop_Call_Observed_EventFailed;
             }
             rfo = fo;
-            python_target_held = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr));
-            if (python_target_held) {
-                pfo = rfo;
-                goto rop_Call_Observed_Python;
+            if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr))) {
+                nfo = rfo;
+                goto rop_Call_Observed_Native;
             }
-            nfo = rfo;
-            goto rop_Call_Observed_Native;
-            rop_Call_Observed_Python:
+            pfo = rfo;
             ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonHeld", _PyRop_PushPythonHeld(tstate, frame, home_fn, pfo, this_instr));
             if (Py_UNLIKELY(ret2 == NULL)) {
                 goto rop_Call_Observed_Failed;
@@ -20802,19 +20859,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_MaterializeKwargs_Pending);
-            bool kwargs_pending;
             PyValue ret1;
             PyValue old_local;
             PyValue *const home_local = &IR_SLOT(IR_A(ir_word));
             PyValue new_kwargs;
             PyValue z;
             IR_PUBLISH_IP();
-            kwargs_pending = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.KwargsPending", _PyRop_KwargsPending(frame));
-            if (kwargs_pending) {
-                goto rop_MaterializeKwargs_Pending_Make;
+            if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.KwargsPending", _PyRop_KwargsPending(frame))) {
+                IR_LOG_CASE(1);
+                goto rop_MaterializeKwargs_Pending_Done;
             }
-            goto rop_MaterializeKwargs_Pending_Done;
-            rop_MaterializeKwargs_Pending_Make:
+            IR_LOG_CASE(0);
             ret1 = _PyRop_Extern(_PyHonesty_PYTHON, "call.NewKwargs", _PyRop_NewKwargs(frame));
             if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
                 goto rop_MaterializeKwargs_Pending_AllocFailed1;
@@ -23911,7 +23966,6 @@ IR_OUTLINED_FN(Cold_CallKw_Observed_EventFailed) {
     PyValue fo;
     PyValueBorrow fn_call_event;
     int ret1;
-    bool python_target_held;
     void * ret2;
     uint16_t enter_slot;
     PyValue ret3;
@@ -23953,7 +24007,6 @@ IR_OUTLINED_FN(Cold_CallKw_Observed_events_pending1_Pending) {
     PyValue fo;
     PyValueBorrow fn_call_event;
     int ret1;
-    bool python_target_held;
     void * ret2;
     uint16_t enter_slot;
     PyValue ret3;
@@ -24004,7 +24057,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_events_pending1_Pending)
             PyValue fo;
             PyValueBorrow fn_call_event;
             int ret1;
-            bool python_target_held;
             void * ret2;
             uint16_t enter_slot;
             PyValue ret3;
@@ -24033,14 +24085,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_events_pending1_Pending)
                 goto rop_CallKw_Observed_EventFailed;
             }
             rfo = fo;
-            python_target_held = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr));
-            if (python_target_held) {
-                pfo = rfo;
-                goto rop_CallKw_Observed_Python;
+            if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr))) {
+                nfo = rfo;
+                goto rop_CallKw_Observed_Native;
             }
-            nfo = rfo;
-            goto rop_CallKw_Observed_Native;
-            rop_CallKw_Observed_Python:
+            pfo = rfo;
             ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.PushPythonHeld", _PyRop_PushPythonHeld(tstate, frame, home_fn, pfo, this_instr));
             if (Py_UNLIKELY(ret2 == NULL)) {
                 goto rop_CallKw_Observed_Failed;
@@ -24138,7 +24187,6 @@ IR_OUTLINED_FN(Cold_CallEx_Py_events_pending1_Pending) {
     PyValue arg4;
     PyValue arg5;
     PyValue arg6;
-    bool python_target_held;
     PyValue arg7;
     PyValue arg8;
     PyValue arg9;
@@ -24210,7 +24258,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             PyValue arg4;
             PyValue arg5;
             PyValue arg6;
-            bool python_target_held;
             PyValue arg7;
             PyValue arg8;
             PyValue arg9;
@@ -24266,24 +24313,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             tup = arg4;
             pfo = arg5;
             pko = arg6;
-            python_target_held = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr));
-            if (python_target_held) {
+            if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr))) {
                 arg7 = tup;
                 arg8 = pfo;
                 arg9 = pko;
-                ptup = arg7;
-                qfo = arg8;
-                qko = arg9;
-                goto rop_CallEx_Py_Python;
+                ntup = arg7;
+                nfo = arg8;
+                nko = arg9;
+                goto rop_CallEx_Py_Native;
             }
             arg10 = tup;
             arg11 = pfo;
             arg12 = pko;
-            ntup = arg10;
-            nfo = arg11;
-            nko = arg12;
-            goto rop_CallEx_Py_Native;
-            rop_CallEx_Py_Python:
+            ptup = arg10;
+            qfo = arg11;
+            qko = arg12;
             ret13 = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret13 == NULL)) {
@@ -24380,7 +24424,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             PyValue arg4;
             PyValue arg5;
             PyValue arg6;
-            bool python_target_held;
             PyValue arg7;
             PyValue arg8;
             PyValue arg9;
@@ -24436,24 +24479,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Py_events_pending1_Pending)
             tup = arg4;
             pfo = arg5;
             pko = arg6;
-            python_target_held = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr));
-            if (python_target_held) {
+            if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr))) {
                 arg7 = tup;
                 arg8 = pfo;
                 arg9 = pko;
-                ptup = arg7;
-                qfo = arg8;
-                qko = arg9;
-                goto rop_CallEx_NonPy_Python;
+                ntup = arg7;
+                nfo = arg8;
+                nko = arg9;
+                goto rop_CallEx_NonPy_Native;
             }
             arg10 = tup;
             arg11 = pfo;
             arg12 = pko;
-            ntup = arg10;
-            nfo = arg11;
-            nko = arg12;
-            goto rop_CallEx_NonPy_Native;
-            rop_CallEx_NonPy_Python:
+            ptup = arg10;
+            qfo = arg11;
+            qko = arg12;
             ret13 = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret13 == NULL)) {
@@ -24566,7 +24606,6 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_EventFailed) {
     PyValue arg10;
     PyValue arg11;
     PyValue arg12;
-    bool python_target_held;
     PyValue arg13;
     PyValue arg14;
     PyValue arg15;
@@ -24639,7 +24678,6 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_events_pending1_Pending) {
     PyValue arg10;
     PyValue arg11;
     PyValue arg12;
-    bool python_target_held;
     PyValue arg13;
     PyValue arg14;
     PyValue arg15;
@@ -24720,7 +24758,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_events_pending1_Pending)
             PyValue arg10;
             PyValue arg11;
             PyValue arg12;
-            bool python_target_held;
             PyValue arg13;
             PyValue arg14;
             PyValue arg15;
@@ -24791,24 +24828,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_events_pending1_Pending)
             etup = arg10;
             rfo = arg11;
             rko = arg12;
-            python_target_held = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr));
-            if (python_target_held) {
+            if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTargetHeld", _PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr))) {
                 arg13 = etup;
                 arg14 = rfo;
                 arg15 = rko;
-                ptup = arg13;
-                qfo = arg14;
-                qko = arg15;
-                goto rop_CallEx_Observed_Python;
+                ntup = arg13;
+                nfo = arg14;
+                nko = arg15;
+                goto rop_CallEx_Observed_Native;
             }
             arg16 = etup;
             arg17 = rfo;
             arg18 = rko;
-            ntup = arg16;
-            nfo = arg17;
-            nko = arg18;
-            goto rop_CallEx_Observed_Native;
-            rop_CallEx_Observed_Python:
+            ptup = arg16;
+            qfo = arg17;
+            qko = arg18;
             ret19 = _PyRop_Extern(0, "call.PushPythonEx", _PyRop_PushPythonEx(tstate, frame, home_fn, qfo, qko, ptup, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word)))));
             ROP_LEAF_DRAIN();
             if (Py_UNLIKELY(ret19 == NULL)) {

@@ -21,6 +21,37 @@
 
 #include "trace_build.h"
 
+/* Special block sentinels returned by _PyTraceReduce_EntryTemplate() and
+ * dispatched in _PyTraceReduce_Residual() (defined in trace_expand_spans.c). */
+#define SPAN_BUILD_BLOCK (-2)
+#define RESIDUAL_OP_BLOCK (-3)
+
+extern int _PyTraceExpand_SpanBuild(compiler *c);
+extern int _PyTraceExpand_ResidualOp(compiler *c);
+
+static int
+is_span_build_arm(int arm)
+{
+    switch (arm) {
+        case ROP_HANDLER_Build_List:
+        case ROP_HANDLER_Build_Map:
+        case ROP_HANDLER_Build_Set:
+        case ROP_HANDLER_BuildText_Join:
+        case ROP_HANDLER_BuildSlice_Generic:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int
+is_residual_op_family(int family)
+{
+    return family == ROP_FAMILY_CallEx ||
+           family == ROP_FAMILY_GetAttr ||
+           family == ROP_FAMILY_GetItem;
+}
+
 /* ---- Templates -------------------------------------------------------- */
 
 const char *
@@ -298,6 +329,14 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
         r = c->w.k + 1;
     }
     *block = 0;
+    if (r < 0 && is_span_build_arm(e->arm)) {
+        const _PyTraceTpl *own = template_of(e->arm);
+        if (own != NULL) {
+            c->w.tpl = own;
+            *block = SPAN_BUILD_BLOCK;
+            return own;
+        }
+    }
     int residual = 0;
     for (int i = 0; i < c->rd.plan->nresidual; i++) {
         residual |= c->rd.plan->residual[i] == c->w.k;
@@ -328,6 +367,25 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
     }
     *block = native;
     if (t == NULL) {
+        int family = _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].family;
+        if ((r >= 0 || family == ROP_FAMILY_CallEx) && is_residual_op_family(family)) {
+            const _PyTraceTpl *own = template_of(e->arm);
+            if (own != NULL) {
+                c->w.tpl = own;
+                if (r >= 0) {
+                    uint32_t next = e->word + _PyTraceExpand_WordLength(c);
+                    if (log->entries[r].word != next) {
+                        (void)refuse(c, "the caller goes on at w%u after the callee, not w%u",
+                                     (unsigned)log->entries[r].word, (unsigned)next);
+                        return NULL;
+                    }
+                    c->w.knext = r;
+                    c->w.next = next;
+                }
+                *block = RESIDUAL_OP_BLOCK;
+                return own;
+            }
+        }
         if (r >= 0) {
             (void)refuse(c, "a callee entered from py.%s, which has no residual form",
                          _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].name);
@@ -355,6 +413,12 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
 int
 _PyTraceReduce_Residual(compiler *c, int block)
 {
+    if (block == SPAN_BUILD_BLOCK) {
+        return _PyTraceExpand_SpanBuild(c);
+    }
+    if (block == RESIDUAL_OP_BLOCK) {
+        return _PyTraceExpand_ResidualOp(c);
+    }
     c->w.effect = c->w.python = 0;
     _PyTraceRef ok = emit_node(c, _PyTraceB_trace_CStackOk(), _PyTRACE_REP_BOOL, 0,
                                _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
@@ -404,23 +468,92 @@ _PyTraceReduce_PrepareWord(compiler *c)
          * describes the function the version guard admits, which a
          * respecialisation of the site changes */
         _PyTraceExpand_DecodeOperands(c);
+        uint32_t want_ver = log->codes[log->entries[c->w.knext].code].func_version;
+        if (c->w.entry->arm == ROP_HANDLER_GetItem_Getitem) {
+            /* GetItem.Getitem has no feedback entry: guard that the receiver's
+             * cached __getitem__ function has the version the log entered. */
+            int obj_slot = (int)IR_B(c->act.words[c->w.entry->word]);
+            _PyTraceRef obj_w = _PyTraceState_ReadSlot(c, obj_slot, 0);
+            if (failed(c) ||
+                _PyTraceExpand_KindGuard(c, obj_w, _PyTRACE_KIND_OBJECT,
+                                         c->w.entry->word) < 0) {
+                return -1;
+            }
+            _PyTraceRef obj_p = emit_node(c, _PyTraceB_val_AsObject(obj_w),
+                                          _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF,
+                                          _PyTRACE_NO_SNAP);
+            _PyTraceRef tp = emit_node(
+                c, _PyTraceB_obj_LoadField(obj_p, _PyTRACE_NO_REF,
+                                           _PyTRACE_FIELD_Object_type, 0),
+                _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            _PyTraceRef flags = emit_node(
+                c, _PyTraceB_obj_LoadField(tp, _PyTRACE_NO_REF,
+                                           _PyTRACE_FIELD_Type_flags, 0),
+                _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            if (failed(c)) {
+                return -1;
+            }
+            uint8_t frep = c->ir->ins[flags].rep;
+            _PyTraceRef heap_bit = emit_node(
+                c, _PyTraceB_arith_And(flags, konst(c, frep, Py_TPFLAGS_HEAPTYPE)),
+                _PyTRACE_REP_NONE, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            _PyTraceRef is_heap = emit_node(
+                c, _PyTraceB_arith_Ne(heap_bit, konst(c, frep, 0)),
+                _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            if (failed(c) || _PyTraceExpand_GuardWith(c, is_heap, 1, 0) < 0) {
+                return -1;
+            }
+            _PyTraceRef getitem = emit_node(
+                c, _PyTraceB_obj_LoadField(tp, _PyTRACE_NO_REF,
+                                           _PyTRACE_FIELD_HeapType_getitem, 0),
+                _PyTRACE_REP_PTR, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            _PyTraceRef cached = emit_node(
+                c, _PyTraceB_arith_Ne(getitem, konst(c, _PyTRACE_REP_PTR, 0)),
+                _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            if (failed(c) || _PyTraceExpand_GuardWith(c, cached, 1, 0) < 0) {
+                return -1;
+            }
+            _PyTraceRef ver = emit_node(
+                c, _PyTraceB_obj_LoadField(getitem, _PyTRACE_NO_REF,
+                                           _PyTRACE_FIELD_Function_version, 0),
+                _PyTRACE_REP_I64, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            _PyTraceRef same = emit_node(
+                c, _PyTraceB_arith_Eq(ver, konst(c, _PyTRACE_REP_I64, want_ver)),
+                _PyTRACE_REP_BOOL, _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+            if (failed(c) || _PyTraceExpand_GuardWith(c, same, 1, 0) < 0) {
+                return -1;
+            }
+            goto entry_checked;
+        }
         const _PyFbHeader *entry = _PyTraceExpand_FbEntry(c);
         if (entry == NULL) {
             return refuse(c, "an inlined call without its feedback entry");
         }
         /* A call's entry names the callee; a binary operator's, the left
-         * type's dunder */
-        int binary = _PyIR_FormatOf(c->w.entry->arm)->fb_kind == FB_BINARY;
-        uint32_t func_version = binary ? ((const _PyFbBinary *)entry)->func_version
-                                       : ((const _PyFbCall *)entry)->func_version;
-        int func_field = binary ? _PyTRACE_FIELD_BinaryEntry_func_version
-                                : _PyTRACE_FIELD_CallEntry_func_version;
+         * type's dunder; an attribute entry's, the property / __getattribute__ */
+        int fb_kind = _PyIR_FormatOf(c->w.entry->arm)->fb_kind;
+        uint32_t func_version;
+        int func_field;
+        if (fb_kind == FB_BINARY) {
+            func_version = ((const _PyFbBinary *)entry)->func_version;
+            func_field = _PyTRACE_FIELD_BinaryEntry_func_version;
+        }
+        else if (fb_kind == FB_ATTR) {
+            static_assert(offsetof(_PyFbAttr, func_version) == offsetof(_PyFbAttr, dict_version),
+                          "AttrEntry func_version shares keys_version offset");
+            func_version = ((const _PyFbAttr *)entry)->func_version;
+            func_field = _PyTRACE_FIELD_AttrEntry_keys_version;
+        }
+        else {
+            func_version = ((const _PyFbCall *)entry)->func_version;
+            func_field = _PyTRACE_FIELD_CallEntry_func_version;
+        }
         /* The words inlined are the function's the log entered, and the
          * word's guard admits the function the entry names: the two agree
          * (a site that saw two functions may have respecialised between
          * the recording and the compile).  An __init__ call's entry names
          * the class's cached __init__ */
-        if (log->codes[log->entries[c->w.knext].code].func_version != func_version) {
+        if (want_ver != func_version) {
             (void)refuse(c, "the call's entry names another function than the log entered");
             /* A retry runs this call residually (_PyTrace_CompileLog) */
             c->rd.refused_call = c->w.k;
@@ -499,6 +632,11 @@ uint16_t
 _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame, const _PyInstr *word,
                         _PyFbCall *entry)
 {
+    /* A polymorphic call site inlines the observed callee as Call.Exact or
+     * Call.BoundExact, just like Call.Generic. */
+    if (arm == ROP_HANDLER_Call_PolyExact) {
+        arm = ROP_HANDLER_Call_Generic;
+    }
     const _PyTraceTplLogged *first = NULL;
     for (int i = 0; i < _PyTRACE_TPL_NLOGGED && first == NULL; i++) {
         first = _PyTrace_TplLogged[i].generic == arm ? &_PyTrace_TplLogged[i] : NULL;

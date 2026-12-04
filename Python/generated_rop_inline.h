@@ -626,6 +626,12 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SuperLookupBuiltin
               "extern obj.SuperLookupBuiltinMethod: _PyRop_SuperLookupBuiltinMethod has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_LookupSpecial), PyValue (*)(PyValueBorrow, uint32_t, PyValue *)),
               "extern obj.ValueLookupSpecial: _PyRop_LookupSpecial has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PolyProbe), int (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *, const _PyFbCall *, _PyFbCallee * *)),
+              "extern call.PolyProbe: _PyRop_PolyProbe has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushPolyExact), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, const _PyIRWord *, const _PyFbCallee *)),
+              "extern call.PushPolyExact: _PyRop_PushPolyExact has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushPolyBoundExact), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValue, const _PyIRWord *, const _PyFbCallee *)),
+              "extern call.PushPolyBoundExact: _PyRop_PushPolyBoundExact has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PushInit), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
               "extern call.PushInit: _PyRop_PushInit has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NewGenerator), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *)),
@@ -744,6 +750,22 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PlanGenerator), Py
               "extern call.PlanGenerator: _PyRop_PlanGenerator has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifyCallEx), int (*)(_PyInstr *, _PyFbCall *, PyValueBorrow, const _PyIRWord *)),
               "extern call.ClassifyEx: _PyRop_ClassifyCallEx has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallNativeExDirect), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.NativeExDirect: _PyRop_CallNativeExDirect has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResidualGetAttr), PyValue (*)(_PyInterpreterFrame *, PyValueBorrow, PyObject *, const _PyIRWord *)),
+              "extern call.ResidualGetAttr: _PyRop_ResidualGetAttr has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResidualGetItem), PyValue (*)(_PyInterpreterFrame *, PyValueBorrow, PyValueBorrow, const _PyIRWord *)),
+              "extern call.ResidualGetItem: _PyRop_ResidualGetItem has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SpanBuildList), PyValue (*)(const void *, Py_ssize_t)),
+              "extern obj.SpanBuildList: _PyRop_SpanBuildList has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SpanBuildMap), PyValue (*)(void *, Py_ssize_t)),
+              "extern obj.SpanBuildMap: _PyRop_SpanBuildMap has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SpanBuildSet), PyValue (*)(void *, Py_ssize_t)),
+              "extern obj.SpanBuildSet: _PyRop_SpanBuildSet has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SpanJoinText), PyValue (*)(const void *, Py_ssize_t)),
+              "extern obj.SpanJoinText: _PyRop_SpanJoinText has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SpanBuildSlice), PyValue (*)(const void *, Py_ssize_t)),
+              "extern obj.SpanBuildSlice: _PyRop_SpanBuildSlice has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_MakeCell), PyValue (*)(PyValue)),
               "extern obj.MakeCell: _PyRop_MakeCell has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CellGet), bool (*)(PyValueBorrow, PyValue *)),

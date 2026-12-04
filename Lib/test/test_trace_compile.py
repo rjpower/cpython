@@ -124,6 +124,20 @@ def building(n):
         pair = [i, i]
     return pair
 
+class _MatchBox:
+    __match_args__ = ("x",)
+    def __init__(self, x):
+        self.x = x
+
+def pattern_matching(n):
+    box = _MatchBox(1)
+    found = 0
+    for i in range(n):
+        match box:
+            case _MatchBox(v):
+                found += v
+    return found
+
 def last_item(items):
     for x in items:
         pass
@@ -1523,24 +1537,22 @@ class TemplateTests(unittest.TestCase):
 
     def test_a_saved_local_compiles_past_its_word(self):
         # An inlined comprehension saves the local that its variable
-        # shadows (own.Evict).  The word compiles; the loop is refused at
-        # the comprehension's list, a span, which the compiler does not
-        # gather yet
+        # shadows (own.Evict).  Both SaveLocal.Take and the comprehension's
+        # Build.List span compile cleanly.
         out = probe("shadowing(20, [])")
         self.assertEqual(out["status"], "closed")
         self.assertEqual(out["result"], ([], 5))
         self.assertIn("SaveLocal.Take", [arm for _, arm in out["entries"]])
         self.assertNotIn("SaveLocal", out["why"])
-        self.assertIn("value span", out["why"])
+        self.assertIsNotNone(out["trace"])
 
     def test_the_managed_dictionary_pointer_has_a_lowering(self):
-        # AttrWrite.Instance reads obj.ManagedDict; its template stops at a
-        # case that the log does not settle, not at the view
+        # AttrWrite.Instance reads obj.ManagedDict and now settles cleanly.
         reason = template_info("AttrWrite.Instance")["reason"]
         self.assertNotIn("no trace lowering", reason)
 
     def test_untraceable_word_is_refused_with_its_reason(self):
-        out = probe("building(20)")
+        out = probe("pattern_matching(20)")
         self.assertEqual(out["status"], "closed")
         self.assertIsNone(out["trace"])
         self.assertIn("the arm is not traceable", out["why"])

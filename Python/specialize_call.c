@@ -224,8 +224,8 @@ specialize_keyword_binding(PyFunctionObject *func, _PyFbCall *fb,
  * __init__ is one, or a generator function that takes exactly these
  * arguments; every other callable is "other", which runs in
  * Call.Generic. */
-enum { CALL_CASE_EXACT, CALL_CASE_BOUND_EXACT, CALL_CASE_INIT,
-       CALL_CASE_GENERATOR, CALL_CASE_PLAN, CALL_CASE_PLAN_GENERATOR,
+enum { CALL_CASE_EXACT, CALL_CASE_BOUND_EXACT, CALL_CASE_POLY_EXACT,
+       CALL_CASE_INIT, CALL_CASE_GENERATOR, CALL_CASE_PLAN, CALL_CASE_PLAN_GENERATOR,
        CALL_CASE_BOUND_GENERAL,
        CALL_CASE_TYPE_1, CALL_CASE_STR_1, CALL_CASE_TUPLE_1,
        CALL_CASE_BUILTIN_CLASS, CALL_CASE_BUILTIN_O, CALL_CASE_BUILTIN_FAST,
@@ -509,15 +509,153 @@ _PyRop_RecordCallTargetChange(_PyFbCallTarget *seen, PyValueBorrow fn)
     FT_ATOMIC_STORE_UINT32_RELAXED(seen->count, count + (count != UINT32_MAX));
 }
 
+static inline bool
+call_poly_is_exact_handler(uint16_t handler)
+{
+    return handler == ROP_HANDLER_Call_Exact ||
+           handler == ROP_HANDLER_Call_BoundExact;
+}
+
+static _PyFbPoly *
+call_poly_alloc(_PyInstr *site, _PyFbHeader *h)
+{
+    _PyFbBlock *block = _PySpec_FbBlock(site);
+    uint32_t n = block->npoly;
+    if ((n & (n - 1)) == 0) {
+        size_t capacity = n ? 2 * (size_t)n : 1;
+        _PyFbPoly *poly = _PyMem_NoScanRealloc(block->poly, capacity * sizeof(_PyFbPoly));
+        if (poly == NULL) {
+            return NULL;
+        }
+        block->poly = poly;
+    }
+    memset(&block->poly[n], 0, sizeof(_PyFbPoly));
+    block->npoly = n + 1;
+    h->poly = (n + 1) * sizeof(_PyFbPoly);
+    return &block->poly[n];
+}
+
+static bool
+call_poly_upsert(_PyFbPoly *poly, uint32_t version, uint32_t tp_version,
+                 uint16_t handler, const _PyFbCallee *callee)
+{
+    for (int i = 0; i < FB_POLY_SIZE; i++) {
+        if (poly->handler[i] == handler && poly->type_version[i] == version) {
+            poly->aux[i] = tp_version;
+            poly->payload[i].callee = *callee;
+            return true;
+        }
+    }
+    for (int i = 0; i < FB_POLY_SIZE; i++) {
+        if (!call_poly_is_exact_handler(poly->handler[i])) {
+            poly->type_version[i] = version;
+            poly->aux[i] = tp_version;
+            poly->index[i] = 0;
+            poly->payload[i].callee = *callee;
+            FT_ATOMIC_STORE_UINT16_RELAXED(poly->handler[i], handler);
+            return true;
+        }
+    }
+    return false;
+}
+
+static int
+call_poly_count(const _PyFbPoly *poly)
+{
+    int count = 0;
+    for (int i = 0; i < FB_POLY_SIZE; i++) {
+        if (call_poly_is_exact_handler(poly->handler[i]) &&
+            poly->type_version[i] != 0)
+        {
+            count++;
+        }
+    }
+    return count;
+}
+
+/* Promote a monomorphic or polymorphic exact call site to Call.PolyExact
+ * (2..FB_POLY_SIZE distinct exact Python targets), or transition to FB_MEGA
+ * once a 5th distinct target is observed. */
+static int
+call_poly_promote(_PyInstr *site, _PyFbCall *fb, int cur_arm,
+                  uint32_t prev_ver, uint32_t prev_tp_ver,
+                  const _PyFbCallee *prev_callee, int result)
+{
+    if (fb->h.state == FB_MEGA) {
+        return result;
+    }
+    uint16_t new_handler = (result == CALL_CASE_EXACT)
+        ? ROP_HANDLER_Call_Exact : ROP_HANDLER_Call_BoundExact;
+    if (cur_arm == ROP_HANDLER_Call_Exact || cur_arm == ROP_HANDLER_Call_BoundExact) {
+        if (prev_ver == 0 || (fb->func_version == prev_ver && new_handler == cur_arm)) {
+            return result;
+        }
+        _PyFbPoly *poly = fb->h.poly != 0
+            ? _PyFb_PolyOf(_PySpec_FbBlock(site), &fb->h)
+            : call_poly_alloc(site, &fb->h);
+        if (poly == NULL) {
+            return result;
+        }
+        if (!call_poly_upsert(poly, prev_ver, prev_tp_ver,
+                              (uint16_t)cur_arm, prev_callee) ||
+            !call_poly_upsert(poly, fb->func_version, fb->callable_type_version,
+                              new_handler, &fb->callee))
+        {
+            fb->h.state = FB_MEGA;
+            if (fb->h.prior == ROP_HANDLER_Call_Exact) {
+                return CALL_CASE_EXACT;
+            }
+            if (fb->h.prior == ROP_HANDLER_Call_BoundExact) {
+                return CALL_CASE_BOUND_EXACT;
+            }
+            set_counter(&fb->h, initial_unreachable_backoff_counter());
+            (void)set_opcode(site, ROP_HANDLER_Call_Generic);
+            return CALL_CASE_OTHER;
+        }
+        if (call_poly_count(poly) >= 2) {
+            fb->h.state = FB_POLY;
+            return CALL_CASE_POLY_EXACT;
+        }
+        return result;
+    }
+    if (cur_arm == ROP_HANDLER_Call_PolyExact && fb->h.poly != 0) {
+        _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(site), &fb->h);
+        if (call_poly_upsert(poly, fb->func_version, fb->callable_type_version,
+                             new_handler, &fb->callee))
+        {
+            fb->h.state = FB_POLY;
+            return CALL_CASE_POLY_EXACT;
+        }
+        /* 5th distinct exact target: transition to megamorphic generic arm. */
+        fb->h.state = FB_MEGA;
+        if (fb->h.prior == ROP_HANDLER_Call_Exact) {
+            return CALL_CASE_EXACT;
+        }
+        if (fb->h.prior == ROP_HANDLER_Call_BoundExact) {
+            return CALL_CASE_BOUND_EXACT;
+        }
+        set_counter(&fb->h, initial_unreachable_backoff_counter());
+        (void)set_opcode(site, ROP_HANDLER_Call_Generic);
+        return CALL_CASE_OTHER;
+    }
+    if (fb->h.prior == ROP_HANDLER_Call_PolyExact) {
+        return CALL_CASE_POLY_EXACT;
+    }
+    return result;
+}
+
 int
 _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
                     const _PyIRWord *head)
 {
     assert(site == head);
-    (void)site;
     if (is_shared_entry(&fb->h) || !PyValue_IsObject(fn)) {
         return CALL_CASE_OTHER;
     }
+    int cur_arm = _PyIR_DeclaredArm(IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*site)));
+    uint32_t prev_ver = fb->func_version;
+    uint32_t prev_tp_ver = fb->callable_type_version;
+    _PyFbCallee prev_callee = fb->callee;
     memset(&fb->h + 1, 0, _PyFbCall_SPECIALISED_SIZE);
     _PyIRWord word = head[0];
     // The arguments the callee receives, a self that is present among them
@@ -531,7 +669,8 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         PyFunctionObject *func = (PyFunctionObject *)callable;
         if (call_classify_function(fb, func, nargs, false)) {
             call_record_operands(fb, nargs, self_slot, self_present);
-            return CALL_CASE_EXACT;
+            return call_poly_promote(site, fb, cur_arm, prev_ver, prev_tp_ver,
+                                     &prev_callee, CALL_CASE_EXACT);
         }
         if (call_classify_function(fb, func, nargs, true)) {
             call_record_operands(fb, nargs, self_slot, self_present);
@@ -565,7 +704,8 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         if (call_classify_function(fb, (PyFunctionObject *)func, nargs + 1, false)) {
             // The receiver leads; the operands follow the NULL self slot
             call_record_operands(fb, nargs, self_slot, 0);
-            return CALL_CASE_BOUND_EXACT;
+            return call_poly_promote(site, fb, cur_arm, prev_ver, prev_tp_ver,
+                                     &prev_callee, CALL_CASE_BOUND_EXACT);
         }
         return call_classify_bound_general(fb, (PyFunctionObject *)func)
             ? CALL_CASE_BOUND_GENERAL : CALL_CASE_OTHER;

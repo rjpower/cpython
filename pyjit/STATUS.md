@@ -2,11 +2,12 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `ac0ff88f14b`, 2026-12-03** (tag
-`pyjit-golden-20261203-modular96`; Wave 0 header/regcfg/specialize
-modularization). It fast-forwards from clean96 (`9ebeff21273`, tag
-`pyjit-golden-20261203-clean96`), frames96 (`62833e39b71`, tag
-`pyjit-golden-20261203-frames96`; round tj96, stage 2), and struct96
+**Selected: `pyjit/golden` at `f3f04ab8bab`, 2026-12-04** (tag
+`pyjit-golden-20261204-wave3a-clean`; Stage 3 Wave 3A + abstraction cleanup).
+It fast-forwards from wave3a (`42bb0119867`, tag `pyjit-golden-20261204-wave3a`),
+modular96 (`ac0ff88f14b`, tag `pyjit-golden-20261203-modular96`), clean96
+(`9ebeff21273`, tag `pyjit-golden-20261203-clean96`), frames96 (`62833e39b71`,
+tag `pyjit-golden-20261203-frames96`; round tj96, stage 2), and struct96
 (`412063ffe16`, tag `pyjit-golden-20261202-struct96`). Earlier goldens are
 tags (`pyjit-golden-*`).
 
@@ -54,11 +55,41 @@ What the runtime does:
     materialize outermost first only at declared escapes (`PYTHON`, `FRAME`,
     `DRAINS`) or exits, with hoisted room/depth guards and verifier
     invariants I1–I4.
+- **Stage 3 Wave 3A (dicts/shapes, polymorphic calls & spans) + abstraction cleanup:**
+  - Borrowed-hit `GetItem.Dict` (`_PyDict_TryGetFastBorrow`: non-reentering
+    exact `str` + inline `int` dict probe, combined & split, zero
+    `trace.Flush`/`obj.Subscript` on hit).
+  - `GetAttr.PolyInstance` multi-shape/multi-type specialization and settled
+    `AttrWrite.Instance` / `AttrWrite.Hint` trace lowering (9 + 3 → 0 refused).
+  - 4-way `Call.PolyExact` polymorphic exact/bound-method inline cache (with
+    proven-alternation promotion and inlined leaf helpers), settled
+    `MaterializeKwargs.Pending`, and residual trace support for `CallEx.*`,
+    `GetAttr.Property`, and `GetItem.Getitem`.
+  - First-class `Span<O>` trace-op lowering (`obj.BuildList`, `obj.BuildMap`,
+    `obj.BuildSet`, `obj.JoinText`, `obj.SliceFromParts` lowered directly in
+    `rop_trace_ops.py` with gathered `trace.Slot` buffers — zero shadow
+    externs, `PyDict_Type`/`PySet_Type` exactness preserved).
+  - Unified `_PyFbPoly` allocation and dead `tp_version_tag` pruning across
+    `PolyShape`, `PolyInstance`, `PolyMethod`, and `Call.PolyExact`, driven by
+    the `.rop` `poly` arm modifier (`_PyRop_Arms[].poly`), `binds_args`
+    metadata on `-> NewFrame` externs (`_PyTraceOpInfo.binds_args`),
+    `_PyThreadState_HasFrameSpace(tstate, nslots)`, and `elided_walk_stop()`
+    in `trace_verify.c`.
 - `PYTHON_TRACE` is on by default.
 
-The census over the 29 kernels: 136 loops close (up from 111 on struct96),
-91 compile and 45 are refused; call aborts are 0 (down from 183). Full
-suites pass on release, assert and clang with tracing on.
+The census over the 29 kernels: 137 loops close, **104 compile and 33 are
+refused** (up from 91 compiled / 45 refused on frames96/modular96); call aborts
+remain 0. Full 749-module suites pass on GCC release, GCC assert, and Clang
+release with `PYTHON_JIT=on`.
+
+Steady-state 29-kernel instruction counts (`f3f04ab8bab` / `66a149158fa`):
+- vs frozen `frames96` (`62833e39b71`): **-0.31% geomean** tracing off
+  (`0.9969x`), **-0.11% geomean** tracing on (`0.9989x`); led by
+  `deepcopy_memo` (-4.88%), `richards` (-3.77%), `deltablue` (-1.94% on),
+  `spectral_norm` (-0.85% on), `raytrace` (-0.52%), and
+  `xml_etree_{generate,process}` (-0.52%).
+- vs frozen `golden87` (`684a98eb30e`, JIT off): **0.9259x** tracing off and
+  **0.8121x** tracing on (derived ~0.71x upstream CPython).
 
 Readouts: loom artifacts `tj95-stage3-readout`, `tj96-stage1-readout`, and
 `tj96-stage2-readout`.
@@ -117,13 +148,14 @@ placement (relink with padding) before blaming code.
 
 ## Known gaps
 
-- Return aborts are the largest abort cause in the census (321 recordings).
-- Polymorphic call sites and exits inside inlined frames (`arm_exits` skips
-  `nframes > 1`) cause richards, deltablue and raytrace to thrash or fall
-  back to the baseline.
-- Top trace refusals in the Stage 2 census: `AttrWrite.Instance` unsettled
-  case edge (9 loops), loops inside inlined callees (8 loops), `Binary.Generic`
-  unadmitted facts (8 loops), and `Build.List` value spans (5 loops).
+- Return aborts are the largest abort cause in the census (377 recordings).
+- Exits inside inlined frames (`arm_exits` skips `nframes > 1`) and
+  polymorphic multi-target trace dispatch (`trace.Switch`) still cause
+  richards, deltablue and raytrace to miss tracing opportunities (Wave 3B `P8B`).
+- Top trace refusals in the Wave 3A census: `Binary.Generic` unadmitted facts
+  (10 loops), loops inside inlined callees (9 loops), `Build.Map` unowned
+  destination home (6 loops), `GetAttr.Generic` unadmitted facts (4 loops),
+  and `BranchTruth.Bool` edge mismatch (4 loops).
 - Pre-existing `PYTHON_TRACE=exits` side-trace refcount leak on
   `Call.DescriptorFast_TT` (backlog #803).
 - The ten rows with more than six arguments are callable, but no loop compiles
@@ -134,13 +166,15 @@ placement (relink with padding) before blaming code.
 
 ## Next steps
 
-**Stage 3** (paused for architectural planning): polymorphic receivers &
-megamorphic calls (`Call.PolyExact`, `trace.Switch`, side exits inside inlined
-frames, register-state trace linking), recordings that survive a return /
-stitching, dict/shape specialization gaps (`d["k"]` inline probing,
-`AttrWrite.Instance`/`Hint` diamond trace support), representation & ownership
-passes, and evaluating a flat CFG SSA mid-tier for loopless business-logic
-workloads.
+**Stage 3 Wave 3B** (next):
+- `P8B`: trace-level polymorphic dispatch (`trace.Switch`), side exits inside
+  inlined frames, and trace-to-trace register-state linking.
+- `R8`: trace representation & ownership passes (loop-carried int/float/dict
+  unboxing, `Build.Map` owned-dst fix, `Binary.Generic` / `GetAttr.Generic`
+  refusal cleanup).
+- Re-measure 29 kernels + 16-app held-out suite, then scope a Maglev/ZJIT-style
+  flat CFG SSA method compiler over `.rop` templates for loopless/polymorphic
+  business-logic workloads.
 
 Deferred by decision: F7 step 7 (`frame->resume` live code addresses),
 extension ports (until the API settles), and the interpreter's

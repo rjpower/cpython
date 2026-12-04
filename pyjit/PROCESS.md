@@ -35,10 +35,13 @@ goes to the user for review before work starts.
    set, the trace modes, `lower_all` and the instruction counts of the eight
    hot kernels, plus a short CPU-15 timed check of a few baseline-heavy
    kernels. A regression attributed to a later step does not block this one.
-5. **Join.** Full suites run only at joins, on every schedulable CPU, slowest
-   modules first: release, assert and clang, with the baseline on and tracing
-   on. Every run passes `--timeout` (release 1200 s, debug 3600 s). Debug builds
-   serve diagnosis and refleak runs.
+5. **Join.** Full suites run at joins on release, assert and clang, with the
+   baseline on and tracing on. Prefer distributing large-scale test suites and
+   multi-module unit sweeps across the cluster with `iris-forge`
+   (`--workers 32`, `--prebuilt-dir` or remote `--build-type clang`), falling
+   back to local `run-full.sh` on split CPUs if the cluster is unavailable.
+   Every run passes `--timeout` / `--test-timeout` (release/assert 1200 s,
+   debug 3600 s). Debug builds serve diagnosis and refleak runs.
 6. **Promotion.** The user selects the golden. `pyjit/golden` moves by
    fast-forward and a tag `pyjit-golden-DATE-NAME`.
 7. **Readout.** Each stage ends with a one-page readout (what landed, numbers,

@@ -2,10 +2,11 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `9ebeff21273`, 2026-12-03** (tag
-`pyjit-golden-20261203-clean96`; post-Stage-2 structural cleanup). It
-fast-forwards from frames96 (`62833e39b71`, tag
-`pyjit-golden-20261203-frames96`; round tj96, stage 2) and struct96
+**Selected: `pyjit/golden` at `ac0ff88f14b`, 2026-12-03** (tag
+`pyjit-golden-20261203-modular96`; Wave 0 header/regcfg/specialize
+modularization). It fast-forwards from clean96 (`9ebeff21273`, tag
+`pyjit-golden-20261203-clean96`), frames96 (`62833e39b71`, tag
+`pyjit-golden-20261203-frames96`; round tj96, stage 2), and struct96
 (`412063ffe16`, tag `pyjit-golden-20261202-struct96`). Earlier goldens are
 tags (`pyjit-golden-*`).
 
@@ -18,6 +19,10 @@ What the runtime does:
   time. Traces call externs directly under their own C signatures. Calls
   flush by re-entry class. Assert builds check each extern's declared
   effects at run time.
+- The register compiler (`regcfg`), specializer (`specialize`), and `.rop`
+  leaves (`Include/internal/pycore_rop_leaves.h`) are modularized into focused
+  translation units (`regcfg_{translate,rules,compact,verify}.c`,
+  `specialize_{attr,call}.c`), decoupling `trace_ir.c` from `ceval_shared.h`.
 - The trace compiler is modularized across `trace_reduce`, `trace_expand`
   (`trace_expand_calls`, `trace_expand_spans`), `trace_state`, `trace_carry`,
   `trace_loop`, and `trace_vframe`; the x86-64 backend is split into

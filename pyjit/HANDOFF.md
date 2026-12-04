@@ -13,10 +13,10 @@ last round's directory.
 | What | Where |
 | --- | --- |
 | Docs checkout (this one) | `/home/power/code/cpython/.worktrees/python-jit`, branch `weaver/python-jit`, directory `pyjit/` |
-| Runtime source, integration | `BASE/worktrees/tj95`, branch `pyjit/tj95`, at the golden `412063ffe16` |
-| Golden branch | `pyjit/golden`; tags `pyjit-golden-*`, latest `pyjit-golden-20261202-struct96` |
+| Runtime source, integration | `BASE/worktrees/tj95`, branch `pyjit/tj95`, at the golden `ac0ff88f14b` |
+| Golden branch | `pyjit/golden`; tags `pyjit-golden-*`, latest `pyjit-golden-20261203-modular96` |
 | Builds of the integration | `BASE/tj95-{release,assert,clang}` |
-| Frozen golden builds | `BASE/tj95hoist95g-release` (`1de3e678f2c`), `BASE/tj95see95g-release` (`40a050776ab`), `BASE/tj94-{release,assert,clang}` (`da295629781`; `mkbuild.sh` copies its builds from these) |
+| Frozen golden builds | `BASE/tj95f96g-release` (`62833e39b71`), `BASE/tj95s96g-release` (`412063ffe16`), `BASE/tj95hoist95g-release` (`1de3e678f2c`), `BASE/tj95see95g-release` (`40a050776ab`), `BASE/tj94-{release,assert,clang}` (`da295629781`; `mkbuild.sh` copies its builds from these) |
 | Timing control | `BASE/golden87-{release,assert,debug}` at `684a98eb30e`; never rebuild |
 | Library sysroot | `BASE/devlibs/root`; export `PKG_CONFIG_SYSROOT_DIR` to it for every `make` and `configure` |
 | Register families | `Python/register_ops/*.rop` in the runtime source |
@@ -38,7 +38,8 @@ edit the names.
 | `T/int/merge-check.sh LABEL [test modules]` | Merge check: release, assert and clang builds, smoke set, `lower_all`, magic-number guard, the named modules. Refuses a label already used. `CHECK_WT` and `CHECK_BUILDS` point it at a unit's worktree and builds. Output is `T/int/merge-LABEL/summary.txt` |
 | `E59/rir90/smoke.sh MODE` | The smoke set, run from a build directory |
 | `E59/rir90/lower_all.py` | Lowers every code object under the verifier |
-| `T/int/run-full.sh LABEL UNIT ROLE:MODE...` | Full suites, for example `release:on assert:always`. Slow modules go first (`E59/jit88/int/slow-first.txt`). Output is `T/int/full-LABEL/rc.txt` |
+| `T/int/run-full.sh LABEL UNIT ROLE:MODE...` | Local full suites, for example `release:on assert:always`. Slow modules go first (`E59/jit88/int/slow-first.txt`). Output is `T/int/full-LABEL/rc.txt`. Prefer `iris-forge` below for large-scale sweeps when the cluster is up |
+| `iris-forge --repo-root WT --workers 32 run ...` | Distributed test runner (`~/code/cpython-forge`) on Marin's Iris cluster (`cw-us-east-08a`, scavenger priority + S3 cache). Prefer for full suites and multi-module sweeps; for native remote builds pass `--build-type release|asserts|clang|clang-asserts --configure-flag --with-mimalloc --configure-flag --with-computed-gotos --configure-flag --with-shapes --env PYTHON_JIT=on --test-timeout 1200` (omit `--python-arg -B` if `test_pydoc` is included). `--prebuilt-dir` works for GCC builds (re-run any glibc/libffi host-vs-container extension mismatches locally). Fall back to `run-full.sh` on localhost if the cluster is unavailable |
 | `T/int/trace-census.py BUILD LABEL` | Which loops compile, which are refused and why |
 | `T/int/instr-loop.sh`, `T/int/join-counts*.sh` | Instruction counts per loop and the join's census |
 | `T/int/cpu15-tj95.sh LABEL BUILD "off on" 2` | CPU-15 timing of a build against golden87. Run through `pyjit/tools/timing/bench-run.sh`; it uses `pyjit/tools/timing/measure.py`, `E59/jit88/bench/measure_jit.py` and `E59/tj92/int/measure_trace.py` |

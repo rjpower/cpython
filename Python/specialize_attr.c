@@ -1094,6 +1094,14 @@ fb_normalize_instance_poly(_PyInstr *site, _PyFbAttr *fb, int arm)
         if (poly->handler[i] == ROP_HANDLER_GetAttr_PolyInstance) {
             continue;
         }
+#ifndef Py_GIL_DISABLED
+        if (poly->type_version[i] != 0 &&
+            poly->type_version[i] != fb->type_version &&
+            _PyType_LookupByVersion(poly->type_version[i]) == NULL)
+        {
+            continue;
+        }
+#endif
         if (arm == ROP_HANDLER_GetAttr_Instance &&
             poly->handler[i] == ROP_HANDLER_GetAttr_Shape &&
             poly->type_version[i] == fb->type_version &&
@@ -1245,6 +1253,13 @@ _PyAttr_PolyInstanceReady(_PyInstr *site, const _PyFbAttr *fb)
         {
             return false;
         }
+#ifndef Py_GIL_DISABLED
+        if (poly->type_version[i] != fb->type_version &&
+            _PyType_LookupByVersion(poly->type_version[i]) == NULL)
+        {
+            continue;
+        }
+#endif
         int found = -1;
         for (int j = 0; j < distinct; j++) {
             if (seen[j] == poly->type_version[i]) {

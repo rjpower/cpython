@@ -385,25 +385,9 @@ _PyFb_Clear(_PyFbBlock *block)
     block->npoly = 0;
 }
 
-/* Call.PolyExact, residual call/attr/item helpers, and Span<O> builders
+/* Residual call/attr/item helpers and Span<O> builders
  * (defined in Python/ceval_call.c). */
 struct _PyInterpreterFrame;
-PyAPI_FUNC(int) _PyRop_PolyProbe(PyThreadState *tstate,
-                                 struct _PyInterpreterFrame *frame,
-                                 PyValueBorrow fn, const uint64_t *head,
-                                 const _PyFbCall *fb,
-                                 _PyFbCallee **out);
-PyAPI_FUNC(struct _PyInterpreterFrame *) _PyRop_PushPolyExact(
-                                 PyThreadState *tstate,
-                                 struct _PyInterpreterFrame *frame,
-                                 PyValue func, const uint64_t *head,
-                                 const _PyFbCallee *ce);
-PyAPI_FUNC(struct _PyInterpreterFrame *) _PyRop_PushPolyBoundExact(
-                                 PyThreadState *tstate,
-                                 struct _PyInterpreterFrame *frame,
-                                 PyValue fn,
-                                 const uint64_t *head,
-                                 const _PyFbCallee *ce);
 PyAPI_FUNC(PyValue) _PyRop_CallNativeExDirect(PyThreadState *tstate,
                                               struct _PyInterpreterFrame *frame,
                                               PyValueBorrow fn,

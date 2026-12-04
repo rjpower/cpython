@@ -244,59 +244,8 @@ call_vector_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return result;
 }
 
-/* Move or count the first count (at most four) operands of fields, the twelve
- * bit slot fields of an operand word, and locals, its local bits, into dest:
- * a local is counted, a temporary moves out of its home. */
-static inline Py_ALWAYS_INLINE void
-call_take_fields(PyValue *slots, uint64_t fields, unsigned int locals,
-                 int count, PyValue *dest)
-{
-#define CALL_TAKE(K) \
-    if (count > (K)) { \
-        PyValue *home = &slots[(fields >> (12 * (K))) & IR_FIELD_MAX]; \
-        PyValue value = *home; \
-        if (locals & (1u << (K))) { \
-            value = PyValue_DUP(value); \
-        } \
-        else { \
-            *home = PyValue_NULL; \
-        } \
-        dest[K] = value; \
-    }
-    CALL_TAKE(0)
-    CALL_TAKE(1)
-    CALL_TAKE(2)
-    CALL_TAKE(3)
-#undef CALL_TAKE
-}
-
-Py_NO_INLINE void
-_PyEval_call_take_loop(PyValue *slots, const _PyIRWord *head, int first, int count,
-               PyValue *dest);
-
-static inline Py_ALWAYS_INLINE void
-call_take_operands(PyValue *slots, const _PyIRWord *head, int first, int count,
-                   PyValue *dest)
-{
-    if (!Py_UNLIKELY(first + count > IR_OPERANDS_PER_WORD)) {
-        _PyIRWord ops = head[1];
-        call_take_fields(slots, ops >> (16 + 12 * first),
-                         (unsigned int)(ops >> (9 + first)), count, dest);
-        return;
-    }
-    _PyEval_call_take_loop(slots, head, first, count, dest);
-}
-
-/* own.TakeRange of an Args operand (rop_cgen): the owners of operands
- * first .. first + count - 1 of the call at head move into dest, a
- * temporary out of its home and a local counted, as own.Take takes each,
- * read one operand word per IR_OPERANDS_PER_WORD operands. */
-static inline Py_ALWAYS_INLINE void
-_PyRop_TakeRange(_PyInterpreterFrame *frame, const _PyIRWord *head, int first, int count,
-                 PyValue *dest)
-{
-    call_take_operands(_PyFrame_Slots(frame), head, first, count, dest);
-}
+/* call_take_fields, _PyEval_call_take_loop, call_take_operands, and
+ * _PyRop_TakeRange live in Include/internal/pycore_rop_leaves.h. */
 
 /* The plain return, certified RETURN_VALUE_EMPTY: retire a thread frame whose
  * scratch is empty, so that only the code's locals can own values, as

@@ -779,6 +779,167 @@ _PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return !code_creates_generator((PyCodeObject *)func->func_code);
 }
 
+/* Probe a Call.PolyExact site's 4-entry poly table for an exact Python
+ * function (case 0) or bound exact Python method (case 1), returning 2 on
+ * miss.  Also verifies self presence, no weakrefs (for bound methods), and
+ * frame stack space so the caller can push the frame directly in-place. */
+static inline int
+_PyRop_PolyProbe(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                 PyValueBorrow fn, const _PyIRWord *head,
+                 const _PyFbCall *fb, _PyFbCallee **out)
+{
+    if (!PyValue_IsObject(fn) || fb->h.poly == 0) {
+        return 2;
+    }
+    PyObject *obj = PyValue_AsKnownObjectBorrow(fn);
+    _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
+    if (Py_IS_TYPE(obj, &PyFunction_Type)) {
+        uint32_t ver = ((PyFunctionObject *)obj)->func_version;
+        if (ver == 0) {
+            return 2;
+        }
+        int self_slot = (head[0] & IR_F_NO_SELF) == 0;
+        int self_present = self_slot && !PyValue_IsNull(
+            _PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)]);
+        for (int i = 0; i < FB_POLY_SIZE; i++) {
+            uint16_t h = FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]);
+            if (h == 0) {
+                break;
+            }
+            if (h == ROP_HANDLER_Call_Exact && poly->type_version[i] == ver) {
+                _PyFbCallee *ce = &poly->payload[i].callee;
+                if (self_present != (int)ce->self_present ||
+                    !_PyThreadState_HasStackSpace(tstate, ce->nslots))
+                {
+                    return 2;
+                }
+                *out = ce;
+                return 0;
+            }
+        }
+        return 2;
+    }
+    if (Py_IS_TYPE(obj, &PyMethod_Type)) {
+        if (rop_call_self_state(frame, head)) {
+            return 2;
+        }
+        PyMethodObject *method = (PyMethodObject *)obj;
+        if (method->im_weakreflist != NULL ||
+            !Py_IS_TYPE(method->im_func, &PyFunction_Type))
+        {
+            return 2;
+        }
+        uint32_t ver = ((PyFunctionObject *)method->im_func)->func_version;
+        if (ver == 0) {
+            return 2;
+        }
+        for (int i = 0; i < FB_POLY_SIZE; i++) {
+            uint16_t h = FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]);
+            if (h == 0) {
+                break;
+            }
+            if (h == ROP_HANDLER_Call_BoundExact && poly->type_version[i] == ver) {
+                _PyFbCallee *ce = &poly->payload[i].callee;
+                if (!_PyThreadState_HasStackSpace(tstate, ce->nslots)) {
+                    return 2;
+                }
+                *out = ce;
+                return 1;
+            }
+        }
+        return 2;
+    }
+    return 2;
+}
+
+/* Move or count the first count (at most four) operands of fields, the twelve
+ * bit slot fields of an operand word, and locals, its local bits, into dest:
+ * a local is counted, a temporary moves out of its home. */
+static inline Py_ALWAYS_INLINE void
+call_take_fields(PyValue *slots, uint64_t fields, unsigned int locals,
+                 int count, PyValue *dest)
+{
+#define CALL_TAKE(K) \
+    if (count > (K)) { \
+        PyValue *home = &slots[(fields >> (12 * (K))) & IR_FIELD_MAX]; \
+        PyValue value = *home; \
+        if (locals & (1u << (K))) { \
+            value = PyValue_DUP(value); \
+        } \
+        else { \
+            *home = PyValue_NULL; \
+        } \
+        dest[K] = value; \
+    }
+    CALL_TAKE(0)
+    CALL_TAKE(1)
+    CALL_TAKE(2)
+    CALL_TAKE(3)
+#undef CALL_TAKE
+}
+
+Py_NO_INLINE PyAPI_FUNC(void)
+_PyEval_call_take_loop(PyValue *slots, const _PyIRWord *head, int first, int count,
+                       PyValue *dest);
+
+static inline Py_ALWAYS_INLINE void
+call_take_operands(PyValue *slots, const _PyIRWord *head, int first, int count,
+                   PyValue *dest)
+{
+    if (!Py_UNLIKELY(first + count > IR_OPERANDS_PER_WORD)) {
+        _PyIRWord ops = head[1];
+        call_take_fields(slots, ops >> (16 + 12 * first),
+                         (unsigned int)(ops >> (9 + first)), count, dest);
+        return;
+    }
+    _PyEval_call_take_loop(slots, head, first, count, dest);
+}
+
+static inline Py_ALWAYS_INLINE void
+_PyRop_TakeRange(_PyInterpreterFrame *frame, const _PyIRWord *head, int first, int count,
+                 PyValue *dest)
+{
+    call_take_operands(_PyFrame_Slots(frame), head, first, count, dest);
+}
+
+static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
+_PyRop_PushPolyExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                     PyValue func, const _PyIRWord *head,
+                     const _PyFbCallee *ce)
+{
+    _PyInterpreterFrame *c = _PyThreadState_PushFrameUnchecked(tstate, (int)ce->nslots);
+    c->previous = frame;
+    c->depth = frame->depth + 1;
+    c->f_funcobj = (PyFunctionObject *)_PyValue_ObjectOwnerSteal(func);
+    c->f_locals = NULL;
+    c->frame_obj = NULL;
+    _PyRop_TakeRange(frame, head, (int)ce->first, (int)ce->operands, &c->base[0]);
+    _PyRop_PushHead(c, ce);
+    return c;
+}
+
+static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
+_PyRop_PushPolyBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          PyValue fn, const _PyIRWord *head,
+                          const _PyFbCallee *ce)
+{
+    PyMethodObject *m = (PyMethodObject *)PyValue_AsKnownObjectBorrow(PyValue_Borrow(fn));
+    PyValue func = PyValue_DUP(PyValue_FromObjectBorrow(m->im_func));
+    PyValue receiver = PyValue_DUP(PyValue_Borrow(m->im_self));
+    _PyInterpreterFrame *c = _PyThreadState_PushFrameUnchecked(tstate, (int)ce->nslots);
+    c->previous = frame;
+    c->depth = frame->depth + 1;
+    c->f_funcobj = (PyFunctionObject *)PyValue_AsKnownObjectSteal(func);
+    c->f_locals = NULL;
+    c->frame_obj = NULL;
+    c->base[0] = receiver;
+    _PyValue_CheckHome(c->base[0]);
+    PyValue_CLOSE(fn);
+    _PyRop_TakeRange(frame, head, (int)ce->first, (int)ce->operands, &c->base[1]);
+    _PyRop_PushHead(c, ce);
+    return c;
+}
+
 static inline Py_ALWAYS_INLINE bool
 _PyRop_PlanFits(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 PyValueBorrow fn, const _PyIRWord *head, const _PyFbCall *fb)

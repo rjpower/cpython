@@ -358,7 +358,9 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
     }
     // A poly arm reads the rows that its own nomination found: it adds none
     if (handler != ROP_HANDLER_GetAttr_PolyShape &&
-        handler != ROP_HANDLER_GetMethod_PolyMethod)
+        handler != ROP_HANDLER_GetAttr_PolyInstance &&
+        handler != ROP_HANDLER_GetMethod_PolyMethod &&
+        handler != ROP_HANDLER_Call_PolyExact)
     {
         _PySpec_FbRecord(instr, h, handler);
     }

@@ -536,6 +536,17 @@ call_poly_alloc(_PyInstr *site, _PyFbHeader *h)
 }
 
 static bool
+call_poly_contains(const _PyFbPoly *poly, uint32_t version, uint16_t handler)
+{
+    for (int i = 0; i < FB_POLY_SIZE; i++) {
+        if (poly->handler[i] == handler && poly->type_version[i] == version) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
 call_poly_upsert(_PyFbPoly *poly, uint32_t version, uint32_t tp_version,
                  uint16_t handler, const _PyFbCallee *callee)
 {
@@ -574,8 +585,8 @@ call_poly_count(const _PyFbPoly *poly)
 }
 
 /* Promote a monomorphic or polymorphic exact call site to Call.PolyExact
- * (2..FB_POLY_SIZE distinct exact Python targets), or transition to FB_MEGA
- * once a 5th distinct target is observed. */
+ * (2..FB_POLY_SIZE distinct exact Python targets) once alternation is proven,
+ * or transition to FB_MEGA once a 5th distinct target is observed. */
 static int
 call_poly_promote(_PyInstr *site, _PyFbCall *fb, int cur_arm,
                   uint32_t prev_ver, uint32_t prev_tp_ver,
@@ -596,6 +607,7 @@ call_poly_promote(_PyInstr *site, _PyFbCall *fb, int cur_arm,
         if (poly == NULL) {
             return result;
         }
+        bool bounced = call_poly_contains(poly, fb->func_version, new_handler);
         if (!call_poly_upsert(poly, prev_ver, prev_tp_ver,
                               (uint16_t)cur_arm, prev_callee) ||
             !call_poly_upsert(poly, fb->func_version, fb->callable_type_version,
@@ -612,7 +624,10 @@ call_poly_promote(_PyInstr *site, _PyFbCall *fb, int cur_arm,
             (void)set_opcode(site, ROP_HANDLER_Call_Generic);
             return CALL_CASE_OTHER;
         }
-        if (call_poly_count(poly) >= 2) {
+        int n = call_poly_count(poly);
+        /* Stay monomorphic on a one-time phase change (A -> B); promote once
+         * alternation is proven (A -> B -> A) or a 3rd target appears. */
+        if (n >= 3 || (n >= 2 && (bounced || new_handler == fb->h.prior))) {
             fb->h.state = FB_POLY;
             return CALL_CASE_POLY_EXACT;
         }

@@ -12,6 +12,7 @@
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include <stddef.h>               // offsetof()
 #include "pycore_structs.h"       // PyValue
 #include "pycore_typedefs.h"      // _PyInterpreterFrame
 

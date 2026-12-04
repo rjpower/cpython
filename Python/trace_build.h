@@ -5,12 +5,15 @@
    - Python/trace_reduce.c: what a logged word becomes: its template (an
      arm's, a generic arm's admitted candidate, a binding's body), and for
      a call, whether the trace inlines the callee or runs it residually;
-   - Python/trace_expand.c: the template walker, which expands a word's
-     template into trace instructions through the emitter, with the guards
-     for the edges the log did not take;
+   - Python/trace_expand.c, trace_expand_calls.c, trace_expand_spans.c:
+     the template walker, which expands a word's template into trace
+     instructions through the emitter, with the guards for the edges the
+     log did not take, plus calls/continuations and span operations;
    - Python/trace_state.c: the frame model: the trace's frames, their homes
      and dirty sets, snapshots, flushes, and the push, enter and retirement
      of inlined frames;
+   - Python/trace_vframe.c: virtual inlined frames, derivations and
+     escape-driven materialization;
    - Python/trace_carry.c: the carry analysis, what one iteration does to
      the root frame's homes;
    - Python/trace_loop.c: the log walker, the loop's entry, peel, header and
@@ -293,7 +296,7 @@ extern int _PyTraceVFrame_Cases(compiler *c, int op, _PyTraceRef *args, int n);
 /* Level d's Frame.depth: its nearest real level's plus the distance */
 extern _PyTraceRef _PyTraceVFrame_Depth(compiler *c, int d);
 
-/* ---- The template walker (trace_expand.c) ----------------------------- */
+/* ---- The template walker (trace_expand*.c) ---------------------------- */
 
 extern int _PyTraceExpand_From(compiler *c, int block);
 extern void _PyTraceExpand_DecodeOperands(compiler *c);
@@ -303,6 +306,38 @@ extern int _PyTraceExpand_GuardWith(compiler *c, _PyTraceRef cond, int want, int
 extern int _PyTraceExpand_KindGuard(compiler *c, _PyTraceRef r, int kind, uint32_t word);
 /* The close of owner r, with its snapshot at the word's continuation */
 extern int _PyTraceExpand_CloseOwner(compiler *c, _PyTraceRef r);
+
+/* Helpers shared with trace_expand_calls.c and trace_expand_spans.c */
+extern void _PyTraceExpand_AddRoot(compiler *c, _PyTraceRef r, int position);
+extern int _PyTraceExpand_RootOf(compiler *c, _PyTraceRef r);
+extern _PyTraceRef _PyTraceExpand_ArgRef(compiler *c, const _PyTraceTplArg *a, uint8_t rep);
+extern uint8_t _PyTraceExpand_OwnOf(compiler *c, int value, uint8_t rep, _PyTraceRef *keeper);
+extern int _PyTraceExpand_OpArgs(compiler *c, const _PyTraceTplOp *op, _PyTraceRef *args,
+                                 int64_t *imm);
+extern void _PyTraceExpand_Consume(compiler *c, const _PyTraceTplOp *op,
+                                   const _PyTraceRef *args, int nargs);
+
+/* Calls, continuations and row expansion (trace_expand_calls.c) */
+extern int _PyTraceExpand_SecondUnfollowed(compiler *c, int first, int n, int chosen);
+extern uint16_t _PyTraceExpand_ContSnapshot(compiler *c, int start, int block, int op, int ncase,
+                                            _PyTraceRef payload);
+extern int _PyTraceExpand_AfterCall(compiler *c, int row, int start, int block, int op, int ncase,
+                                    _PyTraceRef payload);
+extern int _PyTraceExpand_Require(compiler *c, int op, const _PyTraceRef *args, int n);
+extern int _PyTraceExpand_Witness(compiler *c, const _PyTraceTplOp *op, _PyTraceRef r);
+extern int _PyTraceExpand_Op(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_View(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_FbLoad(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_Recipe(compiler *c, const _PyTraceTplOp *op);
+
+/* Spans and call-operand takes (trace_expand_spans.c) */
+extern void _PyTraceExpand_BinderTookOperands(compiler *c);
+extern int _PyTraceExpand_TakeRange(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_PublishItems(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_MoveHomes(compiler *c, const _PyTraceTplOp *op, int copy);
+extern int _PyTraceExpand_TakeHomes(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_CloseItems(compiler *c);
+extern int _PyTraceExpand_SpendArgs(compiler *c, const _PyTraceTplOp *op);
 
 /* ---- The reducer (trace_reduce.c) ------------------------------------- */
 
@@ -513,6 +548,29 @@ static inline const _PyTraceOpInfo *
 test_of(int op)
 {
     return _PyTrace_Ops[op].ntests ? &_PyTrace_Ops[op] : NULL;
+}
+
+static inline int
+reentry(int op)
+{
+    return _PyTrace_Ops[op].reentry;
+}
+
+/* Whether a row is followed by after_call (DRAINS, PYTHON): the edges it
+ * does not follow, and what comes after it in the word, leave by
+ * continuations */
+static inline int
+python_row(int op)
+{
+    return reentry(op) >= _PyTRACE_REENTRY_DRAINS;
+}
+
+static inline int
+effectful(int op)
+{
+    return (_PyTrace_Ops[op].effects &
+            (_PyTRACE_EFFECT_writes | _PyTRACE_EFFECT_releases | _PyTRACE_EFFECT_runs_python |
+             _PyTRACE_EFFECT_polls | _PyTRACE_EFFECT_switches_frame)) != 0;
 }
 
 static inline void

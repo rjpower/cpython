@@ -934,9 +934,18 @@ _PyThreadState_SetDataStack(PyThreadState *tstate, PyObject **limit,
     assert(tstate->datastack_top < tstate->datastack_limit);
 }
 
+/* Whether the current datastack chunk has room for a frame with nslots slots
+ * (header plus slots).  Use this before _PyThreadState_PushFrameUnchecked(tstate, nslots)
+ * so callers never manually combine slot counts with FRAME_SPECIALS_SIZE. */
+static inline bool
+_PyThreadState_HasFrameSpace(PyThreadState *tstate, int nslots)
+{
+    return _PyThreadState_HasStackSpace(tstate, nslots + FRAME_SPECIALS_SIZE);
+}
+
 /* Push a frame header and nslots slots, the header onto the frame stack and
  * the slots onto the value stack.  Must be guarded by
- * _PyThreadState_HasStackSpace(), for nslots + FRAME_SPECIALS_SIZE. */
+ * _PyThreadState_HasFrameSpace(tstate, nslots). */
 static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
 _PyThreadState_PushFrameUnchecked(PyThreadState *tstate, int nslots)
 {

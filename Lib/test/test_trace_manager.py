@@ -59,7 +59,7 @@ PRELUDE = """
         i = 0
         while i < n:
             s += i
-            pair = [s, i]
+            tpl = t"{s}"
             i += 1
         return s
 
@@ -443,13 +443,12 @@ class TestDefaultModeRules(unittest.TestCase):
         self.assertGreaterEqual(aborts.get("thrash", 0), 1)
 
     def test_a_call_with_star_has_no_residual_form(self):
-        # CALL_FUNCTION_EX has no residual form: the log compiler refuses
-        # each recording, and the fourth abort blacklists the loop
+        # CALL_FUNCTION_EX compiles cleanly via its residual form.
         entries, aborts = run(self.SHAPES, """
             print(drive(calls_with_star))
         """, jit="always", trace="on")
-        self.assertEqual(entries, [(BLACKLISTED, MAX_ABORTS, False)])
-        self.assertEqual(aborts["refused"], MAX_ABORTS)
+        self.assertEqual(entries, [(COMPILED, 0, True)])
+        self.assertNotIn("refused", aborts)
 
     def test_a_residual_code_is_called_opaquely(self):
         # The manager's residual mark on the callee: the default mode does

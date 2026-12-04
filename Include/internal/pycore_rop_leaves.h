@@ -809,7 +809,7 @@ _PyRop_PolyProbe(PyThreadState *tstate, _PyInterpreterFrame *frame,
             if (h == ROP_HANDLER_Call_Exact && poly->type_version[i] == ver) {
                 _PyFbCallee *ce = &poly->payload[i].callee;
                 if (self_present != (int)ce->self_present ||
-                    !_PyThreadState_HasStackSpace(tstate, ce->nslots))
+                    !_PyThreadState_HasFrameSpace(tstate, ce->nslots))
                 {
                     return 2;
                 }
@@ -840,7 +840,7 @@ _PyRop_PolyProbe(PyThreadState *tstate, _PyInterpreterFrame *frame,
             }
             if (h == ROP_HANDLER_Call_BoundExact && poly->type_version[i] == ver) {
                 _PyFbCallee *ce = &poly->payload[i].callee;
-                if (!_PyThreadState_HasStackSpace(tstate, ce->nslots)) {
+                if (!_PyThreadState_HasFrameSpace(tstate, ce->nslots)) {
                     return 2;
                 }
                 *out = ce;

@@ -285,20 +285,20 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
 
 // Probe a Call.PolyExact site's 4-entry poly table for an exact Python
 // function or bound exact method, also checking self presence, no weakrefs,
-// and arena stack space.
+// and arena room.
 extern call.PolyProbe(%t: Thread, %f: Frame, %fn: B, a: Args, %fb: Fb<Call>)
   cases(exact(%ce: Obj<Callee>), bound(%ce: Obj<Callee>), absent())
   effects(reads)
   feedback(read(entry))
   c _PyRop_PolyProbe as case_index
   evidence(
-    review: "P8A. ceval_call.c: _PyRop_PolyProbe, probes the site's 4-entry poly table for an"
+    review: "P8A. pycore_rop_leaves.h: _PyRop_PolyProbe, probes the site's 4-entry poly table for an"
             "exact Python function or bound exact method, checking self presence, no weakrefs,"
-            "and arena stack space.",
-    contract: "Reads the callable, self operand, thread stack limit, and poly table. No memory,"
+            "and arena room.",
+    contract: "Reads the callable, self operand, thread arena limit, and poly table. No memory,"
               "no Python, no failure.");
 
-// Push an exact Python function frame using the Callee found by call.PolyProbe
+// Place an exact Python function frame using the Callee found by call.PolyProbe
 extern call.PushPolyExact(%t: Thread, %f: Frame, %func: O, a: Args, %ce: Obj<Callee>)
   -> NewFrame
   effects(reads(Callee.nslots, Callee.first, Callee.operands, Frame.depth),
@@ -308,12 +308,12 @@ extern call.PushPolyExact(%t: Thread, %f: Frame, %func: O, a: Args, %ce: Obj<Cal
   spends(a)
   c _PyRop_PushPolyExact as handle
   evidence(
-    review: "P8A. ceval_call.c: _PyRop_PushPolyExact, same frame initialization as frame.PushExact"
+    review: "P8A. pycore_rop_leaves.h: _PyRop_PushPolyExact, same frame initialization as frame.PushExact"
             "using the Callee returned by call.PolyProbe (whose nslots was already checked).",
-    contract: "Pushes the child frame on the thread datastack, steals the function owner, moves or"
+    contract: "Places the child frame on the thread arena, steals the function owner, moves or"
               "dups arguments, and initializes the frame head. No heap allocation, no Python, no failure.");
 
-// Push a bound exact Python method frame using the Callee found by call.PolyProbe
+// Place a bound exact Python method frame using the Callee found by call.PolyProbe
 extern call.PushPolyBoundExact(%t: Thread, %f: Frame, %fn: O, a: Args, %ce: Obj<Callee>)
   -> NewFrame
   effects(reads(Callee.nslots, Callee.first, Callee.operands, Method.func, Method.self,
@@ -325,9 +325,9 @@ extern call.PushPolyBoundExact(%t: Thread, %f: Frame, %fn: O, a: Args, %ce: Obj<
   spends(a)
   c _PyRop_PushPolyBoundExact as handle
   evidence(
-    review: "P8A. ceval_call.c: _PyRop_PushPolyBoundExact, same frame initialization as"
+    review: "P8A. pycore_rop_leaves.h: _PyRop_PushPolyBoundExact, same frame initialization as"
             "frame.PushBoundExact using the Callee returned by call.PolyProbe.",
-    contract: "Pushes the child frame, dups im_func and im_self from the bound method, closes"
+    contract: "Places the child frame, dups im_func and im_self from the bound method, closes"
               "the method (checked to have no weakrefs by call.PolyProbe), and takes arguments."
               "No heap allocation, no Python, no failure.");
 
@@ -1152,7 +1152,7 @@ arm py.Call.BoundExact split inlines in_place
 }
 
 // Up to 4 exact Python functions or bound exact methods at one call site:
-// probes the site's poly table and pushes the matching callee frame in-place.
+// probes the site's poly table and enters the matching callee frame in-place.
 arm py.Call.PolyExact split in_place
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback(read(entry))
@@ -2881,9 +2881,9 @@ extern call.ResidualGetItem(%f: Frame, %o: B, %k: B, a: Args)
               "retired and exception set on failure.");
 
 extern obj.SpanBuildList(%vals: Obj<Raw>, %n: Size)
-  cases(ok(%z: O), err(%e: Err))
-  effects(writes(GcLinks.*), allocates, raises, releases(nodrain))
-  ensures(ok.obj.IsExact(z, list))
+  -> O
+  effects(writes(GcLinks.*), allocates, releases(nodrain))
+  ensures(result.obj.IsExact(result, list))
   c _PyRop_SpanBuildList as value_or_null
   evidence(
     review: "P8A. ceval_call.c: _PyRop_SpanBuildList -> _PyRop_BuildList on a gathered trace.Slot.",
@@ -2915,8 +2915,8 @@ extern obj.SpanJoinText(%vals: Obj<Raw>, %n: Size)
     contract: "Consumes all n owned items in vals on both outcomes; returns a new str or NULL.");
 
 extern obj.SpanBuildSlice(%vals: Obj<Raw>, %n: Size)
-  cases(ok(%z: O), err(%e: Err))
-  effects(allocates, raises, releases(nodrain))
+  -> O
+  effects(allocates, releases(nodrain))
   c _PyRop_SpanBuildSlice as value_or_null
   evidence(
     review: "P8A. ceval_call.c: _PyRop_SpanBuildSlice -> _PyRop_SliceFromParts on a gathered trace.Slot.",

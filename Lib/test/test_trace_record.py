@@ -50,11 +50,21 @@ result = target(40)
 # list): the log compiler refuses each closed log, so the loop is recorded
 # four times
 REFUSED_LOOP = """
+class _RefusedBox:
+    __match_args__ = ("x",)
+    def __init__(self, x):
+        self.x = x
+
+_refused_box = _RefusedBox(1)
+
 def target(n):
     total = 0
+    box = _refused_box
     for i in range(n):
         total += i
-        pair = [total, i]
+        match box:
+            case _RefusedBox(_):
+                pass
     return total
 
 result = target(40)

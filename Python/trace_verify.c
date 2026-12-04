@@ -1139,6 +1139,18 @@ check_snapshot(pass_check *pc, uint32_t k)
  * through phis: for those before the loop and those in it, the first write
  * after the load that may reach it.  Each instruction is summarized once
  * for the whole trace. */
+/* An elided guard only re-reads loads reachable through pure ops,
+ * obj.LoadField, and own.Dup; it stops at phis and effectful calls
+ * (e.g. call.PushInit) whose results are already fixed SSA values. */
+static inline int
+elided_walk_stop(const _PyTraceIns *ins)
+{
+    return ins->op == _PyTRACE_OP_trace_Phi ||
+           (ins->op != _PyTRACE_OP_obj_LoadField &&
+            ins->op != _PyTRACE_OP_own_Dup &&
+            !_PyTrace_Ops[ins->op].pure);
+}
+
 static int
 summarize(pass_check *pc, _PyTraceRef cond)
 {
@@ -1153,12 +1165,12 @@ summarize(pass_check *pc, _PyTraceRef cond)
     while (n > 0) {
         _PyTraceRef x = pc->work[n - 1];
         const _PyTraceIns *ins = &ir->ins[x];
-        int phi = ins->op == _PyTRACE_OP_trace_Phi;
+        int stop = elided_walk_stop(ins);
         const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
         _PyTrace_Work.steps++;
         if (pc->summarized[x] == 0) {
             pc->summarized[x] = 1;
-            for (int i = 0; !phi && i < ins->nargs; i++) {
+            for (int i = 0; !stop && i < ins->nargs; i++) {
                 if (pc->summarized[args[i]] == 0 && push_work(pc, &n, args[i]) < 0) {
                     return -1;
                 }
@@ -1181,7 +1193,7 @@ summarize(pass_check *pc, _PyTraceRef cond)
                 post = w;
             }
         }
-        for (int i = 0; !phi && i < ins->nargs; i++) {
+        for (int i = 0; !stop && i < ins->nargs; i++) {
             pre = pc->dirty_pre[args[i]] < pre ? pc->dirty_pre[args[i]] : pre;
             post = pc->dirty_post[args[i]] < post ? pc->dirty_post[args[i]] : post;
         }
@@ -1234,7 +1246,7 @@ elided_reads(pass_check *pc, _PyTraceRef cond, uint32_t k)
                             _PyTrace_Fields[a.field].name, w);
             }
         }
-        if (ins->op == _PyTRACE_OP_trace_Phi) {
+        if (elided_walk_stop(ins)) {
             continue;
         }
         const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);

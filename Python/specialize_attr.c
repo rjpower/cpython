@@ -1089,6 +1089,21 @@ fb_normalize_instance_poly(_PyInstr *site, _PyFbAttr *fb, int arm)
         return;
     }
     _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(site), h);
+    bool has_other_live_type = false;
+    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
+        if (poly->handler[i] == ROP_HANDLER_GetAttr_PolyInstance) {
+            continue;
+        }
+        if (poly->type_version[i] != 0 && poly->type_version[i] != fb->type_version) {
+#ifndef Py_GIL_DISABLED
+            if (_PyType_LookupByVersion(poly->type_version[i]) == NULL) {
+                continue;
+            }
+#endif
+            has_other_live_type = true;
+            break;
+        }
+    }
     int dst = 0;
     for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
         if (poly->handler[i] == ROP_HANDLER_GetAttr_PolyInstance) {
@@ -1102,7 +1117,8 @@ fb_normalize_instance_poly(_PyInstr *site, _PyFbAttr *fb, int arm)
             continue;
         }
 #endif
-        if (arm == ROP_HANDLER_GetAttr_Instance &&
+        if (has_other_live_type &&
+            arm == ROP_HANDLER_GetAttr_Instance &&
             poly->handler[i] == ROP_HANDLER_GetAttr_Shape &&
             poly->type_version[i] == fb->type_version &&
             poly->index[i] == fb->index)
@@ -1111,7 +1127,8 @@ fb_normalize_instance_poly(_PyInstr *site, _PyFbAttr *fb, int arm)
             poly->aux[i] = 0;
             poly->payload[i].read_kind = 0;
         }
-        else if (arm == ROP_HANDLER_AttrWrite_Instance &&
+        else if (has_other_live_type &&
+                 arm == ROP_HANDLER_AttrWrite_Instance &&
                  (poly->handler[i] == ROP_HANDLER_AttrWrite_Shape ||
                   poly->handler[i] == ROP_HANDLER_AttrWrite_ShapeAdd) &&
                  poly->type_version[i] == fb->type_version &&

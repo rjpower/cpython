@@ -171,18 +171,6 @@ call_publish(_PyInterpreterFrame *frame, const _PyIRWord *head, _PyIRWord word,
     return displaced;
 }
 
-/* Copy N operands of the call at HEAD, from operand FIRST on, to ARGS.  They
- * are all in the first operand word (FIRST + N is at most
- * IR_OPERANDS_PER_WORD), which is read once. */
-#define CALL_NATIVE_GATHER(HEAD, SLOTS, FIRST, N, ARGS) \
-    do { \
-        uint64_t fields_ = (HEAD)[1] >> (16 + 12 * (FIRST)); \
-        for (int i_ = 0; i_ < (N); i_++) { \
-            (ARGS)[i_] = (SLOTS)[fields_ & IR_FIELD_MAX]; \
-            fields_ >>= 12; \
-        } \
-    } while (0)
-
 /* The same for any count, across the operand words after head: from operand
  * FIRST on, N operands, four to a word. */
 static inline Py_ALWAYS_INLINE void
@@ -256,118 +244,6 @@ call_vector_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return result;
 }
 
-Py_NO_INLINE PyValue
-_PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
-            const _PyIRWord *head, PyValueBorrow callable);
-
-/* The native call of a specialized handler: the callee reads operands first
- * to the end of the call's operand list, copied to a C array that the callee
- * borrows for the call.  The copy is made before the callee runs, so the
- * callee sees the operands as they stood at entry (the old value of a local
- * that the callee rebinds through its frame's proxy is parked on the frame
- * object, and a temporary cannot change).  The handler
- * publishes the result and releases the temporaries, as after _PyEval_call_vector().
- *
- * A callee written against the value API (METH_VALUE) is called through its
- * value entry; an object-API callee through the object vectorcall of the
- * function or descriptor, which boxes the inline words, as the dispatcher of
- * _PyValue_VectorcallTstate() does.  The handler's guard checked the call
- * flags, so the bridge is one test of METH_VALUE.  The recursion limit is
- * checked by the guard (_CHECK_RECURSION_LIMIT), which deopts to the generic
- * path that raises.
- *
- * More than IR_OPERANDS_PER_WORD operands are gathered by _PyEval_call_vector(). */
-
-/* A builtin function.  Its handler's guard checked the call flags and the
- * number of arguments of a fixed-arity value form (METH_VALUE | METH_O or
- * METH_NOARGS). */
-static inline Py_ALWAYS_INLINE PyValue
-call_builtin_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    const _PyIRWord *head, _PyIRWord word,
-                    PyValueBorrow callable, int first)
-{
-    PyCFunctionObject *func =
-        (PyCFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
-    int flags = func->m_ml->ml_flags;
-    int n = (int)IR_C(word) - first;
-    assert(!(flags & (METH_O | METH_NOARGS)) || n == ((flags & METH_O) ? 1 : 0));
-    if (Py_UNLIKELY(first + n > IR_OPERANDS_PER_WORD)) {
-        return _PyEval_call_vector(tstate, frame, head, callable);
-    }
-    PyValue args[IR_OPERANDS_PER_WORD];
-    CALL_NATIVE_GATHER(head, _PyFrame_Slots(frame), first, n, args);
-    if (flags & METH_VALUE) {
-        _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
-                                 func->m_ml->ml_meth;
-        PyValue result = meth(_PyCFunction_GET_SELF_VALUE((PyObject *)func),
-                              args, n, NULL);
-        _PyValue_ASSERT_RESULT(tstate, result);
-        return result;
-    }
-    return _PyValue_CallAdapter(
-        tstate, (PyObject *)func, func->vectorcall, args, (size_t)n, NULL);
-}
-
-/* A builtin class that has a vectorcall (its guard checked): the class's value
- * vectorcall, else its object vectorcall through the adapter. */
-static inline Py_ALWAYS_INLINE PyValue
-call_class_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  const _PyIRWord *head, _PyIRWord word, PyValueBorrow callable,
-                  int first)
-{
-    int n = (int)IR_C(word) - first;
-    if (Py_UNLIKELY(first + n > IR_OPERANDS_PER_WORD)) {
-        return _PyEval_call_vector(tstate, frame, head, callable);
-    }
-    PyValue args[IR_OPERANDS_PER_WORD];
-    CALL_NATIVE_GATHER(head, _PyFrame_Slots(frame), first, n, args);
-    PyTypeObject *cls = (PyTypeObject *)PyValue_AsKnownObjectBorrow(callable);
-    _Py_vectorcallvaluefunc value_call;
-    memcpy(&value_call, &cls->tp_value_vectorcall, sizeof(value_call));
-    if (value_call != NULL) {
-        PyValue result = value_call(tstate, (PyObject *)cls, args, (size_t)n,
-                                    NULL);
-        _PyValue_ASSERT_RESULT(tstate, result);
-        return result;
-    }
-    return _PyValue_CallAdapter(tstate, (PyObject *)cls, cls->tp_vectorcall,
-                                args, (size_t)n, NULL);
-}
-
-/* A method descriptor: the receiver is operand first, and the callee takes it
- * with the arguments.  Its handler's guard checked the call flags, the number
- * of arguments and that the receiver is an exact instance of the
- * descriptor's type. */
-static inline Py_ALWAYS_INLINE PyValue
-call_descriptor_values(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       const _PyIRWord *head, _PyIRWord word,
-                       PyValueBorrow callable, int first)
-{
-    PyMethodDescrObject *descr =
-        (PyMethodDescrObject *)PyValue_AsKnownObjectBorrow(callable);
-    int flags = descr->d_method->ml_flags;
-    int n = (int)IR_C(word) - first;
-    assert(n > 0);
-    assert(!(flags & (METH_O | METH_NOARGS)) || n == ((flags & METH_O) ? 2 : 1));
-    PyValue *slots = _PyFrame_Slots(frame);
-    assert(PyValue_TYPE(slots[_PyIR_CallOperand(head, first)]) ==
-           descr->d_common.d_type);
-    if (Py_UNLIKELY(first + n > IR_OPERANDS_PER_WORD)) {
-        return _PyEval_call_vector(tstate, frame, head, callable);
-    }
-    PyValue args[IR_OPERANDS_PER_WORD];
-    CALL_NATIVE_GATHER(head, slots, first, n, args);
-    if (flags & METH_VALUE) {
-        _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
-                                 descr->d_method->ml_meth;
-        PyValue result = meth(PyValue_Borrow(args[0]), args + 1, n - 1, NULL);
-        _PyValue_ASSERT_RESULT(tstate, result);
-        return result;
-    }
-    return _PyValue_CallAdapter(
-        tstate, (PyObject *)descr, descr->vectorcall, args, (size_t)n, NULL);
-}
-
 /* Move or count the first count (at most four) operands of fields, the twelve
  * bit slot fields of an operand word, and locals, its local bits, into dest:
  * a local is counted, a temporary moves out of its home. */
@@ -420,28 +296,6 @@ _PyRop_TakeRange(_PyInterpreterFrame *frame, const _PyIRWord *head, int first, i
                  PyValue *dest)
 {
     call_take_operands(_PyFrame_Slots(frame), head, first, count, dest);
-}
-
-/* Release the callable operand of a call, a temporary that the call owns. */
-static inline void
-call_release_callable(_PyInterpreterFrame *frame, _PyIRWord word)
-{
-    if (!(word & IR_F_LOCAL_B)) {
-        PyValue *home = &_PyFrame_Slots(frame)[IR_B(word)];
-        PyValue owner = *home;
-        *home = PyValue_NULL;
-        PyValue_XCLOSE(owner);
-    }
-}
-
-/* @release_callable (Python/register_ops/calls.rop): fn is the callable's
- * home, IR_B of the call at head */
-static inline Py_ALWAYS_INLINE void
-_PyRop_ReleaseCallable(_PyInterpreterFrame *frame, PyValue *fn, const _PyIRWord *head)
-{
-    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
-    (void)fn;
-    call_release_callable(frame, head[0]);
 }
 
 /* The plain return, certified RETURN_VALUE_EMPTY: retire a thread frame whose
@@ -507,102 +361,6 @@ call_fill_exact(PyValue *slots, const _PyIRWord *head, _PyIRWord word,
     call_take_operands(slots, head, skip, (int)IR_C(word) - skip, arguments);
 }
 
-/* The C rows of the Call and Return families (Python/register_ops/calls.rop).
- * An Args operand is the instruction's head, whose word and operand words
- * give the count, the self role and the homes; a Src operand is its home. */
-
-/* The generic call arms record what they call: a repeat of the last
- * callable only counts, a megamorphic site only counts, and everything
- * else is out of line.  The shared entry has no fields of its own to
- * write. */
-static inline Py_ALWAYS_INLINE void
-_PyRop_RecordCallTarget(PyValueBorrow fn, _PyFbCall *entry)
-{
-    _PyFbCallTarget *seen = &entry->seen;
-    if (entry->h.kind != FB_CALL) {
-        return;
-    }
-    /* Threads that run the site race on the entry, a hint: relaxed
-     * accesses, as upstream's adaptive counters (specialize.c set_counter) */
-    if (_PyValue_Word(fn) != FT_ATOMIC_LOAD_UINTPTR_RELAXED(seen->last) &&
-        FT_ATOMIC_LOAD_UINT32_RELAXED(seen->key) != _PyFbCallKey_MEGA)
-    {
-        _PyRop_RecordCallTargetChange(seen, fn);
-        return;
-    }
-    uint32_t count = FT_ATOMIC_LOAD_UINT32_RELAXED(seen->count);
-    FT_ATOMIC_STORE_UINT32_RELAXED(seen->count, count + (count != UINT32_MAX));
-}
-
-/* The call_state of the call at head: whether its self is present at run
- * time (IR_CALL_SELF_STATE) */
-static inline int
-rop_call_self_state(_PyInterpreterFrame *frame, const _PyIRWord *head)
-{
-    if (!_PyIR_CallHasSelf(head[0])) {
-        return 0;
-    }
-    PyValue self = _PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)];
-    return PyValue_IsNull(self) ? 0 : CALL_SELF_PRESENT;
-}
-
-/* frame.HasSelf and frame.SelfOperand (Python/register_ops/lib/call.rop) */
-static inline Py_ALWAYS_INLINE bool
-_PyRop_CallHasSelf(const _PyIRWord *head)
-{
-    return _PyIR_CallHasSelf(head[0]);
-}
-
-static inline Py_ALWAYS_INLINE PyValueBorrow
-_PyRop_CallSelfOperand(_PyInterpreterFrame *frame, const _PyIRWord *head)
-{
-    assert(_PyIR_CallHasSelf(head[0]));
-    return PyValue_Borrow(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)]);
-}
-
-/* The number of arguments the callee receives: the operands, less a self
- * that is NULL at run time */
-static inline int
-rop_call_argcount(_PyInterpreterFrame *frame, const _PyIRWord *head)
-{
-    _PyIRWord word = head[0];
-    int n = (int)IR_C(word);
-    if (!(word & IR_F_NO_SELF) && !rop_call_self_state(frame, head)) {
-        n--;
-    }
-    return n;
-}
-
-/* The fields of a new frame that its start reads, beside those that
- * frame.PushExact set: its function's globals and its code's words, whose
- * exec the site's entry holds (_PyFbCallee), with the frame at its Start
- * word */
-static inline Py_ALWAYS_INLINE void
-_PyRop_PushHead(_PyInterpreterFrame *child, const _PyFbCallee *callee)
-{
-    CALL_STAT_INC(frames_pushed);
-    PyFunctionObject *func = child->f_funcobj;
-    assert(callee->exec == ((PyCodeObject *)func->func_code)->_co_exec);
-    assert(callee->nslots == _PyFrame_NumSlotsForCodeObject(callee->exec->code));
-    _PyFrame_InitPushHead(child, func, callee->exec);
-}
-
-Py_NO_INLINE PyAPI_FUNC(void)
-_PyEval_rop_call_retire_operands(_PyInterpreterFrame *frame, const _PyIRWord *head);
-
-Py_NO_INLINE PyAPI_FUNC(_PyInterpreterFrame *)
-_PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                PyValueBorrow cls, const _PyIRWord *head);
-
-static inline void
-_PyRop_RetireFailedArgs(_PyInterpreterFrame *frame, PyValue *fn,
-                        const _PyIRWord *head)
-{
-    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
-    (void)fn;
-    _PyEval_rop_call_retire_operands(frame, head);
-}
-
 Py_NO_INLINE void
 _PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
                  const PyValue *kept);
@@ -652,112 +410,6 @@ Py_NO_INLINE void _PyRop_SpendArgs2(_PyInterpreterFrame *, const _PyIRWord *, co
 Py_NO_INLINE void _PyRop_SpendArgs3(_PyInterpreterFrame *, const _PyIRWord *, const PyValue *);
 Py_NO_INLINE void _PyRop_SpendArgs4(_PyInterpreterFrame *, const _PyIRWord *, const PyValue *);
 
-static inline bool _PyRop_PythonTarget(PyThreadState *tstate,
-                                       _PyInterpreterFrame *frame,
-                                       PyValueBorrow fn, const _PyIRWord *head);
-
-PyAPI_FUNC(_PyInterpreterFrame *)
-_PyRop_PushPython(PyThreadState *tstate,
-                                              _PyInterpreterFrame *frame,
-                                              PyValue *fn, const _PyIRWord *head);
-
-Py_NO_INLINE PyAPI_FUNC(PyValue)
-_PyRop_CallNative(PyThreadState *tstate,
-                                       _PyInterpreterFrame *frame, PyValueBorrow fn,
-                                       const _PyIRWord *head);
-
-PyAPI_FUNC(int)
-_PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                            _PyInstr *site, PyValueBorrow fn,
-                            const _PyIRWord *head);
-
-PyAPI_FUNC(PyValue) _PyRop_StarTuple(PyThreadState *tstate,
-                                _PyInterpreterFrame *frame, PyValueBorrow fn,
-                                const _PyIRWord *head);
-
-PyAPI_FUNC(_PyInterpreterFrame *)
-_PyRop_PushPythonEx(PyThreadState *tstate,
-                                                _PyInterpreterFrame *frame,
-                                                PyValue *fn, PyValue fo,
-                                                PyValue ko, PyValue tup,
-                                                const _PyIRWord *head,
-                                                const _PyFbCall *fb);
-
-PyAPI_FUNC(PyValue) _PyRop_CallNativeEx(PyThreadState *tstate,
-                                   _PyInterpreterFrame *frame, PyValue fo,
-                                   PyValue ko, PyValue tup, const _PyIRWord *head);
-
-PyAPI_FUNC(PyValue)
-_PyRop_CallEventEx(PyThreadState *tstate,
-                                  _PyInterpreterFrame *frame, _PyInstr *site,
-                                  PyValue fo, PyValue tup, const _PyIRWord *head);
-
-PyAPI_FUNC(PyValue)
-_PyRop_CallNativeObservedEx(PyThreadState *tstate,
-                                           _PyInterpreterFrame *frame,
-                                           _PyInstr *site, PyValue fo,
-                                           PyValue ko, PyValue tup,
-                                           const _PyIRWord *head);
-
-PyAPI_FUNC(bool) _PyRop_PythonTargetHeld(PyThreadState *tstate,
-                                    _PyInterpreterFrame *frame, PyValue fo,
-                                    const _PyIRWord *head);
-
-PyAPI_FUNC(_PyInterpreterFrame *)
-_PyRop_PushPythonHeld(PyThreadState *tstate,
-                                                  _PyInterpreterFrame *frame,
-                                                  PyValue *fn, PyValue fo,
-                                                  const _PyIRWord *head);
-
-PyAPI_FUNC(PyValue)
-_PyRop_CallNativeObservedHeld(PyThreadState *tstate,
-                                             _PyInterpreterFrame *frame,
-                                             _PyInstr *site, PyValue fo,
-                                             const _PyIRWord *head);
-
-static inline void _PyRop_RetireFailedHeld(_PyInterpreterFrame *frame,
-                                           PyValue *fn, PyValue fo,
-                                           const _PyIRWord *head);
-
-PyAPI_FUNC(PyValue) _PyRop_HoldKwargs(_PyInterpreterFrame *frame,
-                                 const _PyIRWord *head);
-
-static inline void _PyRop_RetireFailedHeldEx(_PyInterpreterFrame *frame,
-                                             PyValue *fn, PyValue fo,
-                                             PyValue ko,
-                                             const _PyIRWord *head);
-
-static bool _PyRop_PlanFits(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                            PyValueBorrow fn, const _PyIRWord *head,
-                            const _PyFbCall *fb);
-
-PyAPI_FUNC(_PyInterpreterFrame *)
-_PyRop_PushPlan(PyThreadState *tstate,
-                                            _PyInterpreterFrame *frame,
-                                            PyValue *fn, const _PyIRWord *head,
-                                            const _PyFbCall *fb);
-
-PyAPI_FUNC(PyValue) _PyRop_PlanGenerator(PyThreadState *tstate,
-                                    _PyInterpreterFrame *frame, PyValue *fn,
-                                    const _PyIRWord *head, const _PyFbCall *fb);
-
-static bool _PyRop_NotPythonCallable(PyValueBorrow fn);
-
-static bool _PyRop_PyCallableEx(PyValueBorrow fn);
-
-static bool _PyRop_NotPyCallableEx(PyValueBorrow fn);
-
-PyAPI_FUNC(bool) _PyRop_KwargsPending(_PyInterpreterFrame *frame);
-
-PyAPI_FUNC(PyValue) _PyRop_NewKwargs(_PyInterpreterFrame *frame);
-
-static inline void _PyRop_RetireFrame(PyThreadState *tstate,
-                                      _PyInterpreterFrame *dying);
-
-static inline void _PyRop_RetireFixed(PyThreadState *tstate,
-                                      _PyInterpreterFrame *dying,
-                                      uint16_t nlocals, uint16_t nconst);
-
 Py_NO_INLINE int
 _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *code);
 
@@ -774,10 +426,6 @@ gen_prologue(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *code)
     }
     return _PyEval_gen_prologue_run(tstate, gen, code);
 }
-
-Py_NO_INLINE PyAPI_FUNC(PyValue)
-_PyRop_NewIterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                        PyValueBorrow iterable);
 
 /* The generator that the call at head creates, when the callee is a generator
  * function that takes exactly these arguments (CALL_PY_GENERATOR): the
@@ -805,10 +453,6 @@ call_new_generator(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     return PyValue_FromObjectSteal((PyObject *)gen);
 }
-
-Py_NO_INLINE PyAPI_FUNC(PyValue)
-_PyRop_NewGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValue *fn, const _PyIRWord *head);
 
 static inline Py_ALWAYS_INLINE int
 call_refresh(PyThreadState *tstate, _PyInterpreterFrame *frame,
@@ -862,124 +506,10 @@ typedef struct {
 
 
 
-/* Retire a thread frame as upstream does: it is unlinked, the caller holds
- * the result in C, and each owner is NULLed and closed in turn. A finalizer
- * that runs sees a consistent frame; nested calls may grow the arena but
- * must restore this reservation, which stays until the code is closed. */
-static inline PyValue
-retire_thread_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValue result, int extent)
-{
-    assert(frame->owner == FRAME_OWNED_BY_THREAD);
-    assert((PyObject **)frame == tstate->datastack_limit);
-    assert(frame->frame_obj == NULL || frame->frame_obj->f_frame == frame);
-#ifndef NDEBUG
-    _PyStackChunk *chunk = tstate->datastack_chunk;
-    PyObject **top = tstate->datastack_top;
-    PyObject **limit = tstate->datastack_limit;
-#endif
-    _PyFrame_ClearExceptCode(frame, extent);
-    _PyFrame_ReleaseThreadCode(frame);
-#ifndef NDEBUG
-    assert(tstate->datastack_chunk == chunk);
-    assert(tstate->datastack_top == top);
-    assert(tstate->datastack_limit == limit);
-#endif
-    _PyThreadState_PopFrame(tstate, frame);
-    return result;
-}
-
-PyAPI_FUNC(PyValue) _PyEval_frame_clear_and_pop(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValue result);
-
-/* Retire the unlinked frame of a return; the caller holds the result
- * (_PyEval_FrameClearAndPopGeneralWithResult).  A release only: the
- * finalizers of the frame's owners wait in the queue, which the Return arms
- * drain next (drain_finalizers in Python/register_ops/calls.rop). */
-static inline Py_ALWAYS_INLINE void
-_PyRop_RetireFrame(PyThreadState *tstate, _PyInterpreterFrame *dying)
-{
-    if (dying->owner != FRAME_OWNED_BY_THREAD) {
-        (void)_PyEval_frame_clear_and_pop(tstate, dying, PyValue_NULL);
-        return;
-    }
-    _PyThreadState_UpdateLastProfiledFrame(tstate, dying, tstate->current_frame);
-    (void)retire_thread_frame(tstate, dying, PyValue_NULL, _PyFrame_NumSlots(dying));
-}
-
-/* Whether a frame that returns is not cold (no frame object sees it and it
- * borrows its code) and is not the thread's last profiled frame: the plain retire (_PyRop_RetireFixed)
- * applies, and otherwise the general one (_PyRop_RetireFrame) */
-static inline bool
-_PyRop_FrameUnobserved(PyThreadState *tstate, _PyInterpreterFrame *dying)
-{
-    return !dying->cold && tstate->last_profiled_frame != dying;
-}
-
-/* Close the owner in slot p, if any, and NULL the slot */
-static inline Py_ALWAYS_INLINE void
-_PyRop_CloseSlot(PyValue *p)
-{
-    PyValue v = *p;
-    if (PyValue_IsNull(v)) {
-        return;
-    }
-    *p = PyValue_NULL;
-    PyValue_XCLOSE(v);
-}
-
-/* The retirement of an unobserved frame (_PyRop_FrameUnobserved) of
- * optimized code whose scratch is vacant, so that only its locals can own
- * values (_PyEval_RetireThreadFrameWithResult): nlocals slots, then the
- * nconst constant homes and the discard slot, the word's immediates
- * (py.Return).  The frame is unlinked and nothing sees it, so its owners
- * close in any order, from the bottom.  Optimized code keeps no locals
- * namespace (_PyFrame_InitEntry drops one), and a frame object or an owned
- * code makes the frame cold.  It drains nothing: what the closes queue runs
- * at Return.Empty's drain point, once the result is delivered
- * (frame.FinalizersPending, pycore_finalizer_queue.h). */
-static inline Py_ALWAYS_INLINE void
-_PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
-                   uint16_t nlocals, uint16_t nconst)
-{
-    assert(dying->owner == FRAME_OWNED_BY_THREAD);
-    assert(tstate->current_frame != dying);
-    assert((PyObject **)dying == tstate->datastack_limit);
-    assert(_PyRop_FrameUnobserved(tstate, dying));
-    assert(dying->f_locals == NULL);
-    // Not cold: the code is borrowed
-    assert(!dying->owns_code);
-    PyValue *locals = dying->base;
-    PyValue *consts = locals + nlocals;
-    PyValue *discard = consts + nconst;
-    assert(nlocals == _PyFrame_Exec(dying)->const_first);
-    assert(nconst == _PyFrame_Exec(dying)->nconst);
-    assert(discard + 1 == locals + _PyFrame_Exec(dying)->nfixed);
-    // The zeroing writes the discard slot for an odd count: close it first
-    _PyRop_CloseSlot(discard);
-    if (nconst) {
-        _PyFrame_ZeroConstSlots(consts, nconst);
-    }
-    for (PyValue *p = locals; p < consts; p++) {
-        _PyRop_CloseSlot(p);
-    }
-    Py_DECREF((PyObject *)dying->f_funcobj);
-    _PyThreadState_PopFrame(tstate, dying);
-}
-
 Py_NO_INLINE PyValue
 _PyEval_FrameClearAndPopGeneralWithResult(PyThreadState *tstate,
                                          _PyInterpreterFrame *frame,
                                          PyValue result);
-
-/* Whether a call of the function creates an object (a generator, coroutine or
- * async generator) instead of running its code in a frame. */
-static inline int
-code_creates_generator(PyCodeObject *code)
-{
-    return (code->co_flags &
-            (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
-}
 
 /* What the binding of a call makes: the frame of a function, which the
  * evaluator runs, or the object that a call of a generator function creates
@@ -1022,35 +552,6 @@ typedef struct {
  * leaves the operands that the call did not move in their homes, which the
  * unwinder clears. */
 
-/* The operand of the call at head that is its first argument: the self
- * operand's slot is NULL at run time for a class attribute that is not a
- * method, and the arguments follow it. */
-static inline Py_ALWAYS_INLINE int
-call_skipped_operands(const PyValue *slots, const _PyIRWord *head,
-                      _PyIRWord word)
-{
-    return (word & IR_F_NO_SELF) == 0 &&
-        PyValue_IsNull(slots[_PyIR_CallOperand(head, 0)]);
-}
-
-/* The callable of a call and its receiver.  A bound method without a self
- * operand is its function and its receiver, which go before the arguments:
- * views of the method, which its operand keeps alive until the call is
- * published or has pushed its frame, and which the call counts if it keeps
- * them.  Otherwise the receiver is NULL. */
-static inline Py_ALWAYS_INLINE PyValueBorrow
-call_expand_method(PyValueBorrow callable, int flags, PyValue *receiver)
-{
-    *receiver = PyValue_NULL;
-    if ((flags & CALL_SELF_PRESENT) ||
-        PyValue_TYPE(callable) != &PyMethod_Type) {
-        return callable;
-    }
-    PyMethodObject *method = (PyMethodObject *)PyValue_AsKnownObjectBorrow(callable);
-    *receiver = method->im_self;
-    return PyValue_Borrow(PyValue_FromObjectBorrow(method->im_func));
-}
-
 /* The first argument that a CALL event reports, as a view: the receiver or
  * the self operand, else the first argument.  NULL if the call has none. */
 static inline PyValue
@@ -1071,19 +572,6 @@ call_first_argument(const PyValue *slots, const _PyIRWord *head,
 _Py_COLD_FUNCTION int
 _PyEval_call_monitor(PyThreadState *tstate, _PyInterpreterFrame *frame,
              _PyInstr *head, PyValueBorrow callable, PyValue first);
-
-/* Whether callable is a plain Python function that a call may push a frame
- * for: PEP 523 is not hooked and it runs through _PyFunction_Vectorcall. */
-static inline Py_ALWAYS_INLINE int
-call_is_python_function(PyThreadState *tstate, PyValueBorrow callable)
-{
-    if (!PyValue_IsObject(callable) || IS_PEP523_HOOKED(tstate)) {
-        return 0;
-    }
-    PyObject *object = PyValue_AsKnownObjectBorrow(callable);
-    return Py_TYPE(object) == &PyFunction_Type &&
-        ((PyFunctionObject *)object)->vectorcall == _PyFunction_Vectorcall;
-}
 
 /* The child frame is bound and the caller's operands are in it: the
  * caller's links for the call, and the child, unstarted (at its Start word)
@@ -1467,50 +955,6 @@ rop_call_keywords(const _PyIRWord *head)
     return IR_IS_KW_WORD(head[0]);
 }
 
-/* The rows of Call.Generic (Python/register_ops/calls.rop) on call_run's
- * paths.  A generator function takes the native path: vectorcall creates the
- * generator. */
-
-static inline bool
-_PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValueBorrow fn, const _PyIRWord *head)
-{
-    PyValue receiver;
-    PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
-                                          &receiver);
-    if (!call_is_python_function(tstate, callable)) {
-        return false;
-    }
-    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
-    return !code_creates_generator((PyCodeObject *)func->func_code);
-}
-
-/* Both paths are functions in ceval.c: each compiled copy of Call.Generic
- * and CallKw.Generic calls the one body, as the interpreter's arm does */
-Py_NO_INLINE _PyInterpreterFrame *
-_PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyValue *fn, const _PyIRWord *head);
-
-/* The rows of the native specializations of Call (Python/register_ops/calls.rop,
- * Call.Type1 to Call.DescriptorNoargs), the guards and calls of golden87's
- * CALL_TYPE_1 to CALL_METHOD_DESCRIPTOR_FAST.  A native arm runs where the
- * call's operands stand: an operand is read through its home, and the arm's
- * publication releases the temporaries. */
-
-/* The first operand that the callee receives (IR_CALL_FIRST) */
-static inline int
-rop_call_first(_PyInterpreterFrame *frame, const _PyIRWord *head)
-{
-    return rop_call_self_state(frame, head) ? 0 : _PyIR_CallHasSelf(head[0]);
-}
-
-/* The operand that the callee receives as its argument k */
-static inline PyValue
-rop_call_arg(_PyInterpreterFrame *frame, const _PyIRWord *head, int k)
-{
-    return _PyFrame_Slots(frame)[_PyIR_CallOperand(head, rop_call_first(frame, head) + k)];
-}
-
 /* The arguments that the call gives, as golden87's oparg counted them: the
  * operands, less a self slot */
 static inline int
@@ -1519,116 +963,8 @@ rop_call_oparg(const _PyIRWord *head)
     return (int)IR_C(head[0]) - _PyIR_CallHasSelf(head[0]);
 }
 
-Py_NO_INLINE PyAPI_FUNC(PyValue)
-_PyRop_CallBuiltinO(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValueBorrow fn, const _PyIRWord *head);
-
-/* The row of the generator-creating plan arms (Python/register_ops/calls.rop):
- * plan_fits is every test that call_bind_core makes before it changes
- * anything, so that plan_generator has no decline: the plan is valid for this
- * call's self slot, the frame fits the arena, the function's own defaults
- * cover what the plan leaves to them, and its keyword-only defaults are
- * there.  (push_plan takes the binder's own decline instead.) */
-static inline Py_ALWAYS_INLINE bool
-_PyRop_PlanFits(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                PyValueBorrow fn, const _PyIRWord *head, const _PyFbCall *fb)
-{
-#ifdef Py_GIL_DISABLED
-    return false;
-#else
-    const _PyBindPlan *plan = &fb->plan;
-    int bits = plan->flags;
-    if (!(bits & _Py_CALL_BIND_VALID)) {
-        return false;
-    }
-    _PyIRWord word = head[0];
-    PyFunctionObject *func =
-        (PyFunctionObject *)PyValue_AsKnownObjectBorrow(fn);
-    PyCodeObject *code = (PyCodeObject *)func->func_code;
-    if (call_skipped_operands(_PyFrame_Slots(frame), head, word) !=
-        !!(bits & _Py_CALL_BIND_SKIP)) {
-        return false;
-    }
-    /* A generator's frame lives in its object, not in the arena */
-    if (!(bits & _Py_CALL_BIND_GENERATOR) &&
-        !_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
-        return false;
-    }
-    int argcount = code->co_argcount;
-    int need = plan->need;
-    PyObject *defaults = func->func_defaults;
-    Py_ssize_t ndefaults = defaults == NULL ? 0 : PyTuple_GET_SIZE(defaults);
-    if ((size_t)(ndefaults - need) > (size_t)(argcount - need)) {
-        return false;
-    }
-    unsigned int kwonly_mask = (bits & _Py_CALL_BIND_GENERAL)
-        ? plan->kwonly_mask : 0;
-    if (!kwonly_mask) {
-        return true;
-    }
-    PyObject *kwdefs = func->func_kwdefaults;
-    if (kwdefs == NULL || !PyDict_CheckExact(kwdefs) ||
-        !DK_IS_UNICODE(((PyDictObject *)kwdefs)->ma_keys)) {
-        return false;
-    }
-    for (unsigned int rest = kwonly_mask; rest; rest &= rest - 1) {
-        PyObject *name = _PyTuple_GET_OBJECT(code->co_localsplusnames,
-                                             argcount + __builtin_ctz(rest));
-        PyValue value;
-        if (PyUnstable_Unicode_GET_CACHED_HASH(name) == -1 ||
-            !_PyDict_GetUnicodeValue((PyDictObject *)kwdefs, name, &value)) {
-            return false;
-        }
-    }
-    return true;
-#endif
-}
-
-Py_NO_INLINE _PyInterpreterFrame *
-_PyRop_PushPlan(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                PyValue *fn, const _PyIRWord *head, const _PyFbCall *fb);
-
-Py_NO_INLINE PyValue
-_PyRop_PlanGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                     PyValue *fn, const _PyIRWord *head, const _PyFbCall *fb);
-
-static inline Py_ALWAYS_INLINE bool
-_PyRop_NotPythonCallable(PyValueBorrow fn)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return true;
-    }
-    PyObject *callable = PyValue_AsKnownObjectBorrow(fn);
-    return !PyFunction_Check(callable) && Py_TYPE(callable) != &PyMethod_Type;
-}
-
-static inline Py_ALWAYS_INLINE bool
-_PyRop_PyCallableEx(PyValueBorrow fn)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyObject *func = PyValue_AsKnownObjectBorrow(fn);
-    return PyFunction_Check(func) &&
-        ((PyFunctionObject *)func)->vectorcall == _PyFunction_Vectorcall;
-}
-
-static inline Py_ALWAYS_INLINE bool
-_PyRop_NotPyCallableEx(PyValueBorrow fn)
-{
-    return !_PyRop_PyCallableEx(fn);
-}
-
-/* The rows of Call.Observed: the events of call_run with CALL_INSTRUMENTED */
-
-Py_NO_INLINE int
-_PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 _PyInstr *site, PyValueBorrow fn, const _PyIRWord *head);
-
-/* The rows of CallEx (Python/register_ops/calls.rop): the tuple, the CALL
- * event, the binding of a Python callee, and the native call.  The tuple that star_tuple made is an owner of the call: each
- * row below takes it. */
-
+/* The rows of CallEx (Python/register_ops/calls.rop): helpers for callargs
+ * and kwargs extraction. */
 static inline PyObject *
 rop_ex_callargs(PyValue tup)
 {
@@ -1643,64 +979,6 @@ rop_ex_kwargs(PyValue ko)
 {
     return PyValue_IsNull(ko) ? NULL : PyValue_AsKnownObjectBorrow(ko);
 }
-
-PyAPI_FUNC(PyValue) _PyRop_HoldKwargs(_PyInterpreterFrame *frame, const _PyIRWord *head);
-
-PyAPI_FUNC(PyValue) _PyRop_StarTuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 PyValueBorrow fn, const _PyIRWord *head);
-
-PyValue
-_PyRop_CallEventEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   _PyInstr *site, PyValue fo, PyValue tup, const _PyIRWord *head);
-
-PyAPI_FUNC(PyValue) _PyRop_CallNativeEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValue fo, PyValue ko, PyValue tup, const _PyIRWord *head);
-
-PyValue
-_PyRop_CallNativeObservedEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                            _PyInstr *site, PyValue fo, PyValue ko, PyValue tup,
-                            const _PyIRWord *head);
-
-_PyInterpreterFrame *
-_PyRop_PushPythonEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValue *fn, PyValue fo, PyValue ko, PyValue tup,
-                    const _PyIRWord *head, const _PyFbCall *fb);
-
-static inline void
-_PyRop_RetireFailedHeldEx(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
-                          PyValue ko, const _PyIRWord *head)
-{
-    PyValue_XCLOSE(ko);
-    PyValue_XCLOSE(fo);
-    _PyRop_RetireFailedArgs(frame, fn, head);
-}
-
-/* The rows of the observed forms of Call and CallKw that hold the callable
- * (CALL event first): the shared rows on the held value */
-
-PyAPI_FUNC(bool) _PyRop_PythonTargetHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                        PyValue fo, const _PyIRWord *head);
-
-_PyInterpreterFrame *
-_PyRop_PushPythonHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      PyValue *fn, PyValue fo, const _PyIRWord *head);
-
-PyValue
-_PyRop_CallNativeObservedHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                              _PyInstr *site, PyValue fo,
-                              const _PyIRWord *head);
-
-static inline void
-_PyRop_RetireFailedHeld(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
-                        const _PyIRWord *head)
-{
-    PyValue_XCLOSE(fo);
-    _PyRop_RetireFailedArgs(frame, fn, head);
-}
-
-PyAPI_FUNC(bool) _PyRop_KwargsPending(_PyInterpreterFrame *frame);
-
-PyAPI_FUNC(PyValue) _PyRop_NewKwargs(_PyInterpreterFrame *frame);
 
 /* Whether a call of code with nargs positional arguments and no keywords
  * binds each argument to its own local: no *args, **kwargs, keyword-only

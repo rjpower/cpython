@@ -23,7 +23,7 @@
 #include "pycore_trace_ir.h"
 #include "pycore_tuple.h"
 #include "pycore_value.h"
-#include "ceval_shared.h"           // the rows that the evaluator's leaves define
+#include "pycore_rop_leaves.h"      // the rows that the evaluator's leaves define
 
 /* Tracing is compiled out where the JIT is not supported (the free-threaded
  * build) */

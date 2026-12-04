@@ -20,6 +20,7 @@
 #include "pycore_long.h"
 #include "pycore_long_value.h"    // _PyValue_AsInt()
 #include "pycore_native_scope.h"
+#include "pycore_rop_leaves.h"    // shared ROP leaf declarations and inline helpers
 #include "pycore_rop_macros.h"    // _PyRop_RecursionBudget()
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*
 #include "pycore_rop_rows.h"      // _PyRop_RetireFailedCall()
@@ -58,7 +59,6 @@ typedef struct {
 #define CALL_EFFECTS 1
 #define CALL_INSTRUMENTED 8
 #define CALL_PERIODIC 16
-#define CALL_SELF_PRESENT 32
 #define CALL_KWARGS_PRESENT 64
 /* The callable operand is a bound method whose function and receiver the
  * push takes in its place: the operands stay the method and NULL. */
@@ -137,15 +137,10 @@ value_import_level(PyValue level)
     return ilevel;
 }
 
-PyAPI_FUNC(PyValue) _PyEval_value_subscript(PyValueBorrow container, PyValueBorrow key);
-
 /* namespace[name] for the load rows, with a lazy import reified (Python/ceval.c) */
 Py_NO_INLINE _PyStatusValue
 _PyEval_value_load_from_dict(PyThreadState *tstate, PyObject *namespace,
                              PyObject *name);
-
-PyAPI_FUNC(PyValue) _PyEval_value_binary_op(uint32_t oparg, PyValueBorrow lhs, PyValueBorrow rhs);
-PyAPI_FUNC(PyValue) _PyEval_value_binary_after_first(uint32_t oparg, PyValueBorrow lhs, PyValueBorrow rhs);
 
 /* The wrappers below keep a runtime-API out-parameter in their own C frame,
  * so that the handler that calls them takes the address of none of its
@@ -159,11 +154,6 @@ PyAPI_FUNC(PyValue) _PyEval_value_binary_after_first(uint32_t oparg, PyValueBorr
 
 
 /* Helper functions to keep the size of the largest uops down */
-
-
-
-int _Py_CheckRecursiveCallPy(
-    PyThreadState *tstate, int depth);
 
 /* The value that a frame returns or yields to the entry frame lands in
  * entry.stack[0], slot 1 of the entry frame. */
@@ -199,8 +189,6 @@ static_assert(offsetof(_PyEntryFrame, stack) ==
    {PyValue_NULL, PyValue_NULL} with an exception set.  Consumes iterable.
    Both come back in registers (spec 3.5, R-a); out of line, as when it was
    exported. */
-
-PyAPI_FUNC(PyValue) _PyEval_GetAIter(PyThreadState *tstate, PyValue obj);
 
 int (_PyEval_StoreName)(PyThreadState *tstate, PyValueBorrow v, PyObject *name, PyObject* ns);
 
@@ -357,30 +345,6 @@ _PyEval_SwitchesLoop(_PyInterpreterFrame *frame, int observing)
     return observing && frame->owner != FRAME_OWNED_BY_GENERATOR;
 }
 
-/* A frame whose code has live entries goes on in the code's unit when its
- * child returns, from a unit or the evaluator (IR_JIT_SWITCH()), and only
- * code that is not observed has live entries: monitoring retires the unit
- * of code that it observes, which unpublishes them (_PyJit_Retire()), before
- * the walk.  So the frame needs no switch.  Any other frame may still be
- * resumed by a unit's transfer, which hands the switch word to an
- * evaluator. */
-static inline bool
-_PyEval_SwitchSkips(_PyInterpreterFrame *frame)
-{
-#ifdef _PY_JIT_SUPPORTED
-    return frame->owner != FRAME_OWNED_BY_INTERPRETER &&
-           _PyFrame_JitEntries(frame) != NULL;
-#else
-    (void)frame;
-    return false;
-#endif
-}
-
-/* Make frame go on at real through the switch word: push the switch and
- * redirect return_pc.  Returns 1, the status of a redirect. */
-PyAPI_FUNC(int) _PyEval_SwitchAt(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                     _PyInstr *real);
-
 /* The word that frame goes on at, whose resume point the switch word
  * stands in for: the switch's newest entry for frame, which this removes.
  * An entry frame's switch passes the switch on to the frame that called the
@@ -405,15 +369,8 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* The caller holds value in C, which is an external reference to the cyclic
  * collector. Every frame write precedes the first close. */
-/* The helpers of two outlined handlers (BINARY_SLICE, CALL_INTRINSIC_1), in
- * line in the functions that run them: the handler is a function of its own
- * already, and a second call in front of the work only adds a frame. They
- * are defined below, with the code they share. */
-static inline Py_ALWAYS_INLINE PyValue
-(_PyEval_BinarySlice)(PyValueBorrow container, PyValueBorrow start, PyValueBorrow stop);
-
-#define _PyEval_BinarySlice(V0, V1, V2) \
-    (_PyEval_BinarySlice)(PyValue_Borrow(V0), PyValue_Borrow(V1), PyValue_Borrow(V2))
+/* The helper of an outlined handler (CALL_INTRINSIC_1), in line in the
+ * function that runs it. Defined below, with the code it shares. */
 static inline Py_ALWAYS_INLINE PyValue
 (_PyEval_CallIntrinsic1)(PyThreadState *tstate, int oparg, PyValueBorrow value);
 
@@ -606,144 +563,12 @@ _PyFunction_Vectorcall(PyObject *func, PyObject *const *stack, size_t nargsf,
 
 
 
-/* Inline values in BINARY_SLICE, STORE_SLICE and CALL_ISINSTANCE
-
-   An int or float operand may be inline (see pycore_value.h). Bounds that
-   are inline ints or None slice a list, tuple or str without boxes, and
-   isinstance() of an inline value against a type needs no box. Other
-   bounds go into a slice object by value, and the item is read or stored
-   through _PyValue_GetItem() or _PyValue_SetItem(): no bound is boxed. */
-
-/* The bounds of a slice with no step, as PySlice_Unpack() gives them, if
-   start and stop are each an inline int or None, and one is an inline int. */
-static bool
-inline_slice_bounds(PyValueBorrow start, PyValueBorrow stop,
-                    Py_ssize_t *istart, Py_ssize_t *istop)
-{
-    if (!PyValue_IsInlineInt(start) && !PyValue_IsInlineInt(stop)) {
-        return false;
-    }
-    if (PyValue_IsInlineInt(start)) {
-        *istart = PyValue_InlineInt64(start);
-    }
-    else if (PyValue_IsNone(start)) {
-        *istart = 0;
-    }
-    else {
-        return false;
-    }
-    if (PyValue_IsInlineInt(stop)) {
-        *istop = PyValue_InlineInt64(stop);
-    }
-    else if (PyValue_IsNone(stop)) {
-        *istop = PY_SSIZE_T_MAX;
-    }
-    else {
-        return false;
-    }
-    return true;
-}
-
-/* The slice start:stop as a new object, with the bounds as they are (value
-   fields, M4b): no box of an inline bound. NULL with an exception set. */
-PyAPI_FUNC(PyObject *) _PyEval_slice_of_bounds(PyValueBorrow start, PyValueBorrow stop);
-
-// container[start:stop], for BINARY_SLICE: an owner of the item, or
-// PyValue_NULL with an exception set.
-static inline Py_ALWAYS_INLINE PyValue
-(_PyEval_BinarySlice)(PyValueBorrow container_st, PyValueBorrow start_st, PyValueBorrow stop_st)
-{
-    if (PyValue_IsPointerSpace(container_st)) {
-        PyObject *container = PyValue_AsKnownObjectBorrow(container_st);
-        PyObject *res = NULL;
-        Py_ssize_t start, stop;
-        if (inline_slice_bounds(start_st, stop_st, &start, &stop)) {
-            if (PyList_CheckExact(container)) {
-                PySlice_AdjustIndices(PyList_GET_SIZE(container), &start, &stop, 1);
-                res = PyList_GetSlice(container, start, stop);
-                goto done;
-            }
-            if (PyTuple_CheckExact(container)) {
-                PySlice_AdjustIndices(PyTuple_GET_SIZE(container), &start, &stop, 1);
-                res = PyTuple_GetSlice(container, start, stop);
-                goto done;
-            }
-            if (PyUnicode_CheckExact(container)) {
-                PySlice_AdjustIndices(PyUnicode_GET_LENGTH(container), &start, &stop, 1);
-                res = PyUnicode_Substring(container, start, stop);
-                goto done;
-            }
-        }
-        else if (PyValue_IsPointerSpace(start_st) &&
-                 PyValue_IsPointerSpace(stop_st))
-        {
-            /* Object bounds (None, or an object with __index__): the type's
-               own slicing reads them without a slice object. */
-            PyObject *start_o = PyValue_AsKnownObjectBorrow(start_st);
-            PyObject *stop_o = PyValue_AsKnownObjectBorrow(stop_st);
-            if (PyList_CheckExact(container)) {
-                res = _PyList_BinarySlice(container, start_o, stop_o);
-                goto done;
-            }
-            if (PyTuple_CheckExact(container)) {
-                res = _PyTuple_BinarySlice(container, start_o, stop_o);
-                goto done;
-            }
-            if (PyUnicode_CheckExact(container)) {
-                res = _PyUnicode_BinarySlice(container, start_o, stop_o);
-                goto done;
-            }
-        }
-        goto generic;
-done:
-        return res == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res);
-    }
-generic:;
-    PyObject *slice = _PyEval_slice_of_bounds(start_st, stop_st);
-    if (slice == NULL) {
-        return PyValue_NULL;
-    }
-    PyValue res = _PyValue_GetItem(container_st, PyValue_FromObjectBorrow(slice));
-    Py_DECREF(slice);
-    return res;
-}
-
-int
-(_PyEval_StoreSlice)(PyValueBorrow v_st, PyValueBorrow container_st,
-                   PyValueBorrow start_st, PyValueBorrow stop_st);
-
 #define CANNOT_CATCH_MSG "catching classes that do not inherit from "\
                          "BaseException is not allowed"
 
 #define CANNOT_EXCEPT_STAR_EG "catching ExceptionGroup with except* "\
                               "is not allowed. Use except instead."
 
-
-/* The value forms: a number cannot be an exception class, which
-   _PyEval_CheckExceptTypeValid reports for any other non-class */
-int
-(_PyEval_CheckExceptTypeValidValue)(PyThreadState *tstate, PyValueBorrow right);
-
-int
-(_PyEval_CheckExceptStarTypeValidValue)(PyThreadState *tstate, PyValueBorrow right);
-
-/* The binary intrinsics other than GETATTR and SETATTR take objects:
-   a type parameter, a function, an exception group. Boxes them, as above. */
-Py_NO_INLINE PyValue
-(_PyEval_CallIntrinsic2)(PyThreadState *tstate, int oparg,
-                         PyValueBorrow value2, PyValueBorrow value1);
-
-/* The method descriptors of METH_O and METH_NOARGS take objects
-   (ml_meth(PyObject *, PyObject *)): these box a number in a record that
-   the handler does not carry, and return the result, or PyValue_NULL with an
-   exception set. */
-Py_NO_INLINE PyValue
-(_PyEval_CallMethodDescriptorO)(PyThreadState *tstate, PyCFunction cfunc,
-                              PyValueBorrow self, PyValueBorrow arg);
-
-Py_NO_INLINE PyValue
-(_PyEval_CallMethodDescriptorNoArgs)(PyThreadState *tstate, PyCFunction cfunc,
-                                   PyValueBorrow self);
 
 /* The intrinsics of CALL_INTRINSIC_1 other than unary plus take objects.
    Only PRINT and ASYNC_GEN_WRAP can get a number: this boxes it here, in a
@@ -793,16 +618,6 @@ static const uint8_t rop_intrinsic_number[] = {
 
 void
 (_PyEval_FormatKwargsError)(PyThreadState *tstate, PyValueBorrow func, PyObject *kwargs, PyObject *dupkey);
-
-/* Implement Py_EnterRecursiveCall() and Py_LeaveRecursiveCall() as functions
-   for the limited API. */
-
-
-
-
-
-PyObject *
-(_PyEval_GetAwaitable)(PyValueBorrow iterable_value, int oparg);
 
 /* FOR_ITER's step: the item and 1, the completion value and 0, or the
  * error and -1; a StopIteration is the completion.  The cursor goes in and

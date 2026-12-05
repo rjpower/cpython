@@ -2,12 +2,16 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `5eb469e9324`, 2026-12-04** (tag
-`pyjit-golden-20261204-wave3c`; Stage 3 Wave 3C — M9 sub-page W^X slab
-allocator, T9O9 trace-tree/cache budgets & observability, B9 `BranchTruth.Keep*`
-specialization & false-path `isinstance` settlement, plus 6.5× faster
-`test_rop_generator`).
-It fast-forwards from wave3b (`9aaaf50b8e0`, tag
+**Selected: `pyjit/golden` at `05a77b4926a`, 2026-12-04** (tag
+`pyjit-golden-20261204-stage3-final`; Stage 3 Complete — Wave 3D `F8A`
+single-ended `[header | slots[]]` frame stack + `T10` O(1) trace lifecycle,
+eviction & tier-agnostic `_PyCodeExec.compiled_entry` seam; Wave 3E `M8-Prep`
+CFG-decoupled `trace_x64_lower.c`, 64 KiB stack-probe prologue & deduplicated
+exit metadata + `C10` fast native call gather, `MaterializeKwargs`/`Binary.Int`
+refusal fixes & uncounted-borrow verifier fix).
+It fast-forwards from wave3d (`313fae9ee5c`, tag
+`pyjit-golden-20261204-wave3d`), wave3c (`5eb469e9324`, tag
+`pyjit-golden-20261204-wave3c`), wave3b (`9aaaf50b8e0`, tag
 `pyjit-golden-20261204-wave3b`), wave3a-clean (`f3f04ab8bab`, tag
 `pyjit-golden-20261204-wave3a-clean`), wave3a (`42bb0119867`, tag
 `pyjit-golden-20261204-wave3a`), modular96 (`ac0ff88f14b`, tag
@@ -122,43 +126,76 @@ What the runtime does:
     edge-mismatch refused loops!).
   - `test_rop_generator.py` tightened 6.47× (295.3s → 43.8s assert / 28.7s
     release, 188/188 tests preserved).
+- **Stage 3 Wave 3D (single-ended frames & O(1) trace lifecycle / `M8` dispatch seam):**
+  - `F8A` (`5ebc06f5c0c`, net deletion +316/−340 across 38 files): converted
+    `_PyStackChunk` and `_PyInterpreterFrame` to a single-ended
+    `[header | slots[]]` layout, removing `frame->base` everywhere (header
+    96 → 88 bytes, `Frame.slots` now `Inline<Array<V>>` in `layouts.rop`,
+    eliminating `frame->base` reloads in interpreter, stencils, flushes, and
+    exits).
+  - `T10` (`bb75f11ae60`): replaced all O(N) `for_each_entry()` scans with
+    intrusive per-`_PyCodeExec` `trace_entries` chains + `mgr->active_roots`
+    list, added cold-tree eviction (`trees_evicted`) under
+    `PYTHON_TRACE_CODE_BUDGET`, and added the tier-agnostic
+    `_PyCodeExec.compiled_entry` / `_PyJitTier` seam synced across `jit.c`.
+- **Stage 3 Wave 3E (`M8` backend decoupling, stack-probe prologue, compact exits & cleanup):**
+  - `M8-Prep` (`d80186282c4`): decoupled `trace_x64_lower.c` from linear-trace
+    `c->facts`/`trace_Guard` assumptions (`has_facts`, `linear_fuse`,
+    `fuse_want`, `_PyTraceCodegen_Lower`, `_PyTraceTarget_BranchCond`) with
+    bit-identical linear trace codegen; raised `MAX_FRAME` from 4 KiB to
+    64 KiB via a 3-regime 4 KiB stack-probe prologue with exact DWARF CFI
+    unwinding; compacted & deduplicated `_PyTraceExitHome[]`/`frames[]`/
+    `releases[]` slices (`-18%` live traced heap on multi-branch loops,
+    `-32%` to `-46%` on 40-exit traces).
+  - `C10` (`50658c6e0e2`) + `check_borrow` fix (`05a77b4926a`): unrolled
+    `call_native_gather` & `call_release_pass` with direct `n == 0`/`n == 1`
+    fast paths in `pycore_rop_leaves.h`/`ceval_call.h`, fixed
+    `MaterializeKwargs.Pending` inlined bound-slot promotion and `Binary.Int`
+    `arith.IntAdmits` op filtering (`chaos` 7/0), allowed borrows proven
+    uncounted before an overwriting write in `trace_verify.c::check_borrow`
+    (unlocking `json_dumps` 1/0, **−7.08%**), and swept dead helpers/comments.
 - `PYTHON_TRACE` is on by default.
 
-The census over the 29 kernels (`T/bench/wave3c-final/`): **116 compiled / 17
-refused loops** (373 compiled / 56 refused logs, down to **6 refusal causes**
+The census over the 29 kernels (`T/bench/stage3-final/`): **117 compiled / 15
+refused loops** (376 compiled / 51 refused logs, down to **4 refusal causes**
 from 45 refused loops on `frames96`; call aborts remain 0). Full **753-module**
-suites pass on remote Clang release, remote Clang asserts, GCC release, and
-GCC assert with `PYTHON_JIT=on` (`iris-forge --workers 32` + local runs for
+suites pass across all 4 builds — remote Clang release (`20261205-035805-10a5ae1d`),
+remote Clang asserts (`20261205-040144-0e06a993`), prebuilt GCC release
+(`20261205-040356-41cd6ea6`), and prebuilt GCC assert (`20261205-040509-303cd8fa`)
+with `PYTHON_JIT=on` (`iris-forge --workers 32` + local runs for
 container/srcdir-excluded tests).
 
-Steady-state 29-kernel instruction counts (`5eb469e9324`):
-- vs Wave 3B (`9aaaf50b8e0`): **-1.15% geomean** tracing on (`0.9885x`), flat
-  tracing off (`0.9999x`); led by `richards` (**-17.43%**, `0.7142x` vs
-  `golden87`), `regex_compile` (**-4.81%**), `fannkuch` (**-3.19%**, `0.8802x`
-  vs `frames96`), `xml_etree_generate` (**-2.59%**), `xml_etree_process`
-  (**-2.54%**), and `float` (**-1.50%**, `0.4481x` vs `golden87`).
-- vs frozen `frames96` (`62833e39b71`): **-0.27% geomean** tracing off
-  (`0.9973x`), **-2.36% geomean** tracing on (`0.9764x`).
-- vs frozen `golden87` (`684a98eb30e`, JIT off): **0.9263x** tracing off and
-  **0.7938x** tracing on (**−20.62%**, derived ~0.695x upstream CPython!).
+Steady-state 29-kernel instruction counts (`05a77b4926a`, `T/bench/stage3-final/`):
+- vs Wave 3C (`5eb469e9324`): **−1.53% geomean** tracing off (`0.9121x` vs
+  `golden87`, led by `nbody` −6.26%, `spectral_norm` −4.61%, `generators` −2.94%,
+  `richards` −2.88%, `chaos` −2.63%, `float` −2.52%) and **−0.62% geomean**
+  tracing on (`0.7889x` vs `golden87`, led by `json_dumps` **−7.08%**,
+  `generators` −2.93%, `chaos` −2.72%, `deltablue` −2.39%, `nqueens` −2.01%,
+  `go` −1.98%, `richards` −1.84% to `0.7011x`, `deepcopy_memo` −1.84%).
+- vs frozen `frames96` (`62833e39b71`): **−1.80% geomean** tracing off
+  (`0.9820x`), **−2.97% geomean** tracing on (`0.9703x`).
+- vs frozen `golden87` (`684a98eb30e`, JIT off): **`0.9121x`** tracing off
+  (**−8.79%**, derived ~`0.799x` upstream) and **`0.7889x`** tracing on
+  (**−21.11%**, derived **~`0.691x` upstream CPython**).
 
-16 real-world pyperformance apps CPU-15 timing (`T/ho/out/wave3c.md`, 2
+16 real-world pyperformance apps CPU-15 timing (`T/ho/out/stage3-final.md`, 2
 interleaved rounds vs `golden87-release`, 2026-12-04; unified 45-benchmark
 target suite):
-- `PYTHON_JIT=off` vs `golden87-release`: **`1.000x` geomean** (parity with
-  upstream CPython 3.16; `tomli_loads` `0.869x`, `networkx_k_core` `0.960x`,
-  `argparse_many_optionals` `0.965x`, `mako` `0.974x`, `pyflate` `0.980x`).
-- `PYTHON_JIT=on` vs `golden87-release`: **`1.063x` geomean** (**−4.5%** vs
-  Wave 3B `1.113x`, **−7.0%** vs `frames96` `1.143x`, **−9.2%** vs `e95g`
-  `1.171x`!):
-  - Wave 3C drops: `hexiom` **`2.011x → 1.227x` (−39.0%)**, `networkx_k_core`
-    **`1.083x → 0.947x` (−12.6%, faster than `golden87`!)**, `dulwich_log`
-    `1.350x → 1.272x`, `docutils` `1.139x → 1.105x`, `tomli_loads`
-    `0.862x → 0.840x`, `pyflate` `0.961x → 0.942x`, `mako` `0.933x → 0.915x`.
-  - Remaining `+6.3%` gap is now cleanly isolated to copy-and-patch codegen on
-    flat loopless OOP apps (`dulwich_log` `1.272x`, `argparse` `1.278x`,
-    `html5lib` `1.147x`, `sympy_expand` `1.146x`, `sqlalchemy_declarative`
-    `1.126x`, `docutils` `1.105x`) — directly addressed by `F8` + Stage 4 (`M8`).
+- `PYTHON_JIT=off` vs `golden87-release`: `1.023x` geomean (~2% binary
+  placement swing vs Wave 3C's `1.000x`, while deterministic `instr29` dropped
+  −1.53%).
+- `PYTHON_JIT=on` vs `golden87-release` clean baseline (`off`): **`1.066x`
+  geomean** (`1.070x` vs clean `g87` round 2; down from `1.113x` Wave 3B,
+  `1.143x` `frames96`, `1.171x` `e95g`):
+  - Faster than `golden87`: `tomli_loads` **`0.841x`**, `mako` **`0.893x`**,
+    `pyflate` **`0.922x`**, `networkx_k_core` **`0.943x`**; at parity:
+    `bpe_tokeniser` `1.004x`, `pprint_pformat` `1.009x`, `django_template`
+    `1.028x`, `sqlglot_optimize` `1.050x`.
+  - Remaining `+6.6%` gap is cleanly isolated to copy-and-patch codegen on flat
+    loopless OOP apps (`dulwich_log` `1.334x`, `argparse_many_optionals`
+    `1.302x`, `hexiom` `1.202x`, `html5lib` `1.179x`, `sympy_expand` `1.163x`,
+    `sqlalchemy_declarative` `1.149x`, `docutils` `1.102x`) — directly
+    addressed by Stage 4 (`M8`).
 
 Readouts: loom artifacts `tj95-stage3-readout`, `tj96-stage1-readout`, and
 `tj96-stage2-readout`.
@@ -217,23 +254,17 @@ placement (relink with padding) before blaming code.
 
 ## Known gaps
 
-- **Loopless / flat OOP code (`1.063x` on vs `1.000x` off across the 16 apps)**:
+- **Loopless / flat OOP code (`1.066x` on vs `golden87` across the 16 apps)**:
   copy-and-patch stencils average 239–281 B/word and degrade iTLB/L1i/branches
-  on flat OOP apps (`dulwich_log`, `argparse`, `html5lib`, `sympy_expand`,
-  `sqlalchemy_declarative`, `docutils`), while loop-only tracing misses acyclic
-  ORM/parser call trees.
-- **Two-ended frame stack & scattered call operands (`F8`)**: `frame->base`
-  indirection on every slot access plus `CALL_NATIVE_GATHER` / `_PyRop_SpendArgs`
-  (`ir_tail_Return_Empty` is the #1 symbol on `sqlalchemy_declarative` at 2.45%).
-- **Trace-manager lifecycle & cache polish**: global `for_each_entry` O(N) table
-  scans on invalidation/death (can chain entries off `_PyCodeExec`), no LRU/cold
-  eviction once the 2 MiB global trace budget fills, `trace.Link` still jumps to
-  peeled `root->entry` instead of a steady-state post-peel entry, and virtual-frame
+  on flat OOP apps (`dulwich_log`, `argparse_many_optionals`, `html5lib`,
+  `sympy_expand`, `sqlalchemy_declarative`, `docutils`), while loop-only
+  tracing misses acyclic ORM/parser call trees.
+- **Minor trace-linking follow-ups**: `trace.Link` still jumps to peeled
+  `root->entry` instead of a steady-state post-peel entry, and virtual-frame
   side exits (`info->frames[i].exec != NULL`) don't fast-link yet.
-- Remaining 6 refusal causes in the 29-kernel Wave 3C census (17 refused loops):
-  loops in inlined callees (15 loops), `Binary.Int` missed path (2),
-  `SuperMethodExplicit.Builtin` `own.RetireSources` (2), `Add.Generic` (2),
-  `GetItem.Generic` (2), `MaterializeKwargs.Pending` unowned home (1).
+- Remaining 4 refusal causes in the 29-kernel Stage 3 Final census (15 refused
+  loops): loops in inlined callees (15 loops), `SuperMethodExplicit.Builtin`
+  `own.RetireSources` (2), `Add.Generic` (2), `GetItem.Generic` (2).
 - Pre-existing `PYTHON_TRACE=exits` side-trace refcount leak on
   `Call.DescriptorFast_TT` (backlog #803).
 - The ten rows with more than six arguments are callable, but no loop compiles
@@ -244,22 +275,23 @@ placement (relink with padding) before blaming code.
 
 ## Next steps
 
-1. **Stage 3 Finish — Frame Stack & Call Windows (`F8`) + `M8` Prep Cleanups**:
-   - `F8`: Single-ended `[header | slots[]]` frame stack (eliminating
-     `frame->base` reloads across interpreter, baseline, and traces) +
-     contiguous outgoing call argument windows in `regcfg` (eliminating
-     `CALL_NATIVE_GATHER` and `_PyRop_SpendArgs`).
-   - `T10` (lightweight prep alongside `F8`): tier-agnostic `_PyCodeExec`
-     compiled-entry dispatch & hotness decoupling, decoupling `trace_x64_lower.c`
-     from linear-trace assumptions, per-`_PyCodeExec` trace entry lists
-     (replacing O(N) `for_each_entry` scans), and compact deopt snapshots.
-2. **Stage 4 (`M8`) — Direct-Lowering Flat CFG SSA Method Compiler over `.rop` Templates**:
+All Stage 3 milestones and Stage 4 (`M8`) prerequisites are complete (`M9`
+sub-page W^X slab allocator, `T10` tier-agnostic `_PyCodeExec.compiled_entry`
+dispatch seam & O(1) trace chains/eviction, `F8A` single-ended `[header | slots[]]`
+frame stack, `M8-Prep` CFG-decoupled `trace_x64_lower.c`, 64 KiB stack-probe
+prologue & deduplicated exit metadata, and `C10` cleanup pass).
+
+1. **Stage 4 (`M8`) — Direct-Lowering Flat CFG SSA Method Compiler over `.rop` Templates**:
    - Replace bloated copy-and-patch stencils on hot loopless/polymorphic methods
      with a compact Maglev/ZJIT-style multi-block flat-CFG SSA compiler reusing
      `_PyTrace_Ops`, `trace_vframe`, `trace_x64_emit.h`, `_PyTraceAbi`, and
      `trace_x64_lower.c` (lowering `.rop` `TplBlock`s + `_PyFbPoly` directly to
      inline CFG branches/switches, ~20–40 B/word vs ~250 B/word copy-and-patch).
+   - Integrate OSR from `M8` methods into hot loop traces and clean exit
+     resumption back to `M8` methods / interpreter.
 
-Deferred by decision: F7 step 7 (`frame->resume` live code addresses),
-extension ports (until the API settles), and the interpreter's
-placement-driven timing outliers.
+Deferred by decision: `F8B` forced contiguous call windows in `regcfg` (register
+IR already reads locals directly from frame homes into `callee->slots[]` without
+double-copying; `C10`'s unrolled native call fast path captures the clean win),
+F7 step 7 (`frame->resume` live code addresses), extension ports (until the API
+settles), and interpreter placement-driven timing outliers.

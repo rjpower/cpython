@@ -497,6 +497,7 @@ PYTHON_OBJS=	\
 		Python/index_pool.o \
 		Python/initconfig.o \
 		Python/jit.o \
+		Python/jit_log.o \
 		Python/jit_memory.o \
 		Python/method_jit.o \
 		Python/method_expand.o \
@@ -1514,6 +1515,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_rop_rows.h \
 		$(srcdir)/Include/internal/pycore_iterobject.h \
 		$(srcdir)/Include/internal/pycore_jit.h \
+		$(srcdir)/Include/internal/pycore_jit_log.h \
 		$(srcdir)/Include/internal/pycore_method_jit.h \
 		$(srcdir)/Include/internal/pycore_trace.h \
 		$(srcdir)/Include/internal/pycore_jit_memory.h \

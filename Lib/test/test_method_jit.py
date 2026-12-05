@@ -515,7 +515,7 @@ class TestMethodJitObservability(unittest.TestCase):
         ]:
             res = self._run_dump(script, extra_args=args, env_extra=env_extra)
             err = res.err.decode()
-            self.assertIn("[m8] m8_obs_target ", err)
+            self.assertIn("[method-jit] m8_obs_target ", err)
             self.assertIn("words=", err)
             self.assertIn("lowered=", err)
             self.assertIn("blocks=", err)
@@ -523,7 +523,7 @@ class TestMethodJitObservability(unittest.TestCase):
             self.assertIn("cold=", err)
             self.assertIn("miss_copies=", err)
             self.assertIn("sites=1", err)
-            self.assertNotIn("[m8] m8_obs_other ", err)
+            self.assertNotIn("[method-jit] m8_obs_other ", err)
             self.assertNotIn("  B0 ", err)
 
     def test_method_dump_cfg_ir_all(self):
@@ -543,7 +543,7 @@ class TestMethodJitObservability(unittest.TestCase):
             env_extra={"PYTHON_METHOD_FILTER": "m8_dump_loop"},
         )
         err_cfg = res_cfg.err.decode()
-        self.assertIn("[m8] m8_dump_loop ", err_cfg)
+        self.assertIn("[method-jit] m8_dump_loop ", err_cfg)
         self.assertIn("  B0 [hot]", err_cfg)
         self.assertIn("jump_warm(", err_cfg)
         self.assertNotIn("    %0 = ", err_cfg)
@@ -720,7 +720,7 @@ class TestMethodJitInlinedHotPaths(unittest.TestCase):
         )
         self.assertEqual(res.out.decode().strip(), "OK")
         err = res.err.decode()
-        self.assertIn("[m8] m8_poly_probe ", err)
+        self.assertIn("[method-jit] m8_poly_probe ", err)
         self.assertNotIn("cases(fb.PolyShape", err)
         self.assertNotIn("cases(fb.PolyMethod", err)
 
@@ -829,7 +829,7 @@ class TestMethodJitInlinedHotPaths(unittest.TestCase):
         )
         self.assertEqual(res.out.decode().strip(), "OK")
         err = res.err.decode()
-        self.assertIn("[m8-inline] m8_inline_driver", err)
+        self.assertIn("[method-jit:inline] m8_inline_driver", err)
         self.assertIn("-> Vec.dot", err)
         self.assertIn("-> NodeA.is_busy", err)
         self.assertIn("-> NodeA.pick", err)
@@ -1149,6 +1149,102 @@ class TestMethodJitInlinedHotPaths(unittest.TestCase):
             print("OK")
         """, jit="on")
         self.assertEqual(out, "OK")
+
+    def test_ebb_merged_word_diversion_and_gate(self):
+        # Regression test: a specializable word merged into a straight-line EBB
+        # whose head word has needs_gate == 0 must inherit the EBB head's body
+        # gate so specialization rewrites inside the loop divert cleanly instead
+        # of executing stale specialized feedback.
+        out = run_m8("""
+            import _testinternalcapi as t
+            t.set_jit_warmup(4)
+
+            class A:
+                def __init__(self, x):
+                    self.x = x
+
+            class B:
+                def __init__(self, x):
+                    self.pad = 0
+                    self.x = x
+
+            class C:
+                def __init__(self, x):
+                    self.p1 = 0
+                    self.p2 = 0
+                    self.x = x
+
+            def ebb_loop(objs, trigger):
+                s = 0
+                i = 0
+                n = len(objs)
+                while i < n:
+                    # Non-specializable local move / constant ops before
+                    # specializable GetAttr and Add inside the same merged EBB.
+                    cur = objs[i]
+                    step = 1
+                    val = cur.x
+                    if trigger is not None and i == 5:
+                        # Re-enter ebb_loop recursively with a different shape so
+                        # cur.x specializes/rewrites while the outer loop frame is
+                        # live in the compiled unit!
+                        s += ebb_loop(trigger, None)
+                    s += val
+                    i += step
+                return s
+
+            # Compile with monomorphic A (GetAttr.Shape)
+            as_list = [A(i) for i in range(20)]
+            bs_list = [B(i * 10) for i in range(40)]
+            cs_list = [C(i * 100) for i in range(40)]
+            for _ in range(10):
+                assert ebb_loop(as_list, None) == sum(range(20))
+
+            # Trigger re-specialization inside recursive call while outer frame
+            # continues in the same unit across EBB boundary.
+            expected = sum(range(20)) + sum(i * 10 for i in range(40))
+            assert ebb_loop(as_list, bs_list) == expected
+            expected2 = sum(i * 10 for i in range(40)) + sum(i * 100 for i in range(40))
+            assert ebb_loop(bs_list, cs_list) == expected2
+            # Mix all three shapes in one pass
+            mixed = [A(1), B(2), C(3)] * 10
+            assert ebb_loop(mixed, None) == 60
+            print("OK")
+        """, jit="on", trace="off")
+        self.assertEqual(out, "OK")
+
+    def test_code_budget_recovers_after_reclaim(self):
+        # Verify jit_code_budget tracks live compiled bytes and lowers warmup
+        # back to base once dead units are reclaimed.
+        res = script_helper.assert_python_ok(
+            "-S", "-c", textwrap.dedent("""
+                import _testinternalcapi as t
+                t.set_jit_warmup(2)
+                w_start = t.jit_stats()["warmup"]
+                nss = []
+                body = "\\n".join(f"        s += j + {k}" for k in range(12))
+                for i in range(20):
+                    ns = {}
+                    exec(f"def f{i}(n):\\n    s = {i}\\n    for j in range(n):\\n{body}\\n    return s\\n", ns)
+                    fn = ns[f"f{i}"]
+                    for _ in range(10):
+                        fn(5)
+                    nss.append(ns)
+                    if t.jit_stats()["warmup"] >= 5000:
+                        break
+                w_over = t.jit_stats()["warmup"]
+                for d in nss:
+                    d.clear()
+                del nss, fn, ns, d
+                t.trace_reclaim()
+                w_after = t.jit_stats()["warmup"]
+                print(w_start, w_over, w_after)
+            """),
+            PYTHON_JIT="on", PYTHON_TRACE="off",
+            PYTHON_JIT_WARMUP="10000", PYTHON_JIT_WARMUP_OVER="5000",
+            PYTHON_JIT_CODE_BUDGET="10000", __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "2 5000 2")
 
 
 if __name__ == "__main__":

@@ -11,8 +11,9 @@ extern "C" {
 #include "pycore_ir.h"              // _PyCodeExec
 #include "pycore_jit.h"             // _PyJitUnit
 
-/* The M8 direct-lowering flat-CFG SSA method JIT
- * (Python/method_jit.c, Python/method_expand.c, Python/method_codegen.c).
+/* The direct-lowering flat-CFG SSA method JIT
+ * (Python/method_jit.c, Python/method_expand.c, Python/method_inline.c,
+ * Python/method_codegen.c).
  *
  * Compiles one _PyCodeExec directly from .rop templates (_PyTraceTpl) through
  * _PyTraceIR and Python/trace_x64_lower.c into compact native x86-64 code,
@@ -21,31 +22,40 @@ extern "C" {
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* Read -X method_dump / PYTHON_METHOD_DUMP and PYTHON_METHOD_FILTER into
- * cached process-local config (zero overhead when disabled). */
-extern PyStatus _PyMethodJit_InitConfig(const PyConfig *config);
+typedef enum {
+    _PyMJ_COMPILE_OK = 0,
+    _PyMJ_COMPILE_DEFER = 1,
+    _PyMJ_COMPILE_UNCOMPILABLE = 2,
+} _PyMethodJitCompileStatus;
 
 /* Compile exec (the executing copy of code) into unit.  Populates unit->code,
  * unit->entries, unit->arms, unit->sites/nsites, unit->hot_bytes/cold_bytes,
- * and unit->method_meta.  Returns the .eh_frame offset in unit->code (> 0)
- * on success, or 0 if the code cannot be compiled. */
-extern size_t _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec,
-                                   _PyJitUnit *unit);
+ * and unit->method_meta.  On _PyMJ_COMPILE_OK, writes the .eh_frame offset in
+ * unit->code (> 0) to *frame_offset_out.  Returns _PyMJ_COMPILE_DEFER when
+ * compilation was skipped temporarily (e.g. tight C stack headroom) and
+ * _PyMJ_COMPILE_UNCOMPILABLE if the code cannot be compiled. */
+extern _PyMethodJitCompileStatus _PyMethodJit_Compile(
+    PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
+    size_t *frame_offset_out);
 
-/* Divert word i in an M8 unit so both external entries and any internal
- * body gate transfer to _PyEval_JitDiverted(). */
-extern void _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i);
+/* Divert word i in a method-JIT unit so both external entries and any
+ * internal body gate transfer to _PyEval_JitDiverted().  Returns 1 if word i
+ * had an internal body gate (diverted), else 0. */
+extern int _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i);
 
-/* Divert every compiled word in a superseded M8 unit in one unseal/seal pass. */
+/* Divert every compiled word in a superseded method-JIT unit in one
+ * unseal/seal pass. */
 extern void _PyMethodJit_DivertAll(_PyJitUnit *unit);
 
-/* Release private M8 metadata attached to unit. */
+/* Release private method-JIT metadata attached to unit. */
 extern void _PyMethodJit_FreeUnit(_PyJitUnit *unit);
 
-/* Runtime helpers called from M8 generated code */
+/* Runtime helpers called from method-JIT generated code */
 extern void _PyMethodJit_DeallocAndDrain(PyThreadState *tstate, PyObject *op);
+extern void _PyMethodJit_DeallocNoDrain(PyThreadState *tstate, PyObject *op);
 #ifdef Py_REF_DEBUG
 extern void _PyMethodJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word);
+extern void _PyMethodJit_RefCloseNoDrain(PyThreadState *tstate, uint64_t word);
 #endif
 extern void _PyMethodJit_DrainFinalizers(PyThreadState *tstate);
 extern void _PyMethodJit_TakeCallArgs(struct _PyInterpreterFrame *caller,

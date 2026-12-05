@@ -2,10 +2,13 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `9aaaf50b8e0`, 2026-12-04** (tag
-`pyjit-golden-20261204-wave3b`; Stage 3 Wave 3B — P8B inlined side traces &
-direct side-exit linking + R8 refusal elimination & trace IR optimizer passes).
-It fast-forwards from wave3a-clean (`f3f04ab8bab`, tag
+**Selected: `pyjit/golden` at `5eb469e9324`, 2026-12-04** (tag
+`pyjit-golden-20261204-wave3c`; Stage 3 Wave 3C — M9 sub-page W^X slab
+allocator, T9O9 trace-tree/cache budgets & observability, B9 `BranchTruth.Keep*`
+specialization & false-path `isinstance` settlement, plus 6.5× faster
+`test_rop_generator`).
+It fast-forwards from wave3b (`9aaaf50b8e0`, tag
+`pyjit-golden-20261204-wave3b`), wave3a-clean (`f3f04ab8bab`, tag
 `pyjit-golden-20261204-wave3a-clean`), wave3a (`42bb0119867`, tag
 `pyjit-golden-20261204-wave3a`), modular96 (`ac0ff88f14b`, tag
 `pyjit-golden-20261203-modular96`), clean96 (`9ebeff21273`, tag
@@ -97,48 +100,65 @@ What the runtime does:
     (`trace_fold.c`), exact static `Object.type` load folding (`trace_mem.c`),
     `skip_home_keepers` + `borrow_holds` + `cancel_uncounted_dup` (`trace_rc.c`),
     and `elide_sunk_guards` (`trace_sink.c`).
+- **Stage 3 Wave 3C (sub-page allocator, trace-tree budgets, observability & `BranchTruth.Keep*`):**
+  - `M9`: W^X-preserving sub-page executable slab allocator in `Python/jit_memory.c`
+    (16-byte aligned blocks < 4 KiB packed into shared `JitSlab` pages with
+    out-of-band metadata, per-granule `unsealed_bits` RW/RX tracking, and page
+    reclamation; cuts executable pages −31.8% on `hexiom`, −12.9% on
+    `sqlalchemy_declarative`, −12.0% on `docutils` — also clears Stage 4 Blocker #1).
+  - `T9O9`: principled trace-tree & cache policy (`_PyTRACE_T_SIDE = 40`,
+    `_PyTRACE_MAX_SIDES = 24`, `_PyTRACE_MAX_SIDE_DEPTH = 4`, 128 KiB per-tree
+    and 2 MiB global trace code budgets overridable via `PYTHON_TRACE_CODE_BUDGET`,
+    peeled-prefix loop-header exit suppression, exit-rate heat gating, accurate
+    post-peel iteration counting, and `window_exits` reset on side installation);
+    observability via `-X jit_perf_map` / `PYTHON_JIT_PERF_MAP=1` (fixing the
+    `-X perf` tracing blackout with `py::trace:root:` / `py::trace:side:` names),
+    `_testinternalcapi.trace_summary()`, and `-X trace_dump=summary`.
+  - `B9`: keep-mode `BranchTruth.Keep{Bool,Int,Float,List,None,Str,Plain,Slot}`
+    specialization in `truth.rop` (unlocking `richards`'s `and`/`or` boolean
+    guards: `BranchTruth.Generic` 12 → 0, **−17.43%** on `richards` with 1.61M
+    linked exits!) and logged-type false-path `builtins.Isinstance` settlement
+    in `trace_expand.c`/`trace_reduce.c` (clearing all 8 `BranchTruth.Bool`
+    edge-mismatch refused loops!).
+  - `test_rop_generator.py` tightened 6.47× (295.3s → 43.8s assert / 28.7s
+    release, 188/188 tests preserved).
 - `PYTHON_TRACE` is on by default.
 
-The census over the 29 kernels (`T/bench/wave3b/`): **106 compiled / 24 refused
-loops** (636 compiled / 99 refused logs, down to 7 refusal causes; call aborts
-remain 0). Full 751-module suites pass on GCC release, GCC assert, and Clang
-release with `PYTHON_JIT=on` (749/751 on 32-worker `iris-forge` + 3/3 local
-container-excluded tests: `test_socket`, `test_c_stack_unwind`,
-`test.test_multiprocessing_forkserver.test_misc`).
+The census over the 29 kernels (`T/bench/wave3c-final/`): **116 compiled / 17
+refused loops** (373 compiled / 56 refused logs, down to **6 refusal causes**
+from 45 refused loops on `frames96`; call aborts remain 0). Full **753-module**
+suites pass on remote Clang release, remote Clang asserts, GCC release, and
+GCC assert with `PYTHON_JIT=on` (`iris-forge --workers 32` + local runs for
+container/srcdir-excluded tests).
 
-Steady-state 29-kernel instruction counts (`9aaaf50b8e0`):
-- vs Wave 3A-clean (`f3f04ab8bab`): **-1.12% geomean** tracing on (`0.9888x`),
-  flat tracing off (`1.0005x`); led by `deltablue` (-10.0%, 1.42M direct linked
-  side exits), `spectral_norm` (-9.3%, `0.1186x` vs `golden87`), `fannkuch`
-  (-9.1%, -330M insns, 3.83M linked side exits), `comprehensions` (-4.2%),
-  `deepcopy` (-3.7%), `logging_silent` (-3.4%), `pickle` (-1.9%), and
-  `xml_etree_generate` (-1.2%).
-- vs frozen `frames96` (`62833e39b71`): **-0.26% geomean** tracing off
-  (`0.9974x`), **-1.22% geomean** tracing on (`0.9878x`).
-- vs frozen `golden87` (`684a98eb30e`, JIT off): **0.9264x** tracing off and
-  **0.8030x** tracing on (derived ~0.703x upstream CPython).
+Steady-state 29-kernel instruction counts (`5eb469e9324`):
+- vs Wave 3B (`9aaaf50b8e0`): **-1.15% geomean** tracing on (`0.9885x`), flat
+  tracing off (`0.9999x`); led by `richards` (**-17.43%**, `0.7142x` vs
+  `golden87`), `regex_compile` (**-4.81%**), `fannkuch` (**-3.19%**, `0.8802x`
+  vs `frames96`), `xml_etree_generate` (**-2.59%**), `xml_etree_process`
+  (**-2.54%**), and `float` (**-1.50%**, `0.4481x` vs `golden87`).
+- vs frozen `frames96` (`62833e39b71`): **-0.27% geomean** tracing off
+  (`0.9973x`), **-2.36% geomean** tracing on (`0.9764x`).
+- vs frozen `golden87` (`684a98eb30e`, JIT off): **0.9263x** tracing off and
+  **0.7938x** tracing on (**−20.62%**, derived ~0.695x upstream CPython!).
 
-16 real-world pyperformance apps CPU-15 timing (`T/ho/out/wave3b.md`, 2
-interleaved rounds vs `golden87-release` & frozen `tj95f96g-release`,
-2026-12-04; now part of our unified 45-benchmark target suite — no longer
-treated as a "held-out" set):
-- `PYTHON_JIT=off` vs `golden87-release`: **`0.996x` geomean** (faster than
-  upstream CPython 3.16; down from `1.050x` on `e95g` and `1.002x` on `f96`;
-  `tomli_loads` `0.835x`, `networkx_k_core` `0.922x`, `pyflate` `0.946x`,
-  `hexiom` `0.964x`, `sqlglot_optimize` `0.971x`).
-- `PYTHON_JIT=on` vs `golden87-release`: **`1.113x` geomean** (down from
-  `1.171x` on `e95g` and `1.143x` on `f96`; Wave 3 drops on `html5lib`
-  `1.487x → 1.115x`, `argparse_many_optionals` `1.681x → 1.296x`,
-  `sqlglot_optimize` `1.378x → 1.080x`, `pyflate` `1.093x → 0.961x`,
-  `tomli_loads` `0.922x → 0.862x`, `mako` `0.933x`).
-- `off` vs `cnp (TRACE=off)` vs `on (TRACE=on)` decomposition across all 16
-  apps: `cnp/off = 1.018x`, `on/cnp = 1.078x`, `on/off = 1.098x`. Remaining gap
-  splits cleanly into (1) **trace side-tree + allocator page explosion**
-  (`hexiom` `2.82x` `on/cnp`, 171 sides / +754 KB; `docutils` 5.54 MB / 1,631
-  pages / 231 sides; `sqlalchemy_declarative` +80.7% iTLB misses, 98 sides) and
-  (2) **copy-and-patch code-size/icache overhead on flat loopless OOP code**
-  (`dulwich_log` `1.26x` `cnp/off`, `argparse` `1.18x`, `html5lib` `1.17x`,
-  `sympy_expand` `1.10x`).
+16 real-world pyperformance apps CPU-15 timing (`T/ho/out/wave3c.md`, 2
+interleaved rounds vs `golden87-release`, 2026-12-04; unified 45-benchmark
+target suite):
+- `PYTHON_JIT=off` vs `golden87-release`: **`1.000x` geomean** (parity with
+  upstream CPython 3.16; `tomli_loads` `0.869x`, `networkx_k_core` `0.960x`,
+  `argparse_many_optionals` `0.965x`, `mako` `0.974x`, `pyflate` `0.980x`).
+- `PYTHON_JIT=on` vs `golden87-release`: **`1.063x` geomean** (**−4.5%** vs
+  Wave 3B `1.113x`, **−7.0%** vs `frames96` `1.143x`, **−9.2%** vs `e95g`
+  `1.171x`!):
+  - Wave 3C drops: `hexiom` **`2.011x → 1.227x` (−39.0%)**, `networkx_k_core`
+    **`1.083x → 0.947x` (−12.6%, faster than `golden87`!)**, `dulwich_log`
+    `1.350x → 1.272x`, `docutils` `1.139x → 1.105x`, `tomli_loads`
+    `0.862x → 0.840x`, `pyflate` `0.961x → 0.942x`, `mako` `0.933x → 0.915x`.
+  - Remaining `+6.3%` gap is now cleanly isolated to copy-and-patch codegen on
+    flat loopless OOP apps (`dulwich_log` `1.272x`, `argparse` `1.278x`,
+    `html5lib` `1.147x`, `sympy_expand` `1.146x`, `sqlalchemy_declarative`
+    `1.126x`, `docutils` `1.105x`) — directly addressed by `F8` + Stage 4 (`M8`).
 
 Readouts: loom artifacts `tj95-stage3-readout`, `tj96-stage1-readout`, and
 `tj96-stage2-readout`.
@@ -197,35 +217,23 @@ placement (relink with padding) before blaming code.
 
 ## Known gaps
 
-- **Page-per-alloc `jit_memory.c` bomb & side-trace tree management**:
-  `_PyJitMemory_Alloc()` rounds every allocation (including ~50-byte
-  `fast_link` trampolines) up to a full 4 KiB page + `mprotect`s, burning
-  ≥ 3 pages (≥ 12 KiB) and ~10 syscalls per side trace. Combined with blinded
-  slow-linked exit thrash (`!fast_link.start` excluded from `_PyTrace_TreeExit`),
-  arming both peeled-prefix and steady-state guards, `trace.Link` jumping back
-  into the peeled prefix, and no global trace code budget / exit-rate gate,
-  branchy apps explode (`hexiom` `2.82x` `on/cnp` with 171 sides; `docutils`
-  5.54 MB / 1,631 pages; `go` 240 sides; `regex_compile` 74 sides).
-- **Observability bug (`-X perf` disables tracing)**: `-X perf` installs
-  `py_trampoline_evaluator`, tripping `_PyInterpreterState_CallsHooked()` and
-  causing `trace_manager.c:729` to abort every backedge as `declined` (so
-  `trace_backend.c:869`'s `py::trace:*` perf-map emission never fires). Also
-  missing: `trace_summary()` global table walker, `-X trace_dump=summary`,
-  separate trace vs baseline code-byte counters, and `-X perf_jit` jitdump.
-- **`richards` `[cont]` exits on `BranchTruth.Generic`**: `TaskState` boolean
-  fields compile `py.BranchTruth.Generic` (`val.ValueTruth ... [cont]`), which
-  cannot arm side traces and causes `schedule()` to thrash (`on/off = 1.0000x`).
-- **Loopless / flat OOP code (`1.113x` on vs `0.996x` off across the 16 apps)**:
+- **Loopless / flat OOP code (`1.063x` on vs `1.000x` off across the 16 apps)**:
   copy-and-patch stencils average 239–281 B/word and degrade iTLB/L1i/branches
-  (`+3–26%` `cnp/off` on `dulwich_log`, `argparse`, `html5lib`, `sympy_expand`,
-  `docutils`, `sqlalchemy_declarative`), while loop-only tracing misses acyclic
-  ORM/parser call trees (88.7% of `sqlalchemy_declarative`'s root iterations
-  live in 3 tiny result loops).
-- Remaining 7 refusal causes in the 29-kernel Wave 3B census (24 refused loops):
-  loops in inlined callees (19 loops), `BranchTruth.Bool_BRANCH_IF_FALSE_T` edge
-  mismatch (8 loops), `Binary.Int` missed path (3), `GetItem.Generic` (3),
+  on flat OOP apps (`dulwich_log`, `argparse`, `html5lib`, `sympy_expand`,
+  `sqlalchemy_declarative`, `docutils`), while loop-only tracing misses acyclic
+  ORM/parser call trees.
+- **Two-ended frame stack & scattered call operands (`F8`)**: `frame->base`
+  indirection on every slot access plus `CALL_NATIVE_GATHER` / `_PyRop_SpendArgs`
+  (`ir_tail_Return_Empty` is the #1 symbol on `sqlalchemy_declarative` at 2.45%).
+- **Trace-manager lifecycle & cache polish**: global `for_each_entry` O(N) table
+  scans on invalidation/death (can chain entries off `_PyCodeExec`), no LRU/cold
+  eviction once the 2 MiB global trace budget fills, `trace.Link` still jumps to
+  peeled `root->entry` instead of a steady-state post-peel entry, and virtual-frame
+  side exits (`info->frames[i].exec != NULL`) don't fast-link yet.
+- Remaining 6 refusal causes in the 29-kernel Wave 3C census (17 refused loops):
+  loops in inlined callees (15 loops), `Binary.Int` missed path (2),
   `SuperMethodExplicit.Builtin` `own.RetireSources` (2), `Add.Generic` (2),
-  `MaterializeKwargs.Pending` unowned home (1).
+  `GetItem.Generic` (2), `MaterializeKwargs.Pending` unowned home (1).
 - Pre-existing `PYTHON_TRACE=exits` side-trace refcount leak on
   `Call.DescriptorFast_TT` (backlog #803).
 - The ten rows with more than six arguments are callable, but no loop compiles
@@ -236,26 +244,21 @@ placement (relink with padding) before blaming code.
 
 ## Next steps
 
-1. **Wave 3C — Principled Trace Cache, Observability & `BranchTruth` (3 disjoint units)**:
-   - `M9` (Sub-page executable allocator in `jit_memory.c` — solves both Wave 3C
-     page/mprotect blowup AND Stage 4 `M8` blocker!).
-   - `T9` (Principled side-trace tree & cache policy: per-tree + global trace
-     code budgets with eviction, exit-to-entry ratio gate, steady-state-only
-     exit arming, slow-linked exit thrash accounting, outer-loop preference).
-   - `B9` + `O9` (`BranchTruth.Bool` specialization + 8-loop edge-mismatch fix
-     for `richards`, plus `-X jit_perf_map`, `trace_summary()`, and
-     `-X trace_dump=summary` observability).
+1. **Stage 3 Finish — Frame Stack & Call Windows (`F8`) + `M8` Prep Cleanups**:
+   - `F8`: Single-ended `[header | slots[]]` frame stack (eliminating
+     `frame->base` reloads across interpreter, baseline, and traces) +
+     contiguous outgoing call argument windows in `regcfg` (eliminating
+     `CALL_NATIVE_GATHER` and `_PyRop_SpendArgs`).
+   - `T10` (lightweight prep alongside `F8`): tier-agnostic `_PyCodeExec`
+     compiled-entry dispatch & hotness decoupling, decoupling `trace_x64_lower.c`
+     from linear-trace assumptions, per-`_PyCodeExec` trace entry lists
+     (replacing O(N) `for_each_entry` scans), and compact deopt snapshots.
 2. **Stage 4 (`M8`) — Direct-Lowering Flat CFG SSA Method Compiler over `.rop` Templates**:
    - Replace bloated copy-and-patch stencils on hot loopless/polymorphic methods
      with a compact Maglev/ZJIT-style multi-block flat-CFG SSA compiler reusing
-     `_PyTrace_Ops`, `trace_x64_emit.h`, `_PyTraceAbi`, and `trace_x64_lower.c`
-     (phase 0: tier-agnostic `_PyCodeExec` dispatch + decoupling `trace_x64_lower`
-     from linear-trace assumptions + compact exit snapshots).
-3. **Stage 4 Parallel Track (`F8`) — Single-Ended Frame Stack & Contiguous Call Windows**:
-   - Move `slots[]` immediately after `_PyInterpreterFrame` and allocate call
-     arguments contiguously in `regcfg` to eliminate `frame->base` reloads,
-     `CALL_NATIVE_GATHER`, and `_PyRop_SpendArgs` across interpreter and
-     compiled tiers.
+     `_PyTrace_Ops`, `trace_vframe`, `trace_x64_emit.h`, `_PyTraceAbi`, and
+     `trace_x64_lower.c` (lowering `.rop` `TplBlock`s + `_PyFbPoly` directly to
+     inline CFG branches/switches, ~20–40 B/word vs ~250 B/word copy-and-patch).
 
 Deferred by decision: F7 step 7 (`frame->resume` live code addresses),
 extension ports (until the API settles), and the interpreter's

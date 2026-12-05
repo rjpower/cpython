@@ -44,7 +44,7 @@ typedef struct {
     _PyTraceRef frame;
     _PyTraceRef tpl_base;
     uint8_t ip_published;
-    uint8_t is_return_arm;
+    uint8_t frame_retired;
     uint32_t py_word;
 } BlockEmit;
 
@@ -55,7 +55,7 @@ be_block(BlockEmit *be)
 }
 
 static void
-be_init(BlockEmit *be, M8Method *m, int32_t bid, uint32_t py_word, uint8_t is_return_arm)
+be_init(BlockEmit *be, M8Method *m, int32_t bid, uint32_t py_word, uint8_t frame_retired)
 {
     be->m = m;
     be->bid = bid;
@@ -63,7 +63,7 @@ be_init(BlockEmit *be, M8Method *m, int32_t bid, uint32_t py_word, uint8_t is_re
     be->frame = _PyTRACE_NO_REF;
     be->tpl_base = _PyTRACE_NO_REF;
     be->ip_published = 0;
-    be->is_return_arm = is_return_arm;
+    be->frame_retired = frame_retired;
     be->py_word = py_word;
 }
 
@@ -230,7 +230,7 @@ be_store_home(BlockEmit *be, int slot, _PyTraceRef val)
 static void
 be_publish_ip(BlockEmit *be)
 {
-    if (be->ip_published || be->is_return_arm) {
+    if (be->ip_published || be->frame_retired) {
         return;
     }
     _PyTraceRef frame = be_frame(be);
@@ -302,12 +302,16 @@ typedef struct {
     uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
     uint8_t is_return_arm;
     uint8_t had_effect;
+    uint8_t force_cold;
+    int32_t entry_bid;
+    int32_t raw_miss_bid;  /* >= 0 when expanding a cold generic miss fallback */
 
     /* Per-template-block state */
     int32_t tb_block[M8_MAX_TPL_BLOCKS];
     uint8_t tb_reach[M8_MAX_TPL_BLOCKS];
     uint8_t tb_cold[M8_MAX_TPL_BLOCKS];
     uint8_t tb_pure_miss[M8_MAX_TPL_BLOCKS];
+    uint8_t tb_retired[M8_MAX_TPL_BLOCKS];
     uint8_t tb_inline[M8_MAX_TPL_BLOCKS];
     int16_t tb_inline_next[M8_MAX_TPL_BLOCKS];
     int16_t tb_root[M8_MAX_TPL_BLOCKS];
@@ -384,28 +388,73 @@ target_word_block(M8Method *m, uint32_t target_w)
 
 /* ---- Pre-check: can M8 lower word w natively? -------------------------- */
 
-int
-_PyMethodJit_CanLowerWord(const M8Method *m, uint32_t w)
+static int
+tpl_arg_in_bounds(const M8Method *m, const _PyTraceTplArg *a,
+                  const uint64_t *opd)
 {
-    int handler = IR_HANDLER(m->words[w]);
-    if (handler == ROP_HANDLER_Jump_Warm) {
-        int tgt = _PyMethodJit_StaticTarget(m->words, w);
-        return tgt >= 0 && (uint32_t)tgt < m->nwords;
+    if (a->kind == _PyTRACE_TPLARG_NAME) {
+        if (m->code->co_names == NULL || !PyTuple_Check(m->code->co_names) ||
+            opd[a->index] >= (uint64_t)PyTuple_GET_SIZE(m->code->co_names)) {
+            return 0;
+        }
     }
-    if (handler == ROP_HANDLER_Start_Frame) {
-        int tgt = _PyMethodJit_StaticTarget(m->words, w);
-        return tgt >= 0 && (uint32_t)tgt < m->nwords && w + 1 < m->nwords;
+    else if (a->kind == _PyTRACE_TPLARG_TARGET) {
+        if (opd[a->index] >= m->nwords) {
+            return 0;
+        }
     }
+    return 1;
+}
+
+static int
+can_lower_template(const M8Method *m, uint32_t w, int handler)
+{
     const _PyTraceTpl *t = template_of(handler);
-    if (t == NULL || !t->traceable || t->backedge ||
+    if (t == NULL || t->backedge ||
         t->nblocks == 0 || t->nblocks > M8_MAX_TPL_BLOCKS ||
         t->nvalues > _PyTRACE_TPL_MAX_VALUES) {
         return 0;
+    }
+    uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
+    if (wlen == 0 || w + wlen > m->nwords) {
+        return 0;
+    }
+    if (t->size != 0 && t->size > wlen) {
+        return 0;
+    }
+    uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS] = {0};
+    const _PyIRWord *wp = &m->words[w];
+    for (int i = 0; i < t->noperands; i++) {
+        const _PyTraceTplOperand *o = TPL_OPERAND(t, i);
+        if (o->kind == _PyTRACE_TPLOPD_CALL_HOME) {
+            continue;
+        }
+        if ((uint32_t)(o->offset + o->bits) > wlen * 64u) {
+            return 0;
+        }
+        uint64_t v = field_bits(wp, o->offset, o->bits);
+        if (o->kind == _PyTRACE_TPLOPD_TARGET) {
+            int64_t d = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(v << (64 - o->bits)),
+                                                  64 - o->bits);
+            int64_t tgt = (int64_t)w + 1 + d;
+            if (tgt < 0 || (uint64_t)tgt >= m->nwords) {
+                return 0;
+            }
+            opd[i] = (uint64_t)tgt;
+        }
+        else {
+            opd[i] = v;
+        }
     }
     for (int bi = 0; bi < t->nblocks; bi++) {
         const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
         for (int i = 0; i < b->nops; i++) {
             const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+            for (int j = 0; j < op->nargs; j++) {
+                if (!tpl_arg_in_bounds(m, TPL_ARG(t, op, j), opd)) {
+                    return 0;
+                }
+            }
             switch (op->code) {
                 case _PyTRACE_TPL_UNSUPPORTED:
                     return 0;
@@ -441,6 +490,27 @@ _PyMethodJit_CanLowerWord(const M8Method *m, uint32_t w)
                     else {
                         return 0;
                     }
+                    for (int ei = 0; ei < op->flags; ei++) {
+                        const _PyTraceTplEdge *e = TPL_EDGE(t, op->aux + ei);
+                        for (int j = 0; j < e->nargs; j++) {
+                            if (!tpl_arg_in_bounds(m, TPL_EDGE_ARG(t, e, j), opd)) {
+                                return 0;
+                            }
+                        }
+                    }
+                    break;
+                }
+                case _PyTRACE_TPL_BRANCH:
+                case _PyTRACE_TPL_GOTO: {
+                    int nedges = op->code == _PyTRACE_TPL_BRANCH ? 2 : 1;
+                    for (int ei = 0; ei < nedges; ei++) {
+                        const _PyTraceTplEdge *e = TPL_EDGE(t, op->aux + ei);
+                        for (int j = 0; j < e->nargs; j++) {
+                            if (!tpl_arg_in_bounds(m, TPL_EDGE_ARG(t, e, j), opd)) {
+                                return 0;
+                            }
+                        }
+                    }
                     break;
                 }
                 case _PyTRACE_TPL_EXIT:
@@ -449,6 +519,9 @@ _PyMethodJit_CanLowerWord(const M8Method *m, uint32_t w)
                         op->aux != _PyTRACE_TPL_EXIT_REDIRECT &&
                         op->aux != _PyTRACE_TPL_EXIT_ENTER &&
                         op->aux != _PyTRACE_TPL_EXIT_RETURN) {
+                        return 0;
+                    }
+                    if (op->aux == 1 && opd[TPL_ARG(t, op, 0)->index] >= m->nwords) {
                         return 0;
                     }
                     break;
@@ -471,6 +544,37 @@ _PyMethodJit_CanLowerWord(const M8Method *m, uint32_t w)
         }
     }
     return 1;
+}
+
+int
+_PyMethodJit_CanLowerWord(const M8Method *m, uint32_t w)
+{
+    int handler = IR_HANDLER(m->words[w]);
+    if (handler == ROP_HANDLER_Jump_Warm) {
+        int tgt = _PyMethodJit_StaticTarget(m->words, w);
+        return tgt >= 0 && (uint32_t)tgt < m->nwords;
+    }
+    if (handler == ROP_HANDLER_Start_Frame) {
+        int tgt = _PyMethodJit_StaticTarget(m->words, w);
+        return tgt >= 0 && (uint32_t)tgt < m->nwords && w + 1 < m->nwords;
+    }
+    if (handler == ROP_HANDLER_Resume_Poll || handler == ROP_HANDLER_Resume_Warm) {
+        return w + 1 < m->nwords;
+    }
+    if (handler == ROP_HANDLER_Call_PolyExact) {
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
+        return wlen > 0 && w + wlen <= m->nwords;
+    }
+    if (handler == ROP_HANDLER_Unpack_Tuple
+#ifndef Py_GIL_DISABLED
+        || handler == ROP_HANDLER_Unpack_List
+#endif
+       ) {
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
+        uint32_t count = IR_A(m->words[w]);
+        return wlen > 0 && w + wlen <= m->nwords && count <= _PY_ROP_PARK;
+    }
+    return can_lower_template(m, w, handler);
 }
 
 /* ---- Special fast lowerings: Jump.Warm and Start.Frame ----------------- */
@@ -563,6 +667,362 @@ expand_start_frame(M8Method *m, uint32_t w)
     be_block(&be)->cond = skips;
     be_block(&be)->succ[0] = entry_blk;
     be_block(&be)->succ[1] = resume_blk;
+    return m->failed ? -1 : 0;
+}
+
+/* Load an 8-byte value with given rep from pointer ptr_ref via InlineValues.values[0] */
+static _PyTraceRef
+be_load_at_ptr(BlockEmit *be, _PyTraceRef ptr_ref, uint8_t rep)
+{
+    const _PyTraceFieldInfo *f = &_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values];
+    _PyTraceRef neg = be_const(be, _PyTRACE_REP_I64, -(int64_t)f->offset);
+    _PyTraceRef a0[2] = {ptr_ref, neg};
+    _PyTraceIns ins0 = {
+        .op = _PyTRACE_OP_obj_AddressAt, .rep = _PyTRACE_REP_PTR, .nargs = 2,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+    };
+    _PyTraceRef base = be_emit(be, &ins0, a0);
+    _PyTraceRef a1[1] = {base};
+    _PyTraceIns ins1 = {
+        .op = _PyTRACE_OP_obj_LoadField, .rep = rep, .nargs = 1,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+        .field = _PyTRACE_FIELD_InlineValues_values, .imm = 0,
+    };
+    return be_emit(be, &ins1, a1);
+}
+
+static _PyTraceRef
+be_load_word_at_ptr(BlockEmit *be, _PyTraceRef ptr_ref)
+{
+    return be_load_at_ptr(be, ptr_ref, _PyTRACE_REP_WORD);
+}
+
+/* Resume.Poll / Resume.Warm: check tstate->eval_breaker == code->_co_instrumentation_version.
+ * Since _co_instrumentation_version always has (_PY_EVAL_EVENTS_MASK) bits clear,
+ * equality proves BOTH instrumentation is current AND no eval-breaker events are
+ * pending (matching _PyRop_InstrumentationCurrent + _PyFrame_CodeInstrumentationVersion).
+ * On mismatch (stale instrumentation or pending event), exit cleanly to interpret. */
+static int
+expand_resume_poll(M8Method *m, uint32_t w)
+{
+    static_assert(sizeof(m->code->_co_instrumentation_version) == sizeof(int64_t),
+                  "_co_instrumentation_version must be 64-bit");
+    int32_t bid = m->winfo[w].entry_block;
+    int32_t next_blk = target_word_block(m, w + 1);
+    int32_t slow_blk = _PyMethodJit_GetInterpretBlock(m, w);
+    if (next_blk < 0 || slow_blk < 0) {
+        return -1;
+    }
+    BlockEmit be;
+    be_init(&be, m, bid, w, 0);
+    _PyTraceRef tstate = be_thread(&be);
+    _PyTraceRef a_brk[1] = {tstate};
+    _PyTraceIns ins_brk = {
+        .op = _PyTRACE_OP_obj_LoadField, .rep = _PyTRACE_REP_I64, .nargs = 1,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+        .field = _PyTRACE_FIELD_Thread_eval_breaker, .imm = -1,
+    };
+    _PyTraceRef breaker = be_emit(&be, &ins_brk, a_brk);
+    _PyTraceRef ver_ptr = be_const(&be, _PyTRACE_REP_PTR,
+                                   (int64_t)(uintptr_t)&m->code->_co_instrumentation_version);
+    _PyTraceRef version = be_load_at_ptr(&be, ver_ptr, _PyTRACE_REP_I64);
+    _PyTraceRef a_eq[2] = {breaker, version};
+    _PyTraceIns ins_eq = {
+        .op = _PyTRACE_OP_arith_Eq, .rep = _PyTRACE_REP_BOOL, .nargs = 2,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+    };
+    _PyTraceRef current = be_emit(&be, &ins_eq, a_eq);
+    be_block(&be)->term = M8_TERM_BRANCH;
+    be_block(&be)->cond = current;
+    be_block(&be)->succ[0] = next_blk;
+    be_block(&be)->succ[1] = slow_blk;
+    return m->failed ? -1 : 0;
+}
+
+/* Call.PolyExact: call.PolyProbe -> Exact (PushPolyExact) | Bound (PushPolyBoundExact) | Miss */
+static int
+expand_call_poly_exact(M8Method *m, uint32_t w)
+{
+    _PyIRWord head = m->words[w];
+    uint32_t wlen = (uint32_t)_PyIR_WordLength(head);
+    int dst_slot = (int)IR_A(head);
+    int fn_slot = (int)IR_B(head);
+    int fn_local = (head & IR_F_LOCAL_B) != 0;
+    const _PyFbHeader *fb = _PyIR_FbEntry(m->words, (uint32_t)IR_D(head));
+
+    int32_t entry_bid = m->winfo[w].entry_block;
+    int32_t exact_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t bound_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t miss_bid = _PyMethodJit_GetMissBlock(m, w);
+    if (exact_bid < 0 || bound_bid < 0 || miss_bid < 0) {
+        return -1;
+    }
+    if (m->max_tpl_slots < 1) {
+        m->max_tpl_slots = 1;
+    }
+
+    /* Entry: call.PolyProbe(tstate, frame, fn_v, &words[w], fb) */
+    BlockEmit be;
+    be_init(&be, m, entry_bid, w, 0);
+    _PyTraceRef tstate = be_thread(&be);
+    _PyTraceRef frame = be_frame(&be);
+    _PyTraceRef fn_v = be_load_home(&be, fn_slot);
+    _PyTraceRef site = be_const(&be, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)&m->words[w]);
+    _PyTraceRef fb_ref = be_const(&be, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)fb);
+    M8Block *eb = be_block(&be);
+    eb->term = M8_TERM_CASES;
+    eb->call_op = _PyTRACE_OP_call_PolyProbe;
+    eb->call_nargs = 5;
+    eb->ncases = 3;
+    eb->drain_after = 0;
+    eb->call_out_slot = _PyTRACE_NO_REF;
+    eb->call_args[0] = tstate;
+    eb->call_args[1] = frame;
+    eb->call_args[2] = fn_v;
+    eb->call_args[3] = site;
+    eb->call_args[4] = fb_ref;
+    eb->succ[0] = exact_bid;
+    eb->succ[1] = bound_bid;
+    eb->succ[2] = miss_bid;
+    eb->payload_slot[0] = 0;
+    eb->payload_slot[1] = 0;
+    eb->payload_slot[2] = -1;
+
+    /* Exact & Bound paths: take fn, call PushPolyExact / PushPolyBoundExact, enter child */
+    int32_t bids[2] = {exact_bid, bound_bid};
+    uint16_t push_ops[2] = {
+        _PyTRACE_OP_call_PushPolyExact,
+        _PyTRACE_OP_call_PushPolyBoundExact,
+    };
+    for (int k = 0; k < 2; k++) {
+        be_init(&be, m, bids[k], w, 0);
+        tstate = be_thread(&be);
+        frame = be_frame(&be);
+        _PyTraceRef func = be_load_home(&be, fn_slot);
+        if (fn_local) {
+            func = be_dup(&be, func);
+        }
+        else {
+            be_store_home(&be, fn_slot, be_const(&be, _PyTRACE_REP_WORD, 0));
+        }
+        _PyTraceRef ce = be_load_tpl(&be, 0, _PyTRACE_REP_PTR);
+        site = be_const(&be, _PyTRACE_REP_PTR, (int64_t)(uintptr_t)&m->words[w]);
+        _PyTraceRef pa[5] = {tstate, frame, func, site, ce};
+        _PyTraceIns pins = {
+            .op = push_ops[k], .rep = _PyTRACE_REP_PTR, .nargs = 5,
+            .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+        };
+        _PyTraceRef child = be_emit(&be, &pins, pa);
+
+        _PyTraceRef rs_val = be_const(&be, _PyTRACE_REP_I64, (int64_t)dst_slot);
+        _PyTraceRef a_rs[2] = {frame, rs_val};
+        _PyTraceIns i_rs = {
+            .op = _PyTRACE_OP_obj_InitField, .rep = _PyTRACE_REP_NONE, .nargs = 2,
+            .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+            .field = _PyTRACE_FIELD_Frame_return_slot, .imm = -1,
+        };
+        (void)be_emit(&be, &i_rs, a_rs);
+
+        _PyTraceRef next_pc = be_const(&be, _PyTRACE_REP_PTR,
+                                       (int64_t)(uintptr_t)&m->words[w + wlen]);
+        _PyTraceRef a_rp[2] = {frame, next_pc};
+        _PyTraceIns i_rp = {
+            .op = _PyTRACE_OP_obj_InitField, .rep = _PyTRACE_REP_NONE, .nargs = 2,
+            .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+            .field = _PyTRACE_FIELD_Frame_return_pc, .imm = -1,
+        };
+        (void)be_emit(&be, &i_rp, a_rp);
+
+        _PyTraceRef a_cf[2] = {tstate, child};
+        _PyTraceIns i_cf = {
+            .op = _PyTRACE_OP_obj_InitField, .rep = _PyTRACE_REP_NONE, .nargs = 2,
+            .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+            .field = _PyTRACE_FIELD_Thread_current_frame, .imm = -1,
+        };
+        (void)be_emit(&be, &i_cf, a_cf);
+
+        be_publish_ip(&be);
+        M8Block *b = be_block(&be);
+        b->term = M8_TERM_EXIT_DISPATCH;
+        b->disp_frame = child;
+        b->disp_pc = _PyTRACE_NO_REF;
+    }
+    return m->failed ? -1 : 0;
+}
+
+/* Forward declaration used by expand_unpack_seq */
+static void wc_decode_operands(WordCtx *wc);
+
+/* Unpack.Tuple / Unpack.List (GIL, n <= _PY_ROP_PARK): single hot block */
+static int
+expand_unpack_seq(M8Method *m, uint32_t w, int is_list)
+{
+    WordCtx wc;
+    memset(&wc, 0, sizeof(wc));
+    wc.m = m;
+    wc.w = w;
+    wc.tpl = template_of(m->winfo[w].handler);
+    wc.wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
+    wc_decode_operands(&wc);
+
+    int src_slot = (int)wc.opd[0];
+    int src_local = wc.opd_local[0];
+    int n = (int)wc.opd[1];
+    assert(n >= 0 && n <= _PY_ROP_PARK);
+
+    int32_t bid = m->winfo[w].entry_block;
+    int32_t miss_bid = _PyMethodJit_GetMissBlock(m, w);
+    int32_t next_bid = target_word_block(m, w + wc.wlen);
+    if (miss_bid < 0 || next_bid < 0) {
+        return -1;
+    }
+
+    BlockEmit be;
+    be_init(&be, m, bid, w, 0);
+    _PyTraceRef v = be_load_home(&be, src_slot);
+
+    /* Guard 1: val.IsObject(v) */
+    _PyTraceRef a_iso[1] = {v};
+    _PyTraceIns i_iso = {
+        .op = _PyTRACE_OP_val_IsObject, .rep = _PyTRACE_REP_BOOL, .nargs = 1,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+    };
+    _PyTraceRef is_obj = be_emit(&be, &i_iso, a_iso);
+    int g0 = _PyMethodJit_AddGuard(m, be_block(&be), miss_bid);
+    if (g0 < 0) {
+        return -1;
+    }
+    _PyTraceRef ga0[1] = {is_obj};
+    _PyTraceIns gi0 = {
+        .op = _PyTRACE_OP_trace_Guard, .rep = _PyTRACE_REP_NONE, .nargs = 1,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = (uint16_t)g0,
+    };
+    (void)be_emit(&be, &gi0, ga0);
+
+    /* Guard 2: ob_type == &PyList_Type / &PyTuple_Type */
+    _PyTraceRef a_aso[1] = {v};
+    _PyTraceIns i_aso = {
+        .op = _PyTRACE_OP_val_AsObject, .rep = _PyTRACE_REP_PTR, .nargs = 1,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+    };
+    _PyTraceRef obj = be_emit(&be, &i_aso, a_aso);
+    _PyTraceRef a_tp[1] = {obj};
+    _PyTraceIns i_tp = {
+        .op = _PyTRACE_OP_obj_LoadField, .rep = _PyTRACE_REP_PTR, .nargs = 1,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+        .field = _PyTRACE_FIELD_Object_type, .imm = -1,
+    };
+    _PyTraceRef tp = be_emit(&be, &i_tp, a_tp);
+    _PyTraceRef want_tp = be_const(&be, _PyTRACE_REP_PTR,
+        (int64_t)(uintptr_t)(is_list ? &PyList_Type : &PyTuple_Type));
+    _PyTraceRef a_tpeq[2] = {tp, want_tp};
+    _PyTraceIns i_tpeq = {
+        .op = _PyTRACE_OP_arith_Eq, .rep = _PyTRACE_REP_BOOL, .nargs = 2,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+    };
+    _PyTraceRef tp_ok = be_emit(&be, &i_tpeq, a_tpeq);
+    int g1 = _PyMethodJit_AddGuard(m, be_block(&be), miss_bid);
+    if (g1 < 0) {
+        return -1;
+    }
+    _PyTraceRef ga1[1] = {tp_ok};
+    _PyTraceIns gi1 = {
+        .op = _PyTRACE_OP_trace_Guard, .rep = _PyTRACE_REP_NONE, .nargs = 1,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = (uint16_t)g1,
+    };
+    (void)be_emit(&be, &gi1, ga1);
+
+    /* Guard 3: ob_size == n */
+    _PyTraceRef a_sz[1] = {obj};
+    _PyTraceIns i_sz = {
+        .op = _PyTRACE_OP_obj_LoadField, .rep = _PyTRACE_REP_SIZE, .nargs = 1,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+        .field = is_list ? _PyTRACE_FIELD_List_size : _PyTRACE_FIELD_Tuple_size,
+        .imm = -1,
+    };
+    _PyTraceRef sz = be_emit(&be, &i_sz, a_sz);
+    _PyTraceRef want_sz = be_const(&be, _PyTRACE_REP_SIZE, (int64_t)n);
+    _PyTraceRef a_szeq[2] = {sz, want_sz};
+    _PyTraceIns i_szeq = {
+        .op = _PyTRACE_OP_arith_Eq, .rep = _PyTRACE_REP_BOOL, .nargs = 2,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+    };
+    _PyTraceRef sz_ok = be_emit(&be, &i_szeq, a_szeq);
+    int g2 = _PyMethodJit_AddGuard(m, be_block(&be), miss_bid);
+    if (g2 < 0) {
+        return -1;
+    }
+    _PyTraceRef ga2[1] = {sz_ok};
+    _PyTraceIns gi2 = {
+        .op = _PyTRACE_OP_trace_Guard, .rep = _PyTRACE_REP_NONE, .nargs = 1,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = (uint16_t)g2,
+    };
+    (void)be_emit(&be, &gi2, ga2);
+
+    /* Items pointer: list->ob_item or &tuple->ob_item[0] */
+    _PyTraceRef items;
+    if (is_list) {
+        _PyTraceRef a_it[1] = {obj};
+        _PyTraceIns i_it = {
+            .op = _PyTRACE_OP_obj_LoadField, .rep = _PyTRACE_REP_PTR, .nargs = 1,
+            .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+            .field = _PyTRACE_FIELD_List_items, .imm = -1,
+        };
+        items = be_emit(&be, &i_it, a_it);
+    }
+    else {
+        _PyTraceRef off = be_const(&be, _PyTRACE_REP_I64,
+                                   (int64_t)offsetof(PyTupleObject, ob_item));
+        _PyTraceRef a_it[2] = {obj, off};
+        _PyTraceIns i_it = {
+            .op = _PyTRACE_OP_obj_AddressAt, .rep = _PyTRACE_REP_PTR, .nargs = 2,
+            .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+        };
+        items = be_emit(&be, &i_it, a_it);
+    }
+
+    /* Take temporary source BEFORE writing destinations (matches HOME_TAKE order) */
+    _PyTraceRef taken_src = _PyTRACE_NO_REF;
+    if (!src_local) {
+        taken_src = v;
+        be_store_home(&be, src_slot, be_const(&be, _PyTRACE_REP_WORD, 0));
+    }
+
+    /* Publish items into destination slots, saving old owners */
+    const _PyTraceFieldInfo *ivf = &_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values];
+    _PyTraceRef neg = be_const(&be, _PyTRACE_REP_I64, -(int64_t)ivf->offset);
+    _PyTraceRef a_base[2] = {items, neg};
+    _PyTraceIns i_base = {
+        .op = _PyTRACE_OP_obj_AddressAt, .rep = _PyTRACE_REP_PTR, .nargs = 2,
+        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+    };
+    _PyTraceRef base = be_emit(&be, &i_base, a_base);
+
+    _PyTraceRef old_refs[_PY_ROP_PARK];
+    for (int k = 0; k < n; k++) {
+        int slot = span_slot(&wc, 1, k);
+        old_refs[k] = be_load_home(&be, slot);
+        _PyTraceRef la[1] = {base};
+        _PyTraceIns li = {
+            .op = _PyTRACE_OP_obj_LoadField, .rep = _PyTRACE_REP_WORD, .nargs = 1,
+            .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
+            .field = _PyTRACE_FIELD_InlineValues_values, .imm = k,
+        };
+        _PyTraceRef item = be_emit(&be, &li, la);
+        _PyTraceRef dup = be_dup(&be, item);
+        be_store_home(&be, slot, dup);
+    }
+
+    /* Close old destination owners, then temporary source */
+    for (int k = 0; k < n; k++) {
+        be_close(&be, old_refs[k]);
+    }
+    if (taken_src != _PyTRACE_NO_REF) {
+        be_close(&be, taken_src);
+    }
+
+    be_block(&be)->term = M8_TERM_JUMP;
+    be_block(&be)->succ[0] = next_bid;
     return m->failed ? -1 : 0;
 }
 
@@ -679,32 +1139,17 @@ wc_arg_ref(WordCtx *wc, BlockEmit *be, const _PyTraceTplArg *a, uint8_t rep)
         case _PyTRACE_TPLARG_NULL:
             return be_const(be, _PyTRACE_REP_WORD, 0);
         case _PyTRACE_TPLARG_NAME:
+            if (wc->m->code->co_names == NULL ||
+                !PyTuple_Check(wc->m->code->co_names) ||
+                wc->opd[a->index] >= (uint64_t)PyTuple_GET_SIZE(wc->m->code->co_names)) {
+                wc->m->failed = 1;
+                return _PyTRACE_NO_REF;
+            }
             return be_const(be, _PyTRACE_REP_PTR,
                             (int64_t)(uintptr_t)_PyTrace_NameAt(wc->m->code, wc->opd[a->index]));
     }
     wc->m->failed = 1;
     return _PyTRACE_NO_REF;
-}
-
-/* Load an 8-byte guarded word from pointer ptr_ref using InlineValues.values[0] */
-static _PyTraceRef
-be_load_word_at_ptr(BlockEmit *be, _PyTraceRef ptr_ref)
-{
-    const _PyTraceFieldInfo *f = &_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values];
-    _PyTraceRef neg = be_const(be, _PyTRACE_REP_I64, -(int64_t)f->offset);
-    _PyTraceRef a0[2] = {ptr_ref, neg};
-    _PyTraceIns ins0 = {
-        .op = _PyTRACE_OP_obj_AddressAt, .rep = _PyTRACE_REP_PTR, .nargs = 2,
-        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
-    };
-    _PyTraceRef base = be_emit(be, &ins0, a0);
-    _PyTraceRef a1[1] = {base};
-    _PyTraceIns ins1 = {
-        .op = _PyTRACE_OP_obj_LoadField, .rep = _PyTRACE_REP_WORD, .nargs = 1,
-        .own = _PyTRACE_OWN_NONE, .keeper = _PyTRACE_NO_REF, .snap = _PyTRACE_NO_SNAP,
-        .field = _PyTRACE_FIELD_InlineValues_values, .imm = 0,
-    };
-    return be_emit(be, &ins1, a1);
 }
 
 static _PyTraceRef
@@ -822,8 +1267,9 @@ needs_ip_before_call(int op)
         case _PyTRACE_OP_frame_StartEntry:
         case _PyTRACE_OP_frame_PushHead:
         case _PyTRACE_OP_frame_DrainFinalizers:
-        case _PyTRACE_OP_own_RetireFrame:
         case _PyTRACE_OP_own_RetireFixed:
+        case _PyTRACE_OP_fb_RecordCallTarget:
+        case _PyTRACE_OP_fb_Tick:
             return 0;
         default:
             return 1;
@@ -873,6 +1319,7 @@ wc_analyze_template(WordCtx *wc)
         wc->tb_reach[bi] = 0;
         wc->tb_cold[bi] = 1;
         wc->tb_pure_miss[bi] = (b->nops == 1 && TPL_OP(t, b->ops)->code == _PyTRACE_TPL_MISS);
+        wc->tb_retired[bi] = 0;
         wc->tb_inline[bi] = 0;
         wc->tb_inline_next[bi] = -1;
         wc->tb_root[bi] = -1;
@@ -915,28 +1362,84 @@ wc_analyze_template(WordCtx *wc)
         }
     }
 
-    /* 2. Hot-only BFS from block 0 (skipping freq==2 cold edges) */
-    qh = qt = 0;
-    tb_hot[0] = 1;
-    wc->tb_cold[0] = 0;
-    queue[qt++] = 0;
-    while (qh < qt) {
-        int bi = queue[qh++];
-        const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
-        for (int i = 0; i < b->nops; i++) {
-            const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
-            int nedges = tpl_op_active_edges(op);
-            for (int ei = 0; ei < nedges; ei++) {
-                const _PyTraceTplEdge *e = TPL_EDGE(t, op->aux + ei);
-                if (e->freq == 2 || e->block == _PyTRACE_TPL_NO_BLOCK ||
-                    wc->tb_pure_miss[e->block]) {
-                    continue;
+    /* 2. Hot-only BFS from block 0 (skipping freq==2 cold edges), unless forced cold */
+    if (!wc->force_cold) {
+        qh = qt = 0;
+        tb_hot[0] = 1;
+        wc->tb_cold[0] = 0;
+        queue[qt++] = 0;
+        while (qh < qt) {
+            int bi = queue[qh++];
+            const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+            for (int i = 0; i < b->nops; i++) {
+                const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+                int nedges = tpl_op_active_edges(op);
+                for (int ei = 0; ei < nedges; ei++) {
+                    const _PyTraceTplEdge *e = TPL_EDGE(t, op->aux + ei);
+                    if (e->freq == 2 || e->block == _PyTRACE_TPL_NO_BLOCK ||
+                        wc->tb_pure_miss[e->block]) {
+                        continue;
+                    }
+                    int dst = e->block;
+                    if (!tb_hot[dst]) {
+                        tb_hot[dst] = 1;
+                        wc->tb_cold[dst] = 0;
+                        queue[qt++] = (int16_t)dst;
+                    }
                 }
-                int dst = e->block;
-                if (!tb_hot[dst]) {
-                    tb_hot[dst] = 1;
-                    wc->tb_cold[dst] = 0;
-                    queue[qt++] = (int16_t)dst;
+            }
+        }
+    }
+
+    /* 2b. For Return.* arms, mark every block reachable after own.Retire* as
+     * frame-retired so subsequent be_close() calls never write a freed frame's
+     * instr_ptr. */
+    if (wc->is_return_arm) {
+        qh = qt = 0;
+        for (int bi = 0; bi < t->nblocks; bi++) {
+            if (!wc->tb_reach[bi] || wc->tb_pure_miss[bi]) {
+                continue;
+            }
+            const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+            int retires = 0;
+            for (int i = 0; i < b->nops; i++) {
+                const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+                if (op->code == _PyTRACE_TPL_OP &&
+                    (op->op == _PyTRACE_OP_own_RetireFrame ||
+                     op->op == _PyTRACE_OP_own_RetireFixed)) {
+                    retires = 1;
+                    break;
+                }
+            }
+            if (!retires) {
+                continue;
+            }
+            for (int i = 0; i < b->nops; i++) {
+                const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+                int nedges = tpl_op_active_edges(op);
+                for (int ei = 0; ei < nedges; ei++) {
+                    const _PyTraceTplEdge *e = TPL_EDGE(t, op->aux + ei);
+                    if (e->block != _PyTRACE_TPL_NO_BLOCK && !wc->tb_pure_miss[e->block] &&
+                        !wc->tb_retired[e->block]) {
+                        wc->tb_retired[e->block] = 1;
+                        queue[qt++] = (int16_t)e->block;
+                    }
+                }
+            }
+        }
+        while (qh < qt) {
+            int bi = queue[qh++];
+            const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+            for (int i = 0; i < b->nops; i++) {
+                const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+                int nedges = tpl_op_active_edges(op);
+                for (int ei = 0; ei < nedges; ei++) {
+                    const _PyTraceTplEdge *e = TPL_EDGE(t, op->aux + ei);
+                    if (e->block != _PyTRACE_TPL_NO_BLOCK && !wc->tb_pure_miss[e->block] &&
+                        !wc->tb_retired[e->block]) {
+                        wc->tb_retired[e->block] = 1;
+                        queue[qt++] = (int16_t)e->block;
+                    }
                 }
             }
         }
@@ -1066,7 +1569,7 @@ wc_analyze_template(WordCtx *wc)
     }
 
     /* 7. Pre-allocate M8Blocks for reachable non-inlined non-trivial blocks */
-    wc->tb_block[0] = wc->m->winfo[wc->w].entry_block;
+    wc->tb_block[0] = wc->entry_bid;
     for (int bi = 1; bi < t->nblocks; bi++) {
         if (!wc->tb_reach[bi] || wc->tb_pure_miss[bi] || wc->tb_inline[bi]) {
             continue;
@@ -1135,6 +1638,12 @@ wc_resolve_edge(WordCtx *wc, BlockEmit *inline_in_be, int edge_idx,
         *out_second_slot = -1;
     }
     if (e->block == _PyTRACE_TPL_NO_BLOCK || wc->tb_pure_miss[e->block]) {
+        /* Cold generic miss fallback: fb.Tick -> due must exit to raw _PyEval_JitMiss
+         * (not back to itself and not to _PyEval_JitInterpret which would re-run the
+         * specialized arm). */
+        if (wc->raw_miss_bid >= 0) {
+            return wc->raw_miss_bid;
+        }
         /* Generic arms (ncands > 0) use a NO_BLOCK edge for fb.Tick -> due
          * (specialization warmup), NOT a specialization guard miss. */
         if (wc->tpl->ncands > 0) {
@@ -1158,11 +1667,12 @@ wc_resolve_edge(WordCtx *wc, BlockEmit *inline_in_be, int edge_idx,
     BlockEmit *dst_be = inline_in_be;
     int32_t adapter_bid = -1;
     if (dst_be == NULL) {
-        adapter_bid = _PyMethodJit_NewBlock(wc->m, -1, e->freq == 2 || wc->tb_cold[e->block]);
+        adapter_bid = _PyMethodJit_NewBlock(wc->m, -1,
+            wc->force_cold || e->freq == 2 || wc->tb_cold[e->block]);
         if (adapter_bid < 0) {
             return -1;
         }
-        be_init(&adapter, wc->m, adapter_bid, wc->w, wc->is_return_arm);
+        be_init(&adapter, wc->m, adapter_bid, wc->w, wc->tb_retired[e->block]);
         /* In an adapter block, template values must be read from tpl_slots */
         dst_be = &adapter;
     }
@@ -1292,7 +1802,8 @@ wc_expand_op(WordCtx *wc, BlockEmit *be, const _PyTraceTplOp *op)
         b->payload_slot[0] = pslot;
         /* Switch to continuation block and clear block-local value cache */
         uint8_t ip_pub = be->ip_published;
-        be_init(be, wc->m, cont_bid, wc->w, wc->is_return_arm);
+        uint8_t retired = be->frame_retired;
+        be_init(be, wc->m, cont_bid, wc->w, retired);
         be->ip_published = ip_pub;
         for (int v = 0; v < wc->tpl->nvalues; v++) {
             wc->cur_val[v] = _PyTRACE_NO_REF;
@@ -1328,6 +1839,9 @@ wc_expand_op(WordCtx *wc, BlockEmit *be, const _PyTraceTplOp *op)
         .imm = is_field_op(op->op) ? imm : 0,
     };
     _PyTraceRef r = be_emit(be, &ins, args);
+    if (op->op == _PyTRACE_OP_own_RetireFrame || op->op == _PyTRACE_OP_own_RetireFixed) {
+        be->frame_retired = 1;
+    }
     if (op->dst != _PyTRACE_TPL_NO_VALUE) {
         wc_def_val(wc, be, op->dst, r);
     }
@@ -1443,7 +1957,8 @@ wc_expand_take_range(WordCtx *wc, BlockEmit *be, const _PyTraceTplOp *op)
         b->helper_count = count;
         b->succ[0] = cont_bid;
         uint8_t ip_pub = be->ip_published;
-        be_init(be, wc->m, cont_bid, wc->w, wc->is_return_arm);
+        uint8_t retired = be->frame_retired;
+        be_init(be, wc->m, cont_bid, wc->w, retired);
         be->ip_published = ip_pub;
         for (int v = 0; v < wc->tpl->nvalues; v++) {
             wc->cur_val[v] = _PyTRACE_NO_REF;
@@ -1519,7 +2034,9 @@ wc_expand_cases(WordCtx *wc, BlockEmit *be, const _PyTraceTplOp *op,
              * NegChecked) or 3 cases (FloorDivChecked/LshiftChecked) execute
              * before any frame effect; fall back to the evaluator for the
              * cold overflow/zero-division path so the exact C handler runs. */
-            fail_bid = _PyMethodJit_GetInterpretBlock(wc->m, wc->w);
+            fail_bid = wc->raw_miss_bid >= 0
+                ? wc->raw_miss_bid
+                : _PyMethodJit_GetInterpretBlock(wc->m, wc->w);
         }
         if (fail_bid < 0) {
             return -1;
@@ -1589,15 +2106,20 @@ wc_expand_cases(WordCtx *wc, BlockEmit *be, const _PyTraceTplOp *op,
 }
 
 static int
-expand_template_word(M8Method *m, uint32_t w)
+expand_template_word_as(M8Method *m, uint32_t w, int handler, int32_t entry_bid,
+                        uint8_t force_cold, int32_t raw_miss_bid)
 {
     WordCtx wc;
     memset(&wc, 0, sizeof(wc));
     wc.m = m;
     wc.w = w;
-    wc.tpl = template_of(m->winfo[w].handler);
-    wc.wlen = wc.tpl->size ? wc.tpl->size : (uint32_t)_PyIR_WordLength(m->words[w]);
-    wc.is_return_arm = (_PyIR_HandlerFamily[m->winfo[w].handler] == IR_FAMILY_Return);
+    wc.tpl = template_of(handler);
+    wc.wlen = (raw_miss_bid < 0 && wc.tpl->size)
+        ? wc.tpl->size : (uint32_t)_PyIR_WordLength(m->words[w]);
+    wc.is_return_arm = (_PyIR_HandlerFamily[handler] == IR_FAMILY_Return);
+    wc.force_cold = force_cold;
+    wc.entry_bid = entry_bid;
+    wc.raw_miss_bid = raw_miss_bid;
     tpl_init_consts(wc.consts);
     wc_decode_operands(&wc);
 
@@ -1611,7 +2133,7 @@ expand_template_word(M8Method *m, uint32_t w)
             continue;
         }
         BlockEmit be;
-        be_init(&be, m, wc.tb_block[bi], w, wc.is_return_arm);
+        be_init(&be, m, wc.tb_block[bi], w, wc.tb_retired[bi]);
         for (int v = 0; v < t->nvalues; v++) {
             wc.cur_val[v] = _PyTRACE_NO_REF;
         }
@@ -1826,7 +2348,8 @@ expand_template_word(M8Method *m, uint32_t w)
                         ? -1 : (int64_t)wc.opd[op->aux];
                     b->succ[0] = cont_bid;
                     uint8_t ip_pub = be.ip_published;
-                    be_init(&be, m, cont_bid, w, wc.is_return_arm);
+                    uint8_t retired = be.frame_retired;
+                    be_init(&be, m, cont_bid, w, retired);
                     be.ip_published = ip_pub;
                     for (int v = 0; v < t->nvalues; v++) {
                         wc.cur_val[v] = _PyTRACE_NO_REF;
@@ -1857,7 +2380,9 @@ expand_template_word(M8Method *m, uint32_t w)
                         be_block(&be)->ir->ins[cond].imm != 0) {
                         break;  /* statically true guard */
                     }
-                    int32_t miss_bid = _PyMethodJit_GetMissBlock(m, w);
+                    int32_t miss_bid = wc.raw_miss_bid >= 0
+                        ? wc.raw_miss_bid
+                        : _PyMethodJit_GetMissBlock(m, w);
                     if (miss_bid < 0) {
                         return -1;
                     }
@@ -1920,7 +2445,7 @@ expand_template_word(M8Method *m, uint32_t w)
                     break;
                 }
                 case _PyTRACE_TPL_MISS:
-                    be_block(&be)->term = wc.tpl->ncands > 0
+                    be_block(&be)->term = (wc.raw_miss_bid < 0 && wc.tpl->ncands > 0)
                         ? M8_TERM_EXIT_INTERPRET : M8_TERM_EXIT_MISS;
                     be_block(&be)->exit_word = w;
                     break;
@@ -2009,6 +2534,44 @@ expand_template_word(M8Method *m, uint32_t w)
     return 0;
 }
 
+/* Mirrors Python/jit.c word_has_missed(): returns the family's generic handler
+ * if word w is a specialized arm whose feedback shows misses since specialization,
+ * else 0. */
+static int
+word_has_missed(const M8Method *m, uint32_t w)
+{
+    int handler = m->winfo[w].handler;
+    int generic = _PyJit_GenericOf(handler);
+    if (generic == handler) {
+        return 0;
+    }
+    _PyFbHeader *h = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);
+    if (h == NULL || h == _PyIR_FbEntry(m->words, IR_FB_SHARED)) {
+        return 0;
+    }
+    int missed = h->state == FB_POLY || h->state == FB_MEGA || h->jit_missed ||
+        h->counter.value_and_backoff != adaptive_counter_cooldown().value_and_backoff;
+    return missed ? generic : 0;
+}
+
+static int
+expand_miss_generic(M8Method *m, uint32_t w, int generic)
+{
+    int32_t fallback_entry = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t raw_miss = _PyMethodJit_NewBlock(m, -1, 1);
+    if (fallback_entry < 0 || raw_miss < 0) {
+        return -1;
+    }
+    m->blocks[raw_miss].term = M8_TERM_EXIT_MISS;
+    m->blocks[raw_miss].exit_word = w;
+    if (expand_template_word_as(m, w, generic, fallback_entry, 1, raw_miss) < 0) {
+        return -1;
+    }
+    m->winfo[w].miss_block = fallback_entry;
+    m->unit->miss_copies++;
+    return 0;
+}
+
 int
 _PyMethodJit_ExpandMethod(M8Method *m)
 {
@@ -2017,6 +2580,12 @@ _PyMethodJit_ExpandMethod(M8Method *m)
             continue;
         }
         int h = m->winfo[w].handler;
+        int generic = word_has_missed(m, w);
+        if (generic != 0 && can_lower_template(m, w, generic)) {
+            if (expand_miss_generic(m, w, generic) < 0) {
+                return -1;
+            }
+        }
         int rc;
         if (h == ROP_HANDLER_Jump_Warm) {
             rc = expand_jump_warm(m, w);
@@ -2024,8 +2593,22 @@ _PyMethodJit_ExpandMethod(M8Method *m)
         else if (h == ROP_HANDLER_Start_Frame) {
             rc = expand_start_frame(m, w);
         }
+        else if (h == ROP_HANDLER_Resume_Poll || h == ROP_HANDLER_Resume_Warm) {
+            rc = expand_resume_poll(m, w);
+        }
+        else if (h == ROP_HANDLER_Call_PolyExact) {
+            rc = expand_call_poly_exact(m, w);
+        }
+        else if (h == ROP_HANDLER_Unpack_Tuple) {
+            rc = expand_unpack_seq(m, w, 0);
+        }
+#ifndef Py_GIL_DISABLED
+        else if (h == ROP_HANDLER_Unpack_List) {
+            rc = expand_unpack_seq(m, w, 1);
+        }
+#endif
         else {
-            rc = expand_template_word(m, w);
+            rc = expand_template_word_as(m, w, h, m->winfo[w].entry_block, 0, -1);
         }
         if (rc < 0 || m->failed) {
             return -1;

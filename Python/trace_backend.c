@@ -722,6 +722,7 @@ exit_infos(_PyTraceCodegen *c)
         x->raise_entry = s->raise_entry;
         x->nreleases = s->nreleases;
         x->end = c->exits[e].end;
+        x->peeled = (c->loop != UINT32_MAX && c->exits[e].at < c->loop) ? 1 : 0;
         x->nframes = s->nframes;
         x->frames = TAKE(c, s->nframes, _PyTraceExitFrame);
         x->homes = TAKE(c, s->nhomes, _PyTraceExitHome);
@@ -767,6 +768,26 @@ exit_infos(_PyTraceCodegen *c)
             x->releases[r] = c->loc[ir->releases[s->releases + r]];
         }
     }
+    if (c->loop != UINT32_MAX) {
+        for (int e = 0; e < c->nexits; e++) {
+            if (!exits[e].peeled) {
+                continue;
+            }
+            for (int j = 0; j < c->nexits; j++) {
+                if (exits[j].peeled) {
+                    continue;
+                }
+                if (exits[j].word == exits[e].word &&
+                    exits[j].nframes == exits[e].nframes &&
+                    exits[j].kind != _PyTRACE_SNAP_RAISE &&
+                    exits[j].kind != _PyTRACE_SNAP_COMPLETE &&
+                    exits[j].kind != _PyTRACE_SNAP_CONT) {
+                    exits[e].peeled_dup = 1;
+                    break;
+                }
+            }
+        }
+    }
     return 0;
 }
 
@@ -806,17 +827,36 @@ free_base(_PyTrace *base)
 
 /* The trace's name for gdb and the perf map */
 static void
-trace_name(char *name, size_t size, PyCodeObject *root, uint32_t anchor)
+trace_name(char *name, size_t size, const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
 {
     PyOS_snprintf(name, size, "py::trace:kernel");
     if (root == NULL) {
         return;
     }
+    int has_loop = 0, has_link = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        uint16_t op = ir->ins[k].op;
+        if (op == _PyTRACE_OP_trace_Loop) {
+            has_loop = 1;
+            break;
+        }
+        if (op == _PyTRACE_OP_trace_Link) {
+            has_link = 1;
+        }
+    }
     PyObject *exc = PyErr_GetRaisedException();
     const char *qualname = PyUnicode_AsUTF8(root->co_qualname);
     const char *filename = PyUnicode_AsUTF8(root->co_filename);
     if (qualname != NULL && filename != NULL) {
-        PyOS_snprintf(name, size, "py::trace:%s:%s:%u", qualname, filename, anchor);
+        if (has_loop) {
+            PyOS_snprintf(name, size, "py::trace:root:%s:%s:%u", qualname, filename, anchor);
+        }
+        else if (has_link) {
+            PyOS_snprintf(name, size, "py::trace:side:%s:%s:%u", qualname, filename, anchor);
+        }
+        else {
+            PyOS_snprintf(name, size, "py::trace:%s:%s:%u", qualname, filename, anchor);
+        }
     }
     PyErr_Clear();
     PyErr_SetRaisedException(exc);
@@ -866,7 +906,7 @@ place(_PyTraceCodegen *c)
     t->base.entry = base;
     _PyJitUnwind_Register(&t->unwind, &t->code, frame_offset, t->name);
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    if (interp->config.perf_profiling == 1) {
+    if (_PyJit_PerfMapEnabled(interp)) {
         PyUnstable_WritePerfMapEntry(base, (unsigned int)frame_offset, t->name);
     }
     return 0;
@@ -875,6 +915,12 @@ place(_PyTraceCodegen *c)
 _PyCompiledTrace *
 _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
 {
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    _PyTraceManager *mgr = (!ir->kernel && interp != NULL) ? interp->ceval.trace : NULL;
+    PyTime_t compile_t0 = 0;
+    if (mgr != NULL) {
+        (void)PyTime_MonotonicRaw(&compile_t0);
+    }
     char msg[256] = "";
 #ifndef NDEBUG
     /* Release builds trust the verifier the passes ran (assert builds run it
@@ -889,7 +935,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         return NULL;
     }
     char name[512];
-    trace_name(name, sizeof(name), root, anchor);
+    trace_name(name, sizeof(name), ir, root, anchor);
     size_t name_size = strlen(name) + 1;
     uint32_t n = ir->nins;
     uint8_t stress = ir->kernel ? _PyTRACE_OFF : (uint8_t)_PyTrace_RequestedMode();
@@ -1022,10 +1068,6 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     }
     if (!c.failed) {
         _PyTraceTarget_Prologue(&c);
-        /* A peeled loop's first pass of the header is its entry */
-        if (ir->peeled) {
-            _PyTraceTarget_CountPass(&c);
-        }
         for (uint32_t k = 0; k < n && !c.failed; k++) {
             c.at = k;
             _PyTraceAlloc_Enter(&c, k);
@@ -1056,6 +1098,12 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         t->out_bytes = c.out_bytes;
         t->frame_size = c.frame_size;
         place(&c);
+    }
+    if (mgr != NULL) {
+        PyTime_t compile_t1 = 0;
+        if (PyTime_MonotonicRaw(&compile_t1) == 0 && compile_t1 > compile_t0) {
+            mgr->compile_ns += (uint64_t)(compile_t1 - compile_t0);
+        }
     }
     if (c.failed) {
         _PyCompiledTrace_Free(t);

@@ -1192,6 +1192,13 @@ trace_stress_mode(PyObject *module, PyObject *Py_UNUSED(ignored))
     return PyUnicode_FromString(_PyTrace_IsStress(mode) ? MODES[mode] : "off");
 }
 
+/* trace_summary() -> dict of trace manager stats and top active trees */
+static PyObject *
+trace_summary(PyObject *module, PyObject *Py_UNUSED(ignored))
+{
+    return _PyTrace_Summary(PyInterpreterState_Get());
+}
+
 static PyMethodDef test_methods[] = {
     {"trace_verify", trace_verify, METH_VARARGS},
     {"trace_compile", trace_compile, METH_VARARGS},
@@ -1209,6 +1216,7 @@ static PyMethodDef test_methods[] = {
     {"trace_eval_row", trace_eval_row, METH_VARARGS},
     {"trace_stress_mode", trace_stress_mode, METH_NOARGS},
     {"trace_abi_classify", trace_abi_classify, METH_O},
+    {"trace_summary", trace_summary, METH_NOARGS},
     {NULL},
 };
 

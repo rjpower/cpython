@@ -1028,7 +1028,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     PyErr_Clear();
     PyErr_SetRaisedException(exc);
     _PyJitUnwind_Register(&unit->unwind, &unit->code, frame_offset, name);
-    if (interp->config.perf_profiling == 1) {
+    if (_PyJit_PerfMapEnabled(interp)) {
         PyUnstable_WritePerfMapEntry(unit->code.start,
                                      (unsigned int)frame_offset, name);
     }

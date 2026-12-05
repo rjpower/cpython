@@ -60,7 +60,7 @@ typedef enum {
  * trace before a side trace is recorded: parameters to measure, not to
  * tune per benchmark */
 #define _PyTRACE_T_LOOP         500
-#define _PyTRACE_T_SIDE         20
+#define _PyTRACE_T_SIDE         40
 /* The fourth abort of a loop blacklists it, as the fourth failed side
  * recording blacklists an exit */
 #define _PyTRACE_MAX_ABORTS     4
@@ -71,9 +71,17 @@ typedef enum {
  * causes that repeat, and how, are declared in one table
  * (trace_manager.c, abort_rules). */
 #define _PyTRACE_MAX_RETURN_ABORTS 2
-/* Side traces of one root, and the depth of a side trace below its root */
-#define _PyTRACE_MAX_SIDES      100
-#define _PyTRACE_MAX_SIDE_DEPTH 8
+/* Side traces of one root, and the depth of a side trace below its root.
+ * Default mode uses tighter caps to bound icache and compile-time blowup;
+ * test/stress modes (always/exits/deopt) keep wider limits. */
+#define _PyTRACE_MAX_SIDES           24
+#define _PyTRACE_MAX_SIDE_DEPTH      4
+#define _PyTRACE_TEST_MAX_SIDES      100
+#define _PyTRACE_TEST_MAX_SIDE_DEPTH 8
+/* Global and per-tree trace machine-code byte budgets (default mode;
+ * PYTHON_TRACE_CODE_BUDGET overrides the global budget in any mode). */
+#define _PyTRACE_CODE_BUDGET         (2 * 1024 * 1024)
+#define _PyTRACE_TREE_CODE_BUDGET    (64 * 1024)
 /* Exits of a tree to the interpreter/copy between two looks at its
  * iterations, and the passes of the root's header that each such exit must
  * have earned over the window: a tree below that ratio costs more in exits
@@ -172,6 +180,7 @@ typedef struct _PyTrace {
     struct _PyTrace *next_side;
     uint16_t nsides;                // a root: the side traces of the tree
     uint8_t depth;                  // 0 for a root; a side trace's parent's + 1
+    size_t tree_code_bytes;         // a root: live code bytes of root + sides + fast-links
 } _PyTrace;
 
 typedef struct _PyTraceEntry {
@@ -222,7 +231,23 @@ typedef struct _PyTraceManager {
     /* Exits to the copy from inside an inlined frame, which the manager
      * does not arm for side recordings */
     uint64_t side_inlined;
+    /* Policy & observability (T9/O9) */
+    uint8_t perf_map;               // -X jit_perf_map / PYTHON_JIT_PERF_MAP / -X perf
+    uint8_t dump_summary;           // -X trace_dump=summary
+    uint8_t code_budget_explicit;   // PYTHON_TRACE_CODE_BUDGET explicitly configured
+    size_t code_budget;             // global live trace code-byte budget
+    size_t trace_code_bytes;        // live machine-code bytes across active trees
+    size_t trace_code_bytes_peak;   // peak trace_code_bytes
+    uint64_t roots_compiled;        // cumulative root traces installed
+    uint64_t sides_compiled;        // cumulative side traces installed
+    uint64_t trees_unlinked;        // cumulative trees unlinked
+    uint64_t compile_ns;            // cumulative _PyTrace_Compile() time in ns
+    void *summary_retired;          // top retired trees when dump_summary != 0
 } _PyTraceManager;
+
+/* Whether JIT units and traces write /tmp/perf-PID.map entries: true for
+ * -X perf (perf_profiling == 1), -X jit_perf_map, or PYTHON_JIT_PERF_MAP=1. */
+extern int _PyJit_PerfMapEnabled(PyInterpreterState *interp);
 
 /* The mode that -X trace, else PYTHON_TRACE, names, whatever the baseline's
  * mode; on when neither is set.  An unknown value is an error. */
@@ -718,6 +743,8 @@ typedef struct {
     int32_t side_threshold;
     uint8_t side_aborts;
     uint8_t end;            // a trace.Link exit
+    uint8_t peeled;         // exit is before trace.Loop (peeled prefix / entry guards)
+    uint8_t peeled_dup;     // peeled exit duplicating a steady-state exit at the same word
 } _PyTraceExitInfo;
 
 /* The stress state that the code reads: exits' countdown and PRNG, deopt's
@@ -754,7 +781,7 @@ typedef struct _PyCompiledTrace {
      * tree's exits (_PyTrace_Exit()).  seen_iters is the count at the last
      * look and window_exits the exits of the tree since. */
     _PyTraceSlot *iterations;
-    uint32_t seen_iters;
+    uint64_t seen_iters;
     uint32_t window_exits;
     uint8_t stress;         // the _PyTraceMode it was compiled under
     _PyTraceStress *stress_state;
@@ -840,6 +867,9 @@ PyAPI_FUNC(int) _PyTrace_TestArm(_PyCompiledTrace *trace, struct _PyJitUnit *uni
                                  uint32_t jump);
 /* Whether the armed trace has been entered, and disarm it */
 PyAPI_FUNC(int) _PyTrace_TestDisarm(void);
+
+/* Summary dict of trace manager stats and top active trees (_testinternalcapi) */
+PyAPI_FUNC(PyObject *) _PyTrace_Summary(PyInterpreterState *interp);
 
 #endif  /* _PY_JIT_SUPPORTED */
 

@@ -71,14 +71,18 @@ enum {
 typedef struct {
     uint8_t *start;     // the first byte of the frame
     uint8_t *p;         // the next byte to write
+    uint8_t *end;       // exclusive end of buffer
     uint8_t *fde;       // the FDE's length field
+    uint8_t overflow;   // non-zero if a write exceeded buffer_size
 } _PyJitUnwind;
 
-/* Start a frame in buffer for code_size bytes of code, which the frame
-   follows at the next multiple of 8: the CIE, whose rules are the ABI's at
-   a function's first instruction, and the FDE up to its CFI program.  The
-   buffer must hold the whole frame, which the program's length decides. */
-extern void _PyJitUnwind_Begin(_PyJitUnwind *u, uint8_t *buffer, size_t code_size);
+/* Start a frame in buffer (of buffer_size bytes) for code_size bytes of code,
+   which the frame follows at the next multiple of 8: the CIE, whose rules are
+   the ABI's at a function's first instruction, and the FDE up to its CFI
+   program.  Writes past buffer + buffer_size are suppressed and set
+   u->overflow, causing End/Terminate to return 0. */
+extern void _PyJitUnwind_Begin(_PyJitUnwind *u, uint8_t *buffer,
+                               size_t buffer_size, size_t code_size);
 
 /* The CFI program: rows are rules that hold from the code offset they
    advance to.  Deltas are in the CIE's code alignment factor, which is 1 on
@@ -109,9 +113,11 @@ extern size_t _PyJitUnwind_Terminate(_PyJitUnwind *u);
 
 struct _PyTraceCodegen;
 /* Write a terminated .eh_frame for a compiled unit from its collected CFI
-   rows into buffer; returns the total frame size. */
+   rows into buffer (of buffer_size bytes); returns the total frame size, or 0
+   if the buffer overflowed. */
 extern size_t _PyJitUnwind_WriteStandardFrame(const struct _PyTraceCodegen *c,
-                                              uint8_t *buffer, size_t code_size);
+                                              uint8_t *buffer, size_t buffer_size,
+                                              size_t code_size);
 
 /* A unit's unwind info, registered with the two unwinders of a process.
    The code block holds the code, then at frame_offset (a multiple of 8) the

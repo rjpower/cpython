@@ -118,21 +118,6 @@ _PyMethodJit_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
 
 /* ---- Diversion and metadata lifecycle ---------------------------------- */
 
-#define MJ_ENDBR64_SIZE 4
-#ifndef NDEBUG
-static const uint8_t MJ_ENDBR64[MJ_ENDBR64_SIZE] = {0xF3, 0x0F, 0x1E, 0xFA};
-#endif
-
-static void
-mj_jmp_to(uint8_t jmp[5], const uint8_t *at, const void *target)
-{
-    int64_t rel = (int64_t)((uintptr_t)target - (uintptr_t)(at + 5));
-    assert(rel == (int32_t)rel);
-    int32_t rel32 = (int32_t)rel;
-    jmp[0] = 0xE9;
-    memcpy(jmp + 1, &rel32, sizeof(rel32));
-}
-
 int
 _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
 {
@@ -142,25 +127,16 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
     }
     uint8_t *start = (uint8_t *)unit->entries[i];
     assert(start >= unit->code.start && start < unit->code.start + unit->code.size);
-    assert(memcmp(start, MJ_ENDBR64, MJ_ENDBR64_SIZE) == 0);
-    uint8_t *at = start + MJ_ENDBR64_SIZE;
-    uint8_t jmp[5];
-    mj_jmp_to(jmp, at, (const void *)_PyEval_JitDiverted);
-    if (memcmp(at, jmp, sizeof(jmp)) != 0) {
-        if (_PyJitMemory_Patch(at, jmp, sizeof(jmp)) < 0) {
-            Py_FatalError("method JIT: external entry cannot be diverted");
-        }
+    if (_PyJitTarget_DivertEntry(start, (const void *)_PyEval_JitDiverted) < 0) {
+        Py_FatalError("method JIT: external entry cannot be diverted");
     }
     const MJUnitMeta *meta = (const MJUnitMeta *)unit->method_meta;
     if (meta != NULL && meta->body_gate_off[i] != UINT32_MAX) {
         assert(meta->divert_stub_off[i] != UINT32_MAX);
         uint8_t *gate = unit->code.start + meta->body_gate_off[i];
         const void *stub = unit->code.start + meta->divert_stub_off[i];
-        mj_jmp_to(jmp, gate, stub);
-        if (memcmp(gate, jmp, sizeof(jmp)) != 0) {
-            if (_PyJitMemory_Patch(gate, jmp, sizeof(jmp)) < 0) {
-                Py_FatalError("method JIT: internal body gate cannot be diverted");
-            }
+        if (_PyJitTarget_DivertGate(gate, stub) < 0) {
+            Py_FatalError("method JIT: internal body gate cannot be diverted");
         }
         return 1;
     }
@@ -178,12 +154,16 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
         if (unit->arms[i] == 0) {
             continue;
         }
-        uint8_t *at = (uint8_t *)unit->entries[i] + MJ_ENDBR64_SIZE;
-        mj_jmp_to(at, at, (const void *)_PyEval_JitDiverted);
+        if (_PyJitTarget_DivertEntryUnsealed((void *)unit->entries[i],
+                                             (const void *)_PyEval_JitDiverted) < 0) {
+            Py_FatalError("method JIT: external entry cannot be diverted");
+        }
         if (meta != NULL && meta->body_gate_off[i] != UINT32_MAX) {
             uint8_t *gate = unit->code.start + meta->body_gate_off[i];
             const void *stub = unit->code.start + meta->divert_stub_off[i];
-            mj_jmp_to(gate, gate, stub);
+            if (_PyJitTarget_DivertGateUnsealed(gate, stub) < 0) {
+                Py_FatalError("method JIT: internal body gate cannot be diverted");
+            }
         }
     }
     if (_PyJitMemory_Seal(&unit->code) < 0) {

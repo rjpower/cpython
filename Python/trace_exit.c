@@ -432,29 +432,43 @@ _PyTrace_OwnedObjectOfWord(uint64_t word)
 
 /* ---- Test entry --------------------------------------------------------- */
 
-#define JMP_SIZE 5
-
 static struct {
     _PyCompiledTrace *trace;
-    uint8_t *at;                    // the patched bytes of the entry or trampoline
-    uint8_t saved[JMP_SIZE];
-    uint8_t *gate;                  // OSR gate (NULL when arming an entry directly)
-    uint8_t saved_gate[JMP_SIZE];
+    void *entry_code;               // direct entry code (when gate_slot == NULL)
+    void *jump_slot;                // OSR trampoline jump slot (when gate_slot != NULL)
+    void *gate_slot;                // OSR gate slot (NULL when arming an entry directly)
+    _PyJitPatchSaved saved;
+    int armed;
     int entered;
 } armed;
 
 Py_IR_TAIL_CC PyValue _PyTrace_TestEnter(Py_IR_TAIL_PARAMS);
 
+static void
+test_restore_armed(int must_succeed)
+{
+    if (armed.gate_slot != NULL) {
+        if (must_succeed) {
+            _PyJitTarget_UnlinkOsrSite(armed.jump_slot, armed.gate_slot, &armed.saved);
+        }
+        else {
+            (void)_PyJitTarget_TryUnlinkOsrSite(armed.jump_slot, armed.gate_slot, &armed.saved);
+        }
+    }
+    else {
+        if (must_succeed) {
+            _PyJitTarget_RestorePatch(armed.entry_code, &armed.saved);
+        }
+        else {
+            (void)_PyJitTarget_TryRestorePatch(armed.entry_code, &armed.saved);
+        }
+    }
+}
+
 Py_IR_TAIL_CC PyValue
 _PyTrace_TestEnter(Py_IR_TAIL_PARAMS)
 {
-    if (armed.gate != NULL &&
-        _PyJitMemory_Patch(armed.gate, armed.saved_gate, JMP_SIZE) < 0) {
-        Py_FatalError("trace test entry: the OSR gate cannot be restored");
-    }
-    if (_PyJitMemory_Patch(armed.at, armed.saved, JMP_SIZE) < 0) {
-        Py_FatalError("trace test entry: the patched jump cannot be restored");
-    }
+    test_restore_armed(1);
     armed.entered = 1;
     if (tstate->interp->ceval.jit == 0) {
         /* JIT off: the exits go to the evaluator */
@@ -467,53 +481,47 @@ _PyTrace_TestEnter(Py_IR_TAIL_PARAMS)
 int
 _PyTrace_TestArm(_PyCompiledTrace *trace, _PyJitUnit *unit, uint32_t jump)
 {
-    if (armed.at != NULL || jump >= unit->nwords || unit->entries[jump] == NULL) {
+    if (armed.armed || jump >= unit->nwords || unit->entries[jump] == NULL) {
         return -1;
     }
-    uint8_t *at = (uint8_t *)unit->entries[jump] + _PyX64_ENDBR64_SIZE;
-    uint8_t *gate = NULL;
-    uint8_t *tramp = NULL;
+    void *jump_slot = NULL;
+    void *gate_slot = NULL;
+    void *tramp = NULL;
     for (uint32_t k = 0; k < unit->nsites; k++) {
         if (unit->sites[k].slot != NULL &&
             unit->sites[k].slot->word == jump &&
             unit->sites[k].gate != NULL &&
             unit->sites[k].trampoline != NULL &&
             unit->sites[k].jump != NULL) {
-            at = unit->sites[k].jump - 1;
-            gate = unit->sites[k].gate;
+            jump_slot = unit->sites[k].jump;
+            gate_slot = unit->sites[k].gate;
             tramp = unit->sites[k].trampoline;
             break;
         }
     }
-    int64_t rel = (int64_t)((uintptr_t)_PyTrace_TestEnter - (uintptr_t)(at + JMP_SIZE));
-    if (rel != (int32_t)rel) {
-        return -1;
-    }
-    uint8_t jmp[JMP_SIZE] = {0xE9};
-    int32_t rel32 = (int32_t)rel;
-    memcpy(jmp + 1, &rel32, sizeof(rel32));
-    memcpy(armed.saved, at, JMP_SIZE);
-    if (_PyJitMemory_Patch(at, jmp, JMP_SIZE) < 0) {
-        return -1;
-    }
-    if (gate != NULL) {
-        int64_t grel = (int64_t)((uintptr_t)tramp - (uintptr_t)(gate + JMP_SIZE));
-        if (grel != (int32_t)grel) {
-            (void)_PyJitMemory_Patch(at, armed.saved, JMP_SIZE);
+    if (gate_slot != NULL) {
+        if (_PyJitTarget_SaveOsrSite(jump_slot, gate_slot, &armed.saved) < 0 ||
+            _PyJitTarget_LinkOsrSite(jump_slot, gate_slot, tramp,
+                                     (const void *)_PyTrace_TestEnter) < 0) {
             return -1;
         }
-        uint8_t gjmp[JMP_SIZE] = {0xE9};
-        int32_t grel32 = (int32_t)grel;
-        memcpy(gjmp + 1, &grel32, sizeof(grel32));
-        memcpy(armed.saved_gate, gate, JMP_SIZE);
-        if (_PyJitMemory_Patch(gate, gjmp, JMP_SIZE) < 0) {
-            (void)_PyJitMemory_Patch(at, armed.saved, JMP_SIZE);
+        armed.entry_code = NULL;
+        armed.jump_slot = jump_slot;
+        armed.gate_slot = gate_slot;
+    }
+    else {
+        void *entry_code = (void *)unit->entries[jump];
+        if (_PyJitTarget_ArmTestEntry(entry_code,
+                                      (const void *)_PyTrace_TestEnter,
+                                      &armed.saved) < 0) {
             return -1;
         }
+        armed.entry_code = entry_code;
+        armed.jump_slot = NULL;
+        armed.gate_slot = NULL;
     }
     armed.trace = trace;
-    armed.at = at;
-    armed.gate = gate;
+    armed.armed = 1;
     armed.entered = 0;
     return 0;
 }
@@ -522,15 +530,14 @@ int
 _PyTrace_TestDisarm(void)
 {
     int entered = armed.entered;
-    if (armed.at != NULL && !entered) {
-        if (armed.gate != NULL) {
-            (void)_PyJitMemory_Patch(armed.gate, armed.saved_gate, JMP_SIZE);
-        }
-        (void)_PyJitMemory_Patch(armed.at, armed.saved, JMP_SIZE);
+    if (armed.armed && !entered) {
+        test_restore_armed(0);
     }
-    armed.at = NULL;
-    armed.gate = NULL;
+    armed.entry_code = NULL;
+    armed.jump_slot = NULL;
+    armed.gate_slot = NULL;
     armed.trace = NULL;
+    armed.armed = 0;
     armed.entered = 0;
     return entered;
 }

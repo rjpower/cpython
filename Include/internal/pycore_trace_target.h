@@ -8,6 +8,7 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include "pycore_honesty.h"         // Py_HONESTY_SCOPES
 #include "pycore_trace.h"           // _PyTraceLoc, _PyCompiledTrace
 #include "pycore_trace_facts.h"     // _PyTraceFacts
 
@@ -37,11 +38,6 @@ typedef enum { _PyTRACE_GPR, _PyTRACE_FPR, _PyTRACE_NCLASSES } _PyTraceClass;
 /* What a call leaves on the stack at the callee's entry: the return
  * address */
 #  define _PyTRACE_TARGET_ENTRY_BYTES 8
-/* Shared x86-64 instruction byte sequences (defined in Python/trace_x64.c) */
-#  define _PyX64_ENDBR64_SIZE 4
-#  define _PyX64_NOP5_SIZE 5
-extern const uint8_t _PyTraceX64_ENDBR64[_PyX64_ENDBR64_SIZE];
-extern const uint8_t _PyTraceX64_NOP5[_PyX64_NOP5_SIZE];
 #else
 #  error "the trace backend has no target for this architecture"
 #endif
@@ -238,7 +234,17 @@ typedef struct {
     uint8_t def;
 } _PyTraceHold;
 
+/* Target-owned per-block constant-base address cache.  Cleared automatically
+ * by the target emitter on scratch writes, label binds, calls, and IR
+ * switches. */
+typedef struct {
+    uint64_t const_base;
+    const _PyTraceIR *const_ir;
+    uint8_t has_const_base;
+} _PyTraceTargetCache;
+
 typedef struct _PyTraceCodegen {
+    _PyTraceZone *zone;
     const _PyTraceIR *ir;
     int kernel;
     int stress;
@@ -314,12 +320,8 @@ typedef struct _PyTraceCodegen {
     /* What is known of each value, and the instruction being lowered */
     _PyTraceFacts facts;
     uint32_t at;
-    /* Per-block R10 constant-base cache for x86-64 address folding.
-     * Cleared automatically on R10 writes (WROTE), label binds, calls,
-     * and IR switches. */
-    uint64_t r10_const;
-    const _PyTraceIR *r10_ir;
-    uint8_t has_r10;
+    /* Per-block target constant-base cache (cleared on binds/calls/writes). */
+    _PyTraceTargetCache target_cache;
     /* The registers the lowering of `at` wrote, by class (a build with
      * assertions) */
     uint32_t written[_PyTRACE_NCLASSES];
@@ -352,7 +354,25 @@ static inline void
 _PyTraceCodegen_Bind(_PyTraceCodegen *c, int label)
 {
     c->labels[label] = c->len;
-    c->has_r10 = 0;
+    c->target_cache.has_const_base = 0;
+}
+
+static inline void
+_PyTraceCodegen_InvalidateTargetCache(_PyTraceCodegen *c)
+{
+    c->target_cache.has_const_base = 0;
+}
+
+/* Whether op lowers to a C call in Py_REF_DEBUG builds (own.Dup / own.Close). */
+static inline int
+_PyTrace_OpRefDebugCalls(uint16_t op)
+{
+#ifdef Py_REF_DEBUG
+    return op == _PyTRACE_OP_own_Dup || op == _PyTRACE_OP_own_Close;
+#else
+    (void)op;
+    return 0;
+#endif
 }
 
 /* A fixup of the field that starts here: to label, or if it is negative,
@@ -566,8 +586,9 @@ extern void _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn);
 #define _PyTRACE_SCOPE_WORD 3
 
 #ifdef Py_HONESTY_SCOPES
-/* An extern call's honesty scope (pycore_honesty.h) around it, by r11 only:
- * the scope it replaces is saved at [sp + save], two words */
+/* An extern call's honesty scope (pycore_honesty.h) around it, using only a
+ * target scratch register: the scope it replaces is saved at [sp + save],
+ * two words */
 extern void _PyTraceTarget_ScopeEnter(_PyTraceCodegen *c, uint8_t forbid, const char *name,
                                       int32_t save);
 extern void _PyTraceTarget_ScopeLeave(_PyTraceCodegen *c, int32_t save);
@@ -644,10 +665,58 @@ extern int _PyTraceTarget_Patch(uint8_t *code, const _PyTraceFixup *f, uintptr_t
 /* Direct side-trace linking: emit a fast-link trampoline for exit of trace
  * jumping directly to target (updating dirty homes inline and bypassing
  * _PyTrace_Exit) and patch exit's stub to jump to it; no-op if ineligible.
- * Unlink restores the stub's 5-byte NOP so the exit returns to the slow path. */
+ * Unlink restores the stub's nop patch head so the exit returns to the slow
+ * path. */
 extern void _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace,
                                     uint32_t exit, const void *target);
 extern void _PyTraceTarget_UnlinkExit(_PyCompiledTrace *trace, uint32_t exit);
+
+/* ---- Target-agnostic traits, runtime close helpers, and code patching -- */
+
+/* Hardware register numbers pinned to invariant (tstate, frame) across a
+ * compiled method-JIT unit. */
+extern int _PyJitTarget_PinnedThreadReg(void);
+extern int _PyJitTarget_PinnedFrameReg(void);
+
+/* Fill n bytes of unused/padding executable code space with trap bytes. */
+extern void _PyJitTarget_FillTrap(uint8_t *buf, size_t n);
+
+/* External entry and internal gate diversion.  Returns 0 on success, -1 if
+ * dest_code is out of reach or memory cannot be patched.  The *Unsealed
+ * variants write directly into a code block already unsealed by the caller. */
+extern int _PyJitTarget_DivertEntry(void *entry_code, const void *dest_code);
+extern int _PyJitTarget_DivertEntryUnsealed(void *entry_code, const void *dest_code);
+extern int _PyJitTarget_DivertGate(void *gate_code, const void *dest_code);
+extern int _PyJitTarget_DivertGateUnsealed(void *gate_code, const void *dest_code);
+extern int _PyJitTarget_IsEntryDiverted(const void *entry_code, const void *dest_code);
+
+/* Backedge OSR site save, link, and unlink. */
+extern int _PyJitTarget_SaveOsrSite(void *jump_slot, void *gate_slot,
+                                    _PyJitPatchSaved *saved);
+extern int _PyJitTarget_LinkOsrSite(void *jump_slot, void *gate_slot,
+                                    void *trampoline, const void *target);
+extern void _PyJitTarget_UnlinkOsrSite(void *jump_slot, void *gate_slot,
+                                       const _PyJitPatchSaved *saved);
+extern int _PyJitTarget_TryUnlinkOsrSite(void *jump_slot, void *gate_slot,
+                                         const _PyJitPatchSaved *saved);
+
+/* One-shot test entry arming and restoration. */
+extern int _PyJitTarget_ArmTestEntry(void *entry_code, const void *target,
+                                     _PyJitPatchSaved *saved);
+extern void _PyJitTarget_RestorePatch(void *entry_code,
+                                      const _PyJitPatchSaved *saved);
+extern int _PyJitTarget_TryRestorePatch(void *entry_code,
+                                        const _PyJitPatchSaved *saved);
+
+/* Runtime close/dealloc/drain helpers called from JIT generated code
+ * (defined in Python/method_jit.c). */
+extern void _PyMethodJit_DeallocAndDrain(PyThreadState *tstate, PyObject *op);
+extern void _PyMethodJit_DeallocNoDrain(PyThreadState *tstate, PyObject *op);
+#ifdef Py_REF_DEBUG
+extern void _PyMethodJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word);
+extern void _PyMethodJit_RefCloseNoDrain(PyThreadState *tstate, uint64_t word);
+#endif
+extern void _PyMethodJit_DrainFinalizers(PyThreadState *tstate);
 
 #endif  /* _PY_JIT_SUPPORTED */
 

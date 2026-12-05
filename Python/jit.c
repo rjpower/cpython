@@ -17,6 +17,7 @@
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Resume_Warm, _PyRop_Arms
 #include "pycore_trace.h"           // _PyTrace_UnitPublished()
+#include "pycore_trace_target.h"    // _PyJitTarget_IsEntryDiverted()
 
 #include <ctype.h>                  // isdigit()
 #include <errno.h>
@@ -251,23 +252,12 @@ mark_stale(_PyJitUnit *unit)
     }
 }
 
-/* External entries begin with endbr64; diversion patches a jmp rel32 after it */
-#define ENDBR64_SIZE 4
-
-static int
-jumps_to(const void *start, const void *target)
-{
-    const uint8_t *at = (const uint8_t *)start + ENDBR64_SIZE;
-    int32_t rel32;
-    memcpy(&rel32, at + 1, sizeof(rel32));
-    return at[0] == 0xE9 && (uintptr_t)(at + 5) + (intptr_t)rel32 == (uintptr_t)target;
-}
-
 int
 _PyJit_IsDiverted(const _PyJitUnit *unit, uint32_t i)
 {
     return unit->arms[i] != 0 &&
-           jumps_to(unit->entries[i], (const void *)_PyEval_JitDiverted);
+           _PyJitTarget_IsEntryDiverted(unit->entries[i],
+                                        (const void *)_PyEval_JitDiverted);
 }
 
 /* A compiled word at instr missed.  The word's entry records it (jit_missed),

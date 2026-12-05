@@ -1,6 +1,6 @@
 /* Private internal definitions for the direct-lowering flat-CFG SSA
  * method JIT (Python/method_jit.c, Python/method_expand.c,
- * Python/method_inline.c, Python/method_codegen.c). */
+ * Python/method_inline.c, Python/method_codegen.c, Python/method_x64.c). */
 
 #ifndef Py_METHOD_JIT_INTERNAL_H
 #define Py_METHOD_JIT_INTERNAL_H
@@ -15,10 +15,6 @@
 #include "pycore_trace_zone.h"
 
 #ifdef _PY_JIT_SUPPORTED
-
-#if defined(Py_GIL_DISABLED) || SIZEOF_VOID_P != 8 || !PY_LITTLE_ENDIAN || !_Py_STACK_GROWS_DOWN
-#  error "method JIT requires 64-bit little-endian GIL build with downward-growing stack"
-#endif
 
 /* Maximum guard/checked-op side exits inside one MJBlock */
 #define MJ_MAX_BLOCK_GUARDS 128
@@ -287,6 +283,84 @@ extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
 
 /* Stage 2 (method_codegen.c): allocate, lower, place, and seal into unit */
 extern size_t _PyMethodJit_EmitMethod(MJMethod *m);
+
+/* Target-specific method-JIT codegen hooks (Python/method_x64.c) */
+enum {
+    MJ_TRAMP_INTERPRET = 1u << 0,
+    MJ_TRAMP_DIVERTED  = 1u << 1,
+    MJ_TRAMP_MISS      = 1u << 2,
+    MJ_TRAMP_DISPATCH  = 1u << 3,
+    MJ_TRAMP_TRACE_HOT = 1u << 4,
+    MJ_TRAMP_REDIRECT  = 1u << 5,
+    MJ_TRAMP_RAISE     = 1u << 6,
+};
+
+typedef struct {
+    int shared_prologue;
+    int tramp_interpret;
+    int tramp_diverted;
+    int tramp_miss;
+    int tramp_dispatch;
+    int tramp_trace_hot;
+    int tramp_redirect;
+    int tramp_raise;
+    uint32_t used;
+} MJTrampolines;
+
+typedef struct {
+    uint8_t *nodrain;
+    int cap;
+} MJColdFlags;
+
+typedef struct {
+    int poll_lbl;
+    int hot_lbl;
+    uint32_t gate_off;
+    uint32_t tramp_off;
+    uint32_t jump_off;
+    uint32_t word;
+    uint32_t target;
+} MJSiteEmit;
+
+extern uint32_t _PyMethodTarget_MinHelperOutBytes(void);
+extern int _PyMethodTarget_NeedsSharedPrologue(const _PyTraceCodegen *c);
+extern int _PyMethodTarget_CanInlineRestPrologues(const _PyTraceCodegen *c,
+                                                  uint32_t above);
+extern uint32_t _PyMethodTarget_EmitW0InlineEntry(_PyTraceCodegen *c,
+                                                  int needs_prologue);
+extern void _PyMethodTarget_EmitSharedPrologue(_PyTraceCodegen *c, int label);
+extern void _PyMethodTarget_EmitBodyGate(_PyTraceCodegen *c);
+extern void _PyMethodTarget_EmitTerminator(_PyTraceCodegen *c, const MJMethod *m,
+                                           const MJBlock *b, MJTrampolines *tramps,
+                                           int32_t next_bid, int inline_hot_dispatch,
+                                           MJSiteEmit *site_emits);
+extern void _PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c,
+                                           const MJColdFlags *cf);
+extern uint32_t _PyMethodTarget_EmitDivertStub(_PyTraceCodegen *c, uint32_t word,
+                                               MJTrampolines *tramps);
+extern void _PyMethodTarget_EmitOsrSiteStubs(_PyTraceCodegen *c, const MJMethod *m,
+                                             uint32_t site_idx, MJSiteEmit *se,
+                                             MJTrampolines *tramps);
+extern void _PyMethodTarget_EmitTrampolines(_PyTraceCodegen *c,
+                                            const MJTrampolines *tramps);
+extern void _PyMethodTarget_EmitExternalEntries(_PyTraceCodegen *c,
+                                                const MJMethod *m,
+                                                const MJTrampolines *tramps,
+                                                int needs_prologue, int w0_inline,
+                                                int inline_rest_prologues,
+                                                uint32_t above,
+                                                uint32_t *entry_off);
+
+#ifdef Py_REF_DEBUG
+extern int _PyMethodTarget_TryEmitRefCloseNoDrain(_PyTraceCodegen *c, uint32_t k);
+#else
+static inline int
+_PyMethodTarget_TryEmitRefCloseNoDrain(_PyTraceCodegen *Py_UNUSED(c),
+                                       uint32_t Py_UNUSED(k))
+{
+    return 0;
+}
+#endif
 
 #endif  /* _PY_JIT_SUPPORTED */
 #endif  /* !Py_METHOD_JIT_INTERNAL_H */

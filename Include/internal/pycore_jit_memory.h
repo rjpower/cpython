@@ -12,7 +12,7 @@ extern "C" {
 
    One reservation of address space per process, placed so that every point
    of it is within +-2 GiB of the text of the object that holds the
-   interpreter (the executable, or libpython).  A `call rel32` from
+   interpreter (the executable, or libpython).  A PC-relative call from
    generated code then reaches every C function of that object.  The
    reservation is private anonymous memory, so a forked child inherits its
    own copy.

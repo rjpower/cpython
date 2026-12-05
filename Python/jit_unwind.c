@@ -11,12 +11,20 @@
 static void
 put_u8(_PyJitUnwind *u, uint8_t x)
 {
+    if (u->overflow || (u->end != NULL && u->p >= u->end)) {
+        u->overflow = 1;
+        return;
+    }
     *u->p++ = x;
 }
 
 static void
 put_u16(_PyJitUnwind *u, uint16_t x)
 {
+    if (u->overflow || (u->end != NULL && (size_t)(u->end - u->p) < sizeof(x))) {
+        u->overflow = 1;
+        return;
+    }
     memcpy(u->p, &x, sizeof(x));
     u->p += sizeof(x);
 }
@@ -24,6 +32,10 @@ put_u16(_PyJitUnwind *u, uint16_t x)
 static void
 put_u32(_PyJitUnwind *u, uint32_t x)
 {
+    if (u->overflow || (u->end != NULL && (size_t)(u->end - u->p) < sizeof(x))) {
+        u->overflow = 1;
+        return;
+    }
     memcpy(u->p, &x, sizeof(x));
     u->p += sizeof(x);
 }
@@ -53,7 +65,7 @@ put_sleb128(_PyJitUnwind *u, int32_t v)
 static void
 pad(_PyJitUnwind *u)
 {
-    while ((size_t)(u->p - u->start) % sizeof(uintptr_t) != 0) {
+    while (!u->overflow && (size_t)(u->p - u->start) % sizeof(uintptr_t) != 0) {
         put_u8(u, DWRF_CFA_nop);
     }
 }
@@ -62,14 +74,21 @@ pad(_PyJitUnwind *u)
 static void
 close_entry(_PyJitUnwind *u, uint8_t *length)
 {
+    if (u->overflow || length == NULL) {
+        return;
+    }
     uint32_t size = (uint32_t)((u->p - length) - 4);
     memcpy(length, &size, sizeof(size));
 }
 
 void
-_PyJitUnwind_Begin(_PyJitUnwind *u, uint8_t *buffer, size_t code_size)
+_PyJitUnwind_Begin(_PyJitUnwind *u, uint8_t *buffer, size_t buffer_size,
+                   size_t code_size)
 {
     u->start = u->p = buffer;
+    u->end = buffer + buffer_size;
+    u->fde = NULL;
+    u->overflow = 0;
 
     /* The CIE */
     uint8_t *cie = u->p;
@@ -197,7 +216,7 @@ _PyJitUnwind_End(_PyJitUnwind *u)
 {
     pad(u);
     close_entry(u, u->fde);
-    return (size_t)(u->p - u->start);
+    return u->overflow ? 0 : (size_t)(u->p - u->start);
 }
 
 #endif  // perf trampoline or JIT
@@ -217,15 +236,15 @@ size_t
 _PyJitUnwind_Terminate(_PyJitUnwind *u)
 {
     put_u32(u, 0);
-    return (size_t)(u->p - u->start);
+    return u->overflow ? 0 : (size_t)(u->p - u->start);
 }
 
 size_t
 _PyJitUnwind_WriteStandardFrame(const _PyTraceCodegen *c, uint8_t *buffer,
-                                size_t code_size)
+                                size_t buffer_size, size_t code_size)
 {
     _PyJitUnwind u;
-    _PyJitUnwind_Begin(&u, buffer, code_size);
+    _PyJitUnwind_Begin(&u, buffer, buffer_size, code_size);
     uint32_t at = 0;
     for (int i = 0; i < c->ncfi; i++) {
         const _PyTraceCfiRow *row = &c->cfi[i];
@@ -343,7 +362,13 @@ gdb_register(const uint8_t *code, size_t frame_offset, size_t frame_size,
     ehdr->e_ident[EI_VERSION] = EV_CURRENT;
     ehdr->e_ident[EI_OSABI] = ELFOSABI_NONE;
     ehdr->e_type = ET_DYN;
+#if defined(__x86_64__)
     ehdr->e_machine = EM_X86_64;
+#elif defined(__aarch64__)
+    ehdr->e_machine = EM_AARCH64;
+#else
+#  error "Unsupported target architecture for ELF unwind image"
+#endif
     ehdr->e_version = EV_CURRENT;
     ehdr->e_shoff = sh_off;
     ehdr->e_ehsize = sizeof(Elf64_Ehdr);

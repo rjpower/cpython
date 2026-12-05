@@ -17,7 +17,8 @@ extern "C" {
 
    A unit is the native machine code of one executing copy (_PyCodeExec),
    compiled directly from .rop templates through flat-CFG SSA IR and
-   x86-64 lowering (Python/method_expand.c, Python/method_codegen.c).
+   target lowering (Python/method_expand.c, Python/method_codegen.c,
+   Python/method_x64.c).
    Units run in the evaluator's tail-call convention on the driver's native
    frame; exits to the evaluator go through _PyEval_JitDispatch() and the
    other exits in Python/ceval_evaluator.h.

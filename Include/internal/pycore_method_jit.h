@@ -13,10 +13,10 @@ extern "C" {
 
 /* The direct-lowering flat-CFG SSA method JIT
  * (Python/method_jit.c, Python/method_expand.c, Python/method_inline.c,
- * Python/method_codegen.c).
+ * Python/method_codegen.c, Python/method_x64.c).
  *
  * Compiles one _PyCodeExec directly from .rop templates (_PyTraceTpl) through
- * _PyTraceIR and Python/trace_x64_lower.c into compact native x86-64 code,
+ * _PyTraceIR and the target backend into compact native machine code,
  * reusing _PyJitUnit, jit_memory.c, jit_unwind.c, and _PyTraceSite OSR into
  * hot loop traces. */
 
@@ -50,14 +50,7 @@ extern void _PyMethodJit_DivertAll(_PyJitUnit *unit);
 /* Release private method-JIT metadata attached to unit. */
 extern void _PyMethodJit_FreeUnit(_PyJitUnit *unit);
 
-/* Runtime helpers called from method-JIT generated code */
-extern void _PyMethodJit_DeallocAndDrain(PyThreadState *tstate, PyObject *op);
-extern void _PyMethodJit_DeallocNoDrain(PyThreadState *tstate, PyObject *op);
-#ifdef Py_REF_DEBUG
-extern void _PyMethodJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word);
-extern void _PyMethodJit_RefCloseNoDrain(PyThreadState *tstate, uint64_t word);
-#endif
-extern void _PyMethodJit_DrainFinalizers(PyThreadState *tstate);
+/* Runtime argument helpers called from method-JIT generated code */
 extern void _PyMethodJit_TakeCallArgs(struct _PyInterpreterFrame *caller,
                                       struct _PyInterpreterFrame *child,
                                       const _PyIRWord *head,

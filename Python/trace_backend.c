@@ -13,11 +13,10 @@
  *
  * Frame.  The trace is entered by a tail call, with the stack as at a
  * function's entry.  The prologue saves the registers the entry's
- * convention preserves (none in the tail-call convention's preserve_none
- * and no_callee_saved_registers forms), then reserves the frame that
- * pycore_trace_target.h lays out, and the stack pointer stays there until
- * an exit's handler or a kernel's return restores it.  The unwind frame
- * states the saves and the reservation.
+ * convention preserves (none in caller-clobbered tail-call ABI forms),
+ * then reserves the frame that pycore_trace_target.h lays out, and the
+ * stack pointer stays there until an exit's handler or a kernel's return
+ * restores it.  The unwind frame states the saves and the reservation.
  *
  * Exits.  Each guard jumps to a stub that stores its exit number and jumps
  * to the trace's handler, which saves every register in the exit state,
@@ -66,7 +65,7 @@ _PyTraceCodegen_Grow(_PyTraceCodegen *c, void **items, int *cap, int len, size_t
         return 0;
     }
     int want = *cap ? *cap * 2 : 32;
-    void *more = _PyTraceZone_Grow(c->ir->zone, *items, (size_t)*cap * size,
+    void *more = _PyTraceZone_Grow(c->zone, *items, (size_t)*cap * size,
                                    (size_t)want * size);
     if (more == NULL) {
         _PyTraceCodegen_Error(c, "out of memory");
@@ -82,7 +81,7 @@ void
 _PyTraceCodegen_GrowCode(_PyTraceCodegen *c)
 {
     uint32_t want = c->cap ? c->cap * 2 : 4096;
-    uint8_t *more = _PyTraceZone_Grow(c->ir->zone, c->code, c->cap, want);
+    uint8_t *more = _PyTraceZone_Grow(c->zone, c->code, c->cap, want);
     if (more == NULL) {
         _PyTraceCodegen_Error(c, "out of memory");
         c->len = 0;
@@ -277,7 +276,7 @@ _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig
         }
     }
     _PyTraceTarget_Call(c, fn);
-    c->has_r10 = 0;
+    _PyTraceCodegen_InvalidateTargetCache(c);
     return c->failed ? -1 : 0;
 }
 
@@ -1114,12 +1113,17 @@ place(_PyTraceCodegen *c)
     _PyCompiledTrace *t = c->trace;
     size_t frame_offset = _Py_SIZE_ROUND_UP(c->len, 8);
     size_t bound = 128 + (size_t)c->ncfi * 16;
-    uint8_t *frame = _PyTraceZone_Alloc(c->ir->zone, bound);
+    uint8_t *frame = _PyTraceZone_Alloc(c->zone, bound);
     if (frame == NULL) {
         _PyTraceCodegen_Error(c, "out of memory");
         return -1;
     }
-    size_t frame_size = _PyJitUnwind_WriteStandardFrame(c, frame, c->len);
+    size_t frame_size = _PyJitUnwind_WriteStandardFrame(c, frame, bound, c->len);
+    if (frame_size == 0) {
+        assert(0 && "unwind frame buffer overflow");
+        _PyTraceCodegen_Error(c, "unwind frame buffer overflow");
+        return -1;
+    }
     assert(frame_size <= bound);
     if (_PyJitMemory_Alloc(frame_offset + frame_size, &t->code) < 0) {
         _PyTraceCodegen_Error(c, "no code memory for the trace");
@@ -1127,10 +1131,15 @@ place(_PyTraceCodegen *c)
     }
     uint8_t *base = t->code.start;
     memcpy(base, c->code, c->len);
-    memset(base + c->len, 0xCC, frame_offset - c->len);
+    _PyJitTarget_FillTrap(base + c->len, frame_offset - c->len);
     memcpy(base + frame_offset, frame, frame_size);
     for (int i = 0; i < c->nfixups; i++) {
         _PyTraceFixup *f = &c->fixups[i];
+        if (f->label >= 0 && (f->label >= c->nlabels || c->labels[f->label] == UINT32_MAX)) {
+            assert(0 && "unbound label in trace fixup");
+            _PyTraceCodegen_Error(c, "unbound label in trace fixup");
+            return -1;
+        }
         uintptr_t target = f->label >= 0 ? (uintptr_t)(base + c->labels[f->label]) : f->target;
         if (_PyTraceTarget_Patch(base, f, target) < 0) {
             /* Code memory is placed within reach of libpython's text, where
@@ -1179,8 +1188,8 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     size_t name_size = strlen(name) + 1;
     uint32_t n = ir->nins;
     uint8_t stress = ir->kernel ? _PyTRACE_OFF : (uint8_t)_PyTrace_RequestedMode();
-    _PyTraceCodegen c = {.ir = ir, .kernel = ir->kernel, .stress = stress, .msg = msg,
-                         .msg_size = sizeof(msg), .loop = UINT32_MAX,
+    _PyTraceCodegen c = {.zone = ir->zone, .ir = ir, .kernel = ir->kernel, .stress = stress,
+                         .msg = msg, .msg_size = sizeof(msg), .loop = UINT32_MAX,
                          .fused_value = _PyTRACE_NO_REF, .fuse_want = _PyTRACE_NO_REF,
                          .linear_fuse = 1};
     c.loc = _PyTraceZone_Alloc(ir->zone, n * sizeof(_PyTraceLoc));

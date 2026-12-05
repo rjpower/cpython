@@ -291,9 +291,10 @@ _Static_assert(sizeof(EhFrameHeader) == 20, "EhFrameHeader layout mismatch");
  * DW_CFA_restore rX is _PyJitUnwind_Restore, and so on.  The code alignment
  * factor, data alignment factor and return address column come from the CIE.
  */
-static size_t elf_init_ehframe_perf(uint8_t *buffer, size_t code_size) {
+static size_t elf_init_ehframe_perf(uint8_t *buffer, size_t buffer_size,
+                                    size_t code_size) {
     _PyJitUnwind u;
-    _PyJitUnwind_Begin(&u, buffer, code_size);
+    _PyJitUnwind_Begin(&u, buffer, buffer_size, code_size);
 
 #ifdef __x86_64__
 #  if defined(__CET__) && (__CET__ & 1)
@@ -337,7 +338,7 @@ static size_t elf_init_ehframe_perf(uint8_t *buffer, size_t code_size) {
 static size_t perf_eh_frame_size(void)
 {
     uint8_t scratch[256];
-    return elf_init_ehframe_perf(scratch, 1);
+    return elf_init_ehframe_perf(scratch, sizeof(scratch), 1);
 }
 
 /* Build the .eh_frame data for a code region; return the size written, or 0. */
@@ -351,7 +352,7 @@ static size_t perf_build_eh_frame(uint8_t *buffer, size_t buffer_size,
     if (required == 0 || required > buffer_size) {
         return 0;
     }
-    size_t written = elf_init_ehframe_perf(buffer, code_size);
+    size_t written = elf_init_ehframe_perf(buffer, buffer_size, code_size);
     assert(written == required);
     return written;
 }

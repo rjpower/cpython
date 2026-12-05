@@ -8,6 +8,7 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include "pycore_intrusive_list.h"       // _PyListHead, _PyListNode
 #include "pycore_structs.h"              // _PyInstr
 #include "pycore_interpframe_structs.h"  // _PyInterpreterFrame
 #include "pycore_ir.h"              // _PyCodeExec, _PyIRWord
@@ -17,7 +18,8 @@ extern "C" {
 
 /* The tracing JIT (jit.md section 6).  Each part of it has a section here.
 
-   The trace manager (Python/trace_manager.c)
+   The trace manager (Python/trace_manager.c, Python/trace_tree.c,
+   Python/trace_telemetry.c)
 
    The baseline's copy of a backedge word (py.Jump.Warm) counts its
    executions in a slot and, when the slot reaches zero, calls the manager
@@ -179,8 +181,7 @@ typedef struct _PyTrace {
     struct _PyTraceEntry *owner;    // a root while linked: the manager's entry
     struct _PyTrace *sides;         // a root: its side traces, through next_side
     struct _PyTrace *next_side;
-    struct _PyTrace *active_prev;   // a root: intrusive list of active roots
-    struct _PyTrace *active_next;
+    _PyListNode active_node;        // a root: link in mgr->active_roots
     uint16_t nsides;                // a root: the side traces of the tree
     uint8_t depth;                  // 0 for a root; a side trace's parent's + 1
     uint8_t has_inlined;            // a root: any trace in the tree has nwords > 1
@@ -192,7 +193,8 @@ typedef struct _PyTrace {
 
 typedef struct _PyTraceEntry {
     struct _PyTraceEntry *next;     // the table's chain
-    struct _PyTraceEntry *code_next; // per-_PyCodeExec intrusive chain
+    struct _PyTraceEntry *code_prev; // per-_PyCodeExec intrusive doubly-linked chain
+    struct _PyTraceEntry *code_next;
     _PyCodeExec *exec;
     uint32_t word;                  // the backedge word
     uint8_t state;                  // _PyTraceState
@@ -224,7 +226,7 @@ typedef struct _PyTraceManager {
     Py_ssize_t nbuckets;
     Py_ssize_t nentries;
     _PyTrace *dead;                 // unlinked traces that a thread may be in
-    _PyTrace *active_roots;         // intrusive list of active compiled root trees
+    _PyListHead active_roots;       // intrusive list of active compiled root trees
     size_t inlined_trees;           // active root trees with has_inlined != 0
     /* The counter slots of every unit of the interpreter: whole pages of
      * the JIT's reservation, which stay read-write so that the copies

@@ -337,39 +337,18 @@ dead_push(_PyTraceManager *mgr, _PyTrace *trace)
     mgr->dead = trace;
 }
 
-/* The copy's backedge jump */
-
-static void
-write_jump(uint8_t *jump, int32_t rel)
-{
-    if (_PyJitMemory_Patch(jump, &rel, sizeof(rel)) < 0) {
-        Py_FatalError("trace manager: a backedge jump cannot be patched");
-    }
-}
+/* The backedge OSR site patch */
 
 static void
 link_trace(_PyTraceEntry *entry)
 {
     assert(entry->trace != NULL && !entry->linked && entry->site.jump != NULL);
     assert(entry->site.gate != NULL && entry->site.trampoline != NULL);
-    uint8_t *jump = entry->site.jump;
-    int64_t rel = (int64_t)((uintptr_t)entry->trace->entry - (uintptr_t)(jump + 4));
     /* Trace memory is in the JIT's reservation, as the unit is */
-    if (rel != (int32_t)rel) {
-        Py_FatalError("trace manager: a trace is out of reach of its backedge jump");
-    }
-    write_jump(jump, (int32_t)rel);
-    uint8_t *gate = entry->site.gate;
-    int64_t grel = (int64_t)((uintptr_t)entry->site.trampoline - (uintptr_t)(gate + 5));
-    if (grel != (int32_t)grel) {
-        Py_FatalError("trace manager: OSR trampoline out of reach");
-    }
-    uint8_t jmp[5];
-    int32_t grel32 = (int32_t)grel;
-    jmp[0] = 0xE9;
-    memcpy(jmp + 1, &grel32, sizeof(grel32));
-    if (_PyJitMemory_Patch(gate, jmp, sizeof(jmp)) < 0) {
-        Py_FatalError("trace manager: OSR gate cannot be patched");
+    if (_PyJitTarget_LinkOsrSite(entry->site.jump, entry->site.gate,
+                                 entry->site.trampoline,
+                                 entry->trace->entry) < 0) {
+        Py_FatalError("trace manager: OSR site cannot be linked");
     }
     entry->linked = 1;
 }
@@ -378,12 +357,9 @@ static void
 unlink_jump(_PyTraceEntry *entry)
 {
     if (entry->linked) {
-        assert(entry->site.gate != NULL);
-        if (_PyJitMemory_Patch(entry->site.gate, _PyTraceX64_NOP5,
-                               _PyX64_NOP5_SIZE) < 0) {
-            Py_FatalError("trace manager: OSR gate cannot be restored");
-        }
-        write_jump(entry->site.jump, entry->plain_rel);
+        assert(entry->site.gate != NULL && entry->site.jump != NULL);
+        _PyJitTarget_UnlinkOsrSite(entry->site.jump, entry->site.gate,
+                                   &entry->saved_osr);
         entry->linked = 0;
     }
 }
@@ -633,7 +609,8 @@ _PyTrace_UnitPublished(PyInterpreterState *interp, _PyCodeExec *exec,
             entry->aborts = 0;
         }
         entry->site = sites[i];
-        memcpy(&entry->plain_rel, sites[i].jump, sizeof(entry->plain_rel));
+        (void)_PyJitTarget_SaveOsrSite(sites[i].jump, sites[i].gate,
+                                       &entry->saved_osr);
         if (entry->trace != NULL) {
             link_trace(entry);
         }

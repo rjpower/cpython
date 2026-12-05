@@ -1,6 +1,6 @@
 /* The x86-64 byte encoder, register/condition constants and shared location
- * helpers for the trace backend's x86-64 target (Python/trace_x64.c,
- * Python/trace_x64_lower.c). */
+ * helpers for the x86-64 JIT targets (Python/trace_x64.c,
+ * Python/trace_x64_lower.c, Python/method_x64.c). */
 
 #ifndef Py_TRACE_X64_EMIT_H
 #define Py_TRACE_X64_EMIT_H
@@ -52,7 +52,7 @@ static inline void
 wrote(_PyTraceCodegen *c, int cls, int r)
 {
     if (cls == _PyTRACE_GPR && r == R10) {
-        c->has_r10 = 0;
+        c->target_cache.has_const_base = 0;
     }
 #ifndef NDEBUG
     c->written[cls] |= 1u << r;
@@ -407,9 +407,429 @@ test_part(_PyTraceCodegen *c, const _PyTraceCPart *p)
 static inline void
 call_abs(_PyTraceCodegen *c, const void *target)
 {
-    c->has_r10 = 0;
+    c->target_cache.has_const_base = 0;
     _PyTraceCodegen_Byte(c, 0xE8);
     rel32_to(c, -1, (uintptr_t)target);
+}
+
+/* ---- Typed x86-64 instruction helpers (no raw bytes outside this file) -- */
+
+static inline void
+endbr64(_PyTraceCodegen *c)
+{
+    static const uint8_t seq[4] = {0xF3, 0x0F, 0x1E, 0xFA};
+    bytes(c, seq, sizeof(seq));
+}
+
+static inline void
+nop1(_PyTraceCodegen *c)
+{
+    _PyTraceCodegen_Byte(c, 0x90);
+}
+
+static inline void
+nop5(_PyTraceCodegen *c)
+{
+    static const uint8_t seq[5] = {0x0F, 0x1F, 0x44, 0x00, 0x00};
+    bytes(c, seq, sizeof(seq));
+}
+
+static inline void
+int3(_PyTraceCodegen *c)
+{
+    _PyTraceCodegen_Byte(c, 0xCC);
+}
+
+static inline void
+ret(_PyTraceCodegen *c)
+{
+    _PyTraceCodegen_Byte(c, 0xC3);
+}
+
+static inline void
+jmp_abs(_PyTraceCodegen *c, const void *target)
+{
+    _PyTraceCodegen_Byte(c, 0xE9);
+    rel32_to(c, -1, (uintptr_t)target);
+}
+
+/* Emit jmp rel32 to target and return the byte offset of the rel32 field. */
+static inline uint32_t
+jmp_abs_site(_PyTraceCodegen *c, const void *target)
+{
+    _PyTraceCodegen_Byte(c, 0xE9);
+    uint32_t off = c->len;
+    rel32_to(c, -1, (uintptr_t)target);
+    return off;
+}
+
+static inline void
+jcc_abs(_PyTraceCodegen *c, int cc, const void *target)
+{
+    _PyTraceCodegen_Byte(c, 0x0F);
+    _PyTraceCodegen_Byte(c, (uint8_t)(0x80 | cc));
+    rel32_to(c, -1, (uintptr_t)target);
+}
+
+static inline void
+jmp_reg(_PyTraceCodegen *c, int reg)
+{
+    rex(c, 0, 0, 0, reg, 0);
+    _PyTraceCodegen_Byte(c, 0xFF);
+    modrm_rr(c, 4, reg);
+}
+
+/* lea dst, [rip + label] */
+static inline void
+lea_rip_label(_PyTraceCodegen *c, int dst, int label)
+{
+    WROTE(c, dst);
+    rex(c, 1, dst, 0, 0, 0);
+    _PyTraceCodegen_Byte(c, 0x8D);
+    _PyTraceCodegen_Byte(c, (uint8_t)(((dst & 7) << 3) | 5));
+    rel32_to(c, label, 0);
+}
+
+/* xor dst32, src32 (zero-extends to 64-bit dst) */
+static inline void
+xor_rr32(_PyTraceCodegen *c, int dst, int src)
+{
+    WROTE(c, dst);
+    rex(c, 0, src, 0, dst, 0);
+    _PyTraceCodegen_Byte(c, 0x31);
+    modrm_rr(c, src, dst);
+}
+
+/* mov dst32, src32 (zero-extends to 64-bit dst) */
+static inline void
+mov_rr32(_PyTraceCodegen *c, int dst, int src)
+{
+    WROTE(c, dst);
+    rex(c, 0, src, 0, dst, 0);
+    _PyTraceCodegen_Byte(c, 0x89);
+    modrm_rr(c, src, dst);
+}
+
+/* movsxd dst64, src32 */
+static inline void
+movsxd_rr(_PyTraceCodegen *c, int dst, int src)
+{
+    WROTE(c, dst);
+    rex(c, 1, dst, 0, src, 0);
+    _PyTraceCodegen_Byte(c, 0x63);
+    modrm_rr(c, dst, src);
+}
+
+/* movzx / movsx dst, src8/src16 */
+static inline void
+mov_ext_rr(_PyTraceCodegen *c, int dst, int src, int width, int is_signed)
+{
+    assert(width == 1 || width == 2);
+    WROTE(c, dst);
+    rex(c, is_signed, dst, 0, src, width == 1 && src >= 4);
+    _PyTraceCodegen_Byte(c, 0x0F);
+    _PyTraceCodegen_Byte(c, (uint8_t)((is_signed ? 0xBE : 0xB6) | (width == 2)));
+    modrm_rr(c, dst, src);
+}
+
+/* ALU r/m64, imm32 (always 32-bit immediate encoding) */
+static inline void
+alu_imm32(_PyTraceCodegen *c, int digit, int dst, int32_t v)
+{
+    if (digit != 7) {
+        WROTE(c, dst);
+    }
+    rex(c, 1, 0, 0, dst, 0);
+    _PyTraceCodegen_Byte(c, 0x81);
+    modrm_rr(c, digit, dst);
+    imm32(c, v);
+}
+
+/* and dst32, imm32 (zero-extends to 64-bit dst for non-negative imm32) */
+static inline void
+and_imm32(_PyTraceCodegen *c, int dst, int32_t imm)
+{
+    WROTE(c, dst);
+    rex(c, 0, 0, 0, dst, 0);
+    if (dst == RAX) {
+        _PyTraceCodegen_Byte(c, 0x25);
+    }
+    else {
+        _PyTraceCodegen_Byte(c, 0x81);
+        modrm_rr(c, 4, dst);
+    }
+    imm32(c, imm);
+}
+
+/* op dst64, [base + disp] (opcode: r/m64, r64 form; 0xAF for imul, else +2) */
+static inline void
+alu_rm_mem(_PyTraceCodegen *c, uint8_t opcode, int dst, int base, int32_t disp)
+{
+    if (opcode != 0x39) {
+        WROTE(c, dst);
+    }
+    rex(c, 1, dst, 0, base, 0);
+    if (opcode == 0xAF) {
+        _PyTraceCodegen_Byte(c, 0x0F);
+    }
+    _PyTraceCodegen_Byte(c, opcode == 0xAF ? 0xAF : (uint8_t)(opcode + 2));
+    mem(c, dst, base, NO_INDEX, 1, disp);
+}
+
+/* cmp reg64, [base + disp] (0x3B) */
+static inline void
+cmp_r_mem(_PyTraceCodegen *c, int reg, int base, int32_t disp)
+{
+    alu_rm_mem(c, 0x39, reg, base, disp);
+}
+
+/* cmp r32/r64, imm */
+static inline void
+cmp_r_imm(_PyTraceCodegen *c, int r, int width, int32_t imm)
+{
+    assert(width == 4 || width == 8);
+    rex(c, width == 8, 0, 0, r, 0);
+    if (imm == (int8_t)imm) {
+        _PyTraceCodegen_Byte(c, 0x83);
+        modrm_rr(c, 7, r);
+        _PyTraceCodegen_Byte(c, (uint8_t)imm);
+    }
+    else {
+        _PyTraceCodegen_Byte(c, 0x81);
+        modrm_rr(c, 7, r);
+        imm32(c, imm);
+    }
+}
+
+/* not r64 (F7 /2) */
+static inline void
+not_r(_PyTraceCodegen *c, int r)
+{
+    WROTE(c, r);
+    rex(c, 1, 0, 0, r, 0);
+    _PyTraceCodegen_Byte(c, 0xF7);
+    modrm_rr(c, 2, r);
+}
+
+/* neg r64 (F7 /3) */
+static inline void
+neg_r(_PyTraceCodegen *c, int r)
+{
+    WROTE(c, r);
+    rex(c, 1, 0, 0, r, 0);
+    _PyTraceCodegen_Byte(c, 0xF7);
+    modrm_rr(c, 3, r);
+}
+
+/* imul dst64, src64, imm32 */
+static inline void
+imul_rri(_PyTraceCodegen *c, int dst, int src, int32_t imm)
+{
+    WROTE(c, dst);
+    rex(c, 1, dst, 0, src, 0);
+    if (imm == (int8_t)imm) {
+        _PyTraceCodegen_Byte(c, 0x6B);
+        modrm_rr(c, dst, src);
+        _PyTraceCodegen_Byte(c, (uint8_t)imm);
+    }
+    else {
+        _PyTraceCodegen_Byte(c, 0x69);
+        modrm_rr(c, dst, src);
+        imm32(c, imm);
+    }
+}
+
+/* cqo (sign-extend rax into rdx:rax) */
+static inline void
+cqo(_PyTraceCodegen *c)
+{
+    WROTE(c, RDX);
+    _PyTraceCodegen_Byte(c, 0x48);
+    _PyTraceCodegen_Byte(c, 0x99);
+}
+
+/* idiv r64 (divides rdx:rax by r -> quotient rax, remainder rdx) */
+static inline void
+idiv_r(_PyTraceCodegen *c, int r)
+{
+    WROTE(c, RAX);
+    WROTE(c, RDX);
+    rex(c, 1, 0, 0, r, 0);
+    _PyTraceCodegen_Byte(c, 0xF7);
+    modrm_rr(c, 7, r);
+}
+
+/* test r, imm32 (picks shortest valid encoding for 8/32/64-bit imm) */
+static inline void
+test_imm32(_PyTraceCodegen *c, int r, int32_t imm)
+{
+    if (imm >= 0 && imm <= 0xFF) {
+        if (r == RAX) {
+            _PyTraceCodegen_Byte(c, 0xA8);
+            _PyTraceCodegen_Byte(c, (uint8_t)imm);
+        }
+        else {
+            rex(c, 0, 0, 0, r, r >= 4);
+            _PyTraceCodegen_Byte(c, 0xF6);
+            modrm_rr(c, 0, r);
+            _PyTraceCodegen_Byte(c, (uint8_t)imm);
+        }
+        return;
+    }
+    if (imm >= 0) {
+        rex(c, 0, 0, 0, r, 0);
+        if (r == RAX) {
+            _PyTraceCodegen_Byte(c, 0xA9);
+        }
+        else {
+            _PyTraceCodegen_Byte(c, 0xF7);
+            modrm_rr(c, 0, r);
+        }
+        imm32(c, imm);
+        return;
+    }
+    rex(c, 1, 0, 0, r, 0);
+    _PyTraceCodegen_Byte(c, 0xF7);
+    modrm_rr(c, 0, r);
+    imm32(c, imm);
+}
+
+/* setcc dst8 (low byte only, does not zero-extend) */
+static inline void
+setcc_byte(_PyTraceCodegen *c, int cc, int dst)
+{
+    WROTE(c, dst);
+    rex(c, 0, 0, 0, dst, dst >= 4);
+    _PyTraceCodegen_Byte(c, 0x0F);
+    _PyTraceCodegen_Byte(c, (uint8_t)(0x90 | cc));
+    modrm_rr(c, 0, dst);
+}
+
+/* test r8, r8 */
+static inline void
+test_r8(_PyTraceCodegen *c, int r)
+{
+    rex(c, 0, r, 0, r, r >= 4);
+    _PyTraceCodegen_Byte(c, 0x84);
+    modrm_rr(c, r, r);
+}
+
+/* mov [base + index*scale + disp], imm (width 1, 2, 4, or 8 sign-extended) */
+static inline void
+store_imm32(_PyTraceCodegen *c, int32_t imm, int base, int index, int scale,
+            int32_t disp, int width)
+{
+    int x = index == NO_INDEX ? 0 : index;
+    if (width == 2) {
+        _PyTraceCodegen_Byte(c, 0x66);
+    }
+    rex(c, width == 8, 0, x, base, 0);
+    _PyTraceCodegen_Byte(c, width == 1 ? 0xC6 : 0xC7);
+    mem(c, 0, base, index, scale, disp);
+    if (width == 1) {
+        _PyTraceCodegen_Byte(c, (uint8_t)imm);
+    }
+    else if (width == 2) {
+        _PyTraceCodegen_Byte(c, (uint8_t)imm);
+        _PyTraceCodegen_Byte(c, (uint8_t)((uint32_t)imm >> 8));
+    }
+    else {
+        imm32(c, imm);
+    }
+}
+
+/* inc (digit 0) or dec (digit 1) dword/qword [base + disp] */
+static inline void
+inc_dec_mem(_PyTraceCodegen *c, int digit, int base, int32_t disp, int width)
+{
+    assert(width == 4 || width == 8);
+    rex(c, width == 8, 0, 0, base, 0);
+    _PyTraceCodegen_Byte(c, 0xFF);
+    mem(c, digit, base, NO_INDEX, 1, disp);
+}
+
+/* inc dword [rip + target] */
+static inline void
+inc_rip_mem32(_PyTraceCodegen *c, const void *target)
+{
+    _PyTraceCodegen_Byte(c, 0xFF);
+    _PyTraceCodegen_Byte(c, 0x05);
+    rel32_to(c, -1, (uintptr_t)target);
+}
+
+/* test byte [base + disp], imm8 */
+static inline void
+test_mem8_imm(_PyTraceCodegen *c, int base, int32_t disp, uint8_t mask)
+{
+    rex(c, 0, 0, 0, base, 0);
+    _PyTraceCodegen_Byte(c, 0xF6);
+    mem(c, 0, base, NO_INDEX, 1, disp);
+    _PyTraceCodegen_Byte(c, mask);
+}
+
+/* test qword [base + disp], imm32 */
+static inline void
+test_mem64_imm32(_PyTraceCodegen *c, int base, int32_t disp, int32_t imm)
+{
+    rex(c, 1, 0, 0, base, 0);
+    _PyTraceCodegen_Byte(c, 0xF7);
+    mem(c, 0, base, NO_INDEX, 1, disp);
+    imm32(c, imm);
+}
+
+/* cmp byte [base + disp], imm8 */
+static inline void
+cmp_mem8_imm(_PyTraceCodegen *c, int base, int32_t disp, int8_t imm)
+{
+    rex(c, 0, 0, 0, base, 0);
+    _PyTraceCodegen_Byte(c, 0x80);
+    mem(c, 7, base, NO_INDEX, 1, disp);
+    _PyTraceCodegen_Byte(c, (uint8_t)imm);
+}
+
+/* cmp qword [base + disp], imm8 */
+static inline void
+cmp_mem64_imm8(_PyTraceCodegen *c, int base, int32_t disp, int8_t imm)
+{
+    rex(c, 1, 0, 0, base, 0);
+    _PyTraceCodegen_Byte(c, 0x83);
+    mem(c, 7, base, NO_INDEX, 1, disp);
+    _PyTraceCodegen_Byte(c, (uint8_t)imm);
+}
+
+/* or qword [base + disp], imm8 (used for stack guard-page probing) */
+static inline void
+or_mem64_imm8(_PyTraceCodegen *c, int base, int32_t disp, int8_t imm)
+{
+    rex(c, 1, 0, 0, base, 0);
+    _PyTraceCodegen_Byte(c, 0x83);
+    mem(c, 1, base, NO_INDEX, 1, disp);
+    _PyTraceCodegen_Byte(c, (uint8_t)imm);
+}
+
+/* mov dst64, fs:[disp32] */
+static inline void
+mov_fs_load(_PyTraceCodegen *c, int dst, int32_t disp)
+{
+    WROTE(c, dst);
+    _PyTraceCodegen_Byte(c, 0x64);
+    rex(c, 1, dst, 0, 0, 0);
+    _PyTraceCodegen_Byte(c, 0x8B);
+    _PyTraceCodegen_Byte(c, (uint8_t)(((dst & 7) << 3) | 4));
+    _PyTraceCodegen_Byte(c, 0x25);
+    imm32(c, disp);
+}
+
+/* mov fs:[disp32], src64 */
+static inline void
+mov_fs_store(_PyTraceCodegen *c, int src, int32_t disp)
+{
+    _PyTraceCodegen_Byte(c, 0x64);
+    rex(c, 1, src, 0, 0, 0);
+    _PyTraceCodegen_Byte(c, 0x89);
+    _PyTraceCodegen_Byte(c, (uint8_t)(((src & 7) << 3) | 4));
+    _PyTraceCodegen_Byte(c, 0x25);
+    imm32(c, disp);
 }
 
 static inline void
@@ -574,7 +994,9 @@ def_done(_PyTraceCodegen *c, _PyTraceRef k, int reg)
     }
 }
 
-/* Restore rsp and the saved registers (Python/trace_x64.c) */
+/* Shared x86-64 stack allocation & epilogue helpers (Python/trace_x64.c) */
+extern void _PyTraceX64_EmitStackAlloc(_PyTraceCodegen *c, uint32_t above,
+                                       int force_imm32);
 extern void _PyTraceX64_Epilogue(_PyTraceCodegen *c);
 
 #endif  /* _PY_JIT_SUPPORTED */

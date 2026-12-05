@@ -153,11 +153,17 @@ typedef struct {
     uint32_t word;                  // the py.Jump.Warm word's index
 } _PyTraceSlot;
 
+/* Arch-neutral saved bytes of a patched JIT site (used by _PyJitTarget_*
+ * patching hooks in pycore_trace_target.h). */
+typedef struct {
+    uint8_t bytes[16];
+    uint8_t len;
+} _PyJitPatchSaved;
+
 /* A backedge OSR site of a compiled method-JIT unit: its counter slot, the
- * rel32 field of the trampoline's final jump, the 5-byte NOP gate in the hot
- * backedge patched to jmp trampoline when a trace is linked, and the
- * trampoline (which pops the method JIT's native frame and ends with the jmp
- * at jump). */
+ * trampoline's final jump patch site, the hot backedge gate patched to
+ * branch to trampoline when a trace is linked, and the trampoline (which
+ * pops the method JIT's native frame and transfers to the trace). */
 typedef struct {
     _PyTraceSlot *slot;
     uint8_t *jump;
@@ -209,8 +215,8 @@ typedef struct _PyTraceEntry {
     uint8_t linked;                 // the copy's jump goes to trace
     int32_t threshold;              // what the slot is armed with
     _PyTrace *trace;
-    _PyTraceSite site;              // the current unit's copy, or NULL
-    int32_t plain_rel;              // the jump's rel32 while no trace is linked
+    _PyTraceSite site;              // the current unit's OSR site, or NULL
+    _PyJitPatchSaved saved_osr;     // saved OSR site bytes while no trace is linked
     uint32_t tree;                  // the number of the last trace installed, which
                                     // a side recording checks its tree by
 } _PyTraceEntry;
@@ -234,8 +240,8 @@ typedef struct _PyTraceManager {
     _PyListHead active_roots;       // intrusive list of active compiled root trees
     size_t inlined_trees;           // active root trees with has_inlined != 0
     /* The counter slots of every unit of the interpreter: whole pages of
-     * the JIT's reservation, which stay read-write so that the copies
-     * reach and write them by rel32 */
+     * the JIT's reservation, which stay read-write so compiled units
+     * reach and update them directly */
     struct _PyTraceSlab *slabs;
     _PyTraceSlot *free_slots;
     /* Recordings that failed, by cause (the manager's _PyTrace_Abort()) */
@@ -754,8 +760,8 @@ typedef struct {
      * written the homes, or NULL.  A side trace's entry, set when one grows
      * from the exit; for an end exit (trace.Link), the tree root's entry. */
     const void *link;
-    /* Direct side-trace linking: patchable 5-byte head of this exit's stub in
-     * trace->code (NOP when unlinked, jmp rel32 to fast_link when fast-linked),
+    /* Direct side-trace linking: patchable head of this exit's stub in
+     * trace->code (nop when unlinked, branch to fast_link when fast-linked),
      * and the generated fast-link trampoline (freed with the trace) */
     uint8_t *stub;
     _PyJitCode fast_link;
@@ -799,8 +805,8 @@ typedef struct _PyCompiledTrace {
     _PyTraceExitInfo *exits;
     uint64_t *consts;       // the bits of its constants (_PyTRACE_LOC_CONST)
     uint8_t kernel;         // the frameless test form
-    /* A root's loop header counts its passes in iterations (a slot, so that
-     * the trace reaches it by rel32); the manager reads them against the
+    /* A root's loop header counts its passes in iterations (a slot inside
+     * the JIT's reservation); the manager reads them against the
      * tree's exits (_PyTrace_Exit()).  seen_iters is the count at the last
      * look and window_exits the exits of the tree since. */
     _PyTraceSlot *iterations;

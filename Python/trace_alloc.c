@@ -20,16 +20,9 @@
 static int
 is_call(const _PyTraceIR *ir, const _PyTraceIns *ins)
 {
-    if (_PyTrace_Ops[ins->op].lowering == _PyTRACE_LOWER_CALL) {
-        return 1;
-    }
-#ifdef Py_REF_DEBUG
-    if (ins->op == _PyTRACE_OP_own_Dup || ins->op == _PyTRACE_OP_own_Close) {
-        return 1;
-    }
-#endif
     (void)ir;
-    return 0;
+    return _PyTrace_Ops[ins->op].lowering == _PyTRACE_LOWER_CALL ||
+           _PyTrace_OpRefDebugCalls(ins->op);
 }
 
 static void

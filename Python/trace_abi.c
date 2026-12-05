@@ -180,18 +180,4 @@ _PyTraceTest_Dishonest(int64_t a)
     return a;
 }
 
-/* bool _PyTraceTest_BoolDirty(int64_t x): x != 0 in al and every other bit
- * of rax set to a pattern, which SysV allows a bool's register to hold; C
- * cannot write it, so it is assembly */
-__asm__(
-    "    .text\n"
-    "    .globl _PyTraceTest_BoolDirty\n"
-    "    .type _PyTraceTest_BoolDirty, @function\n"
-    "_PyTraceTest_BoolDirty:\n"
-    "    movabsq $0xa5a5a5a5a5a5a5ff, %rax\n"
-    "    testq %rdi, %rdi\n"
-    "    setne %al\n"
-    "    ret\n"
-    "    .size _PyTraceTest_BoolDirty, .-_PyTraceTest_BoolDirty\n");
-
 #endif  /* _PY_JIT_SUPPORTED */

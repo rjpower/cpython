@@ -6,6 +6,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+#include <stdlib.h>
 #include <string.h>
 
 #define ALIGN 16
@@ -38,7 +39,7 @@ struct _PyTraceOwned {
 void *
 _PyTraceZone_AllocOwned(_PyTraceZone *z, size_t size)
 {
-    struct _PyTraceOwned *o = PyMem_RawCalloc(1, OWNED_HEADER + size);
+    struct _PyTraceOwned *o = calloc(1, OWNED_HEADER + size);
     if (o == NULL) {
         return NULL;
     }
@@ -64,7 +65,7 @@ void
 _PyTraceOwned_Free(void *block)
 {
     if (block != NULL) {
-        PyMem_RawFree((char *)block - OWNED_HEADER);
+        free((char *)block - OWNED_HEADER);
     }
 }
 
@@ -74,7 +75,7 @@ free_owned(_PyTraceZone *z)
     while (z->owned != NULL) {
         struct _PyTraceOwned *o = z->owned;
         z->owned = o->next;
-        PyMem_RawFree(o);
+        free(o);
     }
 }
 
@@ -87,7 +88,7 @@ _PyTraceZone_Init(_PyTraceZone *z)
 static _PyTraceChunk *
 new_chunk(_PyTraceZone *z, size_t size)
 {
-    _PyTraceChunk *c = PyMem_RawMalloc(HEADER + size);
+    _PyTraceChunk *c = malloc(HEADER + size);
     if (c == NULL) {
         return NULL;
     }
@@ -201,7 +202,7 @@ _PyTraceZone_Reset(_PyTraceZone *z)
         *link = c->next;
         z->retained -= c->size;
         z->nchunks--;
-        PyMem_RawFree(c);
+        free(c);
     }
     free_owned(z);
     z->cur = z->first;
@@ -217,7 +218,7 @@ _PyTraceZone_Fini(_PyTraceZone *z)
     _PyTraceChunk *c = z->first;
     while (c != NULL) {
         _PyTraceChunk *next = c->next;
-        PyMem_RawFree(c);
+        free(c);
         c = next;
     }
     memset(z, 0, sizeof(*z));

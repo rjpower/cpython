@@ -170,7 +170,13 @@ jmp_abs(_PyTraceCodegen *c, const void *target)
 static void
 emit_shared_prologue(_PyTraceCodegen *c, int label)
 {
+    /* RBP stays reserved to keep the caller's frame-pointer chain intact. */
+    assert(!(_PyTraceTarget_Regs[_PyTRACE_GPR].allocatable & BIT(RBP)));
     _PyTraceCodegen_Bind(c, label);
+    /* Remember the CIE initial rule (CFA = rsp + 8, rip at CFA - 8) before
+     * pushing callee-saved regs or allocating the frame, so section 8 can
+     * restore the exact entry rule for external entry stubs. */
+    cfi(c, _PyTRACE_CFI_REMEMBER, 0, 0);
     _PyTraceTarget_Prologue(c);
     /* jmp rax: enters L_body_w loaded by L_entry_w */
     _PyTraceCodegen_Byte(c, 0xFF);
@@ -554,16 +560,16 @@ emit_block(_PyTraceCodegen *c, const M8Method *m, const M8Block *b,
             mem(c, 0, R11, NO_INDEX, 1, (int32_t)offsetof(PyThreadState, eval_breaker));
             imm32(c, (int32_t)_PY_EVAL_EVENTS_MASK);
             jcc(c, CC_NE, se->poll_lbl);
-            /* 2. 5-byte OSR gate (NOP5 until trace linked -> jmp L_osr_w) */
-            se->gate_off = c->len;
-            bytes(c, M8_NOP5, sizeof(M8_NOP5));
-            /* 3. Backedge counter decrement */
+            /* 2. Backedge counter decrement (matches cnp Jump.Warm stencil) */
             _PyTraceSlot *slot = m->unit->sites[b->site_idx].slot;
             mov_imm(c, R11, (int64_t)(uintptr_t)slot);
             rex(c, 0, 0, 0, R11, 0);
             _PyTraceCodegen_Byte(c, 0xFF);
             mem(c, 1, R11, NO_INDEX, 1, 0);     // dec dword [r11]
             jcc(c, CC_E, se->hot_lbl);
+            /* 3. 5-byte OSR gate (NOP5 until trace linked -> jmp L_osr_w) */
+            se->gate_off = c->len;
+            bytes(c, M8_NOP5, sizeof(M8_NOP5));
             /* 4. Loop backedge jump */
             if (b->succ[0] != next_bid) {
                 jmp(c, m->blocks[b->succ[0]].label);
@@ -1101,10 +1107,21 @@ _PyMethodJit_EmitMethod(M8Method *m)
     emit_tramp_redirect(&c, tramps.tramp_redirect);
     emit_tramp_raise(&c, tramps.tramp_raise);
 
-    /* 8. External entry stubs (CFA = rsp + 8, ENDBR64 + lea rax + jmp prologue) */
-    cfi(&c, _PyTRACE_CFI_DEF_CFA, RSP, _PyTRACE_TARGET_ENTRY_BYTES);
+    /* 8. External entry stubs (restore CIE initial rule: CFA = rsp + 8,
+     * rip at CFA - 8, no callee-saved regs saved). */
+    cfi(&c, _PyTRACE_CFI_RESTORE, 0, 0);
+    uint32_t interpret_stub_off = UINT32_MAX;
     for (uint32_t w = 0; w < m->nwords && !c.failed; w++) {
-        if (!m->winfo[w].is_head || !m->winfo[w].lowered) {
+        if (!m->winfo[w].is_head) {
+            continue;
+        }
+        if (!m->winfo[w].lowered) {
+            if (interpret_stub_off == UINT32_MAX) {
+                interpret_stub_off = c.len;
+                bytes(&c, M8_ENDBR64_BYTES, sizeof(M8_ENDBR64_BYTES));
+                jmp_abs(&c, (const void *)_PyEval_JitInterpret);
+            }
+            entry_off[w] = interpret_stub_off;
             continue;
         }
         entry_off[w] = c.len;
@@ -1192,7 +1209,7 @@ _PyMethodJit_EmitMethod(M8Method *m)
         }
         else {
             unit->arms[w] = 0;
-            table[w] = (const void *)_PyEval_JitInterpret;
+            table[w] = (const void *)(base + entry_off[w]);
         }
     }
 

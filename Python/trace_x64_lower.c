@@ -707,8 +707,23 @@ lower_val(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             return;
         }
         case _PyTRACE_OP_val_Same: {
+            /* PyValue_Is(a, b): ((a ^ b) & ~(uintptr_t)(a < Py_PTR_LIMIT)) == 0.
+             * Bit 0 (Py_TAG_REFCNT) is ignored only in pointer space
+             * (a < Py_PTR_LIMIT, i.e., top 16 bits zero), never for inline
+             * ints/floats/indices. */
+            static_assert(Py_PTR_LIMIT == ((uintptr_t)1 << 48),
+                          "val.Same assumes Py_PTR_LIMIT == 1 << 48");
+            static_assert(Py_TAG_REFCNT == 1,
+                          "val.Same assumes Py_TAG_REFCNT is bit 0");
             _PyTraceV_val_Same v = _PyTraceV_val_Same_of(ir, k);
-            compare(c, k, v.a, v.b, CC_E);
+            load_into(c, R10, v.a);
+            load_into(c, R11, v.b);
+            rr(c, 0x31, R10, R11);          // xor r11, r10  (r11 = a ^ b)
+            shift_imm(c, 5, R10, 48);       // shr r10, 48   (ZF=1 iff a < Py_PTR_LIMIT)
+            setcc(c, CC_E, R10);            // r10 = (a < Py_PTR_LIMIT) ? 1 : 0
+            alu_imm(c, 6, R10, -1);         // xor r10, -1   (r10 = ~is_pointer_space)
+            rr(c, 0x85, R10, R11);          // test r11, r10 (ZF=1 iff masked diff == 0)
+            test_done(c, k, CC_E);
             return;
         }
         case _PyTRACE_OP_arith_SameBool: {

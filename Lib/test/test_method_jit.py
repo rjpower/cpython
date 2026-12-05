@@ -408,6 +408,86 @@ class TestMethodJitExecution(unittest.TestCase):
             self.assertLess(m8_hot, cnp_hot,
                             f"{name}: M8 hot_bytes ({m8_hot}) not smaller than cnp ({cnp_hot})")
 
+    def test_val_same_immortal_and_inline_values(self):
+        out = run_m8("""
+            import builtins, pickle
+
+            def is_branch(a, b):
+                if a is b:
+                    return 1
+                return 0
+
+            def is_not_branch(a, b):
+                if a is not b:
+                    return 1
+                return 0
+
+            def is_value(a, b):
+                return a is b
+
+            def check_all(fn):
+                # Immortal builtin loaded from module dict vs local / closure
+                ref = builtins.all
+                assert is_branch(fn, ref) == 1
+                assert is_not_branch(fn, ref) == 0
+                assert is_value(fn, ref) is True
+                assert is_branch(fn, builtins.any) == 0
+                assert is_value(fn, builtins.any) is False
+
+            for _ in range(5):
+                check_all(all)
+                assert pickle.loads(pickle.dumps(all)) is all
+                # Inline ints: bit 0 is significant (must NOT be masked out)
+                assert is_branch(4, 5) == 0
+                assert is_not_branch(4, 5) == 1
+                assert is_value(4, 5) is False
+                assert is_branch(5, 5) == 1
+                assert is_value(5, 5) is True
+                assert is_branch(0, 1) == 0
+                assert is_branch(-2, -1) == 0
+                assert is_branch(-1, -1) == 1
+                # Inline floats: LSB is significant
+                f0 = 1.0
+                f1 = float.fromhex("0x1.0000000000001p+0")
+                assert is_branch(f0, f1) == 0
+                assert is_value(f0, f1) is False
+                assert is_branch(f0, 1.0) == 1
+                assert is_value(f0, 1.0) is True
+                # Immortal singletons
+                assert is_branch(None, None) == 1
+                assert is_branch(None, True) == 0
+                assert is_branch(True, False) == 0
+                assert is_branch(True, True) == 1
+                # Pointer vs inline int
+                assert is_branch(None, 0) == 0
+                assert is_value(all, 1) is False
+            print("OK")
+        """)
+        self.assertEqual(out, "OK")
+
+    def test_c_stack_unwind_under_m8(self):
+        out = run_m8("""
+            import operator, _testinternalcapi as t
+
+            def build(n, fn):
+                if n == 0:
+                    return fn()
+                return operator.call(build, n - 1, fn)
+
+            for name in ("manual_frame_pointer_unwind", "gnu_backtrace_unwind"):
+                fn = getattr(t, name, None)
+                if fn is None:
+                    continue
+                try:
+                    stack = build(10, fn)
+                except RuntimeError:
+                    continue
+                labels = t.classify_stack_addresses(stack)
+                assert labels.count("python") >= 10, (name, labels.count("python"))
+            print("OK")
+        """)
+        self.assertEqual(out, "OK")
+
 
 if __name__ == "__main__":
     unittest.main()

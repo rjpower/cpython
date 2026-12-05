@@ -1102,7 +1102,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
         _PyTrace_UnitBound(interp, exec);
     }
     /* The unit's name for gdb and for the perf map */
-    const char *prefix = use_method ? "py::m8" : "py::jit";
+    const char *prefix = "py::jit";
     char name[512];
     PyOS_snprintf(name, sizeof(name), "%s", prefix);
     PyObject *exc = PyErr_GetRaisedException();

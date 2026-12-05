@@ -118,8 +118,10 @@ Steady-state 29-kernel instruction counts (`9aaaf50b8e0`):
 - vs frozen `golden87` (`684a98eb30e`, JIT off): **0.9264x** tracing off and
   **0.8030x** tracing on (derived ~0.703x upstream CPython).
 
-16-app held-out real-world CPU-15 timing (`T/ho/out/wave3b.md`, 2 interleaved
-rounds vs `golden87-release` & frozen `tj95f96g-release`, 2026-12-04):
+16 real-world pyperformance apps CPU-15 timing (`T/ho/out/wave3b.md`, 2
+interleaved rounds vs `golden87-release` & frozen `tj95f96g-release`,
+2026-12-04; now part of our unified 45-benchmark target suite — no longer
+treated as a "held-out" set):
 - `PYTHON_JIT=off` vs `golden87-release`: **`0.996x` geomean** (faster than
   upstream CPython 3.16; down from `1.050x` on `e95g` and `1.002x` on `f96`;
   `tomli_loads` `0.835x`, `networkx_k_core` `0.922x`, `pyflate` `0.946x`,
@@ -128,10 +130,15 @@ rounds vs `golden87-release` & frozen `tj95f96g-release`, 2026-12-04):
   `1.171x` on `e95g` and `1.143x` on `f96`; Wave 3 drops on `html5lib`
   `1.487x → 1.115x`, `argparse_many_optionals` `1.681x → 1.296x`,
   `sqlglot_optimize` `1.378x → 1.080x`, `pyflate` `1.093x → 0.961x`,
-  `tomli_loads` `0.922x → 0.862x`, `mako` `0.933x`). Remaining gap is dominated
-  by unbounded side-trace tree growth (`hexiom` `2.011x` on with 190 sides,
-  `dulwich_log` `1.350x`) and copy-and-patch code-footprint/icache overhead on
-  loopless flat OOP code (`+3–17%` `cnp/off`).
+  `tomli_loads` `0.922x → 0.862x`, `mako` `0.933x`).
+- `off` vs `cnp (TRACE=off)` vs `on (TRACE=on)` decomposition across all 16
+  apps: `cnp/off = 1.018x`, `on/cnp = 1.078x`, `on/off = 1.098x`. Remaining gap
+  splits cleanly into (1) **trace side-tree + allocator page explosion**
+  (`hexiom` `2.82x` `on/cnp`, 171 sides / +754 KB; `docutils` 5.54 MB / 1,631
+  pages / 231 sides; `sqlalchemy_declarative` +80.7% iTLB misses, 98 sides) and
+  (2) **copy-and-patch code-size/icache overhead on flat loopless OOP code**
+  (`dulwich_log` `1.26x` `cnp/off`, `argparse` `1.18x`, `html5lib` `1.17x`,
+  `sympy_expand` `1.10x`).
 
 Readouts: loom artifacts `tj95-stage3-readout`, `tj96-stage1-readout`, and
 `tj96-stage2-readout`.
@@ -190,23 +197,32 @@ placement (relink with padding) before blaming code.
 
 ## Known gaps
 
-- **Unbounded side-trace tree growth & thrash budget**: excluding linked side
-  exits from thrash unlocked `deltablue` (-10%) and `fannkuch` (-9.1%), but
-  combinatorially branchy loops now grow excessive side-trace trees (`hexiom`
-  190 sides → `2.011x` on vs `0.964x` off; `go` 240 sides → `+2.5%`;
-  `regex_compile` 74 sides → `+4.7%`). Needs per-tree side budget / hit-rate
-  gating and inner-vs-outer loop selection (`nbody` `+6.8%` because inner loop
-  `advance@88` is no longer blacklisted).
+- **Page-per-alloc `jit_memory.c` bomb & side-trace tree management**:
+  `_PyJitMemory_Alloc()` rounds every allocation (including ~50-byte
+  `fast_link` trampolines) up to a full 4 KiB page + `mprotect`s, burning
+  ≥ 3 pages (≥ 12 KiB) and ~10 syscalls per side trace. Combined with blinded
+  slow-linked exit thrash (`!fast_link.start` excluded from `_PyTrace_TreeExit`),
+  arming both peeled-prefix and steady-state guards, `trace.Link` jumping back
+  into the peeled prefix, and no global trace code budget / exit-rate gate,
+  branchy apps explode (`hexiom` `2.82x` `on/cnp` with 171 sides; `docutils`
+  5.54 MB / 1,631 pages; `go` 240 sides; `regex_compile` 74 sides).
+- **Observability bug (`-X perf` disables tracing)**: `-X perf` installs
+  `py_trampoline_evaluator`, tripping `_PyInterpreterState_CallsHooked()` and
+  causing `trace_manager.c:729` to abort every backedge as `declined` (so
+  `trace_backend.c:869`'s `py::trace:*` perf-map emission never fires). Also
+  missing: `trace_summary()` global table walker, `-X trace_dump=summary`,
+  separate trace vs baseline code-byte counters, and `-X perf_jit` jitdump.
 - **`richards` `[cont]` exits on `BranchTruth.Generic`**: `TaskState` boolean
   fields compile `py.BranchTruth.Generic` (`val.ValueTruth ... [cont]`), which
   cannot arm side traces and causes `schedule()` to thrash (`on/off = 1.0000x`).
-- **Loopless / flat OOP code (`1.113x` on vs `0.996x` off on 16 held-out apps)**:
-  copy-and-patch stencils average 239–281 B/word and degrade icache/iTLB by
-  `+3–17%` on flat business-logic apps (`argparse`, `dulwich_log`, `docutils`,
-  `sqlalchemy`, `sqlglot`), while return aborts (478 in 29-kernel census) keep
-  trace coverage below 1% on flat OOP code.
-- Remaining 7 refusal causes in the Wave 3B census (24 refused loops): loops in
-  inlined callees (19 loops), `BranchTruth.Bool_BRANCH_IF_FALSE_T` edge
+- **Loopless / flat OOP code (`1.113x` on vs `0.996x` off across the 16 apps)**:
+  copy-and-patch stencils average 239–281 B/word and degrade iTLB/L1i/branches
+  (`+3–26%` `cnp/off` on `dulwich_log`, `argparse`, `html5lib`, `sympy_expand`,
+  `docutils`, `sqlalchemy_declarative`), while loop-only tracing misses acyclic
+  ORM/parser call trees (88.7% of `sqlalchemy_declarative`'s root iterations
+  live in 3 tiny result loops).
+- Remaining 7 refusal causes in the 29-kernel Wave 3B census (24 refused loops):
+  loops in inlined callees (19 loops), `BranchTruth.Bool_BRANCH_IF_FALSE_T` edge
   mismatch (8 loops), `Binary.Int` missed path (3), `GetItem.Generic` (3),
   `SuperMethodExplicit.Builtin` `own.RetireSources` (2), `Add.Generic` (2),
   `MaterializeKwargs.Pending` unowned home (1).
@@ -220,22 +236,26 @@ placement (relink with padding) before blaming code.
 
 ## Next steps
 
-1. **Trace tree health & quick wins (Wave 3C)**:
-   - Per-tree side-trace budget + exit-ratio / compile-cost gating (curing
-     `hexiom` 2.01x, `dulwich_log` 1.35x, `regex_compile` +4.7%, `go` +2.5%).
-   - `BranchTruth.Bool` specialization / trace lowering on `bool` fields (unlocking
-     `richards` side tracing) and `BranchTruth.Bool_BRANCH_IF_FALSE_T` edge
-     mismatch fix (clearing 8 refused loops).
-   - Outer-loop preference heuristic (or inner-loop exit-rate check) for `nbody`
-     and `trace.Switch` polymorphic dispatch for `deltablue`/`raytrace`/`richards`.
-2. **Flat CFG SSA Method Compiler over `.rop` templates (Stage 4 / `M8`)**:
+1. **Wave 3C — Principled Trace Cache, Observability & `BranchTruth` (3 disjoint units)**:
+   - `M9` (Sub-page executable allocator in `jit_memory.c` — solves both Wave 3C
+     page/mprotect blowup AND Stage 4 `M8` blocker!).
+   - `T9` (Principled side-trace tree & cache policy: per-tree + global trace
+     code budgets with eviction, exit-to-entry ratio gate, steady-state-only
+     exit arming, slow-linked exit thrash accounting, outer-loop preference).
+   - `B9` + `O9` (`BranchTruth.Bool` specialization + 8-loop edge-mismatch fix
+     for `richards`, plus `-X jit_perf_map`, `trace_summary()`, and
+     `-X trace_dump=summary` observability).
+2. **Stage 4 (`M8`) — Direct-Lowering Flat CFG SSA Method Compiler over `.rop` Templates**:
    - Replace bloated copy-and-patch stencils on hot loopless/polymorphic methods
-     with a compact Maglev/ZJIT-style multi-block CFG SSA compiler reusing
-     `_PyTraceIns`, `_PyTraceFacts`, `trace_vframe`, and `trace_x64`.
-3. **Frame arena & contiguous outgoing call windows (`F8`)**:
-   - Single-ended `[header | slots[]]` stack frames + contiguous call argument
-     windows in `regcfg` to eliminate `frame->base` reloads, `CALL_NATIVE_GATHER`,
-     and `_PyRop_SpendArgs` across interpreter and compiled tiers.
+     with a compact Maglev/ZJIT-style multi-block flat-CFG SSA compiler reusing
+     `_PyTrace_Ops`, `trace_x64_emit.h`, `_PyTraceAbi`, and `trace_x64_lower.c`
+     (phase 0: tier-agnostic `_PyCodeExec` dispatch + decoupling `trace_x64_lower`
+     from linear-trace assumptions + compact exit snapshots).
+3. **Stage 4 Parallel Track (`F8`) — Single-Ended Frame Stack & Contiguous Call Windows**:
+   - Move `slots[]` immediately after `_PyInterpreterFrame` and allocate call
+     arguments contiguously in `regcfg` to eliminate `frame->base` reloads,
+     `CALL_NATIVE_GATHER`, and `_PyRop_SpendArgs` across interpreter and
+     compiled tiers.
 
 Deferred by decision: F7 step 7 (`frame->resume` live code addresses),
 extension ports (until the API settles), and the interpreter's

@@ -10,9 +10,9 @@ owns timing.
 | Point | Evidence required |
 | --- | --- |
 | Design | the benefit, scope, semantics, ownership and effects, recovery and reject criteria |
-| Step (about 30 minutes) | the smoke set on release (JIT off and always) and assert; the trace modes; `lower_all` under the verifier; instruction counts of the eight hot kernels |
+| Step (fast inner loop) | the smoke set on release (JIT off and always) and assert; the trace modes; `lower_all` under the verifier; the **8-benchmark representative core** (`off`/`cnp`/`on` + trace stats); use `iris-forge --prebuilt-dir` / `--workers 32` for multi-module sweeps |
 | Merge | the integrator's merge check: release, assert and clang builds; the smoke set; `lower_all` with zero errors; the unit's own test modules; the `PYC_MAGIC_NUMBER` guard |
-| Join | full suites on release, assert and clang with the baseline on and tracing on, on every schedulable CPU, slowest modules first, each run with `--timeout` (release 1200 s, debug 3600 s) |
+| Join | full 751-module suites on release, assert and clang with the baseline on and tracing on via `iris-forge --workers 32` (plus local container-excluded tests, falling back to local `run-full.sh`), each run with `--timeout` (release 1200 s, debug 3600 s) |
 | Promotion | the user selects the golden; the join's suites, census and timing are its record |
 
 Correctness gates every row. Performance does not gate a step or a merge, and

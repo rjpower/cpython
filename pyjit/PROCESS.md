@@ -31,17 +31,25 @@ goes to the user for review before work starts.
    clang builds; the smoke set on release (JIT off and always) and assert;
    `lower_all` under the verifier; the unit's own test modules. Correctness
    gates the merge. Performance does not.
-4. **Half-hour sample.** Each step gets about 30 minutes of checks: the smoke
-   set, the trace modes, `lower_all` and the instruction counts of the eight
-   hot kernels, plus a short CPU-15 timed check of a few baseline-heavy
-   kernels. A regression attributed to a later step does not block this one.
+4. **Fast inner loop (unit & coordinator).** Units iterate against the
+   **8-benchmark representative core** (`nbody`, `richards`, `deltablue`,
+   `generators`, `mako`, `sqlalchemy_declarative`, `hexiom`, `dulwich_log` —
+   <10 s full cycle covering all workload regimes of the unified 45-benchmark
+   suite) plus targeted unit tests. Use `iris-forge` aggressively during
+   development, not just at joins:
+   - Ship local builds via `--prebuilt-dir` (content-hashed S3 upload once) or
+     remote `--build-type` / `--matrix release,asserts,clang` with S3 `sccache`.
+   - Use `--workers 32` for multi-module test sweeps, `--rerun-failed` to loop
+     on failures, and `--runner exec|bench|profile` (`--batch-target-seconds 0`
+     with `--shards N`) for parallel trace-census, A/B benchmark, and
+     sampling/pystats flamegraph sweeps across the 45 benchmarks.
 5. **Join.** Full suites run at joins on release, assert and clang, with the
-   baseline on and tracing on. Prefer distributing large-scale test suites and
-   multi-module unit sweeps across the cluster with `iris-forge`
-   (`--workers 32`, `--prebuilt-dir` or remote `--build-type clang`), falling
-   back to local `run-full.sh` on split CPUs if the cluster is unavailable.
-   Every run passes `--timeout` / `--test-timeout` (release/assert 1200 s,
-   debug 3600 s). Debug builds serve diagnosis and refleak runs.
+   baseline on and tracing on via `iris-forge --workers 32` (plus local runs
+   for container-excluded `test_socket`, `test_c_stack_unwind`, and
+   `test.test_multiprocessing_forkserver.test_misc`), falling back to local
+   `run-full.sh` on split CPUs if the cluster is unavailable. Every run passes
+   `--timeout` / `--test-timeout` (release/assert 1200 s, debug 3600 s). Debug
+   builds serve diagnosis and refleak runs.
 6. **Promotion.** The user selects the golden. `pyjit/golden` moves by
    fast-forward and a tag `pyjit-golden-DATE-NAME`.
 7. **Readout.** Each stage ends with a one-page readout (what landed, numbers,

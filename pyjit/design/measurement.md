@@ -7,21 +7,45 @@ scripts.
 
 ## What is measured
 
-- **Kernels.** 29 timed workloads in `pyjit/bench/internal/kernels/`, derived
-  from pyperformance with fixed loop counts. `pyjit/bench/run.py` defines the
-  names and counts. Micro and memory workloads in `internal/micro/` and
-  `internal/memory/` explain a cost; they are not rows of the kernel geometric
-  mean.
+All **45 benchmarks** (the 29 kernels + the 16 real-world pyperformance apps)
+form our single unified optimization target — there is no separate "held-out"
+set. Trace breakdowns, code-footprint stats, and abort/refusal audits run
+across all 45 workloads.
+
+- **29 Kernels (`pyjit/bench/internal/kernels/`):** derived from pyperformance
+  with fixed loop counts (`pyjit/bench/run.py`). Micro and memory workloads in
+  `internal/micro/` and `internal/memory/` explain a cost; they are not rows of
+  the geometric mean.
+- **16 Real-World Apps (`T/ho/run.py` / `T/ho/time-ho.sh`):** `django_template`,
+  `mako`, `chameleon`, `sympy_expand`, `sqlalchemy_declarative`, `docutils`,
+  `html5lib`, `tomli_loads`, `sqlglot_optimize`, `hexiom`, `pyflate`,
+  `pprint_pformat`, `argparse_many_optionals`, `bpe_tokeniser`,
+  `networkx_k_core`, and `dulwich_log`.
+- **8-Benchmark Fast Iteration Core (<10 s per cycle):** hand-picked across all
+  45 benchmarks for tight unit/agent inner loops:
+  1. `nbody` — tight numeric/FP loop (pure tracing best-case)
+  2. `richards` — OO dispatch loop with inlined calls & boolean guards
+  3. `deltablue` — deep polymorphic OO call graph (depth 7)
+  4. `generators` — generator suspension/resume (`F8`/`M8`, non-traceable)
+  5. `mako` — real template app where tracing already wins (`0.735x`)
+  6. `sqlalchemy_declarative` — large flat polymorphic ORM + C/SQLite (canonical `M8 + F8` target)
+  7. `hexiom` — backtracking search canary for side-trace tree explosion & recursion
+  8. `dulwich_log` — medium-codebase app exposing copy-and-patch slowdown with minimal tracing
+  *(Optional stress additions: `networkx_k_core` for high-volume side-exit ping-pong and `docutils`/`sympy_expand` for mega-codebase iTLB/icache pressure.)*
 - **Metrics.** `instr` (user instructions from `perf stat`, differenced between
-  `loops` and `3 * loops`, median of four pairs), `time` (median of five timed
-  calls after one warm-up) and `rss` (peak RSS, median of three processes).
-  The [benchmark guide](../bench/README.md) describes the CLI.
+  `loops` and `3 * loops`), `time` (CPU-15 median wall time in `off`, `cnp`
+  [`PYTHON_JIT=on PYTHON_TRACE=off`], and `on` [`PYTHON_JIT=on PYTHON_TRACE=on`]),
+  hardware counters (`cycles`, `IPC`, `branch-misses`, `L1-icache-load-misses`,
+  `iTLB-load-misses`), `jit_stats()` + `trace_side_stats()` + `trace_aborts()`,
+  and `rss`. The [benchmark guide](../bench/README.md) describes the CLI.
 - **Control.** Timing compares a candidate with golden87
   (`684a98eb30e`, tag `pyjit-golden-20261123-contract87`, the JIT off) and with
   the previous golden, in the same session, from frozen builds.
 - **Mode.** Only the default mode counts: `PYTHON_JIT=on` and
   `PYTHON_TRACE=on`, with the warm-up. `always`, `exits` and `deopt` are test
-  modes.
+  modes. Note: `-X perf` currently installs `py_trampoline_evaluator` (tripping
+  `_PyInterpreterState_CallsHooked`), which silently disables tracing until
+  `-X jit_perf_map` lands; do not use `-X perf` to profile trace runs.
 
 ## How timing runs
 
@@ -35,16 +59,18 @@ scripts.
 
 ## Each step and each join
 
-- **Each step** gets a sample of about half an hour: the smoke set, the trace
-  modes, `lower_all` under the verifier, the instruction counts of the eight
-  hot kernels, and a short CPU-15 timed check of a few baseline-heavy kernels.
-- **Each join** adds the full timing session over all 29 kernels, two rounds,
-  and a census: `trace-census.py` lists which loops compile and which are
-  refused, and why. The golden's census is 94 compiled and 23 refused.
+- **Each step** iterates against the **8-benchmark fast core** (`off` / `cnp` /
+  `on` timing + trace stats + `perf stat` counters), the smoke set, `lower_all`,
+  and unit tests (preferring `iris-forge --prebuilt-dir` / `--workers 32` for
+  multi-module sweeps and `--runner exec|bench|profile` for distributed census
+  and flamegraphs).
+- **Each join** adds full 751-module validation (`release`, `asserts`, `clang`),
+  the 29-kernel steady-state instruction sweep + trace census, and the 16-app
+  CPU-15 timing + trace breakdown across all 45 benchmarks.
 - Instruction counts per loop (tracing on over off) show what the tracing JIT
-  saves. They do not see instruction-cache or branch-predictor effects, so
-  equal counts with different times point at code placement. Test placement
-  first (relink with padding) before blaming code.
+  saves. They do not see instruction-cache, iTLB, or branch-predictor effects —
+  always check `L1-icache-load-misses`, `iTLB-load-misses`, and code footprint
+  alongside instruction counts.
 
 ## Reading results
 

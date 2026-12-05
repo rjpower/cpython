@@ -1,13 +1,14 @@
 # PyJIT
 
 PyJIT rebuilds CPython around canonical eight-byte values, a register
-interpreter, reference counting with cyclic collection, a copy-and-patch
-baseline JIT and a tracing JIT. Both JITs compile from one set of register
-families, written in `.rop` files. Extensions are rebuilt and ported.
+interpreter, reference counting with cyclic collection, a baseline method JIT
+(copy-and-patch today; replacing with direct flat-CFG SSA lowering in Stage 4)
+and a tracing JIT. Both JITs compile from one set of register families, written
+in `.rop` files. Extensions are rebuilt and ported.
 
-The selected runtime is `pyjit/golden` at `412063ffe16` (tag
-`pyjit-golden-20261202-struct96`, round tj96). The [status](STATUS.md) has its
-state and numbers; the [goal](GOAL.md) says what the project is for.
+The selected runtime is `pyjit/golden` at `9aaaf50b8e0` (tag
+`pyjit-golden-20261204-wave3b`, Stage 3 Wave 3B). The [status](STATUS.md) has
+its state and numbers; the [goal](GOAL.md) says what the project is for.
 
 ## Where things are
 

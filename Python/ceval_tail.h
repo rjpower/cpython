@@ -127,14 +127,6 @@ typedef PyValue (Py_IR_TAIL_CC *_PyIRTailFn)(Py_IR_TAIL_PARAMS);
         Py_MUSTTAIL return IR_TAIL_ID(NAME)(tstate, frame, next_instr, ir_word); \
     } while (0)
 
-/* Close the values that an arm's tail closes parked, as close_dispatch
- * does (Python/ceval_evaluator.h): compiled code calls it before it goes on
- * to its next copy.  The stencils declare the call cold
- * (Python/jit_stencils.c), so that a copy keeps the path that calls it in
- * its cold part; the function itself is compiled for speed, because an arm
- * may close at every run. */
-extern void _PyEval_CloseParked(PyThreadState *tstate);
-
 /* The entries of the two evaluators, where a frame goes on at next_instr
  * after the other one switched it (the switch word, IR_H_SWITCH, or an
  * error that unwinds into a frame of the other evaluator) */
@@ -147,20 +139,17 @@ extern Py_IR_TAIL_CC PyValue _PyEval_StartFrame(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_ThrowFrame(Py_IR_TAIL_PARAMS);
 
 #ifdef _PY_JIT_SUPPORTED
-/* The baseline JIT's exits from compiled code into the normal evaluator
- * (Python/ceval_evaluator.h; Python/jit.c binds the stencils' holes to
+/* The method JIT's exits from compiled code into the normal evaluator
+ * (Python/ceval_evaluator.h; Python/method_codegen.c binds unit exits to
  * them) */
 extern Py_IR_TAIL_CC PyValue _PyEval_JitDispatch(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_JitInterpret(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_JitDiverted(Py_IR_TAIL_PARAMS);
-extern Py_IR_TAIL_CC PyValue _PyEval_JitStub(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_JitMiss(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_JitProcessError(Py_IR_TAIL_PARAMS);
-extern Py_IR_TAIL_CC PyValue _PyEval_JitCloseDispatch(Py_IR_TAIL_PARAMS);
-extern Py_IR_TAIL_CC PyValue _PyEval_JitGenReturn(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_JitBadEntry(Py_IR_TAIL_PARAMS);
-/* A backedge copy's counter reached zero (ROP_JIT_WARM in
- * Python/jit_stencils.c): ir_word is the address of its slot */
+/* A backedge site's counter reached zero (Python/method_codegen.c):
+ * ir_word is the address of its slot */
 extern Py_IR_TAIL_CC PyValue _PyEval_JitTraceHot(Py_IR_TAIL_PARAMS);
 #endif
 #if IR_OBSERVING

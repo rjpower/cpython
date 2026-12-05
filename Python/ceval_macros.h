@@ -630,9 +630,7 @@ check_periodics_at_end(PyThreadState *tstate, _PyInterpreterFrame *frame) {
 #define IR_SLOT(F) (IR_SLOTS()[(F)])
 
 /* The reads and writes of home H, the slot I after the one that field X of
- * the word names (H is &IR_SLOT(IR_X(ir_word) + I)).  The baseline JIT's
- * stencils address the home by its displacement in the frame's slots, a
- * hole of the field (Python/jit_stencils.c). */
+ * the word names (H is &IR_SLOT(IR_X(ir_word) + I)). */
 #define IR_HOME_LOAD(H, X, I) (*(H))
 #define IR_HOME_WRITE(H, X, I, V) _PyFrame_WriteHome(frame, (H), (V))
 #define IR_HOME_TAKE(H, X, I) _PyFrame_TakeHome(frame, (H))
@@ -885,8 +883,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
  * measures how often compiled code falls back to the evaluator.  The
  * observing evaluator hands nothing to a unit: compiled code leaves into the
  * normal evaluator, which would run an observed frame that a unit returns or
- * yields to unobserved.  The stencils (Python/jit_stencils.c) bind both to
- * nothing. */
+ * yields to unobserved. */
 #if defined(_PY_JIT_SUPPORTED) && !IR_OBSERVING
 /* A declared region's function (IR_SHARED_REGION) makes the frame switch of
  * every compiled copy of its arm: it counts with the copies' switches
@@ -949,7 +946,6 @@ _PyJit_LoopHasGap(const _PyJitUnit *unit, const _PyIRWord *words,
         _PyCodeExec *ir_wexec = _PyFrame_Exec(frame); \
         _PyJitUnit *ir_wunit = ir_wexec->jit_unit; \
         if (ir_wunit != NULL && ir_wunit->invalid == 0 && \
-            ir_wunit->tier == _PyJIT_TIER_METHOD && \
             ir_wexec->jit_entries != NULL && !IR_JIT_TRACED()) { \
             uint32_t ir_this_w = (uint32_t)((THIS) - frame->ir_words); \
             uint32_t ir_next_w = (uint32_t)((NEXT) - frame->ir_words); \
@@ -1032,8 +1028,7 @@ _PyJit_LoopHasGap(const _PyJitUnit *unit, const _PyIRWord *words,
  * suspension), control goes to a word of
  * another frame or one that a callee chose; after a redirect, to the word
  * that a debugger's jump named.  Each evaluator dispatches both through its
- * table; the stencils of the baseline JIT (Python/jit_stencils.c) bind them
- * apart from DISPATCH(), which there goes on at the next word. */
+ * table. */
 #define IR_DISPATCH_SWITCHED() DISPATCH()
 #define IR_DISPATCH_REDIRECTED() DISPATCH()
 
@@ -1044,9 +1039,7 @@ _PyJit_LoopHasGap(const _PyJitUnit *unit, const _PyIRWord *words,
  * the region's head with this_instr as next_instr, after it leaves the
  * values that the region reads in the activation (IR_OUTLINE_IN).  The
  * region's code is out of the arm, so the arm's hot path holds none of it
- * and keeps no register or frame for it.  The stencils of the baseline JIT
- * (Python/jit_stencils.c) bind IR_OUTLINE_GOTO() to the entry for compiled
- * code, IR_OUTLINED_JIT_ENTRY (Python/ceval_evaluator.h). */
+ * and keeps no register or frame for it. */
 #define IR_OUTLINED_FN(NAME) IR_TAIL_FN(NAME)
 /* Set around a declared region's function by the generated cases */
 #define IR_SHARED_REGION 0
@@ -1054,8 +1047,7 @@ _PyJit_LoopHasGap(const _PyJitUnit *unit, const _PyIRWord *words,
     do { \
         Py_MUSTTAIL return IR_TAIL_ID(NAME)(tstate, frame, this_instr, ir_word); \
     } while (0)
-/* A declared region (`outline`) is outlined in the same way; the stencils
- * bind its tail call apart, as a hot one (IR_OUTLINED_HOT_JIT_ENTRY). */
+/* A declared region (`outline`) is outlined in the same way. */
 #define IR_OUTLINE_HOT_GOTO(NAME) IR_OUTLINE_GOTO(NAME)
 #define IR_OUTLINE_IN(TYPE) ((TYPE *)(void *)IR_ACTIVATION()->outline_in)
 #define IR_OUTLINE_IN_SIZE _PyEval_OUTLINE_IN_SIZE

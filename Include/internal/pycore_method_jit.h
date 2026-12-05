@@ -8,7 +8,7 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
-#include "pycore_ir.h"              // _PyCodeExec, _PyJitTier
+#include "pycore_ir.h"              // _PyCodeExec
 #include "pycore_jit.h"             // _PyJitUnit
 
 /* The M8 direct-lowering flat-CFG SSA method JIT

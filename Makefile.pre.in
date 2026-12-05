@@ -498,7 +498,6 @@ PYTHON_OBJS=	\
 		Python/initconfig.o \
 		Python/jit.o \
 		Python/jit_memory.o \
-		Python/jit_support.o \
 		Python/method_jit.o \
 		Python/method_expand.o \
 		Python/method_inline.o \
@@ -1518,7 +1517,6 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_method_jit.h \
 		$(srcdir)/Include/internal/pycore_trace.h \
 		$(srcdir)/Include/internal/pycore_jit_memory.h \
-		$(srcdir)/Include/internal/pycore_jit_support.h \
 		$(srcdir)/Include/internal/pycore_jit_unwind.h \
 		$(srcdir)/Include/internal/pycore_lazyimportobject.h \
 		$(srcdir)/Include/internal/pycore_list.h \
@@ -2323,7 +2321,6 @@ regen-rop:
 	    --inline $(srcdir)/Python/generated_rop_inline.h.new \
 	    --targets $(srcdir)/Python/ir_targets.h.new \
 	    --metadata $(srcdir)/Include/internal/pycore_rop_metadata.h.new \
-	    --stencil-decls $(srcdir)/Python/generated_jit_stencil_decls.h.new \
 	    --macros $(srcdir)/Include/internal/pycore_rop_macros.h.new \
 	    --bindings $(srcdir)/Python/generated_rop_bindings_{module}.h.new \
 	    --spans $(srcdir)/Python/generated_rop_spans.h.new \
@@ -2340,7 +2337,6 @@ regen-rop:
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_inline.h $(srcdir)/Python/generated_rop_inline.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/ir_targets.h $(srcdir)/Python/ir_targets.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_rop_metadata.h $(srcdir)/Include/internal/pycore_rop_metadata.h.new
-	$(UPDATE_FILE) --create $(srcdir)/Python/generated_jit_stencil_decls.h $(srcdir)/Python/generated_jit_stencil_decls.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_trace_ops.h $(srcdir)/Include/internal/pycore_trace_ops.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_trace_views.h $(srcdir)/Include/internal/pycore_trace_views.h.new
@@ -2395,8 +2391,7 @@ CEVAL_SHARED_HEADERS= \
 		$(srcdir)/Python/generated_rop_inline.h \
 		$(srcdir)/Python/generated_rop_spans.h
 
-Python/ceval.o Python/ceval_call.o Python/rop_externs_attr.o Python/rop_externs_frame.o Python/rop_externs_ops.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
-		Python/jit_stencils.o: \
+Python/ceval.o Python/ceval_call.o Python/rop_externs_attr.o Python/rop_externs_frame.o Python/rop_externs_ops.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o: \
 		$(CEVAL_SHARED_HEADERS) \
 		$(srcdir)/Include/internal/pycore_native_scope.h \
 		$(srcdir)/Python/ceval_evaluator.h \
@@ -2433,8 +2428,7 @@ Include/pydtrace_probes.h: $(srcdir)/Include/pydtrace.d
 	sed 's/PYTHON_/PyDTrace_/' $@ > $@.tmp
 	mv $@.tmp $@
 
-Python/ceval.o Python/ceval_call.o Python/rop_externs_attr.o Python/rop_externs_frame.o Python/rop_externs_ops.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
-		Python/jit_stencils.o: $(srcdir)/Include/pydtrace.h
+Python/ceval.o Python/ceval_call.o Python/rop_externs_attr.o Python/rop_externs_frame.o Python/rop_externs_ops.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o: $(srcdir)/Include/pydtrace.h
 Python/gc.o: $(srcdir)/Include/pydtrace.h
 Python/import.o: $(srcdir)/Include/pydtrace.h $(srcdir)/Include/internal/pycore_magic_number.h
 
@@ -2453,10 +2447,7 @@ regen-slots: Python/slots.toml
 	$(PYTHON_FOR_REGEN) $(srcdir)/Tools/build/generate_slots.py \
 		--generate-all
 
-# Python/jit_stencils.o is never linked, so it is in no list of objects; it
-# includes the headers the evaluator's objects do
-$(LIBRARY_OBJS) $(MODOBJS) Programs/python.o $(PLATFORM_MAIN_OBJS) \
-		Python/jit_stencils.o: $(PYTHON_HEADERS)
+$(LIBRARY_OBJS) $(MODOBJS) Programs/python.o $(PLATFORM_MAIN_OBJS): $(PYTHON_HEADERS)
 
 
 ######################################################################
@@ -3408,28 +3399,6 @@ Python/ceval_normal.o: Python/ceval_normal.c
 Python/ceval_observing.o: Python/ceval_observing.c
 	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) $(CFLAGS_EVALUATOR) -o $@ $<
 
-# The baseline JIT's stencils (Python/jit_stencils.c): the arms compiled
-# again, under the evaluator's flags and the interpreter's own code model
-# (position-independent, as python is), one section per function so that
-# each arm's cold part is its own, and endbr64 at every stencil's start
-# whatever the toolchain's default, because the emitter patches a copy after
-# it.  (Python/jit_stencils.c keeps any arm from being folded into its
-# twin.)  The object is never linked; the reader writes the table of
-# stencils from it, and refuses any relocation outside its declared kinds,
-# which fails the build.  The emitter places each copy at any byte, so the
-# stencils align no jump target or loop: the padding GCC would add is lost
-# in every copy.
-CFLAGS_JIT_STENCILS=-fpie -ffunction-sections -fcf-protection=branch \
-	-falign-jumps=1 -falign-loops=1 -falign-labels=1
-
-Python/jit_stencils.o: Python/jit_stencils.c Python/ceval_normal.c \
-		$(srcdir)/Python/generated_jit_stencil_decls.h
-	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) $(CFLAGS_EVALUATOR) $(CFLAGS_JIT_STENCILS) -o $@ $<
-
-Python/generated_jit_stencils.h: Python/jit_stencils.o $(srcdir)/Tools/jit/stencils.py
-	$(PYTHON_FOR_REGEN) $(srcdir)/Tools/jit/stencils.py Python/jit_stencils.o -o $@
-
-Python/jit_support.o: Python/generated_jit_stencils.h
 Python/trace_ir.o: $(srcdir)/Python/generated_trace_ops.c.h
 Python/trace_fold.o: $(srcdir)/Python/generated_trace_rules.c.h
 Python/trace_backend.o: $(srcdir)/Python/generated_trace_machine.c.h

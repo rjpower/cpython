@@ -5684,10 +5684,9 @@ handler_name(int h)
 }
 
 /* How the newest unit compiled each head word: {index: (arm, how)}, the arm
- * that the word named at the compile, how being "stencil" (a copy of the
- * arm's stencil), "diverted" (a copy that goes to the evaluator since the
- * word changed its arm) or "gap" (no stencil: the word runs in the
- * evaluator) */
+ * that the word named at the compile, how being "compiled" (lowered into the
+ * unit), "diverted" (goes to the evaluator since the word changed its arm),
+ * or "gap" (not lowered: the word runs in the evaluator) */
 static PyObject *
 unit_plans(PyCodeObject *code, _PyJitUnit *unit)
 {
@@ -5697,11 +5696,11 @@ unit_plans(PyCodeObject *code, _PyJitUnit *unit)
         return NULL;
     }
     for (uint32_t i = 0; i < unit->nwords; i += _PyIR_WordLength(unit->words[i])) {
-        /* A gap's word has no copy and no arm recorded (ids start at 1) */
+        /* A gap's word has no arm recorded (ids start at 1) */
         int arm = unit->arms[i] ? unit->arms[i] : IR_HANDLER(unit->words[i]);
         const char *how = !unit->arms[i] ? "gap"
                           : _PyJit_IsDiverted(unit, i) ? "diverted"
-                          : _PyJit_IsStub(unit, i) ? "stub" : "stencil";
+                          : "compiled";
         PyObject *item = Py_BuildValue("(ss)", handler_name(arm), how);
         PyObject *key = PyLong_FromUnsignedLong(i);
         if (item == NULL || key == NULL || PyDict_SetItem(plans, key, item) < 0) {
@@ -5738,14 +5737,12 @@ jit_unit(PyObject *self, PyObject *code_object)
         Py_RETURN_NONE;
     }
     _PyJitUnit *unit = exec->jit_unit;
-    /* The chain's length, and its copies diverted to the evaluator; the
-     * newest unit's stubs */
-    int units = 0, diverted = 0, stubs = 0;
+    /* The chain's length, and its entries diverted to the evaluator */
+    int units = 0, diverted = 0;
     for (_PyJitUnit *u = unit; u != NULL; u = u->older) {
         units++;
         for (uint32_t i = 0; i < u->nwords; i += _PyIR_WordLength(u->words[i])) {
             diverted += _PyJit_IsDiverted(u, i);
-            stubs += u == unit && _PyJit_IsStub(u, i);
         }
     }
     /* Head words */
@@ -5815,7 +5812,7 @@ jit_unit(PyObject *self, PyObject *code_object)
         Py_DECREF(chain);
         return NULL;
     }
-    PyObject *result = Py_BuildValue("{sIsisnsnsIsIsIsisIsIsIsisisisNsNsy#sNsNsN}",
+    PyObject *result = Py_BuildValue("{sIsisnsnsIsIsIsisIsIsIsisisNsNsy#sNsNsN}",
         "nwords", unit->nwords,
         "heads", heads,
         "code_bytes", (Py_ssize_t)unit->code.size,
@@ -5829,7 +5826,6 @@ jit_unit(PyObject *self, PyObject *code_object)
         "miss_recompiles", (unsigned int)exec->jit_miss_recompiles,
         "units", units,
         "diverted", diverted,
-        "stubs", stubs,
         "ranges", ranges,
         "published", PyBool_FromLong(exec->jit_entries == unit->entries),
         "eh_frame", (const char *)unit->unwind.eh_frame,
@@ -5868,9 +5864,9 @@ jit_heat(PyObject *self, PyObject *code_object)
 /* Code objects compiled, compiles, words compiled and the driver's native
  * calls of units since startup, and with Py_STATS the frame switches made
  * in compiled code.  "handoffs": the evaluator's hand-offs into units;
- * "hot_bytes", "cold_bytes": the copies' bytes; "plt_holes": holes bound to
- * a PLT entry; "memory_in_use": the JIT region's live blocks; "warmup":
- * the warm-up in force (raised once the code budget is spent). */
+ * "hot_bytes", "cold_bytes": compiled code bytes; "memory_in_use": the JIT
+ * region's live blocks; "warmup": the warm-up in force (raised once the code
+ * budget is spent). */
 static PyObject *
 jit_stats(PyObject *self, PyObject *Py_UNUSED(args))
 {
@@ -5913,18 +5909,16 @@ jit_stats(PyObject *self, PyObject *Py_UNUSED(args))
     if (exits == NULL) {
         return NULL;
     }
-    PyObject *stats = Py_BuildValue("{sKsKsKsKsKsKsKsnsnsNsKsI}",
+    PyObject *stats = Py_BuildValue("{sKsKsKsKsKsKsnsnsNsI}",
         "codes", (unsigned long long)interp->ceval.jit_compiled_codes,
         "compiles", (unsigned long long)interp->ceval.jit_compiles,
         "words", (unsigned long long)interp->ceval.jit_compiled_words,
         "handoffs", (unsigned long long)interp->ceval.jit_handoffs,
         "hot_bytes", (unsigned long long)interp->ceval.jit_hot_bytes,
         "cold_bytes", (unsigned long long)interp->ceval.jit_cold_bytes,
-        "plt_holes", (unsigned long long)interp->ceval.jit_plt_holes,
         "memory_in_use", (Py_ssize_t)in_use,
         "dead", dead,
         "exits", exits,
-        "declined", (unsigned long long)interp->ceval.jit_declined,
         "warmup", interp->ceval.jit_warmup);
 #ifdef Py_STATS
     PyObject *switches = PyLong_FromUnsignedLongLong(interp->ceval.jit_switches);

@@ -117,15 +117,11 @@ struct _ceval_state {
     struct _gil_runtime_state *gil;
     int own_gil;
     struct _pending_calls pending;
-    /* -X jit, PYTHON_JIT: the baseline JIT's mode (_PyJIT_OFF, _PyJIT_ON,
+    /* -X jit, PYTHON_JIT: the method JIT's mode (_PyJIT_OFF, _PyJIT_ON,
        _PyJIT_ALWAYS in pycore_jit.h).  Code lowered
        under a mode other than off holds the JIT's forms of RESUME and
        JUMP_BACKWARD (Python/ir_assemble.c). */
     int jit;
-    /* -X jit_tier, PYTHON_JIT_TIER: baseline tier (_PyJIT_TIER_BASELINE for
-       copy-and-patch, _PyJIT_TIER_METHOD for the M8 direct-lowering method
-       JIT; Include/internal/pycore_ir.h). */
-    int jit_tier;
     /* Warm-up events before a code object compiles: 1 under always,
        _PyJIT_WARMUP under on; _testinternalcapi.set_jit_warmup() sets it
        for measurement.  Once the copies' bytes (jit_hot_bytes and
@@ -139,13 +135,10 @@ struct _ceval_state {
     uint64_t jit_compiled_codes;
     uint64_t jit_compiles;
     uint64_t jit_compiled_words;
-    /* The bytes of the copies those compiles made: hot parts (with the
-       entry table) and cold parts (with the jump tables) */
+    /* The bytes of the compiled units those compiles made: hot and cold
+       machine code */
     uint64_t jit_hot_bytes;
     uint64_t jit_cold_bytes;
-    /* Holes of those copies bound to a symbol's PLT entry in the support
-       image, because rel32 does not reach the symbol (libc's) */
-    uint64_t jit_plt_holes;
     /* Hand-offs from the evaluator into a unit (IR_JIT_EVENT(),
        IR_JIT_SWITCH() in Python/ceval_macros.h): each follows compiled code
        falling back to the evaluator, or a first entry.  With Py_STATS, frame
@@ -153,9 +146,8 @@ struct _ceval_state {
     uint64_t jit_handoffs;
     /* Exits from compiled code into the evaluator, by kind
        (_PyJIT_EXIT_MISS ..., pycore_jit.h), counted on the exit paths
-       only (Python/ceval_evaluator.h); and codes declined at warm-up */
+       only (Python/ceval_evaluator.h) */
     uint64_t jit_exits[16];
-    uint64_t jit_declined;
     /* The most recompiles of one code object that changed words ask for:
        _PyJIT_MAX_DEOPTS_ON under on, _PyJIT_MAX_COMPILES under always
        (Python/jit.c) */

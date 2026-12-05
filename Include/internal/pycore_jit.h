@@ -13,17 +13,14 @@ extern "C" {
 #include "pycore_jit_unwind.h"      // _PyJitUnwindEntry
 #include "pycore_trace.h"           // _PyTraceSite
 
-/* The baseline JIT (Python/jit.c).
+/* The method JIT (Python/jit.c, Python/method_jit.c).
 
-   A unit is the machine code of one executing copy (_PyCodeExec): each head
-   word is a copy of the stencil of the arm that the word named when the
-   unit was compiled (Python/jit_stencils.c), with the word's fields patched
-   in and the arm's exits bound: the next word's copy follows, or is jumped
-   to; a branch goes to its target's copy; every other exit is a tail call
-   of the normal evaluator (_PyEval_JitDispatch() and the others,
-   Python/ceval_evaluator.h).  Copies run in the evaluator's tail-call
-   convention on the driver's native frame, as the arms do: a unit has no
-   frame, prologue or exit of its own.
+   A unit is the native machine code of one executing copy (_PyCodeExec),
+   compiled directly from .rop templates through flat-CFG SSA IR and
+   x86-64 lowering (Python/method_expand.c, Python/method_codegen.c).
+   Units run in the evaluator's tail-call convention on the driver's native
+   frame; exits to the evaluator go through _PyEval_JitDispatch() and the
+   other exits in Python/ceval_evaluator.h.
 
    The transfer protocol is one rule: a frame switch goes to the target
    frame's word through its executing copy's entry table,
@@ -51,8 +48,8 @@ extern "C" {
    word (a return or a yield) clears its frame, which may drop the code's
    last reference, and the copy runs on until it leaves the unit: the
    thread is in a departure window.  The word opens it by setting the
-   thread's jit_departing flag (IR_MARK_DEPARTURE() in the stencils); every
-   exit into the evaluator closes it.  A dead code's unit waits on the
+   thread's jit_departing flag (frame.MarkDeparture in method_expand.c);
+   every exit into the evaluator closes it.  A dead code's unit waits on the
    interpreter's dead list (_PyJit_FreeUnits()), which is freed once no
    thread is in a window (_PyJit_Reclaim()): at a compile, when a thread
    leaves its outermost activation, and at finalization.
@@ -111,18 +108,6 @@ enum {
  * (_PyJit_MissReached()), apart from the deopts */
 #define _PyJIT_MAX_MISS_RECOMPILES  1
 
-/* Under on, a code with a straight run of copies in a loop that would not
- * fit a 32 KB L1i is declined when it would compile: the hot bytes of the
- * copies (or stubs) between two branches, or a branch target and a branch,
- * inside a backward jump's target and the jump, from the stencil table
- * (Python/jit.c, loop_run_bytes()).  Every iteration that enters a run
- * fetches all of it, so a longer run refetches each copy from the L2: it
- * declines a body of straight-line copies (unpack_sequence's 400 unpacks,
- * 208 KB, run compiled at 2.7 times the evaluator's cycles) but not a
- * parser's long chain of branches whose iterations each run a few short
- * runs (re's _parse and _compile). */
-#define _PyJIT_MAX_RUN_BYTES   (32 * 1024)
-
 /* The exits from compiled code into the evaluator, by kind
  * (interp->ceval.jit_exits, Python/ceval_evaluator.h) */
 enum {
@@ -176,8 +161,6 @@ typedef struct _PyJitUnit {
     /* A recompile replaced it: it waits on the dead list until no frame
      * of its code runs (Python/jit.c, may_run()) */
     uint8_t superseded;
-    /* _PyJitTier (_PyJIT_TIER_BASELINE or _PyJIT_TIER_METHOD) */
-    uint8_t tier;
     /* Private M8 method-JIT metadata (Python/method_jit.c), or NULL */
     void *method_meta;
     struct _PyJitUnit *older;       // the next unit on the dead list
@@ -231,28 +214,17 @@ extern void _PyJit_FiniInterpreter(PyInterpreterState *interp);
 extern void _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr,
                                    int forward);
 
-/* The stub of word instr of frame's code was reached (_PyEval_JitStub()):
- * the word has run, and the reach counts as a warm-up event of the code;
- * at the warm-up count the code's unit is stale, and the next warm-up event
- * recompiles it with the word's copy. */
-extern void _PyJit_StubReached(PyThreadState *tstate,
-                               struct _PyInterpreterFrame *frame,
-                               const _PyInstr *instr);
-
 /* A compiled copy of word instr of frame's code missed to the evaluator
- * (_PyEval_JitMiss()): its next compile gives it a generic copy. */
+ * (_PyEval_JitMiss()): its next compile gives it a generic fallback. */
 extern void _PyJit_MissReached(struct _PyInterpreterFrame *frame,
                                const _PyInstr *instr);
 
-/* Whether word i's copy in unit is a stub (a word that had not run) */
-PyAPI_FUNC(int) _PyJit_IsStub(const _PyJitUnit *unit, uint32_t i);
-
-/* Whether word i's copy in unit goes to the evaluator, which
+/* Whether word i's entry in unit goes to the evaluator, which
  * _PyJit_MarkWordChanged() makes it do */
 PyAPI_FUNC(int) _PyJit_IsDiverted(const _PyJitUnit *unit, uint32_t i);
 
 /* The arm that a miss of a word naming handler runs: its family's generic
- * arm (the stencil table's), or handler itself if it is that arm */
+ * arm, or handler itself if it has none */
 extern int _PyJit_GenericOf(int handler);
 
 /* Compile the code of exec now, whatever its warm-up: the new unit, or NULL

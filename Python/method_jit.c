@@ -109,7 +109,6 @@ m8_jmp_to(uint8_t jmp[5], const uint8_t *at, const void *target)
 void
 _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
 {
-    assert(unit->tier == _PyJIT_TIER_METHOD);
     assert(i < unit->nwords);
     if (unit->arms[i] == 0) {
         return;
@@ -142,7 +141,6 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
 void
 _PyMethodJit_DivertAll(_PyJitUnit *unit)
 {
-    assert(unit->tier == _PyJIT_TIER_METHOD);
     if (_PyJitMemory_Unseal(&unit->code) < 0) {
         Py_FatalError("method JIT: superseded unit cannot be unsealed");
     }

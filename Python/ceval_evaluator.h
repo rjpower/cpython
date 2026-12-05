@@ -70,31 +70,6 @@ static const _PyIRTailFn ir_tail_table[IR_TARGETS_COUNT] = {
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic ignored "-Wmaybe-musttail-local-addr"
 #endif
-/* The entry of an arm's outlined cold region (IR_OUTLINED_FN) for the
- * stencils of the baseline JIT, which reach the normal evaluator's copy:
- * it closes the departure window, as the JIT's other exits below do. */
-#if !IR_OBSERVING && defined(_PY_JIT_SUPPORTED)
-#  define IR_OUTLINED_JIT_ENTRY(NAME) \
-    extern Py_IR_TAIL_CC __attribute__((cold)) PyValue \
-    _PyEval_JitOut_##NAME(Py_IR_TAIL_PARAMS); \
-    Py_IR_TAIL_CC PyValue \
-    _PyEval_JitOut_##NAME(Py_IR_TAIL_PARAMS) \
-    { \
-        ((_PyThreadStateImpl *)tstate)->jit_departing = 0; \
-        IR_TAIL_GOTO(NAME); \
-    }
-/* A declared region (`outline`) is hot: compiled code tail-calls the
- * function itself, by a name of its own, after closing the window in the
- * copy (Python/jit_stencils.c, IR_OUTLINE_HOT_GOTO). */
-#  define IR_OUTLINED_STR_(S) #S
-#  define IR_OUTLINED_STR(S) IR_OUTLINED_STR_(S)
-#  define IR_OUTLINED_HOT_JIT_ENTRY(NAME) \
-    extern Py_IR_TAIL_CC PyValue _PyEval_JitOut_##NAME(Py_IR_TAIL_PARAMS) \
-        __attribute__((alias(IR_OUTLINED_STR(IR_TAIL_ID(NAME)))));
-#else
-#  define IR_OUTLINED_JIT_ENTRY(NAME)
-#  define IR_OUTLINED_HOT_JIT_ENTRY(NAME)
-#endif
 #include "ceval_labels.h"
 #include "generated_rop_cases.c.h"
 #include "ceval_routines.h"
@@ -145,10 +120,7 @@ IR_TAIL_FN(observe_word)
  * before any code runs, then close them in close order, and drain the
  * finalizer queue (pycore_finalizer_queue.h): the zero path of a close is a
  * drain point, after the arm published its frame.  The values leave the
- * activation first, so that the finalizers see none parked.  An arm whose
- * tail closes run every time (SliceWrite.Generic) runs this as often as
- * itself: close_dispatch inlines it, and the copies of the baseline JIT call
- * _PyEval_CloseParked(). */
+ * activation first, so that the finalizers see none parked. */
 static inline void
 close_parked(PyThreadState *tstate)
 {
@@ -166,14 +138,6 @@ close_parked(PyThreadState *tstate)
     }
     _PyFinalizerQueue_DrainPending(tstate);
 }
-
-#if !IR_OBSERVING
-void
-_PyEval_CloseParked(PyThreadState *tstate)
-{
-    close_parked(tstate);
-}
-#endif
 
 /* The exit of an arm's tail closes: close what it parked, then dispatch
  * next_instr */
@@ -273,7 +237,7 @@ _PyEval_JitInterpret(Py_IR_TAIL_PARAMS)
     DISPATCH();
 }
 
-/* The copy of a word that changed its arm (Python/jit.c, divert_copy()):
+/* The entry of a word that changed its arm (Python/method_jit.c):
  * the word at next_instr, in this evaluator, under its new arm */
 Py_IR_TAIL_CC PyValue
 _PyEval_JitDiverted(Py_IR_TAIL_PARAMS)
@@ -284,23 +248,10 @@ _PyEval_JitDiverted(Py_IR_TAIL_PARAMS)
     DISPATCH();
 }
 
-/* The stub of a word that had not run when its unit compiled (Python/jit.c,
- * emit_unit()): the word runs in this evaluator, and the stub counts
- * toward the code's recompile (_PyJit_StubReached()) */
-Py_IR_TAIL_CC PyValue
-_PyEval_JitStub(Py_IR_TAIL_PARAMS)
-{
-    IR_JIT_LEAVE();
-    IR_JIT_EXIT_COUNT(_PyJIT_EXIT_STUB);
-    _PyJit_StubReached(tstate, frame, next_instr);
-    int opcode;
-    DISPATCH();
-}
-
 /* A guard of the word's arm failed with the word untouched, and the word
- * has no generic copy in its unit: its family's generic arm runs the word in
- * this evaluator, with ir_word the word, and the word's next compile gives
- * it a generic copy (_PyJit_MissReached()) */
+ * has no generic fallback in its unit: its family's generic arm runs the word
+ * in this evaluator, with ir_word the word, and the word's next compile gives
+ * it a generic fallback (_PyJit_MissReached()) */
 Py_IR_TAIL_CC PyValue
 _PyEval_JitMiss(Py_IR_TAIL_PARAMS)
 {
@@ -317,22 +268,6 @@ _PyEval_JitProcessError(Py_IR_TAIL_PARAMS)
     IR_JIT_LEAVE();
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_ERROR);
     IR_TAIL_GOTO(process_error);
-}
-
-Py_IR_TAIL_CC PyValue
-_PyEval_JitCloseDispatch(Py_IR_TAIL_PARAMS)
-{
-    IR_JIT_LEAVE();
-    IR_JIT_EXIT_COUNT(_PyJIT_EXIT_CLOSE);
-    IR_TAIL_GOTO(close_dispatch);
-}
-
-Py_IR_TAIL_CC PyValue
-_PyEval_JitGenReturn(Py_IR_TAIL_PARAMS)
-{
-    IR_JIT_LEAVE();
-    IR_JIT_EXIT_COUNT(_PyJIT_EXIT_GEN_RETURN);
-    IR_TAIL_GOTO(gen_return);
 }
 
 /* The counter of a backedge copy (Jump.Warm) reached zero: the trace

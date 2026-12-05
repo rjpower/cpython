@@ -9,9 +9,7 @@
  * The generator computes each extern's mask (rop_cgen.honesty_forbid); the
  * interpreter's arms, the reference evaluator's wrappers and the trace's
  * evaluation adapters call the extern through _PyRop_Extern; a trace's own
- * call sets the scope inline (_PyTraceOpInfo.scope).  The baseline JIT's
- * stencils (IR_JIT_STENCILS) keep the bare call: they admit no other
- * relocation. */
+ * call sets the scope inline (_PyTraceOpInfo.scope). */
 
 #ifndef Py_INTERNAL_HONESTY_H
 #define Py_INTERNAL_HONESTY_H
@@ -57,18 +55,14 @@ PyAPI_FUNC(void) _PyHonesty_Check(uint8_t event, const char *site);
  * the call's arguments */
 PyAPI_FUNC(intptr_t) _PyHonesty_ThreadOffset(void);
 
-#  if !defined(IR_JIT_STENCILS)
 /* Call an extern under its scope.  EXPR is the call expression, which may
  * be void; scopes nest, as an extern that runs Python enters arms that
  * enter their own. */
-#    define _PyRop_Extern(FORBID, NAME, EXPR) \
-        ({ _PyHonestyScope _py_honesty_previous \
-               __attribute__((cleanup(_PyHonesty_Leave))) = \
-               _PyHonesty_Enter((FORBID), (NAME)); \
-           EXPR; })
-#  else
-#    define _PyRop_Extern(FORBID, NAME, EXPR) (EXPR)
-#  endif
+#  define _PyRop_Extern(FORBID, NAME, EXPR) \
+    ({ _PyHonestyScope _py_honesty_previous \
+           __attribute__((cleanup(_PyHonesty_Leave))) = \
+           _PyHonesty_Enter((FORBID), (NAME)); \
+       EXPR; })
 
 /* The rest of the enclosing block runs with event forbidden too */
 #  define _PyHonesty_NARROW(EVENT, NAME) \

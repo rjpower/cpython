@@ -2,9 +2,7 @@
 
 `lower_arm` turns one checked arm graph into the statements of a handler
 body: the arm's function in the tail-calling interpreter
-(Python/ceval_evaluator.h) and, with the transfer macros (`DISPATCH`,
-`PROCESS_ERROR_AT`, `JUMP_TO_PREDICTED`) of the baseline JIT's stencils
-(Python/jit_stencils.c), its stencil.
+(Python/ceval_evaluator.h).
 
 Operands are decoded from the family's derived encoding, a call lowers
 through its extern's C convention (rop_catalog.CONVENTIONS, as data),

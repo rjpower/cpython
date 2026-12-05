@@ -208,14 +208,10 @@ def cold_region_inputs(c: ColdRegion) -> list[str]:
 def cold_region_text(arm: Arm, low: Lowering, c: ColdRegion,
                      decls: list[str] | None = None) -> list[str]:
     """An outlined region of an arm (rop_cgen.ArmLowerer.outline_cold): the
-    arm tail-calls it with this_instr as next_instr.  The evaluators compile
-    the function (IR_OUTLINED_FN), and the normal one an entry for the
-    baseline JIT, which the stencils tail-call: IR_OUTLINED_JIT_ENTRY, a
-    cold function that closes the departure window, for a cold region, and
-    IR_OUTLINED_HOT_JIT_ENTRY, the function itself, for a declared one.  A
-    declared region's function is compiled with IR_SHARED_REGION set, so its
-    frame switch counts as compiled code's own (Python/ceval_macros.h)."""
-    out = ["#ifndef IR_JIT_STENCILS"]
+    arm tail-calls it with this_instr as next_instr.  A declared region's
+    function is compiled with IR_SHARED_REGION set, so its frame switch
+    counts as compiled code's own (Python/ceval_macros.h)."""
+    out: list[str] = []
     if c.hot:
         out += ["#undef IR_SHARED_REGION", "#define IR_SHARED_REGION 1"]
     out.append(f"IR_OUTLINED_FN({c.name}) {{")
@@ -232,9 +228,6 @@ def cold_region_text(arm: Arm, low: Lowering, c: ColdRegion,
     out.append("}")
     if c.hot:
         out += ["#undef IR_SHARED_REGION", "#define IR_SHARED_REGION 0"]
-    entry = "IR_OUTLINED_HOT_JIT_ENTRY" if c.hot else "IR_OUTLINED_JIT_ENTRY"
-    out.append(f"{entry}({c.name})")
-    out.append("#endif")
     return out
 
 
@@ -264,7 +257,7 @@ def share_cold_regions(program: Program, lowered: Mapping[str, Lowering]) -> Non
         kept, renames = [], {}
         for c in low.cold:
             text = cold_region_inputs(c) + cold_region_text(
-                arm, low, c, region_decls(low.decls, c))[:-2]
+                arm, low, c, region_decls(low.decls, c))
             key = "\n".join(line.replace(c.name, "NAME").replace(own, "rop_ARM_")
                             for line in text if "int opcode = " not in line
                             and "// " not in line)
@@ -323,8 +316,7 @@ def write_cases(out: TextIO, p: Products, sources: list[str]) -> None:
 def write_arm(out: TextIO, arm: Arm, low: Lowering) -> None:
     # The inputs and declarations first: a region may tail-call another
     for c in low.cold:
-        text = cold_region_inputs(c) + ["#ifndef IR_JIT_STENCILS",
-                                        f"IR_OUTLINED_FN({c.name});", "#endif"]
+        text = cold_region_inputs(c) + [f"IR_OUTLINED_FN({c.name});"]
         out.write("\n" + "\n".join(text) + "\n")
     for c in low.cold:
         out.write("\n" + "\n".join(cold_region_text(arm, low, c)) + "\n")
@@ -1062,8 +1054,10 @@ def write_encodings(out: TextIO, p: Products) -> None:
     out.write(f"\nstatic const _PyRopFamily _PyRop_Families[ROP_NUM_FAMILIES] = {{\n")
     for f in families:
         enc = prog.encodings[f]
+        generic = p.generic.get(f)
+        generic_h = handler(generic) if generic else "-1"
         out.write(f'    [ROP_FAMILY_{f}] = {{"{f}", {len(enc.placements)}, {enc.words}, '
-                  f'_PyRop_Operands_{f}}},\n')
+                  f'{generic_h}, _PyRop_Operands_{f}}},\n')
     out.write("};\n\n")
     enums = sorted(prog.enums.values(), key=lambda e: e.name)
     out.write("/* The declared enums: each member's number is its declaration order,\n"
@@ -1194,6 +1188,7 @@ typedef struct {
     const char *name;
     uint8_t noperands;
     uint8_t words;           /* operand words after the head, vectors aside */
+    int16_t generic;         /* handler id of the family's generic arm, or -1 */
     const _PyRopOperand *operands;
 } _PyRopFamily;
 
@@ -1348,51 +1343,6 @@ def write_chain_roles(out: TextIO, prog: Program) -> None:
     out.write("\n")
 
 
-# The stencils of the baseline JIT (Python/jit_stencils.c): the arms of the
-# interpreter cases, compiled once more under their own bindings.  Each arm
-# declares the head fields that its family's operands take and the exits
-# that its contract allows; Tools/jit/stencils.py checks every hole of the
-# compiled stencil against them.
-
-def stencil_fields(program: Program, arm: Arm) -> list[str]:
-    """The head fields (A to D) that the family's operands take"""
-    return sorted({s.name for p in program.encodings[arm.family].placements
-                   if p.kind is not FieldKind.flag
-                   for s in p.slots if s.word == 0})
-
-
-# The row whose call in an arm's stencil counts backedges for the trace
-# manager (ROP_JIT_WARM, Python/jit_stencils.c): its stencil has the counter
-# hole
-COUNTER_ROW = "frame.JitWarm"
-
-
-def counts_backedges(program: Program, arm: Arm) -> bool:
-    """Whether the arm's expanded graph calls the counter row"""
-    for b in rop_expand.flatten(program, arm).blocks.values():
-        if isinstance(b.term, CallTerm) and b.term.callee == COUNTER_ROW:
-            return True
-        if any(isinstance(st, Let) and isinstance(st.value, Call)
-               and st.value.callee == COUNTER_ROW for st in b.stmts):
-            return True
-    return False
-
-
-def write_stencil_decls(out: TextIO, p: Products, sources: list[str]) -> None:
-    write_header(__file__, sources, out)
-    out.write("// Each arm of Python/generated_rop_cases.c.h: its family's generic\n"
-              "// arm (- for none), the head fields of its operands (and COUNTER\n"
-              "// for an arm that counts backedges) and its declared exits\n\n")
-    for name in p.lowered:
-        arm = p.program.arms[name]
-        generic = p.generic[arm.family]
-        fields = " ".join(stencil_fields(p.program, arm)
-                          + (["COUNTER"] if counts_backedges(p.program, arm) else []))
-        exits = " ".join(sorted(rop_check.arm_exits(arm)))
-        out.write(f'IR_JIT_DECL({c_name(name)}, {c_name(generic) if generic else "-"}, '
-                  f'"{fields}", "{exits}")\n')
-
-
 # Entry point
 
 def write_trace_table(out: TextIO, program: Program, sources: list[str]) -> None:
@@ -1409,7 +1359,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--inline", help="the declarations of the inline rows")
     parser.add_argument("--targets", help="the dispatch table of the evaluator")
     parser.add_argument("--metadata", help="the metadata header")
-    parser.add_argument("--stencil-decls", help="the declarations of the JIT's stencils")
     parser.add_argument("--eval-table", help="the reference evaluator's table of the build")
     parser.add_argument("--macros", help="the macros that runtime C calls")
     parser.add_argument("--spans", help="the gathers of the leaves that take value spans")
@@ -1437,7 +1386,6 @@ def main(argv: list[str] | None = None) -> int:
                            ("inline", write_inline_declarations),
                            ("targets", write_targets),
                            ("metadata", write_metadata),
-                           ("stencil_decls", write_stencil_decls),
                            ("macros", write_macros),
                            ("spans", write_spans)):
         target = getattr(args, option)

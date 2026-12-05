@@ -848,6 +848,60 @@ class TestUnlinking(unittest.TestCase):
         self.assertEqual(e, (COUNTING, 0, 10, 0, False))
         self.assertEqual(dead, 1)
 
+    def test_per_code_chain_lifecycle_across_recompile_observe_and_death(self):
+        # Multiple loops on one code object plus an inlined callee: verify
+        # per-exec entry chains stay consistent across recompile (superseded/bound),
+        # monitoring observation of an inlined callee, and root code death.
+        got = run("""
+            import gc, sys, weakref
+
+            def callee(x):
+                return x + 1
+
+            def make():
+                ns = {"callee": callee}
+                exec(
+                    "def multi(n):\\n"
+                    "    a = 0\\n"
+                    "    for i in range(n):\\n"
+                    "        a = callee(a)\\n"
+                    "    b = 0\\n"
+                    "    for j in range(n):\\n"
+                    "        b += j\\n"
+                    "    return a, b\\n",
+                    ns,
+                )
+                return ns["multi"]
+
+            f = make()
+            ref = weakref.ref(f.__code__)
+            assert f(600) == (600, 600 * 599 // 2)
+            assert f(600) == (600, 600 * 599 // 2)
+            entries_before = sorted(e[1] for e in t.trace_entries(f.__code__))
+            # Recompile unit -> exercises _PyTrace_UnitSuperseded & _PyTrace_UnitBound
+            assert t.jit_compile(f.__code__)
+            assert f(600) == (600, 600 * 599 // 2)
+            entries_rebound = sorted(e[1] for e in t.trace_entries(f.__code__))
+            # Observe inlined callee -> unlinks only the loop that inlined callee
+            sys.monitoring.use_tool_id(3, "tm")
+            sys.monitoring.set_local_events(3, callee.__code__, sys.monitoring.events.LINE)
+            entries_observed = sorted(e[1] for e in t.trace_entries(f.__code__))
+            sys.monitoring.set_local_events(3, callee.__code__, 0)
+            sys.monitoring.free_tool_id(3)
+            # Kill root code -> unlinks and removes all per-exec entries
+            del f
+            gc.collect()
+            t.trace_reclaim()
+            print((entries_before, entries_rebound, entries_observed,
+                   ref() is None, t.trace_info()[2]))
+        """, jit="always", trace="always")
+        before, rebound, observed, collected, dead = got
+        self.assertEqual(before, [COMPILED, COMPILED])
+        self.assertEqual(rebound, [COMPILED, COMPILED])
+        self.assertEqual(observed, [COUNTING, COMPILED])
+        self.assertTrue(collected)
+        self.assertEqual(dead, 0)
+
     def test_reclamation_waits_for_a_thread_in_the_trace(self):
         # the worker blocks in a C call from the root's frame, as a thread
         # does that calls out of a trace: it is inside the trace

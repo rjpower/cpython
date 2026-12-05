@@ -298,6 +298,8 @@ entry_for(_PyTraceManager *mgr, _PyCodeExec *exec, uint32_t word)
     size_t b = bucket_of(mgr, exec, word);
     e->next = mgr->buckets[b];
     mgr->buckets[b] = e;
+    e->code_next = exec->trace_entries;
+    exec->trace_entries = e;
     mgr->nentries++;
     return e;
 }
@@ -305,6 +307,14 @@ entry_for(_PyTraceManager *mgr, _PyCodeExec *exec, uint32_t word)
 static void
 remove_entry(_PyTraceManager *mgr, _PyTraceEntry *entry)
 {
+    _PyTraceEntry **clink = &entry->exec->trace_entries;
+    while (*clink != entry) {
+        assert(*clink != NULL);
+        clink = &(*clink)->code_next;
+    }
+    *clink = entry->code_next;
+    entry->code_next = NULL;
+
     _PyTraceEntry **link = &mgr->buckets[bucket_of(mgr, entry->exec, entry->word)];
     while (*link != entry) {
         link = &(*link)->next;
@@ -314,19 +324,33 @@ remove_entry(_PyTraceManager *mgr, _PyTraceEntry *entry)
     PyMem_RawFree(entry);
 }
 
-/* Visit every entry; fn may remove the entry that it is given */
 static void
-for_each_entry(_PyTraceManager *mgr, void (*fn)(PyInterpreterState *, _PyTraceEntry *, void *),
-               PyInterpreterState *interp, void *arg)
+active_roots_add(_PyTraceManager *mgr, _PyTrace *root)
 {
-    for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
-        _PyTraceEntry *e = mgr->buckets[i];
-        while (e != NULL) {
-            _PyTraceEntry *next = e->next;
-            fn(interp, e, arg);
-            e = next;
-        }
+    assert(root->active_prev == NULL && root->active_next == NULL);
+    root->active_prev = NULL;
+    root->active_next = mgr->active_roots;
+    if (mgr->active_roots != NULL) {
+        mgr->active_roots->active_prev = root;
     }
+    mgr->active_roots = root;
+}
+
+static void
+active_roots_remove(_PyTraceManager *mgr, _PyTrace *root)
+{
+    if (root->active_prev != NULL) {
+        root->active_prev->active_next = root->active_next;
+    }
+    else {
+        assert(mgr->active_roots == root);
+        mgr->active_roots = root->active_next;
+    }
+    if (root->active_next != NULL) {
+        root->active_next->active_prev = root->active_prev;
+    }
+    root->active_prev = NULL;
+    root->active_next = NULL;
 }
 
 /* Counters and the copy's jump */
@@ -481,6 +505,14 @@ code_budget_exceeded(const _PyTraceManager *mgr)
            mgr->trace_code_bytes >= mgr->code_budget;
 }
 
+static inline int
+code_budget_over(const _PyTraceManager *mgr)
+{
+    return (mgr->mode == _PyTRACE_ON || mgr->code_budget_explicit) &&
+           mgr->code_budget > 0 &&
+           mgr->trace_code_bytes > mgr->code_budget;
+}
+
 static inline void
 note_code_bytes(_PyTraceManager *mgr, size_t delta)
 {
@@ -546,7 +578,25 @@ tree_completed_iterations(const _PyTrace *root)
     return total;
 }
 
+static uint64_t
+tree_linked_exits(const _PyTrace *root)
+{
+    uint64_t total = 0;
+    for (const _PyTrace *t = root; t != NULL;
+         t = t == root ? root->sides : t->next_side) {
+        const _PyCompiledTrace *ct = (const _PyCompiledTrace *)t;
+        for (uint32_t e = 0; e < ct->nexits; e++) {
+            if (ct->exits[e].link != NULL) {
+                total += ct->exits[e].count;
+            }
+        }
+    }
+    return total;
+}
+
 static void record_retired_summary(_PyTraceManager *mgr, const _PyTrace *root);
+static int evict_for_budget(PyInterpreterState *interp, _PyTraceManager *mgr,
+                            const _PyTrace *exclude_root, int allow_equal);
 
 int
 _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *trace)
@@ -558,6 +608,14 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
     trace->sides = NULL;
     trace->nsides = 0;
     trace->depth = 0;
+    trace->has_inlined = trace->nwords > 1 ? 1 : 0;
+    if (trace->has_inlined) {
+        mgr->inlined_trees++;
+    }
+    trace->last_iters = 0;
+    trace->last_exits = 0;
+    trace->evict_epoch = ++mgr->evict_epoch;
+    active_roots_add(mgr, trace);
     size_t cb = trace_own_code_bytes((_PyCompiledTrace *)trace);
     trace->tree_code_bytes = cb;
     note_code_bytes(mgr, cb);
@@ -571,6 +629,9 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
         link_trace(entry);
     }
     arm(entry, armed_count(entry));
+    if (code_budget_over(mgr)) {
+        evict_for_budget(interp, mgr, trace, 1);
+    }
     return 0;
 }
 
@@ -581,6 +642,12 @@ unlink_tree(_PyTraceManager *mgr, _PyTrace *root)
 {
     if (mgr->dump_summary) {
         record_retired_summary(mgr, root);
+    }
+    active_roots_remove(mgr, root);
+    if (root->has_inlined) {
+        assert(mgr->inlined_trees > 0);
+        mgr->inlined_trees--;
+        root->has_inlined = 0;
     }
     assert(mgr->trace_code_bytes >= root->tree_code_bytes);
     mgr->trace_code_bytes -= root->tree_code_bytes;
@@ -676,6 +743,112 @@ drain_dead(PyInterpreterState *interp)
     }
 }
 
+/* Evict the coldest active root tree (excluding exclude_root) to make room
+ * under mgr->code_budget.  Scores each tree by recent activity per KiB of
+ * code (favoring cold, large, low-iteration-per-byte trees while avoiding
+ * trees compiled/active in the immediate burst unless no colder tree exists).
+ * Evicted entries are re-armed with a backed-off threshold (not blacklisted)
+ * so they can recompile if they become hot again. */
+static int
+evict_coldest_tree(PyInterpreterState *interp, _PyTraceManager *mgr,
+                   const _PyTrace *exclude_root, uint64_t now_epoch)
+{
+    _PyTrace *best = NULL;
+    int best_burst = 1;
+    uint64_t best_rate = UINT64_MAX;
+    size_t best_bytes = 0;
+    uint64_t best_epoch = UINT64_MAX;
+
+    for (_PyTrace *t = mgr->active_roots; t != NULL; t = t->active_next) {
+        if (t == exclude_root || t->owner == NULL) {
+            continue;
+        }
+        uint64_t now_iters = tree_completed_iterations(t);
+        uint64_t now_exits = tree_linked_exits(t);
+        uint64_t d_iters = now_iters >= t->last_iters ? now_iters - t->last_iters : 0;
+        uint64_t d_exits = now_exits >= t->last_exits ? now_exits - t->last_exits : 0;
+        uint64_t delta = d_iters + d_exits;
+
+        size_t bytes = t->tree_code_bytes > 0 ? t->tree_code_bytes : 1;
+        uint64_t rate = delta <= (UINT64_MAX / 1024u)
+                        ? (delta * 1024u) / bytes
+                        : delta / (bytes / 1024u + 1u);
+        uint64_t epoch = t->evict_epoch;
+        int in_burst = (now_epoch - epoch) <= 1;
+
+        int better = 0;
+        if (best == NULL) {
+            better = 1;
+        }
+        else if (in_burst != best_burst) {
+            better = !in_burst;
+        }
+        else if (rate != best_rate) {
+            better = rate < best_rate;
+        }
+        else if (bytes != best_bytes) {
+            better = bytes > best_bytes;
+        }
+        else {
+            better = epoch < best_epoch;
+        }
+        if (better) {
+            best = t;
+            best_burst = in_burst;
+            best_rate = rate;
+            best_bytes = bytes;
+            best_epoch = epoch;
+        }
+    }
+    if (best == NULL) {
+        return 0;
+    }
+    _PyTraceEntry *entry = best->owner;
+    _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EVICT);
+    entry->threshold = backed_off(entry->threshold);
+    arm(entry, armed_count(entry));
+    mgr->trees_evicted++;
+    drain_dead(interp);
+    return 1;
+}
+
+#define _PyTRACE_MAX_EVICT_PER_CALL 2
+
+static int
+evict_for_budget(PyInterpreterState *interp, _PyTraceManager *mgr,
+                 const _PyTrace *exclude_root, int allow_equal)
+{
+    if (mgr->code_budget == 0) {
+        return 0;
+    }
+    uint64_t now_epoch = ++mgr->evict_epoch;
+    int evicted = 0;
+    for (int attempt = 0;
+         attempt < _PyTRACE_MAX_EVICT_PER_CALL &&
+         (allow_equal ? code_budget_over(mgr) : code_budget_exceeded(mgr));
+         attempt++)
+    {
+        if (!evict_coldest_tree(interp, mgr, exclude_root, now_epoch)) {
+            break;
+        }
+        evicted++;
+    }
+    if (evicted > 0) {
+        for (_PyTrace *t = mgr->active_roots; t != NULL; t = t->active_next) {
+            uint64_t now_iters = tree_completed_iterations(t);
+            uint64_t now_exits = tree_linked_exits(t);
+            uint64_t d_iters = now_iters >= t->last_iters ? now_iters - t->last_iters : 0;
+            uint64_t d_exits = now_exits >= t->last_exits ? now_exits - t->last_exits : 0;
+            t->last_iters = now_iters;
+            t->last_exits = now_exits;
+            if (d_iters + d_exits > 0) {
+                t->evict_epoch = now_epoch;
+            }
+        }
+    }
+    return allow_equal ? !code_budget_over(mgr) : !code_budget_exceeded(mgr);
+}
+
 /* Side traces */
 
 int
@@ -687,7 +860,7 @@ _PyTrace_SideHot(PyThreadState *tstate, _PyInterpreterFrame *const *frames,
     _PyTrace *root = trace->base.tree;
     if (root == NULL || mgr->mode == _PyTRACE_OFF || root->nsides >= max_sides_of(mgr) ||
         (mgr->mode == _PyTRACE_ON && root->tree_code_bytes >= _PyTRACE_TREE_CODE_BUDGET) ||
-        code_budget_exceeded(mgr) ||
+        (code_budget_exceeded(mgr) && mgr->code_budget == 0) ||
         nframes < 1 || nframes > _PyTrace_MAX_DEPTH + 1 ||
         _PyFrame_Exec(frames[0]) != root->owner->exec ||
         _PyInterpreterState_CallsHooked(tstate->interp)) {
@@ -757,6 +930,11 @@ _PyTrace_SideHot(PyThreadState *tstate, _PyInterpreterFrame *const *frames,
         };
     }
     drain_dead(tstate->interp);
+    if (code_budget_exceeded(mgr) && !evict_for_budget(tstate->interp, mgr, root, 0)) {
+        info->side_threshold = backed_off(info->side_threshold);
+        info->side_count = info->side_threshold;
+        return 0;
+    }
     _PyTraceEntry *entry = root->owner;
     _PyInstr *header = frames[0]->ir_words + ((_PyCompiledTrace *)root)->anchor;
     _PyTraceLog *log = _PyTrace_StartSide(tstate, frames, nframes, header, entry->word);
@@ -850,6 +1028,11 @@ _PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint3
     side->base.next_side = root->sides;
     root->sides = &side->base;
     root->nsides++;
+    if (side->base.nwords > 1 && !root->has_inlined) {
+        root->has_inlined = 1;
+        mgr->inlined_trees++;
+    }
+    root->evict_epoch = ++mgr->evict_epoch;
     arm_exits(mgr, side);
     size_t parent_fl_before = parent->exits[exit].fast_link.size;
     for (uint32_t e = 0; e < side->nexits; e++) {
@@ -873,6 +1056,9 @@ _PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint3
     _PyCompiledTrace *ct_root = (_PyCompiledTrace *)root;
     ct_root->window_exits = 0;
     ct_root->seen_iters = tree_completed_iterations(root);
+    if (code_budget_over(mgr)) {
+        evict_for_budget(interp, mgr, root, 1);
+    }
 }
 
 /* The evaluator's decision (_PyEval_JitTraceHot(), Python/ceval_evaluator.h) */
@@ -892,7 +1078,7 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
         case _PyTRACE_COUNTING: {
             drain_dead(interp);
             _PyTraceManager *mgr = manager_of(interp);
-            if (code_budget_exceeded(mgr)) {
+            if (code_budget_exceeded(mgr) && !evict_for_budget(interp, mgr, NULL, 0)) {
                 if (mgr->code_budget == 0) {
                     arm(entry, INT32_MAX);
                 }
@@ -966,34 +1152,19 @@ _PyTrace_UnitPublished(PyInterpreterState *interp, _PyCodeExec *exec,
     }
 }
 
-/* The unit that entry's copy belongs to is superseded: the copy is not
- * patched again, and the next unit binds the entry */
-static void
-supersede_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *exec)
-{
-    if (entry->exec == exec) {
-        entry->site.slot = NULL;
-        entry->site.jump = NULL;
-        entry->linked = 0;
-    }
-}
-
+/* The unit that exec's copies belong to is superseded: the copies are not
+ * patched again, and the next unit binds the entries */
 void
 _PyTrace_UnitSuperseded(PyInterpreterState *interp, _PyCodeExec *exec)
 {
     if (interp->ceval.trace == NULL) {
         return;
     }
-    for_each_entry(manager_of(interp), supersede_entry, interp, exec);
-}
-
-static void
-check_bound(PyInterpreterState *interp, _PyTraceEntry *entry, void *exec)
-{
-    /* After the next unit bound its backedges: a trace whose backedge the
-     * unit no longer has as a counted copy is withdrawn */
-    if (entry->exec == exec && entry->trace != NULL && entry->site.jump == NULL) {
-        _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_SUPERSEDED);
+    for (_PyTraceEntry *e = exec->trace_entries; e != NULL; e = e->code_next) {
+        assert(e->exec == exec);
+        e->site.slot = NULL;
+        e->site.jump = NULL;
+        e->linked = 0;
     }
 }
 
@@ -1003,7 +1174,14 @@ _PyTrace_UnitBound(PyInterpreterState *interp, _PyCodeExec *exec)
     if (interp->ceval.trace == NULL) {
         return;
     }
-    for_each_entry(manager_of(interp), check_bound, interp, exec);
+    /* After the next unit bound its backedges: a trace whose backedge the
+     * unit no longer has as a counted copy is withdrawn */
+    for (_PyTraceEntry *e = exec->trace_entries; e != NULL; e = e->code_next) {
+        assert(e->exec == exec);
+        if (e->trace != NULL && e->site.jump == NULL) {
+            _PyTrace_Unlink(interp, e, _PyTRACE_UNLINK_SUPERSEDED);
+        }
+    }
 }
 
 static int
@@ -1030,55 +1208,70 @@ tree_has_words(const _PyTrace *root, const _PyIRWord *words)
 }
 
 static void
-observe_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *exec_arg)
+unlink_inlined_users(PyInterpreterState *interp, _PyTraceManager *mgr,
+                     const _PyIRWord *words, _PyTraceUnlink cause)
 {
-    _PyCodeExec *exec = exec_arg;
-    if (entry->trace != NULL && tree_has_words(entry->trace, exec->words)) {
-        _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_INLINED_OBSERVED);
+    if (mgr->inlined_trees == 0) {
+        return;
+    }
+    _PyTrace *root = mgr->active_roots;
+    while (root != NULL) {
+        _PyTrace *next = root->active_next;
+        if (root->has_inlined && tree_has_words(root, words)) {
+            _PyTrace_Unlink(interp, root->owner, cause);
+        }
+        root = next;
     }
 }
 
 void
 _PyTrace_CodeObserved(PyInterpreterState *interp, _PyCodeExec *exec)
 {
-    if (interp->ceval.trace == NULL) {
+    _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr == NULL) {
         return;
     }
-    for_each_entry(manager_of(interp), observe_entry, interp, exec);
-}
-
-static void
-death_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *exec)
-{
-    if (entry->exec == exec) {
-        _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_ROOT_DEAD);
-        remove_entry(manager_of(interp), entry);
+    for (_PyTraceEntry *e = exec->trace_entries; e != NULL; e = e->code_next) {
+        assert(e->exec == exec);
+        if (e->trace != NULL) {
+            _PyTrace_Unlink(interp, e, _PyTRACE_UNLINK_INLINED_OBSERVED);
+        }
     }
-}
-
-static void
-hooked_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *arg)
-{
-    (void)arg;
-    _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_HOOKED);
+    unlink_inlined_users(interp, mgr, exec->words, _PyTRACE_UNLINK_INLINED_OBSERVED);
 }
 
 void
 _PyTrace_UnlinkAll(PyInterpreterState *interp)
 {
-    if (interp->ceval.trace == NULL) {
+    _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr == NULL) {
         return;
     }
-    for_each_entry(manager_of(interp), hooked_entry, interp, NULL);
+    _PyTrace *root = mgr->active_roots;
+    while (root != NULL) {
+        _PyTrace *next = root->active_next;
+        _PyTrace_Unlink(interp, root->owner, _PyTRACE_UNLINK_HOOKED);
+        root = next;
+    }
 }
 
 void
 _PyTrace_CodeDied(PyInterpreterState *interp, _PyCodeExec *exec)
 {
-    if (interp->ceval.trace == NULL) {
+    _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr == NULL) {
         return;
     }
-    for_each_entry(manager_of(interp), death_entry, interp, exec);
+    _PyTraceEntry *e = exec->trace_entries;
+    while (e != NULL) {
+        _PyTraceEntry *next = e->code_next;
+        assert(e->exec == exec);
+        _PyTrace_Unlink(interp, e, _PyTRACE_UNLINK_ROOT_DEAD);
+        remove_entry(mgr, e);
+        e = next;
+    }
+    assert(exec->trace_entries == NULL);
+    unlink_inlined_users(interp, mgr, exec->words, _PyTRACE_UNLINK_ROOT_DEAD);
 }
 
 /* Reclamation */
@@ -1200,17 +1393,12 @@ collect_summary(const _PyTraceManager *mgr, size_t *active_trees, size_t *active
     *active_trees = 0;
     *active_traces = 0;
     *ntop = 0;
-    for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
-        for (const _PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
-            if (e->trace == NULL) {
-                continue;
-            }
-            tree_summary_row row;
-            measure_tree(e->trace, &row);
-            (*active_trees)++;
-            (*active_traces) += row.ntraces;
-            insert_top_tree(top, ntop, &row);
-        }
+    for (const _PyTrace *root = mgr->active_roots; root != NULL; root = root->active_next) {
+        tree_summary_row row;
+        measure_tree(root, &row);
+        (*active_trees)++;
+        (*active_traces) += row.ntraces;
+        insert_top_tree(top, ntop, &row);
     }
 }
 
@@ -1223,9 +1411,11 @@ dump_trace_summary(FILE *out, const _PyTraceManager *mgr)
     fprintf(out, "=== Trace JIT Summary ===\n");
     fprintf(out,
             "roots_compiled=%" PRIu64 " sides_compiled=%" PRIu64
-            " active_trees=%zu active_traces=%zu trees_unlinked=%" PRIu64 "\n",
+            " active_trees=%zu active_traces=%zu trees_unlinked=%" PRIu64
+            " trees_evicted=%" PRIu64 "\n",
             mgr->roots_compiled, mgr->sides_compiled,
-            active_trees, active_traces, mgr->trees_unlinked);
+            active_trees, active_traces, mgr->trees_unlinked,
+            mgr->trees_evicted);
     fprintf(out,
             "code_bytes=%zu peak=%zu budget=%zu compile_ms=%.2f\n",
             mgr->trace_code_bytes, mgr->trace_code_bytes_peak,
@@ -1338,12 +1528,13 @@ _PyTrace_Summary(PyInterpreterState *interp)
     }
 
     return Py_BuildValue(
-        "{s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d,s:K,s:K,s:K,s:K,s:N,s:N}",
+        "{s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d,s:K,s:K,s:K,s:K,s:N,s:N}",
         "roots_compiled", (unsigned long long)mgr->roots_compiled,
         "sides_compiled", (unsigned long long)mgr->sides_compiled,
         "active_trees", (unsigned long long)active_trees,
         "active_traces", (unsigned long long)active_traces,
         "trees_unlinked", (unsigned long long)mgr->trees_unlinked,
+        "trees_evicted", (unsigned long long)mgr->trees_evicted,
         "trace_code_bytes", (unsigned long long)mgr->trace_code_bytes,
         "trace_code_bytes_peak", (unsigned long long)mgr->trace_code_bytes_peak,
         "code_budget", (unsigned long long)mgr->code_budget,
@@ -1370,8 +1561,17 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
         PyUnstable_PerfMapState_Fini();
     }
     /* No thread runs code any more; a code that dies as a trace drops it
-     * finds no manager */
+     * finds no manager.  Clear per-exec entry chains before freeing any
+     * trace (which may deallocate an inlined code object whose entries sit
+     * in another bucket). */
     interp->ceval.trace = NULL;
+    for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
+        for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
+            e->exec->trace_entries = NULL;
+        }
+    }
+    mgr->active_roots = NULL;
+    mgr->inlined_trees = 0;
     for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
         _PyTraceEntry *e = mgr->buckets[i];
         while (e != NULL) {
@@ -1379,9 +1579,9 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
             if (e->trace != NULL) {
                 _PyTrace *side = e->trace->sides;
                 while (side != NULL) {
-                    _PyTrace *next = side->next_side;
+                    _PyTrace *next_s = side->next_side;
                     side->free(side);
-                    side = next;
+                    side = next_s;
                 }
                 e->trace->free(e->trace);
             }

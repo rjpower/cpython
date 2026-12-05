@@ -137,6 +137,7 @@ typedef enum {
     _PyTRACE_UNLINK_SUPERSEDED,         // the root's unit has no such backedge now
     _PyTRACE_UNLINK_EXITS,              // too many exits per entry
     _PyTRACE_UNLINK_HOOKED,             // a PEP 523 hook was installed
+    _PyTRACE_UNLINK_EVICT,              // evicted as cold to stay within code budget
 } _PyTraceUnlink;
 
 /* bits of _PyCodeExec.trace_flags */
@@ -178,13 +179,20 @@ typedef struct _PyTrace {
     struct _PyTraceEntry *owner;    // a root while linked: the manager's entry
     struct _PyTrace *sides;         // a root: its side traces, through next_side
     struct _PyTrace *next_side;
+    struct _PyTrace *active_prev;   // a root: intrusive list of active roots
+    struct _PyTrace *active_next;
     uint16_t nsides;                // a root: the side traces of the tree
     uint8_t depth;                  // 0 for a root; a side trace's parent's + 1
+    uint8_t has_inlined;            // a root: any trace in the tree has nwords > 1
     size_t tree_code_bytes;         // a root: live code bytes of root + sides + fast-links
+    uint64_t last_iters;            // eviction: completed iterations at last scan
+    uint64_t last_exits;            // eviction: linked exits at last scan
+    uint64_t evict_epoch;           // eviction: compile/activity epoch
 } _PyTrace;
 
 typedef struct _PyTraceEntry {
     struct _PyTraceEntry *next;     // the table's chain
+    struct _PyTraceEntry *code_next; // per-_PyCodeExec intrusive chain
     _PyCodeExec *exec;
     uint32_t word;                  // the backedge word
     uint8_t state;                  // _PyTraceState
@@ -216,6 +224,8 @@ typedef struct _PyTraceManager {
     Py_ssize_t nbuckets;
     Py_ssize_t nentries;
     _PyTrace *dead;                 // unlinked traces that a thread may be in
+    _PyTrace *active_roots;         // intrusive list of active compiled root trees
+    size_t inlined_trees;           // active root trees with has_inlined != 0
     /* The counter slots of every unit of the interpreter: whole pages of
      * the JIT's reservation, which stay read-write so that the copies
      * reach and write them by rel32 */
@@ -241,6 +251,8 @@ typedef struct _PyTraceManager {
     uint64_t roots_compiled;        // cumulative root traces installed
     uint64_t sides_compiled;        // cumulative side traces installed
     uint64_t trees_unlinked;        // cumulative trees unlinked
+    uint64_t trees_evicted;         // cumulative cold trees evicted for budget
+    uint64_t evict_epoch;           // monotonic compile/eviction epoch
     uint64_t compile_ns;            // cumulative _PyTrace_Compile() time in ns
     void *summary_retired;          // top retired trees when dump_summary != 0
 } _PyTraceManager;

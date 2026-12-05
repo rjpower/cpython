@@ -140,17 +140,74 @@ class TracePolicyTests(unittest.TestCase):
                 return ns["f"]
 
             funcs = [make_loop(k) for k in range(20)]
-            for fn in funcs:
-                fn(1000)
+            ok = True
+            for k, fn in enumerate(funcs):
+                ok = ok and fn(1000) == 1000 * 999 // 2 + 1000 * k
             s = t.trace_summary()
-            print((s["code_budget"], s["roots_compiled"], s["trace_code_bytes"]))
+            print((ok, s["code_budget"], s["roots_compiled"], s["active_trees"],
+                   s["trees_evicted"], s["trace_code_bytes"]))
         """, jit="always", trace="on", extra_env={"PYTHON_TRACE_CODE_BUDGET": "8192"})
-        budget, roots, code_bytes = got
+        ok, budget, roots, active_trees, evicted, code_bytes = got
+        self.assertTrue(ok)
         self.assertEqual(budget, 8192)
         self.assertGreaterEqual(roots, 1)
-        # Once the first trace(s) cross the 8 KiB budget, further loops stop compiling.
-        self.assertLess(roots, 20)
+        # Cold older trees are evicted so live code bytes and active trees stay bounded.
+        self.assertGreaterEqual(evicted, 1)
+        self.assertLess(active_trees, 20)
         self.assertGreater(code_bytes, 0)
+        self.assertLessEqual(code_bytes, budget)
+
+    def test_cold_tree_eviction_under_tight_budget(self):
+        # Under a tight code budget, a colder/older loop is evicted to make room
+        # for a new hot loop, keeping live trace_code_bytes <= code_budget,
+        # preserving hot loops, never blacklisting evicted loops, and returning
+        # exact results for all loops.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def make_loop(k):
+                ns = {}
+                exec(f"def f(n):\\n s = 0\\n for i in range(n):\\n  s += i + {k}\\n return s", ns)
+                return ns["f"]
+
+            cold_a = make_loop(1)
+            hot_b = make_loop(2)
+            new_c = make_loop(3)
+            new_d = make_loop(4)
+
+            assert cold_a(600) == 600 * 599 // 2 + 600
+            assert hot_b(50000) == 50000 * 49999 // 2 + 100000
+            # Both compiled; now compile new loops to exceed a tight 4 KiB budget.
+            assert new_c(2000) == 2000 * 1999 // 2 + 6000
+            assert new_d(2000) == 2000 * 1999 // 2 + 8000
+
+            s1 = t.trace_summary()
+            cold_state_after_evict = [e[1] for e in t.trace_entries(cold_a.__code__)]
+            hot_state_after_evict = [e[1] for e in t.trace_entries(hot_b.__code__)]
+
+            # Evicted cold_a is still runnable with exact results and can recompile
+            # when hot again (not blacklisted).
+            assert cold_a(5000) == 5000 * 4999 // 2 + 5000
+            assert hot_b(5000) == 5000 * 4999 // 2 + 10000
+            assert new_c(500) == 500 * 499 // 2 + 1500
+            assert new_d(500) == 500 * 499 // 2 + 2000
+
+            cold_state_recompiled = [e[1] for e in t.trace_entries(cold_a.__code__)]
+            s2 = t.trace_summary()
+            print((s1["trees_evicted"], s1["trace_code_bytes"], s1["code_budget"],
+                   cold_state_after_evict, hot_state_after_evict,
+                   cold_state_recompiled, s2["trace_code_bytes"]))
+        """, jit="always", trace="on", extra_env={"PYTHON_TRACE_CODE_BUDGET": "4096"})
+        (evicted, bytes1, budget, cold_after, hot_after,
+         cold_recompiled, bytes2) = got
+        COUNTING, COMPILED, BLACKLISTED = 0, 2, 3
+        self.assertGreaterEqual(evicted, 1)
+        self.assertLessEqual(bytes1, budget)
+        self.assertLessEqual(bytes2, budget)
+        self.assertEqual(cold_after, [COUNTING])
+        self.assertNotIn(BLACKLISTED, cold_after)
+        self.assertEqual(hot_after, [COMPILED])
+        self.assertEqual(cold_recompiled, [COMPILED])
 
     def test_cold_exit_gated_by_heat_ratio(self):
         # A cold exit taken 1 time in 500 (0.2% < 1%) fires 200 times over
@@ -237,9 +294,10 @@ class TraceObservabilityTests(unittest.TestCase):
         s1, s2 = got
         required = {
             "roots_compiled", "sides_compiled", "active_trees", "active_traces",
-            "trees_unlinked", "trace_code_bytes", "trace_code_bytes_peak",
-            "code_budget", "compile_ms", "exits_to_copy", "exits_linked",
-            "sides_installed", "side_inlined", "aborts", "top_trees",
+            "trees_unlinked", "trees_evicted", "trace_code_bytes",
+            "trace_code_bytes_peak", "code_budget", "compile_ms",
+            "exits_to_copy", "exits_linked", "sides_installed", "side_inlined",
+            "aborts", "top_trees",
         }
         self.assertTrue(required.issubset(s1.keys()))
         self.assertGreaterEqual(s1["roots_compiled"], 1)
@@ -284,6 +342,7 @@ class TraceObservabilityTests(unittest.TestCase):
         err = res.err.decode()
         self.assertIn("=== Trace JIT Summary ===", err)
         self.assertIn("roots_compiled=", err)
+        self.assertIn("trees_evicted=", err)
         self.assertIn("Top trees", err)
         self.assertIn("py::trace:root:loop:", err)
         # Must NOT dump per-trace IR/logs during execution

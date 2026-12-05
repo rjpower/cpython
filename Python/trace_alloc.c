@@ -117,20 +117,36 @@ _PyTraceAlloc_Intervals(_PyTraceCodegen *c)
 /* The registers of class cls in the scan's order: those a C call
  * clobbers, then those it preserves, each by number */
 static int
-scan_order(int cls, uint8_t *order)
+scan_order(const _PyTraceCodegen *c, int cls, uint8_t *order)
 {
     const _PyTraceRegFile *file = &_PyTraceTarget_Regs[cls];
+    uint32_t alloc = file->allocatable;
+    if (cls == _PyTRACE_GPR) {
+        alloc &= ~c->reserved_gprs;
+    }
     uint32_t preserved = _PyTraceTarget_CAbi.preserved[cls];
     int n = 0;
     for (int kept = 0; kept < 2; kept++) {
         for (int r = 0; r < file->nregs; r++) {
             uint32_t bit = 1u << r;
-            if ((file->allocatable & bit) && ((preserved & bit) != 0) == kept) {
+            if ((alloc & bit) && ((preserved & bit) != 0) == kept) {
                 order[n++] = (uint8_t)r;
             }
         }
     }
     return n;
+}
+
+static int
+pinned_gpr(const _PyTraceCodegen *c, const _PyTraceIns *ins)
+{
+    if (ins->op == _PyTRACE_OP_trace_Thread) {
+        return _PyTraceCodegen_PinnedThread(c);
+    }
+    if (ins->op == _PyTRACE_OP_trace_Frame) {
+        return _PyTraceCodegen_PinnedFrame(c);
+    }
+    return -1;
 }
 
 static int
@@ -300,7 +316,8 @@ pick(Scan *s, _PyTraceRef k, int result, int cls, uint32_t lo, uint32_t hi, int 
         deactivate_entry(s, from);
         return r;
     }
-    if (hint >= 0 && s->owner[cls][hint] < 0 && SUITS(hint)) {
+    if (hint >= 0 && !(cls == _PyTRACE_GPR && (s->c->reserved_gprs & (1u << hint))) &&
+        s->owner[cls][hint] < 0 && SUITS(hint)) {
         return hint;
     }
     for (int i = 0; i < s->norder[cls]; i++) {
@@ -395,7 +412,7 @@ build_holds(Scan *s)
             for (int i = 0; i < ins->nargs; i++) {
                 _PyTraceRef v = operands[i];
                 _PyTrace_Work.queries++;
-                if (is_const(ir, v) || !crosses(s, v)) {
+                if (is_const(ir, v) || pinned_gpr(c, &ir->ins[v]) >= 0 || !crosses(s, v)) {
                     continue;
                 }
                 uint32_t h = open[v];
@@ -409,7 +426,8 @@ build_holds(Scan *s)
             }
         }
         if (_PyTraceCodegen_HasResult(ins) && ins->op != _PyTRACE_OP_trace_Phi &&
-            ins->op != _PyTRACE_OP_trace_Const && crosses(s, (_PyTraceRef)k)) {
+            ins->op != _PyTRACE_OP_trace_Const && pinned_gpr(c, ins) < 0 &&
+            crosses(s, (_PyTraceRef)k)) {
             seg[nholds] = segment(s, k, 1);
             c->holds[nholds] = (_PyTraceHold){(_PyTraceRef)k, k, k, -1, 1};
             open[k] = nholds++;
@@ -533,6 +551,12 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
             c->const_label[c->nconsts] = -1;
             c->consts[c->nconsts++] = (uint64_t)_PyTraceV_trace_Const_of(ir, k).value;
         }
+        else {
+            int pr = pinned_gpr(c, ins);
+            if (pr >= 0) {
+                c->loc[k] = _PyTraceLoc_Reg(_PyTRACE_GPR, pr);
+            }
+        }
     }
     s.calls[n + 1] = s.calls[n];
     /* A prefix count per clobbered register: [k] counts the positions
@@ -573,7 +597,7 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
     }
     hints(&s);
     for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
-        s.norder[cls] = scan_order(cls, s.order[cls]);
+        s.norder[cls] = scan_order(c, cls, s.order[cls]);
         for (int r = 0; r < 32; r++) {
             s.owner[cls][r] = -1;
         }
@@ -617,7 +641,8 @@ _PyTraceAlloc_Allocate(_PyTraceCodegen *c)
             }
         }
         const _PyTraceIns *ins = &ir->ins[k];
-        if (!_PyTraceCodegen_HasResult(ins) || ins->op == _PyTRACE_OP_trace_Const) {
+        if (!_PyTraceCodegen_HasResult(ins) || ins->op == _PyTRACE_OP_trace_Const ||
+            pinned_gpr(c, ins) >= 0) {
             continue;
         }
         uint32_t last = last_of(&s, (_PyTraceRef)k);

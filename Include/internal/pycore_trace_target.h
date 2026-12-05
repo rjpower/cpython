@@ -296,6 +296,11 @@ typedef struct {
     /* Method-JIT cross-block template value array offset from rsp (adjusted by
      * -offsetof(PyDictValues, values) for InlineValues.values indexing) */
     uint32_t tpl_off;
+    /* Optional GPR reservation and pinned tstate/frame registers (0: unused,
+     * leaving the trace JIT untouched; pinned_* holds 1 + hardware GPR) */
+    uint32_t reserved_gprs;
+    uint8_t pinned_thread;
+    uint8_t pinned_frame;
     _PyCompiledTrace *trace;
     /* The rest of the trace's block, for the exits' arrays, and the exits
      * it has room for */
@@ -390,6 +395,18 @@ _PyTraceCodegen_CanFuseCmp(const _PyTraceCodegen *c, uint32_t k)
     return c->uses != NULL && c->uses[k] == 1 && k + 1 < ir->nins &&
            ir->ins[k + 1].op == _PyTRACE_OP_trace_Guard &&
            _PyTraceV_trace_Guard_of(ir, k + 1).cond == k;
+}
+
+static inline int
+_PyTraceCodegen_PinnedThread(const _PyTraceCodegen *c)
+{
+    return (int)c->pinned_thread - 1;
+}
+
+static inline int
+_PyTraceCodegen_PinnedFrame(const _PyTraceCodegen *c)
+{
+    return (int)c->pinned_frame - 1;
 }
 
 /* The offset from the stack pointer of the frame's word at offset at

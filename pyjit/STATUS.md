@@ -2,14 +2,18 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `7d14f5a0a9b`, 2026-12-05** (tag
-`pyjit-golden-20261205-stage4-m8-final`; **Stage 4 Complete — `M8` flat-CFG SSA
-method JIT is the sole method tier, copy-and-patch stencils completely retired**
-at `-4,703` net lines).
-It fast-forwards from wave4a (`69fef6b240a`, tag `pyjit-golden-20261204-wave4a`),
-stage3-final (`05a77b4926a`, tag `pyjit-golden-20261204-stage3-final`),
-wave3d (`313fae9ee5c`, tag `pyjit-golden-20261204-wave3d`), wave3c
-(`5eb469e9324`, tag `pyjit-golden-20261204-wave3c`), wave3b (`9aaaf50b8e0`, tag
+**Selected: `pyjit/golden` at `61b234ba6e1`, 2026-12-05** (tag
+`pyjit-golden-20261205-neon-clean`; **Post-Stage-4 Neon Architectural Cleanup
+Complete** — target/x64 isolation, single-owner config/logging/policy/planner,
+pit-of-success builders & shared IR verifier, 0 compiler warnings, 7/7 rubric
+grep gates clean, 4-build forge green, and **−4.47% faster Method JIT
+(`TRACE=off`)**).
+It fast-forwards from stage4-m8-final (`7d14f5a0a9b`, tag
+`pyjit-golden-20261205-stage4-m8-final`), wave4a (`69fef6b240a`, tag
+`pyjit-golden-20261204-wave4a`), stage3-final (`05a77b4926a`, tag
+`pyjit-golden-20261204-stage3-final`), wave3d (`313fae9ee5c`, tag
+`pyjit-golden-20261204-wave3d`), wave3c (`5eb469e9324`, tag
+`pyjit-golden-20261204-wave3c`), wave3b (`9aaaf50b8e0`, tag
 `pyjit-golden-20261204-wave3b`), wave3a-clean (`f3f04ab8bab`, tag
 `pyjit-golden-20261204-wave3a-clean`), wave3a (`42bb0119867`, tag
 `pyjit-golden-20261204-wave3a`), modular96 (`ac0ff88f14b`, tag
@@ -19,7 +23,18 @@ wave3d (`313fae9ee5c`, tag `pyjit-golden-20261204-wave3d`), wave3c
 (`412063ffe16`, tag `pyjit-golden-20261202-struct96`). Earlier goldens are
 tags (`pyjit-golden-*`).
 
-- **Stage 4 (`M8` Direct-Lowering Flat-CFG SSA Method JIT & Stencil Retirement):**
+- **Neon Architectural Cleanup Pass (`c5da8500c55`..`61b234ba6e1`, governed by [design/coding-guide.md](design/coding-guide.md)):**
+  - **Wave 5A (`c5da8500c55`)**: Fixed EBB `body_gate` diversion bypass, fixed inlined `own.RetireFixed` nodrain (`test_pyvalue_api` 57/57 PASS under `PYTHON_JIT=always` across release/assert/debug), added `_PyMethodJitCompileStatus` (`OK`/`DEFER`/`UNCOMPILABLE`) + live `jit_code_budget`, re-enabled direct dispatch in `Py_DEBUG`, closed `is_vframe(keeper)` holes in `trace_build.h`, moved `x64_cache` into `_PyTraceCodegen`, deleted all 30 `_PyMethodJit_Be*` stubs & 21 `#define` remaps, renamed `M8*` → `MJ*`.
+  - **Wave N1 — Target Isolation, Config/Log & `#ifdef` Boundaries (`287832ade33`)**:
+    - Extracted `Python/method_x64.c` so `Python/method_codegen.c` is 100% target-agnostic; replaced all generic x64 symbols/patching (`ENDBR64`, `NOP5`, `0xE9`, `rel32`, `r10_*`, `R12`/`R13`) with `_PyJitTarget_*` / `_PyMethodTarget_*` / `_PyTraceTargetCache` / `_PyJitPatchSaved`; eliminated all raw `_PyTraceCodegen_Byte` calls outside `trace_x64_emit.h` (fixing 5 `WROTE()` bypasses); fixed `trace_Return` missing `cfi(RESTORE)`, >4 KiB prologue double-`endbr64`/`TAIL_ARG` overlap, `emit_cases_terminator` `parts[255]` OOB read, and release-build `rel32`/unbound-label/alias truncation; added bounds checks to `_PyJitUnwind`.
+    - Consolidated all `-X`/env parsing and process-global config statics into per-interpreter `Python/jit_config.c` (`_PyJitConfig`); upgraded `Python/jit_log.c` with O(1) inline `enabled_mask`, custom format specifiers (`%C`/`%W`/`%R`/`%B`), `JIT_LOG(...)`, and `PyErr`-safe code-name writing (fixing `trace_record.c:write_code` exception clobber); isolated inline `#ifdef`s behind `static inline` no-op stubs.
+  - **Wave N2 — Single-Owner Policy, Method Planner, Frame Flags & Pit-of-Success Builders (`09fa3e47309`..`61b234ba6e1`)**:
+    - Extracted `Python/trace_policy.c` (explicit `_PyTraceSideState`, explicit `use_heat_gate`/`use_depth_scale`, per-cause unlink accounting, unified budget & abort/`OverflowError` rules, atomic `_PyTrace_UnitTransition`, per-interpreter `test_armed`); fixed `specialize*.c` `_PySpec_FbRecord` ordering before `set_opcode()` (`FB_MONO -> FB_POLY` no longer counts as deopt) and exposed `_PySpec_FbHasMissed`/`_PySpec_FbTriedAdapting`; fixed `jit.c` uncompilable counter inflation & `stale_nongated` reprieve; moved `IR_JIT_EVENT_AT`/`IR_JIT_WARM_AT` policy out of `ceval_macros.h`.
+    - Extracted `Python/method_plan.c` (up-front EBB & gate planning eliminating block clobbering, single special-handler table, `_PyIR_ExceptionNext`); replaced `_PyInterpreterFrame.{cold:1,owns_code:1,lltrace:5}` with `uint8_t flags` + `uint8_t lltrace` (deleting all 3 stack-dummy bitfield probes); automated `wc_flush_recipes` on terminators/splits (fixing missing flush in `frame.Unobserved`); unified `_PyMethodJit_BeEmitOp` + table-driven EBB invalidation + `MJFramePhase` + `_PyTraceColdClose.nodrain`; extracted shared `_PyTraceIR_VerifyBlockStruct` (closing all 11 Method JIT verifier gaps and fixing 5 latent rep mismatches) and fixed `FbLoad`/`struct_arg` `!is_vframe` + disjoint sentinel `static_assert`s.
+  - **Qualification (`61b234ba6e1`)**: **0 warnings** across `tj95-release`, `tj95-assert`, `tj95-clang`; **7/7 rubric grep gates = 0**; local **20/20 suites (865 tests, incl. `test_tools` & `test_frame`) PASS** (`tj95-assert`, `JIT=on`) + **14/14 suites (556 tests) PASS** (`tj95-clang`, `JIT=always`); full 4-build `iris-forge` matrix green (`release` 750/753, `asserts` 750/753, `clang` 749/753, `clang-asserts` 750/753; all container-only failures `test_c_stack_unwind`/`test_socket`/`test_httplib`/`test_multiprocessing_forkserver.test_misc` verified 100% PASS locally) + `iris-forge` `clang-asserts` `PYTHON_JIT=always` **15/15 PASS**.
+  - **29-Benchmark Parity vs Stage 4 (`7d14f5a0a9b`, `tj95-release`)**: **`TRACE=off`: `0.9553x` (−4.47% faster instructions)** (`logging_format` 0.805x, `comprehensions` 0.842x, `xml_etree_generate` 0.892x, `nbody` 0.900x, `json_dumps` 0.907x, `richards` 0.920x, `pickle` 0.925x, `go` 0.936x); **`TRACE=on`: `1.0025x`** (`chaos` 0.977x, `fannkuch` 0.979x, 24 benchmarks within ±0.4%, polymorphic trace-thrash kernels `regex_compile` 1.064x / `richards` 1.031x / `go` 1.029x highlighting Stage 5 Priority #1).
+
+- **Stage 4 (`M8` Direct-Lowering Flat-CFG SSA Method JIT & Stencil Retirement, `7d14f5a0a9b`):**
   - **Wave 4A (`69fef6b240a`)**: `H11A` inline frame slot zeroing loop, `H11B` `.rop` externs split, `H11C` intrusive list & `trace_manager` modularization.
   - **Wave 4B + Hardening (`85833b9aa8c`..`1349dbd6ce1`)**: Flat-CFG SSA method compiler (`Python/method_jit.c`, `Python/method_expand.c`, `Python/method_codegen.c`), DWARF `.eh_frame` CFI, OSR loop-trace handoff, generic miss fallbacks, latent vframe sentinel leak fix (`trace_expand.c`), unconditional verifier keeper check, `-X trace_dump=passes`, `-X method_dump=summary|cfg|ir|all`, and `_PyMethodJit_Verify`.
   - **Wave 4C (`143a0149671`..`ab9e30dbcfd`)**: Straight-line EBB merging & `M8EbbState` CSE, pinned `R12=tstate`/`R13=frame` matching `preserve_none`, direct compiled-to-compiled dispatch & direct `w0` entry fallthrough, out-of-line cold-close save frame, address/test folding & `R10` constant-base cache, inline `PushHead`/`InitImage`/`RetireFixed`/`TakeCallArgs`/`PolyShape`/`PolyMethod`, and depth-2 small-callee inliner (`Python/method_inline.c`).

@@ -902,6 +902,95 @@ class TestUnlinking(unittest.TestCase):
         self.assertTrue(collected)
         self.assertEqual(dead, 0)
 
+    def test_intrusive_list_head_middle_tail_unlink_reinstall_and_death(self):
+        # Exercise _PyListHead (mgr->active_roots) and _Py_DLIST_* (per-exec
+        # trace_entries doubly-linked chain) across head, middle, and tail
+        # removals, re-installations, and code-object deaths under debug asserts.
+        got = run("""
+            import gc, weakref
+
+            def make_multi(tag):
+                ns = {}
+                exec(
+                    f"def f_{tag}(n):\\n"
+                    f"    a = b = c = 0\\n"
+                    f"    for i in range(n):\\n"
+                    f"        a += i + {tag}\\n"
+                    f"    for j in range(n):\\n"
+                    f"        b += j + {tag}\\n"
+                    f"    for k in range(n):\\n"
+                    f"        c += k + {tag}\\n"
+                    f"    return a + b + c\\n",
+                    ns,
+                )
+                return ns[f"f_{tag}"]
+
+            funcs = [make_multi(i) for i in range(3)]
+            refs = [weakref.ref(fn.__code__) for fn in funcs]
+            for fn in funcs:
+                for _ in range(5):
+                    fn(100)
+            states_compiled = [
+                [e[1] for e in t.trace_entries(fn.__code__)] for fn in funcs
+            ]
+            del fn
+            active_all = t.trace_summary()["active_trees"]
+
+            # Unlink middle, tail, then head of funcs[1]'s 3 loops.
+            words = [e[0] for e in t.trace_entries(funcs[1].__code__)]
+            assert len(words) == 3
+            t.trace_unlink(funcs[1].__code__, words[1], EXITS)
+            c1 = t.trace_summary()["active_trees"] - active_all
+            t.trace_unlink(funcs[1].__code__, words[2], EXITS)
+            c2 = t.trace_summary()["active_trees"] - active_all
+            t.trace_unlink(funcs[1].__code__, words[0], EXITS)
+            c3 = t.trace_summary()["active_trees"] - active_all
+            counts = [c1, c2, c3]
+
+            # Recompile funcs[1]: all 3 roots re-insert into active_roots.
+            funcs[1](100)
+            funcs[1](100)
+            funcs[1](100)
+            funcs[1](100)
+            funcs[1](100)
+            # Clear the thread's last_log reference to funcs[1].__code__.
+            cold(10)
+            after_reinstall = t.trace_summary()["active_trees"] - active_all
+
+            # Drop code objects in middle, tail, head order -> exercises
+            # _Py_DLIST_REMOVE on multi-entry exec->trace_entries chains.
+            del funcs[1]
+            gc.collect()
+            t.trace_reclaim()
+            after_drop_mid = t.trace_summary()["active_trees"] - active_all
+
+            del funcs[1]
+            gc.collect()
+            t.trace_reclaim()
+            after_drop_tail = t.trace_summary()["active_trees"] - active_all
+
+            del funcs[0]
+            del funcs
+            gc.collect()
+            t.trace_reclaim()
+            after_drop_all = t.trace_summary()["active_trees"] - active_all
+
+            print((states_compiled, counts, after_reinstall,
+                   after_drop_mid, after_drop_tail, after_drop_all,
+                   [r() is None for r in refs], t.trace_info()[2]))
+        """.replace("EXITS", str(EXITS)), jit="always", trace="always")
+        (states_compiled, counts, after_reinstall,
+         after_drop_mid, after_drop_tail, after_drop_all,
+         collected, dead) = got
+        self.assertEqual(states_compiled, [[COMPILED] * 3] * 3)
+        self.assertEqual(counts, [-1, -2, -3])
+        self.assertEqual(after_reinstall, 0)
+        self.assertEqual(after_drop_mid, -3)
+        self.assertEqual(after_drop_tail, -6)
+        self.assertEqual(after_drop_all, -9)
+        self.assertEqual(collected, [True, True, True])
+        self.assertEqual(dead, 0)
+
     def test_reclamation_waits_for_a_thread_in_the_trace(self):
         # the worker blocks in a C call from the root's frame, as a thread
         # does that calls out of a trace: it is inside the trace

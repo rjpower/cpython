@@ -143,6 +143,75 @@ typedef struct {
     int failed;
 } M8Method;
 
+/* Intra-EBB value, fact, unbox, and object-field forwarding state
+ * (shared between method_expand.c and method_inline.c). */
+
+#define M8_EBB_MAX_SLOTS  64
+#define M8_EBB_MAX_TPL    32
+#define M8_EBB_MAX_REFS   1024
+#define M8_EBB_MAX_FIELDS 128
+#define M8_EBB_MAX_EXPRS  128
+
+#define M8_FACT_INT       (1u << 0)
+#define M8_FACT_FLOAT     (1u << 1)
+#define M8_FACT_NUMBER    (1u << 2)
+#define M8_FACT_OBJECT    (1u << 3)
+#define M8_FACT_UNCOUNTED (1u << 4)
+
+typedef struct {
+    uint16_t field;
+    _PyTraceRef obj;
+    int64_t obj_const;
+    uint8_t obj_is_const;
+    int64_t imm;
+    _PyTraceRef val;
+} M8EbbField;
+
+typedef struct {
+    uint16_t op;
+    uint8_t rep;
+    _PyTraceRef a0;
+    _PyTraceRef a1;
+    int64_t c0;
+    int64_t c1;
+    uint8_t has_c0;
+    uint8_t has_c1;
+    _PyTraceRef val;
+} M8EbbExpr;
+
+typedef struct {
+    _PyTraceRef slot_val[M8_EBB_MAX_SLOTS];
+    _PyTraceRef tpl_val[M8_EBB_MAX_TPL];
+    uint8_t flags[M8_EBB_MAX_REFS];
+    uint8_t known_true[M8_EBB_MAX_REFS];
+    _PyTraceRef f64_of[M8_EBB_MAX_REFS];
+    _PyTraceRef int_of[M8_EBB_MAX_REFS];
+    _PyTraceRef as_obj[M8_EBB_MAX_REFS];
+    uint32_t nrefs;
+
+    M8EbbField fields[M8_EBB_MAX_FIELDS];
+    uint16_t nfields;
+
+    M8EbbExpr exprs[M8_EBB_MAX_EXPRS];
+    uint16_t nexprs;
+
+    uint8_t had_effect;
+    uint8_t nslots_used;
+    uint8_t ntpl_used;
+} M8EbbState;
+
+typedef struct {
+    M8Method *m;
+    int32_t bid;
+    _PyTraceRef thread;
+    _PyTraceRef frame;
+    _PyTraceRef tpl_base;
+    uint8_t ip_published;
+    uint8_t frame_retired;
+    uint32_t py_word;
+    M8EbbState *ebb;
+} M8BlockEmit;
+
 /* Shared helpers in method_jit.c */
 extern int32_t _PyMethodJit_NewBlock(M8Method *m, int32_t py_word, uint8_t is_cold);
 extern int _PyMethodJit_AddGuard(M8Method *m, M8Block *b, int32_t target_block);
@@ -153,9 +222,65 @@ extern int _PyMethodJit_StaticTarget(const _PyIRWord *words, uint32_t i);
 extern void _PyMethodJit_Verify(const M8Method *m);
 #endif
 
-/* Stage 1 (method_expand.c): inspect lowerability & expand words into CFG */
+/* Stage 1 (method_expand.c): inspect lowerability, emit helpers & expand CFG */
 extern int _PyMethodJit_CanLowerWord(const M8Method *m, uint32_t w);
 extern int _PyMethodJit_ExpandMethod(M8Method *m);
+
+/* Shared block-emission & EBB helpers (defined in method_expand.c, used by method_inline.c) */
+extern void _PyMethodJit_EbbReset(M8EbbState *ebb);
+extern void _PyMethodJit_EbbClearTpl(M8EbbState *ebb);
+extern void _PyMethodJit_EbbInitRef(M8EbbState *ebb, _PyTraceRef r);
+extern uint8_t _PyMethodJit_EbbFlags(const M8EbbState *ebb, _PyTraceRef r);
+extern void _PyMethodJit_BeInit(M8BlockEmit *be, M8Method *m, int32_t bid,
+                                uint32_t py_word, uint8_t frame_retired,
+                                M8EbbState *ebb);
+extern _PyTraceRef _PyMethodJit_BeEmit(M8BlockEmit *be, const _PyTraceIns *proto,
+                                       const _PyTraceRef *args);
+extern _PyTraceRef _PyMethodJit_BeConst(M8BlockEmit *be, uint8_t rep, int64_t val);
+extern _PyTraceRef _PyMethodJit_BeThread(M8BlockEmit *be);
+extern _PyTraceRef _PyMethodJit_BeFrame(M8BlockEmit *be);
+extern _PyTraceRef _PyMethodJit_BeLoadTpl(M8BlockEmit *be, uint16_t slot, uint8_t rep);
+extern void _PyMethodJit_BeStoreTpl(M8BlockEmit *be, uint16_t slot, _PyTraceRef val);
+extern _PyTraceRef _PyMethodJit_BeLoadHome(M8BlockEmit *be, int slot);
+extern void _PyMethodJit_BeStoreHome(M8BlockEmit *be, int slot, _PyTraceRef val);
+extern _PyTraceRef _PyMethodJit_BeDup(M8BlockEmit *be, _PyTraceRef v);
+extern void _PyMethodJit_BeClose(M8BlockEmit *be, _PyTraceRef v);
+extern _PyTraceRef _PyMethodJit_BeTryFoldOp(M8BlockEmit *be, uint16_t op, uint8_t rep,
+                                            uint16_t field, int64_t imm,
+                                            const _PyTraceRef *args, int nargs);
+extern void _PyMethodJit_BeRecordOpResult(M8BlockEmit *be, uint16_t op, uint8_t rep,
+                                          uint16_t field, int64_t imm,
+                                          const _PyTraceRef *args, int nargs,
+                                          _PyTraceRef r);
+extern _PyTraceRef _PyMethodJit_BeEmitBinop(M8BlockEmit *be, uint16_t op, uint8_t rep,
+                                            _PyTraceRef a, _PyTraceRef b);
+extern int _PyMethodJit_BeEmitGuard(M8BlockEmit *be, _PyTraceRef cond, int32_t target_bid);
+extern _PyTraceRef _PyMethodJit_BeLoadFieldCached(M8BlockEmit *be, _PyTraceRef obj,
+                                                  uint16_t field, uint8_t rep, int64_t imm);
+extern void _PyMethodJit_BeInitField(M8BlockEmit *be, _PyTraceRef obj, uint16_t field,
+                                     int64_t imm, _PyTraceRef val);
+extern _PyTraceRef _PyMethodJit_BeLoadAtPtr(M8BlockEmit *be, _PyTraceRef ptr_ref,
+                                            uint8_t rep);
+extern _PyTraceRef _PyMethodJit_BeLoadAtOff(M8BlockEmit *be, _PyTraceRef base_ptr,
+                                            int64_t byte_off, uint8_t rep);
+extern _PyTraceRef _PyMethodJit_BeLoadU32At(M8BlockEmit *be, _PyTraceRef base_ptr,
+                                            int64_t byte_off);
+extern _PyTraceRef _PyMethodJit_BeLoadU16At(M8BlockEmit *be, _PyTraceRef base_ptr,
+                                            int64_t byte_off);
+extern void _PyMethodJit_BeStoreAtOff(M8BlockEmit *be, _PyTraceRef base_ptr,
+                                      int64_t byte_off, _PyTraceRef val);
+extern void _PyMethodJit_BeStoreU32At(M8BlockEmit *be, _PyTraceRef base_ptr,
+                                      int64_t byte_off, _PyTraceRef val);
+extern void _PyMethodJit_BeStoreU8At(M8BlockEmit *be, _PyTraceRef base_ptr,
+                                     int64_t byte_off, _PyTraceRef val);
+extern int32_t _PyMethodJit_TargetWordBlock(M8Method *m, uint32_t target_w);
+extern int _PyMethodJit_ExpandTemplateWord(M8Method *m, uint32_t w, int handler,
+                                           int32_t entry_bid, uint8_t force_cold,
+                                           int32_t raw_miss_bid, M8BlockEmit *ebb_be);
+
+/* Small-callee inliner (method_inline.c) */
+extern int _PyMethodJit_TryInlineCall(M8Method *m, uint32_t w, int handler,
+                                      M8BlockEmit *ebb_be);
 
 /* Stage 2 (method_codegen.c): allocate, lower, place, and seal into unit */
 extern size_t _PyMethodJit_EmitMethod(M8Method *m);

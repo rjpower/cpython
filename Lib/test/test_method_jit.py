@@ -590,5 +590,178 @@ class TestMethodJitObservability(unittest.TestCase):
         self.assertIn(b"PYTHON_METHOD_DUMP", res.err)
 
 
+@unittest.skipUnless(AVAILABLE, "the JIT is not available")
+class TestMethodJitInlinedHotPaths(unittest.TestCase):
+
+    def test_inline_take_call_args_and_retire_fixed(self):
+        out = run_m8("""
+            class Box:
+                def __init__(self, x, y, z):
+                    self.x = x
+                    self.y = y
+                    self.z = z
+
+                def combine(self, a, b, c):
+                    return self.x + self.y + self.z + a + b + c
+
+            def dist2(x, y, z):
+                return x * x + y * y + z * z
+
+            def many_args(a, b, c, d, e, f, g, h):
+                return a + b + c + d + e + f + g + h
+
+            def recurse_chunks(n):
+                if n <= 0:
+                    return 0
+                return 1 + recurse_chunks(n - 1)
+
+            def call_site_respec(obj, x):
+                return obj.m(x)
+
+            class HasMethod:
+                def m(self, x):
+                    return x + 10
+
+            class HasFuncAttr:
+                def __init__(self):
+                    self.m = lambda x: x + 20
+
+            closed = []
+            class Tracked:
+                def __init__(self, tag):
+                    self.tag = tag
+                def __del__(self):
+                    closed.append(self.tag)
+
+            def retire_with_finalizer(tag):
+                t = Tracked(tag)
+                return t.tag + 1
+
+            for i in range(600):
+                assert dist2(1.5, 2.5, 3.5) == 20.75
+                b = Box(1, 2, 3)
+                assert b.combine(4, 5, i) == 15 + i
+                bm = b.combine
+                assert bm(4, 5, i) == 15 + i
+                assert many_args(1, 2, 3, 4, 5, 6, 7, i) == 28 + i
+                assert retire_with_finalizer(i) == i + 1
+
+            assert len(closed) == 600
+            # Cross datastack chunk boundaries on small-frame RetireFixed
+            assert recurse_chunks(400) == 400
+
+            # Re-specialize Call.Exact site between self_present=1 and self_present=0
+            hm = HasMethod()
+            hf = HasFuncAttr()
+            for _ in range(300):
+                assert call_site_respec(hm, 5) == 15
+            for _ in range(300):
+                assert call_site_respec(hf, 5) == 25
+            assert call_site_respec(hm, 7) == 17
+
+            print("OK")
+        """, jit="on")
+        self.assertEqual(out, "OK")
+
+    def test_inline_poly_shape_and_poly_method(self):
+        script = """
+            class C0:
+                def __init__(self, v):
+                    self.v = v
+                def f(self, x):
+                    return self.v + x
+
+            class C1:
+                def __init__(self, v):
+                    self.a = 0
+                    self.v = v
+                def f(self, x):
+                    return self.v * 2 + x
+
+            class C2:
+                def __init__(self, v):
+                    self.a = 0
+                    self.b = 0
+                    self.v = v
+                def f(self, x):
+                    return self.v * 3 + x
+
+            class C3:
+                def __init__(self, v):
+                    self.a = 0
+                    self.b = 0
+                    self.c = 0
+                    self.v = v
+                def f(self, x):
+                    return self.v * 4 + x
+
+            class C4:
+                def __init__(self, v):
+                    self.v = v
+                def f(self, x):
+                    return self.v * 5 + x
+
+            def m8_poly_probe(objs):
+                total = 0
+                for o in objs:
+                    total += o.v + o.f(1)
+                return total
+
+            objs = [C0(1), C1(2), C2(3), C3(4)]
+            for _ in range(300):
+                assert m8_poly_probe(objs) == (1 + 2) + (2 + 5) + (3 + 10) + (4 + 17)
+
+            # Shadowing an instance method on a PolyMethod site must miss cleanly
+            shadow = C1(10)
+            shadow.f = lambda x: 1000 + x
+            assert m8_poly_probe([shadow]) == 10 + 1001
+
+            # Shape change and 5th type miss
+            c0 = C0(5)
+            c0.extra = 99
+            assert m8_poly_probe([c0, C4(6)]) == (5 + 6) + (6 + 31)
+            print("OK")
+        """
+        res = script_helper.assert_python_ok(
+            "-X", "method_dump=cfg", "-c", textwrap.dedent(script),
+            PYTHON_JIT="on", PYTHON_JIT_TIER="method", PYTHON_TRACE="off",
+            PYTHON_METHOD_FILTER="m8_poly_probe", __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "OK")
+        err = res.err.decode()
+        self.assertIn("[m8] m8_poly_probe ", err)
+        self.assertNotIn("cases(fb.PolyShape", err)
+        self.assertNotIn("cases(fb.PolyMethod", err)
+
+    def test_ebb_merge_float_and_list_index(self):
+        out = run_m8("""
+            def m8_vec_step(v1, v2, dx, dy, dz, b1m, b2m):
+                v1[0] -= dx * b2m
+                v1[1] -= dy * b2m
+                v1[2] -= dz * b2m
+                v2[0] += dx * b1m
+                v2[1] += dy * b1m
+                v2[2] += dz * b1m
+                return v1[-1] + v2[-1]
+
+            v1 = [10.0, 20.0, 30.0]
+            v2 = [1.0, 2.0, 3.0]
+            for _ in range(300):
+                s = m8_vec_step(v1, v2, 0.5, 1.0, 1.5, 0.2, 0.1)
+            assert abs(v1[0] - (10.0 - 300 * 0.05)) < 1e-9
+            assert abs(v2[2] - (3.0 + 300 * 0.3)) < 1e-9
+            assert abs(s - (v1[2] + v2[2])) < 1e-9
+
+            # Out-of-bounds and non-list miss
+            try:
+                m8_vec_step([1.0], v2, 1.0, 1.0, 1.0, 1.0, 1.0)
+                assert False
+            except IndexError:
+                pass
+            print("OK")
+        """, jit="on")
+        self.assertEqual(out, "OK")
+
+
 if __name__ == "__main__":
     unittest.main()

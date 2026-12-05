@@ -37,6 +37,9 @@ static const uint8_t M8_ENDBR64_BYTES[4] = {0xF3, 0x0F, 0x1E, 0xFA};
 static const _PyTraceCSig DRAIN_SIG = {
     1, 0, {{0}}, {_PyTRACE_CS_PTR}
 };
+static const _PyTraceCSig M8_DEALLOC_SIG = {
+    2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
+};
 static const _PyTraceCSig TAKE_ARGS_SIG = {
     6, 0, {{0}},
     {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
@@ -149,6 +152,16 @@ sig_out_bytes(const _PyTraceCSig *sig)
 
 /* ---- Shared cold trampolines ------------------------------------------- */
 
+enum {
+    TRAMP_INTERPRET = 1u << 0,
+    TRAMP_DIVERTED  = 1u << 1,
+    TRAMP_MISS      = 1u << 2,
+    TRAMP_DISPATCH  = 1u << 3,
+    TRAMP_TRACE_HOT = 1u << 4,
+    TRAMP_REDIRECT  = 1u << 5,
+    TRAMP_RAISE     = 1u << 6,
+};
+
 typedef struct {
     int shared_prologue;
     int tramp_interpret;
@@ -158,6 +171,7 @@ typedef struct {
     int tramp_trace_hot;
     int tramp_redirect;
     int tramp_raise;
+    uint32_t used;
 } M8Trampolines;
 
 static void
@@ -165,6 +179,118 @@ jmp_abs(_PyTraceCodegen *c, const void *target)
 {
     _PyTraceCodegen_Byte(c, 0xE9);
     rel32_to(c, -1, (uintptr_t)target);
+}
+
+static uint32_t
+m8_jcc_short_fwd(_PyTraceCodegen *c, int cc)
+{
+    _PyTraceCodegen_Byte(c, (uint8_t)(0x70 | cc));
+    uint32_t at = c->len;
+    _PyTraceCodegen_Byte(c, 0);
+    return at;
+}
+
+static void
+m8_patch_short_fwd(_PyTraceCodegen *c, uint32_t at)
+{
+    if (c->failed) {
+        return;
+    }
+    int64_t rel = (int64_t)c->len - (int64_t)(at + 1);
+    assert(rel >= -128 && rel <= 127);
+    c->code[at] = (uint8_t)(int8_t)rel;
+}
+
+static void
+mov_word_idx(_PyTraceCodegen *c, int dst, uint32_t w)
+{
+    if (w == 0) {
+        WROTE(c, dst);
+        rex(c, 0, dst, 0, dst, 0);
+        _PyTraceCodegen_Byte(c, 0x31);
+        modrm_rr(c, dst, dst);
+    }
+    else {
+        mov_imm(c, dst, (int64_t)w);
+    }
+}
+
+static void
+m8_save_caller_saved(_PyTraceCodegen *c, int restore)
+{
+    int32_t gpr = (int32_t)(c->state_off + offsetof(_PyTraceExitState, gpr));
+    int32_t fpr = (int32_t)(c->state_off + offsetof(_PyTraceExitState, fpr));
+    const _PyTraceRegFile *regs = _PyTraceTarget_Regs;
+    const uint32_t *preserved = _PyTraceTarget_CAbi.preserved;
+    for (int r = 0; r < regs[_PyTRACE_GPR].nregs; r++) {
+        if (!(regs[_PyTRACE_GPR].allocatable & ~preserved[_PyTRACE_GPR] & BIT(r))) {
+            continue;
+        }
+        if (restore) {
+            load(c, r, RSP, NO_INDEX, 1, gpr + 8 * r, 8, 0);
+        }
+        else {
+            store(c, r, RSP, NO_INDEX, 1, gpr + 8 * r, 8);
+        }
+    }
+    for (int x = 0; x < regs[_PyTRACE_FPR].nregs; x++) {
+        if (!(regs[_PyTRACE_FPR].allocatable & ~preserved[_PyTRACE_FPR] & BIT(x))) {
+            continue;
+        }
+        if (restore) {
+            MOVSD_LOAD(c, x, RSP, fpr + 8 * x);
+        }
+        else {
+            MOVSD_STORE(c, x, RSP, fpr + 8 * x);
+        }
+    }
+}
+
+/* Emit deferred M8 cold closes.  When a method has more than one own.Close,
+ * share a single caller-saved save/call/restore trampoline across all sites
+ * (12-15 bytes per site instead of ~330 bytes each). */
+static void
+emit_m8_cold_closes(_PyTraceCodegen *c)
+{
+    if (c->ncolds == 0) {
+        return;
+    }
+    if (c->ncolds == 1) {
+        _PyTraceTarget_ColdClose(c, &c->colds[0]);
+        return;
+    }
+    int shared = _PyTraceCodegen_NewLabel(c);
+    for (int i = 0; i < c->ncolds && !c->failed; i++) {
+        const _PyTraceColdClose *cc = &c->colds[i];
+        assert(cc->exit < 0);
+        _PyTraceCodegen_Bind(c, cc->label);
+        mov_rr(c, R10, cc->reg);
+        /* lea r11, [rip + cc->back] (7 bytes) */
+        _PyTraceCodegen_Byte(c, 0x4C);
+        _PyTraceCodegen_Byte(c, 0x8D);
+        _PyTraceCodegen_Byte(c, 0x1D);
+        rel32_to(c, cc->back, 0);
+        jmp(c, shared);
+    }
+    _PyTraceCodegen_Bind(c, shared);
+    int32_t ret_disp = (int32_t)(c->state_off + offsetof(_PyTraceExitState, out_next));
+    store(c, R11, RSP, NO_INDEX, 1, ret_disp, 8);
+    m8_save_caller_saved(c, 0);
+    _PyTraceCallArg args[2] = {
+        {_PyTRACE_SRC_STACK, {0}, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE)},
+        value_arg(gpr_loc(R10)),
+    };
+    _PyTraceCallLayout layout;
+    if (_PyTraceCodegen_Call(c, (const void *)_PyMethodJit_DeallocAndDrain,
+                             &M8_DEALLOC_SIG, args, NULL, &layout) < 0) {
+        return;
+    }
+    m8_save_caller_saved(c, 1);
+    load(c, R11, RSP, NO_INDEX, 1, ret_disp, 8, 0);
+    /* jmp r11 */
+    rex(c, 0, 0, 0, R11, 0);
+    _PyTraceCodegen_Byte(c, 0xFF);
+    modrm_rr(c, 4, R11);
 }
 
 static void
@@ -183,17 +309,20 @@ emit_shared_prologue(_PyTraceCodegen *c, int label)
     modrm_rr(c, 4, RAX);
 }
 
-/* Shared trampoline for (tstate, frame, r10=next_instr, *r10=ir_word) -> target */
+/* Shared trampoline for (tstate, frame, r10=word_idx) -> target */
 static void
 emit_tramp_word(_PyTraceCodegen *c, int label, const void *target)
 {
+    static_assert(sizeof(_PyIRWord) == 8, "M8 tramp_word assumes 8-byte _PyIRWord");
     _PyTraceCodegen_Bind(c, label);
     load(c, TAIL_ARG(0), RSP, NO_INDEX, 1,
          _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
     load(c, TAIL_ARG(1), RSP, NO_INDEX, 1,
          _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8, 0);
-    mov_rr(c, TAIL_ARG(2), R10);
-    load(c, TAIL_ARG(3), R10, NO_INDEX, 1, 0, 8, 0);
+    load(c, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
+         (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+    lea(c, TAIL_ARG(2), TAIL_ARG(2), R10, 8, 0);
+    load(c, TAIL_ARG(3), TAIL_ARG(2), NO_INDEX, 1, 0, 8, 0);
     _PyTraceX64_Epilogue(c);
     jmp_abs(c, target);
     cfi(c, _PyTRACE_CFI_RESTORE, 0, 0);
@@ -203,6 +332,12 @@ static void
 emit_tramp_dispatch(_PyTraceCodegen *c, int label)
 {
     /* r10 = target_frame, r11 = target_pc */
+    static_assert(sizeof(_PyIRWord) == sizeof(void *),
+                  "M8 direct dispatch assumes sizeof(_PyIRWord) == sizeof(void *)");
+    static_assert(sizeof(((_PyThreadStateImpl *)0)->jit_departing) == 1,
+                  "M8 direct dispatch assumes jit_departing is 1 byte");
+    static_assert(sizeof(((_PyCodeExec *)0)->nwords) == 4,
+                  "M8 direct dispatch assumes _PyCodeExec.nwords is 4 bytes");
     _PyTraceCodegen_Bind(c, label);
     load(c, TAIL_ARG(0), RSP, NO_INDEX, 1,
          _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
@@ -210,6 +345,69 @@ emit_tramp_dispatch(_PyTraceCodegen *c, int label)
     mov_rr(c, TAIL_ARG(2), R11);
     mov_imm(c, TAIL_ARG(3), 0);
     _PyTraceX64_Epilogue(c);
+
+    /* Direct compiled-to-compiled dispatch fast path (mirrors
+     * _PyEval_JitDispatch in Python/ceval_evaluator.h).  After epilogue,
+     * CFA = rsp + 8, TAIL_ARG(0..3) = (tstate, frame, next_instr, 0), and
+     * RAX, R10, R11 are free scratch registers in all Py_IR_TAIL_CC forms. */
+    uint32_t slow_jumps[3];
+    int nslow = 0;
+#ifdef Py_DEBUG
+    static_assert(sizeof(((_PyInterpreterFrame *)0)->lltrace) == 4,
+                  "M8 direct dispatch assumes lltrace is 4 bytes");
+    /* if (frame->lltrace >= 5) goto slow */
+    rex(c, 0, 0, 0, TAIL_ARG(1), 0);
+    _PyTraceCodegen_Byte(c, 0x83);
+    mem(c, 7, TAIL_ARG(1), NO_INDEX, 1,
+        (int32_t)offsetof(_PyInterpreterFrame, lltrace));
+    _PyTraceCodegen_Byte(c, 5);
+    slow_jumps[nslow++] = m8_jcc_short_fwd(c, CC_GE);
+#endif
+    /* r10 = frame->ir_words */
+    load(c, R10, TAIL_ARG(1), NO_INDEX, 1,
+         (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+    /* r11 = ((_PyCodeExec *)r10 - 1)->jit_entries */
+    int32_t entries_disp =
+        (int32_t)offsetof(_PyCodeExec, jit_entries) - (int32_t)sizeof(_PyCodeExec);
+    load(c, R11, R10, NO_INDEX, 1, entries_disp, 8, 0);
+    rr(c, 0x85, R11, R11);                  // test r11, r11
+    slow_jumps[nslow++] = m8_jcc_short_fwd(c, CC_E);
+    /* rax = (uintptr_t)next_instr - (uintptr_t)ir_words (byte offset) */
+    mov_rr(c, RAX, TAIL_ARG(2));
+    rr(c, 0x29, R10, RAX);                  // sub rax, r10
+    /* r10 = (uint64_t)((_PyCodeExec *)r10 - 1)->nwords * sizeof(_PyIRWord) */
+    int32_t nwords_disp =
+        (int32_t)offsetof(_PyCodeExec, nwords) - (int32_t)sizeof(_PyCodeExec);
+    load(c, R10, R10, NO_INDEX, 1, nwords_disp, 4, 0);
+    shift_imm(c, 4, R10, 3);                // shl r10, 3
+    /* Single unsigned compare proves next_instr lies within [ir_words,
+     * ir_words + nwords), which also guarantees !IR_IS_STATIC_WORD. */
+    rr(c, 0x39, R10, RAX);                  // cmp rax, r10
+    slow_jumps[nslow++] = m8_jcc_short_fwd(c, CC_AE);
+    /* IR_JIT_LEAVE(): ((_PyThreadStateImpl *)tstate)->jit_departing = 0 */
+    rex(c, 0, 0, 0, TAIL_ARG(0), 0);
+    _PyTraceCodegen_Byte(c, 0xC6);
+    mem(c, 0, TAIL_ARG(0), NO_INDEX, 1,
+        (int32_t)offsetof(_PyThreadStateImpl, jit_departing));
+    _PyTraceCodegen_Byte(c, 0);
+#ifdef Py_STATS
+    static_assert(sizeof(((PyInterpreterState *)0)->ceval.jit_switches) == 8,
+                  "M8 direct dispatch assumes jit_switches is 8 bytes");
+    load(c, R10, TAIL_ARG(0), NO_INDEX, 1,
+         (int32_t)offsetof(PyThreadState, interp), 8, 0);
+    rex(c, 1, 0, 0, R10, 0);
+    _PyTraceCodegen_Byte(c, 0xFF);
+    mem(c, 0, R10, NO_INDEX, 1,
+        (int32_t)offsetof(PyInterpreterState, ceval.jit_switches));
+#endif
+    /* Tail-call ir_entries[next_instr - ir_words] directly */
+    load(c, RAX, R11, RAX, 1, 0, 8, 0);     // mov rax, [r11 + rax]
+    _PyTraceCodegen_Byte(c, 0xFF);
+    modrm_rr(c, 4, RAX);                    // jmp rax
+
+    for (int i = 0; i < nslow; i++) {
+        m8_patch_short_fwd(c, slow_jumps[i]);
+    }
     jmp_abs(c, (const void *)_PyEval_JitDispatch);
     cfi(c, _PyTRACE_CFI_RESTORE, 0, 0);
 }
@@ -217,13 +415,15 @@ emit_tramp_dispatch(_PyTraceCodegen *c, int label)
 static void
 emit_tramp_trace_hot(_PyTraceCodegen *c, int label)
 {
-    /* r10 = target_instr, r11 = slot_ptr */
+    /* r10 = target word index, r11 = slot_ptr */
     _PyTraceCodegen_Bind(c, label);
     load(c, TAIL_ARG(0), RSP, NO_INDEX, 1,
          _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
     load(c, TAIL_ARG(1), RSP, NO_INDEX, 1,
          _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8, 0);
-    mov_rr(c, TAIL_ARG(2), R10);
+    load(c, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
+         (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+    lea(c, TAIL_ARG(2), TAIL_ARG(2), R10, 8, 0);
     mov_rr(c, TAIL_ARG(3), R11);
     _PyTraceX64_Epilogue(c);
     jmp_abs(c, (const void *)_PyEval_JitTraceHot);
@@ -468,7 +668,7 @@ typedef struct {
 
 static void
 emit_block(_PyTraceCodegen *c, const M8Method *m, const M8Block *b,
-           const BlockAlloc *ba, const M8Trampolines *tramps,
+           const BlockAlloc *ba, M8Trampolines *tramps,
            int32_t next_bid, uint32_t *body_gate_off,
            M8SiteEmit *site_emits, int *exit_aliases, int *exit_aliases_cap)
 {
@@ -501,7 +701,10 @@ emit_block(_PyTraceCodegen *c, const M8Method *m, const M8Block *b,
             if (b->term == M8_TERM_BRANCH && k == ir->nins - 1 &&
                 b->cond == k && c->uses[k] == 1 &&
                 _PyTrace_Ops[ir->ins[k].op].lowering == _PyTRACE_LOWER_MACHINE &&
-                (_PyTrace_Machine[ir->ins[k].op].flags & _PyTRACE_CON_FUSES)) {
+                ((_PyTrace_Machine[ir->ins[k].op].flags & _PyTRACE_CON_FUSES) ||
+                 ir->ins[k].op == _PyTRACE_OP_val_FloatOperands ||
+                 ir->ins[k].op == _PyTRACE_OP_val_ExactBool ||
+                 ir->ins[k].op == _PyTRACE_OP_arith_EqDoubles)) {
                 c->fuse_want = k;
             }
             _PyTraceCodegen_Lower(c, (_PyTraceRef)k);
@@ -560,16 +763,19 @@ emit_block(_PyTraceCodegen *c, const M8Method *m, const M8Block *b,
             mem(c, 0, R11, NO_INDEX, 1, (int32_t)offsetof(PyThreadState, eval_breaker));
             imm32(c, (int32_t)_PY_EVAL_EVENTS_MASK);
             jcc(c, CC_NE, se->poll_lbl);
-            /* 2. Backedge counter decrement (matches cnp Jump.Warm stencil) */
+            /* 2. 5-byte OSR gate (NOP5 until trace/test linked -> jmp L_osr_w).
+             * Placed before the backedge counter so a linked or armed trace
+             * enters directly without decrementing the counter or hitting
+             * _PyEval_JitTraceHot (critical under PYTHON_TRACE=exits). */
+            se->gate_off = c->len;
+            bytes(c, M8_NOP5, sizeof(M8_NOP5));
+            /* 3. Backedge counter decrement (matches cnp Jump.Warm stencil) */
             _PyTraceSlot *slot = m->unit->sites[b->site_idx].slot;
             mov_imm(c, R11, (int64_t)(uintptr_t)slot);
             rex(c, 0, 0, 0, R11, 0);
             _PyTraceCodegen_Byte(c, 0xFF);
             mem(c, 1, R11, NO_INDEX, 1, 0);     // dec dword [r11]
             jcc(c, CC_E, se->hot_lbl);
-            /* 3. 5-byte OSR gate (NOP5 until trace linked -> jmp L_osr_w) */
-            se->gate_off = c->len;
-            bytes(c, M8_NOP5, sizeof(M8_NOP5));
             /* 4. Loop backedge jump */
             if (b->succ[0] != next_bid) {
                 jmp(c, m->blocks[b->succ[0]].label);
@@ -608,11 +814,13 @@ emit_block(_PyTraceCodegen *c, const M8Method *m, const M8Block *b,
             break;
         }
         case M8_TERM_EXIT_INTERPRET:
-            mov_imm(c, R10, (int64_t)(uintptr_t)&m->words[b->exit_word]);
+            mov_word_idx(c, R10, b->exit_word);
+            tramps->used |= TRAMP_INTERPRET;
             jmp(c, tramps->tramp_interpret);
             break;
         case M8_TERM_EXIT_MISS:
-            mov_imm(c, R10, (int64_t)(uintptr_t)&m->words[b->exit_word]);
+            mov_word_idx(c, R10, b->exit_word);
+            tramps->used |= TRAMP_MISS;
             jmp(c, tramps->tramp_miss);
             break;
         case M8_TERM_EXIT_RAISE:
@@ -626,9 +834,11 @@ emit_block(_PyTraceCodegen *c, const M8Method *m, const M8Block *b,
                 mov_imm(c, R10, (int64_t)(uintptr_t)&m->words[b->exit_word]);
             }
             mov_imm(c, R11, (int64_t)b->raise_entry);
+            tramps->used |= TRAMP_RAISE;
             jmp(c, tramps->tramp_raise);
             break;
         case M8_TERM_EXIT_REDIRECT:
+            tramps->used |= TRAMP_REDIRECT;
             jmp(c, tramps->tramp_redirect);
             break;
         case M8_TERM_EXIT_DISPATCH:
@@ -640,6 +850,7 @@ emit_block(_PyTraceCodegen *c, const M8Method *m, const M8Block *b,
                 load(c, R11, R10, NO_INDEX, 1,
                      (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8, 0);
             }
+            tramps->used |= TRAMP_DISPATCH;
             jmp(c, tramps->tramp_dispatch);
             break;
         case M8_TERM_NONE:
@@ -794,10 +1005,13 @@ _PyMethodJit_EmitMethod(M8Method *m)
     c.msg_size = sizeof(msg);
     c.method_jit = 1;
     c.has_facts = 0;
-    c.linear_fuse = 0;
+    c.linear_fuse = 1;
     c.fuse_want = _PyTRACE_NO_REF;
     c.fused_value = _PyTRACE_NO_REF;
 
+#ifdef Py_HONESTY_SCOPES
+    int has_scoped_call = 0;
+#endif
     /* ---- Pass 1: per-block register allocation & frame sizing ----------- */
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!reachable[bi]) {
@@ -830,6 +1044,11 @@ _PyMethodJit_EmitMethod(M8Method *m)
                 if (info->area > max_area) {
                     max_area = info->area;
                 }
+#ifdef Py_HONESTY_SCOPES
+                if (info->scope & _PyTRACE_SCOPED) {
+                    has_scoped_call = 1;
+                }
+#endif
             }
         }
         if (b->term == M8_TERM_CASES) {
@@ -848,6 +1067,11 @@ _PyMethodJit_EmitMethod(M8Method *m)
             if (a > max_area) {
                 max_area = a;
             }
+#ifdef Py_HONESTY_SCOPES
+            if (info->scope & _PyTRACE_SCOPED) {
+                has_scoped_call = 1;
+            }
+#endif
         }
         if (blk_slots > max_slots) {
             max_slots = blk_slots;
@@ -914,7 +1138,7 @@ _PyMethodJit_EmitMethod(M8Method *m)
     uint32_t spills_off = max_out + _PyTRACE_FRAME_SPILLS;
     uint32_t area_off = spills_off + 8 * max_spills;
 #ifdef Py_HONESTY_SCOPES
-    if (max_area < 8 * (M8_SCOPE_WORD + 2)) {
+    if (has_scoped_call && max_area < 8 * (M8_SCOPE_WORD + 2)) {
         max_area = 8 * (M8_SCOPE_WORD + 2);
     }
 #endif
@@ -1059,8 +1283,8 @@ _PyMethodJit_EmitMethod(M8Method *m)
 
     /* 4. Deferred cold closes */
     c.ir = &dummy_ir;
-    for (int i = 0; i < c.ncolds && !c.failed; i++) {
-        _PyTraceTarget_ColdClose(&c, &c.colds[i]);
+    if (!c.failed) {
+        emit_m8_cold_closes(&c);
     }
 
     /* 5. Per-word cold divert stubs (for words with internal body_gate) */
@@ -1069,7 +1293,8 @@ _PyMethodJit_EmitMethod(M8Method *m)
             continue;
         }
         divert_stub_off[w] = c.len;
-        mov_imm(&c, R10, (int64_t)(uintptr_t)&m->words[w]);
+        mov_word_idx(&c, R10, w);
+        tramps.used |= TRAMP_DIVERTED;
         jmp(&c, tramps.tramp_diverted);
     }
 
@@ -1078,12 +1303,14 @@ _PyMethodJit_EmitMethod(M8Method *m)
         M8SiteEmit *se = &site_emits[k];
         /* Poll slow path: run Jump.Warm in evaluator */
         _PyTraceCodegen_Bind(&c, se->poll_lbl);
-        mov_imm(&c, R10, (int64_t)(uintptr_t)&m->words[se->word]);
+        mov_word_idx(&c, R10, se->word);
+        tramps.used |= TRAMP_INTERPRET;
         jmp(&c, tramps.tramp_interpret);
         /* TraceHot slow path */
         _PyTraceCodegen_Bind(&c, se->hot_lbl);
-        mov_imm(&c, R10, (int64_t)(uintptr_t)&m->words[se->target]);
+        mov_word_idx(&c, R10, se->target);
         mov_imm(&c, R11, (int64_t)(uintptr_t)m->unit->sites[k].slot);
+        tramps.used |= TRAMP_TRACE_HOT;
         jmp(&c, tramps.tramp_trace_hot);
         /* OSR trampoline: pop M8 frame and jump via patchable rel32 */
         se->tramp_off = c.len;
@@ -1100,14 +1327,28 @@ _PyMethodJit_EmitMethod(M8Method *m)
         cfi(&c, _PyTRACE_CFI_RESTORE, 0, 0);
     }
 
-    /* 7. Shared exit trampolines */
-    emit_tramp_word(&c, tramps.tramp_interpret, (const void *)_PyEval_JitInterpret);
-    emit_tramp_word(&c, tramps.tramp_diverted, (const void *)_PyEval_JitDiverted);
-    emit_tramp_word(&c, tramps.tramp_miss, (const void *)_PyEval_JitMiss);
-    emit_tramp_dispatch(&c, tramps.tramp_dispatch);
-    emit_tramp_trace_hot(&c, tramps.tramp_trace_hot);
-    emit_tramp_redirect(&c, tramps.tramp_redirect);
-    emit_tramp_raise(&c, tramps.tramp_raise);
+    /* 7. Shared exit trampolines (emit only those referenced by this unit) */
+    if (tramps.used & TRAMP_INTERPRET) {
+        emit_tramp_word(&c, tramps.tramp_interpret, (const void *)_PyEval_JitInterpret);
+    }
+    if (tramps.used & TRAMP_DIVERTED) {
+        emit_tramp_word(&c, tramps.tramp_diverted, (const void *)_PyEval_JitDiverted);
+    }
+    if (tramps.used & TRAMP_MISS) {
+        emit_tramp_word(&c, tramps.tramp_miss, (const void *)_PyEval_JitMiss);
+    }
+    if (tramps.used & TRAMP_DISPATCH) {
+        emit_tramp_dispatch(&c, tramps.tramp_dispatch);
+    }
+    if (tramps.used & TRAMP_TRACE_HOT) {
+        emit_tramp_trace_hot(&c, tramps.tramp_trace_hot);
+    }
+    if (tramps.used & TRAMP_REDIRECT) {
+        emit_tramp_redirect(&c, tramps.tramp_redirect);
+    }
+    if (tramps.used & TRAMP_RAISE) {
+        emit_tramp_raise(&c, tramps.tramp_raise);
+    }
 
     /* 8. External entry stubs (restore CIE initial rule: CFA = rsp + 8,
      * rip at CFA - 8, no callee-saved regs saved). */

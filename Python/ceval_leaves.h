@@ -223,6 +223,14 @@ void _PyRop_RotateHomes(_PyInterpreterFrame *frame, const _PyRopSpan *homes);
 
 /* ---- no row (shared helpers) ---- */
 
+static inline void
+rop_close_items(PyValue *vals, Py_ssize_t n)
+{
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyValue_XCLOSE(vals[i]);
+    }
+}
+
 void _PyRop_MoveInOrder(const _PyRopSpan *d, const _PyRopSpan *s);
 void _PyRop_CloseSpan(const _PyRopSpan *s);
 void _PyRop_CopyHomes(const _PyRopSpan *d, const _PyRopSpan *s);

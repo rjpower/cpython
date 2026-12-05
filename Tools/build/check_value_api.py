@@ -1130,6 +1130,7 @@ FUNCTION_VECTORCALL_FILES = (
     "Python/ceval_call.c", "Python/ceval_call.h",
     "Python/perf_trampoline.c", "Include/internal/pycore_function.h",
     "Include/internal/pycore_rop_leaves.h",
+    "Include/internal/pycore_rop_externs_call.h",
     "Include/cpython/funcobject.h", "Modules/_testinternalcapi/value_call.c",
 )
 THUNK_NAMES = (

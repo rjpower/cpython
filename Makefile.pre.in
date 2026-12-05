@@ -463,7 +463,6 @@ PYTHON_OBJS=	\
 		Python/brc.o \
 		Python/ceval.o \
 		Python/ceval_call.o \
-		Python/ceval_leaves.o \
 		Python/ceval_steps.o \
 		Python/ceval_normal.o \
 		Python/ceval_observing.o \
@@ -535,6 +534,9 @@ PYTHON_OBJS=	\
 		Python/regcfg_translate.o \
 		Python/regcfg_verify.o \
 		Python/rop_bind.o \
+		Python/rop_externs_attr.o \
+		Python/rop_externs_frame.o \
+		Python/rop_externs_ops.o \
 		Python/bootstrap_hash.o \
 		Python/specialize.o \
 		Python/specialize_attr.o \
@@ -679,7 +681,7 @@ LINK_PYTHON_OBJS=@LINK_PYTHON_OBJS@
 # On some systems, object files that reference DTrace probes need to be modified
 # in-place by dtrace(1).
 DTRACE_DEPS = \
-	Python/ceval.o Python/ceval_call.o Python/ceval_leaves.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o Python/gc.o Python/import.o Python/sysmodule.o
+	Python/ceval.o Python/ceval_call.o Python/rop_externs_attr.o Python/rop_externs_frame.o Python/rop_externs_ops.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o Python/gc.o Python/import.o Python/sysmodule.o
 
 ##########################################################################
 # pyexpat's expat library
@@ -1554,6 +1556,10 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_qsbr.h \
 		$(srcdir)/Include/internal/pycore_range.h \
 		$(srcdir)/Include/internal/pycore_regcfg.h \
+		$(srcdir)/Include/internal/pycore_rop_externs_attr.h \
+		$(srcdir)/Include/internal/pycore_rop_externs_call.h \
+		$(srcdir)/Include/internal/pycore_rop_externs_frame.h \
+		$(srcdir)/Include/internal/pycore_rop_externs_ops.h \
 		$(srcdir)/Include/internal/pycore_rop_leaves.h \
 		$(srcdir)/Include/internal/pycore_runtime.h \
 		$(srcdir)/Include/internal/pycore_runtime_init.h \
@@ -2381,7 +2387,7 @@ CEVAL_SHARED_HEADERS= \
 		$(srcdir)/Python/generated_rop_inline.h \
 		$(srcdir)/Python/generated_rop_spans.h
 
-Python/ceval.o Python/ceval_call.o Python/ceval_leaves.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
+Python/ceval.o Python/ceval_call.o Python/rop_externs_attr.o Python/rop_externs_frame.o Python/rop_externs_ops.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
 		Python/jit_stencils.o: \
 		$(CEVAL_SHARED_HEADERS) \
 		$(srcdir)/Include/internal/pycore_native_scope.h \
@@ -2418,7 +2424,7 @@ Include/pydtrace_probes.h: $(srcdir)/Include/pydtrace.d
 	sed 's/PYTHON_/PyDTrace_/' $@ > $@.tmp
 	mv $@.tmp $@
 
-Python/ceval.o Python/ceval_call.o Python/ceval_leaves.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
+Python/ceval.o Python/ceval_call.o Python/rop_externs_attr.o Python/rop_externs_frame.o Python/rop_externs_ops.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
 		Python/jit_stencils.o: $(srcdir)/Include/pydtrace.h
 Python/gc.o: $(srcdir)/Include/pydtrace.h
 Python/import.o: $(srcdir)/Include/pydtrace.h $(srcdir)/Include/internal/pycore_magic_number.h
@@ -3375,7 +3381,13 @@ Python/ceval.o: Python/ceval.c
 Python/ceval_call.o: Python/ceval_call.c
 	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) -o $@ $<
 
-Python/ceval_leaves.o: Python/ceval_leaves.c
+Python/rop_externs_attr.o: Python/rop_externs_attr.c
+	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) -o $@ $<
+
+Python/rop_externs_frame.o: Python/rop_externs_frame.c
+	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) -o $@ $<
+
+Python/rop_externs_ops.o: Python/rop_externs_ops.c
 	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) -o $@ $<
 
 Python/ceval_steps.o: Python/ceval_steps.c

@@ -537,8 +537,14 @@ int
 _PyTracePolicy_CanInstallSide(const _PyTraceManager *mgr, const _PyTrace *root,
                               size_t side_bytes)
 {
+    /* Per-tree byte budget is an admission cap checked in CanAdmitSideExit
+     * before recording; once a side trace is already compiled, install it as
+     * long as the tree has not already crossed the cap (matching the global
+     * post-install budget model) so a hot final side is not discarded into
+     * thrashing. */
+    (void)side_bytes;
     return root->nsides < _PyTracePolicy_MaxSides(mgr) &&
-           !_PyTracePolicy_TreeBudgetFull(mgr, root, side_bytes);
+           !_PyTracePolicy_TreeBudgetFull(mgr, root, 0);
 }
 
 /* ---- Thrash retirement & unlink accounting ---------------------------- */

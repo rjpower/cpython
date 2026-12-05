@@ -18,30 +18,29 @@ extern "C" {
 
 /* The tracing JIT (jit.md section 6).  Each part of it has a section here.
 
-   The trace manager (Python/trace_manager.c, Python/trace_tree.c,
-   Python/trace_telemetry.c)
+   The trace manager (Python/trace_manager.c, Python/trace_policy.c,
+   Python/trace_tree.c, Python/trace_telemetry.c)
 
-   The baseline's copy of a backedge word (py.Jump.Warm) counts its
+   The method JIT's lowered backedge word (py.Jump.Warm) counts its
    executions in a slot and, when the slot reaches zero, calls the manager
    (_PyTrace_Hot(), from _PyEval_JitTraceHot()).  The manager keeps one
    entry per (code, backedge word) in a table.  An entry is COUNTING until
    the loop is hot, RECORDING while the recorder follows an iteration,
-   COMPILED while a trace is linked at the copy and BLACKLISTED after the
-   fourth abort.  A linked trace is entered through the copy's backedge
-   jump, which the manager rewrites; unlinking writes the original target
-   back.
+   COMPILED while a trace is linked at the OSR site and BLACKLISTED after the
+   fourth abort.  A linked trace is entered through the unit's backedge OSR
+   site, which the manager patches; unlinking restores the original site.
 
-   Only the thread that holds the GIL runs a copy or patches one.  A thread
-   that released the GIL in a call out of the copy returns after the call
-   and reaches the patched jump at its next backedge.  An unlinked trace
+   Only the thread that holds the GIL runs a unit or patches one.  A thread
+   that released the GIL in a call out of a unit returns after the call
+   and reaches the patched gate at its next backedge.  An unlinked trace
    waits on the interpreter's dead list until no thread can be inside it: no
    thread is in a departure window and no activation's running frame is a
    frame of one of the trace's codes (_PyTrace_Reclaim()).
 
-   Tracing is compiled out where the baseline JIT is (the free-threaded
+   Tracing is compiled out where the method JIT is (the free-threaded
    build and other platforms): the manager then does nothing. */
 
-/* PYTHON_TRACE (-X trace), honoured only with the baseline JIT on.  The
+/* PYTHON_TRACE (-X trace), honoured only with the method JIT on.  The
  * stress modes (jit.md 6.1, 7) trace as always does and make every exit
  * happen: under exits, every guard of a trace compiled in the mode also
  * fails on a seeded pseudo-random schedule; under deopt, every guard fails
@@ -58,7 +57,7 @@ typedef enum {
 
 #define _PyTrace_IsStress(mode) ((mode) >= _PyTRACE_EXITS)
 
-/* Backedges in baseline code before a loop is recorded, and exits of a
+/* Backedges in method-JIT code before a loop is recorded, and exits of a
  * trace before a side trace is recorded: parameters to measure, not to
  * tune per benchmark */
 #define _PyTRACE_T_LOOP         500
@@ -67,11 +66,11 @@ typedef enum {
  * recording blacklists an exit */
 #define _PyTRACE_MAX_ABORTS     4
 /* In the default mode, the second abort in a row of a loop at a return
- * blacklists it until its code is re-specialised (a new baseline unit): a
+ * blacklists it until its code is re-specialised (a new method unit): a
  * loop that ends before it reaches its header again will do so again, and
  * each recording costs the observing evaluator for a whole iteration.  The
  * causes that repeat, and how, are declared in one table
- * (trace_manager.c, abort_rules). */
+ * (Python/trace_policy.c). */
 #define _PyTRACE_MAX_RETURN_ABORTS 2
 /* Side traces of one root, and the depth of a side trace below its root.
  * Default mode uses tighter caps to bound icache and compile-time blowup;
@@ -84,7 +83,7 @@ typedef enum {
  * PYTHON_TRACE_CODE_BUDGET overrides the global budget in any mode). */
 #define _PyTRACE_CODE_BUDGET         (2 * 1024 * 1024)
 #define _PyTRACE_TREE_CODE_BUDGET    (128 * 1024)
-/* Exits of a tree to the interpreter/copy between two looks at its
+/* Exits of a tree to the interpreter/method unit between two looks at its
  * iterations, and the passes of the root's header that each such exit must
  * have earned over the window: a tree below that ratio costs more in exits
  * than its trace saves, and is retired (default mode).  Linked exits that
@@ -93,13 +92,9 @@ typedef enum {
 #define _PyTRACE_THRASH_WINDOW  1024
 #define _PyTRACE_THRASH_ITERS   8
 /* A retired loop counts again from a threshold twice its last one (the
- * baseline's warm-up before the next recording), so a loop whose behaviour
+ * method JIT's warm-up before the next recording), so a loop whose behaviour
  * changed returns to a trace, and one that thrashes costs its recordings
- * once per doubling; the second retirement blacklists it.  Over the 29
- * kernels, instructions per loop with tracing on over off: a loop that is
- * blacklisted at its first retirement leaves unpack_sequence at 0.46, where
- * a retry reaches 0.002; a third recording costs go and regex_compile 1.4%
- * and 1.6% more than a second. */
+ * once per doubling; the second retirement blacklists it. */
 #define _PyTRACE_MAX_RETIREMENTS 2
 
 typedef enum {
@@ -134,13 +129,27 @@ typedef enum {
 } _PyTraceStatus;
 
 typedef enum {
-    _PyTRACE_UNLINK_ROOT_DEAD,          // the root code is being freed
+    _PyTRACE_UNLINK_ROOT_DEAD = 0,      // the root code is being freed
     _PyTRACE_UNLINK_INLINED_OBSERVED,   // a code the trace inlines is monitored
     _PyTRACE_UNLINK_SUPERSEDED,         // the root's unit has no such backedge now
     _PyTRACE_UNLINK_EXITS,              // too many exits per entry
     _PyTRACE_UNLINK_HOOKED,             // a PEP 523 hook was installed
     _PyTRACE_UNLINK_EVICT,              // evicted as cold to stay within code budget
+    _PyTRACE_UNLINK_ROOT_OBSERVED,      // the root code is monitored
+    _PyTRACE_UNLINK_COUNT,
 } _PyTraceUnlink;
+
+/* Explicit side-trace lifecycle state of a compiled trace exit
+ * (_PyTraceExitInfo.side_state), replacing overloaded side_count == 0. */
+typedef enum {
+    _PyTRACE_SIDE_INELIGIBLE = 0,       // cannot grow a side trace (kind/depth/cap/budget/off)
+    _PyTRACE_SIDE_COUNTING,             // counting down side_count toward a side recording
+    _PyTRACE_SIDE_RECORDING,            // side recording currently in flight
+    _PyTRACE_SIDE_LINKED,               // linked to a side trace or tree root (info->link != NULL)
+    _PyTRACE_SIDE_BLACKLISTED,          // too many aborts or immediate-blacklist cause
+    _PyTRACE_SIDE_UNLINKED,             // parent trace's tree was unlinked
+    _PyTRACE_SIDE_STATE_COUNT,
+} _PyTraceSideState;
 
 /* bits of _PyCodeExec.trace_flags */
 #define _PyTRACE_F_RESIDUAL     1   // a callee dominated an aborted log
@@ -228,6 +237,19 @@ typedef enum {
     _PyTRACE_RECORD,                // go on at the target in the observing evaluator
 } _PyTraceAction;
 
+/* Per-interpreter state for _PyTrace_TestArm() / _PyTrace_TestDisarm()
+ * (Python/trace_exit.c), kept on _PyTraceManager for subinterpreter safety. */
+struct _PyCompiledTrace;
+typedef struct {
+    struct _PyCompiledTrace *trace;
+    void *entry_code;               // direct entry code (when gate_slot == NULL)
+    void *jump_slot;                // OSR trampoline jump slot (when gate_slot != NULL)
+    void *gate_slot;                // OSR gate slot (NULL when arming an entry directly)
+    _PyJitPatchSaved saved;
+    int armed;
+    int entered;
+} _PyTraceTestArmed;
+
 typedef struct _PyTraceManager {
     int mode;                       // _PyTraceMode
     int32_t t_loop;
@@ -246,15 +268,19 @@ typedef struct _PyTraceManager {
     _PyTraceSlot *free_slots;
     /* Recordings that failed, by cause (the manager's _PyTrace_Abort()) */
     uint64_t aborts[_PyTrace_STATUS_COUNT];
-    /* Exits of linked traces: to the copy (or the evaluator), and through a
+    /* Trees unlinked, by _PyTraceUnlink cause */
+    uint64_t unlinks_by_cause[_PyTRACE_UNLINK_COUNT];
+    /* Exits of linked traces: to the method unit (or evaluator), and through a
      * link into a side trace or a tree's root; side traces installed */
     uint64_t exits_to_copy;
     uint64_t exits_linked;
     uint64_t sides_installed;
-    /* Exits to the copy from inside an inlined frame, which the manager
-     * does not arm for side recordings */
+    /* Unlinked exits from inside an inlined frame (nframes > 1) that returned
+     * to the method unit or evaluator */
     uint64_t side_inlined;
-    /* Policy & observability (T9/O9) */
+    /* Policy & observability */
+    uint8_t use_heat_gate;          // gate side recordings on exit-rate heat ratio
+    uint8_t use_depth_scale;        // scale side thresholds by depth and peeled duplicates
     uint8_t perf_map;               // -X jit_perf_map / PYTHON_JIT_PERF_MAP / -X perf
     uint8_t dump_summary;           // -X trace_dump=summary
     uint8_t code_budget_explicit;   // PYTHON_TRACE_CODE_BUDGET explicitly configured
@@ -268,6 +294,7 @@ typedef struct _PyTraceManager {
     uint64_t evict_epoch;           // monotonic compile/eviction epoch
     uint64_t compile_ns;            // cumulative _PyTrace_Compile() time in ns
     void *summary_retired;          // top retired trees when dump_summary != 0
+    _PyTraceTestArmed test_armed;   // per-interpreter test entry arming state
 } _PyTraceManager;
 
 /* Whether JIT units and traces write /tmp/perf-PID.map entries: true for
@@ -279,23 +306,23 @@ extern int _PyJit_PerfMapEnabled(PyInterpreterState *interp);
 PyAPI_FUNC(_PyTraceMode) _PyTrace_RequestedMode(void);
 
 /* Read -X trace and PYTHON_TRACE into interp->ceval.trace (after the
- * baseline's mode is known).  An unknown value is an error; with the
- * baseline off the mode is _PyTRACE_OFF. */
+ * method JIT's mode is known).  An unknown value is an error; with the
+ * method JIT off the mode is _PyTRACE_OFF. */
 extern PyStatus _PyTrace_InitInterpreter(PyInterpreterState *interp);
 extern void _PyTrace_FiniInterpreter(PyInterpreterState *interp);
 
-/* Free the dead traces that no thread can be in (called with the baseline's
+/* Free the dead traces that no thread can be in (called with the method JIT's
  * reclamation); free all of them at finalization */
 extern void _PyTrace_Reclaim(PyInterpreterState *interp);
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* A slot for a backedge copy, or NULL if the JIT's memory is exhausted; it
- * is returned when the copy's unit is freed. */
+/* A slot for a backedge OSR site, or NULL if the JIT's memory is exhausted;
+ * it is returned when the unit is freed. */
 extern _PyTraceSlot *_PyTrace_SlotAlloc(PyInterpreterState *interp);
 extern void _PyTrace_SlotFree(PyInterpreterState *interp, _PyTraceSlot *slot);
 
-/* The manager's decision at a hot backedge: slot reached zero in the copy
+/* The manager's decision at a hot backedge: slot reached zero in the OSR site
  * of word slot->word of the frame's code.  *trace is set for ENTER. */
 extern _PyTraceAction _PyTrace_Hot(PyThreadState *tstate,
                                    struct _PyInterpreterFrame *frame,
@@ -311,21 +338,32 @@ PyAPI_FUNC(void) _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry
 PyAPI_FUNC(int) _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry,
                             _PyTrace *trace);
 
-/* Withdraw entry's trace (no-op if none): the copy's jump goes back to the
- * target and the trace waits for reclamation */
+/* Withdraw entry's trace (no-op if none): the OSR site is restored and the
+ * trace waits for reclamation, recording cause in mgr->unlinks_by_cause. */
 PyAPI_FUNC(void) _PyTrace_Unlink(PyInterpreterState *interp, _PyTraceEntry *entry,
                             _PyTraceUnlink cause);
 
-/* The baseline's events (Python/jit.c) */
-extern void _PyTrace_UnitPublished(PyInterpreterState *interp, _PyCodeExec *exec,
-                                   const _PyTraceSite *sites, uint32_t nsites);
-extern void _PyTrace_UnitSuperseded(PyInterpreterState *interp, _PyCodeExec *exec);
-/* After the superseding unit's _PyTrace_UnitPublished() */
-extern void _PyTrace_UnitBound(PyInterpreterState *interp, _PyCodeExec *exec);
+/* Atomic unit-publish transition (Python/jit.c): detaches any previous unit's
+ * sites on exec, binds the new unit's sites (re-enabling return-blacklisted
+ * entries per policy and re-linking any live trace), and unlinks traces whose
+ * backedges no longer exist in the new unit. */
+extern void _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
+                                    const _PyTraceSite *sites, uint32_t nsites);
 extern void _PyTrace_CodeDied(PyInterpreterState *interp, _PyCodeExec *exec);
 /* A PEP 523 hook was installed: every trace leaves its entry */
 extern void _PyTrace_UnlinkAll(PyInterpreterState *interp);
 extern void _PyTrace_CodeObserved(PyInterpreterState *interp, _PyCodeExec *exec);
+
+/* Trace policy helpers (Python/trace_policy.c) */
+PyAPI_FUNC(void) _PyTracePolicy_Configure(_PyTraceManager *mgr,
+                                          int32_t t_loop, int32_t t_side);
+PyAPI_FUNC(const char *) _PyTrace_UnlinkName(int cause);
+PyAPI_FUNC(const char *) _PyTrace_SideStateName(int state);
+extern _PyTraceStatus _PyTracePolicy_ClassifyCompileError(void);
+extern int _PyTracePolicy_CalleeMarkedResidual(PyInterpreterState *interp,
+                                               const _PyCodeExec *exec);
+extern int _PyTracePolicy_KeepOpaqueUninlinable(PyInterpreterState *interp);
+extern int _PyTracePolicy_AllowResidualRetry(PyInterpreterState *interp);
 
 PyAPI_FUNC(_PyTraceEntry *) _PyTrace_Lookup(PyInterpreterState *interp,
                                       _PyCodeExec *exec, uint32_t word);
@@ -368,7 +406,7 @@ PyAPI_FUNC(void) _PyTrace_SideInstall(PyInterpreterState *interp,
  * the conditions of §6.2: the loop closes at its header, or recording
  * aborts with a cause.  The normal evaluator never reads the bit.
  *
- * Recording is built wherever the trace manager is, which is where the baseline
+ * Recording is built wherever the trace manager is, which is where the method
  * JIT is: the free-threaded build and other platforms compile it out. */
 
 #ifdef _PY_JIT_SUPPORTED
@@ -758,15 +796,16 @@ typedef struct {
      * and the generated fast-link trampoline (freed with the trace) */
     uint8_t *stub;
     _PyJitCode fast_link;
-    /* The exits until a side recording starts from this exit (0: never; the
-     * manager arms it when it installs the trace), what it is armed with,
-     * and the side recordings that failed */
+    /* Side-trace lifecycle state (_PyTraceSideState), countdown until the next
+     * side recording while COUNTING, armed threshold, and abort counters */
     int32_t side_count;
     int32_t side_threshold;
+    uint8_t side_state;         // _PyTraceSideState
     uint8_t side_aborts;
-    uint8_t end;            // a trace.Link exit
-    uint8_t peeled;         // exit is before trace.Loop (peeled prefix / entry guards)
-    uint8_t peeled_dup;     // peeled exit duplicating a steady-state exit at the same word
+    uint8_t side_return_aborts; // consecutive RETURN aborts of this exit
+    uint8_t end;                // a trace.Link exit
+    uint8_t peeled;             // exit is before trace.Loop (peeled prefix / entry guards)
+    uint8_t peeled_dup;         // peeled exit duplicating a steady-state exit at the same word
 } _PyTraceExitInfo;
 
 /* The stress state that the code reads: exits' countdown and PRNG, deopt's
@@ -819,12 +858,11 @@ PyAPI_FUNC(_PyCompiledTrace *) _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObje
 /* Unregister and free a trace that no thread runs (base.free) */
 PyAPI_FUNC(void) _PyCompiledTrace_Free(_PyCompiledTrace *trace);
 
-/* An exit of a trace of the tree rooted at root: count it, and at the end
- * of a window retire the tree if the exits outran the iterations
- * (_PyTRACE_THRASH_ITERS): unlink it, and count the loop again after twice
- * the warm-up, or blacklist it at the _PyTRACE_MAX_RETIREMENTS-th
- * retirement.  1 when it retired the tree. */
-extern int _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *root);
+/* An unlinked exit of trace (root or side): accounts exits_to_copy and, when
+ * thrash detection applies (default mode with a live tree), retires the tree
+ * at the end of a window if exits outran iterations (_PyTRACE_THRASH_ITERS).
+ * Returns 1 when it retired the tree. */
+extern int _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace);
 
 /* The registers of a trace at an exit, sized by the target
  * (pycore_trace_target.h) */

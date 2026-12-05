@@ -227,7 +227,7 @@
  * return slot, as the consumer's frame, which the generator's return_slot
  * and its next word record for the resumption: SLOT is the home that the
  * value sent in takes when it resumes, P's definition.  The suspension is a
- * delegation chain's (pyjit G4): every plain consumer that would run its
+ * delegation chain's: every plain consumer that would run its
  * yield-from loop's chain(resume) word suspends too, and V goes to the last
  * consumer (_PyRop_SuspendChain, Python/ceval_leaves.h). */
 #define ROP_SUSPEND(V, SLOT, STATE) \
@@ -246,19 +246,20 @@
 #define ROP_YIELD(V, SLOT) ROP_SUSPEND((V), (SLOT), FRAME_SUSPENDED)
 #define ROP_YIELD_FROM(V, SLOT) ROP_SUSPEND((V), (SLOT), FRAME_SUSPENDED_YIELD_FROM)
 
-/* A call in place of a jump, which must not grow the C stack: a chain of
- * deoptimisations or frame entries stays one C frame deep. */
-#define Py_MUSTTAIL __attribute__((musttail))
+/* Py_MUSTTAIL is defined in Python/ceval_tail.h. */
+#ifndef Py_MUSTTAIL
+#  define Py_MUSTTAIL __attribute__((musttail))
+#endif
 
-/* The frame's pc (instr_ptr), rule HT-R1: the generator publishes it before
- * the first escape point of an arm's path (a call that may allocate, raise,
- * release, poll, run Python or switch frames, a row that takes the frame, a
- * close that may deallocate, an exit to a routine that reads it), not on
- * entry: what reads it (a traceback, f_lineno, tracemalloc, a finalizer, the
- * call protocol) runs only from there.  An arm without one, such as an
- * integer add, never stores it.  The observing evaluator stores it on entry
- * for every arm, as its LINE events compare the word with the one that ran
- * last, and needs no other store. */
+/* Lazy instruction-pointer publication: the generator publishes instr_ptr
+ * before the first escape point of an arm's path (a call that may allocate,
+ * raise, release, poll, run Python or switch frames, a row that takes the
+ * frame, a close that may deallocate, an exit to a routine that reads it),
+ * not on entry: what reads it (a traceback, f_lineno, tracemalloc, a
+ * finalizer, the call protocol) runs only from there.  An arm without one,
+ * such as an integer add, never stores it.  The observing evaluator stores
+ * it on entry for every arm, as its LINE events compare the word with the
+ * one that ran last, and needs no other store. */
 #if IR_OBSERVING
 #  define IR_PUBLISH_IP() ((void)0)
 #  define IR_PUBLISH_IP_ENTRY() (frame->instr_ptr = next_instr)
@@ -658,7 +659,7 @@ check_periodics_at_end(PyThreadState *tstate, _PyInterpreterFrame *frame) {
 /* The view of an input that the handler reads through field F, which may
  * name a local (the instruction's borrow_mask): the slot's bits, as a
  * PyValueBorrow, which only C locals hold and nothing releases.  The one
- * load of the slot (pyjit/design/proposals/register-ir-v2-a5b.md, 4.2).
+ * load of the slot.
  * Reads borrow: the input stays in its slot, where the collector and the
  * unwinder see it, until the handler detaches it. */
 #define IR_VIEW(F) PyValue_Borrow(IR_SLOT(F))
@@ -886,7 +887,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
  * yields to unobserved. */
 #if defined(_PY_JIT_SUPPORTED) && !IR_OBSERVING
 /* A declared region's function (IR_SHARED_REGION) makes the frame switch of
- * every compiled copy of its arm: it counts with the copies' switches
+ * every compiled word of its arm: it counts with the unit's switches
  * (Py_STATS), not as a hand-off, also when the evaluator's arm runs it. */
 #ifdef Py_STATS
 #  define IR_JIT_SWITCH_STAT() (tstate->interp->ceval.jit_switches++)
@@ -916,45 +917,26 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 #define IR_JIT_EVENT() IR_JIT_EVENT_AT(next_instr)
 #define IR_JIT_EVENT_AT(NEXT) \
     do { \
-        _PyCodeExec *ir_exec = _PyFrame_Exec(frame); \
-        /* Most events count a code that has no unit and is not yet warm, \
-         * which needs no call */ \
-        if (ir_exec->jit_unit == NULL && \
-            ir_exec->jit_heat + 1 < tstate->interp->ceval.jit_warmup) { \
-            ir_exec->jit_heat++; \
-        } \
-        else { \
-            _PyJitUnit *ir_unit = _PyJit_Event(tstate, frame); \
-            if (ir_unit != NULL && !IR_JIT_TRACED()) { \
-                IR_JIT_ENTER(ir_unit->entries, (NEXT)); \
-            } \
+        _PyJitUnit *ir_unit = _PyJit_TryEnter(tstate, frame, _PyFrame_Exec(frame), \
+                                              tstate->interp->ceval.jit_warmup); \
+        if (Py_UNLIKELY(ir_unit != NULL && !IR_JIT_TRACED())) { \
+            IR_JIT_ENTER(ir_unit->entries, (NEXT)); \
         } \
     } while (0)
-static inline int
-_PyJit_LoopHasGap(const _PyJitUnit *unit, const _PyIRWord *words,
-                  uint32_t target, uint32_t backedge)
-{
-    for (uint32_t i = target; i < backedge; i += _PyIR_WordLength(words[i])) {
-        if (unit->arms[i] == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
 #define IR_JIT_WARM_AT(THIS, NEXT) \
     do { \
         _PyCodeExec *ir_wexec = _PyFrame_Exec(frame); \
-        _PyJitUnit *ir_wunit = ir_wexec->jit_unit; \
-        if (ir_wunit != NULL && ir_wunit->invalid == 0 && \
-            ir_wexec->jit_entries != NULL && !IR_JIT_TRACED()) { \
-            uint32_t ir_this_w = (uint32_t)((THIS) - frame->ir_words); \
-            uint32_t ir_next_w = (uint32_t)((NEXT) - frame->ir_words); \
-            if (ir_wunit->arms[ir_this_w] == ROP_HANDLER_Jump_Warm && \
-                _PyJit_LoopHasGap(ir_wunit, frame->ir_words, ir_next_w, ir_this_w)) { \
-                IR_JIT_ENTER(ir_wunit->entries, (THIS)); \
+        if (Py_UNLIKELY(ir_wexec->jit_unit != NULL)) { \
+            _PyInstr *ir_target = (NEXT); \
+            _PyJitUnit *ir_wunit = _PyJit_WarmBackedge(tstate, frame, (THIS), (NEXT), \
+                                                       &ir_target); \
+            if (ir_wunit != NULL && !IR_JIT_TRACED()) { \
+                IR_JIT_ENTER(ir_wunit->entries, ir_target); \
             } \
         } \
-        IR_JIT_EVENT_AT((NEXT)); \
+        else { \
+            IR_JIT_EVENT_AT((NEXT)); \
+        } \
     } while (0)
 #define IR_JIT_SWITCH() \
     do { \
@@ -974,7 +956,7 @@ _PyJit_LoopHasGap(const _PyJitUnit *unit, const _PyIRWord *words,
 /* The end of an outlined region (Tools/cases_generator/rop_cgen.py,
  * rejoin()) that goes on at the word's next word or its target: in the
  * frame's unit if its code has one, otherwise in this evaluator.  A
- * compiled copy that went to the region for a rare case so goes back to
+ * compiled word that went to the region for a rare case so goes back to
  * compiled code at once.  It counts as a rejoin (interp->ceval.jit_exits),
  * not as a hand-off. */
 #if defined(_PY_JIT_SUPPORTED) && !IR_OBSERVING

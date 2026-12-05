@@ -60,13 +60,19 @@ specialize_handler(_PyInstr *instr, int specialized_opcode, int handler)
         return;
     }
     _PyFbHeader *h = instr_fb(instr);
-    if (h != NULL && !is_shared_entry(h)) {
+    if (h != NULL) {
+        assert(!is_shared_entry(h));
         int to = _PySpec_TowardGeneric(instr, h, handler);
         if (to != handler) {
             // The entry is megamorphic and its counter unreachable
             set_opcode(instr, to);
             return;
         }
+        /* Update cooldown and record BEFORE set_opcode() so a forward
+         * FB_MONO -> FB_POLY transition updates h->state before
+         * _PyJit_MarkWordChanged() inspects h->state >= FB_POLY. */
+        set_counter(h, adaptive_counter_cooldown());
+        _PySpec_FbRecord(instr, h, handler);
     }
     if (!set_opcode(instr, handler)) {
         FAMILY_STAT_INC(_PyIR_HandlerFamily[handler], failure);
@@ -75,13 +81,6 @@ specialize_handler(_PyInstr *instr, int specialized_opcode, int handler)
         return;
     }
     FAMILY_STAT_INC(_PyIR_HandlerFamily[handler], success);
-    if (h == NULL) {
-        // RESUME specialises without an entry
-        return;
-    }
-    assert(!is_shared_entry(h));
-    set_counter(h, adaptive_counter_cooldown());
-    _PySpec_FbRecord(instr, h, handler);
 }
 
 static inline void
@@ -1148,14 +1147,6 @@ attr_classify(PyValueBorrow owner, _PyInstr *site, _PyFbAttr *fb,
         attr_restore_entry(fb, &before);
         return none;
     }
-    if (chosen->arm == ROP_HANDLER_GetAttr_Instance ||
-        chosen->arm == ROP_HANDLER_GetAttr_Shape ||
-        chosen->arm == ROP_HANDLER_AttrWrite_Instance)
-    {
-        fb_normalize_instance_poly(site, fb, chosen->arm);
-    }
-    // The first poly observation saves what the entry described before
-    _PySpec_FbRecord(site, (_PyFbHeader *)fb, chosen->arm);
     int kind = attr_case_of(chosen, family);
     bool admitted;
     switch (chosen->arm) {
@@ -1185,6 +1176,16 @@ attr_classify(PyValueBorrow owner, _PyInstr *site, _PyFbAttr *fb,
         attr_restore_entry(fb, &before);
         return none;
     }
+    if (chosen->arm == ROP_HANDLER_GetAttr_Instance ||
+        chosen->arm == ROP_HANDLER_GetAttr_Shape ||
+        chosen->arm == ROP_HANDLER_AttrWrite_Instance)
+    {
+        fb_normalize_instance_poly(site, fb, chosen->arm);
+    }
+    /* Record the admitted observation once here (before Poly*Ready checks and
+     * before _PyRop_Install() calls set_opcode()); _PyRop_Install() skips
+     * FB_ATTR so sites are never recorded twice. */
+    _PySpec_FbRecord(site, (_PyFbHeader *)fb, chosen->arm);
     return kind;
 }
 

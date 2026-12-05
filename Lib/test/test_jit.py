@@ -1842,6 +1842,34 @@ class TestCompilePolicy(JitTestCase):
         self.assertEqual(out.splitlines()[-1],
                          str([("GetAttr.PolyShape", "compiled")] * 3) + " 0 0")
 
+    def test_call_mono_to_poly_does_not_count_deopt(self):
+        # A call site moving from Call.Exact (FB_MONO) to Call.BoundExact
+        # records its second observation (FB_POLY) BEFORE set_opcode() notifies
+        # _PyJit_MarkWordChanged(), so the forward lattice transition does not
+        # falsely increment jit_deopts.
+        out = run("""
+            import _testinternalcapi as t
+            t.set_jit_warmup(4)
+            def plain(x):
+                return x + 1
+            class C:
+                def meth(self, x):
+                    return x + 2
+            bound = C().meth
+            def g(fn, n):
+                s = 0
+                for i in range(n):
+                    s += fn(i)
+                return s
+            for _ in range(8):
+                g(plain, 60)
+            for _ in range(8):
+                g(bound, 60)
+            u = t.jit_unit(g.__code__)
+            print(u["deopts"], u["invalid"])
+        """, "jit=on", env={"PYTHON_TRACE": "off"})
+        self.assertEqual(out.splitlines()[-1], "0 0")
+
     def test_recompiles_back_off(self):
         # A word that leaves its specialised arm makes the unit stale; the
         # code recompiles once it has earned another warm-up.  The first

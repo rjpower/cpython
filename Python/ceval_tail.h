@@ -73,6 +73,12 @@
     PyThreadState *tstate, _PyInterpreterFrame *frame, \
     _PyInstr *next_instr, _PyIRWord ir_word
 
+/* A call in place of a jump, which must not grow the C stack: a chain of
+ * deoptimisations or frame entries stays one C frame deep. */
+#ifndef Py_MUSTTAIL
+#  define Py_MUSTTAIL __attribute__((musttail))
+#endif
+
 typedef PyValue (Py_IR_TAIL_CC *_PyIRTailFn)(Py_IR_TAIL_PARAMS);
 
 /* The function of NAME in this compilation: ir_tail_NAME, or

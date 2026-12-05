@@ -1,10 +1,11 @@
 /* Private header shared exclusively among Python/trace_manager.c,
- * Python/trace_tree.c, and Python/trace_telemetry.c. */
+ * Python/trace_policy.c, Python/trace_tree.c, and Python/trace_telemetry.c. */
 #ifndef Py_TRACE_MANAGER_INTERNAL_H
 #define Py_TRACE_MANAGER_INTERNAL_H
 
 #include "Python.h"
 #include "pycore_interp.h"          // PyInterpreterState
+#include "pycore_jit_config.h"      // _PyJitConfig
 #include "pycore_trace.h"           // _PyTraceManager, _PyTrace, _PyTraceEntry
 
 #include <assert.h>
@@ -12,14 +13,6 @@
 #include <stdio.h>
 
 #ifdef _PY_JIT_SUPPORTED
-
-/* Per-cause abort rule in default mode (Python/trace_manager.c). */
-typedef struct {
-    uint8_t at_first;               // the first abort blacklists
-    uint8_t streak;                 // consecutive aborts of this cause that blacklist (0: none)
-} _PyTraceAbortRule;
-
-extern const _PyTraceAbortRule _PyTrace_AbortRules[_PyTrace_STATUS_COUNT];
 
 static inline _PyTraceManager *
 _PyTrace_ManagerOf(PyInterpreterState *interp)
@@ -51,28 +44,6 @@ _PyTrace_ArmedCount(const _PyTraceEntry *entry)
     Py_UNREACHABLE();
 }
 
-/* The warm-up of a retired or evicted loop's next recording: twice its last. */
-static inline int32_t
-_PyTrace_BackedOff(int32_t threshold)
-{
-    return threshold > INT32_MAX / 4 ? INT32_MAX / 2 : 2 * threshold;
-}
-
-static inline int
-_PyTrace_CodeBudgetExceeded(const _PyTraceManager *mgr)
-{
-    return (mgr->mode == _PyTRACE_ON || mgr->code_budget_explicit) &&
-           mgr->trace_code_bytes >= mgr->code_budget;
-}
-
-static inline int
-_PyTrace_CodeBudgetOver(const _PyTraceManager *mgr)
-{
-    return (mgr->mode == _PyTRACE_ON || mgr->code_budget_explicit) &&
-           mgr->code_budget > 0 &&
-           mgr->trace_code_bytes > mgr->code_budget;
-}
-
 static inline void
 _PyTrace_NoteCodeBytes(_PyTraceManager *mgr, size_t delta)
 {
@@ -95,14 +66,50 @@ _PyTrace_DrainDead(PyInterpreterState *interp)
     }
 }
 
-/* Tree & side-trace helpers (Python/trace_tree.c) */
+/* Single-owner trace policy (Python/trace_policy.c) */
+extern void _PyTracePolicy_Init(_PyTraceManager *mgr, const _PyJitConfig *cfg);
+extern int _PyTracePolicy_IsEnabled(const _PyTraceManager *mgr);
+extern uint16_t _PyTracePolicy_MaxSides(const _PyTraceManager *mgr);
+extern uint8_t _PyTracePolicy_MaxSideDepth(const _PyTraceManager *mgr);
+extern int32_t _PyTracePolicy_Backoff(int32_t threshold);
+extern int _PyTracePolicy_GlobalBudgetFull(const _PyTraceManager *mgr,
+                                           size_t pending_bytes);
+extern int _PyTracePolicy_TreeBudgetFull(const _PyTraceManager *mgr,
+                                         const _PyTrace *root,
+                                         size_t pending_bytes);
+extern int _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp,
+                                       _PyTraceManager *mgr,
+                                       _PyTraceEntry *entry);
+extern void _PyTracePolicy_OnPostInstallBudget(PyInterpreterState *interp,
+                                               _PyTraceManager *mgr,
+                                               const _PyTrace *exclude_root);
+extern void _PyTracePolicy_OnUnitRepublished(_PyTraceEntry *entry);
+extern void _PyTracePolicy_OnRootAbort(_PyTraceManager *mgr,
+                                       _PyTraceEntry *entry,
+                                       _PyTraceStatus cause,
+                                       _PyCodeExec *residual);
+extern void _PyTracePolicy_OnSideAbort(_PyTraceManager *mgr,
+                                       _PyTraceExitInfo *info,
+                                       _PyTraceStatus cause);
+extern void _PyTracePolicy_RecordUnlink(_PyTraceManager *mgr,
+                                        _PyTraceUnlink cause);
+extern void _PyTracePolicy_ArmExits(_PyTraceManager *mgr,
+                                    _PyCompiledTrace *trace);
+extern int _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
+                                           _PyCompiledTrace *trace,
+                                           uint32_t exit);
+extern int _PyTracePolicy_CheckSideGlobalBudget(PyInterpreterState *interp,
+                                                _PyTraceManager *mgr,
+                                                const _PyTrace *root,
+                                                _PyTraceExitInfo *info);
+extern int _PyTracePolicy_CanInstallSide(const _PyTraceManager *mgr,
+                                         const _PyTrace *root,
+                                         size_t side_bytes);
+
+/* Tree & side-trace metrics (Python/trace_tree.c) */
 extern size_t _PyTrace_OwnCodeBytes(const _PyCompiledTrace *ct);
-extern void _PyTrace_ArmExits(_PyTraceManager *mgr, _PyCompiledTrace *trace);
 extern uint64_t _PyTrace_TreeCompletedIterations(const _PyTrace *root);
-extern int _PyTrace_EvictForBudget(PyInterpreterState *interp,
-                                   _PyTraceManager *mgr,
-                                   const _PyTrace *exclude_root,
-                                   int allow_equal);
+extern uint64_t _PyTrace_TreeLinkedExits(const _PyTrace *root);
 
 /* Telemetry & summary helpers (Python/trace_telemetry.c) */
 extern void _PyTrace_RecordRetiredSummary(_PyTraceManager *mgr,

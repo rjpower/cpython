@@ -10,7 +10,7 @@
    residual (_PyTraceReduce_Retry()). */
 
 #include "Python.h"
-#include "pycore_code.h"          // ADAPTIVE_WARMUP_BACKOFF
+#include "pycore_feedback.h"      // _PySpec_FbTriedAdapting()
 #include "pycore_frame.h"
 #include "pycore_pystate.h"        // _PyInterpreterState_GET()
 #include "pycore_rop_bind.h"      // _PyRopBinding
@@ -403,12 +403,7 @@ generic_tried_adapting(compiler *c, const _PyTraceTpl *own)
         if (o->kind == _PyTRACE_TPLOPD_FB) {
             uint32_t k = (uint32_t)field_bits(w, o->offset, o->bits);
             const _PyFbHeader *fb = _PyIR_FbEntry(c->act.words, k);
-            if (fb == NULL || fb->kind == FB_COUNTER || fb->state == FB_MEGA) {
-                return 1;
-            }
-            uint16_t backoff =
-                FT_ATOMIC_LOAD_UINT16_RELAXED(fb->counter.value_and_backoff) & BACKOFF_MASK;
-            return backoff > ADAPTIVE_WARMUP_BACKOFF;
+            return _PySpec_FbTriedAdapting(fb);
         }
     }
     return 1;
@@ -849,7 +844,7 @@ _PyTraceReduce_PlanInit(residual_plan *plan)
 {
     PyInterpreterState *interp = _PyInterpreterState_GET();
     plan->nresidual = 0;
-    plan->retry = interp->ceval.trace == NULL || interp->ceval.trace->mode != _PyTRACE_ON;
+    plan->retry = _PyTracePolicy_AllowResidualRetry(interp);
 }
 
 /* Whether to compile again, with the call of entry refused_call residual */

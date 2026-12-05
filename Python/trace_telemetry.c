@@ -20,7 +20,7 @@ _PyJit_PerfMapEnabled(PyInterpreterState *interp)
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* Summary & observability (O9) */
+/* Summary & observability */
 
 #define TOP_TREES_LIMIT 15
 
@@ -172,6 +172,20 @@ _PyTrace_DumpSummary(FILE *out, const _PyTraceManager *mgr)
     if (any_aborts) {
         fprintf(out, "\n");
     }
+    int any_unlinks = 0;
+    for (int c = 0; c < _PyTRACE_UNLINK_COUNT; c++) {
+        if (mgr->unlinks_by_cause[c] != 0) {
+            if (!any_unlinks) {
+                fprintf(out, "unlinks:");
+                any_unlinks = 1;
+            }
+            fprintf(out, " %s=%" PRIu64,
+                    _PyTrace_UnlinkName(c), mgr->unlinks_by_cause[c]);
+        }
+    }
+    if (any_unlinks) {
+        fprintf(out, "\n");
+    }
     if (mgr->summary_retired != NULL) {
         const retired_summary_table *tbl = (const retired_summary_table *)mgr->summary_retired;
         for (size_t i = 0; i < tbl->n; i++) {
@@ -214,6 +228,30 @@ build_aborts_dict(const _PyTraceManager *mgr)
         Py_DECREF(cnt);
     }
     return aborts;
+}
+
+static PyObject *
+build_unlinks_dict(const _PyTraceManager *mgr)
+{
+    PyObject *unlinks = PyDict_New();
+    if (unlinks == NULL) {
+        return NULL;
+    }
+    for (int cause = 0; cause < _PyTRACE_UNLINK_COUNT; cause++) {
+        if (mgr->unlinks_by_cause[cause] == 0) {
+            continue;
+        }
+        PyObject *cnt = PyLong_FromUnsignedLongLong(mgr->unlinks_by_cause[cause]);
+        if (cnt == NULL ||
+            PyDict_SetValueString(unlinks, _PyTrace_UnlinkName(cause),
+                                  PyValue_FromObjectBorrow(cnt)) < 0) {
+            Py_XDECREF(cnt);
+            Py_DECREF(unlinks);
+            return NULL;
+        }
+        Py_DECREF(cnt);
+    }
+    return unlinks;
 }
 
 static PyObject *
@@ -272,14 +310,20 @@ _PyTrace_Summary(PyInterpreterState *interp)
     if (aborts == NULL) {
         return NULL;
     }
+    PyObject *unlinks = build_unlinks_dict(mgr);
+    if (unlinks == NULL) {
+        Py_DECREF(aborts);
+        return NULL;
+    }
     PyObject *top_list = build_top_trees_list(top, ntop);
     if (top_list == NULL) {
+        Py_DECREF(unlinks);
         Py_DECREF(aborts);
         return NULL;
     }
 
     return Py_BuildValue(
-        "{s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d,s:K,s:K,s:K,s:K,s:N,s:N}",
+        "{s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d,s:K,s:K,s:K,s:K,s:N,s:N,s:N}",
         "roots_compiled", (unsigned long long)mgr->roots_compiled,
         "sides_compiled", (unsigned long long)mgr->sides_compiled,
         "active_trees", (unsigned long long)active_trees,
@@ -295,6 +339,7 @@ _PyTrace_Summary(PyInterpreterState *interp)
         "sides_installed", (unsigned long long)mgr->sides_installed,
         "side_inlined", (unsigned long long)mgr->side_inlined,
         "aborts", aborts,
+        "unlinks", unlinks,
         "top_trees", top_list);
 }
 

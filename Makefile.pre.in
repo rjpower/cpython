@@ -506,6 +506,7 @@ PYTHON_OBJS=	\
 		Python/method_codegen.o \
 		Python/method_x64.o \
 		Python/trace_manager.o \
+		Python/trace_policy.o \
 		Python/trace_tree.o \
 		Python/trace_telemetry.o \
 		Python/jit_unwind.o \
@@ -2413,7 +2414,7 @@ Python/ceval.o Python/ceval_call.o Python/rop_externs_attr.o Python/rop_externs_
 
 Python/ceval_gil.o: $(srcdir)/Python/condvar.h
 Python/specialize.o Python/specialize_attr.o Python/specialize_call.o: $(srcdir)/Python/specialize_internal.h
-Python/trace_manager.o Python/trace_tree.o Python/trace_telemetry.o: $(srcdir)/Python/trace_manager_internal.h
+Python/trace_manager.o Python/trace_policy.o Python/trace_tree.o Python/trace_telemetry.o: $(srcdir)/Python/trace_manager_internal.h
 Python/jit.o Python/method_jit.o Python/method_codegen.o Python/method_x64.o Python/trace_exit.o Python/trace_x64.o: $(srcdir)/Python/ceval_tail.h
 
 Python/native_scope.o Objects/methodobject.o Modules/_testinternalcapi/native_scope.o: $(srcdir)/Include/internal/pycore_native_scope.h

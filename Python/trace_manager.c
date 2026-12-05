@@ -1,8 +1,9 @@
 /* The trace manager (Include/internal/pycore_trace.h): interpreter lifecycle,
  * backedge counter slab pool, O(1) entry hash table & per-code entry chains,
- * backedge jump patching, trace installation, unlinking, invalidation, and
- * reclamation.  Tree/side-trace policy lives in Python/trace_tree.c and
- * summary/observability lives in Python/trace_telemetry.c. */
+ * backedge OSR site patching, trace installation, unlinking, invalidation, and
+ * reclamation.  Policy lives in Python/trace_policy.c, tree/side-trace
+ * mechanics live in Python/trace_tree.c, and summary/observability lives in
+ * Python/trace_telemetry.c. */
 
 #include "Python.h"
 #include "trace_manager_internal.h"
@@ -34,21 +35,13 @@ PyStatus
 _PyTrace_InitInterpreter(PyInterpreterState *interp)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    _PyTraceMode mode = (cfg->jit == _PyJIT_OFF)
-                        ? _PyTRACE_OFF : (_PyTraceMode)cfg->trace_mode;
     _PyTraceManager *mgr = PyMem_RawCalloc(1, sizeof(*mgr));
     if (mgr == NULL) {
         return _PyStatus_NO_MEMORY();
     }
     _PyList_Init(&mgr->active_roots);
-    mgr->mode = mode;
-    mgr->t_loop = mode >= _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_LOOP;
-    mgr->t_side = mode >= _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_SIDE;
-    mgr->rng = 0x9E3779B9u;
-    mgr->perf_map = cfg->perf_map;
+    _PyTracePolicy_Init(mgr, cfg);
     mgr->dump_summary = (uint8_t)_PyJitLog_ChannelOn(interp, _PyJIT_LOG_TRACE_SUMMARY);
-    mgr->code_budget = cfg->trace_code_budget;
-    mgr->code_budget_explicit = cfg->trace_code_budget_explicit;
     interp->ceval.trace = mgr;
     return _PyStatus_OK();
 }
@@ -291,67 +284,13 @@ unlink_jump(_PyTraceEntry *entry)
     }
 }
 
-/* Abort penalty and per-cause blacklist rules */
-
-/* The threshold after an abort: doubled, plus up to half of the old one at
- * random (a xorshift with a fixed seed: runs repeat) */
-static int32_t
-penalised(_PyTraceManager *mgr, int32_t threshold)
-{
-    uint32_t x = mgr->rng;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    mgr->rng = x;
-    int64_t t = 2 * (int64_t)threshold + (int64_t)(x % ((uint32_t)threshold / 2 + 1));
-    return t > INT32_MAX / 2 ? INT32_MAX / 2 : (int32_t)t;
-}
-
-/* What an abort of each cause says about the loop in the default mode, in
- * one place.  Every abort counts toward _PyTRACE_MAX_ABORTS; a cause may
- * also be a streak (the aborts of that cause in a row, which any other cause
- * or a compile resets) or blacklist at the first.
- *
- * A call never aborts a recording: an exact call, a call of a callee that
- * the log's classification admits and a bound method of either are inlined,
- * and every other call is opaque (its callee runs unrecorded and the trace
- * calls it residually).  What remains repeats only when the loop's shape
- * does:
- * - generator: every attempt meets the generator frame again, and leaves
- *   the frames in the observing evaluator (nqueens: 22 aborts, 1.03 times
- *   the instructions of tracing off);
- * - return: the loop ends before its header is reached again (a loop of a
- *   few iterations), as it will on the next recording. */
-const _PyTraceAbortRule _PyTrace_AbortRules[_PyTrace_STATUS_COUNT] = {
-    [_PyTrace_ABORT_GENERATOR] = {.at_first = 1},
-    [_PyTrace_ABORT_RETURN] = {.streak = _PyTRACE_MAX_RETURN_ABORTS},
-};
+/* Recording abort delegation (policy in Python/trace_policy.c) */
 
 void
 _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
                _PyTraceStatus cause, _PyCodeExec *residual)
 {
-    _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
-    assert(entry->trace == NULL);
-    assert(cause > _PyTrace_CLOSED && cause < _PyTrace_STATUS_COUNT);
-    mgr->aborts[cause]++;
-    if (residual != NULL) {
-        residual->trace_flags |= _PyTRACE_F_RESIDUAL;
-    }
-    int on = mgr->mode == _PyTRACE_ON;
-    const _PyTraceAbortRule *rule = &_PyTrace_AbortRules[cause];
-    entry->aborts += on && rule->at_first ? _PyTRACE_MAX_ABORTS : 1;
-    entry->return_aborts = rule->streak ? entry->return_aborts + 1 : 0;
-    if (entry->aborts >= _PyTRACE_MAX_ABORTS ||
-        (on && rule->streak && entry->return_aborts >= rule->streak)) {
-        /* The jump is already the plain one: no trace was linked */
-        entry->state = _PyTRACE_BLACKLISTED;
-    }
-    else {
-        entry->threshold = penalised(mgr, entry->threshold);
-        entry->state = _PyTRACE_COUNTING;
-    }
-    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    _PyTracePolicy_OnRootAbort(_PyTrace_ManagerOf(interp), entry, cause, residual);
 }
 
 /* Installation and unlinking */
@@ -380,16 +319,14 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
     mgr->roots_compiled++;
     entry->tree++;
     entry->return_aborts = 0;
-    _PyTrace_ArmExits(mgr, (_PyCompiledTrace *)trace);
+    _PyTracePolicy_ArmExits(mgr, (_PyCompiledTrace *)trace);
     entry->trace = trace;
     entry->state = _PyTRACE_COMPILED;
     if (entry->site.jump != NULL) {
         link_trace(entry);
     }
     _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
-    if (_PyTrace_CodeBudgetOver(mgr)) {
-        _PyTrace_EvictForBudget(interp, mgr, trace, 1);
-    }
+    _PyTracePolicy_OnPostInstallBudget(interp, mgr, trace);
     return 0;
 }
 
@@ -410,13 +347,13 @@ unlink_tree(_PyTraceManager *mgr, _PyTrace *root)
     assert(mgr->trace_code_bytes >= root->tree_code_bytes);
     mgr->trace_code_bytes -= root->tree_code_bytes;
     root->tree_code_bytes = 0;
-    mgr->trees_unlinked++;
     _PyTrace *t = root;
     while (t != NULL) {
         _PyCompiledTrace *ct = (_PyCompiledTrace *)t;
         for (uint32_t e = 0; e < ct->nexits; e++) {
             _PyTraceTarget_UnlinkExit(ct, e);
             ct->exits[e].link = NULL;
+            ct->exits[e].side_state = _PyTRACE_SIDE_UNLINKED;
             ct->exits[e].side_count = 0;
         }
         t->tree = NULL;
@@ -437,10 +374,10 @@ void
 _PyTrace_Unlink(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTraceUnlink cause)
 {
     _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
-    (void)cause;
     if (entry->trace == NULL) {
         return;
     }
+    _PyTracePolicy_RecordUnlink(mgr, cause);
     unlink_jump(entry);
     unlink_tree(mgr, entry->trace);
     _PyTrace *trace = entry->trace;
@@ -468,15 +405,7 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
         case _PyTRACE_COUNTING: {
             _PyTrace_DrainDead(interp);
             _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
-            if (_PyTrace_CodeBudgetExceeded(mgr) &&
-                !_PyTrace_EvictForBudget(interp, mgr, NULL, 0)) {
-                if (mgr->code_budget == 0) {
-                    _PyTrace_Arm(entry, INT32_MAX);
-                }
-                else {
-                    entry->threshold = _PyTrace_BackedOff(entry->threshold);
-                    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
-                }
+            if (!_PyTracePolicy_CanAdmitRoot(interp, mgr, entry)) {
                 return _PyTRACE_RESUME;
             }
             /* A trace inlines the in-place calls that a PEP 523 hook
@@ -504,15 +433,29 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
     Py_UNREACHABLE();
 }
 
-/* The baseline's events and invalidation */
+/* Method-JIT unit transitions and invalidation */
 
 void
-_PyTrace_UnitPublished(PyInterpreterState *interp, _PyCodeExec *exec,
-                       const _PyTraceSite *sites, uint32_t nsites)
+_PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
+                        const _PyTraceSite *sites, uint32_t nsites)
 {
-    _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
+    _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr == NULL) {
+        return;
+    }
+    /* 1. Detach any previous unit's OSR sites from exec's trace entries. */
+    _PyTraceEntry *e;
+    _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {
+        assert(e->exec == exec);
+        e->site.slot = NULL;
+        e->site.jump = NULL;
+        e->site.gate = NULL;
+        e->site.trampoline = NULL;
+        e->linked = 0;
+    }
+    /* 2. Bind each OSR site of the newly published unit. */
     for (uint32_t i = 0; i < nsites; i++) {
-        if (mgr->mode == _PyTRACE_OFF) {
+        if (!_PyTracePolicy_IsEnabled(mgr)) {
             /* Slots stay armed at their largest count; no entry */
             sites[i].slot->count = INT32_MAX;
             continue;
@@ -527,14 +470,7 @@ _PyTrace_UnitPublished(PyInterpreterState *interp, _PyCodeExec *exec,
             }
         }
         assert(!entry->linked);
-        if (entry->state == _PyTRACE_BLACKLISTED &&
-            entry->return_aborts >= _PyTRACE_MAX_RETURN_ABORTS &&
-            entry->aborts < _PyTRACE_MAX_ABORTS) {
-            /* The code was re-specialised: its calls and returns may differ */
-            entry->state = _PyTRACE_COUNTING;
-            entry->return_aborts = 0;
-            entry->aborts = 0;
-        }
+        _PyTracePolicy_OnUnitRepublished(entry);
         entry->site = sites[i];
         (void)_PyJitTarget_SaveOsrSite(sites[i].jump, sites[i].gate,
                                        &entry->saved_osr);
@@ -543,36 +479,7 @@ _PyTrace_UnitPublished(PyInterpreterState *interp, _PyCodeExec *exec,
         }
         _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
     }
-}
-
-/* The unit that exec's copies belong to is superseded: the copies are not
- * patched again, and the next unit binds the entries */
-void
-_PyTrace_UnitSuperseded(PyInterpreterState *interp, _PyCodeExec *exec)
-{
-    if (interp->ceval.trace == NULL) {
-        return;
-    }
-    _PyTraceEntry *e;
-    _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {
-        assert(e->exec == exec);
-        e->site.slot = NULL;
-        e->site.jump = NULL;
-        e->site.gate = NULL;
-        e->site.trampoline = NULL;
-        e->linked = 0;
-    }
-}
-
-void
-_PyTrace_UnitBound(PyInterpreterState *interp, _PyCodeExec *exec)
-{
-    if (interp->ceval.trace == NULL) {
-        return;
-    }
-    /* After the next unit bound its backedges: a trace whose backedge the
-     * unit no longer has as a counted copy is withdrawn */
-    _PyTraceEntry *e;
+    /* 3. Withdraw any trace whose backedge no longer has a site in the new unit. */
     _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {
         assert(e->exec == exec);
         if (e->trace != NULL && e->site.jump == NULL) {
@@ -631,7 +538,7 @@ _PyTrace_CodeObserved(PyInterpreterState *interp, _PyCodeExec *exec)
     _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {
         assert(e->exec == exec);
         if (e->trace != NULL) {
-            _PyTrace_Unlink(interp, e, _PyTRACE_UNLINK_INLINED_OBSERVED);
+            _PyTrace_Unlink(interp, e, _PyTRACE_UNLINK_ROOT_OBSERVED);
         }
     }
     unlink_inlined_users(interp, mgr, exec->words, _PyTRACE_UNLINK_INLINED_OBSERVED);
@@ -720,7 +627,6 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
     _PyTrace_FreeRetiredSummary(mgr);
     slabs_free_all(mgr);
     PyMem_RawFree(mgr);
-    interp->ceval.trace = NULL;
 }
 
 #else  // !_PY_JIT_SUPPORTED

@@ -16,7 +16,7 @@
 #include "pycore_method_jit.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Resume_Warm, _PyRop_Arms
-#include "pycore_trace.h"           // _PyTrace_UnitPublished()
+#include "pycore_trace.h"           // _PyTrace_UnitTransition()
 #include "pycore_trace_target.h"    // _PyJitTarget_IsEntryDiverted()
 
 PyStatus
@@ -215,20 +215,31 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
     uint32_t i = (uint32_t)(instr - exec->words);
     _PyJitUnit *unit = exec->jit_unit;
     /* No arm is 0: a word not lowered into the unit has nothing to divert */
+    int old = unit != NULL ? unit->arms[i] : 0;
+    int old_specialized = old != 0 && _PyJit_GenericOf(old) != old;
     int diverted = 0;
     int diverted_gate = 1;
-    if (unit != NULL && unit->arms[i] != 0 && unit->arms[i] != IR_HANDLER(*instr)) {
+    if (old != 0 && old != IR_HANDLER(*instr)) {
         diverted = 1;
         diverted_gate = _PyMethodJit_DivertWord(unit, i);
     }
-    if (unit == NULL || (unit->invalid & _PyJIT_STALE)) {
+    if (unit == NULL) {
         return;
     }
     /* If a lowered word changed without an internal body gate, unpublish and
-     * mark stale unconditionally so the stale arm can never stay live. */
+     * mark stale unconditionally.  When the changed word was a specialized arm
+     * (whose feedback layout may have been overwritten), forbid compile-cap
+     * reprieve so the stale specialized arm can never run again; a generic arm
+     * reads no specialized feedback fields and stays sound if reprieved. */
     if (diverted && !diverted_gate) {
+        if (old_specialized) {
+            unit->stale_nongated = 1;
+        }
         exec->jit_heat = 0;
         mark_stale(unit);
+        return;
+    }
+    if (unit->invalid & _PyJIT_STALE) {
         return;
     }
     if (!compiles_left(exec)) {
@@ -237,8 +248,7 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
     /* A word that the unit compiled as its family's generic arm has new
      * feedback; one that leaves a specialised arm deoptimises, which only
      * jit_max_deopts recompiles answer */
-    int old = unit->arms[i];
-    int deopt = old != 0 && _PyJit_GenericOf(old) != old && !forward;
+    int deopt = old_specialized && !forward;
     if (deopt &&
         exec->jit_deopts >= _PyInterpreterState_GET()->ceval.jit_config.jit_max_deopts) {
         return;
@@ -334,11 +344,8 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
         _PyMethodJit_Compile(code, exec, unit, &frame_offset);
     if (status != _PyMJ_COMPILE_OK) {
         if (status == _PyMJ_COMPILE_UNCOMPILABLE) {
-            /* Out of code memory or uncompilable: do not try this code again */
-            exec->jit_compiles++;
-            interp->ceval.jit_compiled_codes += exec->jit_compiles == 1;
-            interp->ceval.jit_compiles++;
-            interp->ceval.jit_compiled_words += nwords;
+            /* Out of code memory or uncompilable: do not try this code again
+             * and do not inflate compile counters for a failed compile. */
             never_again(exec);
         }
         else {
@@ -368,15 +375,9 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     _PyJitUnit *old = exec->jit_unit;
     exec->jit_unit = unit;
     publish(exec, unit);
-    /* The trace manager binds the new sites, and a trace linked at the
-     * old unit's site moves to the new unit's */
-    if (old != NULL) {
-        _PyTrace_UnitSuperseded(interp, exec);
-    }
-    _PyTrace_UnitPublished(interp, exec, unit->sites, unit->nsites);
-    if (old != NULL) {
-        _PyTrace_UnitBound(interp, exec);
-    }
+    /* Atomically transition trace OSR bindings from any previous unit to the
+     * newly published unit, re-linking live traces and unlinking vanished sites. */
+    _PyTrace_UnitTransition(interp, exec, unit->sites, unit->nsites);
     /* The unit's name for gdb and for the perf map */
     char name[512];
     _PyJitLog_FormatCodeSymbol(name, sizeof(name), "py::jit", code, 0, 0);
@@ -404,7 +405,8 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
          * it off. */
         return NULL;
     }
-    if (unit != NULL && unit->invalid == _PyJIT_STALE && !compiles_left(exec)) {
+    if (unit != NULL && unit->invalid == _PyJIT_STALE &&
+        !unit->stale_nongated && !compiles_left(exec)) {
         unit->invalid = 0;
         publish(exec, unit);
         return unit;
@@ -417,6 +419,38 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
     exec->jit_heat = 0;
     PyCodeObject *code = _PyFrame_GetCode(frame);
     return compile(code, exec, frame);
+}
+
+static int
+loop_has_gap(const _PyJitUnit *unit, const _PyIRWord *words,
+             uint32_t target, uint32_t backedge)
+{
+    for (uint32_t i = target; i < backedge; i += _PyIR_WordLength(words[i])) {
+        if (unit->arms[i] == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+_PyJitUnit *
+_PyJit_WarmBackedge(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    _PyInstr *this_instr, _PyInstr *next_instr,
+                    _PyInstr **resume_at)
+{
+    _PyCodeExec *exec = _PyFrame_Exec(frame);
+    _PyJitUnit *unit = exec->jit_unit;
+    if (unit != NULL && unit->invalid == 0 && exec->jit_entries != NULL) {
+        uint32_t this_w = (uint32_t)(this_instr - frame->ir_words);
+        uint32_t next_w = (uint32_t)(next_instr - frame->ir_words);
+        if (unit->arms[this_w] == ROP_HANDLER_Jump_Warm &&
+            loop_has_gap(unit, frame->ir_words, next_w, this_w)) {
+            *resume_at = this_instr;
+            return unit;
+        }
+    }
+    *resume_at = next_instr;
+    return _PyJit_Event(tstate, frame);
 }
 
 _PyJitUnit *

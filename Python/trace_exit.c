@@ -319,18 +319,11 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     const void *link = link_step(info);
     if (link != NULL) {
-        /* Fast-linked exits bypass _PyTrace_Exit() altogether and do not
-         * charge thrash.  Slow-linked exits (info->fast_link.start == NULL,
-         * e.g. virtual-frame or release exits) pay the full 32-register save
-         * and C transition on every hit, so count them toward thrash
-         * accounting in default mode. */
+        /* Linked exits stay in compiled trace code (into a side trace or back
+         * to the root) and do not charge thrash — including virtual-frame
+         * inlined side traces (e.g. richards' schedule() -> isTaskHoldingOrWaiting()),
+         * whose code growth is governed by per-tree/global side and byte budgets. */
         mgr->exits_linked++;
-        if (info->fast_link.start == NULL &&
-            mgr->mode == _PyTRACE_ON && trace->base.tree != NULL) {
-            if (_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree)) {
-                return resume_at(tstate, frame, info->word, state);
-            }
-        }
         state->out_frame = frames[0];
         return link;
     }

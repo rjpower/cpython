@@ -696,7 +696,9 @@ logged_pytype(compiler *c, _PyTraceRef r)
     if (is_const(c, r) && c->ir->ins[r].rep == _PyTRACE_REP_WORD) {
         uint64_t bits = (uint64_t)const_value(c, r);
         if (bits != 0) {
-            return PyValue_TYPE((PyValue){bits});
+            PyValue cv;
+            memcpy(&cv, &bits, sizeof(cv));
+            return PyValue_TYPE(cv);
         }
     }
     return NULL;

@@ -504,15 +504,15 @@ arm_exits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
     int32_t t_side = mgr->mode == _PyTRACE_OFF ? 0 : mgr->t_side;
     int default_t_side = (mgr->mode == _PyTRACE_ON && t_side == _PyTRACE_T_SIDE);
     if (default_t_side && trace->base.depth > 0) {
-        int shift = trace->base.depth > 4 ? 4 : trace->base.depth;
-        t_side = t_side <= (INT32_MAX >> shift) ? (t_side << shift) : INT32_MAX;
+        int mult = 1 + (trace->base.depth > 4 ? 4 : trace->base.depth);
+        t_side = t_side <= (INT32_MAX / mult) ? (t_side * mult) : INT32_MAX;
     }
     uint8_t max_depth = max_side_depth_of(mgr);
     for (uint32_t e = 0; e < trace->nexits; e++) {
         _PyTraceExitInfo *info = &trace->exits[e];
         int32_t thresh = t_side;
         if (default_t_side && info->peeled_dup) {
-            thresh = thresh <= (INT32_MAX / 4) ? thresh * 4 : INT32_MAX;
+            thresh = thresh <= (INT32_MAX / 2) ? thresh * 2 : INT32_MAX;
         }
         info->side_threshold = thresh;
         int skip = info->kind == _PyTRACE_SNAP_RAISE ||
@@ -867,6 +867,12 @@ _PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint3
     note_code_bytes(mgr, added);
     mgr->sides_compiled++;
     mgr->sides_installed++;
+    /* Installing a side trace changes the tree's exit profile; reset the
+     * thrash window so warmup exits spent growing a polymorphic tree do not
+     * retire it before its hot arms finish linking. */
+    _PyCompiledTrace *ct_root = (_PyCompiledTrace *)root;
+    ct_root->window_exits = 0;
+    ct_root->seen_iters = tree_completed_iterations(root);
 }
 
 /* The evaluator's decision (_PyEval_JitTraceHot(), Python/ceval_evaluator.h) */

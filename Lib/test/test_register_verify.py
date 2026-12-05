@@ -2623,6 +2623,7 @@ class PilotTests(unittest.TestCase):
         truth_slot = at("truth.rop", "cf.Raise py.Truth.Failed, %saved", 3)
         truth_generic = at("truth.rop", "cf.Raise py.Truth.Failed, %saved", 3, last=True)
         branch_slot = at("truth.rop", "cf.Raise py.BranchTruth.Failed, %saved", 3)
+        branch_keep_slot = at("truth.rop", "cf.Raise py.BranchTruth.Failed, %saved", 3, index=-3)
         # The last is the observed wrapper's, which has no arm of its own to
         # adapt: the generic arm's is the one before it
         branch_generic = at("truth.rop", "cf.Raise py.BranchTruth.Failed, %saved", 3, index=-2)
@@ -2730,6 +2731,8 @@ class PilotTests(unittest.TestCase):
               f"{branch_slot}: BranchTruth.Slot_BRANCH_IF_TRUE: points: raise at "
               "BranchTruth.Failed: BranchTruth.Failed lists value in spent, but value is "
               "intact",
+              f"{branch_keep_slot}: BranchTruth.KeepSlot: points: raise at BranchTruth.Failed: "
+              "BranchTruth.Failed lists value in spent, but value is intact",
               f"{branch_generic}: BranchTruth.Generic: points: raise at BranchTruth.Failed: "
               "BranchTruth.Failed lists value in spent, but value is intact",
               f"{branch_observed}: BranchTruth.Observed: points: raise at BranchTruth.Failed: "

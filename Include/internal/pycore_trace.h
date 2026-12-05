@@ -81,7 +81,7 @@ typedef enum {
 /* Global and per-tree trace machine-code byte budgets (default mode;
  * PYTHON_TRACE_CODE_BUDGET overrides the global budget in any mode). */
 #define _PyTRACE_CODE_BUDGET         (2 * 1024 * 1024)
-#define _PyTRACE_TREE_CODE_BUDGET    (64 * 1024)
+#define _PyTRACE_TREE_CODE_BUDGET    (128 * 1024)
 /* Exits of a tree to the interpreter/copy between two looks at its
  * iterations, and the passes of the root's header that each such exit must
  * have earned over the window: a tree below that ratio costs more in exits

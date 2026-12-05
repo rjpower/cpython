@@ -786,7 +786,7 @@ rule_jump(_PyRegTr *t, const _PyRegOp *src)
 {
     int interrupt = src->opcode == JUMP_BACKWARD ? ROP_SELECT_INTERRUPTIBLE
                                                  : ROP_SELECT_UNINTERRUPTED;
-    int jit = _PyInterpreterState_GET()->ceval.jit != _PyJIT_OFF
+    int jit = _PyInterpreterState_GET()->ceval.jit_config.jit != _PyJIT_OFF
                   ? ROP_SELECT_JIT_ON : ROP_SELECT_JIT_OFF;
     int cfg_op = _PyRop_SelectJump(interrupt, jit);
     assert(cfg_op >= 0);
@@ -803,7 +803,7 @@ rule_jump(_PyRegTr *t, const _PyRegOp *src)
 static int
 rule_resume(_PyRegTr *t, const _PyRegOp *src)
 {
-    int jit = _PyInterpreterState_GET()->ceval.jit != _PyJIT_OFF
+    int jit = _PyInterpreterState_GET()->ceval.jit_config.jit != _PyJIT_OFF
                   ? ROP_SELECT_JIT_ON : ROP_SELECT_JIT_OFF;
     int cfg_op = _PyRop_SelectResume(jit);
     assert(cfg_op >= 0);

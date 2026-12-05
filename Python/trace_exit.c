@@ -456,7 +456,7 @@ _PyTrace_TestEnter(Py_IR_TAIL_PARAMS)
         Py_FatalError("trace test entry: the patched jump cannot be restored");
     }
     armed.entered = 1;
-    if (tstate->interp->ceval.jit == 0) {
+    if (tstate->interp->ceval.jit_config.jit == 0) {
         /* JIT off: the exits go to the evaluator */
         _PyJit_Retire((_PyCodeExec *)frame->ir_words - 1);
     }

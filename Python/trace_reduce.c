@@ -766,6 +766,49 @@ _PyTraceReduce_CalleeStart(compiler *c)
  * else (the generator holds its declaration to that): no write to the site's
  * feedback, no adaptation, no lowering, no Python.  Assert builds check the
  * site's entry is untouched. */
+#ifndef NDEBUG
+typedef struct {
+    _PyFbCall site;
+    const _PyFbCall *kept;
+    int has_entry;
+} fb_call_snapshot;
+
+static inline fb_call_snapshot
+fb_call_snapshot_take(const _PyInterpreterFrame *frame, const _PyInstr *word)
+{
+    fb_call_snapshot snap;
+    snap.kept = (const _PyFbCall *)_PyIR_FbEntry(frame->ir_words, IR_D(word[0]));
+    snap.has_entry = (const _PyFbHeader *)snap.kept !=
+                     _PyIR_FbEntry(frame->ir_words, IR_FB_SHARED);
+    if (snap.has_entry) {
+        memcpy(&snap.site, snap.kept, sizeof(snap.site));
+    }
+    return snap;
+}
+
+static inline void
+fb_call_assert_unchanged(const fb_call_snapshot *snap)
+{
+    assert(!snap->has_entry || memcmp(&snap->site, snap->kept, sizeof(snap->site)) == 0);
+}
+#else
+typedef struct {
+    int _unused;
+} fb_call_snapshot;
+
+static inline fb_call_snapshot
+fb_call_snapshot_take(const _PyInterpreterFrame *Py_UNUSED(frame),
+                      const _PyInstr *Py_UNUSED(word))
+{
+    return (fb_call_snapshot){0};
+}
+
+static inline void
+fb_call_assert_unchanged(const fb_call_snapshot *Py_UNUSED(snap))
+{
+}
+#endif
+
 uint16_t
 _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame, const _PyInstr *word,
                         _PyFbCall *entry)
@@ -784,19 +827,10 @@ _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame, const _PyInstr *wor
     }
     typedef int (*classify_fn)(_PyInstr *, _PyFbCall *, PyValueBorrow, const _PyIRWord *);
     classify_fn classify = (classify_fn)first->classify;
-#ifndef NDEBUG
-    _PyFbCall site;
-    const _PyFbCall *kept = (const _PyFbCall *)_PyIR_FbEntry(frame->ir_words, IR_D(word[0]));
-    int has_entry = (const _PyFbHeader *)kept != _PyIR_FbEntry(frame->ir_words, IR_FB_SHARED);
-    if (has_entry) {
-        memcpy(&site, kept, sizeof(site));
-    }
-#endif
+    fb_call_snapshot snap = fb_call_snapshot_take(frame, word);
     PyValue fn = frame->slots[IR_B(word[0])];
     int k = classify((_PyInstr *)word, entry, PyValue_Borrow(fn), word);
-#ifndef NDEBUG
-    assert(!has_entry || memcmp(&site, kept, sizeof(site)) == 0);
-#endif
+    fb_call_assert_unchanged(&snap);
     for (int i = 0; i < _PyTRACE_TPL_NLOGGED; i++) {
         if (_PyTrace_TplLogged[i].generic == arm && _PyTrace_TplLogged[i].case_index == k) {
             return _PyTrace_TplLogged[i].handler;

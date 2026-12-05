@@ -748,10 +748,6 @@ extern size_t _PyCode_ExecSizeOf(PyCodeObject *co);
  * IR_MAX_FORWARD.  Tests lower it to relax every loop compiled after. */
 PyAPI_DATA(int) _PyIR_MaxForward;
 
-/* The slot limit of the register allocator, IR_MAX_SLOTS.  Tests lower it to
- * reach the "too many temporaries" SyntaxError for code compiled after. */
-PyAPI_DATA(int) _PyIR_MaxSlots;
-
 /* Decoding the words of a code object (its IR), by word index.  These
  * read the code object only, never its executing copy, whose handler ids
  * specialisation rewrites and whose slot-class flags the copy derives, but

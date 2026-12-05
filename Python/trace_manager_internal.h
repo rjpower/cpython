@@ -11,10 +11,6 @@
 #include <limits.h>
 #include <stdio.h>
 
-/* Read -X jit_perf_map / PYTHON_JIT_PERF_MAP / -X perf from config
- * (Python/trace_telemetry.c). */
-extern int _PyTrace_ReadPerfMapEnabled(const PyConfig *config);
-
 #ifdef _PY_JIT_SUPPORTED
 
 /* Per-cause abort rule in default mode (Python/trace_manager.c). */

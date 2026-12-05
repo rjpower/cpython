@@ -5,45 +5,17 @@
 #include "Python.h"
 #include "trace_manager_internal.h"
 #include "pycore_dict.h"            // PyDict_SetValueString()
-#include "pycore_initconfig.h"      // _Py_get_xoption(), _Py_GetEnv()
 
 #include <inttypes.h>
 #include <string.h>
-#include <wchar.h>
 
-/* Perf map configuration (-X perf / -X jit_perf_map / PYTHON_JIT_PERF_MAP) */
-
-int
-_PyTrace_ReadPerfMapEnabled(const PyConfig *config)
-{
-    if (config->perf_profiling == 1) {
-        return 1;
-    }
-    const wchar_t *opt = _Py_get_xoption(&config->xoptions, L"jit_perf_map");
-    if (opt != NULL) {
-        const wchar_t *sep = wcschr(opt, L'=');
-        if (sep == NULL || wcscmp(sep + 1, L"0") != 0) {
-            return 1;
-        }
-        return 0;
-    }
-    const char *env = _Py_GetEnv(config->use_environment, "PYTHON_JIT_PERF_MAP");
-    if (env != NULL && env[0] != '\0' && strcmp(env, "0") != 0) {
-        return 1;
-    }
-    return 0;
-}
+/* Perf map configuration (-X perf / -X jit_perf_map / PYTHON_JIT_PERF_MAP),
+ * parsed once in Python/jit_config.c. */
 
 int
 _PyJit_PerfMapEnabled(PyInterpreterState *interp)
 {
-    if (interp == NULL) {
-        return 0;
-    }
-    if (interp->ceval.trace != NULL) {
-        return interp->ceval.trace->perf_map;
-    }
-    return _PyTrace_ReadPerfMapEnabled(&interp->config);
+    return interp != NULL ? interp->ceval.jit_config.perf_map : 0;
 }
 
 #ifdef _PY_JIT_SUPPORTED

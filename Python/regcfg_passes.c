@@ -10,9 +10,11 @@
 
 #include "Python.h"
 
+#include "pycore_interp.h"
 #include "pycore_ir.h"
 #include "pycore_opcode_metadata.h"
 #include "pycore_opcode_utils.h"
+#include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_tuple.h"           // PyTuple_GET_VALUE()
 #include "pycore_rop_metadata.h"    // ROP_OP_Call_Generic
 #include "pycore_value.h"           // PyValue_FromInlineInt()
@@ -144,19 +146,21 @@ reads_count(const _PyRegCfg *cfg, const _PyRegOp *op, int v)
     return n;
 }
 
-static int keep_across_code = 0;
-
 int
 _PyRegPass_SetKeepAcrossCode(int keep)
 {
-    int old = keep_across_code;
-    keep_across_code = keep;
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    int old = interp->ceval.jit_config.regcfg_keep_across_code;
+    interp->ceval.jit_config.regcfg_keep_across_code = keep;
     return old;
 }
 
 int
 _PyRegPass_CopyProp(_PyRegCfg *cfg)
 {
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    int keep_across_code = interp != NULL
+                           ? interp->ceval.jit_config.regcfg_keep_across_code : 0;
     pending_load *pend = PyMem_Malloc(Py_MAX(cfg->nops, 1) * sizeof(pending_load));
     if (pend == NULL) {
         PyErr_NoMemory();

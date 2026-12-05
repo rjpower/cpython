@@ -27,6 +27,7 @@
 #include "Python.h"
 #include "pycore_bitutils.h"         // _Py_popcount32()
 #include "pycore_code.h"
+#include "pycore_jit_log.h"
 #include "pycore_jit_memory.h"
 #include "pycore_jit_unwind.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
@@ -1074,8 +1075,8 @@ free_base(_PyTrace *base)
 static void
 trace_name(char *name, size_t size, const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
 {
-    PyOS_snprintf(name, size, "py::trace:kernel");
     if (root == NULL) {
+        PyOS_snprintf(name, size, "py::trace:kernel");
         return;
     }
     int has_loop = 0, has_link = 0;
@@ -1089,22 +1090,10 @@ trace_name(char *name, size_t size, const _PyTraceIR *ir, PyCodeObject *root, ui
             has_link = 1;
         }
     }
-    PyObject *exc = PyErr_GetRaisedException();
-    const char *qualname = PyUnicode_AsUTF8(root->co_qualname);
-    const char *filename = PyUnicode_AsUTF8(root->co_filename);
-    if (qualname != NULL && filename != NULL) {
-        if (has_loop) {
-            PyOS_snprintf(name, size, "py::trace:root:%s:%s:%u", qualname, filename, anchor);
-        }
-        else if (has_link) {
-            PyOS_snprintf(name, size, "py::trace:side:%s:%s:%u", qualname, filename, anchor);
-        }
-        else {
-            PyOS_snprintf(name, size, "py::trace:%s:%s:%u", qualname, filename, anchor);
-        }
-    }
-    PyErr_Clear();
-    PyErr_SetRaisedException(exc);
+    const char *prefix = has_loop ? "py::trace:root"
+                         : has_link ? "py::trace:side"
+                         : "py::trace";
+    _PyJitLog_FormatCodeSymbol(name, size, prefix, root, 1, anchor);
 }
 
 /* Place the code and its frame in code memory, and resolve the jumps */
@@ -1178,7 +1167,8 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     trace_name(name, sizeof(name), ir, root, anchor);
     size_t name_size = strlen(name) + 1;
     uint32_t n = ir->nins;
-    uint8_t stress = ir->kernel ? _PyTRACE_OFF : (uint8_t)_PyTrace_RequestedMode();
+    uint8_t stress = (ir->kernel || interp == NULL)
+                     ? _PyTRACE_OFF : interp->ceval.jit_config.trace_mode;
     _PyTraceCodegen c = {.ir = ir, .kernel = ir->kernel, .stress = stress, .msg = msg,
                          .msg_size = sizeof(msg), .loop = UINT32_MAX,
                          .fused_value = _PyTRACE_NO_REF, .fuse_want = _PyTRACE_NO_REF,

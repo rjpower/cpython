@@ -2706,8 +2706,9 @@ set_ir_max_slots(PyObject *self, PyObject *arg)
         PyErr_SetString(PyExc_ValueError, "limit out of range");
         return NULL;
     }
-    int old = _PyIR_MaxSlots;
-    _PyIR_MaxSlots = value;
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    int old = interp->ceval.jit_config.regcfg_max_slots;
+    interp->ceval.jit_config.regcfg_max_slots = value;
     return PyLong_FromLong(old);
 }
 
@@ -5943,7 +5944,7 @@ set_jit_warmup(PyObject *self, PyObject *arg)
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
     uint32_t previous = interp->ceval.jit_warmup;
-    interp->ceval.jit_warmup_base = (uint32_t)n;
+    interp->ceval.jit_config.jit_warmup_base = (uint32_t)n;
     interp->ceval.jit_warmup = (uint32_t)n;
     return PyLong_FromUnsignedLong(previous);
 }

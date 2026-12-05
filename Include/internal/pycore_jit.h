@@ -162,8 +162,9 @@ typedef struct _PyJitUnit {
     struct _PyJitUnit *older;       // the next unit on the dead list
 } _PyJitUnit;
 
-/* Read -X jit and PYTHON_JIT into interp->ceval.jit.  An unknown value is
- * an error; a mode other than off on a process whose code memory cannot be
+/* Initialize interp->ceval.jit_config and method-JIT warm-up state from -X
+ * options and environment variables (Python/jit_config.c).  An unknown value
+ * is an error; a mode other than off on a process whose code memory cannot be
  * reserved leaves the JIT off. */
 extern PyStatus _PyJit_InitInterpreter(PyInterpreterState *interp);
 

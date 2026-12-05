@@ -534,7 +534,7 @@ new_op(_PyRegTr *t, const _PyRegOp *src, int nuses, int ndefs,
 
 #ifndef NDEBUG
 /* Whether identity v is at a stack position in [lo, hi) */
-static int
+static inline int
 on_stack(const _PyRegTr *t, int lo, int hi, int v)
 {
     for (int k = lo; k < hi; k++) {
@@ -543,6 +543,63 @@ on_stack(const _PyRegTr *t, int lo, int hi, int v)
         }
     }
     return 0;
+}
+
+static inline void
+regtr_assert_uses_live(const _PyRegTr *t, const int *uses, int nuses)
+{
+    for (int k = 0; k < nuses; k++) {
+        assert(!on_stack(t, t->sp, Py_MIN(t->src_sp, t->astack), uses[k]) ||
+               on_stack(t, 0, t->sp, uses[k]));
+    }
+}
+
+typedef struct {
+    int operands[2];
+    int n;
+} regtr_edge_operands;
+
+static inline regtr_edge_operands
+regtr_edge_operands_save(const _PyRegTr *t, int below)
+{
+    regtr_edge_operands snap;
+    snap.n = t->sp - below;
+    assert(snap.n <= 2);
+    for (int j = 0; j < snap.n; j++) {
+        snap.operands[j] = t->stack[below + j];
+    }
+    return snap;
+}
+
+static inline void
+regtr_edge_operands_assert(const _PyRegTr *t, int below,
+                           const regtr_edge_operands *snap)
+{
+    for (int j = 0; j < snap->n; j++) {
+        assert(t->stack[below + j] == snap->operands[j]);
+    }
+}
+#else
+static inline void
+regtr_assert_uses_live(const _PyRegTr *Py_UNUSED(t),
+                       const int *Py_UNUSED(uses), int Py_UNUSED(nuses))
+{
+}
+
+typedef struct {
+    int _unused;
+} regtr_edge_operands;
+
+static inline regtr_edge_operands
+regtr_edge_operands_save(const _PyRegTr *Py_UNUSED(t), int Py_UNUSED(below))
+{
+    return (regtr_edge_operands){0};
+}
+
+static inline void
+regtr_edge_operands_assert(const _PyRegTr *Py_UNUSED(t), int Py_UNUSED(below),
+                           const regtr_edge_operands *Py_UNUSED(snap))
+{
 }
 #endif
 
@@ -572,12 +629,7 @@ _PyRegTr_EmitTaking(_PyRegTr *t, const _PyRegOp *src, int opcode,
                     int ndefs, _PyRegOp **result)
 {
     _PyRegCfg *cfg = t->cfg;
-#ifndef NDEBUG
-    for (int k = 0; k < nuses; k++) {
-        assert(!on_stack(t, t->sp, Py_MIN(t->src_sp, t->astack), uses[k]) ||
-               on_stack(t, 0, t->sp, uses[k]));
-    }
-#endif
+    regtr_assert_uses_live(t, uses, nuses);
     // An op that may raise carries its handler's recipe
     t->nrec = 0;
     if (src->except >= 0) {
@@ -990,21 +1042,10 @@ hoist_edge(_PyRegTr *t, const _PyRegOp *cmp, const _PyRegOp *branch,
             }
         }
     }
-#ifndef NDEBUG
-    int operands[2];
-    int n = t->sp - below;
-    assert(n <= 2);
-    for (int j = 0; j < n; j++) {
-        operands[j] = t->stack[below + j];
-    }
-#endif
+    regtr_edge_operands snap = regtr_edge_operands_save(t, below);
     mark_maybe(t, below + 1);
     RETURN_IF_ERROR(bind_edge(t, below, branch));
-#ifndef NDEBUG
-    for (int j = 0; j < n; j++) {
-        assert(t->stack[below + j] == operands[j]);
-    }
-#endif
+    regtr_edge_operands_assert(t, below, &snap);
     *stood = 1;
     return SUCCESS;
 }

@@ -4502,7 +4502,7 @@ static int
 _jit_is_enabled_impl(PyObject *module)
 /*[clinic end generated code: output=55865f8de993fe42 input=0524151e857f4f3a]*/
 {
-    return _PyInterpreterState_GET()->ceval.jit != _PyJIT_OFF;
+    return _PyInterpreterState_GET()->ceval.jit_config.jit != _PyJIT_OFF;
 }
 
 /*[clinic input]

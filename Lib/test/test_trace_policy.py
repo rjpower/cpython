@@ -336,18 +336,34 @@ class TraceObservabilityTests(unittest.TestCase):
                 return s
             assert loop(2000) == 2000 * 1999 // 2
         """)
-        res = script_helper.assert_python_ok(
-            "-X", "trace_dump=summary", "-c", script,
-            PYTHON_JIT="always", PYTHON_TRACE="on", __isolated=False)
-        err = res.err.decode()
-        self.assertIn("=== Trace JIT Summary ===", err)
-        self.assertIn("roots_compiled=", err)
-        self.assertIn("trees_evicted=", err)
-        self.assertIn("Top trees", err)
-        self.assertIn("py::trace:root:loop:", err)
-        # Must NOT dump per-trace IR/logs during execution
-        self.assertNotIn("pytrace-log", err)
-        self.assertNotIn("pytrace-trace", err)
+        for label, args, env in (
+            ("xopt", ("-X", "trace_dump=summary"), {}),
+            ("env", (), {"PYTHON_TRACE_DUMP": "summary"}),
+        ):
+            with self.subTest(mode=label):
+                res = script_helper.assert_python_ok(
+                    *args, "-c", script,
+                    PYTHON_JIT="always", PYTHON_TRACE="on", __isolated=False, **env)
+                err = res.err.decode()
+                self.assertIn("=== Trace JIT Summary ===", err)
+                self.assertIn("roots_compiled=", err)
+                self.assertIn("trees_evicted=", err)
+                self.assertIn("Top trees", err)
+                self.assertIn("py::trace:root:loop:", err)
+                # Must NOT dump per-trace IR/logs during execution
+                self.assertNotIn("pytrace-log", err)
+                self.assertNotIn("pytrace-trace", err)
+
+    def test_invalid_trace_config_options_rejected(self):
+        res = script_helper.assert_python_failure(
+            "-X", "trace_dump=bogus", "-c", "pass", __isolated=False)
+        self.assertIn(b"-X trace_dump", res.err)
+        res = script_helper.assert_python_failure(
+            "-c", "pass", PYTHON_TRACE_DUMP="bogus", __isolated=False)
+        self.assertIn(b"PYTHON_TRACE_DUMP", res.err)
+        res = script_helper.assert_python_failure(
+            "-c", "pass", PYTHON_TRACE_CODE_BUDGET="bogus", __isolated=False)
+        self.assertIn(b"PYTHON_TRACE_CODE_BUDGET", res.err)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "perf maps are Linux files")
     def test_jit_perf_map_without_perf_trampoline_blackout(self):

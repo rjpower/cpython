@@ -1,0 +1,117 @@
+/* Single-owner per-interpreter configuration for the Method JIT, Trace JIT,
+ * Register CFG compiler, and diagnostic logger (Python/jit_config.c).
+ *
+ * All PyJIT/Trace/RegCFG -X options and PYTHON_* environment variables are
+ * parsed and validated once during interpreter initialization in
+ * _PyJitConfig_Init().  No other compiler, trace, regcfg, or runtime module
+ * should call getenv(), _Py_GetEnv(), or _Py_get_xoption(). */
+
+#ifndef Py_INTERNAL_JIT_CONFIG_H
+#define Py_INTERNAL_JIT_CONFIG_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifndef Py_BUILD_CORE
+#  error "this header requires Py_BUILD_CORE define"
+#endif
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+/* Diagnostic channels (bit positions in _PyJitLogConfig.enabled_mask) */
+typedef enum {
+    _PyJIT_LOG_METHOD_SUMMARY = 0,
+    _PyJIT_LOG_METHOD_CFG     = 1,
+    _PyJIT_LOG_METHOD_IR      = 2,
+    _PyJIT_LOG_METHOD_ALL     = 3,
+    _PyJIT_LOG_METHOD_INLINE  = 4,
+    _PyJIT_LOG_TRACE_SUMMARY  = 5,
+    _PyJIT_LOG_TRACE_BASIC    = 6,
+    _PyJIT_LOG_TRACE_FULL     = 7,
+    _PyJIT_LOG_TRACE_PASSES   = 8,
+    _PyJIT_LOG_REGCFG         = 9,
+} _PyJitLogChannel;
+
+#define _PyJIT_LOG_BIT(ch) (1u << (unsigned)(ch))
+
+/* Method dump levels stored in _PyJitLogConfig.method_level */
+enum {
+    _PyJIT_METHOD_DUMP_NONE    = 0,
+    _PyJIT_METHOD_DUMP_SUMMARY = 1,
+    _PyJIT_METHOD_DUMP_CFG     = 2,
+    _PyJIT_METHOD_DUMP_IR      = 3,
+    _PyJIT_METHOD_DUMP_INLINE  = 4,
+    _PyJIT_METHOD_DUMP_ALL     = 5,
+};
+
+/* Trace dump modes stored in _PyJitLogConfig.trace_mode */
+enum {
+    _PyJIT_TRACE_DUMP_NONE    = 0,
+    _PyJIT_TRACE_DUMP_SUMMARY = 1,
+    _PyJIT_TRACE_DUMP_BASIC   = 2,
+    _PyJIT_TRACE_DUMP_FULL    = 3,
+    _PyJIT_TRACE_DUMP_PASSES  = 4,
+};
+
+#define _PyJIT_LOG_FILTER_MAX 256
+#define _PyJIT_LOG_PATH_MAX   1024
+
+/* Optional dynamically grown in-memory log buffer (for testing / capture). */
+typedef struct _PyJitLogBuf {
+    char *data;
+    size_t len;
+    size_t cap;
+} _PyJitLogBuf;
+
+typedef struct _PyJitLogConfig {
+    uint32_t enabled_mask;
+    uint8_t method_level;
+    uint8_t trace_mode;
+    char method_filter[_PyJIT_LOG_FILTER_MAX];
+    char trace_filter[_PyJIT_LOG_FILTER_MAX];
+    FILE *sink;
+    _PyJitLogBuf *mem_buf;
+} _PyJitLogConfig;
+
+/* Per-interpreter configuration owned by interp->ceval.jit_config. */
+typedef struct _PyJitConfig {
+    /* Method JIT (-X jit, PYTHON_JIT, PYTHON_JIT_WARMUP*, PYTHON_JIT_CODE_BUDGET) */
+    int jit;
+    uint32_t jit_warmup_base;
+    uint32_t jit_warmup_over;
+    uint64_t jit_code_budget;
+    uint32_t jit_max_deopts;
+
+    /* Trace JIT (-X trace, PYTHON_TRACE, PYTHON_TRACE_CODE_BUDGET,
+     * -X trace_log / PYTHON_TRACE_LOG, -X jit_perf_map / PYTHON_JIT_PERF_MAP) */
+    uint8_t trace_mode;                 // requested _PyTraceMode (before jit==off clamp)
+    uint8_t trace_code_budget_explicit; // 1 if PYTHON_TRACE_CODE_BUDGET was set
+    uint8_t perf_map;                   // 1 if perf map output is enabled
+    uint8_t regcfg_dump;                // PYTHONREGCFGDUMP
+    uint8_t regcfg_verify;              // PYTHONREGCFGVERIFY (always 1 in Py_DEBUG)
+    size_t trace_code_budget;
+    char trace_log_dir[_PyJIT_LOG_PATH_MAX];
+
+    /* Per-interpreter mutable compiler/optimizer knobs (also test hooks) */
+    unsigned trace_passes;              // _PyTraceOpt_Passes() bitmask
+    int regcfg_keep_across_code;        // _PyRegPass_SetKeepAcrossCode()
+    int regcfg_max_slots;               // register allocator slot limit
+
+    /* Diagnostic logging state */
+    _PyJitLogConfig log;
+} _PyJitConfig;
+
+/* Parse and validate all PyJIT/Trace/RegCFG -X options and environment
+ * variables once into interp->ceval.jit_config. */
+extern PyStatus _PyJitConfig_Init(PyInterpreterState *interp);
+
+/* Compute the precomputed channel bitmask from log levels and regcfg_dump. */
+extern uint32_t _PyJitConfig_ComputeLogMask(const _PyJitLogConfig *log,
+                                            int regcfg_dump);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* !Py_INTERNAL_JIT_CONFIG_H */

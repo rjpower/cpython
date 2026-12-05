@@ -4,7 +4,9 @@
 
 #include "Python.h"
 
+#include "pycore_interp.h"
 #include "pycore_ir.h"                // IR_MAX_SLOTS, IR_NO_DST
+#include "pycore_pystate.h"           // _PyInterpreterState_GET()
 #include "pycore_regcfg.h"
 #include "pycore_rop_metadata.h"      // ROP_OP_Rotate_Cycle, ROP_SELECT_Move_transfer
 
@@ -28,10 +30,6 @@
  *     window, so it lies below it.
  *
  * The verifier checks all three. */
-
-/* The slot limit that the allocator enforces, IR_MAX_SLOTS.  Tests lower it
- * to reach the error, which no stdlib source does. */
-int _PyIR_MaxSlots = IR_MAX_SLOTS;
 
 
 static int
@@ -108,11 +106,14 @@ occ_take(occupancy *o, int s, int v, const _PyRegOp *op)
     if (s < 0) {
         return slot_error(op, "a negative slot");
     }
-    if (s >= _PyIR_MaxSlots) {
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    int max_slots = interp != NULL
+                    ? interp->ceval.jit_config.regcfg_max_slots : IR_MAX_SLOTS;
+    if (s >= max_slots) {
         // A limit, not an invariant: source can in principle reach it.
         PyErr_Format(PyExc_SyntaxError,
                      "too many temporaries in function at line %d "
-                     "(limit %d slots)", op->loc.lineno, _PyIR_MaxSlots);
+                     "(limit %d slots)", op->loc.lineno, max_slots);
         return ERROR;
     }
     RETURN_IF_ERROR(occ_reserve(o, s));

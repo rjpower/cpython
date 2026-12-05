@@ -647,7 +647,7 @@ retire_thread_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue result, int extent)
 {
     assert(frame->owner == FRAME_OWNED_BY_THREAD);
-    assert((PyObject **)frame == tstate->datastack_limit);
+    assert(_PyDataStack_Address(frame->slots + _PyFrame_NumSlots(frame)) == tstate->datastack_top);
     assert(frame->frame_obj == NULL || frame->frame_obj->f_frame == frame);
 #ifndef NDEBUG
     _PyStackChunk *chunk = tstate->datastack_chunk;
@@ -699,12 +699,12 @@ _PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
 {
     assert(dying->owner == FRAME_OWNED_BY_THREAD);
     assert(tstate->current_frame != dying);
-    assert((PyObject **)dying == tstate->datastack_limit);
+    assert(_PyDataStack_Address(dying->slots + _PyFrame_NumSlots(dying)) == tstate->datastack_top);
     assert(_PyRop_FrameUnobserved(tstate, dying));
     assert(dying->f_locals == NULL);
     // Not cold: the code is borrowed
     assert(!dying->owns_code);
-    PyValue *locals = dying->base;
+    PyValue *locals = dying->slots;
     PyValue *consts = locals + nlocals;
     PyValue *discard = consts + nconst;
     assert(nlocals == _PyFrame_Exec(dying)->const_first);
@@ -712,9 +712,11 @@ _PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
     assert(discard + 1 == locals + _PyFrame_Exec(dying)->nfixed);
     // The zeroing writes the discard slot for an odd count: close it first
     _PyRop_CloseSlot(discard);
+#ifndef NDEBUG
     if (nconst) {
         _PyFrame_ZeroConstSlots(consts, nconst);
     }
+#endif
     for (PyValue *p = locals; p < consts; p++) {
         _PyRop_CloseSlot(p);
     }
@@ -913,7 +915,7 @@ _PyRop_PushPolyExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
     c->f_funcobj = (PyFunctionObject *)_PyValue_ObjectOwnerSteal(func);
     c->f_locals = NULL;
     c->frame_obj = NULL;
-    _PyRop_TakeRange(frame, head, (int)ce->first, (int)ce->operands, &c->base[0]);
+    _PyRop_TakeRange(frame, head, (int)ce->first, (int)ce->operands, &c->slots[0]);
     _PyRop_PushHead(c, ce);
     return c;
 }
@@ -932,10 +934,10 @@ _PyRop_PushPolyBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
     c->f_funcobj = (PyFunctionObject *)PyValue_AsKnownObjectSteal(func);
     c->f_locals = NULL;
     c->frame_obj = NULL;
-    c->base[0] = receiver;
-    _PyValue_CheckHome(c->base[0]);
+    c->slots[0] = receiver;
+    _PyValue_CheckHome(c->slots[0]);
     PyValue_CLOSE(fn);
-    _PyRop_TakeRange(frame, head, (int)ce->first, (int)ce->operands, &c->base[1]);
+    _PyRop_TakeRange(frame, head, (int)ce->first, (int)ce->operands, &c->slots[1]);
     _PyRop_PushHead(c, ce);
     return c;
 }
@@ -1618,9 +1620,9 @@ _PyAttr_PushFunction(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(
         tstate, PyValue_DUP(PyValue_FromObjectBorrow(func)), frame);
-    pushed->base[0] = owner;
+    pushed->slots[0] = owner;
     if (name != NULL) {
-        pushed->base[1] = PyValue_DUP(PyValue_FromObjectBorrow(name));
+        pushed->slots[1] = PyValue_DUP(PyValue_FromObjectBorrow(name));
     }
     return pushed;
 }
@@ -1824,8 +1826,8 @@ _PyRop_PushGetItem(PyThreadState *tstate, _PyInterpreterFrame *frame,
     assert(getitem != NULL);
     _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(
         tstate, PyValue_DUP(PyValue_FromObjectBorrow((PyObject *)getitem)), frame);
-    pushed->base[0] = container;
-    pushed->base[1] = sub;
+    pushed->slots[0] = container;
+    pushed->slots[1] = sub;
     return pushed;
 }
 
@@ -1837,8 +1839,8 @@ _PyRop_PushBinary(PyThreadState *tstate, _PyInterpreterFrame *frame,
     assert(func != NULL);
     _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(
         tstate, PyValue_DUP(PyValue_FromObjectBorrow(func)), frame);
-    pushed->base[0] = PyValue_DUP(lhs);
-    pushed->base[1] = PyValue_DUP(rhs);
+    pushed->slots[0] = PyValue_DUP(lhs);
+    pushed->slots[1] = PyValue_DUP(rhs);
     return pushed;
 }
 
@@ -1983,7 +1985,7 @@ _PyRop_ChainSend(PyThreadState *tstate, _PyInterpreterFrame *level,
     }
     assert(IR_HANDLER(resume[1]) == ROP_HANDLER_Jump_Direct);
     assert(IR_B(word) + 2 == level->return_slot);
-    if (!_PyRop_ClaimableUnhooked(PyValue_Borrow(level->base[IR_B(word)]), sent) ||
+    if (!_PyRop_ClaimableUnhooked(PyValue_Borrow(level->slots[IR_B(word)]), sent) ||
         !_PyRop_StartSkips(tstate, level, resume)) {
         return NULL;
     }
@@ -2000,11 +2002,11 @@ _PyRop_EnterChain(PyThreadState *tstate, _PyInterpreterFrame *child,
     assert(!IS_PEP523_HOOKED(tstate));
     _PyInstr *send;
     while ((send = _PyRop_ChainSend(tstate, child, sent)) != NULL) {
-        assert(PyValue_IsNull(child->base[child->return_slot]));
+        assert(PyValue_IsNull(child->slots[child->return_slot]));
         child->instr_ptr = send;
         child->return_pc = send + 1;
         PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(
-            child->base[IR_B(*send)]);
+            child->slots[IR_B(*send)]);
         int claimed = gen_claim(tstate, gen);
         assert(claimed);
         (void)claimed;

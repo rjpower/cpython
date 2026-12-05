@@ -259,7 +259,7 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     for (uint32_t h = 0; h < info->nhomes; h++) {
         const _PyTraceExitHome *home = &info->homes[h];
         if (home->slot != _PyTRACE_SLOT_FUNC) {
-            frames[home->frame]->base[home->slot] =
+            frames[home->frame]->slots[home->slot] =
                 home_word(home, read_loc(trace, state, home->loc));
         }
     }
@@ -403,7 +403,7 @@ _PyTrace_RetireFailed(_PyInterpreterFrame *frame, const uint32_t *slots, const u
     _PyRopSrcs s = {.frame = frame, .n = (uint8_t)n};
     for (int i = 0; i < n; i++) {
         s.local[i] = local[i];
-        s.home[i] = &frame->base[slots[i]];
+        s.home[i] = &frame->slots[slots[i]];
     }
     _PyRop_RetireFailedSrcs(&s);
 }

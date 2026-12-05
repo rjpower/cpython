@@ -1383,7 +1383,6 @@ allocate_chunk(int size_in_bytes, _PyStackChunk* previous)
     res->previous = previous;
     res->size = size_in_bytes;
     res->top = 0;
-    res->initialized = &res->data[0];
     return res;
 }
 
@@ -1514,8 +1513,7 @@ init_threadstate(_PyThreadStateImpl *_tstate,
 #ifdef Py_GIL_DISABLED
     _tstate->base_frame.tlbc_index = 0;
 #endif
-    _tstate->base_frame.base = _tstate->base_frame.owned_slots;
-    _tstate->base_frame.owned_slots[0] = PyValue_NULL;
+    _tstate->base_frame.slots[0] = PyValue_NULL;
 
     // current_frame starts pointing to the base frame
     tstate->current_frame = &_tstate->base_frame;
@@ -3153,37 +3151,21 @@ _PyInterpreterState_HasFeature(PyInterpreterState *interp, unsigned long feature
 
 #define MINIMUM_OVERHEAD 1000
 
-/* The end of the frame stack in chunk: its first header ends one word
- * before the end of the chunk, which keeps a frame header and the word after
- * it, its owned_slots field, inside the chunk. */
+/* End of a chunk's usable storage. */
 static PyObject **
-chunk_frames_end(_PyStackChunk *chunk)
+chunk_end(_PyStackChunk *chunk)
 {
-    return (PyObject **)((char *)chunk + chunk->size) - 1;
+    return (PyObject **)((char *)chunk + chunk->size);
 }
 
-/* The initialized hit stays inline; only newly exposed storage needs this
- * fill. Reservation has already truncated the frontier before the header. */
-Py_NO_INLINE void
-_PyStackChunk_ExtendInitialized(_PyStackChunk *chunk, PyObject **value_end)
-{
-    assert(chunk->initialized < value_end);
-    PyValue *first = _PyDataStack_Slots(chunk->initialized);
-    PyValue *end = _PyDataStack_Slots(value_end);
-    while (first < end) {
-        *first++ = PyValue_NULL;
-    }
-    chunk->initialized = value_end;
-}
-
-/* Push a frame header and nslots slots onto a new chunk */
+/* Push a contiguous [header | slots[0..nslots-1]] frame onto a new chunk */
 static _PyInterpreterFrame *
 push_chunk(PyThreadState *tstate, int nslots)
 {
-    /* Include the chunk header, the spare owned_slots word after the
-     * frame header, and the strict value/header separation cell. */
+    /* Include the chunk header, the frame header + slots, and the strict
+     * '<' slack word past the top frame. */
     size_t needed = offsetof(_PyStackChunk, data) + sizeof(PyObject *) *
-        ((size_t)nslots + FRAME_SPECIALS_SIZE + 2 + MINIMUM_OVERHEAD);
+        ((size_t)nslots + FRAME_SPECIALS_SIZE + 1 + MINIMUM_OVERHEAD);
     int allocate_size = _PY_DATA_STACK_CHUNK_SIZE;
     while ((size_t)allocate_size < needed) {
         if (allocate_size > INT_MAX / 2) {
@@ -3207,22 +3189,17 @@ push_chunk(PyThreadState *tstate, int nslots)
             return NULL;
         }
     }
-    // The root chunk's value stack starts empty
-    new->value_top = new->previous == NULL
-        ? &new->data[0] : tstate->datastack_top;
     if (tstate->datastack_chunk) {
-        // What popping the frame restores, with value_top
-        tstate->datastack_chunk->top = tstate->datastack_limit -
-                                       &tstate->datastack_chunk->data[0];
+        // What popping the first frame of the new chunk restores
+        tstate->datastack_chunk->top = (size_t)(tstate->datastack_top -
+                                                &tstate->datastack_chunk->data[0]);
     }
     tstate->datastack_chunk = new;
-    _PyInterpreterFrame *frame =
-        (_PyInterpreterFrame *)(chunk_frames_end(new) - FRAME_SPECIALS_SIZE);
-    PyObject **value_end = &new->data[nslots];
-    _PyStackChunk_EnsureFrameStorage(new, (PyObject **)frame, value_end);
-    frame->base = _PyDataStack_Slots(&new->data[0]);
-    tstate->datastack_limit = (PyObject **)frame;
-    tstate->datastack_top = _PyDataStack_Address(frame->base + nslots);
+    _PyInterpreterFrame *frame = (_PyInterpreterFrame *)&new->data[0];
+    tstate->datastack_top = _PyDataStack_Address(frame->slots + nslots);
+    tstate->datastack_limit = chunk_end(new);
+    assert(tstate->datastack_top < tstate->datastack_limit);
+    _PyFrame_ZeroSlots(frame->slots, nslots);
     return frame;
 }
 
@@ -3245,15 +3222,15 @@ _PyThreadState_PopChunk(PyThreadState *tstate, _PyInterpreterFrame *frame)
     _PyStackChunk *previous = chunk->previous;
     _PyStackChunk *cached = tstate->datastack_cached_chunk;
     assert(previous != NULL);
-    assert((PyObject **)frame + FRAME_SPECIALS_SIZE == chunk_frames_end(chunk));
-    tstate->datastack_limit = &previous->data[previous->top];
+    assert((PyObject **)frame == &chunk->data[0]);
+    tstate->datastack_top = &previous->data[previous->top];
+    tstate->datastack_limit = chunk_end(previous);
     tstate->datastack_chunk = previous;
     chunk->previous = NULL;
     if (cached != NULL) {
         _PyObject_VirtualFree(cached, cached->size);
     }
     tstate->datastack_cached_chunk = chunk;
-    tstate->datastack_top = chunk->value_top;
     assert(tstate->datastack_top < tstate->datastack_limit);
 }
 

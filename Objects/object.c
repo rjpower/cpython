@@ -3280,7 +3280,7 @@ PyUnstable_Object_IsUniqueReferencedTemporary(PyObject *op)
 
     /* The temporaries; NULL ones are not objects */
     PyValue *base = _PyFrame_Stackbase(frame);
-    PyValue *stackpointer = frame->base + _PyFrame_NumSlots(frame);
+    PyValue *stackpointer = frame->slots + _PyFrame_NumSlots(frame);
     while (stackpointer > base) {
         stackpointer--;
         PyValueBorrow ref = PyValue_Borrow(*stackpointer);

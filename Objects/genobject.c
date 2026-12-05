@@ -344,7 +344,7 @@ gen_yieldfrom_ref(PyGenObject *gen, int8_t prior_state)
         PyErr_SetString(PyExc_SystemError, "invalid delegated generator suspension");
         return NULL;
     }
-    PyValueBorrow receiver = PyValue_Borrow(frame->base[home]);
+    PyValueBorrow receiver = PyValue_Borrow(frame->slots[home]);
     assert(!PyValue_IsNull(receiver));
     return PyValue_AsPyObjectNew(receiver);
 }
@@ -1166,7 +1166,7 @@ gen_sizeof(PyObject *op, PyObject *Py_UNUSED(ignored))
 {
     PyGenObject *gen = _PyGen_CAST(op);
     Py_ssize_t res;
-    res = offsetof(PyGenObject, gi_iframe) + offsetof(_PyInterpreterFrame, owned_slots);
+    res = offsetof(PyGenObject, gi_iframe) + offsetof(_PyInterpreterFrame, slots);
     PyCodeObject *code = _PyGen_GetCode(gen);
     res += _PyFrame_NumSlotsForCodeObject(code) * sizeof(PyObject *);
     return PyLong_FromSsize_t(res);
@@ -1196,7 +1196,7 @@ static PyAsyncMethods gen_as_async = {
 PyTypeObject PyGen_Type = {
     PyVarObject_HEAD_INIT(&PyType_Type, 0)
     "generator",                                /* tp_name */
-    offsetof(PyGenObject, gi_iframe.owned_slots), /* tp_basicsize */
+    offsetof(PyGenObject, gi_iframe.slots), /* tp_basicsize */
     sizeof(PyObject *),                         /* tp_itemsize */
     /* methods */
     gen_dealloc,                                /* tp_dealloc */
@@ -1310,9 +1310,8 @@ _PyGen_NewCall(PyThreadState *tstate, PyValue function, PyObject *locals,
         gen->gi_running_async = 0;
     }
     _PyInterpreterFrame *frame = &gen->gi_iframe;
-    memset(frame->owned_slots, 0, (size_t)nslots * sizeof(PyValue));
-    _PyFrame_Initialize(tstate, frame, function, locals, code,
-                        frame->owned_slots, NULL);
+    memset(frame->slots, 0, (size_t)nslots * sizeof(PyValue));
+    _PyFrame_Initialize(tstate, frame, function, locals, code, NULL);
     frame->owner = FRAME_OWNED_BY_GENERATOR;
     Py_INCREF(code);
     // The first send resumes after RETURN_GENERATOR, the word before the
@@ -1590,7 +1589,7 @@ static PyAsyncMethods coro_as_async = {
 PyTypeObject PyCoro_Type = {
     PyVarObject_HEAD_INIT(&PyType_Type, 0)
     "coroutine",                                /* tp_name */
-    offsetof(PyCoroObject, cr_iframe.owned_slots),/* tp_basicsize */
+    offsetof(PyCoroObject, cr_iframe.slots),/* tp_basicsize */
     sizeof(PyObject *),                         /* tp_itemsize */
     /* methods */
     gen_dealloc,                                /* tp_dealloc */
@@ -2069,7 +2068,7 @@ static PyAsyncMethods async_gen_as_async = {
 PyTypeObject PyAsyncGen_Type = {
     PyVarObject_HEAD_INIT(&PyType_Type, 0)
     "async_generator",                          /* tp_name */
-    offsetof(PyAsyncGenObject, ag_iframe.owned_slots), /* tp_basicsize */
+    offsetof(PyAsyncGenObject, ag_iframe.slots), /* tp_basicsize */
     sizeof(PyObject *),                         /* tp_itemsize */
     /* methods */
     gen_dealloc,                                /* tp_dealloc */

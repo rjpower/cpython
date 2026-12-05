@@ -158,8 +158,8 @@ _PyEval_value_load_from_dict(PyThreadState *tstate, PyObject *namespace,
 /* The value that a frame returns or yields to the entry frame lands in
  * entry.stack[0], slot 1 of the entry frame. */
 static_assert(offsetof(_PyEntryFrame, stack) ==
-              offsetof(_PyInterpreterFrame, owned_slots) + sizeof(PyValue),
-              "the entry frame's stack must follow owned_slots[0]");
+              offsetof(_PyInterpreterFrame, slots) + sizeof(PyValue),
+              "the entry frame's stack must follow slots[0]");
 
 /* The entry frame's words: the Return arm of the entry frame
  * (Return.External).  Its slot 1 is a temporary, which the arm takes, so the
@@ -419,7 +419,7 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    _PyInstr *exit, PyValue value, enum _PyIRStepKind kind)
 {
     assert(_PyValue_IsHome(value));
-    PyValue *window = frame->base + base;
+    PyValue *window = frame->slots + base;
     PyValue receiver = window[0];
     PyCodeObject *code = _PyFrame_GetCode(frame);
     frame->instr_ptr = site;
@@ -459,11 +459,11 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyValue displaced = PyValue_NULL;
     if (kind != _PY_IR_FOR_ITER) {
         assert(destination < _PyFrame_NumSlots(frame));
-        displaced = frame->base[destination];
+        displaced = frame->slots[destination];
         assert(destination < (int)_PyFrame_Exec(frame)->nfixed ||
                destination == _PyFrame_DiscardSlot(frame) ||
                PyValue_IsNull(displaced));
-        frame->base[destination] = value;
+        frame->slots[destination] = value;
         _PyValue_CheckHome(value);
         value = PyValue_NULL;
     }

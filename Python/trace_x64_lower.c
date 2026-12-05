@@ -504,14 +504,12 @@ lower_flush(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
                      (unsigned)home->slot);
             }
             if (!based) {
-                /* r11 = frame->base */
                 load_snap_frame(c, s, i);
-                load(c, R11, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, base),
-                     8, 0);
                 based = 1;
             }
             int r = use_gpr(c, home->value, R10);
-            store(c, r, R11, NO_INDEX, 1, (int32_t)(sizeof(PyValue) * home->slot), 8);
+            store(c, r, R11, NO_INDEX, 1,
+                  (int32_t)(offsetof(_PyInterpreterFrame, slots) + sizeof(PyValue) * home->slot), 8);
         }
     }
     /* A window flush is a frame reader's (_PyTRACE_REENTRY_FRAME), which

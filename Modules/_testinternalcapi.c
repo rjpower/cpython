@@ -4194,7 +4194,7 @@ inline_locals(PyObject *self, PyObject *frame)
         return NULL;
     }
     for (int i = 0; i < co->co_nlocalsplus; i++) {
-        if (PyValue_IsInline(f->base[i]) &&
+        if (PyValue_IsInline(f->slots[i]) &&
             PySet_Add(names, _PyTuple_GET_OBJECT(co->co_localsplusnames, i)) < 0)
         {
             Py_DECREF(names);
@@ -5517,7 +5517,7 @@ static void
 assert_frame_arena_null(_PyInterpreterFrame *frame, int count)
 {
     for (int i = 0; i < count; i++) {
-        assert(PyValue_IsNull(frame->base[i]));
+        assert(PyValue_IsNull(frame->slots[i]));
     }
 }
 
@@ -5550,21 +5550,22 @@ test_frame_arena(PyObject *self, PyObject *Py_UNUSED(ignored))
     frame = _PyThreadState_PushFrameUnchecked(&state, large);
     assert_frame_arena_null(frame, large);
     _PyThreadState_PopFrame(&state, frame);
-    PyObject **high = root->initialized;
 
+    /* Push several small frames, dirty their headers, pop them, and verify
+     * a larger frame reusing that storage gets zeroed slots[]. */
     _PyInterpreterFrame *headers[8];
     for (int i = 0; i < 8; i++) {
         assert(_PyThreadState_HasStackSpace(&state, FRAME_SPECIALS_SIZE + 1));
         headers[i] = _PyThreadState_PushFrameUnchecked(&state, 1);
         assert_frame_arena_null(headers[i], 1);
+        headers[i]->f_executable = (PyCodeObject *)(uintptr_t)0xdeadbeef;
+        headers[i]->depth = 100 + i;
     }
-    assert(root->initialized < high);
     for (int i = 8; i-- > 0;) {
         _PyThreadState_PopFrame(&state, headers[i]);
     }
     frame = _PyThreadState_PushFrameUnchecked(&state, large);
     assert_frame_arena_null(frame, large);
-    assert(root->initialized == _PyDataStack_Address(frame->base + large));
     _PyThreadState_PopFrame(&state, frame);
 
     _PyInterpreterFrame *anchor = _PyThreadState_PushFrameUnchecked(&state, 1);
@@ -5649,28 +5650,27 @@ check_ir_retirement(PyObject *self, PyObject *args, PyObject *kwargs)
     if (_PyCode_BuildSemanticPlan(code, &plan) < 0) {
         return NULL;
     }
-    PyValue *homes = PyMem_New(PyValue, Py_MAX(nslots, 1));
-    if (homes == NULL) {
+    size_t frame_bytes = offsetof(_PyInterpreterFrame, slots) +
+                         sizeof(PyValue) * (size_t)Py_MAX(nslots, 1);
+    _PyInterpreterFrame *frame = PyMem_Calloc(1, frame_bytes);
+    if (frame == NULL) {
         _PyCode_FreeSemanticPlan(plan);
         return PyErr_NoMemory();
     }
     for (int i = 0; i < nslots; i++) {
-        homes[i] = PyValue_NULL;
+        frame->slots[i] = PyValue_NULL;
     }
     if (dirty_home >= 0) {
-        homes[dirty_home] = PyValue_FromInlineInt(17);
+        frame->slots[dirty_home] = PyValue_FromInlineInt(17);
     }
     uintptr_t pc = (uintptr_t)exec->words + (size_t)site * sizeof(*exec->words)
                    + unaligned;
-    _PyInterpreterFrame frame = {
-        .f_executable = code,
-        .base = homes,
-        .ir_words = exec->words,
-        .instr_ptr = (_PyInstr *)pc,
-        .owner = FRAME_OWNED_BY_THREAD,
-    };
-    uint8_t status = _PyIR_ShadowRetirement(&frame, (uint8_t)reason, plan);
-    PyMem_Free(homes);
+    frame->f_executable = code;
+    frame->ir_words = exec->words;
+    frame->instr_ptr = (_PyInstr *)pc;
+    frame->owner = FRAME_OWNED_BY_THREAD;
+    uint8_t status = _PyIR_ShadowRetirement(frame, (uint8_t)reason, plan);
+    PyMem_Free(frame);
     _PyCode_FreeSemanticPlan(plan);
     return PyLong_FromLong(status);
 }

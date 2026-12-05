@@ -138,22 +138,22 @@ IR_JIT_EXIT(_JIT_LABEL_gen_return);
 #undef IR_HOME_LOAD
 #undef IR_HOME_WRITE
 #undef IR_HOME_TAKE
-#define IR_JIT_HOMES() (*(PyValue (*)[IR_FIELD_MAX + 1])frame->base)
+#define IR_JIT_HOMES() (*(PyValue (*)[IR_FIELD_MAX + 1])frame->slots)
 #define IR_HOME_LOAD(H, X, I) \
     ({ \
         PyValue ir_jit_v; \
         __asm__("movq _JIT_HOME_" #X "+%c2(%1), %0" \
                 : "=r"(ir_jit_v.bits) \
-                : "r"(frame->base), "i"(8 * (I)), "m"(IR_JIT_HOMES())); \
+                : "r"(frame), "i"(offsetof(_PyInterpreterFrame, slots) + 8 * (I)), "m"(IR_JIT_HOMES())); \
         ir_jit_v; \
     })
 #define IR_HOME_WRITE(H, X, I, V) \
     do { \
         PyValue ir_jit_w = (V); \
-        assert((H) >= frame->base); \
+        assert((H) >= frame->slots); \
         __asm__("movq %1, _JIT_HOME_" #X "+%c2(%3)" \
                 : "+m"(IR_JIT_HOMES()) \
-                : "re"(ir_jit_w.bits), "i"(8 * (I)), "r"(frame->base)); \
+                : "re"(ir_jit_w.bits), "i"(offsetof(_PyInterpreterFrame, slots) + 8 * (I)), "r"(frame)); \
     } while (0)
 #define IR_HOME_TAKE(H, X, I) \
     ({ \

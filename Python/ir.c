@@ -623,7 +623,7 @@ _PyIR_ShadowRetirement(_PyInterpreterFrame *frame, uint8_t reason,
     for (int home = _PyCode_IRFixed(co);
          home < _PyFrame_NumSlotsForCodeObject(co); home++)
     {
-        if (!PyValue_IsNull(frame->base[home])) {
+        if (!PyValue_IsNull(frame->slots[home])) {
             return _PyIR_SHADOW_MISMATCH;
         }
     }
@@ -640,7 +640,7 @@ frame_image_site(_PyInterpreterFrame *frame, const _PyInstr *origin, uint32_t *s
     }
     PyCodeObject *co = frame->f_executable;
     _PyCodeExec *exec = FT_ATOMIC_LOAD_PTR_ACQUIRE(co->_co_exec);
-    if (exec == NULL || frame->base == NULL ||
+    if (exec == NULL ||
         frame->ir_words != exec->words ||
         exec->nwords != _PyCode_IR(co)->nwords)
     {

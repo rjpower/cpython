@@ -366,9 +366,9 @@ rop_copy_make(PyObject *func, PyObject *words, PyObject *slots, PyObject *fb, Ro
     }
     /* The frame and the handlers find the executing copy through the code */
     code->_co_exec = copy;
-    memset(frame->base, 0, (size_t)_PyCode_GetIR(code)->nslots * sizeof(PyValue));
+    memset(frame->slots, 0, (size_t)_PyCode_GetIR(code)->nslots * sizeof(PyValue));
     _PyFrame_Initialize(tstate, frame, PyValue_DUP(PyValue_FromObjectBorrow(func)),
-                        NULL, code, frame->base, NULL);
+                        NULL, code, NULL);
     for (Py_ssize_t i = 0; i < PyList_GET_SIZE(slots); i++) {
         unsigned long index;
         unsigned long long word;
@@ -378,7 +378,7 @@ rop_copy_make(PyObject *func, PyObject *words, PyObject *slots, PyObject *fb, Ro
             Py_FatalError("rop_run: bad slot");
         }
         Py_DECREF(item);
-        frame->base[index].bits = word;
+        frame->slots[index].bits = word;
     }
     c->mem = mem;
     c->code = code;
@@ -517,7 +517,7 @@ rop_open(PyObject *Py_UNUSED(module), PyObject *args)
     rop_open_frame = c->frame;
     return Py_BuildValue("(KKKKKK)", (unsigned long long)(uintptr_t)c,
                          (unsigned long long)(uintptr_t)c->frame,
-                         (unsigned long long)(uintptr_t)c->frame->base,
+                         (unsigned long long)(uintptr_t)c->frame->slots,
                          (unsigned long long)(uintptr_t)c->copy->words,
                          (unsigned long long)(uintptr_t)_PyIR_FbEntry(c->copy->words, (uint32_t)field),
                          (unsigned long long)(uintptr_t)_PyThreadState_GET());

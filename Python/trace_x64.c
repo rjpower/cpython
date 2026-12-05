@@ -683,10 +683,10 @@ fast_load_r10(_PyTraceCodegen *c, const _PyCompiledTrace *trace, _PyTraceLoc loc
 }
 
 static void
-fast_ensure_base(_PyTraceCodegen *c, const _PyTraceExitInfo *info, uint8_t frame_idx,
-                 int *base_frame)
+fast_ensure_frame(_PyTraceCodegen *c, const _PyTraceExitInfo *info, uint8_t frame_idx,
+                  int *loaded_frame)
 {
-    if (*base_frame == (int)frame_idx) {
+    if (*loaded_frame == (int)frame_idx) {
         return;
     }
     if (frame_idx == 0) {
@@ -701,8 +701,7 @@ fast_ensure_base(_PyTraceCodegen *c, const _PyTraceExitInfo *info, uint8_t frame
             load(c, R11, RSP, NO_INDEX, 1, _PyTraceCodegen_SpillDisp(c, fl.spill), 8, 0);
         }
     }
-    load(c, R11, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, base), 8, 0);
-    *base_frame = (int)frame_idx;
+    *loaded_frame = (int)frame_idx;
 }
 
 void
@@ -759,8 +758,8 @@ _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t 
         rel32_to(&c, -1, (uintptr_t)slow_stub);
     }
 
-    /* 3. Store each dirty home inline into frames[home->frame]->base[slot] */
-    int base_frame = -1;
+    /* 3. Store each dirty home inline into frames[home->frame]->slots[slot] */
+    int loaded_frame = -1;
     for (uint32_t h = 0; h < info->nhomes && !c.failed; h++) {
         const _PyTraceExitHome *home = &info->homes[h];
         int val_reg = R10;
@@ -805,14 +804,14 @@ _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t 
                     fast_load_r10(&c, trace, home->loc);
                     shift_imm(&c, 5, R10, Py_INT_SHIFT);
                     alu_imm64(&c, 1, R10, Py_INT_BASE);
-                    base_frame = -1;
+                    loaded_frame = -1;
                     break;
                 case _PyTRACE_RESTORE_INDEX:
                     fast_load_r10(&c, trace, home->loc);
                     shift_imm(&c, 4, R10, 16);
                     shift_imm(&c, 5, R10, 16);
                     alu_imm64(&c, 1, R10, Py_INDEX_BASE);
-                    base_frame = -1;
+                    loaded_frame = -1;
                     break;
                 case _PyTRACE_RESTORE_BOOL:
                     fast_load_r10(&c, trace, home->loc);
@@ -820,7 +819,7 @@ _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t 
                     mov_imm(&c, R10, (int64_t)PyValue_False.bits);
                     mov_imm(&c, R11, (int64_t)PyValue_True.bits);
                     cmov(&c, CC_NE, R10, R11);
-                    base_frame = -1;
+                    loaded_frame = -1;
                     break;
                 case _PyTRACE_RESTORE_DOUBLE:
                     if (home->loc.where == _PyTRACE_LOC_FPR) {
@@ -831,7 +830,7 @@ _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t 
                              _PyTraceCodegen_SpillDisp(&c, home->loc.spill), 8, 0);
                     }
                     alu_imm64(&c, 0, R10, Py_DOUBLE_OFFSET);
-                    base_frame = -1;
+                    loaded_frame = -1;
                     break;
 #ifndef Py_REF_DEBUG
                 case _PyTRACE_RESTORE_DUP: {
@@ -846,7 +845,7 @@ _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t 
                     _PyTraceCodegen_Byte(&c, 0xFF);
                     mem(&c, 0, R10, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_refcnt));
                     _PyTraceCodegen_Bind(&c, done);
-                    base_frame = -1;
+                    loaded_frame = -1;
                     break;
                 }
 #endif
@@ -854,8 +853,9 @@ _PyTraceTarget_LinkExit(_PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t 
                     Py_UNREACHABLE();
             }
         }
-        fast_ensure_base(&c, info, home->frame, &base_frame);
-        store(&c, val_reg, R11, NO_INDEX, 1, (int32_t)(sizeof(PyValue) * home->slot), 8);
+        fast_ensure_frame(&c, info, home->frame, &loaded_frame);
+        store(&c, val_reg, R11, NO_INDEX, 1,
+              (int32_t)(offsetof(_PyInterpreterFrame, slots) + sizeof(PyValue) * home->slot), 8);
     }
 
     /* 4. For multi-frame real exits, ensure tstate->current_frame points to

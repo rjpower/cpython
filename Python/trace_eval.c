@@ -77,7 +77,7 @@ eval_arg(evaluator *e, const _PyTraceTplArg *a)
             return (uint64_t)(uintptr_t)_PyTrace_NameAt(_PyFrame_GetCode(e->frame),
                                                         e->opd[a->index]);
         case _PyTRACE_TPLARG_HOME:
-            return (uint64_t)(uintptr_t)&e->frame->base[e->opd[a->index]];
+            return (uint64_t)(uintptr_t)&e->frame->slots[e->opd[a->index]];
         case _PyTRACE_TPLARG_NEXT:
             return (uint64_t)(uintptr_t)&e->words[e->word + (e->tpl->size ? e->tpl->size
                 : (uint32_t)_PyIR_WordLength(e->words[e->word]))];
@@ -251,7 +251,7 @@ eval_edge(evaluator *e, int edge, uint64_t payload, int *block)
 static PyValue *
 eval_home(evaluator *e, int operand)
 {
-    return &e->frame->base[e->opd[operand]];
+    return &e->frame->slots[e->opd[operand]];
 }
 
 /* Home j of span operand i, as span_slot() finds it */
@@ -264,7 +264,7 @@ eval_span_home(evaluator *e, int i, int j)
         first += (int)e->opd[p];
     }
     const _PyTraceTplOperand *o = TPL_OPERAND(e->tpl, i);
-    return &e->frame->base[_PyIR_SpanElementAt(&e->words[e->word], o->nhead, o->fixed,
+    return &e->frame->slots[_PyIR_SpanElementAt(&e->words[e->word], o->nhead, o->fixed,
                                                first + j)];
 }
 
@@ -280,7 +280,7 @@ eval_take_range(evaluator *e, const _PyTraceTplOp *op)
     for (int64_t i = 0; i < n; i++) {
         PyValue *home = eval_span_home(e, op->flags, (int)(first + i));
         uint64_t w;
-        if (home - e->frame->base < nlocals) {
+        if (home - e->frame->slots < nlocals) {
             w = _PyTrace_HomeWord(home);
             _PyTrace_RefDup(w);
         }

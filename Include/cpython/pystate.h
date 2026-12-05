@@ -58,12 +58,6 @@ typedef struct _stack_chunk {
     struct _stack_chunk *previous;
     size_t size;
     size_t top;
-    /* The top of the value stack before the first frame of this chunk was
-     * pushed, which popping that frame restores. */
-    PyObject **value_top;
-    /* Cells below this frontier have defined values; inactive cells are NULL.
-     * A frame header write truncates it before reusing that storage. */
-    PyObject **initialized;
     PyObject * data[1]; /* Variable sized */
 } _PyStackChunk;
 
@@ -207,9 +201,9 @@ struct _ts {
     /* Unique thread state id. */
     uint64_t id;
 
-    /* Each chunk holds two stacks that grow towards each other: the value
-     * stack of frame slots from the start, up to datastack_top, and the
-     * frame stack of frame headers from the end, down to datastack_limit. */
+    /* Single-ended frame stack growing upward in each chunk: active frames
+     * (header followed inline by slots[]) occupy &chunk->data[0] up to
+     * datastack_top; datastack_limit is the end of the current chunk. */
     _PyStackChunk *datastack_chunk;
     PyObject **datastack_top;
     PyObject **datastack_limit;

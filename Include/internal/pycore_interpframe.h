@@ -181,10 +181,15 @@ static inline PyObject *_PyFrame_GetBuiltins(_PyInterpreterFrame *f) {
 }
 
 static inline PyValue *_PyFrame_Stackbase(_PyInterpreterFrame *f) {
-    return f->base + _PyFrame_Exec(f)->nfixed;
+    return f->slots + _PyFrame_Exec(f)->nfixed;
 }
 
-#define FRAME_SPECIALS_SIZE ((int)((sizeof(_PyInterpreterFrame)-1)/sizeof(PyObject *)))
+#define FRAME_SPECIALS_SIZE ((int)(offsetof(_PyInterpreterFrame, slots) / sizeof(PyObject *)))
+
+static_assert(offsetof(_PyInterpreterFrame, slots) % sizeof(PyObject *) == 0,
+              "frame slots must be word-aligned");
+static_assert(sizeof(PyValue) == sizeof(PyObject *),
+              "frame slots are pointer-sized words");
 
 static inline int
 _PyFrame_NumSlotsForCodeObject(PyCodeObject *code)
@@ -198,7 +203,7 @@ _PyFrame_NumSlotsForCodeObject(PyCodeObject *code)
 static inline PyValue *
 _PyFrame_Slots(_PyInterpreterFrame *f)
 {
-    return f->base;
+    return f->slots;
 }
 
 /* The number of slots of f: the fixed slots and the temporaries */
@@ -228,10 +233,10 @@ _PyFrame_DiscardSlot(_PyInterpreterFrame *f)
 static inline void
 _PyFrame_WriteHome(_PyInterpreterFrame *frame, PyValue *home, PyValue value)
 {
-    assert(frame != NULL && home >= frame->base);
+    assert(frame != NULL && home >= frame->slots);
     // The entry frame has no code: its one value slot follows the frame
     assert(frame->owner == FRAME_OWNED_BY_INTERPRETER ||
-           home < frame->base + _PyFrame_NumSlots(frame));
+           home < frame->slots + _PyFrame_NumSlots(frame));
     *home = value;
 }
 
@@ -288,8 +293,8 @@ static inline void
 _PyFrame_CloseHomeRange(_PyInterpreterFrame *frame, PyValue *homes, int count)
 {
     assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
-    assert(count >= 0 && homes >= frame->base);
-    assert(homes + count <= frame->base + _PyFrame_NumSlots(frame));
+    assert(count >= 0 && homes >= frame->slots);
+    assert(homes + count <= frame->slots + _PyFrame_NumSlots(frame));
     while (count > 0) {
         PyValue owner = _PyFrame_TakeHome(frame, homes + --count);
         PyValue_CLOSE(owner);
@@ -305,8 +310,8 @@ _PyFrame_PublishReturnSlot(_PyInterpreterFrame *f, PyValue v)
 {
     assert(f->owner == FRAME_OWNED_BY_INTERPRETER ||
            f->return_slot < _PyFrame_NumSlots(f));
-    PyValue old = f->base[f->return_slot];
-    f->base[f->return_slot] = v;
+    PyValue old = f->slots[f->return_slot];
+    f->slots[f->return_slot] = v;
     _PyValue_CheckHome(v);
     PyValue_XCLOSE(old);
 }
@@ -334,9 +339,9 @@ static inline void
 _PyFrame_ClearTemporaries(_PyInterpreterFrame *f, int first)
 {
     for (int i = _PyFrame_NumSlots(f); i-- > first;) {
-        PyValue ref = f->base[i];  // a move: cleared below
+        PyValue ref = f->slots[i];  // a move: cleared below
         if (!PyValue_IsNull(ref)) {
-            f->base[i] = PyValue_NULL;
+            f->slots[i] = PyValue_NULL;
             PyValue_CLOSE(ref);
         }
     }
@@ -400,7 +405,6 @@ static inline void
 _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
 {
     dest->f_executable = src->f_executable;
-    dest->base = dest->owned_slots;
     // Don't leave a dangling pointer to the old frame when creating generators
     // and coroutines:
     dest->previous = NULL;
@@ -435,8 +439,8 @@ _PyFrame_Copy(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
     int nslots = _PyFrame_NumSlots(src);
     _PyFrame_CopyHeader(src, dest);
     for (int i = 0; i < nslots; i++) {
-        dest->base[i] = src->base[i];
-        src->base[i] = PyValue_NULL;
+        dest->slots[i] = src->slots[i];
+        src->slots[i] = PyValue_NULL;
     }
 }
 
@@ -519,7 +523,7 @@ _PyFrame_InitImage(_PyInterpreterFrame *frame, PyCodeObject *code,
 
     // The constant slots, which are NULL: copy the image
     if (exec->nconst) {
-        _PyFrame_CopyConstSlots(frame->base + exec->const_first, exec->const_image,
+        _PyFrame_CopyConstSlots(frame->slots + exec->const_first, exec->const_image,
                                 exec->nconst);
     }
 }
@@ -573,11 +577,10 @@ static inline Py_ALWAYS_INLINE void
 _PyFrame_InitializeExec(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
     PyObject *locals, PyCodeObject *code, const _PyCodeExec *exec,
-    PyValue *base, _PyInterpreterFrame *previous)
+    _PyInterpreterFrame *previous)
 {
     assert(exec == code->_co_exec);
     (void)tstate;
-    frame->base = base;
     _PyFrame_InitPushed(frame, previous, func, exec);
     frame->f_locals = locals;
     frame->instr_ptr = exec->words + _PyIR_StartWords(exec->words);
@@ -588,13 +591,13 @@ _PyFrame_InitializeExec(
 static inline Py_ALWAYS_INLINE void
 _PyFrame_Initialize(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
-    PyObject *locals, PyCodeObject *code, PyValue *base,
+    PyObject *locals, PyCodeObject *code,
     _PyInterpreterFrame *previous)
 {
     const _PyCodeExec *exec =
         (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
     assert(exec != NULL);
-    _PyFrame_InitializeExec(tstate, frame, func, locals, code, exec, base,
+    _PyFrame_InitializeExec(tstate, frame, func, locals, code, exec,
                             previous);
 }
 
@@ -613,19 +616,18 @@ _PyFrame_CopyFreeVars(_PyInterpreterFrame *frame, PyCodeObject *code)
     }
     PyObject *closure = _PyFrame_GetFunction(frame)->func_closure;
     assert(closure != NULL && PyTuple_GET_SIZE(closure) == nfree);
-    PyValue *free = frame->base + code->co_nlocalsplus - nfree;
+    PyValue *free = frame->slots + code->co_nlocalsplus - nfree;
     for (int i = 0; i < nfree; i++) {
         free[i] = PyValue_XDUP(PyTuple_GET_VALUE(closure, i));
     }
 }
 
-/* Gets the pointer to the locals array
- * that precedes this frame.
+/* Gets the pointer to the locals array of this frame.
  */
 static inline PyValue*
 _PyFrame_GetLocalsArray(_PyInterpreterFrame *frame)
 {
-    return frame->base;
+    return frame->slots;
 }
 
 /* Whether a write through f_locals changed a home since the bit was last
@@ -790,7 +792,7 @@ _PyFrame_ClearSlots(_PyInterpreterFrame *frame, int n)
 #ifdef Py_DEBUG
     _PyValue_CheckFrameExtent(frame, n);
 #endif
-    PyValue *locals = frame->base;
+    PyValue *locals = frame->slots;
     const _PyCodeExec *exec = _PyFrame_Exec(frame);
     assert(n >= (int)exec->nfixed);
     PyValue *consts = locals + exec->const_first;
@@ -814,12 +816,11 @@ _PyFrame_ClearSlots(_PyInterpreterFrame *frame, int n)
  * the code's constant block and tests no upper range.  Unlike
  * _PyFrame_ClearSlots(), nothing can look at the frame while its owners
  * close, since a release runs no Python (the finalizer queue,
- * pycore_finalizer_queue.h): they close in any order, here from the bottom,
- * and each slot is NULLed after its close, for the arena's next frame. */
+ * pycore_finalizer_queue.h): they close in any order, here from the bottom. */
 static inline void
 _PyFrame_ClearFixedSlots(_PyInterpreterFrame *frame)
 {
-    PyValue *locals = frame->base;
+    PyValue *locals = frame->slots;
     const _PyCodeExec *exec = _PyFrame_Exec(frame);
 #ifdef Py_DEBUG
     _PyValue_CheckFrameExtent(frame, (int)exec->nfixed);
@@ -834,9 +835,11 @@ _PyFrame_ClearFixedSlots(_PyInterpreterFrame *frame)
     }
     PyValue_XCLOSE(*discard);
     *discard = PyValue_NULL;
+#ifndef NDEBUG
     if (nconst) {
         _PyFrame_ZeroConstSlots(consts, nconst);
     }
+#endif
     Py_CLEAR(frame->f_locals);
 }
 
@@ -868,10 +871,11 @@ PyObject *
 _PyFrame_GetLocals(_PyInterpreterFrame *frame);
 
 /* The data stack is untyped memory in pointer-sized units, which the public
- * PyThreadState and _PyStackChunk declare as PyObject *: frames take slots
- * (words) from its bottom and headers from its top.  These convert between
- * its addresses and slot addresses; they are the only casts between a
- * PyValue * and another pointer type outside the value headers
+ * PyThreadState and _PyStackChunk declare as PyObject *: frames grow upward
+ * as contiguous [header | slots[]] records from &chunk->data[0] up to
+ * datastack_top, bounded by datastack_limit (the end of the chunk).  These
+ * convert between its addresses and slot addresses; they are the only casts
+ * between a PyValue * and another pointer type outside the value headers
  * (Tools/build/check_value_api.py, raw-bits). */
 static inline PyValue *
 _PyDataStack_Slots(PyObject **address)
@@ -893,45 +897,54 @@ _PyThreadState_HasStackSpace(PyThreadState *tstate, int size)
         ||
         (tstate->datastack_top != NULL && tstate->datastack_limit != NULL)
     );
-    // A thread without a stack has top == limit == NULL: no room, by one test
+    // A thread without a stack has top == limit == NULL: no room, by one test.
+    // Strict '<' keeps at least one word past slots[nslots-1], so even a
+    // 0-slot frame keeps its full sizeof(_PyInterpreterFrame) inside the chunk
+    // and maintains datastack_top < datastack_limit.
     return (size_t)size * sizeof(PyObject *) <
         (uintptr_t)tstate->datastack_limit - (uintptr_t)tstate->datastack_top;
 }
 
-// Exposing storage beyond the initialized frontier: no frame push does so
-// once the stack has been as deep, so it is a cold call.
-PyAPI_FUNC(void) _Py_COLD_FUNCTION _PyStackChunk_ExtendInitialized(
-    _PyStackChunk *chunk, PyObject **value_end);
+PyAPI_FUNC(void) _Py_COLD_FUNCTION _PyFrame_ZeroSlotsMore(PyValue *slots, int nslots);
 
-/* Reserve initialized cells before any header write. Old headers are not
- * values: crossing their invalidated storage fills only the uncertain tail.
- * No owner can be retired or callback invoked inside this commit. */
-static inline void
-_PyStackChunk_EnsureFrameStorage(_PyStackChunk *chunk, PyObject **header,
-                                PyObject **value_end)
-{
-    assert(&chunk->data[0] <= chunk->initialized);
-    assert(&chunk->data[0] <= value_end && value_end < header);
-    if (chunk->initialized > header) {
-        chunk->initialized = header;
-    }
-    if (chunk->initialized < value_end) {
-        _PyStackChunk_ExtendInitialized(chunk, value_end);
-    }
-}
-
-/* Set the frame stack's limit and the value stack's top.  The two fields are
- * adjacent; written plainly, gcc's SLP vectorizer merges the pair into one
- * 16-byte access whose load cannot be forwarded from the previous push's or
- * pop's 8-byte stores and whose address computation moves through an XMM
- * register.  Volatile stores keep each field a scalar word. */
+/* Zero nslots words of a newly pushed frame's slots[], two slots (16 bytes) at
+ * a time on the fast path.  Strict '<' in _PyThreadState_HasStackSpace keeps at
+ * least one spare word after slots[nslots - 1], so writing pairs for odd nslots
+ * stays strictly inside the chunk.  Because frames share a single-ended stack,
+ * a popped child's header words may sit where the next frame's slots[] land;
+ * zeroing on push guarantees every new slot starts NULL without tracking an
+ * initialized high-water mark or touching datastack_chunk. */
 static inline Py_ALWAYS_INLINE void
-_PyThreadState_SetDataStack(PyThreadState *tstate, PyObject **limit,
-                            PyObject **top)
+_PyFrame_ZeroSlots(PyValue *slots, int nslots)
 {
-    *(PyObject **volatile *)&tstate->datastack_limit = limit;
-    *(PyObject **volatile *)&tstate->datastack_top = top;
-    assert(tstate->datastack_top < tstate->datastack_limit);
+    if (Py_UNLIKELY(nslots > 16)) {
+        _PyFrame_ZeroSlotsMore(slots, nslots);
+        return;
+    }
+    if (nslots > 0) {
+        memset(slots, 0, 2 * sizeof(PyValue));
+        if (nslots > 2) {
+            memset(slots + 2, 0, 2 * sizeof(PyValue));
+            if (nslots > 4) {
+                memset(slots + 4, 0, 2 * sizeof(PyValue));
+                if (nslots > 6) {
+                    memset(slots + 6, 0, 2 * sizeof(PyValue));
+                    if (nslots > 8) {
+                        memset(slots + 8, 0, 2 * sizeof(PyValue));
+                        if (nslots > 10) {
+                            memset(slots + 10, 0, 2 * sizeof(PyValue));
+                            if (nslots > 12) {
+                                memset(slots + 12, 0, 2 * sizeof(PyValue));
+                                if (nslots > 14) {
+                                    memset(slots + 14, 0, 2 * sizeof(PyValue));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /* Whether the current datastack chunk has room for a frame with nslots slots
@@ -943,19 +956,16 @@ _PyThreadState_HasFrameSpace(PyThreadState *tstate, int nslots)
     return _PyThreadState_HasStackSpace(tstate, nslots + FRAME_SPECIALS_SIZE);
 }
 
-/* Push a frame header and nslots slots, the header onto the frame stack and
- * the slots onto the value stack.  Must be guarded by
+/* Push a contiguous [header | slots[0..nslots-1]] frame onto the thread's
+ * frame stack and zero its slots.  Must be guarded by
  * _PyThreadState_HasFrameSpace(tstate, nslots). */
 static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
 _PyThreadState_PushFrameUnchecked(PyThreadState *tstate, int nslots)
 {
-    PyObject **header = tstate->datastack_limit - FRAME_SPECIALS_SIZE;
-    PyObject **end = tstate->datastack_top + nslots;
-    _PyStackChunk_EnsureFrameStorage(tstate->datastack_chunk, header, end);
-    _PyInterpreterFrame *frame =
-        (_PyInterpreterFrame *)header;
-    frame->base = _PyDataStack_Slots(tstate->datastack_top);
-    _PyThreadState_SetDataStack(tstate, (PyObject **)frame, end);
+    _PyInterpreterFrame *frame = (_PyInterpreterFrame *)tstate->datastack_top;
+    tstate->datastack_top = _PyDataStack_Address(frame->slots + nslots);
+    assert(tstate->datastack_top < tstate->datastack_limit);
+    _PyFrame_ZeroSlots(frame->slots, nslots);
     return frame;
 }
 
@@ -968,32 +978,30 @@ _PyThreadState_PushFrame(PyThreadState *tstate, size_t size);
 /* Pop frame, the first frame of the current chunk, and the chunk */
 PyAPI_FUNC(void) _PyThreadState_PopChunk(PyThreadState *tstate, _PyInterpreterFrame *frame);
 
-/* Pop frame, the last frame pushed, from the frame stack and its slots from
- * the value stack */
+/* Pop frame, the last frame pushed, from the thread's frame stack */
 static inline void
 _PyThreadState_PopFrame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     _PyStackChunk *chunk = tstate->datastack_chunk;
     assert(chunk);
-    assert((PyObject **)frame == tstate->datastack_limit);
+    assert((PyObject **)frame >= &chunk->data[0]
+           && (PyObject **)frame < tstate->datastack_top);
+    assert(tstate->datastack_top < tstate->datastack_limit);
 #ifndef NDEBUG
     /* The code owner may already be cleared. Check the departing slots. */
-    for (PyValue *p = frame->base;
+    for (PyValue *p = frame->slots;
          p < _PyDataStack_Slots(tstate->datastack_top); p++)
     {
         assert(PyValue_IsNull(*p));
     }
 #endif
-    // Only the frame that a chunk was allocated for has its first slot.  The
-    // root chunk stays, for the next frame.
-    if (frame->base == _PyDataStack_Slots(&chunk->data[0])
-        && chunk->previous != NULL)
-    {
+    // Only the frame that a chunk was allocated for sits at &chunk->data[0].
+    // The root chunk stays, for the next frame.
+    if ((PyObject **)frame == &chunk->data[0] && chunk->previous != NULL) {
         _PyThreadState_PopChunk(tstate, frame);
         return;
     }
-    _PyThreadState_SetDataStack(tstate, (PyObject **)frame + FRAME_SPECIALS_SIZE,
-                                _PyDataStack_Address(frame->base));
+    tstate->datastack_top = (PyObject **)frame;
 }
 
 /* Pushes a frame without checking for space, at the top of the value stack:
@@ -1092,7 +1100,7 @@ _PyRop_frame_Materialize(PyThreadState *tstate, _PyInterpreterFrame *prev, PyVal
 static inline Py_ALWAYS_INLINE void
 _PyFrame_MoveArgs(_PyInterpreterFrame *child, PyValue *args, int n)
 {
-    PyValue *base = child->base;
+    PyValue *base = child->slots;
     for (int i = 0; i < n; i++) {
         base[i] = args[i];
         args[i] = PyValue_NULL;

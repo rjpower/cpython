@@ -339,7 +339,7 @@ _PyEval_rop_take_items(const _PyRopSpan *span, PyValue *vals)
     int nlocals = _PyCode_IRFixed(_PyFrame_GetCode(frame));
     for (int i = 0; i < span->count; i++) {
         int slot = _PyRopSpan_Slot(span, i);
-        PyValue *home = &frame->base[slot];
+        PyValue *home = &frame->slots[slot];
         vals[i] = slot < nlocals ? PyValue_DUP(PyValue_Borrow(*home))
                                  : _PyFrame_TakeHome(frame, home);
     }
@@ -359,7 +359,7 @@ _PyEval_rop_borrow_items(const _PyRopSpan *span, PyValueBorrow *vals)
 {
     _PyInterpreterFrame *frame = span->frame;
     for (int i = 0; i < span->count; i++) {
-        vals[i] = PyValue_Borrow(frame->base[_PyRopSpan_Slot(span, i)]);
+        vals[i] = PyValue_Borrow(frame->slots[_PyRopSpan_Slot(span, i)]);
     }
 }
 
@@ -1189,14 +1189,14 @@ void
 _PyRop_RotateHomes(_PyInterpreterFrame *frame, const _PyRopSpan *homes)
 {
     int last = _PyRopSpan_Slot(homes, homes->count - 1);
-    PyValue held = _PyFrame_TakeHome(frame, &frame->base[last]);
+    PyValue held = _PyFrame_TakeHome(frame, &frame->slots[last]);
     for (int i = homes->count - 1; i > 0; i--) {
         int to = _PyRopSpan_Slot(homes, i);
         int from = _PyRopSpan_Slot(homes, i - 1);
-        _PyFrame_WriteHome(frame, &frame->base[to],
-                           _PyFrame_TakeHome(frame, &frame->base[from]));
+        _PyFrame_WriteHome(frame, &frame->slots[to],
+                           _PyFrame_TakeHome(frame, &frame->slots[from]));
     }
-    _PyFrame_WriteHome(frame, &frame->base[_PyRopSpan_Slot(homes, 0)], held);
+    _PyFrame_WriteHome(frame, &frame->slots[_PyRopSpan_Slot(homes, 0)], held);
 }
 
 /* ---- no row (shared helpers) ---- */
@@ -1251,7 +1251,7 @@ _PyRop_EdgeEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyValue taken[N]; \
     for (int i = 0; i < s->count; i++) { \
         int slot = _PyRopSpan_Slot(s, i); \
-        taken[i] = _PyFrame_TakeHome(s->frame, &s->frame->base[slot]); \
+        taken[i] = _PyFrame_TakeHome(s->frame, &s->frame->slots[slot]); \
     } \
     for (int i = 0; i < s->count; i++) { \
         _PyValue_XCloseDraining(taken[i]); \
@@ -1284,7 +1284,7 @@ _PyRop_SrcsOfSpan(const _PyRopSpan *span)
     _PyRopSrcs s = {.frame = frame, .n = (uint8_t)span->count};
     for (int i = 0; i < span->count; i++) {
         int slot = _PyRopSpan_Slot(span, i);
-        s.home[i] = &frame->base[slot];
+        s.home[i] = &frame->slots[slot];
         s.local[i] = slot < nlocals;
     }
     return s;
@@ -1325,7 +1325,7 @@ _PyRop_PublishItemsRest(_PyInterpreterFrame *frame, const _PyIRWord *head,
             }
             parked = 0;
         }
-        PyValue *home = &d.frame->base[_PyRopSpan_Slot(&d, i)];
+        PyValue *home = &d.frame->slots[_PyRopSpan_Slot(&d, i)];
         park[parked++] = _PyFrame_TakeHome(d.frame, home);
         _PyFrame_WriteHome(d.frame, home,
                            PyValue_DUP(PyValue_Borrow(items[i])));

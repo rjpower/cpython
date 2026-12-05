@@ -216,10 +216,8 @@ static_assert(sizeof(((_PyInterpreterFrame *)0)->instr_ptr) == sizeof(_PyInstr *
               "layout Frame.instr_ptr: _PyInterpreterFrame.instr_ptr is not the size of _PyInstr *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->instr_ptr, _PyInstr *: 1, default: 0),
               "layout Frame.instr_ptr: _PyInterpreterFrame.instr_ptr is not _PyInstr *");
-static_assert(sizeof(((_PyInterpreterFrame *)0)->base) == sizeof(PyValue *),
-              "layout Frame.slots: _PyInterpreterFrame.base is not the size of PyValue *");
-static_assert(_Generic(((_PyInterpreterFrame *)0)->base, PyValue *: 1, const PyValue *: 1, default: 0),
-              "layout Frame.slots: _PyInterpreterFrame.base is not PyValue *");
+static_assert(sizeof(((_PyInterpreterFrame *)0)->slots[0]) == sizeof(PyValue),
+              "layout Frame.slots: _PyInterpreterFrame.slots holds PyValue elements");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->f_funcobj) == sizeof(PyFunctionObject *),
               "layout Frame.funcobj: _PyInterpreterFrame.f_funcobj is not the size of PyFunctionObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_funcobj, PyFunctionObject *: 1, const PyFunctionObject *: 1, default: 0),

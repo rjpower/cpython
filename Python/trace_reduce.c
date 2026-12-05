@@ -755,7 +755,7 @@ _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame, const _PyInstr *wor
         memcpy(&site, kept, sizeof(site));
     }
 #endif
-    PyValue fn = frame->base[IR_B(word[0])];
+    PyValue fn = frame->slots[IR_B(word[0])];
     int k = classify((_PyInstr *)word, entry, PyValue_Borrow(fn), word);
 #ifndef NDEBUG
     assert(!has_entry || memcmp(&site, kept, sizeof(site)) == 0);

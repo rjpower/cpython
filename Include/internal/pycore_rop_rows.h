@@ -316,7 +316,7 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
 {
     assert(v->count == d->count);
     assert(d->count <= _PY_ROP_PARK || !PyValue_IsNull(v->hold));
-    PyValue *homes = d->frame->base;
+    PyValue *homes = d->frame->slots;
     int i = 0;
     int j = d->first;
     /* The head's fields, the last nhead of its four */

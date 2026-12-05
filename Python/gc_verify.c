@@ -1040,19 +1040,16 @@ scan_thread_struct(trace_t *t, PyThreadState *p)
     /* The data stack.  A frame that is returning is unlinked from
      * current_frame before its slots are cleared, and a finalizer that
      * clearing a slot triggers can collect while the later slots still
-     * hold their objects.  The current chunk holds slots up to
-     * datastack_top and frame headers from datastack_limit; earlier
-     * chunks are scanned whole. */
+     * hold their objects.  The current chunk holds active frames up to
+     * datastack_top; earlier chunks hold active frames up to chunk->top. */
     _PyStackChunk *chunk = p->datastack_chunk;
     if (chunk == NULL) {
         return;
     }
-    uintptr_t end = (uintptr_t)chunk + chunk->size;
     scan_range(t, (uintptr_t)&chunk->data[0], (uintptr_t)p->datastack_top);
-    scan_range(t, (uintptr_t)p->datastack_limit, end);
     for (chunk = chunk->previous; chunk != NULL; chunk = chunk->previous) {
         scan_range(t, (uintptr_t)&chunk->data[0],
-                   (uintptr_t)chunk + chunk->size);
+                   (uintptr_t)&chunk->data[chunk->top]);
     }
 }
 

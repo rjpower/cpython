@@ -677,7 +677,7 @@ class ColdRegionTests(unittest.TestCase):
         exact = "\n".join(self.p.lowered["Call.Exact"].body)
         self.assertRegex(exact, r"_PyRop_TakeRange\(frame, this_instr, \(int\)\((push_exact\d+)"
                                 r"_first\), \(int\)\(\1_count\), &\(\(_PyInterpreterFrame \*\)"
-                                r"\(\1_c\)\)->base\[0\]\);")
+                                r"\(\1_c\)\)->slots\[0\]\);")
         self.assertRegex(exact, r"_PyValue_ObjectOwnerSteal\(push_exact\d+_func\)")
         self.assertRegex(text, r"PyValue_AsKnownObjectSteal\(push_bound_exact\d+_func\)")
 

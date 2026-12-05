@@ -33,13 +33,6 @@ struct _PyInterpreterFrame {
      * or a frame object's frame owns it. */
     PyCodeObject *f_executable;
     struct _PyInterpreterFrame *previous;
-    /* Slot 0: co_nlocalsplus locals, cells and free variables, then
-     * co_stacksize temporaries.  Every slot holds a value or NULL; a
-     * temporary that no instruction has written or that an instruction
-     * consumed is NULL.  The slots of a frame on the frame stack are on the
-     * thread's value stack; a generator and a frame object keep them in
-     * owned_slots. */
-    PyValue *base;
     /* Strong reference, NULL for interpreter entry and trampoline frames. */
     PyFunctionObject *f_funcobj;
     /* Borrowed from f_funcobj, which the caller writes too; the builtins
@@ -88,12 +81,16 @@ struct _PyInterpreterFrame {
 #ifdef Py_DEBUG
     uint8_t lltrace:5;
 #endif
-    /* The slots of a frame that owns them, which base then points to */
-    PyValue owned_slots[1];
+    /* Slot 0: co_nlocalsplus locals, cells and free variables, then
+     * co_stacksize temporaries.  Every slot holds a value or NULL; a
+     * temporary that no instruction has written or that an instruction
+     * consumed is NULL.  The slots follow the header inline for every frame
+     * owner (thread stack, generator, frame object, and entry frame). */
+    PyValue slots[1];
 };
 
 #if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
-static_assert(offsetof(_PyInterpreterFrame, owned_slots) == 96,
+static_assert(offsetof(_PyInterpreterFrame, slots) == 88,
               "the frame header must keep its fixed size");
 #endif
 

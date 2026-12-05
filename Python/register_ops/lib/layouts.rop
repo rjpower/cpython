@@ -207,8 +207,8 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   // The word the frame runs or waits at: a caller's call word while its
   // callee runs (ROP_ENTER), a trace's flushes and exits
   instr_ptr: Head mutable c instr_ptr virtual(link);
-  // frame.Allocate places them on the arena
-  slots: Ptr<Array<V>> mutable c base virtual(homes);
+  // Inline slots following the frame header for every frame owner
+  slots: Inline<Array<V>> mutable c slots virtual(homes);
   funcobj: Own<Ptr<Function>> init c f_funcobj virtual(function);
   // Borrowed from the function, which the frame counts; the builtins are
   // the function's (Function.builtins)
@@ -231,7 +231,7 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
 
 layout Thread c PyThreadState {
   interp: Ptr<Interp> init c interp;
-  // The arena: frames above top, headers below limit
+  // The single-ended arena: frames [header | slots[]] grow up to top; limit is chunk end.
   // A trace's virtual frames take room that their materialization takes
   // from the arena: a load of the top counts their sizes (trace_vframe.c)
   datastack_top: Ptr<Raw> mutable c datastack_top virtual(arena);

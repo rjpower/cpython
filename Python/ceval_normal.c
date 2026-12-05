@@ -354,9 +354,9 @@ _PyRop_MoveInOrder(const _PyRopSpan *d, const _PyRopSpan *s)
     for (int i = 0; i < d->count; i++) {
         int from = _PyRopSpan_Slot(s, i);
         int to = _PyRopSpan_Slot(d, i);
-        PyValue value = _PyFrame_TakeHome(d->frame, &d->frame->base[from]);
-        assert(PyValue_IsNull(d->frame->base[to]));
-        _PyFrame_WriteHome(d->frame, &d->frame->base[to], value);
+        PyValue value = _PyFrame_TakeHome(d->frame, &d->frame->slots[from]);
+        assert(PyValue_IsNull(d->frame->slots[to]));
+        _PyFrame_WriteHome(d->frame, &d->frame->slots[to], value);
     }
 }
 
@@ -367,11 +367,11 @@ _PyRop_CopyHomes(const _PyRopSpan *d, const _PyRopSpan *s)
     for (int i = 0; i < d->count; i++) {
         int from = _PyRopSpan_Slot(s, i);
         int to = _PyRopSpan_Slot(d, i);
-        PyValue old = _PyFrame_TakeHome(d->frame, &d->frame->base[to]);
+        PyValue old = _PyFrame_TakeHome(d->frame, &d->frame->slots[to]);
         assert(PyValue_IsNull(old));
         (void)old;
-        _PyFrame_WriteHome(d->frame, &d->frame->base[to],
-                           PyValue_DUP(PyValue_Borrow(d->frame->base[from])));
+        _PyFrame_WriteHome(d->frame, &d->frame->slots[to],
+                           PyValue_DUP(PyValue_Borrow(d->frame->slots[from])));
     }
 }
 

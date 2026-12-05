@@ -19841,7 +19841,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SpecialLookup_Generic_special_at_origin1_Failed)
             ((_PyInterpreterFrame *)(push_exact4_c))->frame_obj = NULL;
             push_exact4_first = ((_PyFbCallee *)(push_exact4_ce))->first;
             push_exact4_count = ((_PyFbCallee *)(push_exact4_ce))->operands;
-            _PyRop_TakeRange(frame, this_instr, (int)(push_exact4_first), (int)(push_exact4_count), &((_PyInterpreterFrame *)(push_exact4_c))->base[0]);
+            _PyRop_TakeRange(frame, this_instr, (int)(push_exact4_first), (int)(push_exact4_count), &((_PyInterpreterFrame *)(push_exact4_c))->slots[0]);
             _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushHead", _PyRop_PushHead(push_exact4_c, push_exact4_ce));
             c = push_exact4_c;
             enter_slot = (uint16_t)IR_A(ir_word);
@@ -20024,12 +20024,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SpecialLookup_Generic_special_at_origin1_Failed)
             ((_PyInterpreterFrame *)(push_bound_exact5_c))->f_funcobj = (PyFunctionObject *)(PyValue_AsKnownObjectSteal(push_bound_exact5_func));
             ((_PyInterpreterFrame *)(push_bound_exact5_c))->f_locals = NULL;
             ((_PyInterpreterFrame *)(push_bound_exact5_c))->frame_obj = NULL;
-            ((_PyInterpreterFrame *)(push_bound_exact5_c))->base[0] = push_bound_exact5_receiver;
-            _PyValue_CheckHome(((_PyInterpreterFrame *)(push_bound_exact5_c))->base[0]);
+            ((_PyInterpreterFrame *)(push_bound_exact5_c))->slots[0] = push_bound_exact5_receiver;
+            _PyValue_CheckHome(((_PyInterpreterFrame *)(push_bound_exact5_c))->slots[0]);
             _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.ReleaseCallable", _PyRop_ReleaseCallable(frame, home_fn, this_instr));
             push_bound_exact5_first = ((_PyFbCallee *)(push_bound_exact5_ce))->first;
             push_bound_exact5_count = ((_PyFbCallee *)(push_bound_exact5_ce))->operands;
-            _PyRop_TakeRange(frame, this_instr, (int)(push_bound_exact5_first), (int)(push_bound_exact5_count), &((_PyInterpreterFrame *)(push_bound_exact5_c))->base[1]);
+            _PyRop_TakeRange(frame, this_instr, (int)(push_bound_exact5_first), (int)(push_bound_exact5_count), &((_PyInterpreterFrame *)(push_bound_exact5_c))->slots[1]);
             _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.PushHead", _PyRop_PushHead(push_bound_exact5_c, push_bound_exact5_ce));
             c = push_bound_exact5_c;
             enter_slot = (uint16_t)IR_A(ir_word);
@@ -20682,9 +20682,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_events_pending1_Pending)
             _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
             _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
             deliver2_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
-            deliver2_old = ((_PyInterpreterFrame *)(caller))->base[deliver2_slot];
-            ((_PyInterpreterFrame *)(caller))->base[deliver2_slot] = r;
-            _PyValue_CheckHome(((_PyInterpreterFrame *)(caller))->base[deliver2_slot]);
+            deliver2_old = ((_PyInterpreterFrame *)(caller))->slots[deliver2_slot];
+            ((_PyInterpreterFrame *)(caller))->slots[deliver2_slot] = r;
+            _PyValue_CheckHome(((_PyInterpreterFrame *)(caller))->slots[deliver2_slot]);
             _PyValue_XCloseDraining(deliver2_old);
             deliver2_head = ((_PyInterpreterFrame *)(caller))->return_pc;
             h = deliver2_head;
@@ -20739,9 +20739,9 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     goto rop_Return_Empty_Observed;
     rop_Return_Empty_Deliver:
     deliver1_slot = ((_PyInterpreterFrame *)(dc))->return_slot;
-    deliver1_old = ((_PyInterpreterFrame *)(dc))->base[deliver1_slot];
-    ((_PyInterpreterFrame *)(dc))->base[deliver1_slot] = dv;
-    _PyValue_CheckHome(((_PyInterpreterFrame *)(dc))->base[deliver1_slot]);
+    deliver1_old = ((_PyInterpreterFrame *)(dc))->slots[deliver1_slot];
+    ((_PyInterpreterFrame *)(dc))->slots[deliver1_slot] = dv;
+    _PyValue_CheckHome(((_PyInterpreterFrame *)(dc))->slots[deliver1_slot]);
     _PyValue_XCloseDraining(deliver1_old);
     deliver1_head = ((_PyInterpreterFrame *)(dc))->return_pc;
     h = deliver1_head;
@@ -20869,9 +20869,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             dc = arg1;
             dv = arg2;
             deliver1_slot = ((_PyInterpreterFrame *)(dc))->return_slot;
-            deliver1_old = ((_PyInterpreterFrame *)(dc))->base[deliver1_slot];
-            ((_PyInterpreterFrame *)(dc))->base[deliver1_slot] = dv;
-            _PyValue_CheckHome(((_PyInterpreterFrame *)(dc))->base[deliver1_slot]);
+            deliver1_old = ((_PyInterpreterFrame *)(dc))->slots[deliver1_slot];
+            ((_PyInterpreterFrame *)(dc))->slots[deliver1_slot] = dv;
+            _PyValue_CheckHome(((_PyInterpreterFrame *)(dc))->slots[deliver1_slot]);
             _PyValue_XCloseDraining(deliver1_old);
             deliver1_head = ((_PyInterpreterFrame *)(dc))->return_pc;
             h = deliver1_head;
@@ -21004,9 +21004,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_finalizers_pending2_Pending)
             _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
             _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
             deliver2_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
-            deliver2_old = ((_PyInterpreterFrame *)(caller))->base[deliver2_slot];
-            ((_PyInterpreterFrame *)(caller))->base[deliver2_slot] = v;
-            _PyValue_CheckHome(((_PyInterpreterFrame *)(caller))->base[deliver2_slot]);
+            deliver2_old = ((_PyInterpreterFrame *)(caller))->slots[deliver2_slot];
+            ((_PyInterpreterFrame *)(caller))->slots[deliver2_slot] = v;
+            _PyValue_CheckHome(((_PyInterpreterFrame *)(caller))->slots[deliver2_slot]);
             _PyValue_XCloseDraining(deliver2_old);
             deliver2_head = ((_PyInterpreterFrame *)(caller))->return_pc;
             h = deliver2_head;

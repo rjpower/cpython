@@ -1778,7 +1778,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     for (int i = 0; i < code->co_nlocalsplus; i++) {
         // Counting every unbound local is overly-cautious, but a full flow
         // analysis (like we do in the compiler) is probably too expensive.
-        unbound += PyValue_IsNull(self->f_frame->base[i]) &&
+        unbound += PyValue_IsNull(self->f_frame->slots[i]) &&
                    !_PyFrameJump_PlanRestoresLocal(&plan, i);
     }
     if (self->f_lineno_generation == UINT64_MAX) {
@@ -1874,27 +1874,27 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     int nretired = 0;
     for (int i = 0; i < plan.nrestores; i++) {
         _PyFrameJumpRestore action = plan.restores[i];
-        restored_values[i] = frame->base[action.home];
-        frame->base[action.home] = PyValue_NULL;
-        retired[nretired++] = frame->base[action.local];
-        frame->base[action.local] = PyValue_NULL;
+        restored_values[i] = frame->slots[action.home];
+        frame->slots[action.home] = PyValue_NULL;
+        retired[nretired++] = frame->slots[action.local];
+        frame->slots[action.local] = PyValue_NULL;
     }
     int fixed = _PyCode_IRFixed(code);
     for (int slot = fixed; slot < nslots; slot++) {
         if (!_PyFrameJump_PlanHas(&plan, slot - fixed)) {
-            retired[nretired++] = frame->base[slot];
-            frame->base[slot] = PyValue_NULL;
+            retired[nretired++] = frame->slots[slot];
+            frame->slots[slot] = PyValue_NULL;
         }
     }
     for (int i = 0; i < code->co_nlocalsplus; i++) {
-        if (PyValue_IsNull(frame->base[i]) &&
+        if (PyValue_IsNull(frame->slots[i]) &&
             !_PyFrameJump_PlanRestoresLocal(&plan, i))
         {
-            frame->base[i] = PyValue_None;
+            frame->slots[i] = PyValue_None;
         }
     }
     for (int i = 0; i < plan.nrestores; i++) {
-        frame->base[plan.restores[i].local] = restored_values[i];
+        frame->slots[plan.restores[i].local] = restored_values[i];
         restored_values[i] = PyValue_NULL;
     }
     PyMem_Free(restored_values);
@@ -2135,7 +2135,7 @@ frame___sizeof___impl(PyFrameObject *self)
 /*[clinic end generated code: output=c02939d1ade9b39e input=908f90a83e73131d]*/
 {
     Py_ssize_t res;
-    res = offsetof(PyFrameObject, _f_frame_data) + offsetof(_PyInterpreterFrame, owned_slots);
+    res = offsetof(PyFrameObject, _f_frame_data) + offsetof(_PyInterpreterFrame, slots);
     PyCodeObject *code = _PyFrame_GetCode(self->f_frame);
     res += _PyFrame_NumSlotsForCodeObject(code) * sizeof(PyObject *);
     return PyValue_FromInt64(res);
@@ -2167,7 +2167,7 @@ PyTypeObject PyFrame_Type = {
     PyVarObject_HEAD_INIT(&PyType_Type, 0)
     "frame",
     offsetof(PyFrameObject, _f_frame_data) +
-    offsetof(_PyInterpreterFrame, owned_slots),
+    offsetof(_PyInterpreterFrame, slots),
     sizeof(PyObject *),
     frame_dealloc,                              /* tp_dealloc */
     0,                                          /* tp_vectorcall_offset */
@@ -2207,10 +2207,10 @@ init_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
     /* This is the direct heap initializer. Escape/generator destinations
      * instead receive a complete move and need no preliminary fill. */
     for (int i = 0; i < _PyFrame_NumSlotsForCodeObject(code); i++) {
-        frame->owned_slots[i] = PyValue_NULL;
+        frame->slots[i] = PyValue_NULL;
     }
     _PyFrame_Initialize(tstate, frame, PyValue_DUP(PyValue_FromObjectBorrow(func)),
-                        Py_XNewRef(locals), code, frame->owned_slots, NULL);
+                        Py_XNewRef(locals), code, NULL);
 }
 
 PyFrameObject*
@@ -2307,15 +2307,15 @@ frame_get_var(_PyInterpreterFrame *frame, PyCodeObject *co, int i,
 
     PyObject *value = NULL;
     {
-        if (PyValue_IsInline(frame->base[i])) {
-            value = _PyValue_AsObjectAt(frame->base[i], BOX_SITE_FRAME);
+        if (PyValue_IsInline(frame->slots[i])) {
+            value = _PyValue_AsObjectAt(frame->slots[i], BOX_SITE_FRAME);
             if (value == NULL) {
                 return -1;
             }
             *pvalue = value;
             return 1;
         }
-        value = PyValue_AsKnownObjectBorrow(frame->base[i]);
+        value = PyValue_AsKnownObjectBorrow(frame->slots[i]);
         if (kind & CO_FAST_FREE) {
             // The cell was set when the frame was entered.
             assert(value != NULL && PyCell_Check(value));

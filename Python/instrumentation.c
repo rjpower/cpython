@@ -1522,7 +1522,7 @@ _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
     ObserverRedirectState before = observer_redirect_state(frame);
     assert(before.instruction == site);
     if (phase == 0) {
-        PyValueBorrow receiver = PyValue_Borrow(frame->base[IR_B(*site)]);
+        PyValueBorrow receiver = PyValue_Borrow(frame->slots[IR_B(*site)]);
         if (_PyIR_ObserveStopIteration(tstate, frame, site, next, receiver,
                                        value) < 0) {
             goto error;

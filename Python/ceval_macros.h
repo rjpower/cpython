@@ -532,7 +532,7 @@ _PyRop_EntersBelow(_PyInterpreterFrame *new_frame, _PyInterpreterFrame *frame)
 /* The frame's slots, which the IR's fields index.  Handlers read them from
  * the frame where used: a register for them would be one more value live
  * across every dispatch. */
-#define IR_SLOTS()      (frame->base)
+#define IR_SLOTS()      (frame->slots)
 #define GETLOCAL(i)     (IR_SLOTS()[i])
 
 

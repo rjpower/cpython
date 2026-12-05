@@ -25,6 +25,13 @@ _PyFrame_ZeroConstSlotsMore(PyValue *dst, int n)
 }
 
 void
+_PyFrame_ZeroSlotsMore(PyValue *slots, int nslots)
+{
+    assert(nslots > 16);
+    memset(slots, 0, (size_t)nslots * sizeof(PyValue));
+}
+
+void
 _PyFrame_ClearUpper(PyValue *begin, PyValue *end)
 {
     _PyFrame_ClearRange(begin, end);
@@ -92,14 +99,14 @@ _PyFrame_MaterializeKwargs(_PyInterpreterFrame *frame)
         return 0;
     }
     assert(slot < _PyFrame_Exec(frame)->nfixed);
-    assert(PyValue_IsNull(frame->base[slot]));
+    assert(PyValue_IsNull(frame->slots[slot]));
     /* As for frame-object allocation above, GC is scheduled, not run here.
      * Install the owner before a subsequent poll can invoke an observer. */
     PyObject *dict = PyDict_New();
     if (dict == NULL) {
         return -1;
     }
-    frame->base[slot] = PyValue_FromObjectSteal(dict);
+    frame->slots[slot] = PyValue_FromObjectSteal(dict);
     frame->pending_kwargs = IR_NO_DST;
     return 0;
 }
@@ -179,12 +186,12 @@ check_frame_extent(_PyInterpreterFrame *frame, int extent)
 {
     assert(extent >= 0 && extent <= _PyFrame_NumSlots(frame));
     PyValue *stack_base = _PyFrame_Stackbase(frame);
-    PyValue *end = frame->base + extent;
-    for (PyValue *sp = frame->base; sp < end; sp++) {
+    PyValue *end = frame->slots + extent;
+    for (PyValue *sp = frame->slots; sp < end; sp++) {
         if (!is_well_formed(*sp, sp >= stack_base)) {
             _Py_FatalErrorFormat(__func__,
                 "malformed value 0x%" PRIx64 " in slot %d",
-                (uint64_t)_PyValue_Word(*sp), (int)(sp - frame->base));
+                (uint64_t)_PyValue_Word(*sp), (int)(sp - frame->slots));
         }
     }
 }
@@ -232,7 +239,7 @@ _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent)
             // discarded result (and what it refers to) alive.  The frame
             // moves into its object first, and the values close last, as no
             // finalizer may run before the frame writes are done.
-            PyValue *slot = frame->base + _PyFrame_DiscardSlot(frame);
+            PyValue *slot = frame->slots + _PyFrame_DiscardSlot(frame);
             PyValue discarded = *slot;
             *slot = PyValue_NULL;
             take_ownership(f, frame);

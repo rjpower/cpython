@@ -208,7 +208,7 @@ _PyRop_SuspendChain(PyThreadState *tstate, _PyInterpreterFrame *frame)
         }
         assert(!(word & IR_F_LOCAL_A) && IR_A(word) == frame->return_slot &&
                IR_B(word) == frame->return_slot);
-        assert(PyValue_IsNull(frame->base[frame->return_slot]));
+        assert(PyValue_IsNull(frame->slots[frame->return_slot]));
         frame = _PyRop_SuspendFrame(tstate, frame, yield + 1, FRAME_SUSPENDED_YIELD_FROM);
     }
 }

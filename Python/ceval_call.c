@@ -134,8 +134,8 @@ _PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     int first = (word & IR_F_NO_SELF) ? 0 : 1;
     int nargs = (int)IR_C(word) - first;
     _PyInterpreterFrame *child = _PyFrame_PushUnchecked(tstate, init, frame);
-    child->base[0] = self;
-    call_take_operands(slots, head, first, nargs, child->base + 1);
+    child->slots[0] = self;
+    call_take_operands(slots, head, first, nargs, child->slots + 1);
     return child;
 }
 
@@ -206,12 +206,12 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
         }
         ncell--;
         // The slot holds the argument, or nothing for a cell variable
-        PyObject *cell = PyCell_NewValue(frame->base[i]);
+        PyObject *cell = PyCell_NewValue(frame->slots[i]);
         if (cell == NULL) {
             return -1;
         }
-        PyValue argument = frame->base[i];
-        frame->base[i] = PyValue_FromObjectSteal(cell);
+        PyValue argument = frame->slots[i];
+        frame->slots[i] = PyValue_FromObjectSteal(cell);
         PyValue_XCLOSE(argument);
     }
     _PyCodeExec *exec = code->_co_exec;
@@ -225,11 +225,11 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
          * them: iter() of the outermost iterable runs here, at creation, as
          * the language requires, and the code takes any iterable as its
          * argument.  Its errors are those of the call. */
-        PyValue *stack = frame->base + exec->nfixed;
+        PyValue *stack = frame->slots + exec->nfixed;
         if (IR_HANDLER(exec->words[opener]) == ROP_HANDLER_AsyncIterOpen_Open) {
             // The register instruction reads the argument itself
             assert(IR_A(exec->words[opener]) == exec->nfixed);
-            stack[0] = _PyEval_GetAIter(tstate, PyValue_DUP(frame->base[0]));
+            stack[0] = _PyEval_GetAIter(tstate, PyValue_DUP(frame->slots[0]));
         }
         else {
             // A word of IterOpen, whichever arm the site has adapted to: the
@@ -238,7 +238,7 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
             assert(IR_A(exec->words[opener]) == exec->nfixed);
             assert(IR_B(exec->words[opener]) == 0);
             _PyStatusValue opened = _PyRop_OpenIter(
-                frame, PyValue_Borrow(frame->base[0]), ROP_ITERMODE_ORDINARY_ITER);
+                frame, PyValue_Borrow(frame->slots[0]), ROP_ITERMODE_ORDINARY_ITER);
             stack[0] = opened.value;
             stack[1] = opened.status == 1 ? PyValue_TagIndex(0) : PyValue_NULL;
         }
@@ -266,7 +266,7 @@ _PyRop_NewIterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (gen == NULL) {
         return PyValue_NULL;
     }
-    gen->gi_iframe.base[0] = PyValue_DUP(iterable);
+    gen->gi_iframe.slots[0] = PyValue_DUP(iterable);
     if (gen_prologue(tstate, gen, (PyCodeObject *)func->func_code) < 0) {
         _PyGen_DiscardCall(gen);
         return PyValue_NULL;
@@ -1058,7 +1058,7 @@ eval_new_generator(PyThreadState *tstate, PyValue func, PyObject *locals,
         bound_close_arguments(NULL, args, argcount, kwnames);
         return NULL;
     }
-    if (initialize_locals(tstate, func_obj, code, gen->gi_iframe.base, args,
+    if (initialize_locals(tstate, func_obj, code, gen->gi_iframe.slots, args,
                           argcount, kwnames))
     {
         _PyGen_DiscardCall(gen);
@@ -1098,7 +1098,7 @@ eval_frame_push_and_init_code(PyThreadState *tstate, PyValue func,
     }
     _PyFrame_InitEntry(frame, previous, func, locals,
                        (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec));
-    if (initialize_locals(tstate, func_obj, code, frame->base, args, argcount, kwnames)) {
+    if (initialize_locals(tstate, func_obj, code, frame->slots, args, argcount, kwnames)) {
         assert(frame->owner == FRAME_OWNED_BY_THREAD);
         _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
         (void)clear_thread_frame(tstate, frame, PyValue_NULL);

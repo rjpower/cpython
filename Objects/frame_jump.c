@@ -658,7 +658,7 @@ register_resume_liveness(_PyInterpreterFrame *frame,
     /* These facts describe boundary states, never an active child's
      * aliased argument cells. Validate the actual source snapshot too. */
     for (int j = 0; j < nt; j++) {
-        if (null_home[j] && !PyValue_IsNull(frame->base[nl + j])) {
+        if (null_home[j] && !PyValue_IsNull(frame->slots[nl + j])) {
             null_home[j] = 0;
         }
     }
@@ -1539,19 +1539,19 @@ register_resume_recipe(_PyInterpreterFrame *frame, int current, int target,
                 fits &= nl + j == base || nl + j == base + 1;
             }
         }
-        if (!fits || !PyValue_IsObject(frame->base[base]) ||
-            !(PyValue_IsNull(frame->base[base + 1]) ||
-              PyValue_IsTaggedIndex(frame->base[base + 1])))
+        if (!fits || !PyValue_IsObject(frame->slots[base]) ||
+            !(PyValue_IsNull(frame->slots[base + 1]) ||
+              PyValue_IsTaggedIndex(frame->slots[base + 1])))
         {
             continue;
         }
-        PyObject *receiver = PyValue_AsKnownObjectBorrow(frame->base[base]);
-        if (PyValue_IsNull(frame->base[base + 1])) {
+        PyObject *receiver = PyValue_AsKnownObjectBorrow(frame->slots[base]);
+        if (PyValue_IsNull(frame->slots[base + 1])) {
             if (!PyIter_Check(receiver)) {
                 continue;
             }
         }
-        else if (PyValue_UntagIndex(frame->base[base + 1]) < 0 ||
+        else if (PyValue_UntagIndex(frame->slots[base + 1]) < 0 ||
                  Py_TYPE(receiver)->_tp_iteritem == NULL)
         {
             continue;
@@ -1893,7 +1893,7 @@ register_saved_locals_plan(_PyInterpreterFrame *frame, int target,
         if (selected < analysis->nl) {
             return 0;
         }
-        if (PyValue_IsNull(frame->base[selected])) {
+        if (PyValue_IsNull(frame->slots[selected])) {
             int safe = register_unbound_target_safe(code, analysis, target, local);
             if (safe <= 0) {
                 return safe;
@@ -1961,7 +1961,7 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
         for (int j = 0; j < analysis->nt && compatible; j++) {
             if ((analysis->null_required[(size_t)target * analysis->stride + j / 64] &
                  ((uint64_t)1 << (j % 64))) &&
-                !PyValue_IsNull(frame->base[analysis->nl + j]))
+                !PyValue_IsNull(frame->slots[analysis->nl + j]))
             {
                 compatible = false;
             }
@@ -2022,7 +2022,7 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
             if (before[j] != node || after[j] != node) {
                 continue;
             }
-            PyValueBorrow value = PyValue_Borrow(frame->base[analysis->nl + j]);
+            PyValueBorrow value = PyValue_Borrow(frame->slots[analysis->nl + j]);
             if (!PyValue_IsNone(value) &&
                 !(PyValue_IsObject(value) &&
                   PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(value))))

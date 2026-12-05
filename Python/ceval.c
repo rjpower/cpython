@@ -1131,10 +1131,10 @@ error_clear_slots(_PyInterpreterFrame *frame, int first)
 {
     assert(first >= 0 && first <= _PyFrame_NumSlots(frame));
     for (int home = _PyFrame_NumSlots(frame); home-- > first;) {
-        if (PyValue_IsNull(frame->base[home])) {
+        if (PyValue_IsNull(frame->slots[home])) {
             continue;
         }
-        PyValue owner = _PyFrame_TakeHome(frame, &frame->base[home]);
+        PyValue owner = _PyFrame_TakeHome(frame, &frame->slots[home]);
         PyValue_XCLOSE(owner);
     }
 }
@@ -1156,8 +1156,8 @@ _PyFrame_ApplyRecipe(_PyInterpreterFrame *frame, const int32_t *recipe)
         npath -= lengths[c];
     }
     for (int q = 0; q < npath; q++) {
-        PyValue *src = &frame->base[recipe[1 + 2 * q]];
-        PyValue *home = &frame->base[recipe[2 + 2 * q]];
+        PyValue *src = &frame->slots[recipe[1 + 2 * q]];
+        PyValue *home = &frame->slots[recipe[2 + 2 * q]];
         PyValue value = _PyFrame_TakeHome(frame, src);
         PyValue held = _PyFrame_TakeHome(frame, home);
         _PyFrame_WriteHome(frame, home, value);
@@ -1167,16 +1167,16 @@ _PyFrame_ApplyRecipe(_PyInterpreterFrame *frame, const int32_t *recipe)
         // Pair i's source is the home of pair i - 1: the last home's owner
         // is held while the others move up
         int last = q + lengths[c] - 1;
-        PyValue held = _PyFrame_TakeHome(frame, &frame->base[recipe[1 + 2 * last]]);
+        PyValue held = _PyFrame_TakeHome(frame, &frame->slots[recipe[1 + 2 * last]]);
         for (int i = last; i > q; i--) {
-            _PyFrame_WriteHome(frame, &frame->base[recipe[2 + 2 * (i - 1)]],
-                               _PyFrame_TakeHome(frame, &frame->base[recipe[1 + 2 * (i - 1)]]));
+            _PyFrame_WriteHome(frame, &frame->slots[recipe[2 + 2 * (i - 1)]],
+                               _PyFrame_TakeHome(frame, &frame->slots[recipe[1 + 2 * (i - 1)]]));
         }
-        _PyFrame_WriteHome(frame, &frame->base[recipe[2 + 2 * last]], held);
+        _PyFrame_WriteHome(frame, &frame->slots[recipe[2 + 2 * last]], held);
     }
     const int32_t *released = &lengths[ncycles];
     for (int k = 1; k <= released[0]; k++) {
-        PyValue_XCLOSE(_PyFrame_TakeHome(frame, &frame->base[released[k]]));
+        PyValue_XCLOSE(_PyFrame_TakeHome(frame, &frame->slots[released[k]]));
     }
 }
 
@@ -1258,11 +1258,11 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             int first = found.exc_slot - found.lasti;
             error_clear_slots(frame, first);
             if (found.lasti) {
-                _PyFrame_WriteHome(frame, &frame->base[first],
+                _PyFrame_WriteHome(frame, &frame->slots[first],
                     PyValue_TagIndex(_PyFrame_InstrOffset(frame, frame->instr_ptr)));
             }
             PyObject *exc = _PyErr_GetRaisedException(tstate);
-            _PyFrame_WriteHome(frame, &frame->base[found.exc_slot],
+            _PyFrame_WriteHome(frame, &frame->slots[found.exc_slot],
                               PyValue_FromObjectSteal(exc));
             _PyInstr *next = _PyFrame_InstrAt(frame, found.handler);
             int err = monitor_handled(tstate, frame, next, exc);
@@ -1463,7 +1463,6 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
 #endif
     entry->frame.f_executable = NULL;
     entry->frame.f_funcobj = NULL;
-    entry->frame.base = entry->frame.owned_slots;
     /* Returns and yields resume at the trampoline's Return word. */
     entry->frame.instr_ptr = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
     entry->frame.ir_words = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;

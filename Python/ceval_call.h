@@ -264,7 +264,7 @@ _PyEval_RetireThreadFrameWithResult(PyThreadState *tstate,
     assert(!PyValue_IsNull(result));
     assert(frame->owner == FRAME_OWNED_BY_THREAD);
     assert(tstate->current_frame != frame);
-    assert((PyObject **)frame == tstate->datastack_limit);
+    assert(_PyDataStack_Address(frame->slots + _PyFrame_NumSlots(frame)) == tstate->datastack_top);
     if (Py_UNLIKELY(frame->cold || tstate->last_profiled_frame == frame)) {
         return _PyEval_FrameClearAndPopGeneralWithResult(tstate, frame, result);
     }
@@ -395,7 +395,7 @@ call_new_generator(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (gen == NULL) {
         return PyValue_NULL;
     }
-    call_fill_exact(slots, head, word, call_state, gen->gi_iframe.base);
+    call_fill_exact(slots, head, word, call_state, gen->gi_iframe.slots);
     if (gen_prologue(tstate, gen, code) < 0) {
         _PyGen_DiscardCall(gen);
         return PyValue_NULL;
@@ -727,7 +727,7 @@ call_bind_core(PyThreadState *tstate, _PyInterpreterFrame *frame,
     else {
         target = _PyFrame_PushUnchecked(tstate, function, frame);
     }
-    PyValue *base = target->base;
+    PyValue *base = target->slots;
     PyValue *arguments = base;
     if (lead) {
         *arguments++ = PyValue_DUP(receiver);
@@ -997,7 +997,7 @@ eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
                            locals,
                            (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec));
         for (Py_ssize_t i = 0; i < nargs; i++) {
-            frame->base[i] = PyValue_DUP(vector_arg(args, i, objects));
+            frame->slots[i] = PyValue_DUP(vector_arg(args, i, objects));
         }
     }
     else {

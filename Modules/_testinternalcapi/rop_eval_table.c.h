@@ -222,7 +222,7 @@ static const _RopMember rop_members[] = {
     {"Frame.executable", (int64_t)offsetof(_PyInterpreterFrame, f_executable), (int64_t)sizeof(((_PyInterpreterFrame *)0)->f_executable)},
     {"Frame.previous", (int64_t)offsetof(_PyInterpreterFrame, previous), (int64_t)sizeof(((_PyInterpreterFrame *)0)->previous)},
     {"Frame.instr_ptr", (int64_t)offsetof(_PyInterpreterFrame, instr_ptr), (int64_t)sizeof(((_PyInterpreterFrame *)0)->instr_ptr)},
-    {"Frame.slots", (int64_t)offsetof(_PyInterpreterFrame, base), (int64_t)sizeof(((_PyInterpreterFrame *)0)->base)},
+    {"Frame.slots", (int64_t)offsetof(_PyInterpreterFrame, slots), (int64_t)sizeof(((_PyInterpreterFrame *)0)->slots)},
     {"Frame.funcobj", (int64_t)offsetof(_PyInterpreterFrame, f_funcobj), (int64_t)sizeof(((_PyInterpreterFrame *)0)->f_funcobj)},
     {"Frame.globals", (int64_t)offsetof(_PyInterpreterFrame, f_globals), (int64_t)sizeof(((_PyInterpreterFrame *)0)->f_globals)},
     {"Frame.locals", (int64_t)offsetof(_PyInterpreterFrame, f_locals), (int64_t)sizeof(((_PyInterpreterFrame *)0)->f_locals)},

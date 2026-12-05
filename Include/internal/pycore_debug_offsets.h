@@ -417,7 +417,7 @@ _PyDebugOffsets_Validate(const _Py_DebugOffsets *offsets)
         .executable = offsetof(_PyInterpreterFrame, f_executable), \
         .instr_ptr = offsetof(_PyInterpreterFrame, instr_ptr), \
         .ir_words = offsetof(_PyInterpreterFrame, ir_words), \
-        .owned_slots = offsetof(_PyInterpreterFrame, owned_slots), \
+        .owned_slots = offsetof(_PyInterpreterFrame, slots), \
         .owner = offsetof(_PyInterpreterFrame, owner), \
         .return_slot = offsetof(_PyInterpreterFrame, return_slot), \
         .tlbc_index = _Py_Debug_interpreter_frame_tlbc_index, \

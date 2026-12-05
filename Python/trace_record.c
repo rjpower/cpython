@@ -316,7 +316,7 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
             f->tag = _PyTrace_TAG_ABSENT;
             continue;
         }
-        PyValue v = frame->base[slot];
+        PyValue v = frame->slots[slot];
         f->tag = tag_of(v);
         if (f->tag != _PyTrace_TAG_IMMORTAL && f->tag != _PyTrace_TAG_OBJECT) {
             continue;

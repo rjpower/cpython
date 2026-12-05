@@ -9,7 +9,9 @@
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK
 #include "pycore_interpframe.h"
 #include "pycore_jit_memory.h"
-#include "pycore_method_jit.h"
+#ifdef Py_REF_DEBUG
+#include "pycore_method_jit.h"      // _PyMethodJit_RefCloseAndDrain
+#endif
 #include "pycore_pythonrun.h"       // _PyOS_STACK_MARGIN_BYTES
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_trace.h"
@@ -28,66 +30,8 @@
 /* The signatures of the count helpers the lowerings call (pycore_trace.h) */
 /* int _PyTrace_Dealloc(PyObject *op) */
 static const _PyTraceCSig DEALLOC_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR}};
-/* void _PyMethodJit_DeallocAndDrain(PyThreadState *tstate, PyObject *op) */
-static const _PyTraceCSig M8_DEALLOC_SIG = {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}};
-#ifdef Py_REF_DEBUG
-/* uint64_t _PyTrace_RefDup(uint64_t word) */
-static const _PyTraceCSig REF_DUP_SIG = {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}};
-/* int _PyTrace_RefClose(uint64_t word) */
-static const _PyTraceCSig REF_CLOSE_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0)}};
-/* void _PyMethodJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word) */
-static const _PyTraceCSig M8_REF_CLOSE_SIG = {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}};
-#endif
-
-/* ---- Per-block R10 constant-base cache & address folding --------------- */
-
-/* Tracks a 64-bit constant address currently loaded in R10 across a straight
- * sequence of lowered ops in one block.  Invalidated whenever c->len changes
- * outside _PyTraceTarget_Lower (e.g. block boundary, call, allocator hold) or
- * an op outside the R10-preserving whitelist runs. */
-typedef struct {
-    const _PyTraceCodegen *cg;
-    const _PyTraceIR *ir;
-    uint32_t end_len;
-    uint64_t r10_val;
-    int has_r10;
-    int r10_set_here;
-} X64ScratchCache;
-
-static _Py_thread_local X64ScratchCache x64_cache;
 
 /* ---- Shared lowering helpers ------------------------------------------- */
-
-/* Short forward jumps (rel8) for intra-op mini-branches, patched directly in
- * c->code before any cross-op label or fixup is needed. */
-static uint32_t
-jcc_short_fwd(_PyTraceCodegen *c, int cc)
-{
-    _PyTraceCodegen_Byte(c, (uint8_t)(0x70 | cc));
-    uint32_t at = c->len;
-    _PyTraceCodegen_Byte(c, 0);
-    return at;
-}
-
-static uint32_t
-jmp_short_fwd(_PyTraceCodegen *c)
-{
-    _PyTraceCodegen_Byte(c, 0xEB);
-    uint32_t at = c->len;
-    _PyTraceCodegen_Byte(c, 0);
-    return at;
-}
-
-static void
-patch_short_fwd(_PyTraceCodegen *c, uint32_t at)
-{
-    if (c->failed) {
-        return;
-    }
-    int64_t rel = (int64_t)c->len - (int64_t)(at + 1);
-    assert(rel >= -128 && rel <= 127);
-    c->code[at] = (uint8_t)(int8_t)rel;
-}
 
 /* not r64 (F7 /2) */
 static void
@@ -124,8 +68,9 @@ can_fuse_samebool(_PyTraceCodegen *c, _PyTraceRef k)
 /* The end of a test that leaves cc set: the flags for the guard, CFG branch,
  * or SameBool(cmp, 0/1) that follows, if it is the test's only use, else a Bool */
 static void
-test_done_flags(_PyTraceCodegen *c, _PyTraceRef k, int cc)
+test_done(_PyTraceCodegen *c, _PyTraceRef k, int cc)
 {
+    assert(_PyTrace_Machine[c->ir->ins[k].op].flags & _PyTRACE_CON_FUSES);
     if (_PyTraceCodegen_CanFuseCmp(c, k) || can_fuse_samebool(c, k)) {
         c->fuse_want = _PyTRACE_NO_REF;
         c->fused_value = k;
@@ -135,13 +80,6 @@ test_done_flags(_PyTraceCodegen *c, _PyTraceRef k, int cc)
     int dst = def_reg(c, k);
     setcc(c, cc, dst);
     def_done(c, k, dst);
-}
-
-static void
-test_done(_PyTraceCodegen *c, _PyTraceRef k, int cc)
-{
-    assert(_PyTrace_Machine[c->ir->ins[k].op].flags & _PyTRACE_CON_FUSES);
-    test_done_flags(c, k, cc);
 }
 
 static int
@@ -359,7 +297,6 @@ compare(_PyTraceCodegen *c, _PyTraceRef k, _PyTraceRef a, _PyTraceRef b, int cc)
     if (ra == R11) {
         /* alu_operand may use R11 for b; keep a in R10 when a needed scratch */
         mov_rr(c, R10, R11);
-        x64_cache.has_r10 = 0;
         ra = R10;
     }
     alu_operand(c, 0x39, 7, ra, b);
@@ -593,8 +530,8 @@ is_folded_address_at(_PyTraceCodegen *c, _PyTraceRef p)
 static int
 load_const_base_r10(_PyTraceCodegen *c, uint64_t addr, int32_t *disp_io)
 {
-    if (x64_cache.has_r10) {
-        int64_t sdiff = (int64_t)(addr - x64_cache.r10_val);
+    if (c->has_r10 && c->r10_ir == c->ir) {
+        int64_t sdiff = (int64_t)(addr - c->r10_const);
         if (sdiff >= INT32_MIN && sdiff <= INT32_MAX) {
             int64_t total = sdiff + (int64_t)*disp_io;
             if (total >= INT32_MIN && total <= INT32_MAX) {
@@ -604,9 +541,9 @@ load_const_base_r10(_PyTraceCodegen *c, uint64_t addr, int32_t *disp_io)
         }
     }
     mov_imm(c, R10, (int64_t)addr);
-    x64_cache.r10_val = addr;
-    x64_cache.has_r10 = 1;
-    x64_cache.r10_set_here = 1;
+    c->r10_const = addr;
+    c->r10_ir = c->ir;
+    c->has_r10 = 1;
     return R10;
 }
 
@@ -696,16 +633,12 @@ field_address(_PyTraceCodegen *c, const _PyTraceAccess *access, int *member)
         base = load_const_base_r10(c, addr, &disp);
     }
     else {
-        if (c->cur[base_ref].where != _PyTRACE_LOC_GPR) {
-            x64_cache.has_r10 = 0;
-        }
         base = use_gpr(c, base_ref, R10);
     }
 
     address a = {base, NO_INDEX, scale, disp, width, is_signed};
     if (f->shape == _PyTRACE_SHAPE_POINTED && !*member) {
         load(c, R10, base, NO_INDEX, 1, f->offset, 8, 0);
-        x64_cache.has_r10 = 0;
         a.base = R10;
         a.disp = indexed ? 0 : (int32_t)(access->at * f->size);
     }
@@ -760,9 +693,6 @@ lower_load_field(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         return;
     }
     int dst = def_reg(c, k);
-    if (dst == R10) {
-        x64_cache.has_r10 = 0;
-    }
     if (member && _PyTrace_Fields[access.field].shape == _PyTRACE_SHAPE_INLINE) {
         lea(c, dst, a.base, a.index, a.scale, a.disp);
     }
@@ -789,7 +719,6 @@ lower_store_field(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         }
         else {
             lea(c, R10, a.base, a.index, a.scale, a.disp);
-            x64_cache.has_r10 = 0;
             MOVSD_STORE(c, x, R10, 0);
         }
         return;
@@ -807,7 +736,6 @@ lower_store_field(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     }
     if (need_lea) {
         lea(c, R10, a.base, a.index, a.scale, a.disp);
-        x64_cache.has_r10 = 0;
         a.base = R10;
         a.index = NO_INDEX;
         a.scale = 1;
@@ -858,7 +786,55 @@ uncounted(_PyTraceCodegen *c, _PyTraceRef v)
     return _PyTraceCodegen_Uncounted(c, v);
 }
 
-#ifndef Py_REF_DEBUG
+#ifdef Py_REF_DEBUG
+/* uint64_t _PyTrace_RefDup(uint64_t word) */
+static const _PyTraceCSig REF_DUP_SIG = {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}};
+/* int _PyTrace_RefClose(uint64_t word) */
+static const _PyTraceCSig REF_CLOSE_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0)}};
+/* void _PyMethodJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word) */
+static const _PyTraceCSig M8_REF_CLOSE_SIG = {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}};
+
+static void
+lower_ref_inc(_PyTraceCodegen *c, int dst, _PyTraceRef v)
+{
+    (void)v;
+    /* v's interval may end here, in a register the call clobbers: the
+     * call gives the word back */
+    _PyTraceCallArg arg = value_arg(gpr_loc(dst));
+    _PyTraceCallLayout layout;
+    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefDup, &REF_DUP_SIG, &arg, NULL,
+                             &layout) < 0) {
+        return;
+    }
+    _PyTraceTarget_Move(c, gpr_loc(dst), layout.result[0].at, _PyTRACE_GPR);
+}
+
+static void
+lower_ref_dec(_PyTraceCodegen *c, _PyTraceRef v, int exit)
+{
+    _PyTraceCallLayout layout;
+    if (exit < 0) {
+        int pt = _PyTraceCodegen_PinnedThread(c);
+        _PyTraceCallArg args[2] = {
+            pt >= 0
+                ? value_arg(gpr_loc(pt))
+                : (_PyTraceCallArg){_PyTRACE_SRC_STACK, {0},
+                                    _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE)},
+            value_arg(c->loc[v]),
+        };
+        (void)_PyTraceCodegen_Call(c, (const void *)_PyMethodJit_RefCloseAndDrain,
+                                   &M8_REF_CLOSE_SIG, args, NULL, &layout);
+        return;
+    }
+    _PyTraceCallArg arg = value_arg(c->loc[v]);
+    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefClose, &REF_CLOSE_SIG, &arg, NULL,
+                             &layout) < 0) {
+        return;
+    }
+    test_part(c, &layout.result[0]);
+    jcc(c, CC_NE, c->exits[exit].label);
+}
+#else
 /* inc or dec of the count of the object in r (digit 0 or 1) */
 static void
 count_op(_PyTraceCodegen *c, int digit, int r)
@@ -935,6 +911,33 @@ patch_skips(_PyTraceCodegen *c, const uint32_t sk[2], int nsk)
         patch_short_fwd(c, sk[i]);
     }
 }
+
+static void
+lower_ref_inc(_PyTraceCodegen *c, int dst, _PyTraceRef v)
+{
+    uint32_t sk[2];
+    int nsk = skip_uncounted_short(c, count_test_of(c, v), dst, sk);
+    count_op(c, 0, dst);
+    patch_skips(c, sk, nsk);
+}
+
+static void
+lower_ref_dec(_PyTraceCodegen *c, _PyTraceRef v, int exit)
+{
+    int r = use_gpr(c, v, R10);
+    int done = _PyTraceCodegen_NewLabel(c);
+    int cold = _PyTraceCodegen_NewLabel(c);
+    uint32_t sk[2];
+    int nsk = skip_uncounted_short(c, count_test_of(c, v), r, sk);
+    count_op(c, 1, r);
+    jcc(c, CC_E, cold);
+    patch_skips(c, sk, nsk);
+    _PyTraceCodegen_Bind(c, done);
+    if (_PyTraceCodegen_Grow(c, (void **)&c->colds, &c->colds_cap, c->ncolds,
+                             sizeof(_PyTraceColdClose)) == 0) {
+        c->colds[c->ncolds++] = (_PyTraceColdClose){cold, done, (uint8_t)r, exit};
+    }
+}
 #endif
 
 /* Save the allocatable registers that a C call clobbers around a cold
@@ -976,22 +979,7 @@ lower_dup(_PyTraceCodegen *c, _PyTraceRef k, _PyTraceRef v)
     int dst = def_reg(c, k);
     load_into(c, dst, v);
     if (!uncounted(c, v)) {
-#ifdef Py_REF_DEBUG
-        /* v's interval may end here, in a register the call clobbers: the
-         * call gives the word back */
-        _PyTraceCallArg arg = value_arg(gpr_loc(dst));
-        _PyTraceCallLayout layout;
-        if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefDup, &REF_DUP_SIG, &arg, NULL,
-                                 &layout) < 0) {
-            return;
-        }
-        _PyTraceTarget_Move(c, gpr_loc(dst), layout.result[0].at, _PyTRACE_GPR);
-#else
-        uint32_t sk[2];
-        int nsk = skip_uncounted_short(c, count_test_of(c, v), dst, sk);
-        count_op(c, 0, dst);
-        patch_skips(c, sk, nsk);
-#endif
+        lower_ref_inc(c, dst, v);
     }
     def_done(c, k, dst);
 }
@@ -1002,90 +990,23 @@ lower_close(_PyTraceCodegen *c, const _PyTraceIns *ins, _PyTraceRef v)
     if (uncounted(c, v)) {
         return;
     }
-    if (c->method_jit) {
-#ifdef Py_REF_DEBUG
-        int pt = _PyTraceCodegen_PinnedThread(c);
-        _PyTraceCallArg args[2] = {
-            pt >= 0
-                ? value_arg(gpr_loc(pt))
-                : (_PyTraceCallArg){_PyTRACE_SRC_STACK, {0},
-                                    _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE)},
-            value_arg(c->loc[v]),
-        };
-        _PyTraceCallLayout layout;
-        (void)_PyTraceCodegen_Call(c, (const void *)_PyMethodJit_RefCloseAndDrain,
-                                   &M8_REF_CLOSE_SIG, args, NULL, &layout);
-#else
-        int r = use_gpr(c, v, R10);
-        int done = _PyTraceCodegen_NewLabel(c);
-        int cold = _PyTraceCodegen_NewLabel(c);
-        uint32_t sk[2];
-        int nsk = skip_uncounted_short(c, count_test_of(c, v), r, sk);
-        count_op(c, 1, r);
-        jcc(c, CC_E, cold);
-        patch_skips(c, sk, nsk);
-        _PyTraceCodegen_Bind(c, done);
-        if (_PyTraceCodegen_Grow(c, (void **)&c->colds, &c->colds_cap, c->ncolds,
-                                 sizeof(_PyTraceColdClose)) == 0) {
-            c->colds[c->ncolds++] = (_PyTraceColdClose){cold, done, (uint8_t)r, -1};
+    int e = -1;
+    if (!c->method_jit) {
+        e = _PyTraceCodegen_NewExit(c, ins->snap);
+        if (c->failed) {
+            return;
         }
-#endif
-        return;
     }
-    int e = _PyTraceCodegen_NewExit(c, ins->snap);
-    if (c->failed) {
-        return;
-    }
-#ifdef Py_REF_DEBUG
-    _PyTraceCallArg arg = value_arg(c->loc[v]);
-    _PyTraceCallLayout layout;
-    if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefClose, &REF_CLOSE_SIG, &arg, NULL,
-                             &layout) < 0) {
-        return;
-    }
-    test_part(c, &layout.result[0]);
-    jcc(c, CC_NE, c->exits[e].label);
-#else
-    int r = use_gpr(c, v, R10);
-    int done = _PyTraceCodegen_NewLabel(c);
-    int cold = _PyTraceCodegen_NewLabel(c);
-    uint32_t sk[2];
-    int nsk = skip_uncounted_short(c, count_test_of(c, v), r, sk);
-    count_op(c, 1, r);
-    jcc(c, CC_E, cold);
-    patch_skips(c, sk, nsk);
-    _PyTraceCodegen_Bind(c, done);
-    if (_PyTraceCodegen_Grow(c, (void **)&c->colds, &c->colds_cap, c->ncolds,
-                             sizeof(_PyTraceColdClose)) == 0) {
-        c->colds[c->ncolds++] = (_PyTraceColdClose){cold, done, (uint8_t)r, e};
-    }
-#endif
+    lower_ref_dec(c, v, e);
 }
 
 /* The zero path of a close, out of line */
 void
 _PyTraceTarget_ColdClose(_PyTraceCodegen *c, const _PyTraceColdClose *cc)
 {
+    assert(cc->exit >= 0);
     _PyTraceCodegen_Bind(c, cc->label);
     save_caller_saved(c, 0);
-    if (cc->exit < 0) {
-        int pt = _PyTraceCodegen_PinnedThread(c);
-        _PyTraceCallArg args[2] = {
-            pt >= 0
-                ? value_arg(gpr_loc(pt))
-                : (_PyTraceCallArg){_PyTRACE_SRC_STACK, {0},
-                                    _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE)},
-            value_arg(gpr_loc(cc->reg)),
-        };
-        _PyTraceCallLayout layout;
-        if (_PyTraceCodegen_Call(c, (const void *)_PyMethodJit_DeallocAndDrain,
-                                 &M8_DEALLOC_SIG, args, NULL, &layout) < 0) {
-            return;
-        }
-        save_caller_saved(c, 1);
-        jmp(c, cc->back);
-        return;
-    }
     /* The object is in its register, or in r10 when it is spilled */
     _PyTraceCallArg arg = value_arg(gpr_loc(cc->reg));
     _PyTraceCallLayout layout;
@@ -1811,7 +1732,7 @@ lower_numeric(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             _PyTraceCodegen_Byte(c, 0x84);
             modrm_rr(c, R10, R10);             // test r10b, r10b
             patch_short_fwd(c, ne);
-            test_done_flags(c, k, CC_E);
+            test_done(c, k, CC_E);
             return;
         }
         case _PyTRACE_OP_arith_LtDoubles: {
@@ -1848,7 +1769,7 @@ lower_numeric(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             _PyTraceV_val_FloatOperands v = _PyTraceV_val_FloatOperands_of(ir, k);
             if (v.a == v.b) {
                 inline_float_cmp(c, v.a);
-                test_done_flags(c, k, CC_B);
+                test_done(c, k, CC_B);
                 return;
             }
             mov_rr(c, R10, use_gpr(c, v.a, R10));
@@ -1863,7 +1784,7 @@ lower_numeric(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             shift_imm(c, 5, R10, 64 - Py_INT_SHIFT);
             patch_short_fwd(c, fail_a);
             patch_short_fwd(c, fail_b);
-            test_done_flags(c, k, CC_NE);
+            test_done(c, k, CC_NE);
             return;
         }
         case _PyTRACE_OP_val_ExactBool: {
@@ -1878,7 +1799,7 @@ lower_numeric(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
                 mov_rr(c, R10, r);
                 alu_imm(c, 1, R10, (int32_t)diff_mask);
                 cmp_word(c, R10, tbits | diff_mask);
-                test_done_flags(c, k, CC_E);
+                test_done(c, k, CC_E);
                 return;
             }
             cmp_word(c, r, tbits);
@@ -1892,7 +1813,7 @@ lower_numeric(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
                 cmp_word(c, r, fbits);
             }
             patch_short_fwd(c, yes);
-            test_done_flags(c, k, CC_E);
+            test_done(c, k, CC_E);
             return;
         }
         case _PyTRACE_OP_val_BoolIsTrue: {
@@ -2153,15 +2074,9 @@ lower_memory(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
                 base = load_const_base_r10(c, addr, &imm);
             }
             else {
-                if (c->cur[v.obj].where != _PyTRACE_LOC_GPR) {
-                    x64_cache.has_r10 = 0;
-                }
                 base = use_gpr(c, v.obj, R10);
             }
             int dst = def_reg(c, k);
-            if (dst == R10) {
-                x64_cache.has_r10 = 0;
-            }
             if (has_imm) {
                 lea(c, dst, base, NO_INDEX, 1, imm);
             }
@@ -2407,46 +2322,6 @@ lower_doubles(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
  * in lib/machine.rop and lib/x64.rop */
 #include "generated_trace_x64.c.h"
 
-static int
-op_preserves_r10(uint16_t op)
-{
-    switch (op) {
-        case _PyTRACE_OP_trace_Const:
-        case _PyTRACE_OP_trace_Thread:
-        case _PyTRACE_OP_trace_Frame:
-        case _PyTRACE_OP_trace_Slot:
-        case _PyTRACE_OP_trace_Guard:
-        case _PyTRACE_OP_trace_PollGuard:
-        case _PyTRACE_OP_frame_MarkDeparture:
-        case _PyTRACE_OP_obj_LoadField:
-        case _PyTRACE_OP_obj_StoreField:
-        case _PyTRACE_OP_obj_InitField:
-        case _PyTRACE_OP_obj_AddressAt:
-        case _PyTRACE_OP_arith_Add:
-        case _PyTRACE_OP_arith_Sub:
-        case _PyTRACE_OP_arith_And:
-        case _PyTRACE_OP_arith_Or:
-        case _PyTRACE_OP_arith_Mul:
-        case _PyTRACE_OP_arith_Xor:
-        case _PyTRACE_OP_arith_Eq:
-        case _PyTRACE_OP_arith_Ne:
-        case _PyTRACE_OP_arith_Lt:
-        case _PyTRACE_OP_arith_Le:
-        case _PyTRACE_OP_arith_LtU:
-        case _PyTRACE_OP_arith_SameBool:
-        case _PyTRACE_OP_val_IsObject:
-        case _PyTRACE_OP_val_AsObject:
-        case _PyTRACE_OP_val_Present:
-        case _PyTRACE_OP_val_OwnerPresent:
-#ifndef Py_REF_DEBUG
-        case _PyTRACE_OP_own_Dup:
-#endif
-            return 1;
-        default:
-            return 0;
-    }
-}
-
 void
 _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
 {
@@ -2454,31 +2329,20 @@ _PyTraceTarget_Lower(_PyTraceCodegen *c, _PyTraceRef k)
     if (_PyTraceTarget_Rows[ins->op].lower == NULL) {
         _PyTRACE_FAIL(c, "%%%u: %s has no machine lowering", k, _PyTrace_Ops[ins->op].name);
     }
-    if (x64_cache.cg != c || x64_cache.ir != c->ir || x64_cache.end_len != c->len) {
-        x64_cache.has_r10 = 0;
+    if (c->r10_ir != c->ir) {
+        c->has_r10 = 0;
+        c->r10_ir = c->ir;
     }
-    x64_cache.cg = c;
-    x64_cache.ir = c->ir;
-    x64_cache.r10_set_here = 0;
-    if (!op_preserves_r10(ins->op)) {
-        x64_cache.has_r10 = 0;
-    }
-    else if (ins->op != _PyTRACE_OP_obj_LoadField &&
-             ins->op != _PyTRACE_OP_obj_StoreField &&
-             ins->op != _PyTRACE_OP_obj_InitField &&
-             ins->op != _PyTRACE_OP_obj_AddressAt &&
-             _PyTraceCodegen_HasResult(ins) &&
-             ins->rep != _PyTRACE_REP_F64 &&
-             c->cur[k].where == _PyTRACE_LOC_SPILL) {
-        x64_cache.has_r10 = 0;
-    }
+#ifndef NDEBUG
+    uint8_t had_r10 = c->has_r10;
+    uint64_t prev_r10 = c->r10_const;
+#endif
     _PyTraceTarget_Rows[ins->op].lower(c, k, ins);
 #ifndef NDEBUG
-    if (x64_cache.has_r10 && !x64_cache.r10_set_here) {
+    if (had_r10 && c->has_r10 && c->r10_const == prev_r10) {
         assert(!(c->written[_PyTRACE_GPR] & BIT(R10)));
     }
 #endif
-    x64_cache.end_len = c->len;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

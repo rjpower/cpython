@@ -37,6 +37,11 @@ typedef enum { _PyTRACE_GPR, _PyTRACE_FPR, _PyTRACE_NCLASSES } _PyTraceClass;
 /* What a call leaves on the stack at the callee's entry: the return
  * address */
 #  define _PyTRACE_TARGET_ENTRY_BYTES 8
+/* Shared x86-64 instruction byte sequences (defined in Python/trace_x64.c) */
+#  define _PyX64_ENDBR64_SIZE 4
+#  define _PyX64_NOP5_SIZE 5
+extern const uint8_t _PyTraceX64_ENDBR64[_PyX64_ENDBR64_SIZE];
+extern const uint8_t _PyTraceX64_NOP5[_PyX64_NOP5_SIZE];
 #else
 #  error "the trace backend has no target for this architecture"
 #endif
@@ -233,7 +238,7 @@ typedef struct {
     uint8_t def;
 } _PyTraceHold;
 
-typedef struct {
+typedef struct _PyTraceCodegen {
     const _PyTraceIR *ir;
     int kernel;
     int stress;
@@ -309,6 +314,12 @@ typedef struct {
     /* What is known of each value, and the instruction being lowered */
     _PyTraceFacts facts;
     uint32_t at;
+    /* Per-block R10 constant-base cache for x86-64 address folding.
+     * Cleared automatically on R10 writes (WROTE), label binds, calls,
+     * and IR switches. */
+    uint64_t r10_const;
+    const _PyTraceIR *r10_ir;
+    uint8_t has_r10;
     /* The registers the lowering of `at` wrote, by class (a build with
      * assertions) */
     uint32_t written[_PyTRACE_NCLASSES];
@@ -341,6 +352,7 @@ static inline void
 _PyTraceCodegen_Bind(_PyTraceCodegen *c, int label)
 {
     c->labels[label] = c->len;
+    c->has_r10 = 0;
 }
 
 /* A fixup of the field that starts here: to label, or if it is negative,
@@ -549,12 +561,61 @@ extern void _PyTraceTarget_Jump(_PyTraceCodegen *c, int label);
 extern void _PyTraceTarget_BranchCond(_PyTraceCodegen *c, _PyTraceRef cond,
                                       int label, int on_true);
 extern void _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn);
+/* The result area's word where an assert build saves the honesty scope that
+ * a call's replaces (two words), past the three a call uses. */
+#define _PyTRACE_SCOPE_WORD 3
+
 #ifdef Py_HONESTY_SCOPES
 /* An extern call's honesty scope (pycore_honesty.h) around it, by r11 only:
  * the scope it replaces is saved at [sp + save], two words */
 extern void _PyTraceTarget_ScopeEnter(_PyTraceCodegen *c, uint8_t forbid, const char *name,
                                       int32_t save);
 extern void _PyTraceTarget_ScopeLeave(_PyTraceCodegen *c, int32_t save);
+
+static inline uint32_t
+_PyTraceCodegen_HonestyAreaBytes(const _PyTraceOpInfo *info)
+{
+    return (info->scope & _PyTRACE_SCOPED) ? 8u * (_PyTRACE_SCOPE_WORD + 2) : 0;
+}
+
+static inline void
+_PyTraceCodegen_EmitHonestyEnter(_PyTraceCodegen *c, const _PyTraceOpInfo *info)
+{
+    if (info->scope & _PyTRACE_SCOPED) {
+        int32_t save = (int32_t)c->area_off + 8 * _PyTRACE_SCOPE_WORD;
+        _PyTraceTarget_ScopeEnter(c, info->scope & ~_PyTRACE_SCOPED, info->name, save);
+    }
+}
+
+static inline void
+_PyTraceCodegen_EmitHonestyLeave(_PyTraceCodegen *c, const _PyTraceOpInfo *info)
+{
+    if (info->scope & _PyTRACE_SCOPED) {
+        int32_t save = (int32_t)c->area_off + 8 * _PyTRACE_SCOPE_WORD;
+        _PyTraceTarget_ScopeLeave(c, save);
+    }
+}
+#else
+static inline uint32_t
+_PyTraceCodegen_HonestyAreaBytes(const _PyTraceOpInfo *info)
+{
+    (void)info;
+    return 0;
+}
+
+static inline void
+_PyTraceCodegen_EmitHonestyEnter(_PyTraceCodegen *c, const _PyTraceOpInfo *info)
+{
+    (void)c;
+    (void)info;
+}
+
+static inline void
+_PyTraceCodegen_EmitHonestyLeave(_PyTraceCodegen *c, const _PyTraceOpInfo *info)
+{
+    (void)c;
+    (void)info;
+}
 #endif
 /* After a call of a row: go to label when test t of the part at `at` (a
  * register, or a word of the result area) holds (holds 1) or fails (holds

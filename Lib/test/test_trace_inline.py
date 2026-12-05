@@ -1077,6 +1077,34 @@ class LogicalFrameTests(unittest.TestCase):
         self.assertIn("=== after dce: nins ", err)
         self.assertIn(":B(k=%", err)
         self.assertNotIn("=== trace passes: unrelated_loop ===", err)
+        # -X trace_dump=passes must not also emit the raw log dump
+        self.assertNotIn("pytrace-log ", err)
+
+        # -X trace_filter= works even under -E (which ignores PYTHON_TRACE_FILTER)
+        res_x = script_helper.assert_python_ok(
+            "-E", "-X", "jit=always", "-X", "trace=always",
+            "-X", "trace_dump=passes", "-X", "trace_filter=vframe_ascii_target",
+            "-c", script,
+            PYTHON_TRACE_FILTER="unrelated_loop",
+            __isolated=False,
+        )
+        self.assertEqual(res_x.out.decode().strip(), "75")
+        err_x = res_x.err.decode()
+        self.assertIn("=== trace passes: vframe_ascii_target ===", err_x)
+        self.assertNotIn("=== trace passes: unrelated_loop ===", err_x)
+        self.assertNotIn("pytrace-log ", err_x)
+
+        # -E ignores PYTHON_TRACE_FILTER when -X trace_filter is not set
+        res_e = script_helper.assert_python_ok(
+            "-E", "-X", "jit=always", "-X", "trace=always",
+            "-X", "trace_dump=passes", "-c", script,
+            PYTHON_TRACE_FILTER="vframe_ascii_target",
+            __isolated=False,
+        )
+        self.assertEqual(res_e.out.decode().strip(), "75")
+        err_e = res_e.err.decode()
+        self.assertIn("=== trace passes: unrelated_loop ===", err_e)
+        self.assertIn("=== trace passes: vframe_ascii_target ===", err_e)
 
 
 if __name__ == "__main__":

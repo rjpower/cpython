@@ -102,8 +102,8 @@
  * go on at return_pc), or the frame goes on at the word after the word, at
  * its target after a branch, with its pc and return_pc there.  GO() goes on
  * at return_pc: the tail of gen_return (GEN_DISPATCH) and of a plain frame's
- * completion (ROP_CALL_COMPLETE, IR_REDIRECT, which a compiled copy's
- * stencil may leave by). */
+ * completion (ROP_CALL_COMPLETE, IR_REDIRECT, which a compiled unit
+ * may leave by). */
 #define IR_COMPLETED(SITE, STATUS, GO) \
     do { \
         if ((STATUS) & _PyIR_RAISED) { \
@@ -868,10 +868,10 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
         IR_JIT_SWITCH(); \
     } while (0)
 
-/* The baseline JIT's hand-offs from the evaluator (Python/jit.c): a tail
- * call of the copy of the word at next_instr in the code's unit, through the
+/* The method JIT's hand-offs from the evaluator (Python/jit.c): a tail
+ * call to the entry of the word at next_instr in the code's unit, through the
  * entries that the code publishes, with the evaluator's own state.  Compiled
- * code runs on the driver's frame, as the arms do, and leaves by a tail call
+ * code runs with its own native frame and leaves by a tail call
  * of an interpreter function, so no hand-off returns.  IR_JIT_EVENT(), the
  * end of Resume.Warm and Jump.Warm, is a warm-up event of the frame's code;
  * once the code has a valid unit, the frame goes on in it at NEXT.
@@ -1014,7 +1014,7 @@ _PyJit_LoopHasGap(const _PyJitUnit *unit, const _PyIRWord *words,
 
 /* frame.Departed %f (Python/register_ops/lib/thread.rop): F, the frame the
  * arm runs in, has left the thread's chain.  Its DTrace return probe, and the
- * departure mark of a baseline unit (a return marks by departing). */
+ * departure mark of a compiled unit (a return marks by departing). */
 #define IR_DEPARTED(F) \
     (assert((F) == frame), DTRACE_FUNCTION_RETURN_EXPR(), IR_MARK_DEPARTURE(), (F))
 

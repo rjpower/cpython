@@ -189,9 +189,9 @@ IR_THIS_EVALUATOR(Py_IR_TAIL_PARAMS)
 }
 
 #if !IR_OBSERVING && defined(_PY_JIT_SUPPORTED)
-/* The baseline JIT's exits (Python/jit.c, bind_hole()): the functions that
- * compiled code tail-calls when it leaves a word for anything but the next
- * word's or the target's copy.  Each first closes the thread's departure
+/* The method JIT's exits (Python/jit.c): the functions that
+ * compiled code tail-calls when it leaves a word for anything outside the
+ * compiled unit.  Each first closes the thread's departure
  * window (_PyJit_Reclaim()): control has left the unit's code, and a tail
  * call leaves no return address into it. */
 #define IR_JIT_LEAVE() (((_PyThreadStateImpl *)tstate)->jit_departing = 0)
@@ -296,6 +296,6 @@ _PyEval_JitTraceHot(Py_IR_TAIL_PARAMS)
 Py_IR_TAIL_CC PyValue
 _PyEval_JitBadEntry(Py_IR_TAIL_PARAMS)
 {
-    Py_FatalError("baseline JIT: an operand word was entered");
+    Py_FatalError("method JIT: an operand word was entered");
 }
 #endif

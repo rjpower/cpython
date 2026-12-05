@@ -64,6 +64,6 @@ typedef struct {
     uint16_t field[MAX_RECIPE_FIELDS];
     _PyTraceRef value[MAX_RECIPE_FIELDS];
     int n;
-} recipe_t;
+} tpl_recipe;
 
 #endif /* !Py_TRACE_TEMPLATE_H */

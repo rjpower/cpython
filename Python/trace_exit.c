@@ -432,14 +432,13 @@ _PyTrace_OwnedObjectOfWord(uint64_t word)
 
 /* ---- Test entry --------------------------------------------------------- */
 
-#define ENDBR64_SIZE 4
 #define JMP_SIZE 5
 
 static struct {
     _PyCompiledTrace *trace;
-    uint8_t *at;                    // the patched bytes of the copy
+    uint8_t *at;                    // the patched bytes of the entry or trampoline
     uint8_t saved[JMP_SIZE];
-    uint8_t *gate;                  // M8 OSR gate (NULL for copy-and-patch)
+    uint8_t *gate;                  // OSR gate (NULL when arming an entry directly)
     uint8_t saved_gate[JMP_SIZE];
     int entered;
 } armed;
@@ -451,10 +450,10 @@ _PyTrace_TestEnter(Py_IR_TAIL_PARAMS)
 {
     if (armed.gate != NULL &&
         _PyJitMemory_Patch(armed.gate, armed.saved_gate, JMP_SIZE) < 0) {
-        Py_FatalError("trace test entry: the M8 gate cannot be restored");
+        Py_FatalError("trace test entry: the OSR gate cannot be restored");
     }
     if (_PyJitMemory_Patch(armed.at, armed.saved, JMP_SIZE) < 0) {
-        Py_FatalError("trace test entry: the copy cannot be restored");
+        Py_FatalError("trace test entry: the patched jump cannot be restored");
     }
     armed.entered = 1;
     if (tstate->interp->ceval.jit == 0) {
@@ -471,7 +470,7 @@ _PyTrace_TestArm(_PyCompiledTrace *trace, _PyJitUnit *unit, uint32_t jump)
     if (armed.at != NULL || jump >= unit->nwords || unit->entries[jump] == NULL) {
         return -1;
     }
-    uint8_t *at = (uint8_t *)unit->entries[jump] + ENDBR64_SIZE;
+    uint8_t *at = (uint8_t *)unit->entries[jump] + _PyX64_ENDBR64_SIZE;
     uint8_t *gate = NULL;
     uint8_t *tramp = NULL;
     for (uint32_t k = 0; k < unit->nsites; k++) {

@@ -12,7 +12,7 @@
 #include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
 #include "pycore_trace.h"           // _Py_TRACE_RECORDING
 
-#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+#if _Py_TRACE_RECORDING
 
 #include "trace_build.h"
 
@@ -665,7 +665,7 @@ _PyTraceExpand_FbLoad(compiler *c, const _PyTraceTplOp *op)
         /* A recipe's field: the value it was made with.  A guarded field
          * holds the address of the entry's guarded word, which is read now,
          * as the feedback is */
-        const recipe_t *rec = &c->w.recipes[c->w.val[a->index] - REF_RECIPE];
+        const tpl_recipe *rec = &c->w.recipes[c->w.val[a->index] - REF_RECIPE];
         for (int i = 0; i < rec->n; i++) {
             if (rec->field[i] != op->aux) {
                 continue;
@@ -738,7 +738,7 @@ _PyTraceExpand_Recipe(compiler *c, const _PyTraceTplOp *op)
     if (c->w.nrecipes == MAX_RECIPES || op->nargs / 2 > MAX_RECIPE_FIELDS) {
         return refuse(c, "too many recipes in one word");
     }
-    recipe_t *rec = &c->w.recipes[c->w.nrecipes];
+    tpl_recipe *rec = &c->w.recipes[c->w.nrecipes];
     rec->n = 0;
     for (int i = 0; i + 1 < op->nargs; i += 2) {
         const _PyTraceTplArg *f = TPL_ARG(c->w.tpl, op, i);

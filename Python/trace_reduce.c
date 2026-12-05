@@ -18,7 +18,7 @@
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
 
-#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+#if _Py_TRACE_RECORDING
 
 #include "trace_build.h"
 
@@ -26,9 +26,6 @@
  * dispatched in _PyTraceReduce_Residual() (defined in trace_expand_spans.c). */
 #define SPAN_BUILD_BLOCK (-2)
 #define RESIDUAL_OP_BLOCK (-3)
-
-extern int _PyTraceExpand_SpanBuild(compiler *c);
-extern int _PyTraceExpand_ResidualOp(compiler *c);
 
 static int
 is_span_build_arm(int arm)

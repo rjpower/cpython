@@ -296,6 +296,7 @@ typedef struct {
 } _PyTracePassInfo;
 
 PyAPI_DATA(const _PyTracePassInfo) _PyTrace_Passes[];
+PyAPI_DATA(const int) _PyTrace_NPasses;
 /* The whole-trace passes' run functions, one file each */
 extern int _PyTracePass_Refcount(_PyTracePass *p);     // Python/trace_rc.c
 extern int _PyTracePass_Dce(_PyTracePass *p);          // Python/trace_dce.c
@@ -339,7 +340,7 @@ typedef struct {
 } _PyTraceVirtual;
 
 /* Whether the allocation at alloc is virtual: 1 with *v filled, else 0 */
-PyAPI_FUNC(int) _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v);PyAPI_DATA(const int) _PyTrace_NPasses;
+PyAPI_FUNC(int) _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v);
 
 /* The passes compilation runs: _PyTRACE_PASS_ALL, or what a test set */
 PyAPI_FUNC(unsigned) _PyTraceOpt_Passes(void);

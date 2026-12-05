@@ -1007,6 +1007,13 @@ check_borrow(pass_check *pc, _PyTraceRef v, uint32_t k)
     _PyTraceAccess a = _PyTraceIR_Access(pc->ir, v);
     uint32_t w = write_between(pc, &a, v, k);
     if (w != UINT32_MAX) {
+        /* A borrowed load proven uncounted (None, bool, inline int/float,
+         * immortal) before the overwriting write cannot become dangling. */
+        uint32_t u = _PyTraceFacts_UncountedFrom(&pc->facts, v);
+        if (u <= w &&
+            (pc->loop == UINT32_MAX || v >= pc->loop || k < pc->loop || u <= pc->loop)) {
+            return 0;
+        }
         return fail(pc->msg, pc->size,
                     "%%%u: the borrow %%%u of %s is used after %%%u writes it",
                     k, v, _PyTrace_Fields[a.field].name, w);

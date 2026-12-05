@@ -1361,6 +1361,27 @@ class Stage3CleanupTests(unittest.TestCase):
                     __isolated=False)
                 self.assertEqual(int(res.out.decode().strip()), expected)
 
+    def test_uncounted_borrow_survives_residual_call_json_dumps(self):
+        # An uncounted borrowed load (e.g. None from InlineValues.values proven
+        # ExactNone before a residual call) stays valid across the call and lets
+        # json.dumps compile end-to-end with default passes enabled.
+        program = textwrap.dedent("""
+            import json, _testinternalcapi
+            def run():
+                data = [{"a": i, "b": [1, 2, 3]} for i in range(5)]
+                out = None
+                for _ in range(2000):
+                    out = json.dumps(data)
+                return out
+            res = run()
+            assert res.startswith('[{"a": 0'), res
+            s = _testinternalcapi.trace_summary()
+            assert s["roots_compiled"] >= 1, s
+            assert s["aborts"].get("refused", 0) == 0, s
+        """)
+        script_helper.assert_python_ok(
+            "-c", program, PYTHON_JIT="on", PYTHON_TRACE="on", __isolated=False)
+
 
 if __name__ == "__main__":
     unittest.main()

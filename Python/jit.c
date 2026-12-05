@@ -1,9 +1,9 @@
 /* The method JIT lifecycle: units, warm-up, diversion, and reclamation
  * (Include/internal/pycore_jit.h).
  *
- * Units are compiled directly by the M8 flat-CFG SSA method JIT
- * (Python/method_jit.c, Python/method_expand.c, Python/method_codegen.c)
- * into code memory managed by Python/jit_memory.c. */
+ * Units are compiled directly by the flat-CFG SSA method JIT
+ * (Python/method_jit.c, Python/method_expand.c, Python/method_inline.c,
+ * Python/method_codegen.c) into code memory managed by Python/jit_memory.c. */
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PyEvalActivation
@@ -11,6 +11,7 @@
 #include "pycore_interpframe.h"     // _PyFrame_Exec()
 #include "pycore_ir.h"
 #include "pycore_jit.h"
+#include "pycore_jit_log.h"
 #include "pycore_jit_unwind.h"
 #include "pycore_method_jit.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
@@ -91,21 +92,21 @@ _PyJit_InitInterpreter(PyInterpreterState *interp)
         mode = _PyJIT_OFF;
     }
     interp->ceval.jit = mode;
-#ifdef _PY_JIT_SUPPORTED
-    PyStatus method_status = _PyMethodJit_InitConfig(config);
-    if (_PyStatus_EXCEPTION(method_status)) {
-        return method_status;
+    PyStatus log_status = _PyJitLog_Init(interp);
+    if (_PyStatus_EXCEPTION(log_status)) {
+        return log_status;
     }
-#endif
     interp->ceval.jit_warmup = mode == _PyJIT_ALWAYS ? 1 : _PyJIT_WARMUP;
+    interp->ceval.jit_warmup_base = interp->ceval.jit_warmup;
     interp->ceval.jit_max_deopts = mode == _PyJIT_ALWAYS
         ? _PyJIT_MAX_COMPILES : _PyJIT_MAX_DEOPTS_ON;
     interp->ceval.jit_warmup_over = _PyJIT_WARMUP_OVER;
     interp->ceval.jit_code_budget = mode == _PyJIT_ON ? _PyJIT_CODE_BUDGET : UINT64_MAX;
+    interp->ceval.jit_live_bytes = 0;
     /* Measurement knobs, honoured under on: PYTHON_JIT_WARMUP=N, the
      * warm-up events before a code compiles; PYTHON_JIT_WARMUP_OVER=N, the
-     * warm-up once compiled bytes pass PYTHON_JIT_CODE_BUDGET=N bytes (0: no
-     * budget) */
+     * warm-up while live compiled bytes exceed PYTHON_JIT_CODE_BUDGET=N
+     * bytes (0: no budget) */
     uint64_t value;
     int rc = env_number(config, "PYTHON_JIT_WARMUP", 1, UINT32_MAX, &value);
     if (rc < 0) {
@@ -113,6 +114,7 @@ _PyJit_InitInterpreter(PyInterpreterState *interp)
     }
     if (rc > 0 && mode == _PyJIT_ON) {
         interp->ceval.jit_warmup = (uint32_t)value;
+        interp->ceval.jit_warmup_base = (uint32_t)value;
     }
     rc = env_number(config, "PYTHON_JIT_WARMUP_OVER", 1, UINT32_MAX, &value);
     if (rc < 0) {
@@ -300,6 +302,19 @@ _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
     mark_stale(unit);
 }
 
+/* Adjust the effective warm-up threshold from current live code bytes */
+static void
+update_jit_warmup(PyInterpreterState *interp)
+{
+    if (interp->ceval.jit_live_bytes > interp->ceval.jit_code_budget) {
+        interp->ceval.jit_warmup = Py_MAX(interp->ceval.jit_warmup_base,
+                                          interp->ceval.jit_warmup_over);
+    }
+    else {
+        interp->ceval.jit_warmup = interp->ceval.jit_warmup_base;
+    }
+}
+
 /* Word instr of exec's code changed its arm (set_opcode() in
  * Python/specialize.c).  The code's unit compiled the old arm, whose code
  * reads the feedback as the old arm left it: its entry and internal body
@@ -312,11 +327,23 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
     uint32_t i = (uint32_t)(instr - exec->words);
     _PyJitUnit *unit = exec->jit_unit;
     /* No arm is 0: a word not lowered into the unit has nothing to divert */
+    int diverted = 0;
+    int diverted_gate = 1;
     if (unit != NULL && unit->arms[i] != 0 && unit->arms[i] != IR_HANDLER(*instr)) {
-        _PyMethodJit_DivertWord(unit, i);
+        diverted = 1;
+        diverted_gate = _PyMethodJit_DivertWord(unit, i);
     }
-    if (unit == NULL || (unit->invalid & _PyJIT_STALE) ||
-        !compiles_left(exec)) {
+    if (unit == NULL || (unit->invalid & _PyJIT_STALE)) {
+        return;
+    }
+    /* If a lowered word changed without an internal body gate, unpublish and
+     * mark stale unconditionally so the stale arm can never stay live. */
+    if (diverted && !diverted_gate) {
+        exec->jit_heat = 0;
+        mark_stale(unit);
+        return;
+    }
+    if (!compiles_left(exec)) {
         return;
     }
     /* A word that the unit compiled as its family's generic arm has new
@@ -353,6 +380,10 @@ free_unit(PyInterpreterState *interp, _PyJitUnit *unit)
     _PyJitUnwind_Deregister(&unit->unwind);
     _PyJitMemory_Free(&unit->code);
     if (interp != NULL) {
+        uint64_t bytes = (uint64_t)unit->hot_bytes + unit->cold_bytes;
+        assert(interp->ceval.jit_live_bytes >= bytes);
+        interp->ceval.jit_live_bytes -= bytes;
+        update_jit_warmup(interp);
         release_sites(interp, unit);
     }
     else {
@@ -410,14 +441,22 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     unpublish(exec);
     unit->warm_heads = rewrite_heads(exec, ROP_HANDLER_Resume_Warm,
                                      ROP_HANDLER_Resume_Poll) > 0;
-    size_t frame_offset = _PyMethodJit_Compile(code, exec, unit);
-    exec->jit_compiles++;
-    interp->ceval.jit_compiled_codes += exec->jit_compiles == 1;
-    interp->ceval.jit_compiles++;
-    interp->ceval.jit_compiled_words += nwords;
-    if (frame_offset == 0) {
-        /* Out of code memory or uncompilable: do not try this code again */
-        never_again(exec);
+    size_t frame_offset = 0;
+    _PyMethodJitCompileStatus status =
+        _PyMethodJit_Compile(code, exec, unit, &frame_offset);
+    if (status != _PyMJ_COMPILE_OK) {
+        if (status == _PyMJ_COMPILE_UNCOMPILABLE) {
+            /* Out of code memory or uncompilable: do not try this code again */
+            exec->jit_compiles++;
+            interp->ceval.jit_compiled_codes += exec->jit_compiles == 1;
+            interp->ceval.jit_compiles++;
+            interp->ceval.jit_compiled_words += nwords;
+            never_again(exec);
+        }
+        else {
+            /* Deferred (e.g. near C stack soft limit): retry once headroom returns */
+            exec->jit_heat = 0;
+        }
         if (unit->warm_heads) {
             rewrite_heads(exec, ROP_HANDLER_Resume_Poll, ROP_HANDLER_Resume_Warm);
         }
@@ -430,16 +469,14 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
         PyMem_RawFree(unit);
         return NULL;
     }
+    exec->jit_compiles++;
+    interp->ceval.jit_compiled_codes += exec->jit_compiles == 1;
+    interp->ceval.jit_compiles++;
+    interp->ceval.jit_compiled_words += nwords;
     interp->ceval.jit_hot_bytes += unit->hot_bytes;
     interp->ceval.jit_cold_bytes += unit->cold_bytes;
-    /* A process that has compiled its budget compiles only very hot code
-     * from now on */
-    if (interp->ceval.jit_hot_bytes + interp->ceval.jit_cold_bytes >
-        interp->ceval.jit_code_budget)
-    {
-        interp->ceval.jit_warmup = Py_MAX(interp->ceval.jit_warmup,
-                                          interp->ceval.jit_warmup_over);
-    }
+    interp->ceval.jit_live_bytes += (uint64_t)unit->hot_bytes + unit->cold_bytes;
+    update_jit_warmup(interp);
     _PyJitUnit *old = exec->jit_unit;
     exec->jit_unit = unit;
     publish(exec, unit);

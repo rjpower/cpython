@@ -1,4 +1,4 @@
-/* Code memory of the baseline JIT; see pycore_jit_memory.h. */
+/* Code memory of the method and tracing JITs; see pycore_jit_memory.h. */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"

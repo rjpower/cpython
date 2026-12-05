@@ -5887,10 +5887,7 @@ jit_stats(PyObject *self, PyObject *Py_UNUSED(args))
     static const char *const exit_names[_PyJIT_EXIT_KINDS] = {
         [_PyJIT_EXIT_MISS] = "miss",
         [_PyJIT_EXIT_DIVERTED] = "diverted",
-        [_PyJIT_EXIT_STUB] = "stub",
         [_PyJIT_EXIT_SWITCH] = "switch",
-        [_PyJIT_EXIT_CLOSE] = "close",
-        [_PyJIT_EXIT_GEN_RETURN] = "gen_return",
         [_PyJIT_EXIT_ERROR] = "error",
         [_PyJIT_EXIT_INTERPRET] = "interpret",
         [_PyJIT_EXIT_REJOIN] = "rejoin",
@@ -5946,6 +5943,7 @@ set_jit_warmup(PyObject *self, PyObject *arg)
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
     uint32_t previous = interp->ceval.jit_warmup;
+    interp->ceval.jit_warmup_base = (uint32_t)n;
     interp->ceval.jit_warmup = (uint32_t)n;
     return PyLong_FromUnsignedLong(previous);
 }

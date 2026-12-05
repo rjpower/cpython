@@ -89,16 +89,15 @@ enum {
  * only code that runs hot compiles: at 32 events a held-out benchmark
  * compiled 6 to 33 MB, at 1024 it compiles 0.6 to 10 MB and the code
  * compiled still runs 93 to 99.9% of the events (InternalDocs/jit.md).
- * Once the copies compiled in the process (hot and cold bytes) pass
- * _PyJIT_CODE_BUDGET, the warm-up is _PyJIT_WARMUP_OVER: the budget is
+ * Once live compiled bytes (hot and cold bytes of active units) exceed
+ * _PyJIT_CODE_BUDGET, the warm-up rises to _PyJIT_WARMUP_OVER: the budget is
  * the 2 MB that the L2 TLB reaches with 4 KB pages, and what compiles
- * after it must be very hot.  PYTHON_JIT_WARMUP, PYTHON_JIT_WARMUP_OVER
- * and PYTHON_JIT_CODE_BUDGET set the three for measurement.
+ * while over budget must be very hot.  PYTHON_JIT_WARMUP,
+ * PYTHON_JIT_WARMUP_OVER and PYTHON_JIT_CODE_BUDGET set the three for
+ * measurement.
  * Words that change their arm make the
  * unit stale at most twice under on (V8 stops optimising a function after
- * repeated deoptimisations), and up to the cap under always, a test mode.
- * Stubs reached also recompile, each time compiling the words that now
- * have run, up to the cap of compiles of one code object. */
+ * repeated deoptimisations), and up to the cap under always, a test mode. */
 #define _PyJIT_WARMUP               1024
 #define _PyJIT_WARMUP_OVER          16384
 #define _PyJIT_CODE_BUDGET          (2 * 1024 * 1024)
@@ -113,10 +112,7 @@ enum {
 enum {
     _PyJIT_EXIT_MISS,       // a guard failed: the family's generic arm
     _PyJIT_EXIT_DIVERTED,   // the copy of a word that changed its arm
-    _PyJIT_EXIT_STUB,       // a word that had not run when it compiled
     _PyJIT_EXIT_SWITCH,     // a frame switch to code without entries
-    _PyJIT_EXIT_CLOSE,      // the cold tail close of an arm
-    _PyJIT_EXIT_GEN_RETURN, // a generator's return
     _PyJIT_EXIT_ERROR,      // an error: process_error
     _PyJIT_EXIT_INTERPRET,  // a redirect, or a word again under a new arm
     /* Not an exit: an outlined region that a word's copy or its arm ran went
@@ -145,9 +141,9 @@ typedef struct _PyJitUnit {
     uint16_t *arms;
 #ifdef _PY_JIT_SUPPORTED
     _PyJitCode code;                // the copies, the entries, the unwind info
-    /* The unit's .eh_frame, in the code block after the code: the stencils'
-     * own rows, and its registrations: backtrace() and gdb walk through the
-     * unit (Python/jit.c, emit_unit()) */
+    /* The unit's .eh_frame, in the code block after the code: DWARF CFI
+     * rows emitted by Python/method_codegen.c so backtrace() and gdb walk
+     * through the unit. */
     _PyJitUnwindEntry unwind;
 #endif
     /* The backedge copies (Jump.Warm) and their counters, which the trace
@@ -161,7 +157,7 @@ typedef struct _PyJitUnit {
     /* A recompile replaced it: it waits on the dead list until no frame
      * of its code runs (Python/jit.c, may_run()) */
     uint8_t superseded;
-    /* Private M8 method-JIT metadata (Python/method_jit.c), or NULL */
+    /* Private method-JIT metadata (Python/method_jit.c), or NULL */
     void *method_meta;
     struct _PyJitUnit *older;       // the next unit on the dead list
 } _PyJitUnit;

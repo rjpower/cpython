@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 #include "pycore_ast_state.h"     // struct ast_state
+#include "pycore_jit_log.h"       // _PyJitLogConfig
 #include "pycore_llist.h"         // struct llist_node
 #include "pycore_opcode_utils.h"  // NUM_COMMON_CONSTANTS
 #include "pycore_pymath.h"        // _PY_SHORT_FLOAT_REPR
@@ -124,12 +125,14 @@ struct _ceval_state {
     int jit;
     /* Warm-up events before a code object compiles: 1 under always,
        _PyJIT_WARMUP under on; _testinternalcapi.set_jit_warmup() sets it
-       for measurement.  Once the copies' bytes (jit_hot_bytes and
-       jit_cold_bytes) pass jit_code_budget, the warm-up is at least
-       jit_warmup_over from then on (Python/jit.c, compile()). */
+       for measurement.  While live compiled bytes (jit_live_bytes) exceed
+       jit_code_budget, the effective warm-up is at least jit_warmup_over
+       (Python/jit.c). */
     uint32_t jit_warmup;
+    uint32_t jit_warmup_base;
     uint32_t jit_warmup_over;
     uint64_t jit_code_budget;
+    uint64_t jit_live_bytes;
     /* Code objects compiled, compiles (with recompiles) and the words they
        compiled, since startup (_testinternalcapi.jit_stats()) */
     uint64_t jit_compiled_codes;
@@ -162,6 +165,9 @@ struct _ceval_state {
     /* The tracing JIT's manager (Python/trace_manager.c), allocated at
        interpreter initialisation */
     struct _PyTraceManager *trace;
+    /* Per-interpreter diagnostic log settings for method and tracing JITs
+       (Python/jit_log.c). */
+    _PyJitLogConfig jit_log;
 };
 
 

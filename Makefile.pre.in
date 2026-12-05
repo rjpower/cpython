@@ -2363,7 +2363,7 @@ regen-ir-metadata:
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_regcfg_metadata.h $(srcdir)/Include/internal/pycore_regcfg_metadata.h.new
 
 Python/regcfg.o: $(srcdir)/Include/internal/pycore_regcfg_metadata.h
-Python/regcfg.o Python/regcfg_compact.o Python/regcfg_rules.o Python/regcfg_translate.o Python/regcfg_verify.o: \
+Python/regcfg.o Python/regcfg_compact.o Python/regcfg_passes.o Python/regcfg_rules.o Python/regcfg_translate.o Python/regcfg_verify.o: \
 		$(srcdir)/Python/regcfg_internal.h
 
 # The modules' bindings (Tools/cases_generator/rop_bind.py)

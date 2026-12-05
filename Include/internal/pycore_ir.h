@@ -574,6 +574,17 @@ typedef struct _PyCodeIR {
 /* The compiler proved that reads of the empty **kwargs binding materialize it */
 #define _PyIR_CODE_VIRTUAL_KWARGS 1
 
+/* Tier of compiled machine code currently published on a _PyCodeExec
+ * (tier-agnostic dispatch seam shared by the baseline JIT and future
+ * method-JIT tiers). */
+typedef enum {
+    _PyJIT_TIER_NONE = 0,
+    _PyJIT_TIER_BASELINE = 1,
+    _PyJIT_TIER_METHOD = 2,
+} _PyJitTier;
+
+struct _PyTraceEntry;
+
 typedef struct _PyCodeExec {
     _PyIRWord *words;
     /* The code object whose executing copy this is, which owns it */
@@ -611,6 +622,15 @@ typedef struct _PyCodeExec {
      * for; and those that words newly missing in compiled code asked for. */
     struct _PyJitUnit *jit_unit;
     const void *const *jit_entries;
+    /* _PyJitTier of compiled_entry; kept before pointer fields so nfixed
+     * stays the last 4 bytes of _PyCodeExec. */
+    uint8_t compiled_tier;
+    /* Tier-agnostic compiled entry point for word 0 (populated whenever a
+     * baseline unit or a method-JIT tier is published, else NULL). */
+    const void *compiled_entry;
+    /* Intrusive per-code chain of trace-manager backedge entries
+     * (_PyTraceEntry.code_next, Include/internal/pycore_trace.h). */
+    struct _PyTraceEntry *trace_entries;
     uint32_t jit_heat;
     uint8_t jit_compiles;
     uint8_t jit_deopts;
@@ -620,6 +640,28 @@ typedef struct _PyCodeExec {
     uint32_t first_traceable;   // word index of the entry RESUME
     uint32_t nfixed;        // slots below the temporaries, which IR_IS_LOCAL() reads
 } _PyCodeExec;
+
+static inline const void *
+_PyCodeExec_CompiledEntry(const _PyCodeExec *exec)
+{
+    assert((exec->compiled_tier == _PyJIT_TIER_NONE) == (exec->compiled_entry == NULL));
+    return exec->compiled_entry;
+}
+
+static inline void
+_PyCodeExec_SetCompiled(_PyCodeExec *exec, _PyJitTier tier, const void *entry)
+{
+    assert(tier != _PyJIT_TIER_NONE && entry != NULL);
+    exec->compiled_entry = entry;
+    exec->compiled_tier = (uint8_t)tier;
+}
+
+static inline void
+_PyCodeExec_ClearCompiled(_PyCodeExec *exec)
+{
+    exec->compiled_entry = NULL;
+    exec->compiled_tier = _PyJIT_TIER_NONE;
+}
 
 /* The bits of _PyCodeExec.observe: the word's LINE and INSTRUCTION events
  * run before it, and its family's observer runs it in place of its own arm

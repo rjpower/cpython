@@ -386,6 +386,19 @@ rewrite_heads(_PyCodeExec *exec, int from, int to)
     return n;
 }
 
+static inline void
+assert_compiled_sync(const _PyCodeExec *exec)
+{
+    if (exec->jit_entries != NULL && exec->jit_unit != NULL && exec->jit_unit->nwords > 0) {
+        assert(exec->compiled_tier == _PyJIT_TIER_BASELINE);
+        assert(_PyCodeExec_CompiledEntry(exec) == exec->jit_entries[0]);
+    }
+    else if (exec->compiled_tier != _PyJIT_TIER_METHOD) {
+        assert(exec->compiled_tier == _PyJIT_TIER_NONE);
+        assert(_PyCodeExec_CompiledEntry(exec) == NULL);
+    }
+}
+
 /* Every frame switch to the words of exec goes through the entries of its
  * valid newest unit, which a compile or a stale unit's reprieve at the cap
  * publishes.  While they are published, the code's Resume.Warm heads are
@@ -401,6 +414,13 @@ publish(_PyCodeExec *exec, _PyJitUnit *unit)
         rewrite_heads(exec, ROP_HANDLER_Resume_Warm, ROP_HANDLER_Resume_Poll);
     }
     exec->jit_entries = unit->entries;
+    if (unit->nwords > 0) {
+        _PyCodeExec_SetCompiled(exec, _PyJIT_TIER_BASELINE, unit->entries[0]);
+    }
+    else {
+        _PyCodeExec_ClearCompiled(exec);
+    }
+    assert_compiled_sync(exec);
 }
 
 /* The newest unit of exec is invalid (retired, stale) or replaced: switches
@@ -414,6 +434,8 @@ unpublish(_PyCodeExec *exec)
         rewrite_heads(exec, ROP_HANDLER_Resume_Poll, ROP_HANDLER_Resume_Warm);
     }
     exec->jit_entries = NULL;
+    _PyCodeExec_ClearCompiled(exec);
+    assert_compiled_sync(exec);
 }
 
 /* STALE into the unit's invalid byte, RETIRED kept, and the newest unit's
@@ -1097,6 +1119,7 @@ _PyJitUnit *
 _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     _PyCodeExec *exec = _PyFrame_Exec(frame);
+    assert_compiled_sync(exec);
     _PyJitUnit *unit = exec->jit_unit;
     if (unit != NULL && unit->invalid == 0) {
         return unit;
@@ -1308,9 +1331,12 @@ void
 _PyJit_FreeUnits(_PyCodeExec *exec)
 {
     _PyJitUnit *unit = exec->jit_unit;
+    assert(unit != NULL || exec->trace_entries == NULL);
     /* The words go with the exec: no head to give back */
     exec->jit_entries = NULL;
     exec->jit_unit = NULL;
+    _PyCodeExec_ClearCompiled(exec);
+    assert_compiled_sync(exec);
     if (unit == NULL) {
         return;
     }

@@ -1,0 +1,331 @@
+"""Tests for trace-tree & cache policy (T9) and trace observability (O9).
+
+Covers:
+- Default-mode per-tree side cap, side depth cap, and peeled-prefix duplicate
+  exit suppression (no duplicate side trees for steady-state guards).
+- Peeled-prefix exit iteration accounting (exiting before trace.Loop does not
+  inflate root iterations).
+- Global trace code-byte budget (PYTHON_TRACE_CODE_BUDGET) and live code-byte
+  tracking across install, side-install, and unlink.
+- Exit-rate heat gating for cold side exits under default mode.
+- Perf-map output via -X jit_perf_map and PYTHON_JIT_PERF_MAP=1 without the
+  -X perf trampoline blackout, distinguishing py::trace:root: and
+  py::trace:side: entries.
+- _testinternalcapi.trace_summary() schema/invariants and -X trace_dump=summary
+  stderr output without per-trace IR dump overhead.
+"""
+
+import ast
+import os
+import sys
+import textwrap
+import unittest
+
+from test.support import import_helper, script_helper
+
+_testinternalcapi = import_helper.import_module("_testinternalcapi")
+if not hasattr(_testinternalcapi, "trace_summary"):
+    raise unittest.SkipTest("tracing is compiled out")
+
+JIT = unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
+
+
+def run_eval(source, *extra_args, jit="always", trace="on", extra_env=None):
+    env = {"PYTHON_JIT": jit, "PYTHON_TRACE": trace, "__isolated": False}
+    if extra_env:
+        env.update(extra_env)
+    res = script_helper.assert_python_ok(
+        *extra_args, "-c", textwrap.dedent(source), **env)
+    return ast.literal_eval(res.out.decode().splitlines()[-1])
+
+
+@JIT
+class TracePolicyTests(unittest.TestCase):
+
+    def test_peeled_duplicate_exits_not_armed_in_default_mode(self):
+        # An alternating loop compiled under PYTHON_TRACE=on should not arm
+        # duplicate peeled-prefix copies of steady-state body guards, so it
+        # grows a single side trace for the alternate branch rather than two.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def flip(n):
+                a = b = 0
+                for i in range(n):
+                    if i & 1:
+                        a += 1
+                    else:
+                        b += 2
+                return a, b
+
+            for _ in range(5):
+                assert flip(2000) == (1000, 2000)
+
+            trees = [t.trace_side_info(flip.__code__, e[0])
+                     for e in t.trace_entries(flip.__code__)]
+            trees = [tr for tr in trees if tr]
+            root = trees[0][0]
+            linked_words = [x["word"] for x in root["exits"] if x["linked"]]
+            # No word should have two linked exits on the root (peeled + loop).
+            print((len(trees[0]), len(linked_words), len(set(linked_words))))
+        """, jit="always", trace="on")
+        ntraces, nlinked, nunique = got
+        self.assertEqual(ntraces, 2)
+        self.assertEqual(nlinked, nunique)
+
+    def test_default_mode_caps_sides_and_depth(self):
+        # Under PYTHON_TRACE=on, a branching loop is capped at <= 24 sides per
+        # root and depth <= 4, while preserving exact results.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def phases(n):
+                c = 0
+                for i in range(n):
+                    if i >= 100: c += 1
+                    if i >= 200: c += 1
+                    if i >= 300: c += 1
+                    if i >= 400: c += 1
+                    if i >= 500: c += 1
+                    if i >= 600: c += 1
+                    if i >= 700: c += 1
+                    if i >= 800: c += 1
+                    if i >= 900: c += 1
+                return c
+
+            expect = sum(min(i // 100, 9) for i in range(1000))
+            t.trace_configure(10, 4)
+            ok = True
+            for _ in range(25):
+                ok = ok and phases(1000) == expect
+
+            trees = [t.trace_side_info(phases.__code__, e[0])
+                     for e in t.trace_entries(phases.__code__)]
+            trees = [tr for tr in trees if tr]
+            tree = max(trees, key=len)
+            depths = [tr["depth"] for tr in tree]
+            print((ok, len(tree) - 1, max(depths)))
+        """, jit="always", trace="on")
+        ok, nsides, max_depth = got
+        self.assertTrue(ok)
+        self.assertLessEqual(nsides, 24)
+        self.assertLessEqual(max_depth, 4)
+        self.assertGreaterEqual(max_depth, 1)
+
+    def test_global_code_budget_zero_disables_compilation(self):
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s += i
+                return s
+
+            res = loop(2000)
+            s = t.trace_summary()
+            print((res == 2000 * 1999 // 2, s["code_budget"],
+                   s["roots_compiled"], s["sides_compiled"],
+                   s["trace_code_bytes"]))
+        """, jit="always", trace="on", extra_env={"PYTHON_TRACE_CODE_BUDGET": "0"})
+        self.assertEqual(got, (True, 0, 0, 0, 0))
+
+    def test_global_code_budget_limits_growth(self):
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def make_loop(k):
+                ns = {}
+                exec(f"def f(n):\\n s = 0\\n for i in range(n):\\n  s += i + {k}\\n return s", ns)
+                return ns["f"]
+
+            funcs = [make_loop(k) for k in range(20)]
+            for fn in funcs:
+                fn(1000)
+            s = t.trace_summary()
+            print((s["code_budget"], s["roots_compiled"], s["trace_code_bytes"]))
+        """, jit="always", trace="on", extra_env={"PYTHON_TRACE_CODE_BUDGET": "8192"})
+        budget, roots, code_bytes = got
+        self.assertEqual(budget, 8192)
+        self.assertGreaterEqual(roots, 1)
+        # Once the first trace(s) cross the 8 KiB budget, further loops stop compiling.
+        self.assertLess(roots, 20)
+        self.assertGreater(code_bytes, 0)
+
+    def test_cold_exit_gated_by_heat_ratio(self):
+        # A cold exit taken 1 time in 500 (0.2% < 1%) fires 200 times over
+        # 100,000 iterations (> T_SIDE), yet default-mode ratio gating declines
+        # compiling a cold side trace for it.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def cold_branch(n):
+                s = 0
+                for i in range(n):
+                    if i % 500 == 499:
+                        s += 10
+                    else:
+                        s += 1
+                return s
+
+            for _ in range(4):
+                assert cold_branch(25000) == 25000 + 50 * 9
+
+            trees = [t.trace_side_info(cold_branch.__code__, e[0])
+                     for e in t.trace_entries(cold_branch.__code__)]
+            trees = [tr for tr in trees if tr]
+            print((len(trees), len(trees[0]) if trees else 0))
+        """, jit="always", trace="on")
+        ntrees, tree_len = got
+        self.assertEqual(ntrees, 1)
+        self.assertEqual(tree_len, 1)  # Root only, no cold side trace
+
+    def test_peeled_prefix_bailout_does_not_inflate_iterations(self):
+        # Entering a root trace and exiting immediately before trace.Loop must
+        # not credit steady-state iterations, so a loop that repeatedly bails
+        # out in the peeled prefix retires cleanly via thrash.
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def short_trip(n):
+                s = 0
+                for i in range(n):
+                    s += i
+                return s
+
+            t.trace_configure(10, 0)
+            # Compile root trace on a long run
+            assert short_trip(100) == 4950
+            # Now repeatedly run 2-iteration calls (iter 0 in baseline, iter 1
+            # enters root trace and finishes/exits in the peeled prefix with 0
+            # steady-state iterations).
+            before = t.trace_aborts().get("thrash", 0)
+            for _ in range(2500):
+                assert short_trip(2) == 1
+            after = t.trace_aborts().get("thrash", 0)
+            print(after - before)
+        """, jit="always", trace="on")
+        self.assertGreaterEqual(got, 1)
+
+
+@JIT
+class TraceObservabilityTests(unittest.TestCase):
+
+    def test_trace_summary_schema_and_unlink_accounting(self):
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def work(n):
+                a = b = 0
+                for i in range(n):
+                    if i & 1:
+                        a += i
+                    else:
+                        b += 1
+                return a, b
+
+            for _ in range(4):
+                work(1000)
+
+            s1 = t.trace_summary()
+            entries = t.trace_entries(work.__code__)
+            for e in entries:
+                t.trace_unlink(work.__code__, e[0], 3)
+            s2 = t.trace_summary()
+            print((s1, s2))
+        """, jit="always", trace="always")
+        s1, s2 = got
+        required = {
+            "roots_compiled", "sides_compiled", "active_trees", "active_traces",
+            "trees_unlinked", "trace_code_bytes", "trace_code_bytes_peak",
+            "code_budget", "compile_ms", "exits_to_copy", "exits_linked",
+            "sides_installed", "side_inlined", "aborts", "top_trees",
+        }
+        self.assertTrue(required.issubset(s1.keys()))
+        self.assertGreaterEqual(s1["roots_compiled"], 1)
+        self.assertGreaterEqual(s1["sides_compiled"], 1)
+        self.assertGreaterEqual(s1["active_trees"], 1)
+        self.assertGreaterEqual(s1["active_traces"], 2)
+        self.assertGreater(s1["trace_code_bytes"], 0)
+        self.assertGreaterEqual(s1["trace_code_bytes_peak"], s1["trace_code_bytes"])
+        self.assertGreaterEqual(s1["compile_ms"], 0.0)
+        self.assertIsInstance(s1["aborts"], dict)
+        self.assertTrue(len(s1["top_trees"]) >= 1)
+        self.assertLessEqual(len(s1["top_trees"]), 15)
+
+        # Verify top_trees ordering and item schema
+        tree_keys = {
+            "qualname", "filename", "anchor", "iterations", "code_bytes",
+            "ntraces", "sides", "exits_total", "exits_unlinked",
+        }
+        scores = []
+        for item in s1["top_trees"]:
+            self.assertEqual(set(item.keys()), tree_keys)
+            scores.append(item["iterations"] + item["exits_total"])
+        self.assertEqual(scores, sorted(scores, reverse=True))
+
+        # Unlinking decrements live trace_code_bytes, preserves peak, and increments trees_unlinked
+        self.assertGreater(s2["trees_unlinked"], s1["trees_unlinked"])
+        self.assertLess(s2["trace_code_bytes"], s1["trace_code_bytes"])
+        self.assertEqual(s2["trace_code_bytes_peak"], s1["trace_code_bytes_peak"])
+
+    def test_trace_dump_summary_stderr_without_ir_spam(self):
+        script = textwrap.dedent("""
+            def loop(n):
+                s = 0
+                for i in range(n):
+                    s += i
+                return s
+            assert loop(2000) == 2000 * 1999 // 2
+        """)
+        res = script_helper.assert_python_ok(
+            "-X", "trace_dump=summary", "-c", script,
+            PYTHON_JIT="always", PYTHON_TRACE="on", __isolated=False)
+        err = res.err.decode()
+        self.assertIn("=== Trace JIT Summary ===", err)
+        self.assertIn("roots_compiled=", err)
+        self.assertIn("Top trees", err)
+        self.assertIn("py::trace:root:loop:", err)
+        # Must NOT dump per-trace IR/logs during execution
+        self.assertNotIn("pytrace-log", err)
+        self.assertNotIn("pytrace-trace", err)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "perf maps are Linux files")
+    def test_jit_perf_map_without_perf_trampoline_blackout(self):
+        code = textwrap.dedent("""
+            import os, _testinternalcapi as t
+
+            def work(n):
+                a = b = 0
+                for i in range(n):
+                    if i & 1:
+                        a += 1
+                    else:
+                        b += 2
+                return a, b
+
+            for _ in range(4):
+                assert work(1000) == (500, 1000)
+
+            s = t.trace_summary()
+            path = f"/tmp/perf-{os.getpid()}.map"
+            with open(path) as fp:
+                names = [line.split(" ", 2)[2].strip() for line in fp if " " in line]
+            os.unlink(path)
+            has_jit = any(n.startswith("py::jit:work:") for n in names)
+            has_root = any(n.startswith("py::trace:root:work:") for n in names)
+            has_side = any(n.startswith("py::trace:side:work:") for n in names)
+            print((has_jit, has_root, has_side, s["roots_compiled"] >= 1,
+                   s["sides_compiled"] >= 1, s["exits_linked"] > 100))
+        """)
+        for label, args, env in (
+            ("env", (), {"PYTHON_JIT_PERF_MAP": "1"}),
+            ("xopt", ("-X", "jit_perf_map"), {}),
+        ):
+            with self.subTest(mode=label):
+                got = run_eval(code, *args, jit="always", trace="always", extra_env=env)
+                self.assertEqual(got, (True, True, True, True, True, True))
+
+
+if __name__ == "__main__":
+    unittest.main()

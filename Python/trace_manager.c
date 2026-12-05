@@ -8,6 +8,7 @@
 #include "Python.h"
 #include "pycore_ceval.h"           // IR_COMPLETE_HEAD
 #include "pycore_code.h"            // _PyCode_IsObserved()
+#include "pycore_dict.h"            // PyDict_SetValueString()
 #include "pycore_interp.h"          // PyInterpreterState
 #include "pycore_initconfig.h"      // _PyStatus_ERR(), _Py_GetEnv()
 #include "pycore_interpframe.h"     // _PyFrame_Exec()
@@ -17,6 +18,8 @@
 #include "pycore_trace_target.h"    // _PyTraceTarget_LinkExit()
 
 #include <ctype.h>
+#include <inttypes.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -88,6 +91,39 @@ _PyTrace_RequestedMode(void)
     return (_PyTraceMode)mode;
 }
 
+static int
+read_perf_map_enabled(const PyConfig *config)
+{
+    if (config->perf_profiling == 1) {
+        return 1;
+    }
+    const wchar_t *opt = _Py_get_xoption(&config->xoptions, L"jit_perf_map");
+    if (opt != NULL) {
+        const wchar_t *sep = wcschr(opt, L'=');
+        if (sep == NULL || wcscmp(sep + 1, L"0") != 0) {
+            return 1;
+        }
+        return 0;
+    }
+    const char *env = _Py_GetEnv(config->use_environment, "PYTHON_JIT_PERF_MAP");
+    if (env != NULL && env[0] != '\0' && strcmp(env, "0") != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+int
+_PyJit_PerfMapEnabled(PyInterpreterState *interp)
+{
+    if (interp == NULL) {
+        return 0;
+    }
+    if (interp->ceval.trace != NULL) {
+        return interp->ceval.trace->perf_map;
+    }
+    return read_perf_map_enabled(&interp->config);
+}
+
 #ifdef _PY_JIT_SUPPORTED
 
 #define NBUCKETS_INITIAL    16
@@ -119,6 +155,20 @@ _PyTrace_InitInterpreter(PyInterpreterState *interp)
     mgr->t_loop = mode >= _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_LOOP;
     mgr->t_side = mode >= _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_SIDE;
     mgr->rng = 0x9E3779B9u;
+    mgr->perf_map = (uint8_t)read_perf_map_enabled(&interp->config);
+    const wchar_t *dump = _Py_get_xoption(&interp->config.xoptions, L"trace_dump");
+    mgr->dump_summary = (dump != NULL && wcscmp(dump, L"trace_dump=summary") == 0) ? 1 : 0;
+    mgr->code_budget = _PyTRACE_CODE_BUDGET;
+    const char *budget_env = _Py_GetEnv(interp->config.use_environment,
+                                        "PYTHON_TRACE_CODE_BUDGET");
+    if (budget_env != NULL && budget_env[0] != '\0') {
+        char *end = NULL;
+        unsigned long long val = strtoull(budget_env, &end, 10);
+        if (end != budget_env && *end == '\0') {
+            mgr->code_budget = (size_t)val;
+            mgr->code_budget_explicit = 1;
+        }
+    }
     interp->ceval.trace = mgr;
     return _PyStatus_OK();
 }
@@ -402,36 +452,119 @@ _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
     arm(entry, armed_count(entry));
 }
 
+static inline uint16_t
+max_sides_of(const _PyTraceManager *mgr)
+{
+    return mgr->mode == _PyTRACE_ON ? _PyTRACE_MAX_SIDES : _PyTRACE_TEST_MAX_SIDES;
+}
+
+static inline uint8_t
+max_side_depth_of(const _PyTraceManager *mgr)
+{
+    return mgr->mode == _PyTRACE_ON ? _PyTRACE_MAX_SIDE_DEPTH : _PyTRACE_TEST_MAX_SIDE_DEPTH;
+}
+
+static size_t
+trace_own_code_bytes(const _PyCompiledTrace *ct)
+{
+    size_t bytes = ct->code.size;
+    for (uint32_t e = 0; e < ct->nexits; e++) {
+        bytes += ct->exits[e].fast_link.size;
+    }
+    return bytes;
+}
+
+static inline int
+code_budget_exceeded(const _PyTraceManager *mgr)
+{
+    return (mgr->mode == _PyTRACE_ON || mgr->code_budget_explicit) &&
+           mgr->trace_code_bytes >= mgr->code_budget;
+}
+
+static inline void
+note_code_bytes(_PyTraceManager *mgr, size_t delta)
+{
+    mgr->trace_code_bytes += delta;
+    if (mgr->trace_code_bytes > mgr->trace_code_bytes_peak) {
+        mgr->trace_code_bytes_peak = mgr->trace_code_bytes;
+    }
+}
+
 /* Arm the exits of trace, a new node of a tree, for side recordings: none
- * from a raise, complete, or continuation exit, an end exit, or a trace at
- * the depth limit.  Exits inside inlined frames (info->nframes > 1) are
- * armed so polymorphic/branching callees grow side traces too. */
+ * from a raise, complete, or continuation exit, an end exit, a trace at
+ * the depth limit, or (in default mode) a peeled-prefix loop-header exit
+ * (which fires before even one steady-state iteration).  Other peeled-prefix
+ * duplicates of steady-state body guards use a 4x higher threshold in default
+ * mode so cold/warm peeled copies do not duplicate steady-state side trees,
+ * while dominant peeled paths (e.g. polymorphic consecutive-item dispatch)
+ * can still link. */
 static void
 arm_exits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
 {
     int32_t t_side = mgr->mode == _PyTRACE_OFF ? 0 : mgr->t_side;
+    int default_t_side = (mgr->mode == _PyTRACE_ON && t_side == _PyTRACE_T_SIDE);
+    if (default_t_side && trace->base.depth > 0) {
+        int shift = trace->base.depth > 4 ? 4 : trace->base.depth;
+        t_side = t_side <= (INT32_MAX >> shift) ? (t_side << shift) : INT32_MAX;
+    }
+    uint8_t max_depth = max_side_depth_of(mgr);
     for (uint32_t e = 0; e < trace->nexits; e++) {
         _PyTraceExitInfo *info = &trace->exits[e];
-        info->side_threshold = t_side;
-        info->side_count = info->kind == _PyTRACE_SNAP_RAISE ||
-                           info->kind == _PyTRACE_SNAP_COMPLETE ||
-                           info->kind == _PyTRACE_SNAP_CONT || info->end ||
-                           trace->base.depth >= _PyTRACE_MAX_SIDE_DEPTH ? 0 : t_side;
+        int32_t thresh = t_side;
+        if (default_t_side && info->peeled_dup) {
+            thresh = thresh <= (INT32_MAX / 4) ? thresh * 4 : INT32_MAX;
+        }
+        info->side_threshold = thresh;
+        int skip = info->kind == _PyTRACE_SNAP_RAISE ||
+                   info->kind == _PyTRACE_SNAP_COMPLETE ||
+                   info->kind == _PyTRACE_SNAP_CONT ||
+                   info->end ||
+                   trace->base.depth >= max_depth ||
+                   (mgr->mode == _PyTRACE_ON && info->peeled_dup &&
+                    info->word == trace->anchor);
+        info->side_count = skip ? 0 : thresh;
     }
 }
+
+/* Completed compiled iterations of a tree: steady-state passes of the root's
+ * trace.Loop plus completed side-trace iterations (trace.Link end exits).
+ * Peeled-prefix exits that bail out before trace.Loop credit zero iterations. */
+static uint64_t
+tree_completed_iterations(const _PyTrace *root)
+{
+    const _PyCompiledTrace *ct_root = (const _PyCompiledTrace *)root;
+    uint64_t total = ct_root->iterations != NULL
+                     ? (uint32_t)ct_root->iterations->count : 0;
+    for (const _PyTrace *s = root->sides; s != NULL; s = s->next_side) {
+        const _PyCompiledTrace *cs = (const _PyCompiledTrace *)s;
+        for (uint32_t e = 0; e < cs->nexits; e++) {
+            if (cs->exits[e].end) {
+                total += cs->exits[e].count;
+            }
+        }
+    }
+    return total;
+}
+
+static void record_retired_summary(_PyTraceManager *mgr, const _PyTrace *root);
 
 int
 _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *trace)
 {
     assert(entry->state == _PyTRACE_RECORDING && entry->trace == NULL);
+    _PyTraceManager *mgr = manager_of(interp);
     trace->tree = trace;
     trace->owner = entry;
     trace->sides = NULL;
     trace->nsides = 0;
     trace->depth = 0;
+    size_t cb = trace_own_code_bytes((_PyCompiledTrace *)trace);
+    trace->tree_code_bytes = cb;
+    note_code_bytes(mgr, cb);
+    mgr->roots_compiled++;
     entry->tree++;
     entry->return_aborts = 0;
-    arm_exits(manager_of(interp), (_PyCompiledTrace *)trace);
+    arm_exits(mgr, (_PyCompiledTrace *)trace);
     entry->trace = trace;
     entry->state = _PyTRACE_COMPILED;
     if (entry->site.jump != NULL) {
@@ -446,6 +579,13 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
 static void
 unlink_tree(_PyTraceManager *mgr, _PyTrace *root)
 {
+    if (mgr->dump_summary) {
+        record_retired_summary(mgr, root);
+    }
+    assert(mgr->trace_code_bytes >= root->tree_code_bytes);
+    mgr->trace_code_bytes -= root->tree_code_bytes;
+    root->tree_code_bytes = 0;
+    mgr->trees_unlinked++;
     _PyTrace *t = root;
     while (t != NULL) {
         _PyCompiledTrace *ct = (_PyCompiledTrace *)t;
@@ -504,8 +644,8 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *root)
     if (root->iterations == NULL) {
         return 0;
     }
-    uint32_t now = (uint32_t)root->iterations->count;
-    uint32_t iterations = now - root->seen_iters;
+    uint64_t now = tree_completed_iterations(&root->base);
+    uint64_t iterations = now - root->seen_iters;
     root->seen_iters = now;
     if (iterations >= _PyTRACE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW) {
         return 0;
@@ -545,13 +685,28 @@ _PyTrace_SideHot(PyThreadState *tstate, _PyInterpreterFrame *const *frames,
     _PyTraceManager *mgr = manager_of(tstate->interp);
     _PyTraceExitInfo *info = &trace->exits[exit];
     _PyTrace *root = trace->base.tree;
-    if (root == NULL || mgr->mode == _PyTRACE_OFF || root->nsides >= _PyTRACE_MAX_SIDES ||
+    if (root == NULL || mgr->mode == _PyTRACE_OFF || root->nsides >= max_sides_of(mgr) ||
+        (mgr->mode == _PyTRACE_ON && root->tree_code_bytes >= _PyTRACE_TREE_CODE_BUDGET) ||
+        code_budget_exceeded(mgr) ||
         nframes < 1 || nframes > _PyTrace_MAX_DEPTH + 1 ||
         _PyFrame_Exec(frames[0]) != root->owner->exec ||
         _PyInterpreterState_CallsHooked(tstate->interp)) {
-        /* An unlinked tree, a full one, or a mismatched root frame: no side
-         * trace from this exit */
+        /* An unlinked tree, a full/over-budget one, or a mismatched root frame:
+         * no side trace from this exit */
         return 0;
+    }
+    /* In default mode (unless a test overrode t_side via trace_configure),
+     * gate side recordings on exit heat: require at least a 0.25% exit rate
+     * (2% for peeled-prefix duplicates) relative to the tree's completed
+     * iterations and progressively more hits as the tree grows. */
+    if (mgr->mode == _PyTRACE_ON && mgr->t_side == _PyTRACE_T_SIDE) {
+        uint64_t iters = tree_completed_iterations(root);
+        uint64_t need = (uint64_t)info->side_threshold * (1u + (uint64_t)(root->nsides / 4));
+        uint64_t ratio_mul = info->peeled_dup ? 50u : 400u;
+        if (info->count < need || (iters > 0 && info->count * ratio_mul < iters)) {
+            info->side_count = info->side_threshold;
+            return 0;
+        }
     }
     /* Validate any pre-existing inlined frames and their waiting callers'
      * call sites before arming the recorder */
@@ -696,6 +851,7 @@ _PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint3
     root->sides = &side->base;
     root->nsides++;
     arm_exits(mgr, side);
+    size_t parent_fl_before = parent->exits[exit].fast_link.size;
     for (uint32_t e = 0; e < side->nexits; e++) {
         if (side->exits[e].end) {
             side->exits[e].link = root->entry;
@@ -705,6 +861,11 @@ _PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint3
     /* Last: the parent's exit enters the side trace from now on */
     parent->exits[exit].link = side->base.entry;
     _PyTraceTarget_LinkExit(mgr, parent, exit, side->base.entry);
+    size_t added = trace_own_code_bytes(side) +
+                   (parent->exits[exit].fast_link.size - parent_fl_before);
+    root->tree_code_bytes += added;
+    note_code_bytes(mgr, added);
+    mgr->sides_compiled++;
     mgr->sides_installed++;
 }
 
@@ -722,8 +883,19 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
         return _PyTRACE_RESUME;
     }
     switch ((_PyTraceState)entry->state) {
-        case _PyTRACE_COUNTING:
+        case _PyTRACE_COUNTING: {
             drain_dead(interp);
+            _PyTraceManager *mgr = manager_of(interp);
+            if (code_budget_exceeded(mgr)) {
+                if (mgr->code_budget == 0) {
+                    arm(entry, INT32_MAX);
+                }
+                else {
+                    entry->threshold = backed_off(entry->threshold);
+                    arm(entry, armed_count(entry));
+                }
+                return _PyTRACE_RESUME;
+            }
             /* A trace inlines the in-place calls that a PEP 523 hook
              * forbids */
             if (!_PyInterpreterState_CallsHooked(interp) &&
@@ -734,6 +906,7 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
             }
             _PyTrace_Abort(interp, entry, _PyTrace_ABORT_DECLINED, NULL);
             return _PyTRACE_RESUME;
+        }
         case _PyTRACE_COMPILED:
             /* The slot ran out while the trace is linked (it counts
              * entries from the copy: 2**31 of them) */
@@ -923,12 +1096,272 @@ _PyTrace_Reclaim(PyInterpreterState *interp)
     }
 }
 
+/* Summary & observability (O9) */
+
+#define TOP_TREES_LIMIT 15
+
+typedef struct {
+    const _PyCompiledTrace *root;
+    uint64_t iterations;
+    size_t code_bytes;
+    size_t ntraces;
+    size_t sides;
+    uint64_t exits_total;
+    uint64_t exits_unlinked;
+    uint64_t score;
+    char name[160];
+} tree_summary_row;
+
+typedef struct {
+    size_t n;
+    tree_summary_row rows[TOP_TREES_LIMIT];
+} retired_summary_table;
+
+static void
+measure_tree(const _PyTrace *root, tree_summary_row *row)
+{
+    const _PyCompiledTrace *ct_root = (const _PyCompiledTrace *)root;
+    uint64_t iters = tree_completed_iterations(root);
+    size_t ntraces = 0;
+    uint64_t exits_total = 0;
+    uint64_t exits_unlinked = 0;
+    for (const _PyTrace *t = root; t != NULL;
+         t = t == root ? root->sides : t->next_side) {
+        const _PyCompiledTrace *ct = (const _PyCompiledTrace *)t;
+        ntraces++;
+        for (uint32_t e = 0; e < ct->nexits; e++) {
+            uint64_t c = ct->exits[e].count;
+            exits_total += c;
+            if (ct->exits[e].link == NULL) {
+                exits_unlinked += c;
+            }
+        }
+    }
+    *row = (tree_summary_row){
+        .root = ct_root,
+        .iterations = iters,
+        .code_bytes = root->tree_code_bytes,
+        .ntraces = ntraces,
+        .sides = root->nsides,
+        .exits_total = exits_total,
+        .exits_unlinked = exits_unlinked,
+        .score = iters + exits_total,
+    };
+    PyOS_snprintf(row->name, sizeof(row->name), "%s", ct_root->name);
+}
+
+static void
+insert_top_tree(tree_summary_row *top, size_t *ntop, const tree_summary_row *row)
+{
+    size_t pos = *ntop;
+    if (pos == TOP_TREES_LIMIT && row->score <= top[pos - 1].score) {
+        return;
+    }
+    if (pos < TOP_TREES_LIMIT) {
+        (*ntop)++;
+    }
+    else {
+        pos = TOP_TREES_LIMIT - 1;
+    }
+    while (pos > 0 && row->score > top[pos - 1].score) {
+        top[pos] = top[pos - 1];
+        pos--;
+    }
+    top[pos] = *row;
+}
+
+static void
+record_retired_summary(_PyTraceManager *mgr, const _PyTrace *root)
+{
+    retired_summary_table *tbl = (retired_summary_table *)mgr->summary_retired;
+    if (tbl == NULL) {
+        tbl = PyMem_RawCalloc(1, sizeof(*tbl));
+        if (tbl == NULL) {
+            return;
+        }
+        mgr->summary_retired = tbl;
+    }
+    tree_summary_row row;
+    measure_tree(root, &row);
+    row.root = NULL;
+    insert_top_tree(tbl->rows, &tbl->n, &row);
+}
+
+static void
+collect_summary(const _PyTraceManager *mgr, size_t *active_trees, size_t *active_traces,
+                tree_summary_row *top, size_t *ntop)
+{
+    *active_trees = 0;
+    *active_traces = 0;
+    *ntop = 0;
+    for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
+        for (const _PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
+            if (e->trace == NULL) {
+                continue;
+            }
+            tree_summary_row row;
+            measure_tree(e->trace, &row);
+            (*active_trees)++;
+            (*active_traces) += row.ntraces;
+            insert_top_tree(top, ntop, &row);
+        }
+    }
+}
+
+static void
+dump_trace_summary(FILE *out, const _PyTraceManager *mgr)
+{
+    size_t active_trees = 0, active_traces = 0, ntop = 0;
+    tree_summary_row top[TOP_TREES_LIMIT];
+    collect_summary(mgr, &active_trees, &active_traces, top, &ntop);
+    fprintf(out, "=== Trace JIT Summary ===\n");
+    fprintf(out,
+            "roots_compiled=%" PRIu64 " sides_compiled=%" PRIu64
+            " active_trees=%zu active_traces=%zu trees_unlinked=%" PRIu64 "\n",
+            mgr->roots_compiled, mgr->sides_compiled,
+            active_trees, active_traces, mgr->trees_unlinked);
+    fprintf(out,
+            "code_bytes=%zu peak=%zu budget=%zu compile_ms=%.2f\n",
+            mgr->trace_code_bytes, mgr->trace_code_bytes_peak,
+            mgr->code_budget, (double)mgr->compile_ns / 1e6);
+    fprintf(out,
+            "exits_to_copy=%" PRIu64 " exits_linked=%" PRIu64
+            " sides_installed=%" PRIu64 " side_inlined=%" PRIu64 "\n",
+            mgr->exits_to_copy, mgr->exits_linked,
+            mgr->sides_installed, mgr->side_inlined);
+    int any_aborts = 0;
+    for (int c = 0; c < _PyTrace_STATUS_COUNT; c++) {
+        if (mgr->aborts[c] != 0) {
+            if (!any_aborts) {
+                fprintf(out, "aborts:");
+                any_aborts = 1;
+            }
+            fprintf(out, " %s=%" PRIu64, _PyTrace_StatusName(c), mgr->aborts[c]);
+        }
+    }
+    if (any_aborts) {
+        fprintf(out, "\n");
+    }
+    if (mgr->summary_retired != NULL) {
+        const retired_summary_table *tbl = (const retired_summary_table *)mgr->summary_retired;
+        for (size_t i = 0; i < tbl->n; i++) {
+            insert_top_tree(top, &ntop, &tbl->rows[i]);
+        }
+    }
+    if (ntop > 0) {
+        fprintf(out, "Top trees (by iterations + exits):\n");
+        fprintf(out, "  %10s %10s %10s %5s %8s  %s\n",
+                "iters", "exits", "unlinked", "sides", "bytes", "trace");
+        for (size_t i = 0; i < ntop; i++) {
+            const tree_summary_row *r = &top[i];
+            fprintf(out, "  %10" PRIu64 " %10" PRIu64 " %10" PRIu64 " %5zu %8zu  %s\n",
+                    r->iterations, r->exits_total, r->exits_unlinked,
+                    r->sides, r->code_bytes, r->name);
+        }
+    }
+    fflush(out);
+}
+
+PyObject *
+_PyTrace_Summary(PyInterpreterState *interp)
+{
+    _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr == NULL) {
+        Py_RETURN_NONE;
+    }
+    size_t active_trees = 0, active_traces = 0, ntop = 0;
+    tree_summary_row top[TOP_TREES_LIMIT];
+    collect_summary(mgr, &active_trees, &active_traces, top, &ntop);
+
+    PyObject *aborts = PyDict_New();
+    if (aborts == NULL) {
+        return NULL;
+    }
+    for (int cause = 0; cause < _PyTrace_STATUS_COUNT; cause++) {
+        if (mgr->aborts[cause] == 0) {
+            continue;
+        }
+        PyObject *cnt = PyLong_FromUnsignedLongLong(mgr->aborts[cause]);
+        if (cnt == NULL ||
+            PyDict_SetValueString(aborts, _PyTrace_StatusName(cause),
+                                  PyValue_FromObjectBorrow(cnt)) < 0) {
+            Py_XDECREF(cnt);
+            Py_DECREF(aborts);
+            return NULL;
+        }
+        Py_DECREF(cnt);
+    }
+
+    PyObject *top_list = PyList_New((Py_ssize_t)ntop);
+    if (top_list == NULL) {
+        Py_DECREF(aborts);
+        return NULL;
+    }
+    for (size_t i = 0; i < ntop; i++) {
+        const tree_summary_row *r = &top[i];
+        PyObject *qualname = r->root->root != NULL
+                             ? Py_NewRef(r->root->root->co_qualname)
+                             : PyUnicode_FromString("<kernel>");
+        PyObject *filename = r->root->root != NULL
+                             ? Py_NewRef(r->root->root->co_filename)
+                             : PyUnicode_FromString("");
+        if (qualname == NULL || filename == NULL) {
+            Py_XDECREF(qualname);
+            Py_XDECREF(filename);
+            Py_DECREF(top_list);
+            Py_DECREF(aborts);
+            return NULL;
+        }
+        PyObject *item = Py_BuildValue(
+            "{s:N,s:N,s:I,s:K,s:K,s:K,s:K,s:K,s:K}",
+            "qualname", qualname,
+            "filename", filename,
+            "anchor", (unsigned int)r->root->anchor,
+            "iterations", (unsigned long long)r->iterations,
+            "code_bytes", (unsigned long long)r->code_bytes,
+            "ntraces", (unsigned long long)r->ntraces,
+            "sides", (unsigned long long)r->sides,
+            "exits_total", (unsigned long long)r->exits_total,
+            "exits_unlinked", (unsigned long long)r->exits_unlinked);
+        if (item == NULL) {
+            Py_DECREF(top_list);
+            Py_DECREF(aborts);
+            return NULL;
+        }
+        PyList_SET_VALUE(top_list, (Py_ssize_t)i, PyValue_PrepareOwned(item));
+    }
+
+    return Py_BuildValue(
+        "{s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d,s:K,s:K,s:K,s:K,s:N,s:N}",
+        "roots_compiled", (unsigned long long)mgr->roots_compiled,
+        "sides_compiled", (unsigned long long)mgr->sides_compiled,
+        "active_trees", (unsigned long long)active_trees,
+        "active_traces", (unsigned long long)active_traces,
+        "trees_unlinked", (unsigned long long)mgr->trees_unlinked,
+        "trace_code_bytes", (unsigned long long)mgr->trace_code_bytes,
+        "trace_code_bytes_peak", (unsigned long long)mgr->trace_code_bytes_peak,
+        "code_budget", (unsigned long long)mgr->code_budget,
+        "compile_ms", (double)mgr->compile_ns / 1e6,
+        "exits_to_copy", (unsigned long long)mgr->exits_to_copy,
+        "exits_linked", (unsigned long long)mgr->exits_linked,
+        "sides_installed", (unsigned long long)mgr->sides_installed,
+        "side_inlined", (unsigned long long)mgr->side_inlined,
+        "aborts", aborts,
+        "top_trees", top_list);
+}
+
 void
 _PyTrace_FiniInterpreter(PyInterpreterState *interp)
 {
     _PyTraceManager *mgr = interp->ceval.trace;
     if (mgr == NULL) {
         return;
+    }
+    if (mgr->dump_summary) {
+        dump_trace_summary(stderr, mgr);
+    }
+    if (mgr->perf_map && interp->config.perf_profiling != 1) {
+        PyUnstable_PerfMapState_Fini();
     }
     /* No thread runs code any more; a code that dies as a trace drops it
      * finds no manager */
@@ -955,6 +1388,7 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
         mgr->dead = trace->older;
         trace->free(trace);
     }
+    PyMem_RawFree(mgr->summary_retired);
     PyMem_RawFree(mgr->buckets);
     while (mgr->slabs != NULL) {
         _PyTraceSlab *slab = mgr->slabs;

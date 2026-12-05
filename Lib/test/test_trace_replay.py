@@ -113,7 +113,11 @@ CORPUS = [
     ("attribute_read", "20, Point(3)"),
     ("attribute_hold", "20, Point(object())"),
     ("adding", "20"),
-    ("overflowing", "20"),
+    # overflowing is refused on every recording, so it retries up to
+    # _PyTRACE_MAX_ABORTS (4) times with jittered backoff (attempt 4 starts on
+    # backedge 18..23 and closes by 24).  30 iterations guarantees all 4
+    # attempts close and blacklist regardless of startup rng state.
+    ("overflowing", "30"),
     ("calling_loop", "20"),
     ("building", "20"),
     ("last_item", "[object() for _ in range(20)]"),

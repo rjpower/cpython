@@ -121,7 +121,7 @@ takes_virtual(_PyTraceRef *args, int n)
 int
 _PyTraceVFrame_Escape(compiler *c, int op, _PyTraceRef *args, int n)
 {
-    if (!any_virtual(c)) {
+    if (!any_virtual(c) && !takes_virtual(args, n)) {
         return 0;
     }
     int r = _PyTrace_Ops[op].reentry;

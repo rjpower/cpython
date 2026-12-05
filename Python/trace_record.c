@@ -781,7 +781,8 @@ write_outputs(PyThreadState *tstate, const _PyTraceLog *log, const _PyTraceIR *i
 {
     PyInterpreterState *interp = tstate->interp;
     const wchar_t *dump = _Py_get_xoption(&interp->config.xoptions, L"trace_dump");
-    if (dump != NULL && wcscmp(dump, L"trace_dump=summary") != 0) {
+    if (dump != NULL && wcscmp(dump, L"trace_dump=summary") != 0 &&
+        _PyTrace_FilterMatches(log->ncodes > 0 ? log->codes[0].code : NULL)) {
         (void)_PyTrace_WriteLog(stderr, log);
         write_trace(log, ir, why, wcscmp(dump, L"trace_dump=full") == 0);
         fflush(stderr);

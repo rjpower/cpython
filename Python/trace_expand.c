@@ -410,7 +410,7 @@ _PyTraceExpand_OwnOf(compiler *c, int value, uint8_t rep, _PyTraceRef *keeper)
     if (_PyTRACE_TPLV_OWNED(v)) {
         return _PyTRACE_OWN_OWNED;
     }
-    *keeper = c->act.frame;
+    *keeper = _PyTraceState_RealFrame(c);
     return _PyTRACE_OWN_BORROWED;
 }
 
@@ -1042,6 +1042,9 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
                  * trace owns the home's count: it loads from the home, not
                  * from the callee's frame, whose retirement closes the
                  * callee's slots' owners */
+                if (is_vframe(c->act.frame) && _PyTraceVFrame_Materialize(c) < 0) {
+                    return -1;
+                }
                 int home = (int)IR_B(c->act.words[c->w.entry->word]);
                 _PyTraceRef instance = emit_node(
                     c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,

@@ -278,6 +278,7 @@ extern _PyTraceRef _PyTraceState_VirtualPush(compiler *c);
 extern int _PyTraceState_PushFunction(compiler *c, _PyTraceRef func);
 extern int _PyTraceState_Virtual(compiler *c, int d);
 extern _PyTraceRef _PyTraceState_LevelFrame(compiler *c, int d);
+extern _PyTraceRef _PyTraceState_RealFrame(compiler *c);
 extern PyCodeObject *_PyTraceState_LevelCode(compiler *c, int d);
 extern _PyTraceRef _PyTraceState_LevelFunction(compiler *c, int d);
 extern int _PyTraceState_MaterializeLevel(compiler *c, int d);

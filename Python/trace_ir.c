@@ -182,6 +182,12 @@ _PyTraceIR_Emit(_PyTraceIR *ir, const _PyTraceIns *proto, const _PyTraceRef *arg
         return _PyTRACE_NO_REF;
     }
     _PyTraceIns ins = *proto;
+    if (!ir->unchecked) {
+        assert(ins.keeper == _PyTRACE_NO_REF || ins.keeper < ir->nins);
+        for (int i = 0; i < ins.nargs; i++) {
+            assert(args[i] < ir->nins || (ins.op == _PyTRACE_OP_trace_Phi && i == 1));
+        }
+    }
     ins.args = ir->noperands;
     memcpy(&ir->operands[ir->noperands], args, proto->nargs * sizeof(_PyTraceRef));
     ir->noperands += proto->nargs;
@@ -486,6 +492,10 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
         if (fprintf(out, " : %s %s", kinds[kind % 6], owns[ins->own % 4]) < 0) {
             return -1;
         }
+        if (ins->keeper != _PyTRACE_NO_REF &&
+            fprintf(out, "(k=%%%u)", (unsigned)ins->keeper) < 0) {
+            return -1;
+        }
     }
     else if (ins->op == _PyTRACE_OP_trace_Phi) {
         static const char *const reps[] = {
@@ -494,6 +504,18 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
             [_PyTRACE_REP_I64] = "i64", [_PyTRACE_REP_PTR] = "ptr"};
         const char *rep = ins->rep < Py_ARRAY_LENGTH(reps) ? reps[ins->rep] : NULL;
         if (fprintf(out, " : %s", rep != NULL ? rep : "?") < 0) {
+            return -1;
+        }
+    }
+    else if (ins->own != _PyTRACE_OWN_NONE || ins->keeper != _PyTRACE_NO_REF) {
+        static const char *const own_tag[] = {"", "O", "B", "U"};
+        const char *tag = ins->own < Py_ARRAY_LENGTH(own_tag) ? own_tag[ins->own] : "?";
+        if (ins->keeper != _PyTRACE_NO_REF) {
+            if (fprintf(out, " :%s(k=%%%u)", tag, (unsigned)ins->keeper) < 0) {
+                return -1;
+            }
+        }
+        else if (fprintf(out, " :%s", tag) < 0) {
             return -1;
         }
     }

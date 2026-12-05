@@ -509,6 +509,40 @@ check_log(compiler *c)
     return 0;
 }
 
+int
+_PyTrace_FilterMatches(PyCodeObject *code)
+{
+    const char *filter = getenv("PYTHON_TRACE_FILTER");
+    if (filter == NULL || filter[0] == '\0') {
+        return 1;
+    }
+    if (code == NULL) {
+        return 0;
+    }
+    PyObject *exc = PyErr_GetRaisedException();
+    int matched = 0;
+    if (code->co_qualname != NULL && PyUnicode_Check(code->co_qualname)) {
+        const char *qname = PyUnicode_AsUTF8(code->co_qualname);
+        if (qname != NULL && strstr(qname, filter) != NULL) {
+            matched = 1;
+        }
+        else {
+            PyErr_Clear();
+        }
+    }
+    if (!matched && code->co_name != NULL && PyUnicode_Check(code->co_name)) {
+        const char *name = PyUnicode_AsUTF8(code->co_name);
+        if (name != NULL && strstr(name, filter) != NULL) {
+            matched = 1;
+        }
+        else {
+            PyErr_Clear();
+        }
+    }
+    PyErr_SetRaisedException(exc);
+    return matched;
+}
+
 /* The whole-trace passes on the emitted trace, then the verifier
  * (Python/trace_pass.c).  An assert build verifies after emission and
  * after each pass, so that a refusal names the emitter or the pass. */
@@ -518,7 +552,21 @@ optimize(_PyTraceIR **ir, char *why, size_t size)
     /* -X trace_dump=passes: the trace after emission and each pass */
     PyInterpreterState *interp = _PyInterpreterState_GET();
     const wchar_t *opt = _Py_get_xoption(&interp->config.xoptions, L"trace_dump");
-    FILE *dump = opt != NULL && wcscmp(opt, L"trace_dump=passes") == 0 ? stderr : NULL;
+    PyCodeObject *root = (*ir)->ncodes > 0 ? (PyCodeObject *)(*ir)->codes[0] : NULL;
+    FILE *dump = (opt != NULL && wcscmp(opt, L"trace_dump=passes") == 0 &&
+                  _PyTrace_FilterMatches(root)) ? stderr : NULL;
+    if (dump != NULL && root != NULL && root->co_qualname != NULL &&
+        PyUnicode_Check(root->co_qualname)) {
+        PyObject *exc = PyErr_GetRaisedException();
+        const char *qname = PyUnicode_AsUTF8(root->co_qualname);
+        if (qname != NULL) {
+            fprintf(dump, "=== trace passes: %s ===\n", qname);
+        }
+        else {
+            PyErr_Clear();
+        }
+        PyErr_SetRaisedException(exc);
+    }
     _PyTraceOptStats stats = (*ir)->opt;
     if (_PyTracePasses_Run(ir, _PyTraceOpt_Passes(), &stats, dump, why, size) < 0) {
         return -1;

@@ -763,6 +763,17 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
                             k, i, info->name, have, want);
             }
         }
+        if (ins->keeper != _PyTRACE_NO_REF) {
+            if (ins->keeper >= k) {
+                return fail(msg, size, "%%%u: keeper %%%u is not defined before it",
+                            k, (unsigned)ins->keeper);
+            }
+            if (fs->retired[ins->keeper]) {
+                return fail(msg, size, "%%%u: keeper of %s is the frame %%%u, which %%%u "
+                            "retired", k, info->name, ins->keeper,
+                            fs->retired[ins->keeper] - 1);
+            }
+        }
         if (info->ncases > 1 && (_PyTraceIR_Case(ins) < 0 ||
                                  _PyTraceIR_Case(ins) >= info->ncases)) {
             return fail(msg, size, "%%%u: %s has no case %lld", k, info->name,
@@ -1601,7 +1612,8 @@ check_pass_ins(pass_check *pc, uint32_t k)
             continue;
         }
         if (u.role == _PyTRACE_USE_KEEPER && u.value >= k) {
-            continue;
+            return fail(pc->msg, pc->size, "%%%u: keeper %%%u is not defined before it",
+                        k, (unsigned)u.value);
         }
         if (check_borrow(pc, u.value, k) < 0) {
             return -1;

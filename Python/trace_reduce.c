@@ -741,6 +741,9 @@ _PyTraceReduce_CalleeStart(compiler *c)
             _PyTraceVFrame_Derived(_PyTRACE_OP_frame_InitImage, 1)) {
             return 0;
         }
+        if (is_vframe(c->act.frame) && _PyTraceVFrame_Materialize(c) < 0) {
+            return -1;
+        }
         emit_node(c, _PyTraceB_frame_InitImage(c->act.frame), _PyTRACE_REP_NONE,
                   _PyTRACE_OWN_NONE, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
         return failed(c) ? -1 : 0;

@@ -960,6 +960,37 @@ class InlineTests(unittest.TestCase):
         """, "always")
         self.assertEqual(got, ["True False True"])
 
+    def test_borrowed_extern_in_virtual_frame(self):
+        # Borrowed-word externs (obj.AsciiChar via ASCII string indexing,
+        # obj.ClassmethodFunction via @classmethod) inside nested virtual
+        # inlined callees must never record a virtual-frame sentinel as their
+        # borrow keeper (regression test for _PyTraceExpand_OwnOf).
+        self.check("""
+            class Tag:
+                @classmethod
+                def pick(cls, s, idx):
+                    return s[idx]
+
+            def inner_char(s, idx):
+                return s[idx]
+
+            def outer_char(s, idx):
+                return inner_char(s, idx)
+
+            def loop(s, n):
+                hits = 0
+                m = len(s)
+                for i in range(n):
+                    c1 = outer_char(s, i % m)
+                    c2 = Tag.pick(s, i % m)
+                    if c1 == c2 and c1 == 'a':
+                        hits += 1
+                return hits
+
+            s = "abcdefga"
+            print(first(loop, s, 500), loop(s, 500))
+        """)
+
 
 class LogicalFrameTests(unittest.TestCase):
     """A trace records each activation it runs as a logical frame
@@ -1007,6 +1038,45 @@ class LogicalFrameTests(unittest.TestCase):
         # result waits in the caller's discard slot, past the locals, for
         # the call's completion
         self.assertGreaterEqual(init[4], nloop)
+
+    def test_trace_dump_passes_and_filter(self):
+        # -X trace_dump=passes prints pass headers with nins delta and
+        # ownership/keeper annotations, and PYTHON_TRACE_FILTER restricts
+        # dumping to matching function names.
+        script = textwrap.dedent("""
+            def inner_pick(s, i):
+                return s[i]
+
+            def vframe_ascii_target(s, n):
+                hits = 0
+                m = len(s)
+                for i in range(n):
+                    if inner_pick(s, i % m) == 'a':
+                        hits += 1
+                return hits
+
+            def unrelated_loop(n):
+                total = 0
+                for i in range(n):
+                    total += i
+                return total
+
+            unrelated_loop(300)
+            print(vframe_ascii_target("abcdabcd", 300))
+        """)
+        res = script_helper.assert_python_ok(
+            "-X", "trace_dump=passes", "-c", script,
+            PYTHON_JIT="always", PYTHON_TRACE="always",
+            PYTHON_TRACE_FILTER="vframe_ascii_target",
+            __isolated=False,
+        )
+        self.assertEqual(res.out.decode().strip(), "75")
+        err = res.err.decode()
+        self.assertIn("=== trace passes: vframe_ascii_target ===", err)
+        self.assertIn("=== after emission: nins ", err)
+        self.assertIn("=== after dce: nins ", err)
+        self.assertIn(":B(k=%", err)
+        self.assertNotIn("=== trace passes: unrelated_loop ===", err)
 
 
 if __name__ == "__main__":

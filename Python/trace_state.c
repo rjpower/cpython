@@ -711,6 +711,18 @@ _PyTraceState_LevelFrame(compiler *c, int d)
     return c->fs->lv[d].frame;
 }
 
+/* The innermost materialized (non-virtual) frame ref; level 0 is always real.
+ * Used as a borrow keeper so a virtual-frame sentinel never enters TraceIR. */
+_PyTraceRef
+_PyTraceState_RealFrame(compiler *c)
+{
+    int d = c->act.depth;
+    while (d > 0 && c->fs->lv[d].virt) {
+        d--;
+    }
+    return c->fs->lv[d].frame;
+}
+
 PyCodeObject *
 _PyTraceState_LevelCode(compiler *c, int d)
 {
@@ -1160,6 +1172,9 @@ _PyTraceState_EnterCallee(compiler *c, _PyTraceRef f, int dst, int complete)
         return refuse(c, "a virtual push without its function");
     }
     if (!virt) {
+        if (is_vframe(c->act.frame) && _PyTraceVFrame_Materialize(c) < 0) {
+            return -1;
+        }
         /* The publish rule (HT-R1): the caller waits at the call word, as
          * the arm's publication before its enter stores it; a virtual
          * callee's materialization stores it (Frame.instr_ptr is a link) */

@@ -561,8 +561,9 @@ _PyTraceExpand_Op(compiler *c, const _PyTraceTplOp *op)
             }
             _PyTraceRef keeper;
             uint8_t own = _PyTraceExpand_OwnOf(c, op->dst, rep, &keeper);
-            if (op->op == _PyTRACE_OP_obj_LoadField && rep == _PyTRACE_REP_WORD) {
-                keeper = n ? args[0] : c->act.frame;
+            if (own == _PyTRACE_OWN_BORROWED && op->op == _PyTRACE_OP_obj_LoadField &&
+                rep == _PyTRACE_REP_WORD) {
+                keeper = n ? args[0] : _PyTraceState_RealFrame(c);
             }
             uint16_t snap = _PyTRACE_NO_SNAP;
             if (info->ncases > 1 && !is_field_op(op->op)) {

@@ -267,45 +267,8 @@ write_location_entry_start(uint8_t *ptr, int code, int length)
  * exponential backoff is used to reduce the number of specialization failures.
  * See pycore_backoff.h for more details.
  * On a specialization failure, the backoff counter is restarted.
+ * The adaptive_counter_*() helpers live in Include/internal/pycore_feedback.h.
  */
-
-// A value of 1 means that we attempt to specialize the *second* time each
-// instruction is executed. Executing twice is a much better indicator of
-// "hotness" than executing once, but additional warmup delays only prevent
-// specialization. Most types stabilize by the second execution, too:
-#define ADAPTIVE_WARMUP_VALUE 1
-#define ADAPTIVE_WARMUP_BACKOFF 1
-
-// A value of 52 means that we attempt to re-specialize after 53 misses (a prime
-// number, useful for avoiding artifacts if every nth value is a different type
-// or something). Setting the backoff to 0 means that the counter is reset to
-// the same state as a warming-up instruction (value == 1, backoff == 1) after
-// deoptimization. This isn't strictly necessary, but it is bit easier to reason
-// about when thinking about the opcode transitions as a state machine:
-#define ADAPTIVE_COOLDOWN_VALUE 52
-#define ADAPTIVE_COOLDOWN_BACKOFF 0
-
-static inline _Py_BackoffCounter
-adaptive_counter_bits(uint16_t value, uint16_t backoff) {
-    return make_backoff_counter(value, backoff);
-}
-
-static inline _Py_BackoffCounter
-adaptive_counter_warmup(void) {
-    return adaptive_counter_bits(ADAPTIVE_WARMUP_VALUE,
-                                 ADAPTIVE_WARMUP_BACKOFF);
-}
-
-static inline _Py_BackoffCounter
-adaptive_counter_cooldown(void) {
-    return adaptive_counter_bits(ADAPTIVE_COOLDOWN_VALUE,
-                                 ADAPTIVE_COOLDOWN_BACKOFF);
-}
-
-static inline _Py_BackoffCounter
-adaptive_counter_backoff(_Py_BackoffCounter counter) {
-    return restart_backoff_counter(counter);
-}
 
 /* Specialization Extensions */
 

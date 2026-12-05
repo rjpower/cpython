@@ -401,6 +401,103 @@ class TraceObservabilityTests(unittest.TestCase):
                 got = run_eval(code, *args, jit="always", trace="always", extra_env=env)
                 self.assertEqual(got, (True, True, True, True, True, True))
 
+    def test_unlink_causes_tracked_separately(self):
+        # Unlink accounting distinguishes root_observed from inlined_observed,
+        # and reports per-cause counts in both trace_summary()["unlinks"] and
+        # -X trace_dump=summary.
+        got = run_eval("""
+            import sys, _testinternalcapi as t
+
+            def leaf(x):
+                return x + 1
+
+            def root_only(n):
+                s = 0
+                for i in range(n):
+                    s += i
+                return s
+
+            def caller_inlines(n):
+                s = 0
+                for i in range(n):
+                    s += leaf(i)
+                return s
+
+            assert root_only(100) == 4950
+            assert caller_inlines(100) == 5050
+            before = dict(t.trace_summary()["unlinks"])
+
+            # Observing root_only directly records root_observed.
+            sys.monitoring.use_tool_id(4, "unlink_cause_test")
+            try:
+                sys.monitoring.register_callback(
+                    4, sys.monitoring.events.PY_START, lambda code, off: None)
+                sys.monitoring.set_local_events(
+                    4, root_only.__code__, sys.monitoring.events.PY_START)
+                after_root = dict(t.trace_summary()["unlinks"])
+
+                # Observing inlined leaf records inlined_observed for caller_inlines.
+                sys.monitoring.set_local_events(
+                    4, leaf.__code__, sys.monitoring.events.PY_START)
+                after_inlined = dict(t.trace_summary()["unlinks"])
+            finally:
+                sys.monitoring.free_tool_id(4)
+
+            print((before, after_root, after_inlined))
+        """, jit="always", trace="always")
+        before, after_root, after_inlined = got
+        self.assertGreater(
+            after_root.get("root_observed", 0),
+            before.get("root_observed", 0))
+        self.assertEqual(
+            after_root.get("inlined_observed", 0),
+            before.get("inlined_observed", 0))
+        self.assertGreater(
+            after_inlined.get("inlined_observed", 0),
+            after_root.get("inlined_observed", 0))
+
+    def test_side_exit_explicit_states(self):
+        # trace_side_info exposes explicit _PyTraceSideState names covering
+        # linked, blacklisted, and ineligible exits (never overloaded 0).
+        got = run_eval("""
+            import _testinternalcapi as t
+
+            def branching(n, cut):
+                low = high = 0
+                for i in range(n):
+                    if i < cut:
+                        low += 1
+                    else:
+                        high += 2
+                return low, high
+
+            for _ in range(100):
+                assert branching(50, 25) == (25, 50)
+
+            trees = [t.trace_side_info(branching.__code__, e[0])
+                     for e in t.trace_entries(branching.__code__)]
+            trees = [tr for tr in trees if tr]
+            tree = max(trees, key=len)
+            root_states = {x["side_state"] for x in tree[0]["exits"]}
+            all_states = {x["side_state"] for tr in tree for x in tr["exits"]}
+            # Every linked exit has side_state == "linked", and every blacklisted
+            # exit has aborts >= 4 and side_count == 0.
+            linked_ok = all((x["side_state"] == "linked") == x["linked"]
+                            for tr in tree for x in tr["exits"])
+            bl_ok = all(x["side_count"] == 0 and x["aborts"] >= 4
+                        for tr in tree for x in tr["exits"]
+                        if x["side_state"] == "blacklisted")
+            print((linked_ok, bl_ok, "linked" in root_states,
+                   "blacklisted" in root_states, sorted(all_states)))
+        """, jit="always", trace="always")
+        linked_ok, bl_ok, has_linked, has_blacklisted, all_states = got
+        self.assertTrue(linked_ok)
+        self.assertTrue(bl_ok)
+        self.assertTrue(has_linked)
+        self.assertTrue(has_blacklisted)
+        self.assertTrue(set(all_states).issubset(
+            {"ineligible", "counting", "recording", "linked", "blacklisted", "unlinked"}))
+
 
 if __name__ == "__main__":
     unittest.main()

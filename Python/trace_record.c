@@ -327,11 +327,11 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
         f->type_version = FT_ATOMIC_LOAD_UINT32_RELAXED(type->tp_version_tag);
         /* The facts of the type at that version: the rows that decide them
          * (lib/facts.rop), run on the operand */
-        uint64_t word = v.bits;
+        uint64_t bits = v.bits;
         for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
             const _PyTraceFactInfo *info = &_PyTrace_Facts[b];
             _PyTraceRet ret;
-            if (info->versioned && _PyTraceFold_CallRow(info->decider, &word, &ret) == 0 &&
+            if (info->versioned && _PyTraceFold_CallRow(info->decider, &bits, &ret) == 0 &&
                 (ret.payload & 1)) {
                 f->versioned |= UINT32_C(1) << b;
             }
@@ -415,13 +415,11 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
             recursive = 1;
         }
     }
-    int on = tstate->interp->ceval.trace->mode == _PyTRACE_ON;
-    /* The manager marked the callee: it dominated an over-long log, so in
-     * the default mode its calls stay opaque.  The test modes record it
-     * again; run residually, its loops would run in the observing
-     * evaluator and never enter their own traces */
+    /* Policy decides whether a callee marked residual stays opaque and
+     * whether non-inlinable callees are skipped during recording. */
     _PyCodeExec *exec = _PyCode_GetExec(callee);
-    int marked = on && exec != NULL && (exec->trace_flags & _PyTRACE_F_RESIDUAL);
+    int marked = _PyTracePolicy_CalleeMarkedResidual(tstate->interp, exec);
+    int keep_opaque = _PyTracePolicy_KeepOpaqueUninlinable(tstate->interp);
     /* A generic call word enters the callee that its classification found
      * (_PyTrace_ClassifyLogged): the log then holds the word as the exact
      * arm's, with the entry that describes the callee, and the callee is
@@ -431,10 +429,7 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
                  rec->log.ncallees < _PyTrace_MAX_CALLEES;
     /* A call that the log compiler inlines: one level entered from a word
      * whose arm declares `inlines`, or a generic word with a callee record,
-     * within the depth, not recursive, not marked.  The default mode keeps
-     * every other call opaque: the callee's words are not logged, and the
-     * trace runs the call as a residual one (§6.6).  The test modes record
-     * every call and the log compiler skips the callee's entries. */
+     * within the depth, not recursive, not marked. */
     int inlinable = levels == 1 && rec->log.nentries > 0 &&
                     (logged || _PyRop_Arms[rec->log.entries[rec->log.nentries - 1].arm -
                                            ROP_FIRST_HANDLER].inlines) &&
@@ -442,7 +437,7 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
     /* A callee whose code the table has no room for is opaque too, and
      * its entry names no code */
     int k = code_index(&rec->log, callee, frame_func_version(frame));
-    if (k < 0 || recursive || d + levels > _PyTrace_MAX_DEPTH || (on && !inlinable)) {
+    if (k < 0 || recursive || d + levels > _PyTrace_MAX_DEPTH || (keep_opaque && !inlinable)) {
         rec->residual = 1;
         rec->residual_code = k < 0 ? _PyTrace_NO_CODE : (uint8_t)k;
         *code = -1;
@@ -845,8 +840,8 @@ report_side_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTra
     }
     _PyCompiledTrace *side = _PyTrace_Compile(ir, log->codes[0].code, log->entries[0].word);
     if (side == NULL) {
-        PyErr_Clear();
-        _PyTrace_SideAbort(interp, parent, log->side_exit, _PyTrace_ABORT_BACKEND);
+        _PyTrace_SideAbort(interp, parent, log->side_exit,
+                           _PyTracePolicy_ClassifyCompileError());
         return;
     }
     _PyTrace_SideInstall(interp, parent, log->side_exit, side);
@@ -882,12 +877,10 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyTraceIR 
         }
         _PyCompiledTrace *trace = _PyTrace_Compile(ir, log->codes[0].code, log->header);
         if (trace == NULL) {
-            /* An op the backend does not lower, or no code memory: the
-             * caller restores the exception it had */
-            int too_large = PyErr_ExceptionMatches(PyExc_OverflowError);
-            PyErr_Clear();
+            /* An op the backend does not lower, frame overflow, or no code
+             * memory: the caller restores the exception it had */
             _PyTrace_Abort(interp, entry,
-                           too_large ? _PyTrace_ABORT_FRAME : _PyTrace_ABORT_BACKEND, NULL);
+                           _PyTracePolicy_ClassifyCompileError(), NULL);
             return;
         }
         _PyTrace_Install(interp, entry, &trace->base);

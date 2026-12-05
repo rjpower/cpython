@@ -1,0 +1,589 @@
+/* Single-owner trace JIT policy (Include/internal/pycore_trace.h):
+ * mode/threshold initialization and test configuration, root & side admission,
+ * global and per-tree code-byte budgets, cold-tree eviction, exit-state
+ * arming and heat gating, unified root/side abort classification and backoff,
+ * thrash retirement, residual-callee policy, and unlink-cause accounting.
+ *
+ * All other trace_* modules are pure executors that delegate policy decisions
+ * to this module. */
+
+#include "Python.h"
+#include "trace_manager_internal.h"
+#include "pycore_jit.h"             // _PyJIT_OFF
+#include "pycore_jit_log.h"         // _PyJitLog_ChannelOn()
+
+#ifdef _PY_JIT_SUPPORTED
+
+/* ---- Names for diagnostics & telemetry -------------------------------- */
+
+static const char *const unlink_names[_PyTRACE_UNLINK_COUNT] = {
+    [_PyTRACE_UNLINK_ROOT_DEAD]        = "root_dead",
+    [_PyTRACE_UNLINK_INLINED_OBSERVED] = "inlined_observed",
+    [_PyTRACE_UNLINK_SUPERSEDED]       = "superseded",
+    [_PyTRACE_UNLINK_EXITS]            = "exits",
+    [_PyTRACE_UNLINK_HOOKED]           = "hooked",
+    [_PyTRACE_UNLINK_EVICT]            = "evict",
+    [_PyTRACE_UNLINK_ROOT_OBSERVED]    = "root_observed",
+};
+
+static const char *const side_state_names[_PyTRACE_SIDE_STATE_COUNT] = {
+    [_PyTRACE_SIDE_INELIGIBLE]  = "ineligible",
+    [_PyTRACE_SIDE_COUNTING]    = "counting",
+    [_PyTRACE_SIDE_RECORDING]   = "recording",
+    [_PyTRACE_SIDE_LINKED]      = "linked",
+    [_PyTRACE_SIDE_BLACKLISTED] = "blacklisted",
+    [_PyTRACE_SIDE_UNLINKED]    = "unlinked",
+};
+
+const char *
+_PyTrace_UnlinkName(int cause)
+{
+    if (cause < 0 || cause >= _PyTRACE_UNLINK_COUNT) {
+        return "?";
+    }
+    return unlink_names[cause];
+}
+
+const char *
+_PyTrace_SideStateName(int state)
+{
+    if (state < 0 || state >= _PyTRACE_SIDE_STATE_COUNT) {
+        return "?";
+    }
+    return side_state_names[state];
+}
+
+/* ---- Initialization, configuration & mode predicates ------------------ */
+
+void
+_PyTracePolicy_Init(_PyTraceManager *mgr, const _PyJitConfig *cfg)
+{
+    _PyTraceMode mode = (cfg->jit == _PyJIT_OFF)
+                        ? _PyTRACE_OFF : (_PyTraceMode)cfg->trace_mode;
+    mgr->mode = mode;
+    mgr->t_loop = mode >= _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_LOOP;
+    mgr->t_side = mode >= _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_SIDE;
+    mgr->use_heat_gate = (mode == _PyTRACE_ON) ? 1 : 0;
+    mgr->use_depth_scale = (mode == _PyTRACE_ON) ? 1 : 0;
+    mgr->rng = 0x9E3779B9u;
+    mgr->perf_map = cfg->perf_map;
+    mgr->code_budget = cfg->trace_code_budget;
+    mgr->code_budget_explicit = cfg->trace_code_budget_explicit;
+}
+
+void
+_PyTracePolicy_Configure(_PyTraceManager *mgr, int32_t t_loop, int32_t t_side)
+{
+    if (mgr == NULL) {
+        return;
+    }
+    if (t_loop >= 0) {
+        mgr->t_loop = t_loop;
+    }
+    if (t_side >= 0) {
+        mgr->t_side = t_side;
+        /* Explicit threshold override disables default-mode heat ratio gating
+         * and depth/peel threshold scaling so the configured count applies
+         * directly. */
+        mgr->use_heat_gate = 0;
+        mgr->use_depth_scale = 0;
+    }
+}
+
+int
+_PyTracePolicy_IsEnabled(const _PyTraceManager *mgr)
+{
+    return mgr != NULL && mgr->mode != _PyTRACE_OFF;
+}
+
+uint16_t
+_PyTracePolicy_MaxSides(const _PyTraceManager *mgr)
+{
+    return mgr->mode == _PyTRACE_ON
+           ? _PyTRACE_MAX_SIDES : _PyTRACE_TEST_MAX_SIDES;
+}
+
+uint8_t
+_PyTracePolicy_MaxSideDepth(const _PyTraceManager *mgr)
+{
+    return mgr->mode == _PyTRACE_ON
+           ? _PyTRACE_MAX_SIDE_DEPTH : _PyTRACE_TEST_MAX_SIDE_DEPTH;
+}
+
+/* ---- Recorder & reducer inlining/residual policies -------------------- */
+
+/* A callee that dominated an over-long log stays opaque in default mode; test
+ * modes record it again so its own loops can still be exercised. */
+int
+_PyTracePolicy_CalleeMarkedResidual(PyInterpreterState *interp,
+                                    const _PyCodeExec *exec)
+{
+    const _PyTraceManager *mgr = interp->ceval.trace;
+    return mgr != NULL && mgr->mode == _PyTRACE_ON &&
+           exec != NULL && (exec->trace_flags & _PyTRACE_F_RESIDUAL) != 0;
+}
+
+/* Default mode keeps non-inlinable callees opaque during recording rather than
+ * recording and skipping their entries in the reducer. */
+int
+_PyTracePolicy_KeepOpaqueUninlinable(PyInterpreterState *interp)
+{
+    const _PyTraceManager *mgr = interp->ceval.trace;
+    return mgr != NULL && mgr->mode == _PyTRACE_ON;
+}
+
+/* Default mode refuses loops that require retrying an inlined callee as a
+ * residual Python call; test modes retry with the call marked residual. */
+int
+_PyTracePolicy_AllowResidualRetry(PyInterpreterState *interp)
+{
+    const _PyTraceManager *mgr = interp->ceval.trace;
+    return mgr == NULL || mgr->mode != _PyTRACE_ON;
+}
+
+/* When a code object is re-specialised and publishes a new method-JIT unit, a
+ * backedge blacklisted only by the return-abort streak is re-enabled because
+ * its calls and returns may now differ. */
+void
+_PyTracePolicy_OnUnitRepublished(_PyTraceEntry *entry)
+{
+    if (entry->state == _PyTRACE_BLACKLISTED &&
+        entry->return_aborts >= _PyTRACE_MAX_RETURN_ABORTS &&
+        entry->aborts < _PyTRACE_MAX_ABORTS) {
+        entry->state = _PyTRACE_COUNTING;
+        entry->return_aborts = 0;
+        entry->aborts = 0;
+    }
+}
+
+/* ---- Unified abort classification, rules & backoff -------------------- */
+
+typedef struct {
+    uint8_t at_first;       // first abort blacklists in _PyTRACE_ON
+    uint8_t streak;         // consecutive aborts that blacklist in _PyTRACE_ON (0: none)
+} abort_rule;
+
+/* Per-cause abort policy table shared by root loops and side exits in default
+ * mode.  Every abort counts toward _PyTRACE_MAX_ABORTS; a cause may also
+ * blacklist at the first occurrence (generators) or after a short consecutive
+ * streak (returns, which any other cause or a compile resets). */
+static const abort_rule abort_rules[_PyTrace_STATUS_COUNT] = {
+    [_PyTrace_ABORT_GENERATOR] = {.at_first = 1},
+    [_PyTrace_ABORT_RETURN]    = {.streak = _PyTRACE_MAX_RETURN_ABORTS},
+};
+
+/* Doubling warm-up backoff (used for retired/evicted roots and side aborts). */
+int32_t
+_PyTracePolicy_Backoff(int32_t threshold)
+{
+    return threshold > INT32_MAX / 4 ? INT32_MAX / 2 : 2 * threshold;
+}
+
+/* Randomized abort backoff for roots: doubled plus up to half the old
+ * threshold via a deterministic per-interpreter xorshift. */
+static int32_t
+penalised(_PyTraceManager *mgr, int32_t threshold)
+{
+    uint32_t x = mgr->rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    mgr->rng = x;
+    int64_t t = 2 * (int64_t)threshold +
+                (int64_t)(x % ((uint32_t)threshold / 2 + 1));
+    return t > INT32_MAX / 2 ? INT32_MAX / 2 : (int32_t)t;
+}
+
+/* Classify a backend _PyTrace_Compile() failure (clears the current error). */
+_PyTraceStatus
+_PyTracePolicy_ClassifyCompileError(void)
+{
+    int too_large = PyErr_ExceptionMatches(PyExc_OverflowError);
+    PyErr_Clear();
+    return too_large ? _PyTrace_ABORT_FRAME : _PyTrace_ABORT_BACKEND;
+}
+
+/* Apply abort_rules to a root entry or side exit.  Returns 1 if blacklisted. */
+static int
+apply_abort_rule(const _PyTraceManager *mgr, _PyTraceStatus cause,
+                 uint8_t *aborts, uint8_t *return_aborts)
+{
+    int on = mgr->mode == _PyTRACE_ON;
+    const abort_rule *rule = &abort_rules[cause];
+    *aborts = (uint8_t)(*aborts + (on && rule->at_first ? _PyTRACE_MAX_ABORTS : 1));
+    *return_aborts = rule->streak ? (uint8_t)(*return_aborts + 1) : 0;
+    return *aborts >= _PyTRACE_MAX_ABORTS ||
+           (on && rule->streak && *return_aborts >= rule->streak);
+}
+
+void
+_PyTracePolicy_OnRootAbort(_PyTraceManager *mgr, _PyTraceEntry *entry,
+                           _PyTraceStatus cause, _PyCodeExec *residual)
+{
+    assert(entry->trace == NULL);
+    assert(cause > _PyTrace_CLOSED && cause < _PyTrace_STATUS_COUNT);
+    mgr->aborts[cause]++;
+    if (residual != NULL) {
+        residual->trace_flags |= _PyTRACE_F_RESIDUAL;
+    }
+    if (apply_abort_rule(mgr, cause, &entry->aborts, &entry->return_aborts)) {
+        entry->state = _PyTRACE_BLACKLISTED;
+    }
+    else {
+        entry->threshold = penalised(mgr, entry->threshold);
+        entry->state = _PyTRACE_COUNTING;
+    }
+    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+}
+
+void
+_PyTracePolicy_OnSideAbort(_PyTraceManager *mgr, _PyTraceExitInfo *info,
+                           _PyTraceStatus cause)
+{
+    assert(cause > _PyTrace_CLOSED && cause < _PyTrace_STATUS_COUNT);
+    mgr->aborts[cause]++;
+    if (apply_abort_rule(mgr, cause, &info->side_aborts,
+                         &info->side_return_aborts)) {
+        info->side_state = _PyTRACE_SIDE_BLACKLISTED;
+        info->side_count = 0;
+        return;
+    }
+    /* Deterministic doubling so side recordings do not perturb the root
+     * backoff xorshift sequence. */
+    info->side_threshold = _PyTracePolicy_Backoff(info->side_threshold);
+    info->side_state = _PyTRACE_SIDE_COUNTING;
+    info->side_count = info->side_threshold;
+}
+
+/* ---- Unified global & per-tree code-byte budgets and eviction --------- */
+
+static inline int
+global_budget_enforced(const _PyTraceManager *mgr)
+{
+    return mgr->mode == _PyTRACE_ON || mgr->code_budget_explicit;
+}
+
+/* Canonical global code-budget predicate:
+ * - pending_bytes == 1 (pre-admission): true when code_budget == 0 or
+ *   trace_code_bytes >= code_budget.
+ * - pending_bytes == 0 (post-install): true when code_budget == 0 or
+ *   trace_code_bytes > code_budget.
+ * - pending_bytes == N: true when trace_code_bytes + N > code_budget. */
+int
+_PyTracePolicy_GlobalBudgetFull(const _PyTraceManager *mgr, size_t pending_bytes)
+{
+    if (!global_budget_enforced(mgr)) {
+        return 0;
+    }
+    if (mgr->code_budget == 0) {
+        return 1;
+    }
+    if (pending_bytes > mgr->code_budget) {
+        return 1;
+    }
+    return mgr->trace_code_bytes > mgr->code_budget - pending_bytes;
+}
+
+/* Canonical per-tree code-budget predicate (checked in both SideHot and
+ * SideInstall). */
+int
+_PyTracePolicy_TreeBudgetFull(const _PyTraceManager *mgr, const _PyTrace *root,
+                              size_t pending_bytes)
+{
+    if (mgr->mode != _PyTRACE_ON) {
+        return 0;
+    }
+    if (pending_bytes > _PyTRACE_TREE_CODE_BUDGET) {
+        return 1;
+    }
+    return root->tree_code_bytes > _PyTRACE_TREE_CODE_BUDGET - pending_bytes;
+}
+
+#define MAX_EVICT_PER_CALL 2
+
+/* Evict the coldest active root tree (excluding exclude_root) to make room
+ * under mgr->code_budget.  Scores each tree by recent activity per KiB of
+ * code while avoiding trees compiled/active in the immediate burst unless no
+ * colder tree exists.  Evicted entries are re-armed with a backed-off
+ * threshold (never blacklisted) so they can recompile if they turn hot again. */
+static int
+evict_coldest_tree(PyInterpreterState *interp, _PyTraceManager *mgr,
+                   const _PyTrace *exclude_root, uint64_t now_epoch)
+{
+    _PyTrace *best = NULL;
+    int best_burst = 1;
+    uint64_t best_rate = UINT64_MAX;
+    size_t best_bytes = 0;
+    uint64_t best_epoch = UINT64_MAX;
+
+    _PyListNode *node;
+    _Py_LIST_FOR_EACH(node, &mgr->active_roots) {
+        _PyTrace *t = _Py_LIST_ENTRY(node, _PyTrace, active_node);
+        if (t == exclude_root || t->owner == NULL) {
+            continue;
+        }
+        uint64_t now_iters = _PyTrace_TreeCompletedIterations(t);
+        uint64_t now_exits = _PyTrace_TreeLinkedExits(t);
+        uint64_t d_iters = now_iters >= t->last_iters ? now_iters - t->last_iters : 0;
+        uint64_t d_exits = now_exits >= t->last_exits ? now_exits - t->last_exits : 0;
+        uint64_t delta = d_iters + d_exits;
+
+        size_t bytes = t->tree_code_bytes > 0 ? t->tree_code_bytes : 1;
+        uint64_t rate = delta <= (UINT64_MAX / 1024u)
+                        ? (delta * 1024u) / bytes
+                        : delta / (bytes / 1024u + 1u);
+        uint64_t epoch = t->evict_epoch;
+        int in_burst = (now_epoch - epoch) <= 1;
+
+        int better = 0;
+        if (best == NULL) {
+            better = 1;
+        }
+        else if (in_burst != best_burst) {
+            better = !in_burst;
+        }
+        else if (rate != best_rate) {
+            better = rate < best_rate;
+        }
+        else if (bytes != best_bytes) {
+            better = bytes > best_bytes;
+        }
+        else {
+            better = epoch < best_epoch;
+        }
+        if (better) {
+            best = t;
+            best_burst = in_burst;
+            best_rate = rate;
+            best_bytes = bytes;
+            best_epoch = epoch;
+        }
+    }
+    if (best == NULL) {
+        return 0;
+    }
+    _PyTraceEntry *entry = best->owner;
+    _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EVICT);
+    entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    mgr->trees_evicted++;
+    _PyTrace_DrainDead(interp);
+    return 1;
+}
+
+static int
+evict_for_budget(PyInterpreterState *interp, _PyTraceManager *mgr,
+                 const _PyTrace *exclude_root, size_t pending_bytes)
+{
+    if (mgr->code_budget == 0) {
+        return 0;
+    }
+    uint64_t now_epoch = ++mgr->evict_epoch;
+    int evicted = 0;
+    for (int attempt = 0;
+         attempt < MAX_EVICT_PER_CALL &&
+         _PyTracePolicy_GlobalBudgetFull(mgr, pending_bytes);
+         attempt++)
+    {
+        if (!evict_coldest_tree(interp, mgr, exclude_root, now_epoch)) {
+            break;
+        }
+        evicted++;
+    }
+    if (evicted > 0) {
+        _PyListNode *node;
+        _Py_LIST_FOR_EACH(node, &mgr->active_roots) {
+            _PyTrace *t = _Py_LIST_ENTRY(node, _PyTrace, active_node);
+            uint64_t now_iters = _PyTrace_TreeCompletedIterations(t);
+            uint64_t now_exits = _PyTrace_TreeLinkedExits(t);
+            uint64_t d_iters = now_iters >= t->last_iters ? now_iters - t->last_iters : 0;
+            uint64_t d_exits = now_exits >= t->last_exits ? now_exits - t->last_exits : 0;
+            t->last_iters = now_iters;
+            t->last_exits = now_exits;
+            if (d_iters + d_exits > 0) {
+                t->evict_epoch = now_epoch;
+            }
+        }
+    }
+    return !_PyTracePolicy_GlobalBudgetFull(mgr, pending_bytes);
+}
+
+int
+_PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
+                            _PyTraceEntry *entry)
+{
+    if (!_PyTracePolicy_GlobalBudgetFull(mgr, 1)) {
+        return 1;
+    }
+    if (evict_for_budget(interp, mgr, NULL, 1)) {
+        return 1;
+    }
+    if (mgr->code_budget == 0) {
+        _PyTrace_Arm(entry, INT32_MAX);
+    }
+    else {
+        entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    }
+    return 0;
+}
+
+void
+_PyTracePolicy_OnPostInstallBudget(PyInterpreterState *interp,
+                                   _PyTraceManager *mgr,
+                                   const _PyTrace *exclude_root)
+{
+    if (_PyTracePolicy_GlobalBudgetFull(mgr, 0)) {
+        (void)evict_for_budget(interp, mgr, exclude_root, 0);
+    }
+}
+
+/* ---- Side-exit arming, heat gating & admission ------------------------ */
+
+/* Arm the exits of trace, a new node of a tree, for side recordings: mark
+ * raise, complete, continuation, end, max-depth, disabled-side, or
+ * default-mode peeled loop-header exits INELIGIBLE; arm all others COUNTING. */
+void
+_PyTracePolicy_ArmExits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
+{
+    int32_t t_side = _PyTracePolicy_IsEnabled(mgr) ? mgr->t_side : 0;
+    if (mgr->use_depth_scale && t_side > 0 && trace->base.depth > 0) {
+        int mult = 1 + (trace->base.depth > 4 ? 4 : trace->base.depth);
+        t_side = t_side <= (INT32_MAX / mult) ? (t_side * mult) : INT32_MAX;
+    }
+    uint8_t max_depth = _PyTracePolicy_MaxSideDepth(mgr);
+    for (uint32_t e = 0; e < trace->nexits; e++) {
+        _PyTraceExitInfo *info = &trace->exits[e];
+        int32_t thresh = t_side;
+        if (mgr->use_depth_scale && thresh > 0 && info->peeled_dup) {
+            thresh = thresh <= (INT32_MAX / 2) ? thresh * 2 : INT32_MAX;
+        }
+        info->side_threshold = thresh;
+        info->side_return_aborts = 0;
+        int ineligible = thresh <= 0 ||
+                         info->kind == _PyTRACE_SNAP_RAISE ||
+                         info->kind == _PyTRACE_SNAP_COMPLETE ||
+                         info->kind == _PyTRACE_SNAP_CONT ||
+                         info->end ||
+                         trace->base.depth >= max_depth ||
+                         (mgr->mode == _PyTRACE_ON && info->peeled_dup &&
+                          info->word == trace->anchor);
+        if (ineligible) {
+            info->side_state = _PyTRACE_SIDE_INELIGIBLE;
+            info->side_count = 0;
+        }
+        else {
+            info->side_state = _PyTRACE_SIDE_COUNTING;
+            info->side_count = thresh;
+        }
+    }
+}
+
+int
+_PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
+                                _PyCompiledTrace *trace, uint32_t exit)
+{
+    _PyTraceExitInfo *info = &trace->exits[exit];
+    _PyTrace *root = trace->base.tree;
+    if (root == NULL) {
+        info->side_state = _PyTRACE_SIDE_UNLINKED;
+        info->side_count = 0;
+        return 0;
+    }
+    if (!_PyTracePolicy_IsEnabled(mgr) ||
+        root->nsides >= _PyTracePolicy_MaxSides(mgr) ||
+        _PyTracePolicy_TreeBudgetFull(mgr, root, 1) ||
+        (_PyTracePolicy_GlobalBudgetFull(mgr, 1) && mgr->code_budget == 0)) {
+        info->side_state = _PyTRACE_SIDE_INELIGIBLE;
+        info->side_count = 0;
+        return 0;
+    }
+    /* When heat gating is enabled, require at least a 0.25% exit rate (2% for
+     * peeled-prefix duplicates) relative to the tree's completed iterations
+     * and progressively more hits as the tree grows. */
+    if (mgr->use_heat_gate) {
+        uint64_t iters = _PyTrace_TreeCompletedIterations(root);
+        uint64_t need = (uint64_t)info->side_threshold *
+                        (1u + (uint64_t)(root->nsides / 4));
+        uint64_t ratio_mul = info->peeled_dup ? 50u : 400u;
+        if (info->count < need || (iters > 0 && info->count * ratio_mul < iters)) {
+            info->side_state = _PyTRACE_SIDE_COUNTING;
+            info->side_count = info->side_threshold;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int
+_PyTracePolicy_CheckSideGlobalBudget(PyInterpreterState *interp,
+                                     _PyTraceManager *mgr,
+                                     const _PyTrace *root,
+                                     _PyTraceExitInfo *info)
+{
+    if (!_PyTracePolicy_GlobalBudgetFull(mgr, 1)) {
+        return 1;
+    }
+    if (evict_for_budget(interp, mgr, root, 1)) {
+        return 1;
+    }
+    info->side_threshold = _PyTracePolicy_Backoff(info->side_threshold);
+    info->side_state = _PyTRACE_SIDE_COUNTING;
+    info->side_count = info->side_threshold;
+    return 0;
+}
+
+int
+_PyTracePolicy_CanInstallSide(const _PyTraceManager *mgr, const _PyTrace *root,
+                              size_t side_bytes)
+{
+    return root->nsides < _PyTracePolicy_MaxSides(mgr) &&
+           !_PyTracePolicy_TreeBudgetFull(mgr, root, side_bytes);
+}
+
+/* ---- Thrash retirement & unlink accounting ---------------------------- */
+
+int
+_PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
+{
+    _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
+    mgr->exits_to_copy++;
+    if (mgr->mode != _PyTRACE_ON || trace->base.tree == NULL) {
+        return 0;
+    }
+    _PyCompiledTrace *root = (_PyCompiledTrace *)trace->base.tree;
+    if (++root->window_exits < _PyTRACE_THRASH_WINDOW) {
+        return 0;
+    }
+    root->window_exits = 0;
+    if (root->iterations == NULL) {
+        return 0;
+    }
+    uint64_t now = _PyTrace_TreeCompletedIterations(&root->base);
+    uint64_t iterations = now - root->seen_iters;
+    root->seen_iters = now;
+    if (iterations >= _PyTRACE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW) {
+        return 0;
+    }
+    _PyTraceEntry *entry = root->base.owner;
+    mgr->aborts[_PyTrace_ABORT_THRASH]++;
+    _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EXITS);
+    if (++entry->retired >= _PyTRACE_MAX_RETIREMENTS) {
+        entry->state = _PyTRACE_BLACKLISTED;
+    }
+    else {
+        entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
+    }
+    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+    return 1;
+}
+
+void
+_PyTracePolicy_RecordUnlink(_PyTraceManager *mgr, _PyTraceUnlink cause)
+{
+    assert((unsigned)cause < _PyTRACE_UNLINK_COUNT);
+    mgr->trees_unlinked++;
+    mgr->unlinks_by_cause[cause]++;
+}
+
+#endif  /* _PY_JIT_SUPPORTED */

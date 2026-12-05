@@ -130,6 +130,9 @@ typedef struct _PyJitUnit {
      * publish() and unpublish() keep in step with the entries
      * (Python/jit.c) */
     uint8_t warm_heads;
+    /* Set when a lowered word without an internal body gate changed its arm:
+     * this unit must never be reprieved at the compile cap. */
+    uint8_t stale_nongated;
     uint32_t nwords;
     const _PyIRWord *words;         // word 0 of the exec
     /* The bytes of the copies' hot parts, and of their cold parts and jump
@@ -182,7 +185,29 @@ PyAPI_FUNC(int) _PyJit_IsAvailable(void);
 extern _PyJitUnit *_PyJit_Event(PyThreadState *tstate,
                                 struct _PyInterpreterFrame *frame);
 
+/* Fast-path warm-up check: increments cold-code heat inline with a single
+ * branch and delegates warm-up / tiering policy to _PyJit_Event(). */
+static inline _PyJitUnit *
+_PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
+                _PyCodeExec *exec, uint32_t warmup)
+{
+    if (exec->jit_unit == NULL && exec->jit_heat + 1 < warmup) {
+        exec->jit_heat++;
+        return NULL;
+    }
+    return _PyJit_Event(tstate, frame);
+}
+
 #ifdef _PY_JIT_SUPPORTED
+
+/* Warm backedge re-entry policy (Python/jit.c): when a published unit has an
+ * unlowered word in the loop body, re-enter at the backedge word itself so its
+ * OSR counter advances; otherwise fall back to _PyJit_Event() at next_instr. */
+extern _PyJitUnit *_PyJit_WarmBackedge(PyThreadState *tstate,
+                                       struct _PyInterpreterFrame *frame,
+                                       _PyInstr *this_instr,
+                                       _PyInstr *next_instr,
+                                       _PyInstr **resume_at);
 
 /* The code of exec is monitored (Python/instrumentation.c): its entries
  * are unpublished, so no switch enters its unit, and compiled code running
@@ -212,7 +237,7 @@ extern void _PyJit_FiniInterpreter(PyInterpreterState *interp);
 extern void _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr,
                                    int forward);
 
-/* A compiled copy of word instr of frame's code missed to the evaluator
+/* A compiled word at instr of frame's code missed to the evaluator
  * (_PyEval_JitMiss()): its next compile gives it a generic fallback. */
 extern void _PyJit_MissReached(struct _PyInterpreterFrame *frame,
                                const _PyInstr *instr);

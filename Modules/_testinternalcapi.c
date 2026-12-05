@@ -6023,12 +6023,7 @@ trace_configure(PyObject *self, PyObject *args)
         return NULL;
     }
     _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
-    if (t_loop >= 0) {
-        mgr->t_loop = t_loop;
-    }
-    if (t_side >= 0) {
-        mgr->t_side = t_side;
-    }
+    _PyTracePolicy_Configure(mgr, t_loop, t_side);
     Py_RETURN_NONE;
 }
 
@@ -6040,10 +6035,11 @@ side_trace_info(_PyTrace *t)
     for (uint32_t e = 0; exits != NULL && e < ct->nexits; e++) {
         const _PyTraceExitInfo *x = &ct->exits[e];
         PyObject *item = Py_BuildValue(
-            "{sIsisKsOsisisO}", "word", x->word, "kind", (int)x->kind,
+            "{sIsisKsOsisisOss}", "word", x->word, "kind", (int)x->kind,
             "count", (unsigned long long)x->count, "linked", x->link ? Py_True : Py_False,
             "side_count", (int)x->side_count, "aborts", (int)x->side_aborts,
-            "end", x->end ? Py_True : Py_False);
+            "end", x->end ? Py_True : Py_False,
+            "side_state", _PyTrace_SideStateName(x->side_state));
         if (item == NULL) {
             Py_CLEAR(exits);
             break;
@@ -6095,8 +6091,8 @@ trace_side_info(PyObject *self, PyObject *args)
 }
 
 /* trace_side_stats() -> the manager's counts of exits of linked traces (to
- * the copy, through a link), of side traces installed, and of exits to the
- * copy from inside an inlined frame, which are never armed */
+ * the method unit/evaluator, through a link), of side traces installed, and of
+ * unlinked exits from inside an inlined frame */
 static PyObject *
 trace_side_stats(PyObject *self, PyObject *Py_UNUSED(ignored))
 {
@@ -6215,6 +6211,10 @@ trace_unlink(PyObject *self, PyObject *args)
     PyObject *code, *word;
     int cause;
     if (!PyArg_ParseTuple(args, "OOi", &code, &word, &cause)) {
+        return NULL;
+    }
+    if (cause < 0 || cause >= _PyTRACE_UNLINK_COUNT) {
+        PyErr_SetString(PyExc_ValueError, "not a cause of an unlink");
         return NULL;
     }
     _PyTraceEntry *entry = trace_entry_of(code, word);

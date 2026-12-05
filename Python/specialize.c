@@ -412,18 +412,21 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
     if (IR_HANDLER(word) == _PyIR_LocalsArm(to, word)) {
         return 0;
     }
+    /* Record the observation BEFORE set_opcode() so that a forward
+     * FB_MONO -> FB_POLY transition updates h->state before set_opcode()
+     * notifies _PyJit_MarkWordChanged(..., h->state >= FB_POLY).
+     * Poly arms read already-recorded rows; FB_ATTR observations were already
+     * recorded once in attr_classify(). */
+    if (to == handler) {
+        assert(handler >= ROP_FIRST_HANDLER &&
+               handler < ROP_FIRST_HANDLER + ROP_NUM_ARMS);
+        if (!_PyRop_Arms[handler - ROP_FIRST_HANDLER].poly &&
+            h->kind != FB_ATTR) {
+            _PySpec_FbRecord(instr, h, handler);
+        }
+    }
     if (!set_opcode(instr, to)) {
         return -1;
-    }
-    if (to != handler) {
-        // The word runs its generic arm again, which no longer samples
-        return 1;
-    }
-    // A poly arm reads the rows that its own nomination found: it adds none
-    assert(handler >= ROP_FIRST_HANDLER &&
-           handler < ROP_FIRST_HANDLER + ROP_NUM_ARMS);
-    if (!_PyRop_Arms[handler - ROP_FIRST_HANDLER].poly) {
-        _PySpec_FbRecord(instr, h, handler);
     }
     return 1;
 }

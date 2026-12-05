@@ -39,11 +39,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-#include "ceval_tail.h"             // _PyEval_JitDispatch()
-
-#ifndef Py_MUSTTAIL
-#  define Py_MUSTTAIL __attribute__((musttail))
-#endif
+#include "ceval_tail.h"             // _PyEval_JitDispatch(), Py_MUSTTAIL
 
 static uint64_t
 read_loc(const _PyCompiledTrace *trace, const _PyTraceExitState *state, _PyTraceLoc loc)
@@ -213,16 +209,6 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
     Py_FatalError(r == 1 ? "trace exit: a continuation restarted its word" : why);
 }
 
-/* The exit's link step (jit.md 6.11): the trace that the exit goes on in
- * once the homes are in memory, whose start reloads them, or NULL.  A
- * compiled transfer at a patched stub would replace this step and the
- * handler's path to it; the tree logic sets only info->link. */
-static inline const void *
-link_step(const _PyTraceExitInfo *info)
-{
-    return info->link;
-}
-
 const void *
 _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
               _PyCompiledTrace *trace, uint32_t exit, _PyTraceExitState *state)
@@ -290,12 +276,9 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     state->out_word = *next;
     _PyTraceManager *mgr = tstate->interp->ceval.trace;
     if (info->kind == _PyTRACE_SNAP_CONT) {
-        /* The rest of the word, then the interpreter's copy; a continuation
-         * exit has no side trace (it starts inside the word) */
-        mgr->exits_to_copy++;
-        if (mgr->mode == _PyTRACE_ON && trace->base.tree != NULL) {
-            (void)_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree);
-        }
+        /* The rest of the word, then the method unit or evaluator; a
+         * continuation exit has no side trace (it starts inside the word) */
+        (void)_PyTrace_TreeExit(tstate->interp, trace);
         /* The template reads the homes, which a write through f_locals into
          * any frame of the stack has reached: every frame's bit is taken */
         for (uint32_t i = 0; i < info->nframes; i++) {
@@ -304,42 +287,34 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return run_continuation(tstate, frame, trace, info, state);
     }
     if (info->kind == _PyTRACE_SNAP_RAISE) {
-        mgr->exits_to_copy++;
-        if (mgr->mode == _PyTRACE_ON && trace->base.tree != NULL) {
-            (void)_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree);
-        }
+        (void)_PyTrace_TreeExit(tstate->interp, trace);
         return raise_at(tstate, frame, info->word, info->raise_entry, state);
     }
     if (info->kind == _PyTRACE_SNAP_COMPLETE) {
-        mgr->exits_to_copy++;
-        if (mgr->mode == _PyTRACE_ON && trace->base.tree != NULL) {
-            (void)_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree);
-        }
+        (void)_PyTrace_TreeExit(tstate->interp, trace);
         return complete_at(frame, state);
     }
-    const void *link = link_step(info);
-    if (link != NULL) {
+    if (info->link != NULL) {
         /* Linked exits stay in compiled trace code (into a side trace or back
          * to the root) and do not charge thrash — including virtual-frame
-         * inlined side traces (e.g. richards' schedule() -> isTaskHoldingOrWaiting()),
-         * whose code growth is governed by per-tree/global side and byte budgets. */
+         * inlined side traces, whose code growth is governed by per-tree and
+         * global side and byte budgets. */
+        assert(info->side_state == _PyTRACE_SIDE_LINKED);
         mgr->exits_linked++;
         state->out_frame = frames[0];
-        return link;
+        return info->link;
     }
     /* A hot exit records its side trace from the word, in the observing
      * evaluator (which resumes in frames[nframes - 1]) */
-    if (info->side_count > 0 && --info->side_count == 0 &&
+    if (info->side_state == _PyTRACE_SIDE_COUNTING &&
+        info->side_count > 0 && --info->side_count == 0 &&
         _PyTrace_SideHot(tstate, frames, info->nframes, trace, exit)) {
         return (const void *)_PyEval_EnterObserving;
     }
     if (info->nframes > 1) {
         mgr->side_inlined++;
     }
-    mgr->exits_to_copy++;
-    if (mgr->mode == _PyTRACE_ON && trace->base.tree != NULL) {
-        (void)_PyTrace_TreeExit(tstate->interp, (_PyCompiledTrace *)trace->base.tree);
-    }
+    (void)_PyTrace_TreeExit(tstate->interp, trace);
     return resume_at(tstate, frame, info->word, state);
 }
 
@@ -432,35 +407,25 @@ _PyTrace_OwnedObjectOfWord(uint64_t word)
 
 /* ---- Test entry --------------------------------------------------------- */
 
-static struct {
-    _PyCompiledTrace *trace;
-    void *entry_code;               // direct entry code (when gate_slot == NULL)
-    void *jump_slot;                // OSR trampoline jump slot (when gate_slot != NULL)
-    void *gate_slot;                // OSR gate slot (NULL when arming an entry directly)
-    _PyJitPatchSaved saved;
-    int armed;
-    int entered;
-} armed;
-
 Py_IR_TAIL_CC PyValue _PyTrace_TestEnter(Py_IR_TAIL_PARAMS);
 
 static void
-test_restore_armed(int must_succeed)
+test_restore_armed(_PyTraceTestArmed *armed, int must_succeed)
 {
-    if (armed.gate_slot != NULL) {
+    if (armed->gate_slot != NULL) {
         if (must_succeed) {
-            _PyJitTarget_UnlinkOsrSite(armed.jump_slot, armed.gate_slot, &armed.saved);
+            _PyJitTarget_UnlinkOsrSite(armed->jump_slot, armed->gate_slot, &armed->saved);
         }
         else {
-            (void)_PyJitTarget_TryUnlinkOsrSite(armed.jump_slot, armed.gate_slot, &armed.saved);
+            (void)_PyJitTarget_TryUnlinkOsrSite(armed->jump_slot, armed->gate_slot, &armed->saved);
         }
     }
     else {
         if (must_succeed) {
-            _PyJitTarget_RestorePatch(armed.entry_code, &armed.saved);
+            _PyJitTarget_RestorePatch(armed->entry_code, &armed->saved);
         }
         else {
-            (void)_PyJitTarget_TryRestorePatch(armed.entry_code, &armed.saved);
+            (void)_PyJitTarget_TryRestorePatch(armed->entry_code, &armed->saved);
         }
     }
 }
@@ -468,20 +433,28 @@ test_restore_armed(int must_succeed)
 Py_IR_TAIL_CC PyValue
 _PyTrace_TestEnter(Py_IR_TAIL_PARAMS)
 {
-    test_restore_armed(1);
-    armed.entered = 1;
+    _PyTraceManager *mgr = tstate->interp->ceval.trace;
+    assert(mgr != NULL);
+    _PyTraceTestArmed *armed = &mgr->test_armed;
+    test_restore_armed(armed, 1);
+    armed->entered = 1;
     if (tstate->interp->ceval.jit_config.jit == 0) {
         /* JIT off: the exits go to the evaluator */
         _PyJit_Retire((_PyCodeExec *)frame->ir_words - 1);
     }
-    _PyIRTailFn entry = (_PyIRTailFn)armed.trace->base.entry;
+    _PyIRTailFn entry = (_PyIRTailFn)armed->trace->base.entry;
     Py_MUSTTAIL return entry(tstate, frame, next_instr, ir_word);
 }
 
 int
 _PyTrace_TestArm(_PyCompiledTrace *trace, _PyJitUnit *unit, uint32_t jump)
 {
-    if (armed.armed || jump >= unit->nwords || unit->entries[jump] == NULL) {
+    _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
+    if (mgr == NULL) {
+        return -1;
+    }
+    _PyTraceTestArmed *armed = &mgr->test_armed;
+    if (armed->armed || jump >= unit->nwords || unit->entries[jump] == NULL) {
         return -1;
     }
     void *jump_slot = NULL;
@@ -500,45 +473,50 @@ _PyTrace_TestArm(_PyCompiledTrace *trace, _PyJitUnit *unit, uint32_t jump)
         }
     }
     if (gate_slot != NULL) {
-        if (_PyJitTarget_SaveOsrSite(jump_slot, gate_slot, &armed.saved) < 0 ||
+        if (_PyJitTarget_SaveOsrSite(jump_slot, gate_slot, &armed->saved) < 0 ||
             _PyJitTarget_LinkOsrSite(jump_slot, gate_slot, tramp,
                                      (const void *)_PyTrace_TestEnter) < 0) {
             return -1;
         }
-        armed.entry_code = NULL;
-        armed.jump_slot = jump_slot;
-        armed.gate_slot = gate_slot;
+        armed->entry_code = NULL;
+        armed->jump_slot = jump_slot;
+        armed->gate_slot = gate_slot;
     }
     else {
         void *entry_code = (void *)unit->entries[jump];
         if (_PyJitTarget_ArmTestEntry(entry_code,
                                       (const void *)_PyTrace_TestEnter,
-                                      &armed.saved) < 0) {
+                                      &armed->saved) < 0) {
             return -1;
         }
-        armed.entry_code = entry_code;
-        armed.jump_slot = NULL;
-        armed.gate_slot = NULL;
+        armed->entry_code = entry_code;
+        armed->jump_slot = NULL;
+        armed->gate_slot = NULL;
     }
-    armed.trace = trace;
-    armed.armed = 1;
-    armed.entered = 0;
+    armed->trace = trace;
+    armed->armed = 1;
+    armed->entered = 0;
     return 0;
 }
 
 int
 _PyTrace_TestDisarm(void)
 {
-    int entered = armed.entered;
-    if (armed.armed && !entered) {
-        test_restore_armed(0);
+    _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
+    if (mgr == NULL) {
+        return 0;
     }
-    armed.entry_code = NULL;
-    armed.jump_slot = NULL;
-    armed.gate_slot = NULL;
-    armed.trace = NULL;
-    armed.armed = 0;
-    armed.entered = 0;
+    _PyTraceTestArmed *armed = &mgr->test_armed;
+    int entered = armed->entered;
+    if (armed->armed && !entered) {
+        test_restore_armed(armed, 0);
+    }
+    armed->entry_code = NULL;
+    armed->jump_slot = NULL;
+    armed->gate_slot = NULL;
+    armed->trace = NULL;
+    armed->armed = 0;
+    armed->entered = 0;
     return entered;
 }
 

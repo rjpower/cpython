@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 #include "pycore_backoff.h"     // _Py_BackoffCounter
+#include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_LOAD_UINT16_RELAXED
 #include "pycore_pymem.h"       // _PyMem_NoScanFree()
 #include "pycore_value.h"       // _PyValueGuarded
 #include "opcode_ids.h"         // RESUME, LOAD_ATTR, ...
@@ -88,8 +89,8 @@ typedef struct {
     /* 1 once a JIT stub of the word was reached: the word has run, even if
      * its generic arm did not move the counter (Python/jit.c) */
     uint8_t jit_reached;
-    /* 1 once a compiled copy of the word missed to the evaluator: the next
-     * compile gives the word a generic copy (Python/jit.c) */
+    /* 1 once a compiled word missed to the evaluator: the next
+     * compile gives the word a generic fallback (Python/jit.c) */
     uint8_t jit_missed;
     uint32_t arg;                   // the oparg, for IR formats that keep it here
     uint32_t poly;                  // 0, or the byte offset of the site's poly table plus
@@ -163,8 +164,8 @@ typedef struct {
 // CALL, CALL_KW, CALL_FUNCTION_EX
 #define _Py_CALL_BIND_KEYWORD_CAPACITY 3
 
-/* How the call at a site fills the frame of the Python function it calls
- * (parity84 BD).  Everything here follows from the function's code and the
+/* How the call at a site fills the frame of the Python function it calls.
+ * Everything here follows from the function's code and the
  * shape of the site (the number of positional operands, whether the self
  * operand is skipped, the keyword names), which the guarded function version
  * fixes; the function's own mutable parts are read at the call:
@@ -383,6 +384,74 @@ _PyFb_Clear(_PyFbBlock *block)
     _PyMem_NoScanFree(block->poly);
     block->poly = NULL;
     block->npoly = 0;
+}
+
+/* Adaptive specialization counter helpers and feedback state queries.
+ *
+ * A value of 1 means that we attempt to specialize the *second* time each
+ * instruction is executed. Executing twice is a much better indicator of
+ * "hotness" than executing once, while keeping warmup latency minimal. */
+#define ADAPTIVE_WARMUP_VALUE 1
+#define ADAPTIVE_WARMUP_BACKOFF 1
+
+/* A value of 52 means that we attempt to re-specialize after 53 misses (a prime
+ * number, useful for avoiding artifacts if every nth value is a different type).
+ * Setting backoff to 0 resets the counter to the same state as a warming-up
+ * instruction (value == 1, backoff == 1) after deoptimization. */
+#define ADAPTIVE_COOLDOWN_VALUE 52
+#define ADAPTIVE_COOLDOWN_BACKOFF 0
+
+static inline _Py_BackoffCounter
+adaptive_counter_bits(uint16_t value, uint16_t backoff)
+{
+    return make_backoff_counter(value, backoff);
+}
+
+static inline _Py_BackoffCounter
+adaptive_counter_warmup(void)
+{
+    return adaptive_counter_bits(ADAPTIVE_WARMUP_VALUE,
+                                 ADAPTIVE_WARMUP_BACKOFF);
+}
+
+static inline _Py_BackoffCounter
+adaptive_counter_cooldown(void)
+{
+    return adaptive_counter_bits(ADAPTIVE_COOLDOWN_VALUE,
+                                 ADAPTIVE_COOLDOWN_BACKOFF);
+}
+
+static inline _Py_BackoffCounter
+adaptive_counter_backoff(_Py_BackoffCounter counter)
+{
+    return restart_backoff_counter(counter);
+}
+
+/* Whether a specialized site has missed at least once since its current
+ * specialization was installed (cooled down from the initial cooldown counter,
+ * recorded a JIT miss, or transitioned to polymorphic/megamorphic). */
+static inline int
+_PySpec_FbHasMissed(const _PyFbHeader *h)
+{
+    if (h == NULL) {
+        return 0;
+    }
+    return h->state == FB_POLY || h->state == FB_MEGA || h->jit_missed ||
+           FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) !=
+               adaptive_counter_cooldown().value_and_backoff;
+}
+
+/* Whether a generic site has already attempted adaptation and backed off past
+ * the initial warmup backoff (or has no dedicated entry / is megamorphic). */
+static inline int
+_PySpec_FbTriedAdapting(const _PyFbHeader *h)
+{
+    if (h == NULL || h->kind == FB_COUNTER || h->state == FB_MEGA) {
+        return 1;
+    }
+    uint16_t backoff =
+        FT_ATOMIC_LOAD_UINT16_RELAXED(h->counter.value_and_backoff) & BACKOFF_MASK;
+    return backoff > ADAPTIVE_WARMUP_BACKOFF;
 }
 
 /* Residual call/attr/item helpers and Span<O> builders

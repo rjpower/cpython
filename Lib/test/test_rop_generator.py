@@ -2,6 +2,7 @@
 Tools/cases_generator/rop_cgen.py and rop_generator.py."""
 
 import dataclasses
+import functools
 import io
 import re
 import unittest
@@ -15,6 +16,7 @@ test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
     import handler_table
     import rop_catalog
+    import rop_cgen
     import rop_check
     import rop_expand
     import rop_generator
@@ -29,20 +31,74 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_trace_ops
     import rop_verify
 
-# The declared layouts, which a fixture's feedback clauses and field
-# operations name
-LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
-# The fact declarations, and the rows they use
-FACTS = [rop_syntax.parse_file(p) for p in rop_check.FACT_FILES]
-
 ROOT = Path(test_tools.basepath)
 
 
+@functools.cache
+def _parse_rop(path: Path) -> tuple[str, "rop_model.SourceFile"]:
+    text = path.read_text()
+    return text, rop_syntax.parse(text, str(path))
+
+
+@functools.cache
+def _rop_files() -> tuple[Path, ...]:
+    return tuple(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+
+
+@functools.cache
+def _source_files() -> tuple[Path, ...]:
+    return tuple(rop_check.source_files())
+
+
+# The declared layouts, which a fixture's feedback clauses and field
+# operations name
+LAYOUTS = _parse_rop(rop_check.ROP_DIR / "lib" / "layouts.rop")[1]
+# The fact declarations, and the rows they use
+FACTS = [_parse_rop(p)[1] for p in rop_check.FACT_FILES]
+
+
+@functools.cache
+def _program() -> "rop_check.Program":
+    program = rop_verify.verified(
+        rop_check.load_files([_parse_rop(p)[1] for p in _source_files()]))
+    program = dataclasses.replace(
+        program,
+        diagnostics=tuple(sorted(
+            program.diagnostics + rop_verify.named_facts(program)
+            + rop_rules.check(program) + rop_machine.check(program),
+            key=rop_check.diagnostic_order)),
+    )
+    assert not program.diagnostics, program.diagnostics
+    return program
+
+
+@functools.cache
 def products() -> "rop_generator.Products":
-    program = rop_verify.load(rop_check.source_files())
-    assert not program.diagnostics
+    program = _program()
     numbers = rop_generator.number_arms(program)
     return rop_generator.lower_all(program, numbers)
+
+
+@functools.cache
+def _templates():
+    return rop_templates.build_all(products())
+
+
+@functools.cache
+def _trace_ops_table():
+    return rop_trace_ops.table(_program())
+
+
+@functools.cache
+def _arm_entries():
+    return rop_generator.arm_entries(products())
+
+
+@functools.cache
+def _cases_text() -> str:
+    out = io.StringIO()
+    rop_generator.write_cases(out, products(), [])
+    return out.getvalue()
 
 
 SHARED = """\
@@ -617,9 +673,7 @@ class ColdRegionTests(unittest.TestCase):
         # call, proven an object by obj.FunctionVersion, moves its count
         # into the frame untested, while a bound method's function is not
         # proven an object there
-        out = io.StringIO()
-        rop_generator.write_cases(out, self.p, [])
-        text = out.getvalue()
+        text = _cases_text()
         exact = "\n".join(self.p.lowered["Call.Exact"].body)
         self.assertRegex(exact, r"_PyRop_TakeRange\(frame, this_instr, \(int\)\((push_exact\d+)"
                                 r"_first\), \(int\)\(\1_count\), &\(\(_PyInterpreterFrame \*\)"
@@ -667,9 +721,7 @@ class ColdRegionTests(unittest.TestCase):
         order = rop_generator.layout_order(self.p)
         at = order.index("Call_Generic")
         self.assertEqual(order[at + 1], "Out_Call_Generic_Python")
-        out = io.StringIO()
-        rop_generator.write_cases(out, self.p, [])
-        text = out.getvalue()
+        text = _cases_text()
         self.assertIn("IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Generic_Python)", text)
         # Its frame switch is the copies' own (IR_SHARED_REGION)
         start = text.index("IR_OUTLINED_FN(Out_Call_Generic_Python) {")
@@ -739,8 +791,7 @@ class PathLogTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(rop_check.source_files())
-        assert not cls.program.diagnostics
+        cls.program = _program()
 
     def logged(self, arm):
         return [(o.operand, o.shape)
@@ -771,14 +822,8 @@ class PathLogTests(unittest.TestCase):
         # for a CONTAINS word only.  Without its member the trace compiler
         # would expand it for any test of sets (x == y as x in y).
         declared = "arm py.TestBranch.Set shared over(test: CONTAINS) over(locals: CONTAINS.TT; rest)"
-        files = []
-        for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
-            text = path.read_text()
-            if path.name == "tests.rop":
-                self.assertIn(declared, text)
-                text = text.replace(declared, "arm py.TestBranch.Set shared over(locals: TT; rest)")
-            files.append(rop_syntax.parse(text, str(path)))
-        program = rop_check.check(files)
+        program = mutated_program(
+            "tests.rop", declared, "arm py.TestBranch.Set shared over(locals: TT; rest)")
         with self.assertRaisesRegex(rop_record.RecordError,
                                     r"TestBranch\.Set(_TT)?: .* chooses by test, neither fixes"):
             rop_record.candidate_arms(program, program.arms["TestBranch.Generic"])
@@ -820,9 +865,7 @@ class PathLogTests(unittest.TestCase):
         self.assertEqual(self.trails("GetMethod.MethodValues"), {})
 
     def test_generated_trail_writes(self):
-        out = io.StringIO()
-        rop_generator.write_cases(out, products(), [])
-        text = out.getvalue()
+        text = _cases_text()
         body = text[text.index("TARGET(GetItem_Dict)"):]
         body = body[:body.index("TARGET(", 10)]
         self.assertIn("IR_LOG_CASE(0);", body)
@@ -856,7 +899,7 @@ class FrameTransitionTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(rop_check.source_files())
+        cls.program = _program()
 
     def test_every_enter_runs_the_links(self):
         enters = 0
@@ -941,8 +984,8 @@ class TraceTemplateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.products = products()
-        tpls, cls.pool, cls.info = rop_templates.build_all(cls.products)
-        cls.tpls = {t.arm: t for t in tpls}
+        cls.tpls_list, cls.pool, cls.info = _templates()
+        cls.tpls = {t.arm: t for t in cls.tpls_list}
 
     def edges_of(self, tpl, label):
         b = next(b for b in tpl.blocks if b.label == label)
@@ -1062,8 +1105,13 @@ class TraceTemplateTests(unittest.TestCase):
 
     def test_generated_file_is_current(self):
         out = io.StringIO()
-        sources = sorted(str(p.relative_to(ROOT)) for p in rop_check.source_files())
-        rop_templates.write_templates(out, self.products, sources)
+        sources = sorted(str(p.relative_to(ROOT)) for p in _source_files())
+        pool = rop_templates.Pool()
+        pool.consts = dict(self.pool.consts)
+        pool.strings = dict(self.pool.strings)
+        with mock.patch.object(rop_templates, "build_all",
+                               return_value=(self.tpls_list, pool, self.info)):
+            rop_templates.write_templates(out, self.products, sources)
         self.assertEqual((ROOT / "Python" / "generated_trace_templates.h").read_text(),
                          out.getvalue())
 
@@ -1074,8 +1122,7 @@ class HomeStateTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(rop_check.source_files())
-        assert not cls.program.diagnostics
+        cls.program = _program()
 
     def states(self, family):
         h = rop_generator.family_homes(self.program, family)
@@ -1194,7 +1241,7 @@ class ArmRowTests(unittest.TestCase):
         self.assertIn("#define ROP_HANDLER_F_Observed (ROP_FIRST_HANDLER + 3)", text)
 
     def test_add_int_row_is_derived_from_its_encoding_and_declarations(self):
-        entries = rop_generator.arm_entries(products())
+        entries = _arm_entries()
         add_int = next(e for e in entries if e.dotted == "Add.Int")
         fmt = add_int.format
         self.assertEqual(fmt.roles, ("_PyIR_ROLE_DST", "_PyIR_ROLE_SRC + 0",
@@ -1213,7 +1260,7 @@ class ArmRowTests(unittest.TestCase):
         # keeps it (_PyRegCfg_ArmFormat).  IterClose spends its group;
         # IterOpen defines it (GROUP_OUT).  The edges come from the verified
         # points (load_arm_entries).
-        entries = {e.dotted: e for e in rop_generator.load_arm_entries()}
+        entries = {e.dotted: e for e in _arm_entries()}
         for name, group, keeps, has_dst, out in (
                 ("ForIter.Generic", 2, True, True, False),
                 ("Send.Generic", 3, True, True, False),
@@ -1232,7 +1279,7 @@ class ArmRowTests(unittest.TestCase):
                     self.assertEqual(bool(kept), keeps)
 
     def test_every_arm_has_a_row_in_every_generated_table(self):
-        entries = rop_generator.arm_entries(products())
+        entries = _arm_entries()
         header = (ROOT / "Include/internal/pycore_ir_metadata.h").read_text()
         ids = (ROOT / "Include/ir_handler_ids.h").read_text()
         old = int(re.search(r"IR_FIRST_ARM\s+(\d+)", ids).group(1))
@@ -1343,9 +1390,7 @@ class MemberArmTests(unittest.TestCase):
         self.assertEqual(ms.arms, {"BRANCH_IF_FALSE": "BranchTruth.Bool_BRANCH_IF_FALSE",
                                    "BRANCH_IF_TRUE": "BranchTruth.Bool_BRANCH_IF_TRUE"})
         self.assertNotIn("BranchTruth.Bool", p.program.arms)
-        out = io.StringIO()
-        rop_generator.write_cases(out, p, [])
-        text = out.getvalue()
+        text = _cases_text()
         body = text[text.index("TARGET(BranchTruth_Bool_BRANCH_IF_TRUE)"):]
         body = body[:body.index("\n        }\n")]
         # arith.BranchTaken folds on the constant mode: the test is the branch
@@ -1690,7 +1735,7 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(rop_rules.check(self.program(text)), ())
 
     def test_the_real_rules_are_the_old_inverses(self):
-        program = rop_verify.load(rop_check.source_files())
+        program = _program()
         self.assertEqual(program.diagnostics, ())
         self.assertEqual(rop_rules.identities(program),
                          [("val.IntScaled", "val.FromIntScaled", None),
@@ -1879,7 +1924,7 @@ class MachineTests(unittest.TestCase):
                                                        RULE_ROWS.count("\n") + 1))
 
     def test_the_real_rows_agree_with_the_op_table(self):
-        program = rop_verify.load(rop_check.source_files())
+        program = _program()
         self.assertEqual(program.diagnostics, ())
         machines = {m.op: m for m in rop_machine.machine_rows(program)}
         lowers = {lo.op: lo for lo in rop_machine.lower_rows(program)}
@@ -1892,14 +1937,14 @@ class MachineTests(unittest.TestCase):
                          ("arith.LshiftChecked", ("rcx",)), ("arith.RshiftScaled", ("rcx",))):
             self.assertEqual(lowers[op].clobbers, regs, op)
         # Only a flag result fuses into a guard
-        entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
+        entries = {e.name: e for e in _trace_ops_table()[0]}
         for op, m in machines.items():
             if m.fuses:
                 self.assertTrue(rop_machine.is_bool(entries[op]), op)
 
     def test_the_generated_files_are_current(self):
-        program = rop_verify.load(rop_check.source_files())
-        sources = sorted(str(p.relative_to(ROOT)) for p in rop_check.source_files())
+        program = _program()
+        sources = sorted(str(p.relative_to(ROOT)) for p in _source_files())
         for name, writer in (("generated_trace_machine.c.h", rop_machine.write_machine),
                              ("generated_trace_x64.c.h", rop_machine.write_x64),
                              ("generated_trace_rules.c.h", rop_rules.write_rules)):
@@ -1971,7 +2016,7 @@ class VersionedFactTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(rop_check.source_files())
+        cls.program = _program()
 
     def test_its_kill_set_is_what_it_reads(self):
         for fact in ("obj.IterSelf", "obj.IterByIndex", "obj.HasIternextValue"):
@@ -2003,14 +2048,8 @@ class HasLengthTests(unittest.TestCase):
 
     @staticmethod
     def verified_messages(filename, old, new):
-        files = []
-        for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
-            text = path.read_text()
-            if path.name == filename:
-                assert old in text, old
-                text = text.replace(old, new, 1)
-            files.append(rop_syntax.parse(text, path.name))
-        return [d.message for d in rop_verify.verified(rop_check.check(files)).diagnostics]
+        return [d.message for d in rop_verify.verified(
+            mutated_program(filename, old, new)).diagnostics]
 
     def test_a_dropped_length_fact_fails(self):
         self.assertTrue(any("is declared test(...) decides, and its body tests more" in m
@@ -2026,7 +2065,7 @@ class HasLengthTests(unittest.TestCase):
                                 "%same = arith.Ne %size, %n : Bool")))
 
     def test_the_log_selects_by_the_type_only(self):
-        program = rop_verify.load(rop_check.source_files())
+        program = _program()
         F = rop_trace_ops.Fact
         for arm, ty in (("Unpack.Tuple", "PyTuple_Type"), ("Unpack.List", "PyList_Type")):
             with self.subTest(arm=arm):
@@ -2100,10 +2139,7 @@ class LocalsArmTests(unittest.TestCase):
         self.assertIn("over(op: A) over(locals: A.TLL; rest)", printed(parsed, arm))
 
     def test_a_member_arm_tests_no_flag_and_closes_no_vacant_destination(self):
-        p = products()
-        out = io.StringIO()
-        rop_generator.write_cases(out, p, [])
-        text = out.getvalue()
+        text = _cases_text()
         body = text[text.index("TARGET(GetAttr_Shape_TL)"):]
         body = body[:body.index("\n        }\n")]
         # obj is a local: no flag test, no take; dst is a vacant temporary
@@ -2120,17 +2156,14 @@ class LocalsArmTests(unittest.TestCase):
     def test_only_a_member_drops_an_old_value(self):
         # A projection is a temporary but not vacant: an arm without members
         # (ForIter.Generic's pair cursor) loads and closes its old value
-        p = products()
-        out = io.StringIO()
-        rop_generator.write_cases(out, p, [])
-        text = out.getvalue()
+        text = _cases_text()
         body = text[text.index("TARGET(ForIter_Generic)"):]
         body = body[:body.index("\n        }\n")]
         self.assertIn("old_pair_cursor = IR_HOME_LOAD(home_pair_cursor, B, 1);", body)
         self.assertNotIn("assert(PyValue_IsNull(", body)
 
     def test_the_metadata_lists_rows_and_declared_arms(self):
-        entries = {e.dotted: e for e in rop_generator.arm_entries(products())}
+        entries = {e.dotted: e for e in _arm_entries()}
         self.assertEqual(entries["GetAttr.Shape_TL"].declared, "GetAttr_Shape")
         row = entries["GetAttr.Shape"].locals_row
         self.assertEqual(len(row), 16)
@@ -2282,9 +2315,7 @@ class GeneratedAddIntTests(unittest.TestCase):
                                 for c in low.cold), name)
 
     def test_handler_entry_stores_the_pc_by_rule(self):
-        out = io.StringIO()
-        rop_generator.write_cases(out, self.products, [])
-        text = out.getvalue()
+        text = _cases_text()
         add = text[text.index("TARGET(Add_Int_TLL)"):]
         add = add[:add.index("TARGET(", 10)]
         self.assertIn("IR_PUBLISH_IP_ENTRY();", add)
@@ -2308,14 +2339,13 @@ class GeneratedAddIntTests(unittest.TestCase):
         self.assertIn('IR_JIT_DECL(Jump_Poll, -, "A B", "jump raise redirect")', rows)
 
     def test_generated_files_are_current(self):
+        sources = sorted(str(p.relative_to(ROOT)) for p in _source_files())
         for name, writer in (("Python/generated_rop_cases.c.h", rop_generator.write_cases),
                              ("Python/generated_rop_completions.c.h",
                               rop_generator.write_completions),
                              ("Python/generated_jit_stencil_decls.h",
                               rop_generator.write_stencil_decls)):
-            import io
             out = io.StringIO()
-            sources = sorted(str(p.relative_to(ROOT)) for p in rop_check.source_files())
             writer(out, self.products, sources)
             self.assertEqual((ROOT / name).read_text(), out.getvalue(), name)
 
@@ -2377,46 +2407,61 @@ class FeedbackLayoutTests(unittest.TestCase):
         self.assertGreater(checked, 5)
 
 
-def mutated_program(filename: str, old: str, new: str) -> "rop_model.Program":
-    """The checked definitions with the first `old` of filename replaced"""
+def _mutated_files(edits_by_file) -> list["rop_model.SourceFile"]:
+    """Parsed register_ops/*.rop files with edits_by_file applied, reusing
+    cached parses for every untouched file."""
     files = []
-    for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
-        text = path.read_text()
-        if path.name == filename:
+    for path in _rop_files():
+        edits = edits_by_file.get(path.name)
+        text, parsed = _parse_rop(path)
+        if not edits:
+            files.append(parsed)
+            continue
+        for old, new in edits:
             assert old in text, old
             text = text.replace(old, new, 1)
-        files.append(rop_syntax.parse(text, path.name))
-    return rop_check.check(files)
+        files.append(rop_syntax.parse(text, str(path)))
+    return files
 
 
-def edited_products(filename: str, edits, also=None) -> "rop_generator.Products":
+def mutated_program(filename: str, old: str, new: str) -> "rop_check.Program":
+    """The checked definitions with the first `old` of filename replaced"""
+    return rop_check.check(_mutated_files({filename: ((old, new),)}))
+
+
+def _lower_subset(program: "rop_check.Program", arm_names) -> "rop_generator.Products":
+    """Lower only arm_names of program into a Products, avoiding full-table
+    lowering and template building when a test inspects specific arms."""
+    numbers = rop_generator.number_arms(program)
+    points = rop_generator.point_numbers(program)
+    generic_c = {f: rop_generator.c_name(f"{f}.{fam.generic}") if fam.generic else None
+                 for f, fam in program.families.items()}
+    generic_arms = {f: f"{f}.{fam.generic}" if fam.generic else None
+                    for f, fam in program.families.items()}
+    lowered = {
+        name: rop_cgen.lower_arm(program, program.arms[name], numbers, points, generic_c)
+        for name in arm_names
+    }
+    return rop_generator.Products(program, numbers, points, lowered, {}, generic_arms)
+
+
+def edited_products(filename: str, edits, also=None, *, arms=None) -> "rop_generator.Products":
     """The lowered products of the definitions with each (old, new) of
     edits applied once to filename, and of also's edits (by file name) to
     theirs"""
     by_file = {filename: edits, **(also or {})}
-    files = []
-    for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
-        text = path.read_text()
-        for old, new in by_file.get(path.name, ()):
-            assert old in text, old
-            text = text.replace(old, new, 1)
-        files.append(rop_syntax.parse(text, path.name))
-    program = rop_verify.verified(rop_check.check(files))
+    program = rop_verify.verified(rop_check.check(_mutated_files(by_file)))
     assert not program.diagnostics, program.diagnostics
+    if arms is not None:
+        return _lower_subset(program, arms)
     return rop_generator.lower_all(program, rop_generator.number_arms(program))
 
 
 def edited_diagnostics(filename: str, old: str, new: str) -> list[str]:
     """The checker's messages for the definitions with old replaced by new
     once in filename"""
-    files = []
-    for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
-        text = path.read_text()
-        if path.name == filename:
-            assert old in text, old
-            text = text.replace(old, new, 1)
-        files.append(rop_syntax.parse(text, path.name))
-    return [f"{d.definition}: {d.message}" for d in rop_check.check(files).diagnostics]
+    return [f"{d.definition}: {d.message}"
+            for d in mutated_program(filename, old, new).diagnostics]
 
 
 class AdaptationRoleTests(unittest.TestCase):
@@ -2472,10 +2517,10 @@ class TraceContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.products = products()
-        tpls, _, _ = rop_templates.build_all(cls.products)
+        tpls, _, _ = _templates()
         cls.tpls = {t.arm: t for t in tpls}
         cls.entries = {rop_trace_ops.op_id(e.name): e
-                       for e in rop_trace_ops.table(cls.products.program)[0]}
+                       for e in _trace_ops_table()[0]}
 
     def ops_of(self, tpl):
         return [op for b in tpl.blocks for op in b.ops]
@@ -2537,10 +2582,10 @@ class TraceContractTests(unittest.TestCase):
                  "cases(exact(), bound_exact(), other())\n  effects(reads, writes(Frame.*))\n  feedback(write(entry))",
                  "it may only read and fill the entry")]:
             with self.subTest(old=old, new=new):
-                products = edited_products("calls.rop", [(old, new)])
+                program = mutated_program("calls.rop", old, new)
+                self.assertEqual(program.diagnostics, ())
                 with self.assertRaisesRegex(rop_record.RecordError, why):
-                    rop_record.logged_callees(products.program,
-                                              products.program.arms["Call.Generic"])
+                    rop_record.logged_callees(program, program.arms["Call.Generic"])
 
     def test_an_undue_inlines_declaration_is_refused(self):
         for line, name, why in [
@@ -2549,7 +2594,8 @@ class TraceContractTests(unittest.TestCase):
                 ("arm py.Call.Observed split observes", "Call.Observed",
                  "its template is not traceable")]:
             with self.subTest(line=line):
-                products = edited_products("calls.rop", [(line + "\n", line + " inlines\n")])
+                products = edited_products("calls.rop", [(line + "\n", line + " inlines\n")],
+                                           arms=(name,))
                 with self.assertRaisesRegex(rop_trace_ops.ContractError,
                                             f"{name}: declared inlines, but {why}"):
                     rop_templates.build_all(products)
@@ -2576,7 +2622,7 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
   evidence(review: "r", contract: "c");
 
 // The cached one-character string of an ASCII character"""),
-        ])
+        ], arms=("GetItem.Ascii",))
         with self.assertRaisesRegex(rop_trace_ops.ContractError,
                                     "obj.AsciiChar: requires obj.InBounds"):
             rop_templates.build_all(products)
@@ -2620,7 +2666,8 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
         undeclared["numeric.rop"] = [("arm py.Binary.PyMethod split inlines\n",
                                       "arm py.Binary.PyMethod split\n")]
         products = edited_products("val.rop", [("test(val.IsObject(v)) decides",
-                                                "test(val.IsObject(v))")], undeclared)
+                                                "test(val.IsObject(v))")], undeclared,
+                                   arms=("Add.Text",))
         tpls, _, _ = rop_templates.build_all(products)
         after = next(t for t in tpls if t.arm == "Add.Text")
         self.assertFalse(after.traceable)
@@ -2696,9 +2743,9 @@ class ArmSignatureTests(unittest.TestCase):
         (ids,) = arms["IntrinsicPair.Attr"].signature
         self.assertEqual(ids.test.members, ("INTRINSIC_GETATTR", "INTRINSIC_SETATTR"))
         # The printer writes the signature back
-        line = next(l for l in rop_print.print_file(rop_syntax.parse(
-            (ROOT / "Python" / "register_ops" / "calls.rop").read_text(), "calls.rop"
-        )).splitlines() if l.startswith("arm py.Call.Bound2("))
+        line = next(l for l in rop_print.print_file(
+            _parse_rop(ROOT / "Python" / "register_ops" / "calls.rop")[1]
+        ).splitlines() if l.startswith("arm py.Call.Bound2("))
         self.assertTrue(line.startswith("arm py.Call.Bound2(args: [a0: Src, a1: Src])"), line)
 
     def test_an_over_long_refinement_is_refused(self):
@@ -2721,7 +2768,7 @@ class ArmSignatureTests(unittest.TestCase):
         self.assertEqual(found, ["call.PythonTarget receives args, which the arm refines: pass "
                                  "the element values it reads, not the list"])
         # The retirements spend it, and the self-slot rows read the slot only
-        self.assertEqual(self.diagnostics("calls.rop", "", ""), [])
+        self.assertEqual(self.products.program.diagnostics, ())
 
     def test_an_element_is_borrowed(self):
         found = self.diagnostics(
@@ -2745,11 +2792,10 @@ class ArmSignatureTests(unittest.TestCase):
     def test_types_are_asserted_at_the_entry_and_change_nothing_else(self):
         # Without the signature the arm's C is the same less its asserts,
         # which a build without assertions compiles out
-        program = rop_verify.verified(mutated_program(
-            "displays.rop", "arm py.AddElement.Append(container: Src<list>)",
-            "arm py.AddElement.Append"))
-        self.assertEqual(program.diagnostics, ())
-        plain = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        plain = edited_products(
+            "displays.rop", [("arm py.AddElement.Append(container: Src<list>)",
+                              "arm py.AddElement.Append")],
+            arms=("AddElement.Append", "AddElement.Append_TT"))
         for arm in ("AddElement.Append", "AddElement.Append_TT"):
             with self.subTest(arm=arm):
                 typed = self.products.lowered[arm].body
@@ -2796,12 +2842,11 @@ class SyntaxFormTests(unittest.TestCase):
             rop_syntax.parse(self.OLD, "old.rop")
 
     def test_comments_round_trip(self):
-        for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
+        for path in _rop_files():
             with self.subTest(path=path.name):
-                text = path.read_text()
-                parsed = rop_syntax.parse(text, path.name)
+                text, parsed = _parse_rop(path)
                 again = rop_print.print_file(parsed)
-                self.assertEqual(parsed, rop_syntax.parse(again, path.name))
+                self.assertEqual(parsed, rop_syntax.parse(again, str(path)))
                 comments = lambda s: [l.strip() for l in s.splitlines()
                                       if l.strip().startswith("//")]
                 self.assertEqual(comments(text), comments(again))
@@ -2814,9 +2859,8 @@ class TestDecidesTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(rop_check.source_files())
-        assert not cls.program.diagnostics
-        cls.entries = {e.name: e for e in rop_trace_ops.table(cls.program)[0]}
+        cls.program = _program()
+        cls.entries = {e.name: e for e in _trace_ops_table()[0]}
 
     def entry(self, text):
         program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACTS])
@@ -2862,19 +2906,13 @@ class TestDecidesTests(unittest.TestCase):
                          ["obj.FunctionVersion"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TraceOpNamesTests(unittest.TestCase):
     """The trace IR's operand names and views (rop_trace_ops, jit.md §4.3)"""
 
     @classmethod
     def setUpClass(cls):
-        program = rop_verify.load(rop_check.source_files())
-        assert not program.diagnostics
-        cls.program = program
-        cls.entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
+        cls.program = _program()
+        cls.entries = {e.name: e for e in _trace_ops_table()[0]}
 
     def view(self, name):
         return "\n".join(rop_trace_ops.view_lines(self.entries[name]))
@@ -3016,8 +3054,8 @@ class BuildBodyTests(unittest.TestCase):
 
     def test_the_bodies_print_and_parse_back(self):
         path = ROOT / "Python" / "register_ops" / "iteration.rop"
-        parsed = rop_syntax.parse(path.read_text(), path.name)
-        again = rop_syntax.parse(rop_print.print_file(parsed), path.name)
+        _, parsed = _parse_rop(path)
+        again = rop_syntax.parse(rop_print.print_file(parsed), str(path))
         self.assertEqual(again, parsed)
 
     def test_an_arm_lowers_once_per_build(self):
@@ -3033,23 +3071,21 @@ class BuildBodyTests(unittest.TestCase):
         self.assertIn("_PyRop_ListStepsHere",
                       "\n".join(self.products.lowered_ft["ForIter.List"].body))
         self.assertNotIn("Tuple.Generic", self.products.lowered_ft)
-        out = io.StringIO()
-        rop_generator.write_cases(out, self.products, [])
-        text = out.getvalue()
+        text = _cases_text()
         at = text.index("TARGET(ForIter_List)")
         self.assertGreater(text.rindex("#ifdef Py_GIL_DISABLED", 0, at),
                            text.rindex("#endif", 0, at))
 
     def test_free_threaded_rows_are_left_out_of_the_gil_tables(self):
-        names = {e.name for e in rop_trace_ops.table(self.program)[0]}
+        names = {e.name for e in _trace_ops_table()[0]}
         for row in self.FT_ROWS:
             with self.subTest(row=row):
                 self.assertNotIn(self.program.externs[row].name, names)
 
     def test_the_gil_templates_call_no_list_extern(self):
-        tpls, _, _ = rop_templates.build_all(self.products)
+        tpls, _, _ = _templates()
         entries = {rop_trace_ops.op_id(e.name): e.name
-                   for e in rop_trace_ops.table(self.program)[0]}
+                   for e in _trace_ops_table()[0]}
         for arm in ("ForIter.List", "GetItem.ListIndex", "Unpack.List", "Unpack.Tuple"):
             tpl = next(t for t in tpls if t.arm == arm)
             with self.subTest(arm=arm):
@@ -3070,10 +3106,8 @@ class TraceCallTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        program = rop_verify.load(rop_check.source_files())
-        assert not program.diagnostics
-        cls.program = program
-        entries, cls.calls, cls.refused = rop_trace_ops.table(program)
+        cls.program = _program()
+        entries, cls.calls, cls.refused = _trace_ops_table()
         cls.entries = {e.name: e for e in entries}
 
     def adapter(self, row):
@@ -3169,3 +3203,7 @@ class TraceCallTests(unittest.TestCase):
                          ["frame.RotateHomes", "own.RetireFailedCall",
                           "own.RetireSources"])
         self.assertEqual(count("a value span"), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -764,6 +764,7 @@ _PyMethodJit_EmitMethod(M8Method *m)
             m->blocks[bi].is_cold = 1;
         }
     }
+    m->reachable = reachable;
 
     BlockAlloc *ballocs = _PyTraceZone_Alloc(&m->zone, (size_t)nb * sizeof(BlockAlloc));
     if (ballocs == NULL) {
@@ -927,6 +928,7 @@ _PyMethodJit_EmitMethod(M8Method *m)
     if (above + frame_size > M8_MAX_FRAME) {
         return 0;
     }
+    m->frame_size = frame_size;
 
     /* Setup codegen context for Pass 2 */
     c.ir = &dummy_ir;

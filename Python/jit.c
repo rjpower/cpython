@@ -130,6 +130,12 @@ _PyJit_InitInterpreter(PyInterpreterState *interp)
         }
     }
     interp->ceval.jit_tier = tier;
+#ifdef _PY_JIT_SUPPORTED
+    PyStatus method_status = _PyMethodJit_InitConfig(config);
+    if (_PyStatus_EXCEPTION(method_status)) {
+        return method_status;
+    }
+#endif
     interp->ceval.jit_warmup = mode == _PyJIT_ALWAYS ? 1 : _PyJIT_WARMUP;
     interp->ceval.jit_max_deopts = mode == _PyJIT_ALWAYS
         ? _PyJIT_MAX_COMPILES : _PyJIT_MAX_DEOPTS_ON;

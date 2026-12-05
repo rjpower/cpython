@@ -486,7 +486,8 @@ _PyRop_PushPolyExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      PyValue func, const _PyIRWord *head,
                      const _PyFbCallee *ce)
 {
-    _PyInterpreterFrame *c = _PyThreadState_PushFrameUnchecked(tstate, (int)ce->nslots);
+    _PyInterpreterFrame *c = _PyThreadState_PushFrameUncheckedFrom(
+        tstate, (int)ce->nslots, (int)ce->operands);
     c->previous = frame;
     c->depth = frame->depth + 1;
     c->f_funcobj = (PyFunctionObject *)_PyValue_ObjectOwnerSteal(func);
@@ -505,7 +506,8 @@ _PyRop_PushPolyBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyMethodObject *m = (PyMethodObject *)PyValue_AsKnownObjectBorrow(PyValue_Borrow(fn));
     PyValue func = PyValue_DUP(PyValue_FromObjectBorrow(m->im_func));
     PyValue receiver = PyValue_DUP(PyValue_Borrow(m->im_self));
-    _PyInterpreterFrame *c = _PyThreadState_PushFrameUnchecked(tstate, (int)ce->nslots);
+    _PyInterpreterFrame *c = _PyThreadState_PushFrameUncheckedFrom(
+        tstate, (int)ce->nslots, 1 + (int)ce->operands);
     c->previous = frame;
     c->depth = frame->depth + 1;
     c->f_funcobj = (PyFunctionObject *)PyValue_AsKnownObjectSteal(func);
@@ -513,8 +515,8 @@ _PyRop_PushPolyBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
     c->frame_obj = NULL;
     c->slots[0] = receiver;
     _PyValue_CheckHome(c->slots[0]);
-    PyValue_CLOSE(fn);
     _PyRop_TakeRange(frame, head, (int)ce->first, (int)ce->operands, &c->slots[1]);
+    PyValue_CLOSE(fn);
     _PyRop_PushHead(c, ce);
     return c;
 }

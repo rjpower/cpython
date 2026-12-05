@@ -41,12 +41,52 @@ static const _PyTraceCSig M8_REF_CLOSE_SIG = {2, 0, {{0}}, {_PyTRACE_CS_PTR, _Py
 
 /* ---- Shared lowering helpers ------------------------------------------- */
 
-/* The end of a test that leaves cc set: the flags for the guard that
- * follows, if it is the test's only use, else a Bool */
-static void
-test_done(_PyTraceCodegen *c, _PyTraceRef k, int cc)
+/* Short forward jumps (rel8) for intra-op mini-branches, patched directly in
+ * c->code before any cross-op label or fixup is needed. */
+static uint32_t
+jcc_short_fwd(_PyTraceCodegen *c, int cc)
 {
-    assert(_PyTrace_Machine[c->ir->ins[k].op].flags & _PyTRACE_CON_FUSES);
+    _PyTraceCodegen_Byte(c, (uint8_t)(0x70 | cc));
+    uint32_t at = c->len;
+    _PyTraceCodegen_Byte(c, 0);
+    return at;
+}
+
+static uint32_t
+jmp_short_fwd(_PyTraceCodegen *c)
+{
+    _PyTraceCodegen_Byte(c, 0xEB);
+    uint32_t at = c->len;
+    _PyTraceCodegen_Byte(c, 0);
+    return at;
+}
+
+static void
+patch_short_fwd(_PyTraceCodegen *c, uint32_t at)
+{
+    if (c->failed) {
+        return;
+    }
+    int64_t rel = (int64_t)c->len - (int64_t)(at + 1);
+    assert(rel >= -128 && rel <= 127);
+    c->code[at] = (uint8_t)(int8_t)rel;
+}
+
+/* not r64 (F7 /2) */
+static void
+not_r(_PyTraceCodegen *c, int r)
+{
+    WROTE(c, r);
+    rex(c, 1, 0, 0, r, 0);
+    _PyTraceCodegen_Byte(c, 0xF7);
+    modrm_rr(c, 2, r);
+}
+
+/* The end of a test that leaves cc set: the flags for the guard or CFG branch
+ * that follows, if it is the test's only use, else a Bool */
+static void
+test_done_flags(_PyTraceCodegen *c, _PyTraceRef k, int cc)
+{
     if (_PyTraceCodegen_CanFuseCmp(c, k)) {
         c->fuse_want = _PyTRACE_NO_REF;
         c->fused_value = k;
@@ -56,6 +96,13 @@ test_done(_PyTraceCodegen *c, _PyTraceRef k, int cc)
     int dst = def_reg(c, k);
     setcc(c, cc, dst);
     def_done(c, k, dst);
+}
+
+static void
+test_done(_PyTraceCodegen *c, _PyTraceRef k, int cc)
+{
+    assert(_PyTrace_Machine[c->ir->ins[k].op].flags & _PyTRACE_CON_FUSES);
+    test_done_flags(c, k, cc);
 }
 
 static int
@@ -312,29 +359,39 @@ count_test_of(_PyTraceCodegen *c, _PyTraceRef v)
     return COUNT_ANY;
 }
 
-/* Jump to label unless word r owns a count, testing what t leaves open */
-static void
-skip_uncounted(_PyTraceCodegen *c, count_test t, int r, int label)
+/* Emit short forward skip jumps unless word r owns a count, returning the
+ * number of patch sites recorded in sk[0..1]. */
+static int
+skip_uncounted_short(_PyTraceCodegen *c, count_test t, int r, uint32_t sk[2])
 {
     switch (t) {
         case COUNT_NONE:
         case COUNT_BARE:
-            return;
+            return 0;
         case COUNT_TAG:
             /* An object word owns a count unless it has the immortal tag */
             rex(c, 0, 0, 0, r, 1);
             _PyTraceCodegen_Byte(c, 0xF6);                    // test r8, Py_TAG_REFCNT
             modrm_rr(c, 0, r);
             _PyTraceCodegen_Byte(c, Py_TAG_REFCNT);
-            jcc(c, CC_NE, label);
-            return;
+            sk[0] = jcc_short_fwd(c, CC_NE);
+            return 1;
         case COUNT_ANY:
             rr(c, 0x85, r, r);                // test r, r
-            jcc(c, CC_E, label);
+            sk[0] = jcc_short_fwd(c, CC_E);
             mov_imm(c, R11, (int64_t)Py_OWNED_MASK);
             rr(c, 0x85, R11, r);              // test r, r11
-            jcc(c, CC_NE, label);
-            return;
+            sk[1] = jcc_short_fwd(c, CC_NE);
+            return 2;
+    }
+    Py_UNREACHABLE();
+}
+
+static void
+patch_skips(_PyTraceCodegen *c, const uint32_t sk[2], int nsk)
+{
+    for (int i = 0; i < nsk; i++) {
+        patch_short_fwd(c, sk[i]);
     }
 }
 #endif
@@ -389,10 +446,10 @@ lower_dup(_PyTraceCodegen *c, _PyTraceRef k, _PyTraceRef v)
         }
         _PyTraceTarget_Move(c, gpr_loc(dst), layout.result[0].at, _PyTRACE_GPR);
 #else
-        int done = _PyTraceCodegen_NewLabel(c);
-        skip_uncounted(c, count_test_of(c, v), dst, done);
+        uint32_t sk[2];
+        int nsk = skip_uncounted_short(c, count_test_of(c, v), dst, sk);
         count_op(c, 0, dst);
-        _PyTraceCodegen_Bind(c, done);
+        patch_skips(c, sk, nsk);
 #endif
     }
     def_done(c, k, dst);
@@ -417,9 +474,11 @@ lower_close(_PyTraceCodegen *c, const _PyTraceIns *ins, _PyTraceRef v)
         int r = use_gpr(c, v, R10);
         int done = _PyTraceCodegen_NewLabel(c);
         int cold = _PyTraceCodegen_NewLabel(c);
-        skip_uncounted(c, count_test_of(c, v), r, done);
+        uint32_t sk[2];
+        int nsk = skip_uncounted_short(c, count_test_of(c, v), r, sk);
         count_op(c, 1, r);
         jcc(c, CC_E, cold);
+        patch_skips(c, sk, nsk);
         _PyTraceCodegen_Bind(c, done);
         if (_PyTraceCodegen_Grow(c, (void **)&c->colds, &c->colds_cap, c->ncolds,
                                  sizeof(_PyTraceColdClose)) == 0) {
@@ -445,9 +504,11 @@ lower_close(_PyTraceCodegen *c, const _PyTraceIns *ins, _PyTraceRef v)
     int r = use_gpr(c, v, R10);
     int done = _PyTraceCodegen_NewLabel(c);
     int cold = _PyTraceCodegen_NewLabel(c);
-    skip_uncounted(c, count_test_of(c, v), r, done);
+    uint32_t sk[2];
+    int nsk = skip_uncounted_short(c, count_test_of(c, v), r, sk);
     count_op(c, 1, r);
     jcc(c, CC_E, cold);
+    patch_skips(c, sk, nsk);
     _PyTraceCodegen_Bind(c, done);
     if (_PyTraceCodegen_Grow(c, (void **)&c->colds, &c->colds_cap, c->ncolds,
                              sizeof(_PyTraceColdClose)) == 0) {
@@ -594,43 +655,21 @@ lower_slot(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     def_done(c, k, dst);
 }
 
-/* A Bool from two branches: dst = 1 unless a jump went to no */
+/* Compare whether word v is an inline float without any 64-bit immediate:
+ * since Py_DOUBLE_OFFSET == 1 << 49 and Py_INT_BASE == 0x7FFC << 49 are both
+ * multiples of 2**49, Py_DOUBLE_OFFSET <= v < Py_INT_BASE holds iff
+ * (v >> 49) - 1 < (Py_INT_BASE >> 49) - 1 (CC_B). */
 static void
-bool_join(_PyTraceCodegen *c, _PyTraceRef k, int no)
+inline_float_cmp(_PyTraceCodegen *c, _PyTraceRef v)
 {
-    int done = _PyTraceCodegen_NewLabel(c);
-    _PyTraceLoc l = c->cur[k];
-    if (l.where == _PyTRACE_LOC_GPR) {
-        mov_imm(c, l.reg, 1);
-        jmp(c, done);
-        _PyTraceCodegen_Bind(c, no);
-        mov_imm(c, l.reg, 0);
-        _PyTraceCodegen_Bind(c, done);
-        def_done(c, k, l.reg);
-        return;
-    }
-    int32_t disp = _PyTraceCodegen_SpillDisp(c, c->loc[k].spill);
-    rex(c, 1, 0, 0, RSP, 0);
-    _PyTraceCodegen_Byte(c, 0xC7);
-    mem(c, 0, RSP, NO_INDEX, 1, disp);
-    imm32(c, 1);
-    jmp(c, done);
-    _PyTraceCodegen_Bind(c, no);
-    rex(c, 1, 0, 0, RSP, 0);
-    _PyTraceCodegen_Byte(c, 0xC7);
-    mem(c, 0, RSP, NO_INDEX, 1, disp);
-    imm32(c, 0);
-    _PyTraceCodegen_Bind(c, done);
-}
-
-/* Jump to no unless word v is an inline float: v - OFFSET < INT_BASE - OFFSET */
-static void
-inline_float_test(_PyTraceCodegen *c, _PyTraceRef v, int no)
-{
+    static_assert(Py_DOUBLE_OFFSET == ((uintptr_t)1 << 49),
+                  "inline_float_cmp assumes Py_DOUBLE_OFFSET == 1 << 49");
+    static_assert(Py_INT_BASE == ((uintptr_t)0x7FFC << 49),
+                  "inline_float_cmp assumes Py_INT_BASE == 0x7FFC << 49");
     mov_rr(c, R10, use_gpr(c, v, R10));
-    alu_imm64(c, 5, R10, Py_DOUBLE_OFFSET);
-    alu_imm64(c, 7, R10, Py_INT_BASE - Py_DOUBLE_OFFSET);
-    jcc(c, CC_AE, no);
+    shift_imm(c, 5, R10, 49);
+    alu_imm(c, 5, R10, 1);
+    alu_imm(c, 7, R10, (int32_t)((Py_INT_BASE >> 49) - 1));
 }
 
 static void
@@ -640,30 +679,30 @@ lower_val(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     int dst;
     switch (ins->op) {
         case _PyTRACE_OP_val_BothInlineInt: {
-            /* (a & b) >= Py_INT_BASE: the top 13 bits all set */
+            /* (a & b) >= Py_INT_BASE iff (~(a & b)) >> (64 - Py_INT_SHIFT) == 0 */
             _PyTraceV_val_BothInlineInt v = _PyTraceV_val_BothInlineInt_of(ir, k);
             mov_rr(c, R10, use_gpr(c, v.a, R10));
-            rr(c, 0x21, use_gpr(c, v.b, R11), R10);
+            if (v.a != v.b) {
+                rr(c, 0x21, use_gpr(c, v.b, R11), R10);
+            }
+            not_r(c, R10);
             shift_imm(c, 5, R10, 64 - Py_INT_SHIFT);
-            alu_imm(c, 7, R10, (1 << Py_INT_SHIFT) - 1);
             test_done(c, k, CC_E);
             return;
         }
         case _PyTRACE_OP_val_BothInlineFloat: {
             _PyTraceV_val_BothInlineFloat v = _PyTraceV_val_BothInlineFloat_of(ir, k);
             if (v.a == v.b) {
-                /* One word's kind (a float guard): v - OFFSET < INT_BASE -
-                 * OFFSET, unsigned, as flags for the guard */
-                mov_rr(c, R10, use_gpr(c, v.a, R10));
-                alu_imm64(c, 5, R10, Py_DOUBLE_OFFSET);
-                alu_imm64(c, 7, R10, Py_INT_BASE - Py_DOUBLE_OFFSET);
+                inline_float_cmp(c, v.a);
                 test_done(c, k, CC_B);
                 return;
             }
-            int no = _PyTraceCodegen_NewLabel(c);
-            inline_float_test(c, v.a, no);
-            inline_float_test(c, v.b, no);
-            bool_join(c, k, no);
+            /* Short-circuit leaving CC_B (CF=1) iff both are inline floats */
+            inline_float_cmp(c, v.a);
+            uint32_t fail = jcc_short_fwd(c, CC_AE);
+            inline_float_cmp(c, v.b);
+            patch_short_fwd(c, fail);
+            test_done(c, k, CC_B);
             return;
         }
         case _PyTRACE_OP_val_IsObject: {
@@ -675,11 +714,13 @@ lower_val(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             return;
         }
         case _PyTRACE_OP_val_IsTaggedIndex: {
-            /* bits - Py_INDEX_BASE < 2**48 */
+            /* bits - Py_INDEX_BASE < 2**48 iff (bits >> 48) == 1 */
+            static_assert(Py_INDEX_BASE == ((uintptr_t)1 << 48),
+                          "val.IsTaggedIndex assumes Py_INDEX_BASE == 1 << 48");
             _PyTraceV_val_IsTaggedIndex v = _PyTraceV_val_IsTaggedIndex_of(ir, k);
             mov_rr(c, R10, use_gpr(c, v.c, R10));
-            alu_imm64(c, 5, R10, Py_INDEX_BASE);
             shift_imm(c, 5, R10, 48);
+            alu_imm(c, 7, R10, 1);
             test_done(c, k, CC_E);
             return;
         }
@@ -800,19 +841,19 @@ lower_val(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
                 def_done(c, k, x);
                 return;
             }
-            int is_int = _PyTraceCodegen_NewLabel(c), done = _PyTraceCodegen_NewLabel(c);
             mov_rr(c, R10, use_gpr(c, v, R10));
-            mov_imm(c, R11, (int64_t)Py_INT_BASE);
-            rr(c, 0x39, R11, R10);
-            jcc(c, CC_AE, is_int);
+            mov_rr(c, R11, R10);
+            not_r(c, R11);
+            shift_imm(c, 5, R11, 64 - Py_INT_SHIFT);
+            uint32_t is_int = jcc_short_fwd(c, CC_E);
             alu_imm64(c, 5, R10, Py_DOUBLE_OFFSET);
             movq_to_xmm(c, x, R10);
-            jmp(c, done);
-            _PyTraceCodegen_Bind(c, is_int);
+            uint32_t done = jmp_short_fwd(c);
+            patch_short_fwd(c, is_int);
             shift_imm(c, 4, R10, Py_INT_SHIFT);
             shift_imm(c, 7, R10, Py_INT_SHIFT);
             sse_rr(c, 0xF2, 1, 0x2A, x, R10);   // cvtsi2sd x, r10
-            _PyTraceCodegen_Bind(c, done);
+            patch_short_fwd(c, done);
             def_done(c, k, x);
             return;
         }
@@ -990,13 +1031,13 @@ lower_scaled(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             rr(c, 0x85, R11, R11);
             jcc(c, CC_E, exit);
             divide_scratch(c);
-            int exact = _PyTraceCodegen_NewLabel(c);
             rr(c, 0x85, RDX, RDX);
-            jcc(c, CC_E, exact);
+            uint32_t exact1 = jcc_short_fwd(c, CC_E);
             rr(c, 0x31, R11, RDX);          // xor rdx, r11
-            jcc(c, CC_NS, exact);
+            uint32_t exact2 = jcc_short_fwd(c, CC_NS);
             alu_imm(c, 5, R10, 1);
-            _PyTraceCodegen_Bind(c, exact);
+            patch_short_fwd(c, exact1);
+            patch_short_fwd(c, exact2);
             mov_rr(c, R11, R10);
             shift_imm(c, 4, R11, Py_INT_SHIFT);
             shift_imm(c, 7, R11, Py_INT_SHIFT);
@@ -1016,14 +1057,14 @@ lower_scaled(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             rr(c, 0x85, R11, R11);
             jcc(c, CC_E, exit);
             divide_scratch(c);
-            int done = _PyTraceCodegen_NewLabel(c);
             rr(c, 0x85, RDX, RDX);
-            jcc(c, CC_E, done);
+            uint32_t done1 = jcc_short_fwd(c, CC_E);
             mov_rr(c, R10, RDX);
             rr(c, 0x31, R11, R10);          // xor r10, r11
-            jcc(c, CC_NS, done);
+            uint32_t done2 = jcc_short_fwd(c, CC_NS);
             rr(c, 0x01, R11, RDX);          // add rdx, r11
-            _PyTraceCodegen_Bind(c, done);
+            patch_short_fwd(c, done1);
+            patch_short_fwd(c, done2);
             mov_rr(c, R10, RDX);
             break;
         }
@@ -1040,9 +1081,8 @@ lower_scaled(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             rr(c, 0x85, R11, R11);
             jcc(c, CC_S, exit);
             shift_imm(c, 7, R11, Py_INT_SHIFT);
-            int zero = _PyTraceCodegen_NewLabel(c);
             rr(c, 0x85, R10, R10);
-            jcc(c, CC_E, zero);
+            uint32_t zero = jcc_short_fwd(c, CC_E);
             alu_imm(c, 7, R11, 63);
             jcc(c, CC_G, exit);
             /* r10 = (a << count) >> count - a, which is 0 when the shift
@@ -1057,7 +1097,7 @@ lower_scaled(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             rr(c, 0x85, R10, R10);
             jcc(c, CC_NE, exit);
             mov_rr(c, R10, R11);
-            _PyTraceCodegen_Bind(c, zero);
+            patch_short_fwd(c, zero);
             int dst = def_reg(c, k);
             mov_rr(c, dst, R10);
             def_done(c, k, dst);
@@ -1075,11 +1115,10 @@ lower_scaled(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             rr(c, 0x85, R11, R11);
             jcc(c, CC_S, exit);
             shift_imm(c, 7, R11, Py_INT_SHIFT);
-            int counted = _PyTraceCodegen_NewLabel(c);
             alu_imm(c, 7, R11, 63);
-            jcc(c, CC_LE, counted);
+            uint32_t counted = jcc_short_fwd(c, CC_LE);
             mov_imm(c, R11, 63);
-            _PyTraceCodegen_Bind(c, counted);
+            patch_short_fwd(c, counted);
             mov_rr(c, RCX, R11);
             shift_cl(c, 7, R10);
             alu_imm(c, 4, R10, -((int32_t)1 << Py_INT_SHIFT));
@@ -1183,15 +1222,23 @@ lower_numeric(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             return;
         }
         case _PyTRACE_OP_arith_EqDoubles: {
-            /* Equal and ordered: ZF set, PF clear */
+            /* Equal and ordered: ZF set, PF clear.  Short-circuit != (ZF=0),
+             * else setp r10b; test r10b, r10b leaves ZF=1 iff PF=0 (CC_E). */
             _PyTraceV_arith_EqDoubles v = _PyTraceV_arith_EqDoubles_of(ir, k);
             int a = use_xmm(c, v.a, XMM_SCRATCH_A);
             int b = use_xmm(c, v.b, XMM_SCRATCH_B);
-            int no = _PyTraceCodegen_NewLabel(c);
             sse_rr(c, 0x66, 0, 0x2E, a, b);    // ucomisd a, b
-            jcc(c, CC_P, no);
-            jcc(c, CC_NE, no);
-            bool_join(c, k, no);
+            uint32_t ne = jcc_short_fwd(c, CC_NE);
+            WROTE(c, R10);
+            rex(c, 0, 0, 0, R10, 1);
+            _PyTraceCodegen_Byte(c, 0x0F);
+            _PyTraceCodegen_Byte(c, (uint8_t)(0x90 | CC_P));
+            modrm_rr(c, 0, R10);               // setp r10b
+            rex(c, 0, R10, 0, R10, 1);
+            _PyTraceCodegen_Byte(c, 0x84);
+            modrm_rr(c, R10, R10);             // test r10b, r10b
+            patch_short_fwd(c, ne);
+            test_done_flags(c, k, CC_E);
             return;
         }
         case _PyTRACE_OP_arith_LtDoubles: {
@@ -1221,32 +1268,39 @@ lower_numeric(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         }
         case _PyTRACE_OP_val_FloatOperands: {
             /* Two inline numbers (bits >= Py_DOUBLE_OFFSET) that are not two
-             * inline ints ((a & b) >= Py_INT_BASE) */
+             * inline ints ((a & b) >= Py_INT_BASE).  Zero 64-bit immediates;
+             * short-circuits into flags so the following guard/branch fuses. */
+            static_assert(Py_DOUBLE_OFFSET == ((uintptr_t)1 << 49),
+                          "val.FloatOperands assumes Py_DOUBLE_OFFSET == 1 << 49");
             _PyTraceV_val_FloatOperands v = _PyTraceV_val_FloatOperands_of(ir, k);
-            int no = _PyTraceCodegen_NewLabel(c);
-            int ra = use_gpr(c, v.a, R10);
-            cmp_word(c, ra, Py_DOUBLE_OFFSET);
-            jcc(c, CC_B, no);
-            int rb = use_gpr(c, v.b, R10);
-            cmp_word(c, rb, Py_DOUBLE_OFFSET);
-            jcc(c, CC_B, no);
+            if (v.a == v.b) {
+                inline_float_cmp(c, v.a);
+                test_done_flags(c, k, CC_B);
+                return;
+            }
+            mov_rr(c, R10, use_gpr(c, v.a, R10));
+            shift_imm(c, 5, R10, 49);
+            uint32_t fail_a = jcc_short_fwd(c, CC_E);
+            mov_rr(c, R10, use_gpr(c, v.b, R10));
+            shift_imm(c, 5, R10, 49);
+            uint32_t fail_b = jcc_short_fwd(c, CC_E);
             mov_rr(c, R10, use_gpr(c, v.a, R10));
             rr(c, 0x21, use_gpr(c, v.b, R11), R10);
-            cmp_word(c, R10, Py_INT_BASE);
-            jcc(c, CC_AE, no);
-            bool_join(c, k, no);
+            not_r(c, R10);
+            shift_imm(c, 5, R10, 64 - Py_INT_SHIFT);
+            patch_short_fwd(c, fail_a);
+            patch_short_fwd(c, fail_b);
+            test_done_flags(c, k, CC_NE);
             return;
         }
         case _PyTRACE_OP_val_ExactBool: {
             _PyTraceV_val_ExactBool v = _PyTraceV_val_ExactBool_of(ir, k);
-            int yes = _PyTraceCodegen_NewLabel(c), no = _PyTraceCodegen_NewLabel(c);
             int r = use_gpr(c, v.v, R10);
             cmp_word(c, r, PyValue_True.bits);
-            jcc(c, CC_E, yes);
+            uint32_t yes = jcc_short_fwd(c, CC_E);
             cmp_word(c, r, PyValue_False.bits);
-            jcc(c, CC_NE, no);
-            _PyTraceCodegen_Bind(c, yes);
-            bool_join(c, k, no);
+            patch_short_fwd(c, yes);
+            test_done_flags(c, k, CC_E);
             return;
         }
         case _PyTRACE_OP_val_BoolIsTrue: {

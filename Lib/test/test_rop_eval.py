@@ -224,7 +224,7 @@ class StateTests(unittest.TestCase):
             HARNESS.template, [0, 0], [], [], rop_differential.FB_FIELD)
         try:
             self.assertEqual(CX.load(frame + CX.off("Frame.executable"), "u64"), code_id)
-            self.assertEqual(CX.load(frame + CX.off("Frame.slots"), "u64"), base)
+            self.assertEqual(frame + CX.off("Frame.slots"), base)
             self.assertNotEqual(thread, 0)
             self.assertNotEqual(site, 0)
         finally:

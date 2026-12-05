@@ -1065,7 +1065,7 @@ class HomeCheckTests(unittest.TestCase):
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         # frame.Deliver stores the result into the caller's slot
         text = "\n".join(p.lowered["Return.Ordinary"].body)
-        self.assertRegex(text, r"->base\[\w+\] = [^;]+;\n\s*_PyValue_CheckHome\(")
+        self.assertRegex(text, r"->slots\[\w+\] = [^;]+;\n\s*_PyValue_CheckHome\(")
 
 
 class FactTests(unittest.TestCase):

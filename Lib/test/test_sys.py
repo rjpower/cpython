@@ -1868,9 +1868,9 @@ class SizeofTest(unittest.TestCase):
             return sys._getframe()
         x = func()
         if support.Py_GIL_DISABLED:
-            INTERPRETER_FRAME = '10P2i2HccP'
+            INTERPRETER_FRAME = '9P2i2HccP'
         else:
-            INTERPRETER_FRAME = '10Pi2HccP'
+            INTERPRETER_FRAME = '9Pi2HccP'
         # The last 'P' is the hidden discard slot that every code object has.
         check(x, size('3P5i2Q2c4P' + INTERPRETER_FRAME + 'PP'))
         # function

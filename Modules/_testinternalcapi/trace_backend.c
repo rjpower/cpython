@@ -401,6 +401,7 @@ _PyTestCapi_TraceBuild(_PyTraceZone *zone, PyObject *instructions, PyObject *sna
         PyErr_NoMemory();
         return NULL;
     }
+    ir->unchecked = 1;
     PyObject *items[2] = {snapshots, instructions};
     for (int part = 0; part < 2; part++) {
         Py_ssize_t n = PySequence_Size(items[part]);

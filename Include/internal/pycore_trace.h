@@ -615,6 +615,10 @@ PyAPI_FUNC(struct _PyTraceIR *) _PyTrace_CompileLog(struct _PyTraceZone *zone,
 PyAPI_FUNC(int) _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log,
                                     const struct _PyTraceIR *ir, int full);
 
+/* Whether code matches the optional PYTHON_TRACE_FILTER substring (or 1 when
+ * unset/empty), used to filter -X trace_dump and -X trace_dump=passes */
+extern int _PyTrace_FilterMatches(PyCodeObject *code);
+
 /* The evaluation mode (Python/trace_eval.c): run the template of the word
  * at index word of frame's words on the frame's homes.  0: the word went on
  * to *next; 1: it missed or failed a check, and the family's generic arm

@@ -83,16 +83,16 @@ _PyTraceOpt_SetPasses(unsigned passes)
 }
 
 static int run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
-                         _PyTraceOptStats *stats, char *why, size_t size);
+                         _PyTraceOptStats *stats, int *edited, char *why, size_t size);
 
 /* Run one whole-trace pass on *ir and commit it, recording its work in
  * stats: 0, or -1 with why set */
 static int
 run_pass(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
-         _PyTraceOptStats *stats, char *why, size_t size)
+         _PyTraceOptStats *stats, int *edited, char *why, size_t size)
 {
     uint64_t before = _PyTraceWork_Total();
-    int rc = run_pass_work(info, ir, mask, stats, why, size);
+    int rc = run_pass_work(info, ir, mask, stats, edited, why, size);
     int i = (int)(info - _PyTrace_Passes);
     if (i < _PyTRACE_MAX_PASSES) {
         stats->work[i] += (uint32_t)(_PyTraceWork_Total() - before);
@@ -102,9 +102,12 @@ run_pass(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
 
 static int
 run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
-              _PyTraceOptStats *stats, char *why, size_t size)
+              _PyTraceOptStats *stats, int *edited, char *why, size_t size)
 {
     _PyTracePass p;
+    if (edited != NULL) {
+        *edited = 0;
+    }
     if (_PyTracePass_Begin(&p, *ir, mask, stats) < 0) {
         PyOS_snprintf(why, size, "%s: out of memory", info->name);
         return -1;
@@ -117,6 +120,9 @@ run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
             PyOS_snprintf(why, size, "%s: out of memory", info->name);
         }
         return -1;
+    }
+    if (edited != NULL) {
+        *edited = p.edited;
     }
     /* A pass that edited, and the compaction, commit */
     if (p.edited || info->run == NULL) {
@@ -146,13 +152,23 @@ verify_after(const char *name, const _PyTraceIR *ir, char *why, size_t size)
 
 /* -X trace_dump=passes: the trace after emission and after each pass */
 static void
-dump_after(FILE *dump, const char *name, const _PyTraceIR *ir, uint32_t work)
+dump_after(FILE *dump, const char *name, const _PyTraceIR *ir,
+           int has_prev, uint32_t prev_nins, int edited, uint32_t work)
 {
     if (dump == NULL) {
         return;
     }
-    if (fprintf(dump, "pytrace-pass %s instructions %u snapshots %u work %u\n", name,
-                (unsigned)ir->nins, (unsigned)ir->nsnaps, (unsigned)work) >= 0) {
+    int ok;
+    if (has_prev) {
+        ok = fprintf(dump, "=== after %s: nins %u -> %u (edited=%d, snapshots=%u, work=%u) ===\n",
+                     name, (unsigned)prev_nins, (unsigned)ir->nins, edited,
+                     (unsigned)ir->nsnaps, (unsigned)work);
+    }
+    else {
+        ok = fprintf(dump, "=== after %s: nins %u (snapshots=%u, work=%u) ===\n",
+                     name, (unsigned)ir->nins, (unsigned)ir->nsnaps, (unsigned)work);
+    }
+    if (ok >= 0) {
         (void)_PyTraceIR_Write(dump, ir);
     }
 }
@@ -162,7 +178,7 @@ _PyTracePasses_Run(_PyTraceIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE
                    char *why, size_t size)
 {
     why[0] = '\0';
-    dump_after(dump, "emission", *ir, stats->emit_work);
+    dump_after(dump, "emission", *ir, 0, (*ir)->nins, 0, stats->emit_work);
 #ifndef NDEBUG
     if (verify_after("emission", *ir, why, size) < 0) {
         return -1;
@@ -173,13 +189,15 @@ _PyTracePasses_Run(_PyTraceIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE
         if (info->form != _PyTRACE_FORM_TRACE || (info->bit && !(mask & info->bit))) {
             continue;
         }
-        if (run_pass(info, ir, mask, stats, why, size) < 0) {
+        uint32_t prev_nins = (*ir)->nins;
+        int edited = 0;
+        if (run_pass(info, ir, mask, stats, &edited, why, size) < 0) {
             return -1;
         }
         if (info->run == pass_verify) {
             continue;
         }
-        dump_after(dump, info->name, *ir, stats->work[i]);
+        dump_after(dump, info->name, *ir, 1, prev_nins, edited, stats->work[i]);
 #ifndef NDEBUG
         if (verify_after(info->name, *ir, why, size) < 0) {
             return -1;
@@ -197,7 +215,7 @@ _PyTracePasses_RunOne(_PyTraceIR **ir, const char *name, _PyTraceOptStats *stats
         const _PyTracePassInfo *info = &_PyTrace_Passes[i];
         if (info->form == _PyTRACE_FORM_TRACE && strcmp(info->name, name) == 0) {
             why[0] = '\0';
-            return run_pass(info, ir, _PyTRACE_PASS_ALL, stats, why, sizeof(why));
+            return run_pass(info, ir, _PyTRACE_PASS_ALL, stats, NULL, why, sizeof(why));
         }
     }
     return -1;

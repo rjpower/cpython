@@ -172,6 +172,16 @@ class VerifierTests(unittest.TestCase):
         ins = [I("arith.Add", 1, 1), I("trace.Const", imm=1), I("trace.Return")]
         self.refuse(ins)
 
+    def test_refuses_an_out_of_bounds_keeper(self):
+        for bad_keeper in (0, 1, 65523):
+            ins = [
+                I("trace.Arg", imm=0, rep="word", own="borrowed", keeper=bad_keeper),
+                I("trace.Return"),
+            ]
+            with self.subTest(keeper=bad_keeper):
+                msg = self.refuse(ins)
+                self.assertIn("keeper", msg)
+
     def test_too_many_instructions(self):
         "A value is 16 bits: a trace of more than 65,535 instructions fails"
         ins = [I("trace.Const", imm=0)] * 65_536 + [I("trace.Return")]

@@ -750,6 +750,9 @@ typedef struct _PyTraceIR {
     int peeled;
     /* A build step ran out of memory or past _PyTRACE_MAX_INS */
     int error;
+    /* Synthetic test-only IR (Modules/_testinternalcapi/trace_backend.c) that
+     * may intentionally emit invalid refs to test _PyTraceIR_Verify() */
+    int unchecked;
 } _PyTraceIR;
 
 /* A trace in zone, which holds its arrays (and the trace itself) until the

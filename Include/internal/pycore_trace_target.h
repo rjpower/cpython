@@ -169,6 +169,7 @@ enum {
     _PyTRACE_CFI_SAVED,         // reg is saved at CFA - 8 * value
     _PyTRACE_CFI_REMEMBER,
     _PyTRACE_CFI_RESTORE,
+    _PyTRACE_CFI_DEF_CFA,       // the CFA is reg + value
 };
 
 /* Deferred cold code: own.Close's zero path */
@@ -281,9 +282,16 @@ typedef struct {
     uint32_t area_off, area_size;
     uint32_t slots_off, slots_size, slot_next;
     int frame_too_large;
-    /* A compare whose flags the next instruction's guard reads */
+    /* A compare whose flags the next instruction's guard or CFG branch reads */
     _PyTraceRef fused_value;
     int fused_cc;
+    /* Linear-trace vs CFG lowering controls: has_facts enables queries into
+     * c->facts; linear_fuse enables compare+trace.Guard fusion across k and
+     * k + 1; fuse_want lets a CFG driver opt one compare instruction into
+     * leaving its result in CPU flags for _PyTraceTarget_BranchCond(). */
+    uint8_t has_facts;
+    uint8_t linear_fuse;
+    _PyTraceRef fuse_want;
     _PyCompiledTrace *trace;
     /* The rest of the trace's block, for the exits' arrays, and the exits
      * it has room for */
@@ -341,6 +349,44 @@ extern int _PyTraceCodegen_ReturnedCont(const _PyTraceIR *ir, uint16_t snap);
 extern void _PyTraceCodegen_MovesToPhis(_PyTraceCodegen *c, int backedge);
 /* The convention the trace's entry is called in: C for a kernel */
 extern const _PyTraceAbi *_PyTraceCodegen_EntryAbi(const _PyTraceCodegen *c);
+/* Lower one instruction (CALL or MACHINE, with debug write checks) */
+extern void _PyTraceCodegen_Lower(_PyTraceCodegen *c, _PyTraceRef k);
+
+/* Query linear-trace facts when populated; a CFG driver with has_facts == 0
+ * gets conservative answers without dereferencing c->facts. */
+static inline int
+_PyTraceCodegen_FactHas(const _PyTraceCodegen *c, _PyTraceRef v, uint32_t bit)
+{
+    return c->has_facts && _PyTraceFacts_Has(&c->facts, v, bit, c->at);
+}
+
+static inline int
+_PyTraceCodegen_Uncounted(const _PyTraceCodegen *c, _PyTraceRef v)
+{
+    return c->has_facts ? _PyTraceFacts_Uncounted(&c->facts, v, c->at)
+                        : (c->ir->ins[v].rep != _PyTRACE_REP_WORD);
+}
+
+/* Whether a flag-producing instruction k may leave its result in CPU flags
+ * for the immediately following guard (linear_fuse) or CFG branch
+ * (fuse_want == k) instead of materializing a Bool. */
+static inline int
+_PyTraceCodegen_CanFuseCmp(const _PyTraceCodegen *c, uint32_t k)
+{
+    if (_PyTrace_IsStress(c->stress)) {
+        return 0;
+    }
+    if (c->fuse_want == k) {
+        return 1;
+    }
+    if (!c->linear_fuse) {
+        return 0;
+    }
+    const _PyTraceIR *ir = c->ir;
+    return c->uses != NULL && c->uses[k] == 1 && k + 1 < ir->nins &&
+           ir->ins[k + 1].op == _PyTRACE_OP_trace_Guard &&
+           _PyTraceV_trace_Guard_of(ir, k + 1).cond == k;
+}
 
 /* The offset from the stack pointer of the frame's word at offset at
  * (_PyTRACE_FRAME_*) */
@@ -476,6 +522,11 @@ extern void _PyTraceTarget_StackWord(_PyTraceCodegen *c, _PyTraceLoc dst, int32_
 extern void _PyTraceTarget_CopyWords(_PyTraceCodegen *c, uint32_t slot, _PyTraceLoc ptr,
                                      int word, int nwords);
 extern void _PyTraceTarget_Jump(_PyTraceCodegen *c, int label);
+/* Conditional branch on Bool value cond: jump to label if cond is nonzero
+ * (on_true != 0) or zero (on_true == 0).  Reuses CPU flags when
+ * c->fused_value == cond. */
+extern void _PyTraceTarget_BranchCond(_PyTraceCodegen *c, _PyTraceRef cond,
+                                      int label, int on_true);
 extern void _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn);
 #ifdef Py_HONESTY_SCOPES
 /* An extern call's honesty scope (pycore_honesty.h) around it, by r11 only:

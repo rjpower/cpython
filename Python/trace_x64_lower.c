@@ -41,12 +41,9 @@ static const _PyTraceCSig REF_CLOSE_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTR
 static void
 test_done(_PyTraceCodegen *c, _PyTraceRef k, int cc)
 {
-    const _PyTraceIR *ir = c->ir;
-    assert(_PyTrace_Machine[ir->ins[k].op].flags & _PyTRACE_CON_FUSES);
-    if (!_PyTrace_IsStress(c->stress) && c->uses[k] == 1 && (uint32_t)k + 1 < ir->nins &&
-        ir->ins[k + 1].op == _PyTRACE_OP_trace_Guard &&
-        _PyTraceV_trace_Guard_of(ir, k + 1).cond == k)
-    {
+    assert(_PyTrace_Machine[c->ir->ins[k].op].flags & _PyTRACE_CON_FUSES);
+    if (_PyTraceCodegen_CanFuseCmp(c, k)) {
+        c->fuse_want = _PyTRACE_NO_REF;
         c->fused_value = k;
         c->fused_cc = cc;
         return;
@@ -271,7 +268,7 @@ lower_store_field(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 static int
 uncounted(_PyTraceCodegen *c, _PyTraceRef v)
 {
-    return _PyTraceFacts_Uncounted(&c->facts, v, c->at);
+    return _PyTraceCodegen_Uncounted(c, v);
 }
 
 #ifndef Py_REF_DEBUG
@@ -301,10 +298,10 @@ count_test_of(_PyTraceCodegen *c, _PyTraceRef v)
     if (uncounted(c, v)) {
         return COUNT_NONE;
     }
-    if (_PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_COUNTED), c->at)) {
+    if (_PyTraceCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_COUNTED))) {
         return COUNT_BARE;
     }
-    if (_PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT), c->at)) {
+    if (_PyTraceCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT))) {
         return COUNT_TAG;
     }
     return COUNT_ANY;
@@ -722,16 +719,14 @@ lower_val(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
              * case they prove alone (jit.md 4.6) */
             _PyTraceRef v = _PyTraceV_val_AsDouble_of(ir, k).v;
             int x = def_reg(c, k);
-            if (_PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT),
-                                  c->at)) {
+            if (_PyTraceCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT))) {
                 mov_imm(c, R11, -(int64_t)Py_DOUBLE_OFFSET);
                 rr(c, 0x01, use_gpr(c, v, R10), R11);
                 movq_to_xmm(c, x, R11);
                 def_done(c, k, x);
                 return;
             }
-            if (_PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT),
-                                  c->at)) {
+            if (_PyTraceCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT))) {
                 mov_rr(c, R10, use_gpr(c, v, R10));
                 shift_imm(c, 4, R10, Py_INT_SHIFT);
                 shift_imm(c, 7, R10, Py_INT_SHIFT);
@@ -769,7 +764,7 @@ lower_val(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             int x = use_xmm(c, v.z, XMM_SCRATCH_A);
             sse_rr(c, 0x66, 0, 0x2E, x, x);    // ucomisd x, x
             jcc(c, CC_P, c->exits[e].label);
-            if (c->uses[k] == 0) {
+            if (c->uses != NULL && c->uses[k] == 0) {
                 /* Only the NaN check: a home holds the double, and an
                  * exit or a flush boxes it (val.DoubleWord) */
                 return;

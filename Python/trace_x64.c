@@ -271,6 +271,20 @@ _PyTraceTarget_Jump(_PyTraceCodegen *c, int label)
 }
 
 void
+_PyTraceTarget_BranchCond(_PyTraceCodegen *c, _PyTraceRef cond, int label, int on_true)
+{
+    c->fuse_want = _PyTRACE_NO_REF;
+    if (c->fused_value == cond) {
+        c->fused_value = _PyTRACE_NO_REF;
+        jcc(c, on_true ? c->fused_cc : negate(c->fused_cc), label);
+        return;
+    }
+    int r = use_gpr(c, cond, R10);
+    rr(c, 0x85, r, r);
+    jcc(c, on_true ? CC_NE : CC_E, label);
+}
+
+void
 _PyTraceTarget_Call(_PyTraceCodegen *c, const void *fn)
 {
     call_abs(c, fn);
@@ -448,6 +462,21 @@ saved_registers(_PyTraceCodegen *c)
            _PyTraceTarget_Regs[_PyTRACE_GPR].allocatable;
 }
 
+/* Stack guard-page size and unroll threshold for large-frame probing */
+#define STACK_PROBE_PAGE 4096u
+#define STACK_PROBE_UNROLL_MAX (4u * STACK_PROBE_PAGE)
+
+/* Touch [rsp] to trigger stack growth / guard-page fault without clobbering
+ * any GPR (or qword [rsp], 0). */
+static void
+probe_stack(_PyTraceCodegen *c)
+{
+    rex(c, 1, 0, 0, RSP, 0);
+    _PyTraceCodegen_Byte(c, 0x83);
+    mem(c, 1, RSP, NO_INDEX, 1, 0);
+    _PyTraceCodegen_Byte(c, 0);
+}
+
 void
 _PyTraceTarget_Prologue(_PyTraceCodegen *c)
 {
@@ -464,13 +493,61 @@ _PyTraceTarget_Prologue(_PyTraceCodegen *c)
             cfi(c, _PyTRACE_CFI_SAVED, (uint8_t)r, (uint32_t)(i + 1));
         }
     }
-    /* sub rsp, frame_size */
-    rex(c, 1, 0, 0, RSP, 0);
-    _PyTraceCodegen_Byte(c, 0x81);
-    modrm_rr(c, 5, RSP);
-    imm32(c, (int32_t)c->frame_size);
-    cfi(c, _PyTRACE_CFI_OFFSET_CFA, 0,
-        (uint32_t)(_PyTRACE_TARGET_ENTRY_BYTES + 8 * c->npushes + c->frame_size));
+    uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)c->npushes;
+    if (above + c->frame_size <= STACK_PROBE_PAGE) {
+        /* sub rsp, frame_size */
+        rex(c, 1, 0, 0, RSP, 0);
+        _PyTraceCodegen_Byte(c, 0x81);
+        modrm_rr(c, 5, RSP);
+        imm32(c, (int32_t)c->frame_size);
+        cfi(c, _PyTRACE_CFI_OFFSET_CFA, 0, above + c->frame_size);
+    }
+    else if (c->frame_size <= STACK_PROBE_UNROLL_MAX) {
+        /* Unrolled 4 KiB stack-probe steps: zero GPRs clobbered, exact CFA
+         * after every subtraction. */
+        uint32_t cfa = above;
+        uint32_t rem = c->frame_size;
+        while (rem > STACK_PROBE_PAGE) {
+            alu_imm(c, 5, RSP, (int32_t)STACK_PROBE_PAGE);
+            cfa += STACK_PROBE_PAGE;
+            rem -= STACK_PROBE_PAGE;
+            cfi(c, _PyTRACE_CFI_OFFSET_CFA, 0, cfa);
+            probe_stack(c);
+        }
+        alu_imm(c, 5, RSP, (int32_t)rem);
+        cfa += rem;
+        cfi(c, _PyTRACE_CFI_OFFSET_CFA, 0, cfa);
+        probe_stack(c);
+    }
+    else {
+        /* Looped 4 KiB stack probe for frames > 16 KiB.  R10 and R11 are
+         * backend scratch registers, never callee-saved and never incoming
+         * argument registers in either CAbi or any TailAbi form. */
+#ifndef NDEBUG
+        const _PyTraceAbi *entry_abi = _PyTraceCodegen_EntryAbi(c);
+        assert(!(entry_abi->preserved[_PyTRACE_GPR] & (BIT(R10) | BIT(R11))));
+        for (int a = 0; a < entry_abi->nargs[_PyTRACE_GPR]; a++) {
+            assert(entry_abi->args[_PyTRACE_GPR][a] != R10 &&
+                   entry_abi->args[_PyTRACE_GPR][a] != R11);
+        }
+#endif
+        uint32_t rem = c->frame_size % STACK_PROBE_PAGE;
+        uint32_t full = c->frame_size - rem;
+        mov_rr(c, R10, RSP);
+        cfi(c, _PyTRACE_CFI_DEF_CFA, R10, above);
+        lea(c, R11, RSP, NO_INDEX, 1, -(int32_t)full);
+        int loop = _PyTraceCodegen_NewLabel(c);
+        _PyTraceCodegen_Bind(c, loop);
+        alu_imm(c, 5, RSP, (int32_t)STACK_PROBE_PAGE);
+        probe_stack(c);
+        rr(c, 0x39, R11, RSP);              // cmp rsp, r11
+        jcc(c, CC_NE, loop);
+        if (rem != 0) {
+            alu_imm(c, 5, RSP, (int32_t)rem);
+            probe_stack(c);
+        }
+        cfi(c, _PyTRACE_CFI_DEF_CFA, RSP, above + c->frame_size);
+    }
     /* The entry's first two arguments: tstate and frame, or in and out */
     const uint8_t *args = _PyTraceCodegen_EntryAbi(c)->args[_PyTRACE_GPR];
     store(c, args[0], RSP, NO_INDEX, 1, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8);

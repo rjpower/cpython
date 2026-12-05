@@ -2,16 +2,14 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `05a77b4926a`, 2026-12-04** (tag
-`pyjit-golden-20261204-stage3-final`; Stage 3 Complete — Wave 3D `F8A`
-single-ended `[header | slots[]]` frame stack + `T10` O(1) trace lifecycle,
-eviction & tier-agnostic `_PyCodeExec.compiled_entry` seam; Wave 3E `M8-Prep`
-CFG-decoupled `trace_x64_lower.c`, 64 KiB stack-probe prologue & deduplicated
-exit metadata + `C10` fast native call gather, `MaterializeKwargs`/`Binary.Int`
-refusal fixes & uncounted-borrow verifier fix).
-It fast-forwards from wave3d (`313fae9ee5c`, tag
-`pyjit-golden-20261204-wave3d`), wave3c (`5eb469e9324`, tag
-`pyjit-golden-20261204-wave3c`), wave3b (`9aaaf50b8e0`, tag
+**Selected: `pyjit/golden` at `7d14f5a0a9b`, 2026-12-05** (tag
+`pyjit-golden-20261205-stage4-m8-final`; **Stage 4 Complete — `M8` flat-CFG SSA
+method JIT is the sole method tier, copy-and-patch stencils completely retired**
+at `-4,703` net lines).
+It fast-forwards from wave4a (`69fef6b240a`, tag `pyjit-golden-20261204-wave4a`),
+stage3-final (`05a77b4926a`, tag `pyjit-golden-20261204-stage3-final`),
+wave3d (`313fae9ee5c`, tag `pyjit-golden-20261204-wave3d`), wave3c
+(`5eb469e9324`, tag `pyjit-golden-20261204-wave3c`), wave3b (`9aaaf50b8e0`, tag
 `pyjit-golden-20261204-wave3b`), wave3a-clean (`f3f04ab8bab`, tag
 `pyjit-golden-20261204-wave3a-clean`), wave3a (`42bb0119867`, tag
 `pyjit-golden-20261204-wave3a`), modular96 (`ac0ff88f14b`, tag
@@ -20,6 +18,15 @@ It fast-forwards from wave3d (`313fae9ee5c`, tag
 `pyjit-golden-20261203-frames96`; round tj96, stage 2), and struct96
 (`412063ffe16`, tag `pyjit-golden-20261202-struct96`). Earlier goldens are
 tags (`pyjit-golden-*`).
+
+- **Stage 4 (`M8` Direct-Lowering Flat-CFG SSA Method JIT & Stencil Retirement):**
+  - **Wave 4A (`69fef6b240a`)**: `H11A` inline frame slot zeroing loop, `H11B` `.rop` externs split, `H11C` intrusive list & `trace_manager` modularization.
+  - **Wave 4B + Hardening (`85833b9aa8c`..`1349dbd6ce1`)**: Flat-CFG SSA method compiler (`Python/method_jit.c`, `Python/method_expand.c`, `Python/method_codegen.c`), DWARF `.eh_frame` CFI, OSR loop-trace handoff, generic miss fallbacks, latent vframe sentinel leak fix (`trace_expand.c`), unconditional verifier keeper check, `-X trace_dump=passes`, `-X method_dump=summary|cfg|ir|all`, and `_PyMethodJit_Verify`.
+  - **Wave 4C (`143a0149671`..`ab9e30dbcfd`)**: Straight-line EBB merging & `M8EbbState` CSE, pinned `R12=tstate`/`R13=frame` matching `preserve_none`, direct compiled-to-compiled dispatch & direct `w0` entry fallthrough, out-of-line cold-close save frame, address/test folding & `R10` constant-base cache, inline `PushHead`/`InitImage`/`RetireFixed`/`TakeCallArgs`/`PolyShape`/`PolyMethod`, and depth-2 small-callee inliner (`Python/method_inline.c`).
+  - **Wave 4D (`7d14f5a0a9b`)**: Completely deleted copy-and-patch stencils (`Python/jit_stencils.c`, `Python/jit_support.c`, `Include/internal/pycore_jit_{stencils,support}.h`, `Python/generated_jit_stencil_decls.h`, `Tools/jit/stencils.py`, `Lib/test/test_jit_stencils.py`, −4,703 net lines), moved M8 EBB state into `m->zone` with `c_stack_soft_limit` compile deferral.
+  - **Qualification (`7d14f5a0a9b`)**: Full 4-build `iris-forge` sweep (`release`, `asserts`, `clang`, `clang-asserts`, `PYTHON_JIT=on`) passed with zero JIT failures across 3,012 suites (`clang` 751/753, `clang-asserts` 751/753, `release` 750/753, `asserts` 750/753; all forge-env/flake tests verified passing locally).
+  - **Unified 45-Benchmark Results (`tj95-release`, `TRACE=on`)**: **`0.9405x` (−5.95%)** instructions vs `golden87-release` and **`0.9861x` (−1.39%)** vs Stage 3 copy-and-patch (`0.9575x` / **−4.25%** across the 16 real-world apps: `hexiom` 0.734x, `django_template` 0.814x, `mako` 0.832x, `sympy_expand` 0.876x, `sqlalchemy_declarative` 0.877x; `1.0022x` across 29 kernels: `unpack_sequence` 0.613x, `nbody` 0.704x, `fannkuch` 0.913x, `raytrace` 0.915x). Quiet CPU-15 wall time on 16 apps: **`1.0174x`** vs Stage 3 `cnp` (`dulwich_log` 0.899x, `html5lib` 0.945x, `networkx_k_core` 0.958x, `mako` 0.982x, `tomli_loads` 0.990x / 0.813x vs `golden87`). Hot code size **0.43×–0.88×** of copy-and-patch.
+  - **Stage 5 Next Priorities (from Post-Retirement Canvass)**: (P0) Fix `JIT=always` `test_pyvalue_api` finalizer ordering in inlined `RetireFixed`, move `X64ScratchCache` into `_PyTraceCodegen`, prune Wave 4D dead code, fold constant `PyValue_IsInlineInt`, specialize `FloatPower` (`** -1.5`/`0.5` → `sqrtsd`), inline `CellGet`/`PushFrameUnchecked`; (P1) split `method_expand.c`/`method_inline.c`/`trace_x64_lower.c`, replace type-punned memory helpers, unify `_PyMethodJit_Verify`, fix trace polymorphism overhead (`richards`/`deltablue`), inline ASCII string/set loop ops (`tomli_loads`); (P2) M8 cross-block regalloc, unified Trace+M8 optimizer passes, inline `Call.Init`.
 
 What the runtime does:
 - Traces see through their own operations: container bodies are visible,

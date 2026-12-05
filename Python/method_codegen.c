@@ -1246,7 +1246,6 @@ _PyMethodJit_EmitMethod(M8Method *m)
     unit->entries = (const void *const *)table;
     unit->hot_bytes = hot_bytes;
     unit->cold_bytes = cold_bytes;
-    unit->miss_copies = 0;
     return frame_offset;
 }
 

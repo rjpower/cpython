@@ -26,7 +26,23 @@
 #include "ceval_tail.h"             // _Py_IR_TAIL_FORM
 #include "trace_x64_emit.h"
 
-static const uint8_t X64_ENDBR64[4] = {0xF3, 0x0F, 0x1E, 0xFA};
+#define X64_ENDBR64_SIZE 4
+
+#ifndef NDEBUG
+static inline void
+x64_assert_endbr64(const uint8_t *start)
+{
+    static const uint8_t endbr64[X64_ENDBR64_SIZE] = {0xF3, 0x0F, 0x1E, 0xFA};
+    assert(memcmp(start, endbr64, sizeof(endbr64)) == 0);
+}
+#else
+static inline void
+x64_assert_endbr64(const uint8_t *start)
+{
+    (void)start;
+}
+#endif
+
 static const uint8_t X64_NOP5[5] = {0x0F, 0x1F, 0x44, 0x00, 0x00};
 
 /* ---- Registers and conventions ----------------------------------------- */
@@ -1016,8 +1032,8 @@ int
 _PyJitTarget_DivertEntry(void *entry_code, const void *dest_code)
 {
     uint8_t *start = (uint8_t *)entry_code;
-    assert(memcmp(start, X64_ENDBR64, sizeof(X64_ENDBR64)) == 0);
-    uint8_t *at = start + sizeof(X64_ENDBR64);
+    x64_assert_endbr64(start);
+    uint8_t *at = start + X64_ENDBR64_SIZE;
     uint8_t patch[5];
     if (x64_encode_jmp5(patch, at, dest_code) < 0) {
         return -1;
@@ -1032,8 +1048,8 @@ int
 _PyJitTarget_DivertEntryUnsealed(void *entry_code, const void *dest_code)
 {
     uint8_t *start = (uint8_t *)entry_code;
-    assert(memcmp(start, X64_ENDBR64, sizeof(X64_ENDBR64)) == 0);
-    uint8_t *at = start + sizeof(X64_ENDBR64);
+    x64_assert_endbr64(start);
+    uint8_t *at = start + X64_ENDBR64_SIZE;
     return x64_encode_jmp5(at, at, dest_code);
 }
 
@@ -1061,7 +1077,7 @@ _PyJitTarget_DivertGateUnsealed(void *gate_code, const void *dest_code)
 int
 _PyJitTarget_IsEntryDiverted(const void *entry_code, const void *dest_code)
 {
-    const uint8_t *at = (const uint8_t *)entry_code + sizeof(X64_ENDBR64);
+    const uint8_t *at = (const uint8_t *)entry_code + X64_ENDBR64_SIZE;
     int32_t rel32;
     memcpy(&rel32, at + 1, sizeof(rel32));
     return at[0] == 0xE9 &&
@@ -1132,7 +1148,7 @@ _PyJitTarget_ArmTestEntry(void *entry_code, const void *target,
 {
     static_assert(sizeof(saved->bytes) >= 5,
                   "_PyJitPatchSaved too small for x86-64 test entry");
-    uint8_t *at = (uint8_t *)entry_code + sizeof(X64_ENDBR64);
+    uint8_t *at = (uint8_t *)entry_code + X64_ENDBR64_SIZE;
     uint8_t patch[5];
     if (x64_encode_jmp5(patch, at, target) < 0) {
         return -1;
@@ -1149,7 +1165,7 @@ int
 _PyJitTarget_TryRestorePatch(void *entry_code, const _PyJitPatchSaved *saved)
 {
     assert(saved->len == 5);
-    uint8_t *at = (uint8_t *)entry_code + sizeof(X64_ENDBR64);
+    uint8_t *at = (uint8_t *)entry_code + X64_ENDBR64_SIZE;
     return _PyJitMemory_Patch(at, saved->bytes, saved->len);
 }
 

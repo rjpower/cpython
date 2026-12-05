@@ -65,6 +65,39 @@ _PyTrace_TemplateReason(int handler, int *calls)
     return t == NULL ? "no arm" : _PyTrace_TplStrings[t->reason];
 }
 
+/* Operators admitted by Binary.Int's rest arm (arith.IntAdmits in
+ * Python/register_ops/numeric.rop): NB_TRUE_DIVIDE, NB_POWER, NB_MATMUL
+ * and their inplace forms are not handled by Binary.Int and must fall
+ * through instead of selecting the rest arm only to miss. */
+static int
+binary_int_admits_op(int op)
+{
+    switch (op) {
+        case ROP_NUMERIC_NB_INPLACE_ADD:
+        case ROP_NUMERIC_NB_SUBTRACT:
+        case ROP_NUMERIC_NB_INPLACE_SUBTRACT:
+        case ROP_NUMERIC_NB_MULTIPLY:
+        case ROP_NUMERIC_NB_INPLACE_MULTIPLY:
+        case ROP_NUMERIC_NB_FLOOR_DIVIDE:
+        case ROP_NUMERIC_NB_INPLACE_FLOOR_DIVIDE:
+        case ROP_NUMERIC_NB_REMAINDER:
+        case ROP_NUMERIC_NB_INPLACE_REMAINDER:
+        case ROP_NUMERIC_NB_AND:
+        case ROP_NUMERIC_NB_INPLACE_AND:
+        case ROP_NUMERIC_NB_OR:
+        case ROP_NUMERIC_NB_INPLACE_OR:
+        case ROP_NUMERIC_NB_XOR:
+        case ROP_NUMERIC_NB_INPLACE_XOR:
+        case ROP_NUMERIC_NB_LSHIFT:
+        case ROP_NUMERIC_NB_INPLACE_LSHIFT:
+        case ROP_NUMERIC_NB_RSHIFT:
+        case ROP_NUMERIC_NB_INPLACE_RSHIFT:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 /* Whether candidate t of a generic word stands in for it on the logged
  * path (§6.3, trace-local specialization): its member and the slot classes
  * it fixes are the word's, it reads no feedback (its admission is by tag
@@ -80,6 +113,10 @@ admits(compiler *c, const _PyTraceTpl *t)
         return 0;
     }
     const _PyIRWord *w = &c->act.words[c->w.entry->word];
+    if (t == template_of(ROP_HANDLER_Binary_Int) &&
+        !binary_int_admits_op((int)IR_D(w[0]))) {
+        return 0;
+    }
     for (int i = 0; i < t->noperands; i++) {
         const _PyTraceTplOperand *o = TPL_OPERAND(t, i);
         if (o->kind == _PyTRACE_TPLOPD_FB) {
@@ -452,7 +489,7 @@ _PyTraceReduce_EntryTemplate(compiler *c, int *block)
         int missed_fallback =
             e->missed &&
             (family == ROP_FAMILY_Binary || family == ROP_FAMILY_Add ||
-             (family == ROP_FAMILY_GetAttr &&
+             ((family == ROP_FAMILY_GetAttr || family == ROP_FAMILY_GetItem) &&
               (c->act.depth == 0 || !c->rd.plan->retry)));
         int untraceable_fallback =
             own != NULL && !own->traceable && own->ncands == 0 &&

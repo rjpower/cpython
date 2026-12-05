@@ -1058,8 +1058,9 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
             /* The second payload word, from the out slot, before a
              * continuation after the call captures it (cont_edge) */
             int p1 = TPL_PARAM(c->w.tpl, TPL_BLOCK(c->w.tpl, e->block), 1);
-            _PyTraceRef keeper;
-            c->w.val[p1] = second_word(c, _PyTraceExpand_OwnOf(c, p1, _PyTRACE_REP_WORD, &keeper));
+            _PyTraceRef second_keeper;
+            c->w.val[p1] = second_word(
+                c, _PyTraceExpand_OwnOf(c, p1, _PyTRACE_REP_WORD, &second_keeper));
             if (failed(c)) {
                 return -1;
             }
@@ -1083,6 +1084,34 @@ static int
 publish_slot(compiler *c, int operand)
 {
     return c->w.opd_local[operand] ? -1 : (int)c->w.opd[operand];
+}
+
+/* Obtain an owned (or uncounted) reference to home `slot`'s current value
+ * when overwriting or evicting it.  In an inlined callee pushed by a binder
+ * (push_plan, push_init, etc.), an untouched bound parameter or free-variable
+ * slot was read by borrow; promote it via an owned load of Frame.slots[slot]
+ * right before writing or clearing the slot. */
+static _PyTraceRef
+promote_home_owner(compiler *c, int slot, _PyTraceRef r)
+{
+    if (uncounted(c, r) || c->ir->ins[r].own == _PyTRACE_OWN_OWNED) {
+        return r;
+    }
+    if (c->act.depth > 0 && !is_vframe(c->act.frame) &&
+        !_PyTraceState_LevelWritten(c, c->act.depth, slot) &&
+        c->ir->ins[r].own == _PyTRACE_OWN_BORROWED &&
+        c->ir->ins[r].op == _PyTRACE_OP_obj_LoadField &&
+        c->ir->ins[r].field == _PyTRACE_FIELD_Frame_slots &&
+        c->ir->ins[r].nargs == 1 &&
+        _PyTraceV_obj_LoadField_of(c->ir, r).obj == c->act.frame &&
+        _PyTraceV_obj_LoadField_of(c->ir, r).at == slot) {
+        _PyTraceRef owned = emit_node(
+            c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
+                                       _PyTRACE_FIELD_Frame_slots, slot),
+            _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+        return failed(c) ? _PyTRACE_NO_REF : owned;
+    }
+    return _PyTRACE_NO_REF;
 }
 
 /* The next entry's tag classes of the homes this word wrote agree with the
@@ -1254,8 +1283,10 @@ _PyTraceExpand_From(compiler *c, int block)
                     if (failed(c)) {
                         return -1;
                     }
-                    if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
-                        status = refuse(c, "a take of a home the trace does not own");
+                    r = promote_home_owner(c, (int)c->w.opd[op->aux], r);
+                    if (r == _PyTRACE_NO_REF) {
+                        status = failed(c) ? -1
+                                           : refuse(c, "a take of a home the trace does not own");
                         break;
                     }
                     pending_add(c, r);
@@ -1320,9 +1351,10 @@ _PyTraceExpand_From(compiler *c, int block)
                     if (failed(c)) {
                         return -1;
                     }
-                    if (!uncounted(c, r) &&
-                        c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
-                        status = refuse(c, "a write of a home the trace does not own");
+                    r = promote_home_owner(c, (int)c->w.opd[op->aux], r);
+                    if (r == _PyTRACE_NO_REF) {
+                        status = failed(c) ? -1
+                                           : refuse(c, "a write of a home the trace does not own");
                         break;
                     }
                     pending_add(c, r);

@@ -526,7 +526,7 @@ note_code_bytes(_PyTraceManager *mgr, size_t delta)
  * from a raise, complete, or continuation exit, an end exit, a trace at
  * the depth limit, or (in default mode) a peeled-prefix loop-header exit
  * (which fires before even one steady-state iteration).  Other peeled-prefix
- * duplicates of steady-state body guards use a 4x higher threshold in default
+ * duplicates of steady-state body guards use a 2x higher threshold in default
  * mode so cold/warm peeled copies do not duplicate steady-state side trees,
  * while dominant peeled paths (e.g. polymorphic consecutive-item dispatch)
  * can still link. */

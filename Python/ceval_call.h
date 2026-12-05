@@ -1,5 +1,5 @@
-/* The call protocol: operand release, native calls, frame push and retire for calls,
- * binding and call_run.  Included only by ceval_shared.h. */
+/* The call protocol: operand release, native calls, frame push and retire for
+ * calls, and binding.  Included only by ceval_shared.h. */
 
 #ifndef Py_CEVAL_CALL_H
 #define Py_CEVAL_CALL_H
@@ -7,22 +7,6 @@
 #ifndef Py_CEVAL_SHARED_H
 #  error "include ceval_shared.h, not this header"
 #endif
-
-/* Operand k of the call whose head is head, as an owner: a local is counted
- * and a temporary gives up its home.  The caller reads each operand it takes
- * once, before anything runs Python. */
-static inline PyValue
-call_operand_take(_PyInterpreterFrame *frame, const _PyIRWord *head, int k)
-{
-    PyValue *home = &_PyFrame_Slots(frame)[_PyIR_CallOperand(head, k)];
-    if (head[1 + k / IR_OPERANDS_PER_WORD] &
-        (IR_F_LOCAL_A << (k % IR_OPERANDS_PER_WORD))) {
-        return PyValue_DUP(*home);
-    }
-    PyValue owner = *home;
-    *home = PyValue_NULL;
-    return owner;
-}
 
 /* The word after the call that starts at current: the pc to which its
  * callee returns.  A call is a head and its operand words. */
@@ -68,16 +52,24 @@ static inline Py_ALWAYS_INLINE int
 call_release_pass(PyValue *slots, const _PyIRWord *head, _PyIRWord word,
                   int operands, uint32_t dst)
 {
+    static_assert(IR_OPERANDS_PER_WORD == 4, "unrolled for 4 operands per word");
     int owed = 0;
     if (word & IR_F_CALL_OWES_OPERANDS) {
+        assert(operands <= IR_OPERANDS_PER_WORD);
         _PyIRWord ops = head[1];
         uint64_t homes = ops >> 16;
-        for (int k = 0; k < operands; k++, homes >>= 12) {
-            uint32_t home = (uint32_t)(homes & IR_FIELD_MAX);
-            if (home != dst && !(ops & (IR_F_LOCAL_A << k))) {
-                owed |= call_release_home(slots, home);
-            }
+#define CALL_RELEASE_OP(K) \
+        if (operands > (K)) { \
+            uint32_t home_ = (uint32_t)((homes >> (12 * (K))) & IR_FIELD_MAX); \
+            if (home_ != dst && !(ops & (IR_F_LOCAL_A << (K)))) { \
+                owed |= call_release_home(slots, home_); \
+            } \
         }
+        CALL_RELEASE_OP(0)
+        CALL_RELEASE_OP(1)
+        CALL_RELEASE_OP(2)
+        CALL_RELEASE_OP(3)
+#undef CALL_RELEASE_OP
     }
     if (word & IR_F_CALL_OWES_CALLABLE) {
         owed |= call_release_home(slots, IR_B(word));
@@ -429,12 +421,6 @@ borrowed_word(PyObject *obj)
     return word;
 }
 
-/* The handlers' calls (call_run_*), after the binder
- * (eval_frame_push_and_init_code), which they use. */
-_PyCallResult _PyEval_call_bind_positional(
-    PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValue,
-    const _PyBindPlan *);
-
 typedef struct {
     PyThreadState *tstate;
     _PyInterpreterFrame *frame;
@@ -449,12 +435,6 @@ typedef struct {
 #  pragma warning(pop)
 #endif
 
-
-
-
-
-
-
 Py_NO_INLINE PyValue
 _PyEval_FrameClearAndPopGeneralWithResult(PyThreadState *tstate,
                                          _PyInterpreterFrame *frame,
@@ -468,15 +448,6 @@ typedef struct {
     _PyInterpreterFrame *frame;
     PyGenObject *gen;
 } _PyBound;
-
-/* Same as eval_frame_push_and_init_code but takes an args tuple and kwargs dict.
-   Steals references to func, callargs and kwargs.
-*/
-
-
-
-
-
 
 /* Generic calls.
  *
@@ -818,98 +789,12 @@ _PyEval_call_run_instrumented_result(PyThreadState *tstate, _PyInterpreterFrame 
                              PyValue first, PyValue result, int flags,
                              int keywords);
 
-/* The generic CALL and CALL_KW: their words, instrumented or not, and the
- * guarded calls that missed.  Returns {-1, NULL} on error, {0, child} for a
- * pushed frame and {0, NULL} for a finished native call.  The handler keeps
- * what it did before the call in flags (CALL_SELF_PRESENT for a self operand
- * that is not NULL, CALL_INSTRUMENTED and CALL_PERIODIC for what the handler
- * is). */
-static inline Py_ALWAYS_INLINE _PyCallResult
-call_run(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *head,
-         int flags, int keywords)
-{
-    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*head);
-    PyValue *slots = _PyFrame_Slots(frame);
-    PyValue receiver;
-    PyValueBorrow callable = call_expand_method(PyValue_Borrow(slots[IR_B(word)]), flags, &receiver);
-    int instrumented = (flags & CALL_INSTRUMENTED) != 0;
-    PyValue first = PyValue_NULL;
-    if (Py_UNLIKELY(instrumented)) {
-        first = call_first_argument(slots, head, receiver, keywords);
-        if (_PyEval_call_monitor(tstate, frame, head, callable, first) < 0) {
-            return (_PyCallResult){-1, NULL};
-        }
-    }
-    if (call_is_python_function(tstate, callable)) {
-        /* A keyword call has no plan here (no site's keyword destinations):
-         * the general binding takes it */
-        if (!keywords) {
-            _PyBindPlan plan;
-            int skip = call_skipped_operands(slots, head, word);
-            PyFunctionObject *func =
-                (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
-            if (_PyBindPlan_ForCall(&plan, (PyCodeObject *)func->func_code,
-                                    !PyValue_IsNull(receiver) + (int)IR_C(word) - skip,
-                                    skip, !PyValue_IsNull(receiver)))
-            {
-                _PyCallResult pushed = _PyEval_call_bind_positional(
-                    tstate, frame, head, callable, receiver, &plan);
-                if (pushed.status <= 0) {
-                    return pushed;
-                }
-            }
-        }
-        return _PyEval_call_push_python(tstate, frame, head, callable, receiver,
-                                keywords);
-    }
-    PyValue result = call_vector_impl(tstate, frame, head, callable, receiver,
-                                      keywords);
-    if (Py_UNLIKELY(instrumented)) {
-        return _PyEval_call_run_instrumented_result(tstate, frame, head, word,
-                                            callable, first, result, flags,
-                                            keywords);
-    }
-    /* The callee may have run Python, but nothing that the rest of the
-     * call reads can have changed.  A native callee returns on the C
-     * stack above this activation, so this frame is the current one;
-     * the executing copy of the code, and so the head, is fixed for the
-     * life of the code object (register-ir.md 1.10), as value_operation_
-     * refresh() asserts; and the frame's slots stay where they are.  The
-     * temporaries are owned by their homes and a local that the callee
-     * rebound keeps its old value alive, so publishing reads nothing
-     * stale.  A finalizer that the release runs is in the same position.
-     * Only an event's callback (_PyEval_call_run_instrumented_result) reads the
-     * frame after the call. */
-    assert(tstate->current_frame == frame);
-    assert(_PyFrame_GetCode(frame)->_co_exec != NULL &&
-           frame->ir_words == _PyFrame_GetCode(frame)->_co_exec->words);
-    if (PyValue_IsNull(result)) {
-        return (_PyCallResult){-1, NULL};
-    }
-    /* The keyword names operand of CALL_KW is not a slot. */
-    PyValue displaced = call_publish(frame, head, word, result,
-                                     (int)IR_C(word) - keywords);
-    PyValue_XCLOSE(displaced);
-    if ((flags & CALL_PERIODIC) && check_periodics_at_end(tstate, frame) < 0) {
-        return (_PyCallResult){-1, NULL};
-    }
-    return (_PyCallResult){0, NULL};
-}
-
 /* Whether the call whose head is head is a CALL_KW: its last operand is the
  * constant tuple of the keyword names, which is no slot */
 static inline int
 rop_call_keywords(const _PyIRWord *head)
 {
     return IR_IS_KW_WORD(head[0]);
-}
-
-/* The arguments that the call gives, as golden87's oparg counted them: the
- * operands, less a self slot */
-static inline int
-rop_call_oparg(const _PyIRWord *head)
-{
-    return (int)IR_C(head[0]) - _PyIR_CallHasSelf(head[0]);
 }
 
 /* The rows of CallEx (Python/register_ops/calls.rop): helpers for callargs

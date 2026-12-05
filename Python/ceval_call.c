@@ -37,16 +37,6 @@ _PyEval_call_release_rest(PyValue *slots, const _PyIRWord *head, _PyIRWord word,
     call_release_small(slots, head, word, operands, dst);
 }
 
-/* call_publish out of line, for the error edges of a handler that publishes
- * its result before the periodic check: one copy of the loop instead of one
- * per handler. */
-static Py_NO_INLINE PyValue
-call_publish_cold(_PyInterpreterFrame *frame, const _PyIRWord *head,
-                  _PyIRWord word, PyValue result, int operands)
-{
-    return call_publish(frame, head, word, result, operands);
-}
-
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
             const _PyIRWord *head, PyValueBorrow callable)
@@ -133,7 +123,8 @@ _PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame,
      * self that was NULL at run time, which is not an argument. */
     int first = (word & IR_F_NO_SELF) ? 0 : 1;
     int nargs = (int)IR_C(word) - first;
-    _PyInterpreterFrame *child = _PyFrame_PushUnchecked(tstate, init, frame);
+    _PyInterpreterFrame *child = _PyFrame_PushUncheckedFrom(
+        tstate, init, frame, 1 + nargs);
     child->slots[0] = self;
     call_take_operands(slots, head, first, nargs, child->slots + 1);
     return child;
@@ -181,11 +172,6 @@ SPEND_ARGS_FUNCTION(2)
 SPEND_ARGS_FUNCTION(3)
 SPEND_ARGS_FUNCTION(4)
 #undef SPEND_ARGS_FUNCTION
-
-static PyValue _PyRop_CallNativeObserved(PyThreadState *tstate,
-                                         _PyInterpreterFrame *frame,
-                                         _PyInstr *site, PyValueBorrow fn,
-                                         const _PyIRWord *head);
 
 /* The prologue of the code of a generator, coroutine or async generator that
  * _PyGen_NewCall() made and whose arguments are bound, which the first send
@@ -1534,42 +1520,6 @@ _PyEval_call_push_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
         call_release_callable(frame, word);
     }
     return (_PyCallResult){0, child};
-}
-
-/* The end of an instrumented call to native code: the events of its result.
- * Out of line, as the events are rare. */
-Py_NO_INLINE _PyCallResult
-_PyEval_call_run_instrumented_result(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                             _PyInstr *head, _PyIRWord word, PyValueBorrow callable,
-                             PyValue first, PyValue result, int flags,
-                             int keywords)
-{
-    /* An instrumented call: the callee can run Python, so check the frame
-     * before the event's callback reads it, and again after the callback,
-     * which can run Python too. */
-    int refreshed = call_refresh(tstate, frame, head);
-    int failed = call_monitor_result(tstate, frame, head, callable, first,
-                                     PyValue_IsNull(result) || refreshed < 0);
-    if (!failed && refreshed == 0) {
-        refreshed = call_refresh(tstate, frame, head);
-    }
-    if (failed || refreshed < 0) {
-        PyValue_XCLOSE(result);
-        return (_PyCallResult){-1, NULL};
-    }
-    PyValue displaced = call_publish_cold(frame, head, word, result,
-                                          (int)IR_C(word) - keywords);
-    PyValue_XCLOSE(displaced);
-    /* Releasing the operands can run a finalizer. */
-    int status = call_refresh(tstate, frame, head);
-    if (status == 0 && (flags & CALL_PERIODIC)) {
-        /* Signal handlers and the GC can run Python. */
-        if (check_periodics_at_end(tstate, frame) < 0 ||
-            call_refresh(tstate, frame, head) < 0) {
-            status = -1;
-        }
-    }
-    return (_PyCallResult){status, NULL};
 }
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)

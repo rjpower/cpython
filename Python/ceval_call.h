@@ -239,36 +239,6 @@ call_vector_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
 /* call_take_fields, _PyEval_call_take_loop, call_take_operands, and
  * _PyRop_TakeRange live in Include/internal/pycore_rop_leaves.h. */
 
-/* The plain return, certified RETURN_VALUE_EMPTY: retire a thread frame whose
- * scratch is empty, so that only the code's locals can own values, as
- * upstream does.  The frame is already unlinked, the caller holds the result
- * in C, and each owner is NULLed and closed in turn: a finalizer that runs
- * sees a consistent frame, and nested calls may grow the arena but must
- * restore this reservation, which stays until the code is closed.  The
- * common frame is the one routine here: the clear, the function and the code,
- * and the pop.  A frame that has a frame object, or that a sampling profiler
- * anchors, takes the general retire out of line: the frame object takes the
- * locals. */
-static inline Py_ALWAYS_INLINE PyValue
-_PyEval_RetireThreadFrameWithResult(PyThreadState *tstate,
-                                    _PyInterpreterFrame *frame, PyValue result)
-{
-    assert(!PyValue_IsNull(result));
-    assert(frame->owner == FRAME_OWNED_BY_THREAD);
-    assert(tstate->current_frame != frame);
-    assert(_PyDataStack_Address(frame->slots + _PyFrame_NumSlots(frame)) == tstate->datastack_top);
-    if (Py_UNLIKELY(frame->cold || tstate->last_profiled_frame == frame)) {
-        return _PyEval_FrameClearAndPopGeneralWithResult(tstate, frame, result);
-    }
-    _PyFrame_ClearFixedSlots(frame);
-    // The frame borrows its code from the function (not cold), and is
-    // dead: nothing reads the pointers again
-    assert(frame->f_funcobj != NULL && !frame->owns_code);
-    Py_DECREF(frame->f_funcobj);
-    _PyThreadState_PopFrame(tstate, frame);
-    return result;
-}
-
 /* The function of the call at head as an owner for its callee: a temporary
  * moves out of its home and a local is counted.  expanded: callable is a
  * bound method, whose function is counted; the method stays in its home. */
@@ -434,11 +404,6 @@ typedef struct {
 #elif defined(_MSC_VER) /* MS_WINDOWS */
 #  pragma warning(pop)
 #endif
-
-Py_NO_INLINE PyValue
-_PyEval_FrameClearAndPopGeneralWithResult(PyThreadState *tstate,
-                                         _PyInterpreterFrame *frame,
-                                         PyValue result);
 
 /* What the binding of a call makes: the frame of a function, which the
  * evaluator runs, or the object that a call of a generator function creates
@@ -696,7 +661,7 @@ call_bind_core(PyThreadState *tstate, _PyInterpreterFrame *frame,
         target = &gen->gi_iframe;
     }
     else {
-        target = _PyFrame_PushUnchecked(tstate, function, frame);
+        target = _PyFrame_PushUncheckedFrom(tstate, function, frame, filled);
     }
     PyValue *base = target->slots;
     PyValue *arguments = base;
@@ -783,12 +748,6 @@ _PyEval_call_push_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                  int keywords);
 
-Py_NO_INLINE _PyCallResult
-_PyEval_call_run_instrumented_result(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                             _PyInstr *head, _PyIRWord word, PyValueBorrow callable,
-                             PyValue first, PyValue result, int flags,
-                             int keywords);
-
 /* Whether the call whose head is head is a CALL_KW: its last operand is the
  * constant tuple of the keyword names, which is no slot */
 static inline int
@@ -872,18 +831,25 @@ eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
             Py_XDECREF(locals);
             return PyValue_NULL;
         }
-        frame = _PyThreadState_PushFrame(tstate, code->co_framesize);
-        if (frame == NULL) {
-            Py_XDECREF(locals);
-            _PyErr_NoMemory(tstate);
-            return PyValue_NULL;
+        int nslots = _PyFrame_NumSlotsForCodeObject(code);
+        if (_PyThreadState_HasFrameSpace(tstate, nslots)) {
+            frame = _PyThreadState_PushFrameUncheckedFrom(tstate, nslots,
+                                                          (int)nargs);
+        }
+        else {
+            frame = _PyThreadState_PushFrame(tstate, code->co_framesize);
+            if (frame == NULL) {
+                Py_XDECREF(locals);
+                _PyErr_NoMemory(tstate);
+                return PyValue_NULL;
+            }
+        }
+        for (Py_ssize_t i = 0; i < nargs; i++) {
+            frame->slots[i] = PyValue_DUP(vector_arg(args, i, objects));
         }
         _PyFrame_InitEntry(frame, NULL, PyValue_DUP(PyValue_FromObjectBorrow(func)),
                            locals,
                            (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec));
-        for (Py_ssize_t i = 0; i < nargs; i++) {
-            frame->slots[i] = PyValue_DUP(vector_arg(args, i, objects));
-        }
     }
     else {
         _PyBound bound = _PyEval_vector_bind(tstate, func, locals, args, objects,

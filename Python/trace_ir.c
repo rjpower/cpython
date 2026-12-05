@@ -459,7 +459,8 @@ _PyTraceIR_Count(const _PyTraceIR *ir, _PyTraceCounts *counts)
 /* ---- Dumps ------------------------------------------------------------ */
 
 int
-_PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts, uint32_t k)
+_PyTraceIR_WriteInsEx(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
+                      uint32_t k, int verbose)
 {
     const _PyTraceIns *ins = &ir->ins[k];
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
@@ -507,7 +508,7 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
             return -1;
         }
     }
-    else if (ins->own != _PyTRACE_OWN_NONE || ins->keeper != _PyTRACE_NO_REF) {
+    else if (verbose && (ins->own != _PyTRACE_OWN_NONE || ins->keeper != _PyTRACE_NO_REF)) {
         static const char *const own_tag[] = {"", "O", "B", "U"};
         const char *tag = ins->own < Py_ARRAY_LENGTH(own_tag) ? own_tag[ins->own] : "?";
         if (ins->keeper != _PyTRACE_NO_REF) {
@@ -591,19 +592,31 @@ _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts,
 }
 
 int
-_PyTraceIR_Write(FILE *out, const _PyTraceIR *ir)
+_PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir, const _PyTraceFacts *facts, uint32_t k)
+{
+    return _PyTraceIR_WriteInsEx(out, ir, facts, k, 0);
+}
+
+int
+_PyTraceIR_WriteEx(FILE *out, const _PyTraceIR *ir, int verbose)
 {
     /* Without memory for the facts, no kinds */
     _PyTraceFacts facts;
     const _PyTraceFacts *known = _PyTraceFacts_Build(&facts, ir) < 0 ? NULL : &facts;
     int rc = 0;
     for (uint32_t k = 0; k < ir->nins && rc == 0; k++) {
-        if (fputs("  ", out) == EOF || _PyTraceIR_WriteIns(out, ir, known, k) < 0 ||
+        if (fputs("  ", out) == EOF || _PyTraceIR_WriteInsEx(out, ir, known, k, verbose) < 0 ||
             fputc('\n', out) == EOF) {
             rc = -1;
         }
     }
     return rc;
+}
+
+int
+_PyTraceIR_Write(FILE *out, const _PyTraceIR *ir)
+{
+    return _PyTraceIR_WriteEx(out, ir, 0);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

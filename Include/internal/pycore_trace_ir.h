@@ -1153,7 +1153,11 @@ PyAPI_FUNC(void) _PyTraceIR_Count(const _PyTraceIR *ir, _PyTraceCounts *counts);
 struct _PyTraceFacts;
 PyAPI_FUNC(int) _PyTraceIR_WriteIns(FILE *out, const _PyTraceIR *ir,
                                     const struct _PyTraceFacts *facts, uint32_t k);
+PyAPI_FUNC(int) _PyTraceIR_WriteInsEx(FILE *out, const _PyTraceIR *ir,
+                                      const struct _PyTraceFacts *facts, uint32_t k,
+                                      int verbose);
 PyAPI_FUNC(int) _PyTraceIR_Write(FILE *out, const _PyTraceIR *ir);
+PyAPI_FUNC(int) _PyTraceIR_WriteEx(FILE *out, const _PyTraceIR *ir, int verbose);
 
 /* The op named name ("val.IntScaled", "leaf.box_i64"), or -1 */
 PyAPI_FUNC(int) _PyTrace_OpNamed(const char *name);

@@ -169,7 +169,7 @@ dump_after(FILE *dump, const char *name, const _PyTraceIR *ir,
                      name, (unsigned)ir->nins, (unsigned)ir->nsnaps, (unsigned)work);
     }
     if (ok >= 0) {
-        (void)_PyTraceIR_Write(dump, ir);
+        (void)_PyTraceIR_WriteEx(dump, ir, 1);
     }
 }
 

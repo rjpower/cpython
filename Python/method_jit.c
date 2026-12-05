@@ -88,7 +88,10 @@ _PyMethodJit_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
 
 /* ---- Diversion and metadata lifecycle ---------------------------------- */
 
-static const uint8_t M8_ENDBR64[4] = {0xF3, 0x0F, 0x1E, 0xFA};
+#define M8_ENDBR64_SIZE 4
+#ifndef NDEBUG
+static const uint8_t M8_ENDBR64[M8_ENDBR64_SIZE] = {0xF3, 0x0F, 0x1E, 0xFA};
+#endif
 
 static void
 m8_jmp_to(uint8_t jmp[5], const uint8_t *at, const void *target)
@@ -110,8 +113,8 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
     }
     uint8_t *start = (uint8_t *)unit->entries[i];
     assert(start >= unit->code.start && start < unit->code.start + unit->code.size);
-    assert(memcmp(start, M8_ENDBR64, sizeof(M8_ENDBR64)) == 0);
-    uint8_t *at = start + sizeof(M8_ENDBR64);
+    assert(memcmp(start, M8_ENDBR64, M8_ENDBR64_SIZE) == 0);
+    uint8_t *at = start + M8_ENDBR64_SIZE;
     uint8_t jmp[5];
     m8_jmp_to(jmp, at, (const void *)_PyEval_JitDiverted);
     if (memcmp(at, jmp, sizeof(jmp)) != 0) {
@@ -145,7 +148,7 @@ _PyMethodJit_DivertAll(_PyJitUnit *unit)
         if (unit->arms[i] == 0) {
             continue;
         }
-        uint8_t *at = (uint8_t *)unit->entries[i] + sizeof(M8_ENDBR64);
+        uint8_t *at = (uint8_t *)unit->entries[i] + M8_ENDBR64_SIZE;
         m8_jmp_to(at, at, (const void *)_PyEval_JitDiverted);
         if (meta != NULL && meta->body_gate_off[i] != UINT32_MAX) {
             uint8_t *gate = unit->code.start + meta->body_gate_off[i];

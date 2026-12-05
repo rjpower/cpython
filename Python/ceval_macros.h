@@ -933,15 +933,30 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
             } \
         } \
     } while (0)
+static inline int
+_PyJit_LoopHasGap(const _PyJitUnit *unit, const _PyIRWord *words,
+                  uint32_t target, uint32_t backedge)
+{
+    for (uint32_t i = target; i < backedge; i += _PyIR_WordLength(words[i])) {
+        if (unit->arms[i] == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
 #define IR_JIT_WARM_AT(THIS, NEXT) \
     do { \
         _PyCodeExec *ir_wexec = _PyFrame_Exec(frame); \
         _PyJitUnit *ir_wunit = ir_wexec->jit_unit; \
         if (ir_wunit != NULL && ir_wunit->invalid == 0 && \
             ir_wunit->tier == _PyJIT_TIER_METHOD && \
-            ir_wexec->jit_entries != NULL && !IR_JIT_TRACED() && \
-            ir_wunit->arms[(THIS) - frame->ir_words] == ROP_HANDLER_Jump_Warm) { \
-            IR_JIT_ENTER(ir_wunit->entries, (THIS)); \
+            ir_wexec->jit_entries != NULL && !IR_JIT_TRACED()) { \
+            uint32_t ir_this_w = (uint32_t)((THIS) - frame->ir_words); \
+            uint32_t ir_next_w = (uint32_t)((NEXT) - frame->ir_words); \
+            if (ir_wunit->arms[ir_this_w] == ROP_HANDLER_Jump_Warm && \
+                _PyJit_LoopHasGap(ir_wunit, frame->ir_words, ir_next_w, ir_this_w)) { \
+                IR_JIT_ENTER(ir_wunit->entries, (THIS)); \
+            } \
         } \
         IR_JIT_EVENT_AT((NEXT)); \
     } while (0)

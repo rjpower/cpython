@@ -2308,7 +2308,11 @@ inl_expand_body(M8InlineCtx *ic, M8BlockEmit *be,
     }
 
     /* Emit each leader's straight-line run */
-    M8EbbState local_ebb;
+    M8EbbState *local_ebb = _PyTraceZone_Alloc(&m->zone, sizeof(*local_ebb));
+    if (local_ebb == NULL) {
+        m->failed = 1;
+        return -1;
+    }
     for (uint32_t lw = plan->start_w; lw < plan->exec->nwords; lw++) {
         if (!plan->reach[lw] || !plan->leader[lw] ||
             (plan->commit_start_w >= 0 && (int32_t)lw > plan->commit_start_w)) {
@@ -2320,7 +2324,7 @@ inl_expand_body(M8InlineCtx *ic, M8BlockEmit *be,
             pbe = be;
         }
         else {
-            be_init(&cur_be, m, ic->word_bid[lw], be->py_word, 0, &local_ebb);
+            be_init(&cur_be, m, ic->word_bid[lw], be->py_word, 0, local_ebb);
             pbe = &cur_be;
             ic->callee_func = _PyTRACE_NO_REF;
             for (int s = 0; s < (int)plan->nslots; s++) {

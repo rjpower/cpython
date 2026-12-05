@@ -965,6 +965,23 @@ _PyMethodJit_Verify(const M8Method *m)
 size_t
 _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit)
 {
+    /* Defer compilation when the C stack is already near its soft limit
+     * (e.g. deep C recursion) so compiler frames never touch the guard page. */
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate != NULL) {
+        uintptr_t here = _Py_get_machine_stack_pointer();
+        uintptr_t limit = ((_PyThreadStateImpl *)tstate)->c_stack_soft_limit;
+#if _Py_STACK_GROWS_DOWN
+        if (limit != 0 && (here < limit || (here - limit) < 65536)) {
+            return 0;
+        }
+#else
+        if (limit != 0 && (here > limit || (limit - here) < 65536)) {
+            return 0;
+        }
+#endif
+    }
+
     M8Method m;
     memset(&m, 0, sizeof(m));
     m.code = code;

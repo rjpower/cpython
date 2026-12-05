@@ -4909,7 +4909,11 @@ _PyMethodJit_ExpandMethod(M8Method *m)
     }
     memset(merged, 0, (size_t)m->nwords);
 
-    M8EbbState ebb;
+    M8EbbState *ebb = _PyTraceZone_Alloc(&m->zone, sizeof(*ebb));
+    if (ebb == NULL) {
+        m->failed = 1;
+        return -1;
+    }
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (!m->winfo[w].is_head || !m->winfo[w].lowered || merged[w]) {
             continue;
@@ -4945,7 +4949,7 @@ _PyMethodJit_ExpandMethod(M8Method *m)
         else {
             int32_t ebb_bid = m->winfo[w].entry_block;
             BlockEmit ebb_be;
-            be_init(&ebb_be, m, ebb_bid, w, 0, &ebb);
+            be_init(&ebb_be, m, ebb_bid, w, 0, ebb);
             int inlined = 0;
             if (h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact) {
                 inlined = _PyMethodJit_TryInlineCall(m, w, h, &ebb_be);

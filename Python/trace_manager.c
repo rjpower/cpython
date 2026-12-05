@@ -6,82 +6,24 @@
 
 #include "Python.h"
 #include "trace_manager_internal.h"
-#include "pycore_initconfig.h"      // _PyStatus_ERR(), _Py_GetEnv()
+#include "pycore_initconfig.h"      // _PyStatus_NO_MEMORY()
 #include "pycore_interpframe.h"     // _PyFrame_Exec()
 #include "pycore_jit.h"             // _PyJIT_OFF, _PyJit_ThreadsMayRun()
+#include "pycore_jit_log.h"         // _PyJitLog_ChannelOn(), _PyJitLog_Sink()
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_trace_target.h"    // _PyTraceTarget_UnlinkExit()
 
 #include <stdlib.h>
 #include <string.h>
-#include <wchar.h>
-
-/* PYTHON_TRACE and -X trace */
-
-static int
-trace_mode_named(const char *value)
-{
-    static const struct {
-        const char *name;
-        _PyTraceMode mode;
-    } modes[] = {
-        {"off", _PyTRACE_OFF},
-        {"on", _PyTRACE_ON},
-        {"always", _PyTRACE_ALWAYS},
-        {"exits", _PyTRACE_EXITS},
-        {"deopt", _PyTRACE_DEOPT},
-    };
-    for (size_t i = 0; i < Py_ARRAY_LENGTH(modes); i++) {
-        if (strcmp(value, modes[i].name) == 0) {
-            return modes[i].mode;
-        }
-    }
-    return -1;
-}
-
-PyStatus
-_PyTrace_ReadMode(const PyConfig *config, _PyTraceMode *mode)
-{
-    /* Tracing is on by default; the baseline's off mode turns it off */
-    *mode = _PyTRACE_ON;
-    const wchar_t *option = _Py_get_xoption(&config->xoptions, L"trace");
-    if (option != NULL) {
-        const wchar_t *sep = wcschr(option, L'=');
-        char value[8] = "";
-        if (sep != NULL && wcslen(sep + 1) < sizeof(value)) {
-            for (size_t i = 0; sep[1 + i] != L'\0'; i++) {
-                value[i] = sep[1 + i] < 128 ? (char)sep[1 + i] : '?';
-            }
-        }
-        int named = trace_mode_named(value);
-        if (named < 0) {
-            return _PyStatus_ERR("-X trace: expected off, on, always, exits or deopt");
-        }
-        *mode = (_PyTraceMode)named;
-        return _PyStatus_OK();
-    }
-    const char *env = _Py_GetEnv(config->use_environment, "PYTHON_TRACE");
-    if (env != NULL) {
-        int named = trace_mode_named(env);
-        if (named < 0) {
-            return _PyStatus_ERR("PYTHON_TRACE: expected off, on, always, exits or deopt");
-        }
-        *mode = (_PyTraceMode)named;
-    }
-    return _PyStatus_OK();
-}
 
 _PyTraceMode
 _PyTrace_RequestedMode(void)
 {
-    static int mode = -1;
-    if (mode < 0) {
-        _PyTraceMode read;
-        mode = _PyStatus_EXCEPTION(_PyTrace_ReadMode(&_PyInterpreterState_GET()->config,
-                                                     &read))
-               ? _PyTRACE_OFF : read;
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (interp == NULL) {
+        return _PyTRACE_OFF;
     }
-    return (_PyTraceMode)mode;
+    return (_PyTraceMode)interp->ceval.jit_config.trace_mode;
 }
 
 #ifdef _PY_JIT_SUPPORTED
@@ -91,14 +33,9 @@ _PyTrace_RequestedMode(void)
 PyStatus
 _PyTrace_InitInterpreter(PyInterpreterState *interp)
 {
-    _PyTraceMode mode;
-    PyStatus status = _PyTrace_ReadMode(&interp->config, &mode);
-    if (_PyStatus_EXCEPTION(status)) {
-        return status;
-    }
-    if (interp->ceval.jit == _PyJIT_OFF) {
-        mode = _PyTRACE_OFF;
-    }
+    const _PyJitConfig *cfg = &interp->ceval.jit_config;
+    _PyTraceMode mode = (cfg->jit == _PyJIT_OFF)
+                        ? _PyTRACE_OFF : (_PyTraceMode)cfg->trace_mode;
     _PyTraceManager *mgr = PyMem_RawCalloc(1, sizeof(*mgr));
     if (mgr == NULL) {
         return _PyStatus_NO_MEMORY();
@@ -108,20 +45,10 @@ _PyTrace_InitInterpreter(PyInterpreterState *interp)
     mgr->t_loop = mode >= _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_LOOP;
     mgr->t_side = mode >= _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_SIDE;
     mgr->rng = 0x9E3779B9u;
-    mgr->perf_map = (uint8_t)_PyTrace_ReadPerfMapEnabled(&interp->config);
-    const wchar_t *dump = _Py_get_xoption(&interp->config.xoptions, L"trace_dump");
-    mgr->dump_summary = (dump != NULL && wcscmp(dump, L"trace_dump=summary") == 0) ? 1 : 0;
-    mgr->code_budget = _PyTRACE_CODE_BUDGET;
-    const char *budget_env = _Py_GetEnv(interp->config.use_environment,
-                                        "PYTHON_TRACE_CODE_BUDGET");
-    if (budget_env != NULL && budget_env[0] != '\0') {
-        char *end = NULL;
-        unsigned long long val = strtoull(budget_env, &end, 10);
-        if (end != budget_env && *end == '\0') {
-            mgr->code_budget = (size_t)val;
-            mgr->code_budget_explicit = 1;
-        }
-    }
+    mgr->perf_map = cfg->perf_map;
+    mgr->dump_summary = (uint8_t)_PyJitLog_ChannelOn(interp, _PyJIT_LOG_TRACE_SUMMARY);
+    mgr->code_budget = cfg->trace_code_budget;
+    mgr->code_budget_explicit = cfg->trace_code_budget_explicit;
     interp->ceval.trace = mgr;
     return _PyStatus_OK();
 }
@@ -770,7 +697,7 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
         return;
     }
     if (mgr->dump_summary) {
-        _PyTrace_DumpSummary(stderr, mgr);
+        _PyTrace_DumpSummary(_PyJitLog_Sink(interp), mgr);
     }
     if (mgr->perf_map && interp->config.perf_profiling != 1) {
         PyUnstable_PerfMapState_Fini();

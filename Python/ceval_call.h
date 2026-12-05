@@ -798,6 +798,50 @@ Py_NO_INLINE _PyBound
 _PyEval_vector_bind(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
             const void *args, int objects, Py_ssize_t nargs, PyObject *kwnames);
 
+#ifndef NDEBUG
+typedef struct {
+    _PyStackChunk *chunk;
+    PyObject **top;
+    PyObject **limit;
+} eval_datastack_mark;
+
+static inline eval_datastack_mark
+eval_datastack_save(const PyThreadState *tstate)
+{
+    return (eval_datastack_mark){
+        .chunk = tstate->datastack_chunk,
+        .top = tstate->datastack_top,
+        .limit = tstate->datastack_limit,
+    };
+}
+
+static inline void
+eval_datastack_assert_restored(const PyThreadState *tstate,
+                               eval_datastack_mark mark)
+{
+    /* The first root chunk is retained even after its initial frame exits. */
+    assert(mark.chunk == NULL || tstate->datastack_chunk == mark.chunk);
+    assert(mark.chunk == NULL || tstate->datastack_top == mark.top);
+    assert(mark.chunk == NULL || tstate->datastack_limit == mark.limit);
+}
+#else
+typedef struct {
+    int _unused;
+} eval_datastack_mark;
+
+static inline eval_datastack_mark
+eval_datastack_save(const PyThreadState *Py_UNUSED(tstate))
+{
+    return (eval_datastack_mark){0};
+}
+
+static inline void
+eval_datastack_assert_restored(const PyThreadState *Py_UNUSED(tstate),
+                               eval_datastack_mark Py_UNUSED(mark))
+{
+}
+#endif
+
 /* The entry of every native caller of a Python function: it pushes the
  * frame, binds the arguments and runs it.  The arguments are the window of
  * words that value code holds, or the vector of objects that the object API
@@ -809,11 +853,7 @@ static inline Py_ALWAYS_INLINE PyValue
 eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
             const void *args, int objects, size_t nargsf, PyObject *kwnames)
 {
-#ifndef NDEBUG
-    _PyStackChunk *chunk = tstate->datastack_chunk;
-    PyObject **top = tstate->datastack_top;
-    PyObject **limit = tstate->datastack_limit;
-#endif
+    eval_datastack_mark mark = eval_datastack_save(tstate);
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
     assert(nargs >= 0);
     assert(nargs == 0 || args != NULL);
@@ -864,12 +904,7 @@ eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
     }
     EVAL_CALL_STAT_INC(EVAL_CALL_VECTOR);
     PyValue result = eval_frame_value(tstate, frame, 0);
-#ifndef NDEBUG
-    /* The first root chunk is retained even after its initial frame exits. */
-    assert(chunk == NULL || tstate->datastack_chunk == chunk);
-    assert(chunk == NULL || tstate->datastack_top == top);
-    assert(chunk == NULL || tstate->datastack_limit == limit);
-#endif
+    eval_datastack_assert_restored(tstate, mark);
     return result;
 }
 

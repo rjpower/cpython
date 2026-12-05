@@ -21,9 +21,9 @@
 #include "pycore_ceval.h"         // _Py_set_eval_breaker_bit()
 #include "pycore_code.h"          // _PyCode_IsObserved()
 #include "pycore_dict.h"          // PyDictValues
-#include "pycore_initconfig.h"    // _Py_get_xoption()
 #include "pycore_interpframe.h"   // _PyFrame_GetCode()
 #include "pycore_ir.h"            // IR_HANDLER()
+#include "pycore_jit_log.h"       // _PyJitLog_*, JIT_LOG_CONT()
 #include "pycore_object.h"        // _PyObject_InlineValues()
 #include "pycore_pyerrors.h"      // _PyErr_GetRaisedException()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
@@ -653,16 +653,17 @@ arm_name(int handler)
 static int
 write_code(FILE *out, int i, const _PyTraceCode *c)
 {
-    PyObject *qualname = c->code->co_qualname;
-    PyObject *filename = c->code->co_filename;
-    const char *q = qualname ? PyUnicode_AsUTF8(qualname) : NULL;
-    const char *f = filename ? PyUnicode_AsUTF8(filename) : NULL;
-    if (q == NULL || f == NULL) {
-        PyErr_Clear();
+    if (fprintf(out, "code c%d version %u %p ", i,
+                (unsigned)c->func_version, (void *)c->code) < 0) {
+        return -1;
     }
-    return fprintf(out, "code c%d version %u %p %s %s:%d\n", i,
-                   (unsigned)c->func_version, (void *)c->code,
-                   q ? q : "?", f ? f : "?", c->code->co_firstlineno);
+    if (_PyJitLog_WriteCodeName(out, c->code) < 0 || fputc(' ', out) == EOF) {
+        return -1;
+    }
+    if (_PyJitLog_WriteCodeFile(out, c->code) < 0) {
+        return -1;
+    }
+    return fprintf(out, ":%d\n", c->code->co_firstlineno);
 }
 
 int
@@ -743,80 +744,59 @@ _PyTrace_WriteLog(FILE *out, const _PyTraceLog *log)
     return 0;
 }
 
-/* The directory of -X trace_log=DIR, or NULL */
-static PyObject *
-trace_log_dir(PyInterpreterState *interp)
-{
-    const wchar_t *option = _Py_get_xoption(&interp->config.xoptions, L"trace_log");
-    if (option == NULL) {
-        return NULL;
-    }
-    const wchar_t *sep = wcschr(option, L'=');
-    if (sep == NULL || sep[1] == L'\0') {
-        return NULL;
-    }
-    return PyUnicode_FromWideChar(sep + 1, -1);
-}
-
-/* -X trace_dump's trace: what a closed log compiled to (ir), or why it did
- * not */
+/* -X trace_dump / PYTHON_TRACE_DUMP trace output: what a closed log compiled
+ * to (ir), or why it did not. */
 static void
-write_trace(const _PyTraceLog *log, const _PyTraceIR *ir, const char *why, int full)
+write_trace(const PyInterpreterState *interp, const _PyTraceLog *log,
+            const _PyTraceIR *ir, const char *why, int full)
 {
     if (log->status != _PyTrace_CLOSED) {
         return;
     }
     if (ir == NULL) {
-        fprintf(stderr, "pytrace-trace refused: %s\n", why);
+        JIT_LOG_CONT(interp, _PyJIT_LOG_TRACE_BASIC,
+                     "pytrace-trace refused: %s\n", why);
         return;
     }
-    (void)_PyTrace_WriteTrace(stderr, log, ir, full);
+    (void)_PyTrace_WriteTrace(_PyJitLog_Sink(interp), log, ir, full);
 }
 
-/* The outputs of -X trace_dump and -X trace_log, which keep any pending
- * exception (a raise ends recording in process_error) */
+/* The outputs of -X trace_dump / PYTHON_TRACE_DUMP and -X trace_log /
+ * PYTHON_TRACE_LOG, which keep any pending exception (a raise ends recording
+ * in process_error). */
 static void
 write_outputs(PyThreadState *tstate, const _PyTraceLog *log, const _PyTraceIR *ir,
               const char *why)
 {
     PyInterpreterState *interp = tstate->interp;
-    const wchar_t *dump = _Py_get_xoption(&interp->config.xoptions, L"trace_dump");
-    if (dump != NULL && wcscmp(dump, L"trace_dump=summary") != 0 &&
-        wcscmp(dump, L"trace_dump=passes") != 0 &&
-        _PyTrace_FilterMatches(log->ncodes > 0 ? log->codes[0].code : NULL)) {
-        (void)_PyTrace_WriteLog(stderr, log);
-        write_trace(log, ir, why, wcscmp(dump, L"trace_dump=full") == 0);
-        fflush(stderr);
+    const PyCodeObject *root = log->ncodes > 0 ? log->codes[0].code : NULL;
+    if (_PyJitLog_Enabled(interp, _PyJIT_LOG_TRACE_BASIC, root)) {
+        FILE *sink = _PyJitLog_Sink(interp);
+        (void)_PyTrace_WriteLog(sink, log);
+        write_trace(interp, log, ir, why,
+                    _PyJitLog_ChannelOn(interp, _PyJIT_LOG_TRACE_FULL));
+        fflush(sink);
     }
-    PyObject *dir = trace_log_dir(interp);
-    if (dir == NULL) {
-        PyErr_Clear();
+    const char *dir = interp->ceval.jit_config.trace_log_dir;
+    if (dir[0] == '\0') {
         return;
     }
-    /* The log's file: DIR/trace-<pid>-<n>.log, n counting the thread's
+    /* The log's file: DIR/trace-<pid>-<tid>-<n>.log, n counting the thread's
      * logs */
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
-    PyObject *path = PyUnicode_FromFormat("%U/trace-%ld-%lu-%d.log", dir,
-                                          (long)getpid(),
-                                          (unsigned long)tstate->thread_id,
-                                          impl->trace_logs++);
-    Py_DECREF(dir);
-    if (path == NULL) {
-        PyErr_Clear();
+    char path[_PyJIT_LOG_PATH_MAX + 64];
+    int n = snprintf(path, sizeof(path), "%s/trace-%ld-%lu-%d.log", dir,
+                     (long)getpid(),
+                     (unsigned long)tstate->thread_id,
+                     impl->trace_logs++);
+    if (n <= 0 || (size_t)n >= sizeof(path)) {
         return;
     }
-    PyObject *bytes = PyUnicode_EncodeFSDefault(path);
-    Py_DECREF(path);
-    if (bytes == NULL) {
-        PyErr_Clear();
-        return;
-    }
-    FILE *out = fopen(PyBytes_AS_STRING(bytes), "w");
+    FILE *out = fopen(path, "w");
     if (out != NULL) {
         (void)_PyTrace_WriteLog(out, log);
         fclose(out);
     }
-    Py_DECREF(bytes);
 }
 
 /* The callee that dominates a log that grew too long: the code, other than

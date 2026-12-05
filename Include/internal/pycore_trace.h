@@ -274,11 +274,8 @@ typedef struct _PyTraceManager {
  * -X perf (perf_profiling == 1), -X jit_perf_map, or PYTHON_JIT_PERF_MAP=1. */
 extern int _PyJit_PerfMapEnabled(PyInterpreterState *interp);
 
-/* The mode that -X trace, else PYTHON_TRACE, names, whatever the baseline's
- * mode; on when neither is set.  An unknown value is an error. */
-extern PyStatus _PyTrace_ReadMode(const PyConfig *config, _PyTraceMode *mode);
-/* The same, read once per process, for the backend's stress modes; an
- * unknown value, which initialization has refused, is off */
+/* The mode requested by -X trace or PYTHON_TRACE for the current interpreter
+ * (before clamping to off when jit=off), for backend stress modes. */
 PyAPI_FUNC(_PyTraceMode) _PyTrace_RequestedMode(void);
 
 /* Read -X trace and PYTHON_TRACE into interp->ceval.trace (after the
@@ -620,10 +617,6 @@ PyAPI_FUNC(struct _PyTraceIR *) _PyTrace_CompileLog(struct _PyTraceZone *zone,
  * its macro chain (-X trace_dump, -X trace_dump=full) */
 PyAPI_FUNC(int) _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log,
                                     const struct _PyTraceIR *ir, int full);
-
-/* Whether code matches the optional PYTHON_TRACE_FILTER substring (or 1 when
- * unset/empty), used to filter -X trace_dump and -X trace_dump=passes */
-extern int _PyTrace_FilterMatches(PyCodeObject *code);
 
 /* The evaluation mode (Python/trace_eval.c): run the template of the word
  * at index word of frame's words on the frame's homes.  0: the word went on

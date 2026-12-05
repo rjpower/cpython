@@ -182,6 +182,17 @@ _PyRop_SuspendFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return consumer;
 }
 
+static inline Py_ALWAYS_INLINE int
+_PyFrame_HasLltrace(const _PyInterpreterFrame *frame)
+{
+#ifdef Py_DEBUG
+    return frame->lltrace != 0;
+#else
+    (void)frame;
+    return 0;
+#endif
+}
+
 /* A delegation chain's suspension (pyjit G4, golden87's gen_yield): a
  * generator has suspended to frame, its consumer.  Returns the last consumer. */
 static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
@@ -192,15 +203,10 @@ _PyRop_SuspendChain(PyThreadState *tstate, _PyInterpreterFrame *frame)
     }
     for (;;) {
         if (frame->owner != FRAME_OWNED_BY_GENERATOR ||
-            _PyCode_IsObserved(_PyFrame_GetCode(frame))) {
+            _PyCode_IsObserved(_PyFrame_GetCode(frame)) ||
+            _PyFrame_HasLltrace(frame)) {
             return frame;
         }
-#ifdef Py_DEBUG
-        /* lltrace reports each word */
-        if (frame->lltrace) {
-            return frame;
-        }
-#endif
         _PyInstr *yield = frame->return_pc;
         _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*yield);
         if (!_PyRop_ChainResumes(IR_HANDLER(word))) {

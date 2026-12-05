@@ -1140,6 +1140,21 @@ PyAPI_FUNC(int) _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size);
  * a message in msg. */
 PyAPI_FUNC(int) _PyTraceIR_VerifyPasses(const _PyTraceIR *ir, char *msg, size_t size);
 
+#ifndef NDEBUG
+static inline int
+_PyTraceIR_VerifyPassesDebug(const _PyTraceIR *ir, char *msg, size_t size)
+{
+    return _PyTraceIR_VerifyPasses(ir, msg, size);
+}
+#else
+static inline int
+_PyTraceIR_VerifyPassesDebug(const _PyTraceIR *Py_UNUSED(ir),
+                             char *Py_UNUSED(msg), size_t Py_UNUSED(size))
+{
+    return 0;
+}
+#endif
+
 /* The sizes the passes change, for dumps and tests */
 typedef struct {
     uint32_t instructions, guards, loads, refcounts, snapshots;

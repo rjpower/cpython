@@ -8,7 +8,7 @@ extern "C" {
 #endif
 
 #include "pycore_ast_state.h"     // struct ast_state
-#include "pycore_jit_log.h"       // _PyJitLogConfig
+#include "pycore_jit_config.h"    // _PyJitConfig
 #include "pycore_llist.h"         // struct llist_node
 #include "pycore_opcode_utils.h"  // NUM_COMMON_CONSTANTS
 #include "pycore_pymath.h"        // _PY_SHORT_FLOAT_REPR
@@ -118,20 +118,13 @@ struct _ceval_state {
     struct _gil_runtime_state *gil;
     int own_gil;
     struct _pending_calls pending;
-    /* -X jit, PYTHON_JIT: the method JIT's mode (_PyJIT_OFF, _PyJIT_ON,
-       _PyJIT_ALWAYS in pycore_jit.h).  Code lowered
-       under a mode other than off holds the JIT's forms of RESUME and
-       JUMP_BACKWARD (Python/ir_assemble.c). */
-    int jit;
-    /* Warm-up events before a code object compiles: 1 under always,
-       _PyJIT_WARMUP under on; _testinternalcapi.set_jit_warmup() sets it
-       for measurement.  While live compiled bytes (jit_live_bytes) exceed
-       jit_code_budget, the effective warm-up is at least jit_warmup_over
-       (Python/jit.c). */
+    /* Single-owner per-interpreter PyJIT/Trace/RegCFG/logging configuration
+       (Python/jit_config.c). */
+    _PyJitConfig jit_config;
+    /* Effective warm-up events before a code object compiles: starts at
+       jit_config.jit_warmup_base, rises to jit_config.jit_warmup_over while
+       jit_live_bytes exceeds jit_config.jit_code_budget (Python/jit.c). */
     uint32_t jit_warmup;
-    uint32_t jit_warmup_base;
-    uint32_t jit_warmup_over;
-    uint64_t jit_code_budget;
     uint64_t jit_live_bytes;
     /* Code objects compiled, compiles (with recompiles) and the words they
        compiled, since startup (_testinternalcapi.jit_stats()) */
@@ -151,10 +144,6 @@ struct _ceval_state {
        (_PyJIT_EXIT_MISS ..., pycore_jit.h), counted on the exit paths
        only (Python/ceval_evaluator.h) */
     uint64_t jit_exits[16];
-    /* The most recompiles of one code object that changed words ask for:
-       _PyJIT_MAX_DEOPTS_ON under on, _PyJIT_MAX_COMPILES under always
-       (Python/jit.c) */
-    uint32_t jit_max_deopts;
 #ifdef Py_STATS
     uint64_t jit_switches;
 #endif
@@ -165,9 +154,6 @@ struct _ceval_state {
     /* The tracing JIT's manager (Python/trace_manager.c), allocated at
        interpreter initialisation */
     struct _PyTraceManager *trace;
-    /* Per-interpreter diagnostic log settings for method and tracing JITs
-       (Python/jit_log.c). */
-    _PyJitLogConfig jit_log;
 };
 
 

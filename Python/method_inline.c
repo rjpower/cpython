@@ -2691,17 +2691,11 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
         }
     }
 
-    PyInterpreterState *interp = _PyInterpreterState_GET();
-    if (_PyJitLog_Enabled(interp, _PyJIT_LOG_METHOD_INLINE, m->code)) {
-        char caller_name[256], callee_name[256];
-        _PyJitLog_CodeName(m->code, caller_name, sizeof(caller_name));
-        _PyJitLog_CodeName(plan.code, callee_name, sizeof(callee_name));
-        _PyJitLog_Printf(interp, _PyJIT_LOG_METHOD_INLINE,
-                         "[method-jit:inline] %s w%u -> %s (%u words, branches=%u, writes=%u, depth=%u)\n",
-                         caller_name, w, callee_name,
-                         plan.exec->nwords, (unsigned)plan.has_branches,
-                         (unsigned)plan.nwrites, (unsigned)plan.max_depth_used);
-    }
+    JIT_LOG(_PyInterpreterState_GET(), _PyJIT_LOG_METHOD_INLINE, m->code,
+            "[method-jit:inline] %C w%u -> %C (%u words, branches=%u, writes=%u, depth=%u)\n",
+            m->code, w, plan.code,
+            plan.exec->nwords, (unsigned)plan.has_branches,
+            (unsigned)plan.nwrites, (unsigned)plan.max_depth_used);
 
     return m->failed ? -1 : 1;
 }

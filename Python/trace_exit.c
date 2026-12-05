@@ -470,7 +470,7 @@ _PyTrace_TestEnter(Py_IR_TAIL_PARAMS)
 {
     test_restore_armed(1);
     armed.entered = 1;
-    if (tstate->interp->ceval.jit == 0) {
+    if (tstate->interp->ceval.jit_config.jit == 0) {
         /* JIT off: the exits go to the evaluator */
         _PyJit_Retire((_PyCodeExec *)frame->ir_words - 1);
     }

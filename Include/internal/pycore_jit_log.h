@@ -1,5 +1,16 @@
-/* Unified per-interpreter diagnostic logging for the method and tracing JITs
- * (Python/jit_log.c). */
+/* Unified per-interpreter diagnostic logging for the method JIT, trace JIT,
+ * and register CFG compiler (Python/jit_log.c).
+ *
+ * Fast path: _PyJitLog_ChannelOn() and _PyJitLog_Enabled() short-circuit via
+ * a single inline bitmask test on interp->ceval.jit_config.log.enabled_mask.
+ *
+ * Custom domain format specifiers supported by _PyJitLog_Printf / JIT_LOG:
+ *   %C  (const PyCodeObject *) -> qualname (fallback co_name or "?"), PyErr-safe
+ *   %W  (_PyIRWord)            -> IR handler name (or "?")
+ *   %R  (unsigned/_PyTraceRef) -> "%u" (or "none" for _PyTRACE_NO_REF)
+ *   %B  (int)                  -> "B%d" (or "B?" if < 0)
+ * Plus standard printf specifiers (%d, %i, %u, %x, %X, %o, %p, %s, %c, %f,
+ * %g, %e, width/precision/flags, length modifiers h/hh/l/ll/z/t/j, %%). */
 
 #ifndef Py_INTERNAL_JIT_LOG_H
 #define Py_INTERNAL_JIT_LOG_H
@@ -11,75 +22,106 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include "pycore_interp_structs.h"  // PyInterpreterState
+#include "pycore_jit_config.h"      // _PyJitLogChannel, _PyJitLogConfig, _PyJitLogBuf
+
+#include <stdarg.h>
 #include <stdio.h>
 
-/* Diagnostic channels */
-typedef enum {
-    _PyJIT_LOG_METHOD_SUMMARY = 0,
-    _PyJIT_LOG_METHOD_CFG     = 1,
-    _PyJIT_LOG_METHOD_IR      = 2,
-    _PyJIT_LOG_METHOD_ALL     = 3,
-    _PyJIT_LOG_METHOD_INLINE  = 4,
-    _PyJIT_LOG_TRACE_SUMMARY  = 5,
-    _PyJIT_LOG_TRACE_BASIC    = 6,
-    _PyJIT_LOG_TRACE_FULL     = 7,
-    _PyJIT_LOG_TRACE_PASSES   = 8,
-} _PyJitLogChannel;
+/* Fast O(1) inline bitmask check: is this diagnostic channel active? */
+static inline int
+_PyJitLog_ChannelOn(const PyInterpreterState *interp, _PyJitLogChannel channel)
+{
+    return interp != NULL &&
+           (interp->ceval.jit_config.log.enabled_mask & _PyJIT_LOG_BIT(channel)) != 0;
+}
 
-/* Method dump levels stored in _PyJitLogConfig.method_level */
-enum {
-    _PyJIT_METHOD_DUMP_NONE    = 0,
-    _PyJIT_METHOD_DUMP_SUMMARY = 1,
-    _PyJIT_METHOD_DUMP_CFG     = 2,
-    _PyJIT_METHOD_DUMP_IR      = 3,
-    _PyJIT_METHOD_DUMP_ALL     = 4,
-};
+/* Out-of-line code filter match helper (called only when channel is active). */
+extern int _PyJitLog_CodeMatches(const PyInterpreterState *interp,
+                                 _PyJitLogChannel channel,
+                                 const PyCodeObject *code);
 
-/* Trace dump modes stored in _PyJitLogConfig.trace_mode */
-enum {
-    _PyJIT_TRACE_DUMP_NONE    = 0,
-    _PyJIT_TRACE_DUMP_SUMMARY = 1,
-    _PyJIT_TRACE_DUMP_BASIC   = 2,
-    _PyJIT_TRACE_DUMP_FULL    = 3,
-    _PyJIT_TRACE_DUMP_PASSES  = 4,
-};
-
-#define _PyJIT_LOG_FILTER_MAX 256
-
-typedef struct _PyJitLogConfig {
-    uint8_t method_level;
-    uint8_t trace_mode;
-    char method_filter[_PyJIT_LOG_FILTER_MAX];
-    char trace_filter[_PyJIT_LOG_FILTER_MAX];
-    FILE *sink;
-} _PyJitLogConfig;
-
-/* Initialize interp->ceval.jit_log from -X options and environment variables
- * (-X method_dump, -X method_filter, -X trace_dump, -X trace_filter,
- * PYTHON_METHOD_DUMP, PYTHON_METHOD_FILTER, PYTHON_TRACE_DUMP,
- * PYTHON_TRACE_FILTER).  Called once during _PyJit_InitInterpreter(). */
-extern PyStatus _PyJitLog_Init(PyInterpreterState *interp);
-
-/* Return non-zero if channel is enabled for interp and (when code != NULL)
- * code's qualname or name matches the channel's configured filter. */
-extern int _PyJitLog_Enabled(const PyInterpreterState *interp,
-                             _PyJitLogChannel channel,
-                             const PyCodeObject *code);
+/* Return non-zero if channel is enabled for interp and code matches the
+ * channel's configured filter (or if no filter is set).  Zero function call
+ * overhead when logging is disabled. */
+static inline int
+_PyJitLog_Enabled(const PyInterpreterState *interp,
+                  _PyJitLogChannel channel,
+                  const PyCodeObject *code)
+{
+    if (!_PyJitLog_ChannelOn(interp, channel)) {
+        return 0;
+    }
+    return _PyJitLog_CodeMatches(interp, channel, code);
+}
 
 /* Return the diagnostic output stream for interp (defaults to stderr). */
-extern FILE *_PyJitLog_Sink(const PyInterpreterState *interp);
+static inline FILE *
+_PyJitLog_Sink(const PyInterpreterState *interp)
+{
+    if (interp != NULL && interp->ceval.jit_config.log.sink != NULL) {
+        return interp->ceval.jit_config.log.sink;
+    }
+    return stderr;
+}
 
-/* Formatted diagnostic write to interp's sink (no-op if channel is disabled
- * globally; callers filtering by code should check _PyJitLog_Enabled first). */
+/* Redirect diagnostic output to sink (NULL restores stderr) or an in-memory
+ * buffer (NULL disables memory capture and writes to sink). */
+extern void _PyJitLog_SetSink(PyInterpreterState *interp, FILE *sink);
+extern void _PyJitLog_SetMemBuf(PyInterpreterState *interp, _PyJitLogBuf *buf);
+extern void _PyJitLogBuf_Fini(_PyJitLogBuf *buf);
+
+/* Formatted diagnostic write to interp's mem_buf (if set) or sink.  No-op if
+ * channel is disabled globally; callers filtering by code should use JIT_LOG()
+ * or check _PyJitLog_Enabled() first. */
+extern void _PyJitLog_VPrintf(const PyInterpreterState *interp,
+                              _PyJitLogChannel channel,
+                              const char *fmt, va_list ap);
 extern void _PyJitLog_Printf(const PyInterpreterState *interp,
                              _PyJitLogChannel channel,
-                             const char *fmt, ...)
-    Py_GCC_ATTRIBUTE((format(printf, 3, 4)));
+                             const char *fmt, ...);
+
+/* Single-statement guarded diagnostic log: arguments are evaluated ONLY when
+ * _PyJitLog_Enabled(interp, ch, code) is true. */
+#define JIT_LOG(interp, ch, code, ...)                                       \
+    do {                                                                     \
+        const PyInterpreterState *_jit_log_interp = (interp);                \
+        _PyJitLogChannel _jit_log_ch = (ch);                                 \
+        if (_PyJitLog_Enabled(_jit_log_interp, _jit_log_ch, (code))) {       \
+            _PyJitLog_Printf(_jit_log_interp, _jit_log_ch, __VA_ARGS__);     \
+        }                                                                    \
+    } while (0)
+
+/* Continuation write inside an already-enabled guard (checks only the inline
+ * bitmask, avoiding repeated code-filter matching). */
+#define JIT_LOG_CONT(interp, ch, ...)                                        \
+    do {                                                                     \
+        const PyInterpreterState *_jit_log_interp = (interp);                \
+        _PyJitLogChannel _jit_log_ch = (ch);                                 \
+        if (_PyJitLog_ChannelOn(_jit_log_interp, _jit_log_ch)) {             \
+            _PyJitLog_Printf(_jit_log_interp, _jit_log_ch, __VA_ARGS__);     \
+        }                                                                    \
+    } while (0)
+
+/* Write a code object's qualname (fallback co_name or "?") or co_filename
+ * (fallback "?") directly to out without clobbering any active Python
+ * exception.  Returns 0 on success, -1 on I/O error. */
+extern int _PyJitLog_WriteCodeName(FILE *out, const PyCodeObject *code);
+extern int _PyJitLog_WriteCodeFile(FILE *out, const PyCodeObject *code);
 
 /* Copy a code object's qualname (falling back to co_name or "?") into buf
  * without clobbering any active Python exception.  Returns buf. */
 extern const char *_PyJitLog_CodeName(const PyCodeObject *code,
                                       char *buf, size_t sz);
+
+/* Format a perf-map / DWARF symbol name "<prefix>:<qualname>:<filename>" (or
+ * with ":<anchor>" when has_anchor != 0) into buf without clobbering any
+ * active Python exception.  Falls back to "<prefix>" if code is NULL or
+ * UTF-8 conversion fails. */
+extern void _PyJitLog_FormatCodeSymbol(char *buf, size_t sz,
+                                       const char *prefix,
+                                       const PyCodeObject *code,
+                                       int has_anchor, uint32_t anchor);
 
 #ifdef __cplusplus
 }

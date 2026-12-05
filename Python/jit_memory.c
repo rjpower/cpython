@@ -753,6 +753,34 @@ _PyJitMemory_Unseal(const _PyJitCode *code)
     return rc;
 }
 
+#ifndef NDEBUG
+static inline void
+jit_memory_assert_range(const uint8_t *at, size_t n, size_t first)
+{
+    size_t last = (size_t)((at + n - 1) - memory.base) / memory.page_size;
+    assert(first <= last && last < memory.npages);
+}
+
+static inline void
+jit_memory_assert_single_page(const uint8_t *at, size_t n, size_t first)
+{
+    size_t last = (size_t)((at + n - 1) - memory.base) / memory.page_size;
+    assert(first == last);
+}
+#else
+static inline void
+jit_memory_assert_range(const uint8_t *Py_UNUSED(at), size_t Py_UNUSED(n),
+                        size_t Py_UNUSED(first))
+{
+}
+
+static inline void
+jit_memory_assert_single_page(const uint8_t *Py_UNUSED(at),
+                              size_t Py_UNUSED(n), size_t Py_UNUSED(first))
+{
+}
+#endif
+
 int
 _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
 {
@@ -762,16 +790,13 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
     PyMutex_Lock(&memory.lock);
     size_t page_size = memory.page_size;
     size_t first = (size_t)(at - memory.base) / page_size;
-#ifndef NDEBUG
-    size_t last = (size_t)((at + n - 1) - memory.base) / page_size;
-    assert(first <= last && last < memory.npages);
-#endif
+    jit_memory_assert_range(at, n, first);
     int rc;
     if (memory.used[first] == PAGE_FREE) {
         rc = -1;
     }
     else if (memory.used[first] == PAGE_SLAB) {
-        assert(first == last);
+        jit_memory_assert_single_page(at, n, first);
         JitSlab *slab = slab_table_find(first);
         assert(slab != NULL);
         if (!slab->is_rx) {

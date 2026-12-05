@@ -13,7 +13,9 @@
    Tracing is compiled out where the JIT is not supported. */
 
 #include "Python.h"
+#include "pycore_interp.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -67,19 +69,21 @@ const _PyTracePassInfo _PyTrace_Passes[] = {
 
 const int _PyTrace_NPasses = (int)Py_ARRAY_LENGTH(_PyTrace_Passes);
 
-/* The passes compilation runs (a test hook sets it) */
-static unsigned trace_passes = _PyTRACE_PASS_ALL;
-
+/* The passes compilation runs (per-interpreter; a test hook sets it) */
 unsigned
 _PyTraceOpt_Passes(void)
 {
-    return trace_passes;
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    return interp != NULL ? interp->ceval.jit_config.trace_passes : _PyTRACE_PASS_ALL;
 }
 
 void
 _PyTraceOpt_SetPasses(unsigned passes)
 {
-    trace_passes = passes & _PyTRACE_PASS_ALL;
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (interp != NULL) {
+        interp->ceval.jit_config.trace_passes = passes & _PyTRACE_PASS_ALL;
+    }
 }
 
 static int run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,

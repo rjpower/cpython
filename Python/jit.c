@@ -7,10 +7,10 @@
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PyEvalActivation
-#include "pycore_initconfig.h"      // _Py_GetEnv()
 #include "pycore_interpframe.h"     // _PyFrame_Exec()
 #include "pycore_ir.h"
 #include "pycore_jit.h"
+#include "pycore_jit_config.h"
 #include "pycore_jit_log.h"
 #include "pycore_jit_unwind.h"
 #include "pycore_method_jit.h"
@@ -19,119 +19,16 @@
 #include "pycore_trace.h"           // _PyTrace_UnitPublished()
 #include "pycore_trace_target.h"    // _PyJitTarget_IsEntryDiverted()
 
-#include <ctype.h>                  // isdigit()
-#include <errno.h>
-#include <wchar.h>
-
-/* The mode named by value, or -1.  Upstream's PYTHON_JIT=0 and 1 are off
- * and on. */
-static int
-mode_named(const char *value)
-{
-    if (strcmp(value, "off") == 0 || strcmp(value, "0") == 0) {
-        return _PyJIT_OFF;
-    }
-    if (strcmp(value, "on") == 0 || strcmp(value, "1") == 0) {
-        return _PyJIT_ON;
-    }
-    if (strcmp(value, "always") == 0) {
-        return _PyJIT_ALWAYS;
-    }
-    return -1;
-}
-
-/* The integer in the environment variable name, in lo..hi: 1 if it is set
- * and valid (stored in *value), 0 if it is not set, -1 if it is invalid */
-static int
-env_number(const PyConfig *config, const char *name, uint64_t lo, uint64_t hi,
-           uint64_t *value)
-{
-    const char *text = _Py_GetEnv(config->use_environment, name);
-    if (text == NULL) {
-        return 0;
-    }
-    char *end = NULL;
-    errno = 0;
-    unsigned long long n = isdigit((unsigned char)text[0])
-                           ? strtoull(text, &end, 10) : 0;
-    if (end == NULL || *end != '\0' || errno != 0 || n < lo || n > hi) {
-        return -1;
-    }
-    *value = n;
-    return 1;
-}
-
 PyStatus
 _PyJit_InitInterpreter(PyInterpreterState *interp)
 {
-    const PyConfig *config = &interp->config;
-    const wchar_t *option = _Py_get_xoption(&config->xoptions, L"jit");
-    int mode = _PyJIT_OFF;
-    if (option != NULL) {
-        const wchar_t *sep = wcschr(option, L'=');
-        char value[8] = "";
-        if (sep != NULL && wcslen(sep + 1) < sizeof(value)) {
-            for (size_t i = 0; sep[1 + i] != L'\0'; i++) {
-                value[i] = sep[1 + i] < 128 ? (char)sep[1 + i] : '?';
-            }
-        }
-        mode = mode_named(value);
-        if (mode < 0) {
-            return _PyStatus_ERR("-X jit: expected off, on or always");
-        }
+    PyStatus status = _PyJitConfig_Init(interp);
+    if (PyStatus_Exception(status)) {
+        return status;
     }
-    else {
-        const char *env = _Py_GetEnv(config->use_environment, "PYTHON_JIT");
-        if (env != NULL) {
-            mode = mode_named(env);
-            if (mode < 0) {
-                return _PyStatus_ERR("PYTHON_JIT: expected off, on, always, 0 or 1");
-            }
-        }
-    }
-    if (mode != _PyJIT_OFF && !_PyJit_IsAvailable()) {
-        mode = _PyJIT_OFF;
-    }
-    interp->ceval.jit = mode;
-    PyStatus log_status = _PyJitLog_Init(interp);
-    if (_PyStatus_EXCEPTION(log_status)) {
-        return log_status;
-    }
-    interp->ceval.jit_warmup = mode == _PyJIT_ALWAYS ? 1 : _PyJIT_WARMUP;
-    interp->ceval.jit_warmup_base = interp->ceval.jit_warmup;
-    interp->ceval.jit_max_deopts = mode == _PyJIT_ALWAYS
-        ? _PyJIT_MAX_COMPILES : _PyJIT_MAX_DEOPTS_ON;
-    interp->ceval.jit_warmup_over = _PyJIT_WARMUP_OVER;
-    interp->ceval.jit_code_budget = mode == _PyJIT_ON ? _PyJIT_CODE_BUDGET : UINT64_MAX;
+    interp->ceval.jit_warmup = interp->ceval.jit_config.jit_warmup_base;
     interp->ceval.jit_live_bytes = 0;
-    /* Measurement knobs, honoured under on: PYTHON_JIT_WARMUP=N, the
-     * warm-up events before a code compiles; PYTHON_JIT_WARMUP_OVER=N, the
-     * warm-up while live compiled bytes exceed PYTHON_JIT_CODE_BUDGET=N
-     * bytes (0: no budget) */
-    uint64_t value;
-    int rc = env_number(config, "PYTHON_JIT_WARMUP", 1, UINT32_MAX, &value);
-    if (rc < 0) {
-        return _PyStatus_ERR("PYTHON_JIT_WARMUP: expected an integer in 1..2**32-1");
-    }
-    if (rc > 0 && mode == _PyJIT_ON) {
-        interp->ceval.jit_warmup = (uint32_t)value;
-        interp->ceval.jit_warmup_base = (uint32_t)value;
-    }
-    rc = env_number(config, "PYTHON_JIT_WARMUP_OVER", 1, UINT32_MAX, &value);
-    if (rc < 0) {
-        return _PyStatus_ERR("PYTHON_JIT_WARMUP_OVER: expected an integer in 1..2**32-1");
-    }
-    if (rc > 0) {
-        interp->ceval.jit_warmup_over = (uint32_t)value;
-    }
-    rc = env_number(config, "PYTHON_JIT_CODE_BUDGET", 0, UINT64_MAX, &value);
-    if (rc < 0) {
-        return _PyStatus_ERR("PYTHON_JIT_CODE_BUDGET: expected an integer in 0..2**64-1");
-    }
-    if (rc > 0 && mode == _PyJIT_ON) {
-        interp->ceval.jit_code_budget = value == 0 ? UINT64_MAX : value;
-    }
-    return _PyStatus_OK();
+    return PyStatus_Ok();
 }
 
 #ifndef _PY_JIT_SUPPORTED
@@ -296,12 +193,13 @@ _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
 static void
 update_jit_warmup(PyInterpreterState *interp)
 {
-    if (interp->ceval.jit_live_bytes > interp->ceval.jit_code_budget) {
-        interp->ceval.jit_warmup = Py_MAX(interp->ceval.jit_warmup_base,
-                                          interp->ceval.jit_warmup_over);
+    const _PyJitConfig *cfg = &interp->ceval.jit_config;
+    if (interp->ceval.jit_live_bytes > cfg->jit_code_budget) {
+        interp->ceval.jit_warmup = Py_MAX(cfg->jit_warmup_base,
+                                          cfg->jit_warmup_over);
     }
     else {
-        interp->ceval.jit_warmup = interp->ceval.jit_warmup_base;
+        interp->ceval.jit_warmup = cfg->jit_warmup_base;
     }
 }
 
@@ -342,7 +240,7 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
     int old = unit->arms[i];
     int deopt = old != 0 && _PyJit_GenericOf(old) != old && !forward;
     if (deopt &&
-        exec->jit_deopts >= _PyInterpreterState_GET()->ceval.jit_max_deopts) {
+        exec->jit_deopts >= _PyInterpreterState_GET()->ceval.jit_config.jit_max_deopts) {
         return;
     }
     exec->jit_deopts += deopt;
@@ -480,17 +378,8 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
         _PyTrace_UnitBound(interp, exec);
     }
     /* The unit's name for gdb and for the perf map */
-    const char *prefix = "py::jit";
     char name[512];
-    PyOS_snprintf(name, sizeof(name), "%s", prefix);
-    PyObject *exc = PyErr_GetRaisedException();
-    const char *qualname = PyUnicode_AsUTF8(code->co_qualname);
-    const char *filename = PyUnicode_AsUTF8(code->co_filename);
-    if (qualname != NULL && filename != NULL) {
-        PyOS_snprintf(name, sizeof(name), "%s:%s:%s", prefix, qualname, filename);
-    }
-    PyErr_Clear();
-    PyErr_SetRaisedException(exc);
+    _PyJitLog_FormatCodeSymbol(name, sizeof(name), "py::jit", code, 0, 0);
     _PyJitUnwind_Register(&unit->unwind, &unit->code, frame_offset, name);
     if (_PyJit_PerfMapEnabled(interp)) {
         PyUnstable_WritePerfMapEntry(unit->code.start,
@@ -510,7 +399,7 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
     if (unit != NULL && unit->invalid == 0) {
         return unit;
     }
-    if (tstate->interp->ceval.jit == _PyJIT_OFF) {
+    if (tstate->interp->ceval.jit_config.jit == _PyJIT_OFF) {
         /* A code lowered with the JIT on may run in an interpreter that has
          * it off. */
         return NULL;

@@ -919,11 +919,7 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
     if (ir->nins == 0) {
         return fail(msg, size, "an empty trace");
     }
-#ifndef NDEBUG
-    return _PyTraceIR_VerifyPasses(ir, msg, size);
-#else
-    return 0;
-#endif
+    return _PyTraceIR_VerifyPassesDebug(ir, msg, size);
 }
 
 

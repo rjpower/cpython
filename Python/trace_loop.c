@@ -45,12 +45,11 @@
    where the baseline JIT is not supported. */
 
 #include "Python.h"
-#include "pycore_initconfig.h"    // _Py_get_xoption()
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
-#include "pycore_pystate.h"        // _PyInterpreterState_GET()
+#include "pycore_jit_log.h"       // _PyJitLog_*, JIT_LOG_CONT()
+#include "pycore_pystate.h"       // _PyInterpreterState_GET()
 
 #include <stdio.h>
-#include <wchar.h>
 
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
 
@@ -509,82 +508,22 @@ check_log(compiler *c)
     return 0;
 }
 
-int
-_PyTrace_FilterMatches(PyCodeObject *code)
-{
-    PyInterpreterState *interp = _PyInterpreterState_GET();
-    const PyConfig *config = &interp->config;
-    char xbuf[256];
-    const char *filter = NULL;
-    const wchar_t *fopt = _Py_get_xoption(&config->xoptions, L"trace_filter");
-    if (fopt != NULL) {
-        const wchar_t *sep = wcschr(fopt, L'=');
-        if (sep != NULL) {
-            size_t n = 0;
-            while (sep[1 + n] != L'\0' && n + 1 < sizeof(xbuf)) {
-                xbuf[n] = sep[1 + n] < 128 ? (char)sep[1 + n] : '?';
-                n++;
-            }
-            xbuf[n] = '\0';
-            filter = xbuf;
-        }
-    }
-    else {
-        filter = _Py_GetEnv(config->use_environment, "PYTHON_TRACE_FILTER");
-    }
-    if (filter == NULL || filter[0] == '\0') {
-        return 1;
-    }
-    if (code == NULL) {
-        return 0;
-    }
-    PyObject *exc = PyErr_GetRaisedException();
-    int matched = 0;
-    if (code->co_qualname != NULL && PyUnicode_Check(code->co_qualname)) {
-        const char *qname = PyUnicode_AsUTF8(code->co_qualname);
-        if (qname != NULL && strstr(qname, filter) != NULL) {
-            matched = 1;
-        }
-        else {
-            PyErr_Clear();
-        }
-    }
-    if (!matched && code->co_name != NULL && PyUnicode_Check(code->co_name)) {
-        const char *name = PyUnicode_AsUTF8(code->co_name);
-        if (name != NULL && strstr(name, filter) != NULL) {
-            matched = 1;
-        }
-        else {
-            PyErr_Clear();
-        }
-    }
-    PyErr_SetRaisedException(exc);
-    return matched;
-}
-
 /* The whole-trace passes on the emitted trace, then the verifier
  * (Python/trace_pass.c).  An assert build verifies after emission and
  * after each pass, so that a refusal names the emitter or the pass. */
 static int
 optimize(_PyTraceIR **ir, char *why, size_t size)
 {
-    /* -X trace_dump=passes: the trace after emission and each pass */
+    /* -X trace_dump=passes / PYTHON_TRACE_DUMP=passes: trace after each pass */
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    const wchar_t *opt = _Py_get_xoption(&interp->config.xoptions, L"trace_dump");
     PyCodeObject *root = (*ir)->ncodes > 0 ? (PyCodeObject *)(*ir)->codes[0] : NULL;
-    FILE *dump = (opt != NULL && wcscmp(opt, L"trace_dump=passes") == 0 &&
-                  _PyTrace_FilterMatches(root)) ? stderr : NULL;
-    if (dump != NULL && root != NULL && root->co_qualname != NULL &&
-        PyUnicode_Check(root->co_qualname)) {
-        PyObject *exc = PyErr_GetRaisedException();
-        const char *qname = PyUnicode_AsUTF8(root->co_qualname);
-        if (qname != NULL) {
-            fprintf(dump, "=== trace passes: %s ===\n", qname);
+    FILE *dump = NULL;
+    if (_PyJitLog_Enabled(interp, _PyJIT_LOG_TRACE_PASSES, root)) {
+        dump = _PyJitLog_Sink(interp);
+        if (root != NULL) {
+            JIT_LOG_CONT(interp, _PyJIT_LOG_TRACE_PASSES,
+                         "=== trace passes: %C ===\n", root);
         }
-        else {
-            PyErr_Clear();
-        }
-        PyErr_SetRaisedException(exc);
     }
     _PyTraceOptStats stats = (*ir)->opt;
     if (_PyTracePasses_Run(ir, _PyTraceOpt_Passes(), &stats, dump, why, size) < 0) {

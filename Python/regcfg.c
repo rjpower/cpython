@@ -23,11 +23,11 @@
 
 #include "Python.h"
 
-#include "pycore_initconfig.h"        // _Py_GetEnv()
 #include "pycore_ir.h"                // _PyIR_FormatOf()
+#include "pycore_jit_log.h"           // _PyJitLog_ChannelOn(), JIT_LOG_CONT()
 #include "pycore_opcode_metadata.h"   // _PyOpcode_OpName
 #include "pycore_opcode_utils.h"      // IS_PSEUDO_INSTR()
-#include "pycore_pystate.h"           // _Py_GetConfig()
+#include "pycore_pystate.h"           // _PyInterpreterState_GET()
 #include "pycore_regcfg.h"
 #include "pycore_regcfg_metadata.h"   // _PyStack_Formats
 #include "pycore_rop_metadata.h"      // ROP_CFG_IS_ARM()
@@ -395,142 +395,118 @@ _PyRegCfg_OpSlots(const _PyRegCfg *cfg, const _PyRegOp *op,
 }
 
 
-/* A listing of the CFG, for debugging: set PYTHONREGCFGDUMP in a debug
- * build. */
-#ifdef Py_DEBUG
+/* A listing of the CFG, for debugging: set PYTHONREGCFGDUMP=1. */
 static void
-dump_reg(const _PyRegCfg *cfg, int v)
+dump_reg(const PyInterpreterState *interp, const _PyRegCfg *cfg, int v)
 {
     if (v < cfg->nlocalsplus) {
-        fprintf(stderr, " L%d", v);
+        JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " L%d", v);
     }
     else if (v < _PyReg_FRESH0(cfg)) {
-        fprintf(stderr, " C%d", v - cfg->nlocalsplus);
+        JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " C%d", v - cfg->nlocalsplus);
     }
     else {
-        fprintf(stderr, " t%d", v - _PyReg_FRESH0(cfg));
+        JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " t%d", v - _PyReg_FRESH0(cfg));
     }
     if (v >= cfg->nlocalsplus && cfg->slot != NULL) {
-        fprintf(stderr, "@%d", _PyRegCfg_Slot(cfg, v));
+        JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, "@%d", _PyRegCfg_Slot(cfg, v));
     }
 }
 
 static void
-dump(const _PyRegCfg *cfg, const char *after)
+dump(const PyInterpreterState *interp, const _PyRegCfg *cfg, const char *after)
 {
-    fprintf(stderr, "--- register CFG after %s (nlocalsplus %d)\n", after,
-            cfg->nlocalsplus);
+    JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG,
+                 "--- register CFG after %s (nlocalsplus %d)\n", after,
+                 cfg->nlocalsplus);
     for (int b = 0; b < cfg->nblocks; b++) {
         const _PyRegBlock *blk = &cfg->blocks[b];
-        fprintf(stderr, "B%d depth %d%s%s%s%s\n", b, blk->startdepth,
-                blk->continued ? " continued" : "",
-                blk->is_handler ? " handler" : "",
-                blk->reachable ? "" : " unreachable",
-                blk->falls_through ? "" : " ends");
+        JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, "%B depth %d%s%s%s%s\n",
+                     b, blk->startdepth,
+                     blk->continued ? " continued" : "",
+                     blk->is_handler ? " handler" : "",
+                     blk->reachable ? "" : " unreachable",
+                     blk->falls_through ? "" : " ends");
         for (int i = blk->start; i < blk->end; i++) {
             const _PyRegOp *op = &cfg->ops[i];
             const char *name = op->opcode == _PyReg_DEAD ? "(dead)"
                                : op->opcode >= ROP_CFG_BASE ? "(arm)"
                                : _PyOpcode_OpName[op->opcode];
-            fprintf(stderr, "  %4d %-24s %3d", op->loc.lineno, name, op->oparg);
+            JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, "  %4d %-24s %3d",
+                         op->loc.lineno, name, op->oparg);
             const int *out = _PyReg_OUT(cfg, op);
             for (int j = 0; j < op->nout; j++) {
-                dump_reg(cfg, out[j]);
+                dump_reg(interp, cfg, out[j]);
             }
             if (op->dst >= 0) {
-                fprintf(stderr, " dst=L%d", op->dst);
+                JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " dst=L%d", op->dst);
             }
-            fprintf(stderr, " <-");
+            JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " <-");
             const int *in = _PyReg_IN(cfg, op);
             for (int k = 0; k < op->nread + op->nimplicit; k++) {
                 if (k == op->nread) {
-                    fprintf(stderr, " |");
+                    JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " |");
                 }
-                dump_reg(cfg, in[k]);
+                dump_reg(interp, cfg, in[k]);
             }
             if (op->target >= 0) {
-                fprintf(stderr, " -> B%d", op->target);
+                JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " -> %B", op->target);
             }
             if (op->except >= 0) {
-                fprintf(stderr, " except B%d", op->except);
+                JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " except %B", op->except);
             }
             if (op->flags & _PyReg_MOVES) {
-                fprintf(stderr, " moves");
+                JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " moves");
             }
             for (int q = 0; q < op->nstage; q++) {
-                fprintf(stderr, q ? "," : " staged");
-                dump_reg(cfg, cfg->operands[op->stage + 2 * q]);
-                fprintf(stderr, " ->");
-                dump_reg(cfg, cfg->operands[op->stage + 2 * q + 1]);
+                JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, q ? "," : " staged");
+                dump_reg(interp, cfg, cfg->operands[op->stage + 2 * q]);
+                JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " ->");
+                dump_reg(interp, cfg, cfg->operands[op->stage + 2 * q + 1]);
             }
             if (op->opcode != _PyReg_DEAD && op->nread == 0
                 && (_PyRegCfg_FormatOf(op->opcode)->flags
                     & _PyStack_WINDOW))
             {
-                fprintf(stderr, " base %d", op->base);
+                JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " base %d", op->base);
             }
             for (int q = 0; q < op->nrecipe; q++) {
-                fprintf(stderr, q ? "," : " recipe");
+                JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, q ? "," : " recipe");
                 if (op->flags & _PyReg_SLOT_RECIPE) {
-                    fprintf(stderr, " %d->%d", cfg->operands[op->recipe + 2 * q],
-                            cfg->operands[op->recipe + 2 * q + 1]);
+                    JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " %d->%d",
+                                 cfg->operands[op->recipe + 2 * q],
+                                 cfg->operands[op->recipe + 2 * q + 1]);
                 }
                 else {
-                    fprintf(stderr, " C%d", cfg->operands[op->recipe + q]);
+                    JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, " C%d",
+                                 cfg->operands[op->recipe + q]);
                 }
             }
-            fprintf(stderr, "\n");
+            JIT_LOG_CONT(interp, _PyJIT_LOG_REGCFG, "\n");
         }
     }
 }
 
-static int
-dump_wanted(void)
+static inline void
+maybe_dump(const _PyRegCfg *cfg, const char *after)
 {
-    static int wanted = -1;
-    int w = _Py_atomic_load_int_relaxed(&wanted);
-    if (w < 0) {
-        const PyConfig *config = _Py_GetConfig();
-        const char *env = _Py_GetEnv(config->use_environment, "PYTHONREGCFGDUMP");
-        w = env != NULL && *env != '\0';
-        _Py_atomic_store_int_relaxed(&wanted, w);
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (_PyJitLog_ChannelOn(interp, _PyJIT_LOG_REGCFG)) {
+        dump(interp, cfg, after);
     }
-    return w;
 }
-#  define DUMP(CFG, AFTER) \
-    do { \
-        if (dump_wanted()) { \
-            dump((CFG), (AFTER)); \
-        } \
-    } while (0)
-#else
-#  define DUMP(CFG, AFTER) ((void)0)
-#endif
 
 
 /* The driver */
 
 /* Whether to verify the CFG after conversion, after each pass and after
- * compaction.  A debug build always does; a release build does where
- * PYTHONREGCFGVERIFY is set, so that the checks can run over the standard
- * library at the speed of the optimised build (test_ir_contract).  The
- * variable is read once, and like the other PYTHON* variables, not under
- * -E or -I. */
-static int
+ * compaction: configured once per interpreter in Python/jit_config.c
+ * (always enabled in Py_DEBUG, or when PYTHONREGCFGVERIFY is set). */
+static inline int
 verify_wanted(void)
 {
-#ifdef Py_DEBUG
-    return 1;
-#else
-    static int wanted = -1;
-    int w = _Py_atomic_load_int_relaxed(&wanted);
-    if (w < 0) {
-        const PyConfig *config = _Py_GetConfig();
-        w = _Py_GetEnv(config->use_environment, "PYTHONREGCFGVERIFY") != NULL;
-        _Py_atomic_store_int_relaxed(&wanted, w);
-    }
-    return w;
-#endif
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    return interp != NULL && interp->ceval.jit_config.regcfg_verify;
 }
 
 typedef int (*pass_fn)(_PyRegCfg *);
@@ -550,7 +526,7 @@ static const struct {
 static int
 run_passes(_PyRegCfg *cfg)
 {
-    DUMP(cfg, "conversion");
+    maybe_dump(cfg, "conversion");
     int verify = verify_wanted();
     if (verify) {
         RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, "conversion", 0));
@@ -570,7 +546,7 @@ _PyRegCfg_Build(_PyRegCfg *cfg)
     RETURN_IF_ERROR(_PyRegCfg_Translate(cfg));
     RETURN_IF_ERROR(run_passes(cfg));
     int err = _PyRegCfg_Compact(cfg);
-    DUMP(cfg, "compaction");
+    maybe_dump(cfg, "compaction");
     RETURN_IF_ERROR(err);
     if (verify_wanted()) {
         RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, "compaction", 1));
@@ -587,17 +563,17 @@ _PyRegCfg_AssignConstSlots(_PyRegCfg *cfg, PyObject *consts)
     int n = _PyRegPass_ConstSlots(cfg, consts);
     RETURN_IF_ERROR(n);
     _PyRegPass_DiscardSlot(cfg);
-    DUMP(cfg, "constant slots");
+    maybe_dump(cfg, "constant slots");
     if (verify_wanted()) {
         RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, "constant slots", 0));
     }
     int err = _PyRegCfg_Compact(cfg);
-    DUMP(cfg, "second compaction");
+    maybe_dump(cfg, "second compaction");
     RETURN_IF_ERROR(err);
     if (verify_wanted()) {
         RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, "second compaction", 1));
     }
     err = _PyRegCfg_ResolveMoves(cfg);
-    DUMP(cfg, "resolution");
+    maybe_dump(cfg, "resolution");
     return err;
 }

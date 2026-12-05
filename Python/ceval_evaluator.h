@@ -207,9 +207,7 @@ Py_IR_TAIL_CC PyValue
 _PyEval_JitDispatch(Py_IR_TAIL_PARAMS)
 {
     IR_JIT_LEAVE();
-#ifdef Py_STATS
-    tstate->interp->ceval.jit_switches++;
-#endif
+    IR_JIT_SWITCH_STAT();
     const void *const *ir_entries = _PyFrame_JitEntries(frame);
     if (ir_entries != NULL && !IR_JIT_TRACED()) {
         if (!IR_IS_STATIC_WORD(next_instr)) {

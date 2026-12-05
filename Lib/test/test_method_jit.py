@@ -569,6 +569,29 @@ class TestMethodJitObservability(unittest.TestCase):
         self.assertIn("  B0 [hot]", err_all)
         self.assertIn("    %0 = ", err_all)
 
+    def test_method_dump_inline_channel(self):
+        script = """
+            def mj_inl_callee(x):
+                return x + 1
+
+            def mj_inl_caller(n):
+                s = 0
+                for i in range(n):
+                    s += mj_inl_callee(i)
+                return s
+
+            assert mj_inl_caller(20) == 210
+        """
+        res = self._run_dump(
+            script, extra_args=[],
+            env_extra={"PYTHON_METHOD_DUMP": "inline",
+                       "PYTHON_METHOD_FILTER": "mj_inl_caller"},
+        )
+        err = res.err.decode()
+        self.assertIn("[method-jit:inline] mj_inl_caller ", err)
+        self.assertIn("-> mj_inl_callee (", err)
+        self.assertNotIn("  B0 [hot]", err)
+
     def test_invalid_method_dump_rejected(self):
         proc = subprocess.run(
             [sys.executable, "-X", "method_dump=bogus", "-c", "pass"],

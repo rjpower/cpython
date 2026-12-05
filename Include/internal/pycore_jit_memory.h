@@ -17,15 +17,16 @@ extern "C" {
    reservation is private anonymous memory, so a forked child inherits its
    own copy.
 
-   Blocks are whole pages.  A page is never writable and executable at the
-   same time, and a page is only made writable while it belongs to one block
-   that is being filled, or while a live block is patched
-   (_PyJitMemory_Patch()), and no thread can be running code in it.  Because
-   no block shares a page with another, filling a block never touches a page
-   that holds live code.  A patch writes live code, under the GIL: a thread
-   runs compiled code only while it holds the GIL, and one that released it
-   in a call from compiled code takes it again before it returns there.  The
-   cost is the unused tail of a block's last page.
+   A page is never writable and executable at the same time (W^X).  Blocks
+   whose 16-byte-aligned size is at least one page are allocated as whole
+   pages; smaller blocks are packed (16-byte aligned) into dedicated sub-page
+   slab pages so small traces and trampolines do not burn a page each.  A
+   page is only made writable while a block on it is being filled, unsealed
+   (_PyJitMemory_Unseal()), or patched (_PyJitMemory_Patch()), under the GIL:
+   a thread runs compiled code only while it holds the GIL, and one that
+   released it in a call from compiled code takes it again before it returns
+   there.  A slab page returns to the reservation once all of its blocks are
+   freed.
 
    The JIT is supported on Linux x86-64 in the GIL build only. */
 
@@ -59,9 +60,9 @@ typedef struct {
    because generated code has no other way to call C. */
 PyAPI_FUNC(int) _PyJitMemory_Init(void);
 
-/* Allocate `size` bytes (rounded up to whole pages) of read-write memory and
-   set *code.  Returns -1, with no exception set, if the reservation is
-   exhausted or unavailable. */
+/* Allocate `size` bytes of read-write memory (16-byte aligned; whole pages
+   when the aligned size is at least one page) and set *code.  Returns -1,
+   with no exception set, if the reservation is exhausted or unavailable. */
 PyAPI_FUNC(int) _PyJitMemory_Alloc(size_t size, _PyJitCode *code);
 
 /* Make an allocated block read-execute.  Returns -1 if the system refuses. */

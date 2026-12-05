@@ -21,9 +21,12 @@ from _testinternalcapi import (
     jit_memory_call, jit_memory_text_address)
 
 
-def returns(n):
-    "Machine code of `mov rax, n; ret`"
-    return b"\x48\xc7\xc0" + struct.pack("<i", n) + b"\xc3"
+def returns(n, pad_to=0):
+    "Machine code of `mov rax, n; ret`, optionally padded with NOPs."
+    code = b"\x48\xc7\xc0" + struct.pack("<i", n) + b"\xc3"
+    if len(code) < pad_to:
+        code += b"\x90" * (pad_to - len(code))
+    return code
 
 
 def place(code):
@@ -50,6 +53,7 @@ class MemoryTests(unittest.TestCase):
         self.info = jit_memory_info()
         self.assertIsNotNone(self.info)
         self.before = self.info["pages_in_use"]
+        self.bytes_before = self.info["bytes_in_use"]
 
     def test_reservation_is_within_reach_of_the_text(self):
         info = self.info
@@ -70,16 +74,28 @@ class MemoryTests(unittest.TestCase):
         address, size = place(returns(1))
         try:
             self.assertEqual(maps_entry(address)[:3], "r-x")
-            self.assertTrue(address % self.info["page_size"] == 0)
+            self.assertEqual(address % 16, 0)
         finally:
             jit_memory_free(address, size)
         self.assertEqual(maps_entry(address)[:3], "---")
 
+        page_size = self.info["page_size"]
+        whole, wsize = place(returns(2, pad_to=page_size))
+        try:
+            self.assertEqual(maps_entry(whole)[:3], "r-x")
+            self.assertEqual(whole % page_size, 0)
+            self.assertEqual(jit_memory_call(whole), 2)
+        finally:
+            jit_memory_free(whole, wsize)
+        self.assertEqual(maps_entry(whole)[:3], "---")
+
     def test_no_page_is_writable_and_executable(self):
         placed = [place(returns(0)) for _ in range(8)]
-        raw = jit_memory_alloc(10000)         # filled, not yet sealed
+        raw_whole = jit_memory_alloc(10000)   # filled, not yet sealed
+        raw_small = jit_memory_alloc(64)      # sub-page, not yet sealed
         try:
-            self.assertEqual(maps_entry(raw)[:3], "rw-")
+            self.assertEqual(maps_entry(raw_whole)[:3], "rw-")
+            self.assertEqual(maps_entry(raw_small)[:3], "rw-")
             info = self.info
             end = info["reservation"] + info["reservation_size"]
             with open("/proc/self/maps") as f:
@@ -89,28 +105,144 @@ class MemoryTests(unittest.TestCase):
                     if info["reservation"] <= low < end:
                         self.assertNotRegex(match[3], r"^.wx")
         finally:
-            jit_memory_free(raw, 10000)
+            jit_memory_free(raw_small, 64)
+            jit_memory_free(raw_whole, 10000)
             for address, size in placed:
                 jit_memory_free(address, size)
 
+    def test_subpage_packing_single_page(self):
+        page_size = self.info["page_size"]
+        count = page_size // 64
+        blocks = [place(returns(i, pad_to=64)) for i in range(count)]
+        try:
+            self.assertEqual(len({a for a, _ in blocks}), count)
+            self.assertEqual(len({a // page_size for a, _ in blocks}), 1)
+            for a, _ in blocks:
+                self.assertEqual(a % 16, 0)
+            info = jit_memory_info()
+            self.assertEqual(info["pages_in_use"], self.before + 1)
+            self.assertEqual(info["bytes_in_use"], self.bytes_before + count * 64)
+            self.assertEqual(maps_entry(blocks[0][0])[:3], "r-x")
+            for i, (address, _) in enumerate(blocks):
+                self.assertEqual(jit_memory_call(address), i)
+        finally:
+            for address, size in blocks:
+                jit_memory_free(address, size)
+        self.assertEqual(jit_memory_info()["pages_in_use"], self.before)
+        self.assertEqual(jit_memory_info()["bytes_in_use"], self.bytes_before)
+        self.assertEqual(maps_entry(blocks[0][0])[:3], "---")
+
     def test_many_blocks(self):
+        page_size = self.info["page_size"]
         blocks = [place(returns(i)) for i in range(1000)]
         self.assertEqual(len({address for address, _ in blocks}), 1000)
+        expected_pages = (1000 * 16 + page_size - 1) // page_size
         after = jit_memory_info()
-        self.assertEqual(after["pages_in_use"], self.before + 1000)
-        self.assertEqual(after["bytes_in_use"] % 8, 0)
+        self.assertEqual(after["pages_in_use"], self.before + expected_pages)
+        self.assertLess(expected_pages, 1000)
+        self.assertEqual(after["bytes_in_use"], self.bytes_before + 1000 * 8)
         for i, (address, size) in enumerate(blocks):
             self.assertEqual(jit_memory_call(address), i)
-        # Free every other block, then place again: freed pages are reused.
+        # Free every other block, then place again: freed slots are reused
+        # without allocating new backing pages.
         for address, size in blocks[::2]:
             jit_memory_free(address, size)
-        self.assertEqual(jit_memory_info()["pages_in_use"], self.before + 500)
+        self.assertEqual(jit_memory_info()["pages_in_use"],
+                         self.before + expected_pages)
         again = [place(returns(7)) for _ in range(500)]
-        self.assertEqual(jit_memory_info()["pages_in_use"], self.before + 1000)
+        self.assertEqual(jit_memory_info()["pages_in_use"],
+                         self.before + expected_pages)
         self.assertEqual({jit_memory_call(a) for a, _ in again}, {7})
+        for i, (address, _) in enumerate(blocks[1::2]):
+            self.assertEqual(jit_memory_call(address), 2 * i + 1)
         for address, size in again + blocks[1::2]:
             jit_memory_free(address, size)
         self.assertEqual(jit_memory_info()["pages_in_use"], self.before)
+        self.assertEqual(jit_memory_info()["bytes_in_use"], self.bytes_before)
+
+    def test_free_unsealed_sibling_reseals_page(self):
+        page_size = self.info["page_size"]
+        sealed = place(returns(42))
+        unsealed1 = jit_memory_alloc(64)
+        unsealed2 = jit_memory_alloc(64)
+        try:
+            self.assertEqual(unsealed1 // page_size, sealed[0] // page_size)
+            self.assertEqual(unsealed2 // page_size, sealed[0] // page_size)
+            self.assertEqual(jit_memory_info()["pages_in_use"], self.before + 1)
+            self.assertEqual(maps_entry(sealed[0])[:3], "rw-")
+
+            # Freeing one unsealed block while another remains keeps page rw-.
+            jit_memory_free(unsealed1, 64)
+            unsealed1 = None
+            self.assertEqual(maps_entry(sealed[0])[:3], "rw-")
+
+            # Freeing the last unsealed block must re-seal the page for sealed.
+            jit_memory_free(unsealed2, 64)
+            unsealed2 = None
+            self.assertEqual(maps_entry(sealed[0])[:3], "r-x")
+            self.assertEqual(jit_memory_call(sealed[0]), 42)
+        finally:
+            if unsealed1 is not None:
+                jit_memory_free(unsealed1, 64)
+            if unsealed2 is not None:
+                jit_memory_free(unsealed2, 64)
+            jit_memory_free(*sealed)
+        self.assertEqual(jit_memory_info()["pages_in_use"], self.before)
+        self.assertEqual(maps_entry(sealed[0])[:3], "---")
+
+    def test_whole_page_isolated_from_subpage(self):
+        page_size = self.info["page_size"]
+        small = place(returns(9))
+        rw_page = jit_memory_alloc(page_size)
+        near_page = jit_memory_alloc(page_size - 1)
+        try:
+            self.assertEqual(rw_page % page_size, 0)
+            self.assertEqual(near_page % page_size, 0)
+            self.assertNotEqual(rw_page // page_size, small[0] // page_size)
+            self.assertNotEqual(near_page // page_size, small[0] // page_size)
+            self.assertEqual(maps_entry(rw_page)[:3], "rw-")
+            self.assertEqual(maps_entry(near_page)[:3], "rw-")
+            self.assertEqual(maps_entry(small[0])[:3], "r-x")
+            self.assertEqual(jit_memory_call(small[0]), 9)
+            self.assertEqual(jit_memory_info()["pages_in_use"], self.before + 3)
+        finally:
+            jit_memory_free(near_page, page_size - 1)
+            jit_memory_free(rw_page, page_size)
+            jit_memory_free(*small)
+        self.assertEqual(jit_memory_info()["pages_in_use"], self.before)
+
+    def test_subpage_coalescing_and_mixed_sizes(self):
+        page_size = self.info["page_size"]
+        b0 = place(returns(10, pad_to=512))
+        b1 = place(returns(11, pad_to=512))
+        b2 = place(returns(12, pad_to=512))
+        b3 = place(returns(13, pad_to=512))
+        guard = place(returns(14, pad_to=64))
+        whole_size = 2 * page_size + 17
+        whole = jit_memory_alloc(whole_size)
+        big = None
+        try:
+            self.assertEqual(jit_memory_info()["pages_in_use"], self.before + 4)
+            # Free two adjacent interior blocks so their holes coalesce.
+            jit_memory_free(*b1)
+            b1 = None
+            jit_memory_free(*b2)
+            b2 = None
+            # A 1024-byte block fits into the coalesced hole on the same page.
+            big = place(returns(99, pad_to=1024))
+            self.assertEqual(big[0] // page_size, b0[0] // page_size)
+            self.assertEqual(jit_memory_info()["pages_in_use"], self.before + 4)
+            self.assertEqual(jit_memory_call(b0[0]), 10)
+            self.assertEqual(jit_memory_call(big[0]), 99)
+            self.assertEqual(jit_memory_call(b3[0]), 13)
+            self.assertEqual(jit_memory_call(guard[0]), 14)
+        finally:
+            jit_memory_free(whole, whole_size)
+            for blk in (b0, b1, b2, b3, guard, big):
+                if blk is not None:
+                    jit_memory_free(*blk)
+        self.assertEqual(jit_memory_info()["pages_in_use"], self.before)
+        self.assertEqual(jit_memory_info()["bytes_in_use"], self.bytes_before)
 
     def test_large_block_spans_pages(self):
         size = 3 * self.info["page_size"] + 1

@@ -277,6 +277,7 @@ _PyTraceCodegen_Call(_PyTraceCodegen *c, const void *fn, const _PyTraceCSig *sig
         }
     }
     _PyTraceTarget_Call(c, fn);
+    c->has_r10 = 0;
     return c->failed ? -1 : 0;
 }
 
@@ -286,12 +287,6 @@ static const _PyTraceCSig DROP_CALL_SIG = {
     5, 0, {{0}},
     {_PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0),
      _PyTRACE_CS_INT(4, 0)}};
-
-#ifdef Py_HONESTY_SCOPES
-/* The result area's word where an assert build saves the honesty scope that
- * a call's replaces (two words), past the three a call uses */
-#define SCOPE_WORD 3
-#endif
 
 /* The address of the result area, as an argument */
 static _PyTraceCallArg
@@ -353,25 +348,13 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
             slot = kept;
         }
     }
-#ifdef Py_HONESTY_SCOPES
-    /* The extern's scope, with the scope it replaces in the area's words
-     * past the call's own */
-    int scoped = (info->scope & _PyTRACE_SCOPED) != 0;
-    int32_t save = (int32_t)c->area_off + 8 * SCOPE_WORD;
-    if (scoped) {
-        _PyTraceTarget_ScopeEnter(c, info->scope & ~_PyTRACE_SCOPED, info->name, save);
-    }
-#endif
+    _PyTraceCodegen_EmitHonestyEnter(c, info);
     _PyTraceCallLayout layout;
     _PyTraceCallArg result = area_arg(c);
     if (_PyTraceCodegen_Call(c, info->call, sig, args, &result, &layout) < 0) {
         return;
     }
-#ifdef Py_HONESTY_SCOPES
-    if (scoped) {
-        _PyTraceTarget_ScopeLeave(c, save);
-    }
-#endif
+    _PyTraceCodegen_EmitHonestyLeave(c, info);
     /* Where each part the call left is */
     _PyTraceLoc parts[_PyTRACE_NPARTS];
     for (int p = 0; p < _PyTRACE_NPARTS; p++) {
@@ -448,13 +431,13 @@ lower_call(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
     _PyTraceCodegen_Define(c, k);
 }
 
-#ifndef NDEBUG
 /* The registers a MACHINE op's lowering wrote are its result's, the
  * target's scratch registers and what its row declares
  * (externs-and-call-backend.md 4.1) */
-static void
+static inline void
 check_writes(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 {
+#ifndef NDEBUG
     const _PyTraceMachineRow *con = &_PyTrace_Machine[ins->op];
     if (con->flags & _PyTRACE_CON_LEAVES) {
         return;
@@ -489,8 +472,30 @@ check_writes(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
                           __builtin_ctz(extra));
         }
     }
-}
+#else
+    (void)c;
+    (void)k;
+    (void)ins;
 #endif
+}
+
+static inline int
+verify_before_compile(const _PyTraceIR *ir, char *msg, size_t size)
+{
+#ifndef NDEBUG
+    /* Release builds trust the verifier the passes ran (assert builds run it
+     * after each, trace_pass.c); the backend's tests call it themselves */
+    if (_PyTraceIR_Verify(ir, msg, size) < 0) {
+        PyErr_Format(PyExc_ValueError, "trace does not verify: %s", msg);
+        return -1;
+    }
+#else
+    (void)ir;
+    (void)msg;
+    (void)size;
+#endif
+    return 0;
+}
 
 void
 _PyTraceCodegen_Lower(_PyTraceCodegen *c, _PyTraceRef k)
@@ -506,9 +511,7 @@ _PyTraceCodegen_Lower(_PyTraceCodegen *c, _PyTraceRef k)
     }
     memset(c->written, 0, sizeof(c->written));
     _PyTraceTarget_Lower(c, k);
-#ifndef NDEBUG
     check_writes(c, k, ins);
-#endif
 }
 
 /* The outgoing area: the largest that a called row's layout needs.  The
@@ -546,40 +549,6 @@ emit_exits(_PyTraceCodegen *c)
     }
     _PyTraceCodegen_Bind(c, handler);
     _PyTraceTarget_ExitHandler(c);
-}
-
-static size_t
-write_frame(_PyTraceCodegen *c, uint8_t *buffer, size_t code_size)
-{
-    _PyJitUnwind u;
-    _PyJitUnwind_Begin(&u, buffer, code_size);
-    uint32_t at = 0;
-    for (int i = 0; i < c->ncfi; i++) {
-        _PyTraceCfiRow *row = &c->cfi[i];
-        _PyJitUnwind_Advance(&u, row->at - at);
-        at = row->at;
-        switch (row->op) {
-            case _PyTRACE_CFI_OFFSET_CFA:
-                _PyJitUnwind_DefCfaOffset(&u, row->value);
-                break;
-            case _PyTRACE_CFI_SAVED:
-                _PyJitUnwind_Offset(&u, _PyTraceTarget_Regs[row->cls].dwarf[row->reg],
-                                    row->value);
-                break;
-            case _PyTRACE_CFI_REMEMBER:
-                _PyJitUnwind_RememberState(&u);
-                break;
-            case _PyTRACE_CFI_RESTORE:
-                _PyJitUnwind_RestoreState(&u);
-                break;
-            case _PyTRACE_CFI_DEF_CFA:
-                _PyJitUnwind_DefCfa(&u, _PyTraceTarget_Regs[row->cls].dwarf[row->reg],
-                                    row->value);
-                break;
-        }
-    }
-    _PyJitUnwind_End(&u);
-    return _PyJitUnwind_Terminate(&u);
 }
 
 /* ---- The compiled trace ----------------------------------------------- */
@@ -1150,7 +1119,7 @@ place(_PyTraceCodegen *c)
         _PyTraceCodegen_Error(c, "out of memory");
         return -1;
     }
-    size_t frame_size = write_frame(c, frame, c->len);
+    size_t frame_size = _PyJitUnwind_WriteStandardFrame(c, frame, c->len);
     assert(frame_size <= bound);
     if (_PyJitMemory_Alloc(frame_offset + frame_size, &t->code) < 0) {
         _PyTraceCodegen_Error(c, "no code memory for the trace");
@@ -1198,14 +1167,9 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         (void)PyTime_MonotonicRaw(&compile_t0);
     }
     char msg[256] = "";
-#ifndef NDEBUG
-    /* Release builds trust the verifier the passes ran (assert builds run it
-     * after each, trace_pass.c); the backend's tests call it themselves */
-    if (_PyTraceIR_Verify(ir, msg, sizeof(msg)) < 0) {
-        PyErr_Format(PyExc_ValueError, "trace does not verify: %s", msg);
+    if (verify_before_compile(ir, msg, sizeof(msg)) < 0) {
         return NULL;
     }
-#endif
     if (_PyJitMemory_Init() < 0) {
         PyErr_SetString(PyExc_RuntimeError, "no code memory for traces");
         return NULL;
@@ -1245,11 +1209,10 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
             /* A row that writes its out slot may keep the slot's address in
              * the area's first word (lower_call) */
             uint32_t need = info->out == _PyTRACE_OUT_SLOT ? 8 : info->area;
-#ifdef Py_HONESTY_SCOPES
-            if (info->scope & _PyTRACE_SCOPED) {
-                need = 8 * (SCOPE_WORD + 2);
+            uint32_t honesty_need = _PyTraceCodegen_HonestyAreaBytes(info);
+            if (honesty_need > need) {
+                need = honesty_need;
             }
-#endif
             if (need > c.area_size) {
                 c.area_size = need;
             }

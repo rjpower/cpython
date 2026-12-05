@@ -89,7 +89,7 @@ typedef struct {
     uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
     uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
     _PyTraceRef val[_PyTRACE_TPL_MAX_VALUES];
-    recipe_t recipes[MAX_RECIPES];
+    tpl_recipe recipes[MAX_RECIPES];
     int nrecipes;
     /* The values that are uses of a logged operand: its position */
     _PyTraceRef root_ref[MAX_ROOTS];
@@ -338,6 +338,10 @@ extern void _PyTraceExpand_Consume(compiler *c, const _PyTraceTplOp *op,
 extern int _PyTraceExpand_SecondUnfollowed(compiler *c, int first, int n, int chosen);
 extern uint16_t _PyTraceExpand_ContSnapshot(compiler *c, int start, int block, int op, int ncase,
                                             _PyTraceRef payload);
+
+/* Span builders and residual-op expansion (trace_expand_spans.c) */
+extern int _PyTraceExpand_SpanBuild(compiler *c);
+extern int _PyTraceExpand_ResidualOp(compiler *c);
 extern int _PyTraceExpand_AfterCall(compiler *c, int row, int start, int block, int op, int ncase,
                                     _PyTraceRef payload);
 extern int _PyTraceExpand_Require(compiler *c, int op, const _PyTraceRef *args, int n);
@@ -419,6 +423,11 @@ emit(compiler *c, int op, uint8_t rep, uint8_t own, _PyTraceRef keeper,
         c->ir->error = 1;
         return _PyTRACE_NO_REF;
     }
+    if (is_vframe(keeper)) {
+        (void)refuse(c, "%s takes a virtual frame", _PyTrace_Ops[op].name);
+        c->ir->error = 1;
+        return _PyTRACE_NO_REF;
+    }
     for (int i = 0; i < nargs; i++) {
         if (is_vframe(args[i])) {
             (void)refuse(c, "%s takes a virtual frame", _PyTrace_Ops[op].name);
@@ -452,8 +461,13 @@ emit_node(compiler *c, _PyTraceNode n, uint8_t rep, uint8_t own, _PyTraceRef kee
         c->ir->error = 1;
         return _PyTRACE_NO_REF;
     }
+    if (is_vframe(keeper)) {
+        (void)refuse(c, "%s takes a virtual frame", _PyTrace_Ops[n.ins.op].name);
+        c->ir->error = 1;
+        return _PyTRACE_NO_REF;
+    }
     for (int i = 0; i < n.ins.nargs; i++) {
-        if (is_vframe(n.args[i]) || is_vframe(keeper)) {
+        if (is_vframe(n.args[i])) {
             (void)refuse(c, "%s takes a virtual frame", _PyTrace_Ops[n.ins.op].name);
             c->ir->error = 1;
             return _PyTRACE_NO_REF;

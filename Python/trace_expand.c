@@ -20,7 +20,7 @@
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
 
-#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+#if _Py_TRACE_RECORDING
 
 #define _PyTRACE_TPL_TABLES   // the template tables are defined here
 #include "trace_build.h"
@@ -435,7 +435,7 @@ struct_arg(compiler *c, const _PyTraceTplArg *a, uint16_t size)
         c->w.val[a->index] < REF_RECIPE) {
         return _PyTraceExpand_ArgRef(c, a, _PyTRACE_REP_PTR);
     }
-    const recipe_t *rec = &c->w.recipes[c->w.val[a->index] - REF_RECIPE];
+    const tpl_recipe *rec = &c->w.recipes[c->w.val[a->index] - REF_RECIPE];
     _PyTraceRef slot = new_slot(c, size);
     for (int i = 0; i < rec->n; i++) {
         const _PyTraceFieldInfo *f = &_PyTrace_Fields[rec->field[i]];

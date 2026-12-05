@@ -450,7 +450,7 @@ rop_run(PyObject *Py_UNUSED(module), PyObject *args)
     return run_words(args, NULL, NULL);
 }
 
-#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+#if _Py_TRACE_RECORDING
 /* The template's evaluation mode runs word 0 (Python/trace_eval.c); the
  * evaluator goes on where it left, or runs the generic arm on the word */
 static int
@@ -604,7 +604,7 @@ static PyMethodDef test_methods[] = {
     {"rop_run", rop_run, METH_VARARGS},
     {"rop_open", rop_open, METH_VARARGS},
     {"rop_close", rop_close, METH_O},
-#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+#if _Py_TRACE_RECORDING
     {"trace_template_run", trace_template_run, METH_VARARGS},
 #endif
     {"rop_build", rop_build, METH_NOARGS},

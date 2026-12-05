@@ -14,23 +14,10 @@
 #include "pycore_opcode_metadata.h"
 #include "pycore_opcode_utils.h"
 #include "pycore_tuple.h"           // PyTuple_GET_VALUE()
-#include "pycore_regcfg.h"
 #include "pycore_rop_metadata.h"    // ROP_OP_Call_Generic
 #include "pycore_value.h"           // PyValue_FromInlineInt()
 
-// The CFG names an arm by its tagged ROP_OP_ number, not its handler id
-#undef ROP_ARM
-#define ROP_ARM(name) ROP_OP_##name
-
-#undef SUCCESS
-#undef ERROR
-#define SUCCESS 0
-#define ERROR -1
-
-#define RETURN_IF_ERROR(X)  \
-    if ((X) == -1) {        \
-        return ERROR;       \
-    }
+#include "regcfg_internal.h"
 
 static inline int
 is_fresh(const _PyRegCfg *cfg, int v)

@@ -205,6 +205,7 @@ _PyJitUnwind_End(_PyJitUnwind *u)
 #ifdef _PY_JIT_SUPPORTED
 
 #include "pycore_lock.h"            // PyMutex
+#include "pycore_trace_target.h"    // _PyTraceCodegen, _PyTraceCfiRow
 
 #include <elf.h>
 
@@ -217,6 +218,42 @@ _PyJitUnwind_Terminate(_PyJitUnwind *u)
 {
     put_u32(u, 0);
     return (size_t)(u->p - u->start);
+}
+
+size_t
+_PyJitUnwind_WriteStandardFrame(const _PyTraceCodegen *c, uint8_t *buffer,
+                                size_t code_size)
+{
+    _PyJitUnwind u;
+    _PyJitUnwind_Begin(&u, buffer, code_size);
+    uint32_t at = 0;
+    for (int i = 0; i < c->ncfi; i++) {
+        const _PyTraceCfiRow *row = &c->cfi[i];
+        assert(row->at >= at);
+        _PyJitUnwind_Advance(&u, row->at - at);
+        at = row->at;
+        switch (row->op) {
+            case _PyTRACE_CFI_OFFSET_CFA:
+                _PyJitUnwind_DefCfaOffset(&u, row->value);
+                break;
+            case _PyTRACE_CFI_SAVED:
+                _PyJitUnwind_Offset(&u, _PyTraceTarget_Regs[row->cls].dwarf[row->reg],
+                                    row->value);
+                break;
+            case _PyTRACE_CFI_REMEMBER:
+                _PyJitUnwind_RememberState(&u);
+                break;
+            case _PyTRACE_CFI_RESTORE:
+                _PyJitUnwind_RestoreState(&u);
+                break;
+            case _PyTRACE_CFI_DEF_CFA:
+                _PyJitUnwind_DefCfa(&u, _PyTraceTarget_Regs[row->cls].dwarf[row->reg],
+                                    row->value);
+                break;
+        }
+    }
+    _PyJitUnwind_End(&u);
+    return _PyJitUnwind_Terminate(&u);
 }
 
 /* gdb's JIT interface: gdb sets a breakpoint in __jit_debug_register_code()

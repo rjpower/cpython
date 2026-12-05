@@ -66,6 +66,11 @@ _PyRop_CallBound2(const _PyRopBinding *b, PyValueBorrow a0, PyValueBorrow a1, Py
     return b->adapter.a2(a0, a1, out);
 }
 
+struct _PyInterpreterFrame;
+/* Release the temporary arguments of a call word (Python/ceval_call.c). */
+extern void _PyRop_SpendArgs(struct _PyInterpreterFrame *frame,
+                             const uint64_t *head, const PyValue *kept);
+
 #ifdef __cplusplus
 }
 #endif

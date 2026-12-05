@@ -26,6 +26,9 @@
 #include "ceval_tail.h"             // _Py_IR_TAIL_FORM
 #include "trace_x64_emit.h"
 
+const uint8_t _PyTraceX64_ENDBR64[_PyX64_ENDBR64_SIZE] = {0xF3, 0x0F, 0x1E, 0xFA};
+const uint8_t _PyTraceX64_NOP5[_PyX64_NOP5_SIZE] = {0x0F, 0x1F, 0x44, 0x00, 0x00};
+
 /* ---- Registers and conventions ----------------------------------------- */
 
 static const uint8_t GPR_DWARF[_PyTRACE_TARGET_NGPR] = {
@@ -431,16 +434,19 @@ _PyTraceTarget_MovePart(_PyTraceCodegen *c, _PyTraceLoc dst, _PyTraceLoc src, in
         load(c, r, RSP, NO_INDEX, 1, memory_disp(c, src), width, is_signed);
     }
     else if (width == 4 && !is_signed) {
+        WROTE(c, r);
         rex(c, 0, src.reg, 0, r, 0);
         _PyTraceCodegen_Byte(c, 0x89);
         modrm_rr(c, src.reg, r);
     }
     else if (width == 4) {
+        WROTE(c, r);
         rex(c, 1, r, 0, src.reg, 0);
         _PyTraceCodegen_Byte(c, 0x63);
         modrm_rr(c, r, src.reg);
     }
     else {
+        WROTE(c, r);
         rex(c, is_signed, r, 0, src.reg, width == 1 && src.reg >= 4);
         _PyTraceCodegen_Byte(c, 0x0F);
         _PyTraceCodegen_Byte(c, (uint8_t)((is_signed ? 0xBE : 0xB6) | (width == 2)));
@@ -480,8 +486,7 @@ probe_stack(_PyTraceCodegen *c)
 void
 _PyTraceTarget_Prologue(_PyTraceCodegen *c)
 {
-    static const uint8_t ENDBR64[4] = {0xF3, 0x0F, 0x1E, 0xFA};
-    bytes(c, ENDBR64, sizeof(ENDBR64));
+    bytes(c, _PyTraceX64_ENDBR64, _PyX64_ENDBR64_SIZE);
     uint32_t saved = saved_registers(c);
     assert(c->npushes == _Py_popcount32(saved));
     int i = 0;

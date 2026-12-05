@@ -14,8 +14,9 @@ extern "C" {
 #include <stdint.h>
 
 /* DWARF call frame information (an .eh_frame) for generated code, written by
-   one encoder for both users: the baseline JIT's units (Python/jit.c), which
-   register their frame with libgcc's unwinder, and -X perf_jit's trampolines
+   one encoder for both users: the method JIT's and trace JIT's units
+   (Python/jit.c, Python/trace_backend.c), which register their frame with
+   libgcc's unwinder, and -X perf_jit's trampolines
    (Python/perf_jit_trampoline.c), which hand theirs to perf.
 
    A frame is one CIE and one FDE.  The code it describes lies immediately
@@ -105,6 +106,12 @@ extern size_t _PyJitUnwind_End(_PyJitUnwind *u);
 /* A frame that ends with a zero word, which libgcc's registration reads as
    the end of the frame list: End, then this; returns the size with it. */
 extern size_t _PyJitUnwind_Terminate(_PyJitUnwind *u);
+
+struct _PyTraceCodegen;
+/* Write a terminated .eh_frame for a compiled unit from its collected CFI
+   rows into buffer; returns the total frame size. */
+extern size_t _PyJitUnwind_WriteStandardFrame(const struct _PyTraceCodegen *c,
+                                              uint8_t *buffer, size_t code_size);
 
 /* A unit's unwind info, registered with the two unwinders of a process.
    The code block holds the code, then at frame_offset (a multiple of 8) the

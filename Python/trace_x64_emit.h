@@ -46,14 +46,16 @@ gpr_loc(int reg)
 /* ---- Encoding ----------------------------------------------------------- */
 
 /* The encoder records each register an instruction writes, for the check
- * of a lowering against its rows (machine.rop, x64.rop; trace_backend.c) */
+ * of a lowering against its rows (machine.rop, x64.rop; trace_backend.c),
+ * and invalidates the per-block R10 constant-base cache on any R10 write. */
 static inline void
 wrote(_PyTraceCodegen *c, int cls, int r)
 {
+    if (cls == _PyTRACE_GPR && r == R10) {
+        c->has_r10 = 0;
+    }
 #ifndef NDEBUG
     c->written[cls] |= 1u << r;
-#else
-    (void)c, (void)cls, (void)r;
 #endif
 }
 #define WROTE(c, r) wrote((c), _PyTRACE_GPR, (r))
@@ -351,6 +353,42 @@ jmp(_PyTraceCodegen *c, int label)
     rel32_to(c, label, 0);
 }
 
+/* Short forward jumps (rel8) for intra-op mini-branches, patched directly in
+ * c->code before any cross-op label or fixup is needed. */
+static inline uint32_t
+jcc_short_fwd(_PyTraceCodegen *c, int cc)
+{
+    _PyTraceCodegen_Byte(c, (uint8_t)(0x70 | cc));
+    uint32_t at = c->len;
+    _PyTraceCodegen_Byte(c, 0);
+    return at;
+}
+
+static inline uint32_t
+jmp_short_fwd(_PyTraceCodegen *c)
+{
+    _PyTraceCodegen_Byte(c, 0xEB);
+    uint32_t at = c->len;
+    _PyTraceCodegen_Byte(c, 0);
+    return at;
+}
+
+static inline void
+patch_short_fwd(_PyTraceCodegen *c, uint32_t at)
+{
+    if (c->failed) {
+        return;
+    }
+    int64_t rel = (int64_t)c->len - (int64_t)(at + 1);
+    assert(rel >= -128 && rel <= 127);
+    if (rel < -128 || rel > 127) {
+        _PyTraceCodegen_Error(c, "short forward jump out of rel8 range (%lld)",
+                              (long long)rel);
+        return;
+    }
+    c->code[at] = (uint8_t)(int8_t)rel;
+}
+
 /* test r, r at the width of a call's result part, whose bits above it are
  * undefined */
 static inline void
@@ -369,6 +407,7 @@ test_part(_PyTraceCodegen *c, const _PyTraceCPart *p)
 static inline void
 call_abs(_PyTraceCodegen *c, const void *target)
 {
+    c->has_r10 = 0;
     _PyTraceCodegen_Byte(c, 0xE8);
     rel32_to(c, -1, (uintptr_t)target);
 }

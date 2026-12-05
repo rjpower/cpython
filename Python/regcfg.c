@@ -488,11 +488,14 @@ static int
 dump_wanted(void)
 {
     static int wanted = -1;
-    if (wanted < 0) {
-        const char *env = getenv("PYTHONREGCFGDUMP");
-        wanted = env != NULL && *env != '\0';
+    int w = _Py_atomic_load_int_relaxed(&wanted);
+    if (w < 0) {
+        const PyConfig *config = _Py_GetConfig();
+        const char *env = _Py_GetEnv(config->use_environment, "PYTHONREGCFGDUMP");
+        w = env != NULL && *env != '\0';
+        _Py_atomic_store_int_relaxed(&wanted, w);
     }
-    return wanted;
+    return w;
 }
 #  define DUMP(CFG, AFTER) \
     do { \

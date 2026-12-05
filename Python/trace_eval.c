@@ -16,6 +16,7 @@
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_ir.h"            // _PyIR_FbEntry()
 #include "pycore_object.h"
+#include "pycore_rop_bind.h"      // _PyRop_SpendArgs()
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*, _PyRop_Arms
 #include "pycore_trace.h"
 #include "pycore_trace_ir.h"
@@ -24,7 +25,7 @@
 
 #include <stdarg.h>
 
-#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+#if _Py_TRACE_RECORDING
 
 #include "trace_template.h"
 
@@ -41,7 +42,7 @@ typedef struct {
      * held case, _PyTraceOpInfo.held), closed after its publish */
     uint64_t hold;
     uint64_t val[_PyTRACE_TPL_MAX_VALUES];
-    recipe_t recipes[MAX_RECIPES];
+    tpl_recipe recipes[MAX_RECIPES];
     uint64_t recipe_values[MAX_RECIPES][MAX_RECIPE_FIELDS];
     int nrecipes;
     uint64_t items_old[MAX_PENDING];    // the values PUBLISH_ITEMS and TAKE_HOMES keep
@@ -351,11 +352,6 @@ eval_take_homes(evaluator *e, const _PyTraceTplOp *op)
     return 0;
 }
 
-/* The release of a call's temporaries (Python/ceval_call.c), which
-   ARGS_SPEND names */
-extern void _PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
-                             const PyValue *kept);
-
 /* Decode the operands of the word at index word of frame for template t */
 static void
 eval_init(evaluator *e, PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
@@ -516,7 +512,7 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     if (e->nrecipes == MAX_RECIPES) {
                         return eval_refuse(e, "too many recipes");
                     }
-                    recipe_t *rec = &e->recipes[e->nrecipes];
+                    tpl_recipe *rec = &e->recipes[e->nrecipes];
                     rec->n = 0;
                     for (int k = 0; k + 1 < op->nargs && rec->n < MAX_RECIPE_FIELDS; k += 2) {
                         rec->field[rec->n] = (uint16_t)eval_arg(e, TPL_ARG(t, op, k));

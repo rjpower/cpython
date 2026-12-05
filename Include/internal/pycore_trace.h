@@ -153,11 +153,11 @@ typedef struct {
     uint32_t word;                  // the py.Jump.Warm word's index
 } _PyTraceSlot;
 
-/* A backedge copy of a unit: its slot and the rel32 field of the copy's
- * final jump to the target's copy.  For an M8 method-JIT unit, gate is the
- * 5-byte NOP in the hot backedge patched to jmp trampoline when a trace is
- * linked (trampoline pops M8's native frame and ends with the jmp at jump);
- * both are NULL for copy-and-patch units. */
+/* A backedge OSR site of a compiled method-JIT unit: its counter slot, the
+ * rel32 field of the trampoline's final jump, the 5-byte NOP gate in the hot
+ * backedge patched to jmp trampoline when a trace is linked, and the
+ * trampoline (which pops the method JIT's native frame and ends with the jmp
+ * at jump). */
 typedef struct {
     _PyTraceSlot *slot;
     uint8_t *jump;

@@ -11,7 +11,7 @@
 #include "pycore_trace_ir.h"
 #include "pycore_trace_zone.h"
 
-#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+#if _Py_TRACE_RECORDING
 
 static int
 handler_named(PyObject *name)
@@ -672,7 +672,7 @@ static PyMethodDef trace_compile_methods[] = {
 int
 _PyTestInternalCapi_Init_TraceCompile(PyObject *module)
 {
-#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+#if _Py_TRACE_RECORDING
     if (PyModule_AddFunctions(module, trace_compile_methods) < 0) {
         return -1;
     }

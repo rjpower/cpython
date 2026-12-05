@@ -24,7 +24,7 @@
 
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
 
-#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+#if _Py_TRACE_RECORDING
 
 #include "trace_build.h"
 

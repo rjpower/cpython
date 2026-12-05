@@ -54,7 +54,7 @@
 
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
 
-#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+#if _Py_TRACE_RECORDING
 
 #include "trace_build.h"
 
@@ -512,7 +512,26 @@ check_log(compiler *c)
 int
 _PyTrace_FilterMatches(PyCodeObject *code)
 {
-    const char *filter = getenv("PYTHON_TRACE_FILTER");
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    const PyConfig *config = &interp->config;
+    char xbuf[256];
+    const char *filter = NULL;
+    const wchar_t *fopt = _Py_get_xoption(&config->xoptions, L"trace_filter");
+    if (fopt != NULL) {
+        const wchar_t *sep = wcschr(fopt, L'=');
+        if (sep != NULL) {
+            size_t n = 0;
+            while (sep[1 + n] != L'\0' && n + 1 < sizeof(xbuf)) {
+                xbuf[n] = sep[1 + n] < 128 ? (char)sep[1 + n] : '?';
+                n++;
+            }
+            xbuf[n] = '\0';
+            filter = xbuf;
+        }
+    }
+    else {
+        filter = _Py_GetEnv(config->use_environment, "PYTHON_TRACE_FILTER");
+    }
     if (filter == NULL || filter[0] == '\0') {
         return 1;
     }

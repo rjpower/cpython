@@ -136,19 +136,24 @@ run_pass_work(const _PyTracePassInfo *info, _PyTraceIR **ir, unsigned mask,
     return 0;
 }
 
-#ifndef NDEBUG
-/* The verifier (with pass 7) after a pass, naming it */
-static int
+/* The verifier (with pass 7) after a pass, naming it (no-op in release) */
+static inline int
 verify_after(const char *name, const _PyTraceIR *ir, char *why, size_t size)
 {
+#ifndef NDEBUG
     char msg[256];
     if (_PyTraceIR_Verify(ir, msg, sizeof(msg)) < 0) {
         PyOS_snprintf(why, size, "after %s: %s", name, msg);
         return -1;
     }
+#else
+    (void)name;
+    (void)ir;
+    (void)why;
+    (void)size;
+#endif
     return 0;
 }
-#endif
 
 /* -X trace_dump=passes: the trace after emission and after each pass */
 static void
@@ -179,11 +184,9 @@ _PyTracePasses_Run(_PyTraceIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE
 {
     why[0] = '\0';
     dump_after(dump, "emission", *ir, 0, (*ir)->nins, 0, stats->emit_work);
-#ifndef NDEBUG
     if (verify_after("emission", *ir, why, size) < 0) {
         return -1;
     }
-#endif
     for (int i = 0; i < _PyTrace_NPasses; i++) {
         const _PyTracePassInfo *info = &_PyTrace_Passes[i];
         if (info->form != _PyTRACE_FORM_TRACE || (info->bit && !(mask & info->bit))) {
@@ -198,11 +201,9 @@ _PyTracePasses_Run(_PyTraceIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE
             continue;
         }
         dump_after(dump, info->name, *ir, 1, prev_nins, edited, stats->work[i]);
-#ifndef NDEBUG
         if (verify_after(info->name, *ir, why, size) < 0) {
             return -1;
         }
-#endif
     }
     return 0;
 }

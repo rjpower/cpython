@@ -16,7 +16,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 /* Maximum guard/checked-op side exits inside one M8Block */
-#define M8_MAX_BLOCK_GUARDS 64
+#define M8_MAX_BLOCK_GUARDS 128
 /* Maximum cases on a multi-way CASES terminator (all .rop ops have <= 3) */
 #define M8_MAX_CASES 3
 

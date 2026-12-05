@@ -1630,6 +1630,7 @@ be_store_u32_at(BlockEmit *be, _PyTraceRef base_ptr, int64_t byte_off, _PyTraceR
     _PyMethodJit_BeInitField(be, base, _PyTRACE_FIELD_AttrEntry_index, -1, val);
 }
 
+#ifdef Py_DEBUG
 /* Store a 1-byte value at base_ptr + byte_off via Frame.disturbed */
 static inline void
 be_store_u8_at(BlockEmit *be, _PyTraceRef base_ptr, int64_t byte_off, _PyTraceRef val)
@@ -1642,6 +1643,7 @@ be_store_u8_at(BlockEmit *be, _PyTraceRef base_ptr, int64_t byte_off, _PyTraceRe
                         base_ptr, _PyMethodJit_BeConst(be, _PyTRACE_REP_I64, delta));
     _PyMethodJit_BeInitField(be, base, _PyTRACE_FIELD_Frame_disturbed, -1, val);
 }
+#endif
 
 /* Resume.Poll / Resume.Warm: check tstate->eval_breaker == code->_co_instrumentation_version.
  * Since _co_instrumentation_version always has (_PY_EVAL_EVENTS_MASK) bits clear,

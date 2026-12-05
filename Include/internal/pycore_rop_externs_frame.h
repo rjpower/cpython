@@ -58,7 +58,7 @@ extern "C" {
 #endif
 
 
-/* Baseline stencils (Python/jit_stencils.c) redefine this to mark departure */
+/* No-op in the interpreter; the method JIT lowers frame.MarkDeparture directly */
 #ifndef IR_MARK_DEPARTURE
 #  define IR_MARK_DEPARTURE() ((void)0)
 #endif

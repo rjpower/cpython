@@ -205,20 +205,10 @@ class EvaluatorLayoutTests(unittest.TestCase):
         arms = self.hot + self.rest
         first = min(self.addr[s] for s in arms)
         last = max(self.addr[s] for s in arms)
-        # A declared region's entry for compiled code is an alias of its
-        # function (IR_OUTLINED_HOT_JIT_ENTRY): another name, no other code.
-        # Clang keeps only the alias's name.
-        own = {self.addr[s] for s in self.order if s.startswith("ir_tail_")}
-        def alias(s):
-            if not s.startswith("_PyEval_JitOut_Out_"):
-                return False
-            region = "ir_tail_" + s.removeprefix("_PyEval_JitOut_")
-            return self.addr[s] in own or region not in self.addr
         inside = [s for s in self.order
                   if first <= self.addr[s] <= last
                   and not s.startswith("ir_tail_")
-                  and not s.startswith("ir_observe_")
-                  and not alias(s)]
+                  and not s.startswith("ir_observe_")]
         self.assertEqual(inside, [])
 
 

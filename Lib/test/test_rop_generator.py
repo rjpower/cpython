@@ -722,11 +722,10 @@ class ColdRegionTests(unittest.TestCase):
         at = order.index("Call_Generic")
         self.assertEqual(order[at + 1], "Out_Call_Generic_Python")
         text = _cases_text()
-        self.assertIn("IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Generic_Python)", text)
         # Its frame switch is the copies' own (IR_SHARED_REGION)
         start = text.index("IR_OUTLINED_FN(Out_Call_Generic_Python) {")
         self.assertEqual(text[:start].rsplit("#define IR_SHARED_REGION", 1)[1][:3], " 1\n")
-        end = text.index("IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Generic_Python)")
+        end = text.index("TARGET(Call_Generic)", start)
         self.assertIn("#define IR_SHARED_REGION 0", text[start:end])
 
     def test_arms_share_a_region_of_the_same_text(self):
@@ -2330,21 +2329,11 @@ class GeneratedAddIntTests(unittest.TestCase):
             text = "\n".join(low.decls + low.body)
             self.assertIsNone(re.search(r"\.bits\b|_PyValue_BITS", text), text)
 
-    def test_stencil_decls(self):
-        out = io.StringIO()
-        rop_generator.write_stencil_decls(out, self.products, [])
-        rows = [line for line in out.getvalue().splitlines() if line.startswith("IR_JIT_DECL(")]
-        self.assertEqual(len(rows), len(self.products.lowered))
-        self.assertIn('IR_JIT_DECL(Add_Int_TLL, Add_Generic, "A B C D", "miss next raise")', rows)
-        self.assertIn('IR_JIT_DECL(Jump_Poll, -, "A B", "jump raise redirect")', rows)
-
     def test_generated_files_are_current(self):
         sources = sorted(str(p.relative_to(ROOT)) for p in _source_files())
         for name, writer in (("Python/generated_rop_cases.c.h", rop_generator.write_cases),
                              ("Python/generated_rop_completions.c.h",
-                              rop_generator.write_completions),
-                             ("Python/generated_jit_stencil_decls.h",
-                              rop_generator.write_stencil_decls)):
+                              rop_generator.write_completions)):
             out = io.StringIO()
             writer(out, self.products, sources)
             self.assertEqual((ROOT / name).read_text(), out.getvalue(), name)

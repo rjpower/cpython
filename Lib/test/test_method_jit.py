@@ -1,4 +1,4 @@
-"""Tests for the M8 direct-lowering SSA method JIT (PYTHON_JIT_TIER=method)."""
+"""Tests for the M8 direct-lowering SSA method JIT (default method JIT)."""
 
 import gc
 import subprocess
@@ -15,33 +15,25 @@ except ImportError:
 AVAILABLE = sys._jit.is_available() and _testinternalcapi is not None
 
 
-def run_m8(code, *, jit="always", tier="method", trace="off", extra_args=()):
-    env = {"PYTHON_JIT": jit, "PYTHON_JIT_TIER": tier, "PYTHON_TRACE": trace,
-           "__isolated": False}
+def run_m8(code, *, jit="always", trace="off", extra_args=()):
+    env = {"PYTHON_JIT": jit, "PYTHON_TRACE": trace, "__isolated": False}
     res = script_helper.assert_python_ok(*extra_args, "-c", textwrap.dedent(code), **env)
     return res.out.decode().strip()
 
 
 @unittest.skipUnless(AVAILABLE, "the JIT is not available")
-class TestMethodJitTierSelection(unittest.TestCase):
+class TestMethodJitActivation(unittest.TestCase):
 
-    def test_cli_and_env_tier_selection(self):
+    def test_cli_and_env_activation(self):
         probe = "import sys; print(sys._jit.is_enabled())"
         for args, env in [
-            (["-X", "jit=always", "-X", "jit_tier=method"], {"__isolated": False}),
-            (["-X", "jit=always", "-X", "jit_tier=cnp"], {"__isolated": False}),
-            ([], {"PYTHON_JIT": "always", "PYTHON_JIT_TIER": "method", "__isolated": False}),
-            ([], {"PYTHON_JIT": "always", "PYTHON_JIT_TIER": "cnp", "__isolated": False}),
+            (["-X", "jit=always"], {"__isolated": False}),
+            (["-X", "jit=on"], {"__isolated": False}),
+            ([], {"PYTHON_JIT": "always", "__isolated": False}),
+            ([], {"PYTHON_JIT": "on", "__isolated": False}),
         ]:
             res = script_helper.assert_python_ok(*args, "-c", probe, **env)
             self.assertEqual(res.out.decode().strip(), "True")
-
-    def test_invalid_tier_rejected(self):
-        proc = subprocess.run(
-            [sys.executable, "-X", "jit_tier=bogus", "-c", "pass"],
-            capture_output=True, text=True,
-        )
-        self.assertNotEqual(proc.returncode, 0)
 
 
 @unittest.skipUnless(AVAILABLE, "the JIT is not available")
@@ -256,8 +248,8 @@ class TestMethodJitExecution(unittest.TestCase):
             results = [capture(m) for m in ("div", "idx", "attr", "name")]
             print(repr(results))
         """
-        ref = run_m8(script, jit="off", tier="cnp")
-        got = run_m8(script, jit="always", tier="method")
+        ref = run_m8(script, jit="off")
+        got = run_m8(script, jit="always")
         self.assertEqual(got, ref)
 
     def test_refcount_and_gc_balance(self):
@@ -359,7 +351,7 @@ class TestMethodJitExecution(unittest.TestCase):
             exits = sum(t.trace_installed_exits(hot_loop.__code__, word) or [0])
             assert exits >= 1, exits
             print("OK")
-        """, jit="on", tier="method", trace="on")
+        """, jit="on", trace="on")
         self.assertEqual(out, "OK")
 
     def test_code_density_and_eh_frame(self):
@@ -399,14 +391,14 @@ class TestMethodJitExecution(unittest.TestCase):
                 out[fn.__name__] = (u["nwords"], u["hot_bytes"], u["cold_bytes"])
             print(repr(out))
         """
-        cnp = eval(run_m8(probe, jit="always", tier="cnp", trace="off"))
-        m8 = eval(run_m8(probe, jit="always", tier="method", trace="off"))
+        m8 = eval(run_m8(probe, jit="always", trace="off"))
         for name in ("loop_sum", "fib", "dist2"):
-            cnp_nw, cnp_hot, _ = cnp[name]
-            m8_nw, m8_hot, _ = m8[name]
-            self.assertEqual(cnp_nw, m8_nw)
-            self.assertLess(m8_hot, cnp_hot,
-                            f"{name}: M8 hot_bytes ({m8_hot}) not smaller than cnp ({cnp_hot})")
+            m8_nw, m8_hot, m8_cold = m8[name]
+            self.assertGreater(m8_nw, 0, name)
+            self.assertGreater(m8_hot, 0, name)
+            self.assertLess(m8_hot, m8_nw * 250,
+                            f"{name}: M8 hot_bytes ({m8_hot}) unexpectedly large for {m8_nw} words")
+            self.assertGreaterEqual(m8_cold, 0, name)
 
     def test_val_same_immortal_and_inline_values(self):
         out = run_m8("""
@@ -493,8 +485,7 @@ class TestMethodJitExecution(unittest.TestCase):
 class TestMethodJitObservability(unittest.TestCase):
 
     def _run_dump(self, code, *, extra_args=(), env_extra=None):
-        env = {"PYTHON_JIT": "always", "PYTHON_JIT_TIER": "method",
-               "PYTHON_TRACE": "off", "__isolated": False}
+        env = {"PYTHON_JIT": "always", "PYTHON_TRACE": "off", "__isolated": False}
         if env_extra:
             env.update(env_extra)
         return script_helper.assert_python_ok(
@@ -724,7 +715,7 @@ class TestMethodJitInlinedHotPaths(unittest.TestCase):
         """
         res = script_helper.assert_python_ok(
             "-X", "method_dump=cfg", "-c", textwrap.dedent(script),
-            PYTHON_JIT="on", PYTHON_JIT_TIER="method", PYTHON_TRACE="off",
+            PYTHON_JIT="on", PYTHON_TRACE="off",
             PYTHON_METHOD_FILTER="m8_poly_probe", __isolated=False,
         )
         self.assertEqual(res.out.decode().strip(), "OK")
@@ -833,7 +824,7 @@ class TestMethodJitInlinedHotPaths(unittest.TestCase):
         """
         res = script_helper.assert_python_ok(
             "-X", "method_dump=all", "-c", textwrap.dedent(script),
-            PYTHON_JIT="on", PYTHON_JIT_TIER="method", PYTHON_TRACE="off",
+            PYTHON_JIT="on", PYTHON_TRACE="off",
             PYTHON_METHOD_FILTER="m8_inline_driver", __isolated=False,
         )
         self.assertEqual(res.out.decode().strip(), "OK")

@@ -474,18 +474,16 @@ _PyTrace_TestArm(_PyCompiledTrace *trace, _PyJitUnit *unit, uint32_t jump)
     uint8_t *at = (uint8_t *)unit->entries[jump] + ENDBR64_SIZE;
     uint8_t *gate = NULL;
     uint8_t *tramp = NULL;
-    if (unit->tier == _PyJIT_TIER_METHOD) {
-        for (uint32_t k = 0; k < unit->nsites; k++) {
-            if (unit->sites[k].slot != NULL &&
-                unit->sites[k].slot->word == jump &&
-                unit->sites[k].gate != NULL &&
-                unit->sites[k].trampoline != NULL &&
-                unit->sites[k].jump != NULL) {
-                at = unit->sites[k].jump - 1;
-                gate = unit->sites[k].gate;
-                tramp = unit->sites[k].trampoline;
-                break;
-            }
+    for (uint32_t k = 0; k < unit->nsites; k++) {
+        if (unit->sites[k].slot != NULL &&
+            unit->sites[k].slot->word == jump &&
+            unit->sites[k].gate != NULL &&
+            unit->sites[k].trampoline != NULL &&
+            unit->sites[k].jump != NULL) {
+            at = unit->sites[k].jump - 1;
+            gate = unit->sites[k].gate;
+            tramp = unit->sites[k].trampoline;
+            break;
         }
     }
     int64_t rel = (int64_t)((uintptr_t)_PyTrace_TestEnter - (uintptr_t)(at + JMP_SIZE));

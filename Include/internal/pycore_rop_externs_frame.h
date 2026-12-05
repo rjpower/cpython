@@ -344,7 +344,7 @@ _PyRop_RetireFrame(PyThreadState *tstate, _PyInterpreterFrame *dying)
 static inline bool
 _PyRop_FrameUnobserved(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
-    return !dying->cold && tstate->last_profiled_frame != dying;
+    return !_PyFrame_IsCold(dying) && tstate->last_profiled_frame != dying;
 }
 
 static inline Py_ALWAYS_INLINE void
@@ -368,7 +368,7 @@ _PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
     assert(_PyRop_FrameUnobserved(tstate, dying));
     assert(dying->f_locals == NULL);
     // Not cold: the code is borrowed
-    assert(!dying->owns_code);
+    assert(!_PyFrame_OwnsCode(dying));
     PyValue *locals = dying->slots;
     PyValue *consts = locals + nlocals;
     PyValue *discard = consts + nconst;

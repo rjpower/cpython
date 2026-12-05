@@ -368,18 +368,6 @@ elide_sunk_guards(_PyTracePass *p)
     return 0;
 }
 
-/* Same stopping rule as trace_verify.c's elided_walk_stop(): elided guard
- * checks walk operands through pure ops, obj.LoadField, and own.Dup, stopping
- * at phis and effectful ops. */
-static inline int
-sink_elided_stop(const _PyTraceIns *ins)
-{
-    return ins->op == _PyTRACE_OP_trace_Phi ||
-           (ins->op != _PyTRACE_OP_obj_LoadField &&
-            ins->op != _PyTRACE_OP_own_Dup &&
-            _PyTrace_Ops[ins->op].effects != 0);
-}
-
 /* Seed reach[] with the operands of elided guard `cond` that are NOT direct
  * operands of `at`, matching trace_verify.c's elided_reads() stopping rule. */
 static void
@@ -400,7 +388,7 @@ mark_elided_roots(const _PyTraceIR *ir, uint8_t *reach, uint32_t at, _PyTraceRef
         reach[cond] = 1;
         return;
     }
-    if (sink_elided_stop(c)) {
+    if (_PyTraceIR_ElidedWalkStop(c)) {
         return;
     }
     const _PyTraceRef *c_args = _PyTraceIR_Operands(ir, c);
@@ -485,7 +473,7 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
             continue;
         }
         const _PyTraceIns *ins = &ir->ins[x];
-        if (sink_elided_stop(ins)) {
+        if (_PyTraceIR_ElidedWalkStop(ins)) {
             continue;
         }
         const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
@@ -525,7 +513,7 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
             }
             continue;
         }
-        if (sink_elided_stop(ins)) {
+        if (_PyTraceIR_ElidedWalkStop(ins)) {
             continue;
         }
         const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);

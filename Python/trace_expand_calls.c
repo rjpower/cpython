@@ -316,7 +316,7 @@ _PyTraceExpand_ContSnapshot(compiler *c, int start, int block, int op, int ncase
             continue;
         }
         _PyTraceRef r = c->w.val[v];
-        if (r == _PyTRACE_NO_REF || r >= REF_RECIPE) {
+        if (r == _PyTRACE_NO_REF || r >= _PyTRACE_MAX_INS) {
             (void)refuse(c, "a continuation reads value %d, which the trace does not have", v);
             return _PyTRACE_NO_SNAP;
         }
@@ -341,13 +341,9 @@ _PyTraceExpand_ContSnapshot(compiler *c, int start, int block, int op, int ncase
     return snap;
 }
 
-/* What op's class needs after a call of class DRAINS or PYTHON, whose
-   continuation is (start, block, op, ncase, payload): the finalizer queue's
-   test, whose exit drains (the interpreter drains where the row returns),
-   then for PYTHON the guard per frame that it is not disturbed */
+/* Emit the _PyFinalizerQueue_Pending() == 0 guard against snapshot snap. */
 int
-_PyTraceExpand_AfterCall(compiler *c, int row, int start, int block, int op, int ncase,
-                         _PyTraceRef payload)
+_PyTraceExpand_GuardFinalizersEmpty(compiler *c, uint16_t snap)
 {
     /* _PyFinalizerQueue_Pending(): a push sets the bit, a drain clears it */
     _PyTraceRef breaker = emit_node(
@@ -363,13 +359,27 @@ _PyTraceExpand_AfterCall(compiler *c, int row, int start, int block, int op, int
                                     0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     _PyTraceRef empty = emit_node(c, _PyTraceB_arith_Eq(pending, konst(c, rep, 0)),
                                   _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
+    emit_guard(c, empty, snap);
+    return failed(c) ? -1 : 0;
+}
+
+/* What op's class needs after a call of class DRAINS or PYTHON, whose
+   continuation is (start, block, op, ncase, payload): the finalizer queue's
+   test, whose exit drains (the interpreter drains where the row returns),
+   then for PYTHON the guard per frame that it is not disturbed */
+int
+_PyTraceExpand_AfterCall(compiler *c, int row, int start, int block, int op, int ncase,
+                         _PyTraceRef payload)
+{
     uint16_t snap = _PyTraceExpand_ContSnapshot(c, start, block, op, ncase, payload);
     if (failed(c)) {
         return -1;
     }
-    emit_guard(c, empty, snap);
+    if (_PyTraceExpand_GuardFinalizersEmpty(c, snap) < 0) {
+        return -1;
+    }
     if (reentry(row) != _PyTRACE_REENTRY_PYTHON) {
-        return failed(c) ? -1 : 0;
+        return 0;
     }
     c->w.python = 1;
     return _PyTraceState_AfterPython(c, snap);
@@ -660,8 +670,7 @@ _PyTraceExpand_FbLoad(compiler *c, const _PyTraceTplOp *op)
     if (a->kind == _PyTRACE_TPLARG_FB) {
         base = (const char *)_PyTraceExpand_FbEntry(c);
     }
-    else if (a->kind == _PyTRACE_TPLARG_VALUE && c->w.val[a->index] >= REF_RECIPE &&
-             c->w.val[a->index] != _PyTRACE_NO_REF) {
+    else if (a->kind == _PyTRACE_TPLARG_VALUE && is_recipe_ref(c->w.val[a->index])) {
         /* A recipe's field: the value it was made with.  A guarded field
          * holds the address of the entry's guarded word, which is read now,
          * as the feedback is */
@@ -687,6 +696,7 @@ _PyTraceExpand_FbLoad(compiler *c, const _PyTraceTplOp *op)
         base = (const char *)(uintptr_t)const_value(c, c->w.val[a->index]);
     }
     else if (a->kind == _PyTRACE_TPLARG_VALUE && c->w.val[a->index] != _PyTRACE_NO_REF &&
+             !is_vframe(c->w.val[a->index]) && c->w.val[a->index] < c->ir->nins &&
              c->ir->ins[c->w.val[a->index]].rep == _PyTRACE_REP_PTR) {
         /* A recipe that a row wrote to a slot: its field, loaded; a guarded
          * field is the word, borrowed while the recipe's guards hold */

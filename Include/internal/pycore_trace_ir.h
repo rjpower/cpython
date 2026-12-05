@@ -509,9 +509,20 @@ PyAPI_DATA(const _PyTraceFactInfo) _PyTrace_Facts[_PyTRACE_FACT_COUNT];
 PyAPI_DATA(const _PyTraceExactInfo) _PyTrace_ExactTypes[_PyTRACE_EXACT_TYPES];
 
 typedef uint16_t _PyTraceRef;
-#define _PyTRACE_NO_REF ((_PyTraceRef)0xFFFF)
-#define _PyTRACE_NO_SNAP ((uint16_t)0xFFFF)
-#define _PyTRACE_MAX_INS 0xFFF0   // refs above it are the emitter's markers
+#define _PyTRACE_NO_REF          ((_PyTraceRef)0xFFFF)
+#define _PyTRACE_NO_SNAP         ((uint16_t)0xFFFF)
+/* Disjoint _PyTraceRef namespaces:
+ *   [0x0000, 0xFF00): valid SSA instruction indices (< _PyTRACE_MAX_INS)
+ *   [0xFF00, 0xFF40): compile-time recipe sentinels (REF_RECIPE / MJ_REF_RECIPE)
+ *   [0xFF40, 0xFF80): virtual-frame markers (VFRAME / MJ_INLINE_REF_VFRAME)
+ *   [0xFFFC, 0xFFFF]: emitter rule & null sentinels (_PyTRACE_RULE_RETRY..NO_REF) */
+#define _PyTRACE_MAX_INS         0xFF00u
+#define _PyTRACE_REF_RECIPE_BASE 0xFF00u
+#define _PyTRACE_REF_VFRAME_BASE 0xFF40u
+
+/* Named own.Close immediate flag: close without draining the finalizer queue
+ * (used inside Return.* before a subsequent drain point). */
+#define _PyTRACE_CLOSE_NODRAIN 1
 
 typedef struct {
     uint16_t op;            // _PyTraceOpId
@@ -1119,6 +1130,20 @@ PyAPI_FUNC(int) _PyTraceIR_MayWrite(const _PyTraceIR *ir, uint32_t k,
 
 /* Whether instruction k writes any field */
 PyAPI_FUNC(int) _PyTraceIR_Writes(const _PyTraceIR *ir, uint32_t k);
+
+/* Structural verification flags for _PyTraceIR_VerifyBlockStruct() */
+enum {
+    _PyTRACE_VERIFY_LINEAR = 1u << 0,   // whole linear trace (allows trace.Phi backedge)
+    _PyTRACE_VERIFY_METHOD = 1u << 1,   // method-JIT basic block (no trace-only control ops)
+    _PyTRACE_VERIFY_KERNEL = 1u << 2,   // frameless kernel form (allows test_only ops)
+};
+
+/* Verify block-level SSA structure, op/field bounds, arity, operand and
+ * declared result reps, keeper bounds, case bounds, required guard snapshots,
+ * and mode-specific op restrictions.  Shared by _PyTraceIR_Verify() and
+ * _PyMethodJit_Verify().  Returns 0, or -1 with a message in msg. */
+PyAPI_FUNC(int) _PyTraceIR_VerifyBlockStruct(const _PyTraceIR *ir, unsigned flags,
+                                             char *msg, size_t size);
 
 /* Check the trace's structure against the op table: operand counts and
  * reps, phis right after the loop, snapshots and their values defined

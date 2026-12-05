@@ -1,7 +1,7 @@
 /* The direct-lowering flat-CFG SSA method JIT driver (Python/method_jit.c).
  *
- * Builds the flat basic-block CFG from _PyCodeExec.words, drives generic .rop
- * template expansion (Python/method_expand.c) and CFG code generation
+ * Drives method planning (Python/method_plan.c), generic .rop template
+ * expansion (Python/method_expand.c), and CFG code generation
  * (Python/method_codegen.c), manages _PyTraceSite OSR slots, word diversion,
  * and provides compact runtime helpers called from method-JIT native code. */
 
@@ -314,151 +314,6 @@ _PyMethodJit_GetInterpretBlock(MJMethod *m, uint32_t w)
     return id;
 }
 
-/* Decode co_exceptiontable to mark every exception handler target word as a
- * CFG leader (mirrors Python/ceval.c parse_varint). */
-static int
-mj_parse_varint(const uint8_t **ptr, const uint8_t *end)
-{
-    if (*ptr >= end) {
-        return 0;
-    }
-    unsigned int val = **ptr & 63;
-    while (**ptr & 64) {
-        (*ptr)++;
-        if (*ptr >= end) {
-            break;
-        }
-        val = (val << 6) | (**ptr & 63);
-    }
-    (*ptr)++;
-    return (int)val;
-}
-
-static void
-mark_exception_handlers(MJMethod *m)
-{
-    PyObject *table = m->code->co_exceptiontable;
-    if (table == NULL || !PyBytes_Check(table)) {
-        return;
-    }
-    const uint8_t *ptr = (const uint8_t *)PyBytes_AS_STRING(table);
-    const uint8_t *end = ptr + PyBytes_GET_SIZE(table);
-    while (ptr < end) {
-        (void)mj_parse_varint(&ptr, end);  // start
-        (void)mj_parse_varint(&ptr, end);  // length
-        int target = mj_parse_varint(&ptr, end);
-        (void)mj_parse_varint(&ptr, end);  // depth_and_lasti
-        int byte_off = target * (int)sizeof(_Py_CODEUNIT);
-        int w = _PyCode_OffsetWord(m->code, byte_off);
-        if (w >= 0 && (uint32_t)w < m->nwords) {
-            m->winfo[w].is_leader = 1;
-        }
-    }
-}
-
-/* Whether word w's arm can be rewritten in place by specialization, PEP 523
- * despecialization, or Start/Resume updates (so it needs a 5-byte body gate
- * for internal diversion). */
-static int
-word_can_change_arm(int handler)
-{
-    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
-    if (fmt->fb != _PyIR_LOC_NONE) {
-        return 1;
-    }
-    int fam = _PyIR_HandlerFamily[handler];
-    if (fam == IR_FAMILY_Start || fam == IR_FAMILY_Resume ||
-        (fmt->effects & _PyIR_PUSHES_FRAME) != 0) {
-        return 1;
-    }
-    if (handler >= ROP_FIRST_HANDLER &&
-        handler < ROP_FIRST_HANDLER + ROP_NUM_ARMS &&
-        _PyRop_Arms[handler - ROP_FIRST_HANDLER].in_place) {
-        return 1;
-    }
-    return 0;
-}
-
-static int
-build_cfg_skeleton(MJMethod *m)
-{
-    uint32_t nwords = m->nwords;
-    const _PyIRWord *words = m->words;
-    m->winfo = _PyTraceZone_Alloc(&m->zone, (size_t)nwords * sizeof(MJWordInfo));
-    if (m->winfo == NULL) {
-        return -1;
-    }
-    memset(m->winfo, 0, (size_t)nwords * sizeof(MJWordInfo));
-    for (uint32_t i = 0; i < nwords; i++) {
-        m->winfo[i].entry_block = -1;
-        m->winfo[i].miss_block = -1;
-        m->winfo[i].interpret_block = -1;
-        m->winfo[i].gate_word = UINT32_MAX;
-        m->winfo[i].site_idx = UINT32_MAX;
-    }
-    if (nwords > 0) {
-        m->winfo[0].is_leader = 1;
-    }
-    mark_exception_handlers(m);
-
-    uint32_t nlowered = 0;
-    for (uint32_t w = 0; w < nwords; ) {
-        uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
-        int h = IR_HANDLER(words[w]);
-        m->winfo[w].is_head = 1;
-        m->winfo[w].handler = (uint16_t)h;
-        int tgt = _PyMethodJit_StaticTarget(words, w);
-        if (tgt >= 0 && (uint32_t)tgt < nwords) {
-            m->winfo[tgt].is_leader = 1;
-            if (w + len < nwords) {
-                m->winfo[w + len].is_leader = 1;
-            }
-        }
-        /* Any word that can push a frame (including an inlined Call.Exact /
-         * Call.BoundExact whose fallback pushes a frame) writes w + len as the
-         * return instr_ptr, so w + len must keep its own entry block. */
-        if ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0 &&
-            w + len < nwords) {
-            m->winfo[w + len].is_leader = 1;
-        }
-        int can = _PyMethodJit_CanLowerWord(m, w);
-        m->winfo[w].lowered = (uint8_t)can;
-        if (can) {
-            nlowered++;
-            m->winfo[w].needs_gate = (uint8_t)word_can_change_arm(h);
-            m->winfo[w].gate_word = w;
-            if (h == ROP_HANDLER_Jump_Warm) {
-                m->winfo[w].site_idx = m->nsites++;
-            }
-        }
-        else if (w + len < nwords) {
-            m->winfo[w + len].is_leader = 1;
-        }
-        w += len;
-    }
-
-    if (nlowered == 0) {
-        return -1;
-    }
-
-    /* Pre-allocate each lowered word's entry block so forward branches can
-     * target m->winfo[target].entry_block directly during expansion. */
-    for (uint32_t w = 0; w < nwords; w++) {
-        if (!m->winfo[w].is_head) {
-            continue;
-        }
-        if (m->winfo[w].lowered) {
-            int32_t bid = _PyMethodJit_NewBlock(m, (int32_t)w, 0);
-            if (bid < 0) {
-                return -1;
-            }
-            m->blocks[bid].has_body_gate = m->winfo[w].needs_gate;
-            m->winfo[w].entry_block = bid;
-        }
-    }
-    return 0;
-}
-
 static int
 alloc_osr_sites(MJMethod *m)
 {
@@ -678,6 +533,19 @@ mj_verify_fail(const PyCodeObject *code, const char *fmt, ...)
         }                                                                    \
     } while (0)
 
+static int
+mj_rep_accepts(uint8_t want, uint8_t have)
+{
+    if (want == _PyTRACE_REP_ANY || want == have) {
+        return 1;
+    }
+    int want_int = want == _PyTRACE_REP_I64 || want == _PyTRACE_REP_SIZE ||
+                   want == _PyTRACE_REP_BOOL;
+    int have_int = have == _PyTRACE_REP_I64 || have == _PyTRACE_REP_SIZE ||
+                   have == _PyTRACE_REP_BOOL;
+    return want_int && have_int;
+}
+
 void
 _PyMethodJit_Verify(const MJMethod *m)
 {
@@ -708,13 +576,20 @@ _PyMethodJit_Verify(const MJMethod *m)
                             w, m->winfo[w].interpret_block, nb);
         }
         if (m->winfo[w].lowered) {
-            int32_t eb = m->winfo[w].entry_block;
-            MJ_VERIFY_CHECK(eb >= 0 && (uint32_t)eb < nb,
-                            "lowered head w%u has invalid entry_block=%d (nblocks=%u)",
-                            w, eb, nb);
-            if (!reach[eb]) {
-                reach[eb] = 1;
-                q[qt++] = (uint32_t)eb;
+            if (m->winfo[w].ebb_head == w) {
+                int32_t eb = m->winfo[w].entry_block;
+                MJ_VERIFY_CHECK(eb >= 0 && (uint32_t)eb < nb,
+                                "lowered EBB head w%u has invalid entry_block=%d (nblocks=%u)",
+                                w, eb, nb);
+                if (!reach[eb]) {
+                    reach[eb] = 1;
+                    q[qt++] = (uint32_t)eb;
+                }
+            }
+            else {
+                MJ_VERIFY_CHECK(m->winfo[w].entry_block == -1,
+                                "merged EBB word w%u must not own entry_block=%d",
+                                w, m->winfo[w].entry_block);
             }
         }
     }
@@ -729,25 +604,13 @@ _PyMethodJit_Verify(const MJMethod *m)
                         "B%u nguards=%u != ir->nsnaps=%u",
                         bi, (unsigned)b->nguards, b->ir->nsnaps);
 
-        uint32_t nins = b->ir->nins;
-        for (uint32_t k = 0; k < nins; k++) {
-            const _PyTraceIns *ins = &b->ir->ins[k];
-            MJ_VERIFY_CHECK(ins->op < _PyTRACE_OP_COUNT,
-                            "B%u %%%u invalid op=%u", bi, k, (unsigned)ins->op);
-            MJ_VERIFY_CHECK(ins->args + ins->nargs <= b->ir->noperands,
-                            "B%u %%%u operands out of bounds", bi, k);
-            const _PyTraceRef *args = _PyTraceIR_Operands(b->ir, ins);
-            for (int j = 0; j < ins->nargs; j++) {
-                MJ_VERIFY_CHECK(args[j] < k,
-                                "B%u %%%u (%s) arg[%d]=%%%u >= %u",
-                                bi, k, _PyTrace_Ops[ins->op].name, j,
-                                (unsigned)args[j], k);
-            }
-            MJ_VERIFY_CHECK(ins->snap == _PyTRACE_NO_SNAP || ins->snap < b->nguards,
-                            "B%u %%%u snap=%u >= nguards=%u",
-                            bi, k, (unsigned)ins->snap, (unsigned)b->nguards);
+        char vmsg[256] = "";
+        if (_PyTraceIR_VerifyBlockStruct(b->ir, _PyTRACE_VERIFY_METHOD,
+                                         vmsg, sizeof(vmsg)) < 0) {
+            mj_verify_fail(m->code, "B%u: %s", bi, vmsg);
         }
 
+        uint32_t nins = b->ir->nins;
         for (uint16_t g = 0; g < b->nguards; g++) {
             int32_t tgt = b->guard_targets[g];
             MJ_VERIFY_CHECK(tgt >= 0 && (uint32_t)tgt < nb,
@@ -769,14 +632,18 @@ _PyMethodJit_Verify(const MJMethod *m)
                 MJ_VERIFY_CHECK(b->cond < nins,
                                 "B%u BRANCH cond=%%%u >= nins=%u",
                                 bi, (unsigned)b->cond, nins);
+                MJ_VERIFY_CHECK(mj_rep_accepts(_PyTRACE_REP_BOOL, b->ir->ins[b->cond].rep),
+                                "B%u BRANCH cond=%%%u has non-bool rep %u",
+                                bi, (unsigned)b->cond, (unsigned)b->ir->ins[b->cond].rep);
                 break;
-            case MJ_TERM_CASES:
+            case MJ_TERM_CASES: {
                 MJ_VERIFY_CHECK(b->ncases >= 1 && b->ncases <= MJ_MAX_CASES,
                                 "B%u CASES ncases=%u invalid", bi, (unsigned)b->ncases);
                 MJ_VERIFY_CHECK(b->call_op < _PyTRACE_OP_COUNT &&
                                 _PyTrace_Ops[b->call_op].lowering == _PyTRACE_LOWER_CALL,
                                 "B%u CASES call_op=%u is not LOWER_CALL",
                                 bi, (unsigned)b->call_op);
+                const _PyTraceOpInfo *cinfo = &_PyTrace_Ops[b->call_op];
                 MJ_VERIFY_CHECK(b->call_nargs <= _PyTRACE_MAX_ARGS + 1,
                                 "B%u CASES call_nargs=%u out of range",
                                 bi, (unsigned)b->call_nargs);
@@ -784,11 +651,18 @@ _PyMethodJit_Verify(const MJMethod *m)
                     MJ_VERIFY_CHECK(b->call_args[i] < nins,
                                     "B%u CASES call_args[%d]=%%%u >= nins=%u",
                                     bi, i, (unsigned)b->call_args[i], nins);
+                    uint8_t want = i < cinfo->nargs ? cinfo->args[i] : _PyTRACE_REP_PTR;
+                    uint8_t have = b->ir->ins[b->call_args[i]].rep;
+                    MJ_VERIFY_CHECK(mj_rep_accepts(want, have),
+                                    "B%u CASES %s arg[%d]=%%%u has rep %u, not %u",
+                                    bi, cinfo->name, i, (unsigned)b->call_args[i],
+                                    (unsigned)have, (unsigned)want);
                 }
                 MJ_VERIFY_CHECK(b->call_out_slot == _PyTRACE_NO_REF ||
-                                b->call_out_slot < nins,
-                                "B%u CASES call_out_slot=%%%u >= nins=%u",
-                                bi, (unsigned)b->call_out_slot, nins);
+                                (b->call_out_slot < nins &&
+                                 b->ir->ins[b->call_out_slot].rep == _PyTRACE_REP_PTR),
+                                "B%u CASES call_out_slot=%%%u invalid or non-PTR",
+                                bi, (unsigned)b->call_out_slot);
                 for (int ci = 0; ci < b->ncases; ci++) {
                     MJ_VERIFY_CHECK(b->payload_slot[ci] == -1 ||
                                     (b->payload_slot[ci] >= 0 &&
@@ -803,6 +677,7 @@ _PyMethodJit_Verify(const MJMethod *m)
                 }
                 nsucc = b->ncases;
                 break;
+            }
             case MJ_TERM_JUMP_WARM:
                 nsucc = 1;
                 MJ_VERIFY_CHECK(b->warm_word < m->nwords && b->warm_target < m->nwords,
@@ -820,6 +695,11 @@ _PyMethodJit_Verify(const MJMethod *m)
                 MJ_VERIFY_CHECK(b->helper_child < nins && b->helper_dst_off < nins &&
                                 b->helper_first < nins && b->helper_count < nins,
                                 "B%u TAKE_ARGS refs out of range (nins=%u)", bi, nins);
+                MJ_VERIFY_CHECK(b->ir->ins[b->helper_child].rep == _PyTRACE_REP_PTR &&
+                                mj_rep_accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_dst_off].rep) &&
+                                mj_rep_accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_first].rep) &&
+                                mj_rep_accepts(_PyTRACE_REP_I64, b->ir->ins[b->helper_count].rep),
+                                "B%u TAKE_ARGS operand rep mismatch", bi);
                 break;
             case MJ_TERM_SPEND_ARGS:
                 nsucc = 1;
@@ -840,9 +720,15 @@ _PyMethodJit_Verify(const MJMethod *m)
                 MJ_VERIFY_CHECK(b->disp_frame < nins,
                                 "B%u EXIT_DISPATCH disp_frame=%%%u >= nins=%u",
                                 bi, (unsigned)b->disp_frame, nins);
-                MJ_VERIFY_CHECK(b->disp_pc == _PyTRACE_NO_REF || b->disp_pc < nins,
-                                "B%u EXIT_DISPATCH disp_pc=%%%u >= nins=%u",
-                                bi, (unsigned)b->disp_pc, nins);
+                MJ_VERIFY_CHECK(b->ir->ins[b->disp_frame].rep == _PyTRACE_REP_PTR,
+                                "B%u EXIT_DISPATCH disp_frame=%%%u has rep %u, not PTR",
+                                bi, (unsigned)b->disp_frame,
+                                (unsigned)b->ir->ins[b->disp_frame].rep);
+                MJ_VERIFY_CHECK(b->disp_pc == _PyTRACE_NO_REF ||
+                                (b->disp_pc < nins &&
+                                 b->ir->ins[b->disp_pc].rep == _PyTRACE_REP_PTR),
+                                "B%u EXIT_DISPATCH disp_pc=%%%u invalid or non-PTR",
+                                bi, (unsigned)b->disp_pc);
                 break;
             case MJ_TERM_NONE:
                 Py_UNREACHABLE();
@@ -890,7 +776,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
     _PyTraceZone_Init(&m.zone);
 
     size_t frame_offset = 0;
-    if (build_cfg_skeleton(&m) < 0) {
+    if (_PyMethodPlan_Build(&m) < 0) {
         goto done;
     }
     if (alloc_osr_sites(&m) < 0) {

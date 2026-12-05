@@ -53,8 +53,9 @@ static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && _PyTRACE_TPL_NTEMPLATES <= 1 <<
 
 #define MAX_ROOTS 16
 /* A value of the template that is a recipe (fb.MakeRecipe): an index into
- * the word's recipes, which have no trace instruction */
-#define REF_RECIPE 0xFF00
+ * the word's recipes, which have no trace instruction.  Disjoint from
+ * [0, _PyTRACE_MAX_INS), VFRAME(...), and pass sentinels. */
+#define REF_RECIPE _PyTRACE_REF_RECIPE_BASE
 
 #define MAX_LEVELS (_PyTrace_MAX_DEPTH + 1)
 
@@ -68,12 +69,25 @@ typedef struct compiler compiler;
 /* The pointer of virtual level d (Python/trace_vframe.c), an inlined
  * callee that has no frame in memory: a marker that stands for it in the
  * frame model and the template's values, which no instruction takes */
-#define VFRAME(d) ((_PyTraceRef)(_PyTRACE_MAX_INS + 1 + (d)))
+#define VFRAME(d) ((_PyTraceRef)(_PyTRACE_REF_VFRAME_BASE + (d)))
+
+static_assert(REF_RECIPE >= _PyTRACE_MAX_INS,
+              "REF_RECIPE must not overlap IR instruction refs");
+static_assert(REF_RECIPE + MAX_RECIPES <= _PyTRACE_REF_VFRAME_BASE,
+              "REF_RECIPE range must not overlap VFRAME markers");
+static_assert(_PyTRACE_REF_VFRAME_BASE + MAX_LEVELS < _PyTRACE_RULE_RETRY,
+              "VFRAME markers must not overlap pass sentinels");
+
+static inline int
+is_recipe_ref(_PyTraceRef r)
+{
+    return r >= REF_RECIPE && r < REF_RECIPE + MAX_RECIPES;
+}
 
 static inline int
 is_vframe(_PyTraceRef r)
 {
-    return r > _PyTRACE_MAX_INS && r <= VFRAME(MAX_LEVELS);
+    return r >= _PyTRACE_REF_VFRAME_BASE && r <= VFRAME(MAX_LEVELS);
 }
 
 /* The word being expanded (trace_expand.c).  The frame model reads the
@@ -333,11 +347,13 @@ extern int _PyTraceExpand_OpArgs(compiler *c, const _PyTraceTplOp *op, _PyTraceR
                                  int64_t *imm);
 extern void _PyTraceExpand_Consume(compiler *c, const _PyTraceTplOp *op,
                                    const _PyTraceRef *args, int nargs);
+extern _PyTraceRef _PyTraceExpand_PromoteHomeOwner(compiler *c, int slot, _PyTraceRef r);
 
 /* Calls, continuations and row expansion (trace_expand_calls.c) */
 extern int _PyTraceExpand_SecondUnfollowed(compiler *c, int first, int n, int chosen);
 extern uint16_t _PyTraceExpand_ContSnapshot(compiler *c, int start, int block, int op, int ncase,
                                             _PyTraceRef payload);
+extern int _PyTraceExpand_GuardFinalizersEmpty(compiler *c, uint16_t snap);
 
 /* Span builders and residual-op expansion (trace_expand_spans.c) */
 extern int _PyTraceExpand_SpanBuild(compiler *c);

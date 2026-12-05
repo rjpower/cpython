@@ -20,6 +20,10 @@
 extern "C" {
 #endif
 
+/* _PyInterpreterFrame.flags bits */
+#define _PyFRAME_F_COLD      (1u << 0)
+#define _PyFRAME_F_OWNS_CODE (1u << 1)
+
 enum _frameowner {
     FRAME_OWNED_BY_THREAD = 0,
     FRAME_OWNED_BY_GENERATOR = 1,
@@ -64,12 +68,11 @@ struct _PyInterpreterFrame {
     /* Virtual empty **kwargs local, or IR_NO_DST when no binding is pending. */
     uint16_t pending_kwargs;
     char owner;
-    /* A thread frame's rare retirement: it has a frame object or owns its
-     * code.  The plain return tests this bit alone (_PyRop_FrameUnobserved) */
-    uint8_t cold:1;
-    /* A thread frame that counts f_executable: assigning __code__ to its
-     * function while it ran (func_set_code) */
-    uint8_t owns_code:1;
+    /* _PyFRAME_F_COLD: rare retirement (frame object or owns_code), tested
+     * alone on plain return (_PyRop_FrameUnobserved).
+     * _PyFRAME_F_OWNS_CODE: thread frame owns a reference to f_executable
+     * (set by func_set_code while running). */
+    uint8_t flags;
     /* Set when a write through the frame-locals proxy changes a home while
      * the frame waits on an operation (its old owner is parked on the frame
      * object).  The interpreter never reads it; compiled code that keeps
@@ -79,7 +82,7 @@ struct _PyInterpreterFrame {
      * visible to others. */
     uint8_t disturbed;
 #ifdef Py_DEBUG
-    uint8_t lltrace:5;
+    uint8_t lltrace;
 #endif
     /* Slot 0: co_nlocalsplus locals, cells and free variables, then
      * co_stacksize temporaries.  Every slot holds a value or NULL; a

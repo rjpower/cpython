@@ -160,27 +160,6 @@ mj_saved_registers(void)
 }
 
 static void
-record_cold_nodrain(_PyTraceCodegen *c, MJMethod *m, MJColdFlags *cf,
-                    int idx, uint8_t nodrain)
-{
-    if (idx >= cf->cap) {
-        int want = cf->cap ? cf->cap * 2 : 16;
-        while (want <= idx) {
-            want *= 2;
-        }
-        uint8_t *more = _PyTraceZone_Grow(&m->zone, cf->nodrain,
-                                          (size_t)cf->cap, (size_t)want);
-        if (more == NULL) {
-            _PyTraceCodegen_Error(c, "out of memory");
-            return;
-        }
-        cf->nodrain = more;
-        cf->cap = want;
-    }
-    cf->nodrain[idx] = nodrain;
-}
-
-static void
 record_exit_alias(_PyTraceCodegen *c, _PyTraceZone *zone, ExitAliases *ea,
                   int exit_idx, int label)
 {
@@ -230,7 +209,7 @@ emit_block(_PyTraceCodegen *c, MJMethod *m, const MJBlock *b,
            const BlockAlloc *ba, MJTrampolines *tramps,
            int32_t next_bid, int inline_hot_dispatch,
            uint32_t *body_gate_off, MJSiteEmit *site_emits,
-           MJColdFlags *cold_flags, ExitAliases *exit_aliases)
+           ExitAliases *exit_aliases)
 {
     _PyTraceCodegen_Bind(c, b->label);
     if (b->has_body_gate && b->py_word >= 0) {
@@ -256,18 +235,7 @@ emit_block(_PyTraceCodegen *c, MJMethod *m, const MJBlock *b,
                  ir->ins[k].op == _PyTRACE_OP_arith_EqDoubles)) {
                 c->fuse_want = k;
             }
-            if (_PyMethodTarget_TryEmitRefCloseNoDrain(c, k)) {
-                continue;
-            }
-            int prev_colds = c->ncolds;
             _PyTraceCodegen_Lower(c, (_PyTraceRef)k);
-            if (c->ncolds > prev_colds && !c->failed) {
-                uint8_t nodrain = (ir->ins[k].op == _PyTRACE_OP_own_Close &&
-                                   ir->ins[k].imm != 0) ? 1 : 0;
-                for (int ci = prev_colds; ci < c->ncolds; ci++) {
-                    record_cold_nodrain(c, m, cold_flags, ci, nodrain);
-                }
-            }
         }
     }
     if (c->failed) {
@@ -777,12 +745,11 @@ _PyMethodJit_EmitMethod(MJMethod *m)
     }
 
     /* 2. Hot blocks */
-    MJColdFlags cold_flags = {0};
     for (uint32_t oi = 0; oi < nhot && !c.failed; oi++) {
         uint32_t bi = order[oi];
         int32_t next_bid = (oi + 1 < nhot) ? (int32_t)order[oi + 1] : -1;
         emit_block(&c, m, &m->blocks[bi], &ballocs[bi], &tramps, next_bid,
-                   inline_hot_dispatch, body_gate_off, site_emits, &cold_flags,
+                   inline_hot_dispatch, body_gate_off, site_emits,
                    &exit_aliases);
     }
     uint32_t hot_bytes = c.len;
@@ -792,13 +759,13 @@ _PyMethodJit_EmitMethod(MJMethod *m)
         uint32_t bi = order[oi];
         int32_t next_bid = (oi + 1 < norder) ? (int32_t)order[oi + 1] : -1;
         emit_block(&c, m, &m->blocks[bi], &ballocs[bi], &tramps, next_bid,
-                   0, body_gate_off, site_emits, &cold_flags, &exit_aliases);
+                   0, body_gate_off, site_emits, &exit_aliases);
     }
 
     /* 4. Deferred cold closes */
     bind_block_codegen(&c, NULL, NULL, 1);
     if (!c.failed) {
-        _PyMethodTarget_EmitColdCloses(&c, &cold_flags);
+        _PyMethodTarget_EmitColdCloses(&c);
     }
 
     /* 5. Per-word cold divert stubs (for words owning an internal body_gate) */

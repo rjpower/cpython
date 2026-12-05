@@ -337,7 +337,7 @@ _PyTraceExpand_ArgRef(compiler *c, const _PyTraceTplArg *a, uint8_t rep)
             _PyTraceRef r = c->w.val[a->index];
             /* A virtual frame's marker is its pointer to the frame rules
              * (Python/trace_vframe.c), which no instruction takes */
-            if (r == _PyTRACE_NO_REF || (r >= REF_RECIPE && !is_vframe(r))) {
+            if (r == _PyTRACE_NO_REF || (r >= _PyTRACE_MAX_INS && !is_vframe(r))) {
                 (void)refuse(c, "value %u is not a trace value", a->index);
                 return _PyTRACE_NO_REF;
             }
@@ -431,8 +431,7 @@ new_slot(compiler *c, uint16_t size)
 static _PyTraceRef
 struct_arg(compiler *c, const _PyTraceTplArg *a, uint16_t size)
 {
-    if (a->kind != _PyTRACE_TPLARG_VALUE || c->w.val[a->index] == _PyTRACE_NO_REF ||
-        c->w.val[a->index] < REF_RECIPE) {
+    if (a->kind != _PyTRACE_TPLARG_VALUE || !is_recipe_ref(c->w.val[a->index])) {
         return _PyTraceExpand_ArgRef(c, a, _PyTRACE_REP_PTR);
     }
     const tpl_recipe *rec = &c->w.recipes[c->w.val[a->index] - REF_RECIPE];
@@ -842,8 +841,7 @@ take_edge(compiler *c, int edge, _PyTraceRef payload, int *block)
     for (int i = 0; i < e->nargs; i++) {
         int p = TPL_PARAM(c->w.tpl, b, npayload + i);
         const _PyTraceTplArg *a = TPL_EDGE_ARG(c->w.tpl, e, i);
-        if (a->kind == _PyTRACE_TPLARG_VALUE && c->w.val[a->index] >= REF_RECIPE &&
-            c->w.val[a->index] != _PyTRACE_NO_REF) {
+        if (a->kind == _PyTRACE_TPLARG_VALUE && is_recipe_ref(c->w.val[a->index])) {
             bound[i] = c->w.val[a->index];
             continue;
         }
@@ -1094,8 +1092,8 @@ publish_slot(compiler *c, int operand)
  * (push_plan, push_init, etc.), an untouched bound parameter or free-variable
  * slot was read by borrow; promote it via an owned load of Frame.slots[slot]
  * right before writing or clearing the slot. */
-static _PyTraceRef
-promote_home_owner(compiler *c, int slot, _PyTraceRef r)
+_PyTraceRef
+_PyTraceExpand_PromoteHomeOwner(compiler *c, int slot, _PyTraceRef r)
 {
     if (uncounted(c, r) || c->ir->ins[r].own == _PyTRACE_OWN_OWNED) {
         return r;
@@ -1286,7 +1284,7 @@ _PyTraceExpand_From(compiler *c, int block)
                     if (failed(c)) {
                         return -1;
                     }
-                    r = promote_home_owner(c, (int)c->w.opd[op->aux], r);
+                    r = _PyTraceExpand_PromoteHomeOwner(c, (int)c->w.opd[op->aux], r);
                     if (r == _PyTRACE_NO_REF) {
                         status = failed(c) ? -1
                                            : refuse(c, "a take of a home the trace does not own");
@@ -1354,7 +1352,7 @@ _PyTraceExpand_From(compiler *c, int block)
                     if (failed(c)) {
                         return -1;
                     }
-                    r = promote_home_owner(c, (int)c->w.opd[op->aux], r);
+                    r = _PyTraceExpand_PromoteHomeOwner(c, (int)c->w.opd[op->aux], r);
                     if (r == _PyTRACE_NO_REF) {
                         status = failed(c) ? -1
                                            : refuse(c, "a write of a home the trace does not own");

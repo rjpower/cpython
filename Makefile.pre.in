@@ -501,6 +501,7 @@ PYTHON_OBJS=	\
 		Python/jit_log.o \
 		Python/jit_memory.o \
 		Python/method_jit.o \
+		Python/method_plan.o \
 		Python/method_expand.o \
 		Python/method_inline.o \
 		Python/method_codegen.o \
@@ -3416,8 +3417,8 @@ Python/trace_state.o Python/trace_vframe.o: $(srcdir)/Python/generated_trace_tem
 	$(srcdir)/Python/trace_template.h $(srcdir)/Python/trace_build.h
 Python/trace_eval.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h
-Python/method_jit.o Python/method_expand.o Python/method_inline.o Python/method_codegen.o Python/method_x64.o: $(srcdir)/Python/method_jit_internal.h
-Python/method_expand.o Python/method_inline.o: $(srcdir)/Python/generated_trace_templates.h \
+Python/method_jit.o Python/method_plan.o Python/method_expand.o Python/method_inline.o Python/method_codegen.o Python/method_x64.o: $(srcdir)/Python/method_jit_internal.h
+Python/method_plan.o Python/method_expand.o Python/method_inline.o: $(srcdir)/Python/generated_trace_templates.h \
 	$(srcdir)/Python/trace_template.h
 Python/method_x64.o: $(srcdir)/Python/trace_x64_emit.h
 

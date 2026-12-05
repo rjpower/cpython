@@ -693,38 +693,58 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
     return verify(ir, &fs, msg, size);
 }
 
-static int
-verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
+int
+_PyTraceIR_VerifyBlockStruct(const _PyTraceIR *ir, unsigned flags,
+                             char *msg, size_t size)
 {
     if (ir->error) {
         return fail(msg, size, "the trace could not be built");
     }
-    int has_loop = 0;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        if (ir->ins[k].op == _PyTRACE_OP_trace_Loop) {
-            has_loop = 1;
-            break;
-        }
-    }
-    uint32_t loop = UINT32_MAX;
+    int is_linear = (flags & _PyTRACE_VERIFY_LINEAR) != 0;
+    int is_method = (flags & _PyTRACE_VERIFY_METHOD) != 0;
+    int is_kernel = (flags & _PyTRACE_VERIFY_KERNEL) != 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyTrace_Work.steps++;
         const _PyTraceIns *ins = &ir->ins[k];
         if (ins->op >= _PyTRACE_OP_COUNT) {
             return fail(msg, size, "%%%u: no op %u", k, ins->op);
         }
+        if ((uint32_t)ins->args + (uint32_t)ins->nargs > ir->noperands) {
+            return fail(msg, size, "%%%u: operand range out of bounds", k);
+        }
         const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
         /* The structure check reads every op alike, by operand position:
          * a view of an op whose operand count is wrong would assert */
         const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
-        if (info->test_only && !ir->kernel) {
-            return fail(msg, size, "%%%u: %s is test-only, an op of the kernel form", k, info->name);
+        if (info->test_only && !is_kernel) {
+            return fail(msg, size, "%%%u: %s is test-only, an op of the kernel form",
+                        k, info->name);
         }
-        if (ir->kernel && (ins->op == _PyTRACE_OP_trace_Thread ||
-                           ins->op == _PyTRACE_OP_trace_Frame ||
-                           ins->op == _PyTRACE_OP_trace_PollGuard)) {
+        if (is_kernel && (ins->op == _PyTRACE_OP_trace_Thread ||
+                          ins->op == _PyTRACE_OP_trace_Frame ||
+                          ins->op == _PyTRACE_OP_trace_PollGuard)) {
             return fail(msg, size, "%%%u: %s needs a frame, which a kernel has not", k,
                         info->name);
+        }
+        if (is_method) {
+            switch (ins->op) {
+                case _PyTRACE_OP_trace_Loop:
+                case _PyTRACE_OP_trace_Phi:
+                case _PyTRACE_OP_trace_Link:
+                case _PyTRACE_OP_trace_Flush:
+                case _PyTRACE_OP_trace_Exit:
+                case _PyTRACE_OP_trace_PollGuard:
+                case _PyTRACE_OP_trace_Arg:
+                case _PyTRACE_OP_trace_Result:
+                case _PyTRACE_OP_trace_Return:
+                    return fail(msg, size, "%%%u: %s is not allowed in a method-JIT block",
+                                k, info->name);
+                default:
+                    break;
+            }
+            if (info->lowering == _PyTRACE_LOWER_NONE) {
+                return fail(msg, size, "%%%u: %s has no machine/call lowering", k, info->name);
+            }
         }
         int field_op = ins->op == _PyTRACE_OP_obj_LoadField ||
                        ins->op == _PyTRACE_OP_obj_StoreField ||
@@ -744,13 +764,9 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
         }
         for (int i = 0; i < ins->nargs; i++) {
             /* A phi's backedge value is defined later in the loop */
-            int backedge = ins->op == _PyTRACE_OP_trace_Phi && i == 1;
+            int backedge = is_linear && ins->op == _PyTRACE_OP_trace_Phi && i == 1;
             if (backedge ? args[i] >= ir->nins : args[i] >= k) {
                 return fail(msg, size, "%%%u: operand %d is not defined before it", k, i);
-            }
-            if (fs->retired[args[i]]) {
-                return fail(msg, size, "%%%u: operand %d of %s is the frame %%%u, which %%%u "
-                            "retired", k, i, info->name, args[i], fs->retired[args[i]] - 1);
             }
             uint8_t want = !indexed || i == 0 ? info->args[i]
                            : i == 1 ? _PyTRACE_REP_SIZE : info->args[i - 1];
@@ -763,16 +779,9 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
                             k, i, info->name, have, want);
             }
         }
-        if (ins->keeper != _PyTRACE_NO_REF) {
-            if (ins->keeper >= k) {
-                return fail(msg, size, "%%%u: keeper %%%u is not defined before it",
-                            k, (unsigned)ins->keeper);
-            }
-            if (fs->retired[ins->keeper]) {
-                return fail(msg, size, "%%%u: keeper of %s is the frame %%%u, which %%%u "
-                            "retired", k, info->name, ins->keeper,
-                            fs->retired[ins->keeper] - 1);
-            }
+        if (ins->keeper != _PyTRACE_NO_REF && ins->keeper >= k) {
+            return fail(msg, size, "%%%u: keeper %%%u is not defined before it",
+                        k, (unsigned)ins->keeper);
         }
         if (info->ncases > 1 && (_PyTraceIR_Case(ins) < 0 ||
                                  _PyTraceIR_Case(ins) >= info->ncases)) {
@@ -781,9 +790,15 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
         }
         /* Its rep is the one its op declares (a constant and a kernel's
          * argument state their own; a phi's is checked against its
-         * operands above) */
+         * operands above; in method-JIT blocks, raw slot/offset loads through
+         * InlineValues.values[const] may carry any concrete scalar rep). */
+        int method_raw_load = is_method &&
+            ins->op == _PyTRACE_OP_obj_LoadField &&
+            ins->field == _PyTRACE_FIELD_InlineValues_values &&
+            ins->imm >= 0 &&
+            ins->rep != _PyTRACE_REP_NONE && ins->rep != _PyTRACE_REP_ANY;
         if (ins->op != _PyTRACE_OP_trace_Const && ins->op != _PyTRACE_OP_trace_Arg &&
-            ins->op != _PyTRACE_OP_trace_Phi &&
+            ins->op != _PyTRACE_OP_trace_Phi && !method_raw_load &&
             !rep_accepts(_PyTraceIR_DeclaredRep(ir, ins, args), ins->rep)) {
             return fail(msg, size, "%%%u: %s has rep %u, not its declared %u", k, info->name,
                         ins->rep, _PyTraceIR_DeclaredRep(ir, ins, args));
@@ -799,6 +814,43 @@ verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
                      ins->op == _PyTRACE_OP_trace_Link || info->ncases > 1;
         if (guards && ins->snap == _PyTRACE_NO_SNAP) {
             return fail(msg, size, "%%%u: %s needs a snapshot", k, info->name);
+        }
+        if (!is_method && ins->snap != _PyTRACE_NO_SNAP && ins->snap >= ir->nsnaps) {
+            return fail(msg, size, "%%%u: no snapshot %u", k, ins->snap);
+        }
+    }
+    return 0;
+}
+
+static int
+verify(const _PyTraceIR *ir, flush_state *fs, char *msg, size_t size)
+{
+    unsigned vflags = _PyTRACE_VERIFY_LINEAR | (ir->kernel ? _PyTRACE_VERIFY_KERNEL : 0);
+    if (_PyTraceIR_VerifyBlockStruct(ir, vflags, msg, size) < 0) {
+        return -1;
+    }
+    int has_loop = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        if (ir->ins[k].op == _PyTRACE_OP_trace_Loop) {
+            has_loop = 1;
+            break;
+        }
+    }
+    uint32_t loop = UINT32_MAX;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyTraceIns *ins = &ir->ins[k];
+        const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+        const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
+        for (int i = 0; i < ins->nargs; i++) {
+            if (fs->retired[args[i]]) {
+                return fail(msg, size, "%%%u: operand %d of %s is the frame %%%u, which %%%u "
+                            "retired", k, i, info->name, args[i], fs->retired[args[i]] - 1);
+            }
+        }
+        if (ins->keeper != _PyTRACE_NO_REF && fs->retired[ins->keeper]) {
+            return fail(msg, size, "%%%u: keeper of %s is the frame %%%u, which %%%u "
+                        "retired", k, info->name, ins->keeper,
+                        fs->retired[ins->keeper] - 1);
         }
         if (ins->op == _PyTRACE_OP_obj_LoadField) {
             int field = _PyTraceV_obj_LoadField_of(ir, k).field;
@@ -1206,18 +1258,6 @@ check_snapshot(pass_check *pc, uint32_t k)
  * through phis: for those before the loop and those in it, the first write
  * after the load that may reach it.  Each instruction is summarized once
  * for the whole trace. */
-/* An elided guard only re-reads loads reachable through pure ops,
- * obj.LoadField, and own.Dup; it stops at phis and effectful calls
- * (e.g. call.PushInit) whose results are already fixed SSA values. */
-static inline int
-elided_walk_stop(const _PyTraceIns *ins)
-{
-    return ins->op == _PyTRACE_OP_trace_Phi ||
-           (ins->op != _PyTRACE_OP_obj_LoadField &&
-            ins->op != _PyTRACE_OP_own_Dup &&
-            !_PyTrace_Ops[ins->op].pure);
-}
-
 static int
 summarize(pass_check *pc, _PyTraceRef cond)
 {
@@ -1232,7 +1272,7 @@ summarize(pass_check *pc, _PyTraceRef cond)
     while (n > 0) {
         _PyTraceRef x = pc->work[n - 1];
         const _PyTraceIns *ins = &ir->ins[x];
-        int stop = elided_walk_stop(ins);
+        int stop = _PyTraceIR_ElidedWalkStop(ins);
         const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);
         _PyTrace_Work.steps++;
         if (pc->summarized[x] == 0) {
@@ -1313,7 +1353,7 @@ elided_reads(pass_check *pc, _PyTraceRef cond, uint32_t k)
                             _PyTrace_Fields[a.field].name, w);
             }
         }
-        if (elided_walk_stop(ins)) {
+        if (_PyTraceIR_ElidedWalkStop(ins)) {
             continue;
         }
         const _PyTraceRef *args = _PyTraceIR_Operands(ir, ins);

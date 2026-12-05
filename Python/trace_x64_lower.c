@@ -716,7 +716,7 @@ lower_ref_inc(_PyTraceCodegen *c, int dst, _PyTraceRef v)
 }
 
 static void
-lower_ref_dec(_PyTraceCodegen *c, _PyTraceRef v, int exit)
+lower_ref_dec(_PyTraceCodegen *c, _PyTraceRef v, int exit, uint8_t nodrain)
 {
     _PyTraceCallLayout layout;
     if (exit < 0) {
@@ -728,10 +728,13 @@ lower_ref_dec(_PyTraceCodegen *c, _PyTraceRef v, int exit)
                                     _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE)},
             value_arg(c->loc[v]),
         };
-        (void)_PyTraceCodegen_Call(c, (const void *)_PyMethodJit_RefCloseAndDrain,
-                                   &TRACE_REF_CLOSE_SIG, args, NULL, &layout);
+        const void *helper = nodrain
+            ? (const void *)_PyMethodJit_RefCloseNoDrain
+            : (const void *)_PyMethodJit_RefCloseAndDrain;
+        (void)_PyTraceCodegen_Call(c, helper, &TRACE_REF_CLOSE_SIG, args, NULL, &layout);
         return;
     }
+    (void)nodrain;
     _PyTraceCallArg arg = value_arg(c->loc[v]);
     if (_PyTraceCodegen_Call(c, (const void *)_PyTrace_RefClose, &REF_CLOSE_SIG, &arg, NULL,
                              &layout) < 0) {
@@ -817,7 +820,7 @@ lower_ref_inc(_PyTraceCodegen *c, int dst, _PyTraceRef v)
 }
 
 static void
-lower_ref_dec(_PyTraceCodegen *c, _PyTraceRef v, int exit)
+lower_ref_dec(_PyTraceCodegen *c, _PyTraceRef v, int exit, uint8_t nodrain)
 {
     int r = use_gpr(c, v, R10);
     int done = _PyTraceCodegen_NewLabel(c);
@@ -830,7 +833,7 @@ lower_ref_dec(_PyTraceCodegen *c, _PyTraceRef v, int exit)
     _PyTraceCodegen_Bind(c, done);
     if (_PyTraceCodegen_Grow(c, (void **)&c->colds, &c->colds_cap, c->ncolds,
                              sizeof(_PyTraceColdClose)) == 0) {
-        c->colds[c->ncolds++] = (_PyTraceColdClose){cold, done, (uint8_t)r, exit};
+        c->colds[c->ncolds++] = (_PyTraceColdClose){cold, done, (uint8_t)r, exit, nodrain};
     }
 }
 #endif
@@ -892,7 +895,8 @@ lower_close(_PyTraceCodegen *c, const _PyTraceIns *ins, _PyTraceRef v)
             return;
         }
     }
-    lower_ref_dec(c, v, e);
+    uint8_t nodrain = (c->method_jit && ins->imm == _PyTRACE_CLOSE_NODRAIN) ? 1 : 0;
+    lower_ref_dec(c, v, e, nodrain);
 }
 
 /* The zero path of a close, out of line */

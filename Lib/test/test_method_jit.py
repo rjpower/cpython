@@ -1,0 +1,413 @@
+"""Tests for the M8 direct-lowering SSA method JIT (PYTHON_JIT_TIER=method)."""
+
+import gc
+import subprocess
+import sys
+import textwrap
+import unittest
+from test.support import script_helper
+
+try:
+    import _testinternalcapi
+except ImportError:
+    _testinternalcapi = None
+
+AVAILABLE = sys._jit.is_available() and _testinternalcapi is not None
+
+
+def run_m8(code, *, jit="always", tier="method", trace="off", extra_args=()):
+    env = {"PYTHON_JIT": jit, "PYTHON_JIT_TIER": tier, "PYTHON_TRACE": trace,
+           "__isolated": False}
+    res = script_helper.assert_python_ok(*extra_args, "-c", textwrap.dedent(code), **env)
+    return res.out.decode().strip()
+
+
+@unittest.skipUnless(AVAILABLE, "the JIT is not available")
+class TestMethodJitTierSelection(unittest.TestCase):
+
+    def test_cli_and_env_tier_selection(self):
+        probe = "import sys; print(sys._jit.is_enabled())"
+        for args, env in [
+            (["-X", "jit=always", "-X", "jit_tier=method"], {"__isolated": False}),
+            (["-X", "jit=always", "-X", "jit_tier=cnp"], {"__isolated": False}),
+            ([], {"PYTHON_JIT": "always", "PYTHON_JIT_TIER": "method", "__isolated": False}),
+            ([], {"PYTHON_JIT": "always", "PYTHON_JIT_TIER": "cnp", "__isolated": False}),
+        ]:
+            res = script_helper.assert_python_ok(*args, "-c", probe, **env)
+            self.assertEqual(res.out.decode().strip(), "True")
+
+    def test_invalid_tier_rejected(self):
+        proc = subprocess.run(
+            [sys.executable, "-X", "jit_tier=bogus", "-c", "pass"],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+
+
+@unittest.skipUnless(AVAILABLE, "the JIT is not available")
+class TestMethodJitExecution(unittest.TestCase):
+
+    def test_arithmetic_overflow_and_errors(self):
+        out = run_m8("""
+            def int_ops(a, b):
+                return (a + b, a - b, a * b, a // b, a % b, -a, a << 2, a >> 1)
+
+            def float_ops(a, b):
+                return (a + b, a - b, a * b, a / b)
+
+            def overflow_add():
+                x = 1
+                for _ in range(128):
+                    x += x
+                return x
+
+            def overflow_sub_neg():
+                lo = -(1 << 50)
+                return (lo - 1, -lo, (1 << 50) * (1 << 50))
+
+            for _ in range(5):
+                assert int_ops(17, 5) == (22, 12, 85, 3, 2, -17, 68, 8)
+                assert float_ops(6.0, 2.0) == (8.0, 4.0, 12.0, 3.0)
+                assert overflow_add() == 1 << 128
+                assert overflow_sub_neg() == (-(1 << 50) - 1, 1 << 50, 1 << 100)
+
+            nan = float("nan")
+            nan_res = float_ops(nan, 1.0)
+            assert all(v != v for v in nan_res)
+
+            try:
+                int_ops(1, 0)
+                assert False
+            except ZeroDivisionError:
+                pass
+
+            try:
+                float_ops(1.0, 0.0)
+                assert False
+            except ZeroDivisionError:
+                pass
+
+            def bad_shift(a, b):
+                return a << b
+            for _ in range(5):
+                assert bad_shift(1, 3) == 8
+            try:
+                bad_shift(1, -1)
+                assert False
+            except ValueError:
+                pass
+
+            print("OK")
+        """)
+        self.assertEqual(out, "OK")
+
+    def test_branches_loops_and_containers(self):
+        out = run_m8("""
+            def classify(n):
+                lo = mid = hi = 0
+                i = 0
+                while i < n:
+                    if i < 5:
+                        lo += 1
+                    elif i < 15:
+                        mid += 1
+                    else:
+                        hi += 1
+                    i += 1
+                return lo, mid, hi
+
+            def container_ops(seq):
+                d = {"a": 1, "b": 2}
+                lst = [x * 2 for x in seq]
+                lst[0] = 99
+                a, b, c = (lst[0], lst[1], d["b"])
+                d["c"] = a + b + c
+                return lst, d, (a, b, c)
+
+            for _ in range(5):
+                assert classify(25) == (5, 10, 10)
+                lst, d, tup = container_ops([10, 20, 30])
+                assert lst == [99, 40, 60]
+                assert d == {"a": 1, "b": 2, "c": 141}
+                assert tup == (99, 40, 2)
+            print("OK")
+        """)
+        self.assertEqual(out, "OK")
+
+    def test_guard_misses_deopt_and_polymorphism(self):
+        out = run_m8("""
+            G = 10
+
+            class CustomAdd:
+                def __init__(self, v):
+                    self.v = v
+                def __add__(self, other):
+                    return self.v + other
+
+            def add_any(x, y):
+                return x + y + G
+
+            # Warm as int, then deopt to float, str/custom, and mutate global
+            for _ in range(10):
+                assert add_any(2, 3) == 15
+            for _ in range(10):
+                assert add_any(2.5, 1.5) == 14.0
+            G = 100
+            assert add_any(1, 2) == 103
+            assert add_any(CustomAdd(5), 7) == 112
+
+            # Shape change and polymorphic attribute/method access
+            class A:
+                def __init__(self, x):
+                    self.x = x
+                def val(self):
+                    return self.x * 2
+
+            class B:
+                def __init__(self, x):
+                    self.pad = 0
+                    self.x = x
+                def val(self):
+                    return self.x * 3
+
+            def read_and_call(objs):
+                total = 0
+                for o in objs:
+                    total += o.x + o.val()
+                return total
+
+            as_only = [A(i) for i in range(10)]
+            for _ in range(5):
+                assert read_and_call(as_only) == 135
+
+            mixed = [A(i) if i % 2 == 0 else B(i) for i in range(10)]
+            for _ in range(5):
+                assert read_and_call(mixed) == sum(
+                    i * 3 if i % 2 == 0 else i * 4 for i in range(10)
+                )
+
+            # Mutate shape dynamically (delete and re-add attribute)
+            a = A(7)
+            assert read_and_call([a]) == 21
+            a.extra = 99
+            del a.x
+            try:
+                read_and_call([a])
+                assert False
+            except AttributeError:
+                pass
+            a.x = 11
+            assert read_and_call([a]) == 33
+
+            # Delete global -> NameError
+            del G
+            try:
+                add_any(1, 2)
+                assert False
+            except NameError:
+                pass
+
+            print("OK")
+        """)
+        self.assertEqual(out, "OK")
+
+    def test_exceptions_tracebacks_and_lasti(self):
+        script = """
+            import traceback
+
+            def inner(mode):
+                if mode == "div":
+                    return 1 // 0
+                if mode == "key":
+                    return {}["missing"]
+                if mode == "idx":
+                    return [1, 2][5]
+                if mode == "attr":
+                    return (1).nonexistent
+                if mode == "name":
+                    return no_such_global_xyz
+                return 42
+
+            def middle(mode):
+                cleaned = False
+                try:
+                    return inner(mode)
+                except KeyError:
+                    return "caught-key"
+                finally:
+                    cleaned = True
+
+            def capture(mode):
+                try:
+                    return ("ok", middle(mode))
+                except Exception as exc:
+                    tb = exc.__traceback__
+                    frames = []
+                    while tb is not None:
+                        frames.append((tb.tb_frame.f_code.co_name,
+                                       tb.tb_lineno, tb.tb_lasti))
+                        tb = tb.tb_next
+                    return (type(exc).__name__, frames)
+
+            for _ in range(5):
+                assert capture("ok") == ("ok", 42)
+                assert capture("key") == ("ok", "caught-key")
+
+            results = [capture(m) for m in ("div", "idx", "attr", "name")]
+            print(repr(results))
+        """
+        ref = run_m8(script, jit="off", tier="cnp")
+        got = run_m8(script, jit="always", tier="method")
+        self.assertEqual(got, ref)
+
+    def test_refcount_and_gc_balance(self):
+        out = run_m8("""
+            import gc, weakref
+
+            destroyed = 0
+
+            class Tracked:
+                def __init__(self, v):
+                    self.v = v
+                def __del__(self):
+                    global destroyed
+                    destroyed += 1
+
+            def work(n, fail_at=-1):
+                acc = Tracked(0)
+                for i in range(n):
+                    tmp = Tracked(i)
+                    if i == fail_at:
+                        raise RuntimeError("boom")
+                    acc = Tracked(acc.v + tmp.v)
+                return acc.v
+
+            for _ in range(10):
+                assert work(20) == 190
+            for _ in range(10):
+                try:
+                    work(20, fail_at=7)
+                    assert False
+                except RuntimeError:
+                    pass
+
+            # Also exercise weakrefs across guard misses
+            refs = []
+            def make_and_drop(x):
+                obj = Tracked(x)
+                refs.append(weakref.ref(obj))
+                return obj.v + x
+
+            for _ in range(5):
+                assert make_and_drop(5) == 10
+            assert make_and_drop(2.5) == 5.0
+
+            gc.collect()
+            alive = sum(1 for r in refs if r() is not None)
+            assert alive == 0, f"leaked {alive} Tracked objects"
+            # 10*(1+20*2) + 10*(1+7*2+1) + 6 = 410 + 160 + 6 = 576
+            assert destroyed == 576, f"destroyed={destroyed}"
+            print("OK")
+        """)
+        self.assertEqual(out, "OK")
+
+    def test_deep_recursion(self):
+        out = run_m8("""
+            import sys
+
+            def recurse(n):
+                if n <= 0:
+                    return 0
+                return 1 + recurse(n - 1)
+
+            old = sys.getrecursionlimit()
+            sys.setrecursionlimit(2500)
+            try:
+                assert recurse(1500) == 1500
+                try:
+                    recurse(3000)
+                    assert False
+                except RecursionError:
+                    pass
+            finally:
+                sys.setrecursionlimit(old)
+            print("OK")
+        """)
+        self.assertEqual(out, "OK")
+
+    def test_osr_into_loop_trace(self):
+        out = run_m8("""
+            import _testinternalcapi as t
+
+            def hot_loop(n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += i
+                    i += 1
+                return s
+
+            for _ in range(20):
+                assert hot_loop(500) == 124750
+
+            unit = t.jit_unit(hot_loop.__code__)
+            assert unit is not None and unit["published"]
+            entries = t.trace_entries(hot_loop.__code__)
+            assert len(entries) == 1, entries
+            word, state, aborts, threshold, linked, has_trace, count = entries[0]
+            assert state == 2 and linked and has_trace, entries
+            exits = sum(t.trace_installed_exits(hot_loop.__code__, word) or [0])
+            assert exits >= 1, exits
+            print("OK")
+        """, jit="on", tier="method", trace="on")
+        self.assertEqual(out, "OK")
+
+    def test_code_density_and_eh_frame(self):
+        probe = """
+            import _testinternalcapi as t
+
+            def loop_sum(n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += i
+                    i += 1
+                return s
+
+            def fib(n):
+                if n < 2:
+                    return n
+                return fib(n - 1) + fib(n - 2)
+
+            class Pt:
+                def __init__(self, x, y):
+                    self.x = x
+                    self.y = y
+                def dist2(self):
+                    return self.x * self.x + self.y * self.y
+
+            for _ in range(5):
+                assert loop_sum(50) == 1225
+                assert fib(12) == 144
+                p = Pt(3, 4)
+                assert p.dist2() == 25
+
+            out = {}
+            for fn in (loop_sum, fib, Pt.dist2):
+                u = t.jit_unit(fn.__code__)
+                assert u is not None and len(u["eh_frame"]) > 0
+                out[fn.__name__] = (u["nwords"], u["hot_bytes"], u["cold_bytes"])
+            print(repr(out))
+        """
+        cnp = eval(run_m8(probe, jit="always", tier="cnp", trace="off"))
+        m8 = eval(run_m8(probe, jit="always", tier="method", trace="off"))
+        for name in ("loop_sum", "fib", "dist2"):
+            cnp_nw, cnp_hot, _ = cnp[name]
+            m8_nw, m8_hot, _ = m8[name]
+            self.assertEqual(cnp_nw, m8_nw)
+            self.assertLess(m8_hot, cnp_hot,
+                            f"{name}: M8 hot_bytes ({m8_hot}) not smaller than cnp ({cnp_hot})")
+
+
+if __name__ == "__main__":
+    unittest.main()

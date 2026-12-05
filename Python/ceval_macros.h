@@ -933,6 +933,18 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
             } \
         } \
     } while (0)
+#define IR_JIT_WARM_AT(THIS, NEXT) \
+    do { \
+        _PyCodeExec *ir_wexec = _PyFrame_Exec(frame); \
+        _PyJitUnit *ir_wunit = ir_wexec->jit_unit; \
+        if (ir_wunit != NULL && ir_wunit->invalid == 0 && \
+            ir_wunit->tier == _PyJIT_TIER_METHOD && \
+            ir_wexec->jit_entries != NULL && !IR_JIT_TRACED() && \
+            ir_wunit->arms[(THIS) - frame->ir_words] == ROP_HANDLER_Jump_Warm) { \
+            IR_JIT_ENTER(ir_wunit->entries, (THIS)); \
+        } \
+        IR_JIT_EVENT_AT((NEXT)); \
+    } while (0)
 #define IR_JIT_SWITCH() \
     do { \
         const void *const *ir_entries = _PyFrame_JitEntries(frame); \
@@ -944,6 +956,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 #else
 #define IR_JIT_EVENT() ((void)0)
 #define IR_JIT_EVENT_AT(NEXT) ((void)(NEXT))
+#define IR_JIT_WARM_AT(THIS, NEXT) ((void)(THIS), (void)(NEXT))
 #define IR_JIT_SWITCH() ((void)0)
 #endif
 
@@ -984,7 +997,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 #define ROP_JIT_WARM(TARGET) \
     do { \
         _PyInstr *rop_target = (TARGET); \
-        IR_JIT_EVENT_AT(rop_target); \
+        IR_JIT_WARM_AT(this_instr, rop_target); \
         IR_BRANCH(rop_target); \
     } while (0)
 

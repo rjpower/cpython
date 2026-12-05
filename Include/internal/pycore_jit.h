@@ -176,6 +176,10 @@ typedef struct _PyJitUnit {
     /* A recompile replaced it: it waits on the dead list until no frame
      * of its code runs (Python/jit.c, may_run()) */
     uint8_t superseded;
+    /* _PyJitTier (_PyJIT_TIER_BASELINE or _PyJIT_TIER_METHOD) */
+    uint8_t tier;
+    /* Private M8 method-JIT metadata (Python/method_jit.c), or NULL */
+    void *method_meta;
     struct _PyJitUnit *older;       // the next unit on the dead list
 } _PyJitUnit;
 

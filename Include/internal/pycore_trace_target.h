@@ -291,7 +291,11 @@ typedef struct {
      * leaving its result in CPU flags for _PyTraceTarget_BranchCond(). */
     uint8_t has_facts;
     uint8_t linear_fuse;
+    uint8_t method_jit;
     _PyTraceRef fuse_want;
+    /* Method-JIT cross-block template value array offset from rsp (adjusted by
+     * -offsetof(PyDictValues, values) for InlineValues.values indexing) */
+    uint32_t tpl_off;
     _PyCompiledTrace *trace;
     /* The rest of the trace's block, for the exits' arrays, and the exits
      * it has room for */

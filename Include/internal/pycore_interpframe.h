@@ -810,39 +810,6 @@ _PyFrame_ClearSlots(_PyInterpreterFrame *frame, int n)
     Py_CLEAR(frame->f_locals);
 }
 
-/* Release the fixed slots (nfixed) of an unlinked frame whose scratch is
- * vacant and which no frame object sees.  The discard slot is the last fixed
- * slot, so no slot above it can own a value: the clear takes the layout from
- * the code's constant block and tests no upper range.  Unlike
- * _PyFrame_ClearSlots(), nothing can look at the frame while its owners
- * close, since a release runs no Python (the finalizer queue,
- * pycore_finalizer_queue.h): they close in any order, here from the bottom. */
-static inline void
-_PyFrame_ClearFixedSlots(_PyInterpreterFrame *frame)
-{
-    PyValue *locals = frame->slots;
-    const _PyCodeExec *exec = _PyFrame_Exec(frame);
-#ifdef Py_DEBUG
-    _PyValue_CheckFrameExtent(frame, (int)exec->nfixed);
-#endif
-    PyValue *consts = locals + exec->const_first;
-    int nconst = exec->nconst;
-    PyValue *discard = consts + nconst;
-    assert(discard + 1 == locals + exec->nfixed);
-    for (PyValue *p = locals; p < consts; p++) {
-        PyValue_XCLOSE(*p);
-        *p = PyValue_NULL;
-    }
-    PyValue_XCLOSE(*discard);
-    *discard = PyValue_NULL;
-#ifndef NDEBUG
-    if (nconst) {
-        _PyFrame_ZeroConstSlots(consts, nconst);
-    }
-#endif
-    Py_CLEAR(frame->f_locals);
-}
-
 /* Retire the owners of an unlinked frame as upstream's
  * _PyFrame_ClearExceptCode() does: detach the frame object, then NULL and
  * close each of the first extent slots from the top, then close the locals
@@ -898,53 +865,36 @@ _PyThreadState_HasStackSpace(PyThreadState *tstate, int size)
         (tstate->datastack_top != NULL && tstate->datastack_limit != NULL)
     );
     // A thread without a stack has top == limit == NULL: no room, by one test.
-    // Strict '<' keeps at least one word past slots[nslots-1], so even a
-    // 0-slot frame keeps its full sizeof(_PyInterpreterFrame) inside the chunk
-    // and maintains datastack_top < datastack_limit.
+    // Strict '<' preserves datastack_top < datastack_limit even for a 0-slot
+    // frame (keeping its full sizeof(_PyInterpreterFrame) inside the chunk).
     return (size_t)size * sizeof(PyObject *) <
         (uintptr_t)tstate->datastack_limit - (uintptr_t)tstate->datastack_top;
 }
 
-PyAPI_FUNC(void) _Py_COLD_FUNCTION _PyFrame_ZeroSlotsMore(PyValue *slots, int nslots);
+/* Zero slots[first..nslots-1] of a newly pushed frame.  Because frames share a
+ * single-ended stack, a popped child's header words may sit where the next
+ * frame's slots[] land; zeroing on push guarantees every slot that the caller
+ * does not immediately overwrite starts NULL without tracking an initialized
+ * high-water mark or touching datastack_chunk. */
+static inline Py_ALWAYS_INLINE void
+_PyFrame_ZeroSlotsFrom(PyValue *slots, int first, int nslots)
+{
+    assert(first >= 0 && first <= nslots);
+    for (int i = first; i < nslots; i++) {
+        slots[i] = PyValue_NULL;
+#if defined(__GNUC__) || defined(__clang__)
+        /* Prevent GCC/Clang from turning the loop into a call to memset()
+         * inside preserve_none tail-call handlers and JIT stencils. */
+        __asm__ volatile("" : "+m"(slots[i]));
+#endif
+    }
+}
 
-/* Zero nslots words of a newly pushed frame's slots[], two slots (16 bytes) at
- * a time on the fast path.  Strict '<' in _PyThreadState_HasStackSpace keeps at
- * least one spare word after slots[nslots - 1], so writing pairs for odd nslots
- * stays strictly inside the chunk.  Because frames share a single-ended stack,
- * a popped child's header words may sit where the next frame's slots[] land;
- * zeroing on push guarantees every new slot starts NULL without tracking an
- * initialized high-water mark or touching datastack_chunk. */
+/* Zero all nslots words of a newly pushed frame's slots[]. */
 static inline Py_ALWAYS_INLINE void
 _PyFrame_ZeroSlots(PyValue *slots, int nslots)
 {
-    if (Py_UNLIKELY(nslots > 16)) {
-        _PyFrame_ZeroSlotsMore(slots, nslots);
-        return;
-    }
-    if (nslots > 0) {
-        memset(slots, 0, 2 * sizeof(PyValue));
-        if (nslots > 2) {
-            memset(slots + 2, 0, 2 * sizeof(PyValue));
-            if (nslots > 4) {
-                memset(slots + 4, 0, 2 * sizeof(PyValue));
-                if (nslots > 6) {
-                    memset(slots + 6, 0, 2 * sizeof(PyValue));
-                    if (nslots > 8) {
-                        memset(slots + 8, 0, 2 * sizeof(PyValue));
-                        if (nslots > 10) {
-                            memset(slots + 10, 0, 2 * sizeof(PyValue));
-                            if (nslots > 12) {
-                                memset(slots + 12, 0, 2 * sizeof(PyValue));
-                                if (nslots > 14) {
-                                    memset(slots + 14, 0, 2 * sizeof(PyValue));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    _PyFrame_ZeroSlotsFrom(slots, 0, nslots);
 }
 
 /* Whether the current datastack chunk has room for a frame with nslots slots
@@ -957,16 +907,26 @@ _PyThreadState_HasFrameSpace(PyThreadState *tstate, int nslots)
 }
 
 /* Push a contiguous [header | slots[0..nslots-1]] frame onto the thread's
- * frame stack and zero its slots.  Must be guarded by
- * _PyThreadState_HasFrameSpace(tstate, nslots). */
+ * frame stack and zero slots[first..nslots-1].  The caller must immediately
+ * write every slot in [0, first) before any possible error, GC, or exit.
+ * Must be guarded by _PyThreadState_HasFrameSpace(tstate, nslots). */
 static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
-_PyThreadState_PushFrameUnchecked(PyThreadState *tstate, int nslots)
+_PyThreadState_PushFrameUncheckedFrom(PyThreadState *tstate, int nslots, int first)
 {
     _PyInterpreterFrame *frame = (_PyInterpreterFrame *)tstate->datastack_top;
     tstate->datastack_top = _PyDataStack_Address(frame->slots + nslots);
     assert(tstate->datastack_top < tstate->datastack_limit);
-    _PyFrame_ZeroSlots(frame->slots, nslots);
+    _PyFrame_ZeroSlotsFrom(frame->slots, first, nslots);
     return frame;
+}
+
+/* Push a contiguous [header | slots[0..nslots-1]] frame onto the thread's
+ * frame stack and zero all its slots.  Must be guarded by
+ * _PyThreadState_HasFrameSpace(tstate, nslots). */
+static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
+_PyThreadState_PushFrameUnchecked(PyThreadState *tstate, int nslots)
+{
+    return _PyThreadState_PushFrameUncheckedFrom(tstate, nslots, 0);
 }
 
 /* Push a frame of size words, a header and size - FRAME_SPECIALS_SIZE
@@ -1004,6 +964,30 @@ _PyThreadState_PopFrame(PyThreadState *tstate, _PyInterpreterFrame *frame)
     tstate->datastack_top = (PyObject **)frame;
 }
 
+/* Pushes a frame without checking for space, at the top of the value stack,
+ * zeroing slots[first..nslots-1].  The caller must immediately write every
+ * slot in [0, first) before any possible error, GC, or exit.
+ * Must be guarded by _PyThreadState_HasStackSpace() / _PyThreadState_HasFrameSpace().
+ * Consumes reference to func. */
+static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
+_PyFrame_PushUncheckedFrom(PyThreadState *tstate, PyValue func,
+                           _PyInterpreterFrame *previous, int first)
+{
+    CALL_STAT_INC(frames_pushed);
+    /* The callers' guards have shown that func is a function. */
+    PyFunctionObject *func_obj =
+        (PyFunctionObject *)_PyValue_AsKnownObjectBorrowPointer(func);
+    PyCodeObject *code = (PyCodeObject *)func_obj->func_code;
+    _PyInterpreterFrame *new_frame = _PyThreadState_PushFrameUncheckedFrom(
+        tstate, _PyFrame_NumSlotsForCodeObject(code), first);
+    const _PyCodeExec *exec =
+        (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
+    assert(exec != NULL);
+    assert(previous != NULL);
+    _PyFrame_InitPushed(new_frame, previous, func, exec);
+    return new_frame;
+}
+
 /* Pushes a frame without checking for space, at the top of the value stack:
  * the child of a call never shares the slots of its caller.  The frame is
  * unstarted (_PyFrame_InitPushed).
@@ -1012,19 +996,7 @@ _PyThreadState_PopFrame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
 _PyFrame_PushUnchecked(PyThreadState *tstate, PyValue func, _PyInterpreterFrame *previous)
 {
-    CALL_STAT_INC(frames_pushed);
-    /* The callers' guards have shown that func is a function. */
-    PyFunctionObject *func_obj =
-        (PyFunctionObject *)_PyValue_AsKnownObjectBorrowPointer(func);
-    PyCodeObject *code = (PyCodeObject *)func_obj->func_code;
-    _PyInterpreterFrame *new_frame = _PyThreadState_PushFrameUnchecked(
-        tstate, _PyFrame_NumSlotsForCodeObject(code));
-    const _PyCodeExec *exec =
-        (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
-    assert(exec != NULL);
-    assert(previous != NULL);
-    _PyFrame_InitPushed(new_frame, previous, func, exec);
-    return new_frame;
+    return _PyFrame_PushUncheckedFrom(tstate, func, previous, 0);
 }
 
 /* The header of a frame at its Start word that follows from its code: the

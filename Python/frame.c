@@ -1,8 +1,8 @@
 #define _PY_INTERPRETER
 
 #include "Python.h"
-#include "pycore_ceval.h"         // _PyEval_InvalidateSourceErrors()
 #include "pycore_frame.h"         // _PyFrame_New_NoTrack()
+#include "pycore_gc.h"            // _PyGC_VisitFrameStack()
 #include "pycore_interpframe.h"   // _PyFrame_GetCode()
 #include "pycore_genobject.h"     // _PyGen_GetGeneratorFromFrame()
 #include "pycore_pyerrors.h"      // _PyErr_ClearExcState()
@@ -22,13 +22,6 @@ _PyFrame_ZeroConstSlotsMore(PyValue *dst, int n)
 {
     size_t count = (size_t)(n + (n & 1)) - IR_CONST_IMAGE_MAX;
     memset(dst + IR_CONST_IMAGE_MAX, 0, count * sizeof(PyValue));
-}
-
-void
-_PyFrame_ZeroSlotsMore(PyValue *slots, int nslots)
-{
-    assert(nslots > 16);
-    memset(slots, 0, (size_t)nslots * sizeof(PyValue));
 }
 
 void

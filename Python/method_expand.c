@@ -332,6 +332,13 @@ typedef struct {
     int nitems_old;
 
     uint16_t next_slot;
+
+    /* Defer fb.RecordCallTarget past fb.Tick so a due tick that exits to
+     * _PyEval_JitInterpret / _PyEval_JitMiss does not double-count the call. */
+    uint8_t defer_record_call;
+    uint8_t pending_record_call;
+    int16_t record_fn_slot;
+    int16_t record_fb_slot;
 } WordCtx;
 
 static int16_t
@@ -1569,6 +1576,29 @@ wc_analyze_template(WordCtx *wc)
     }
 
     /* 7. Pre-allocate M8Blocks for reachable non-inlined non-trivial blocks */
+    int has_record_call = 0, has_fb_tick = 0;
+    for (int bi = 0; bi < t->nblocks; bi++) {
+        if (!wc->tb_reach[bi] || wc->tb_pure_miss[bi]) {
+            continue;
+        }
+        const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+        for (int i = 0; i < b->nops; i++) {
+            const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+            if (op->code == _PyTRACE_TPL_OP &&
+                op->op == _PyTRACE_OP_fb_RecordCallTarget) {
+                has_record_call = 1;
+            }
+            else if (op->code == _PyTRACE_TPL_CASES &&
+                     op->op == _PyTRACE_OP_fb_Tick) {
+                has_fb_tick = 1;
+            }
+        }
+    }
+    wc->defer_record_call = (uint8_t)(has_record_call && has_fb_tick);
+    wc->pending_record_call = 0;
+    wc->record_fn_slot = -1;
+    wc->record_fb_slot = -1;
+
     wc->tb_block[0] = wc->entry_bid;
     for (int bi = 1; bi < t->nblocks; bi++) {
         if (!wc->tb_reach[bi] || wc->tb_pure_miss[bi] || wc->tb_inline[bi]) {
@@ -1746,6 +1776,17 @@ wc_expand_op(WordCtx *wc, BlockEmit *be, const _PyTraceTplOp *op)
     int n = wc_op_args(wc, be, op, args, &imm, &out_slot);
     if (n < 0) {
         return -1;
+    }
+
+    if (op->op == _PyTRACE_OP_fb_RecordCallTarget && wc->defer_record_call && n == 2) {
+        int16_t s_fn = alloc_tpl_slot(wc);
+        int16_t s_fb = alloc_tpl_slot(wc);
+        be_store_tpl(be, (uint16_t)s_fn, args[0]);
+        be_store_tpl(be, (uint16_t)s_fb, args[1]);
+        wc->pending_record_call = 1;
+        wc->record_fn_slot = s_fn;
+        wc->record_fb_slot = s_fb;
+        return wc->m->failed ? -1 : 0;
     }
 
     /* Fold constant int51 / small-int arithmetic directly into a trace.Const */
@@ -2086,6 +2127,31 @@ wc_expand_cases(WordCtx *wc, BlockEmit *be, const _PyTraceTplOp *op,
         if (succ[ci] < 0) {
             return -1;
         }
+    }
+    if (op->op == _PyTRACE_OP_fb_Tick && wc->pending_record_call) {
+        wc->pending_record_call = 0;
+        int32_t rec_bid = _PyMethodJit_NewBlock(wc->m, -1, be_block(be)->is_cold);
+        if (rec_bid < 0) {
+            return -1;
+        }
+        BlockEmit rec_be;
+        be_init(&rec_be, wc->m, rec_bid, wc->w, be->frame_retired);
+        _PyTraceRef r_fn = be_load_tpl(&rec_be, (uint16_t)wc->record_fn_slot, _PyTRACE_REP_WORD);
+        _PyTraceRef r_fb = be_load_tpl(&rec_be, (uint16_t)wc->record_fb_slot, _PyTRACE_REP_PTR);
+        _PyTraceRef r_args[2] = {r_fn, r_fb};
+        _PyTraceIns r_ins = {
+            .op = _PyTRACE_OP_fb_RecordCallTarget,
+            .rep = _PyTRACE_REP_NONE,
+            .nargs = 2,
+            .own = _PyTRACE_OWN_NONE,
+            .keeper = _PyTRACE_NO_REF,
+            .snap = _PyTRACE_NO_SNAP,
+        };
+        (void)be_emit(&rec_be, &r_ins, r_args);
+        M8Block *rb = be_block(&rec_be);
+        rb->term = M8_TERM_JUMP;
+        rb->succ[0] = succ[0];
+        succ[0] = rec_bid;
     }
     M8Block *b = be_block(be);
     b->term = M8_TERM_CASES;
@@ -2531,6 +2597,7 @@ expand_template_word_as(M8Method *m, uint32_t w, int handler, int32_t entry_bid,
             return -1;
         }
     }
+    assert(!wc.pending_record_call);
     return 0;
 }
 

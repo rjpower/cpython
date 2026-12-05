@@ -21,6 +21,10 @@ extern "C" {
 
 #ifdef _PY_JIT_SUPPORTED
 
+/* Read -X method_dump / PYTHON_METHOD_DUMP and PYTHON_METHOD_FILTER into
+ * cached process-local config (zero overhead when disabled). */
+extern PyStatus _PyMethodJit_InitConfig(const PyConfig *config);
+
 /* Compile exec (the executing copy of code) into unit.  Populates unit->code,
  * unit->entries, unit->arms, unit->sites/nsites, unit->hot_bytes/cold_bytes,
  * and unit->method_meta.  Returns the .eh_frame offset in unit->code (> 0)

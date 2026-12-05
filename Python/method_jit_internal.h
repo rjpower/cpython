@@ -136,6 +136,10 @@ typedef struct {
     /* Total Jump.Warm sites */
     uint32_t nsites;
 
+    /* Populated by method_codegen.c for observability dumps */
+    uint8_t *reachable;
+    uint32_t frame_size;
+
     int failed;
 } M8Method;
 
@@ -145,6 +149,9 @@ extern int _PyMethodJit_AddGuard(M8Method *m, M8Block *b, int32_t target_block);
 extern int32_t _PyMethodJit_GetMissBlock(M8Method *m, uint32_t w);
 extern int32_t _PyMethodJit_GetInterpretBlock(M8Method *m, uint32_t w);
 extern int _PyMethodJit_StaticTarget(const _PyIRWord *words, uint32_t i);
+#ifndef NDEBUG
+extern void _PyMethodJit_Verify(const M8Method *m);
+#endif
 
 /* Stage 1 (method_expand.c): inspect lowerability & expand words into CFG */
 extern int _PyMethodJit_CanLowerWord(const M8Method *m, uint32_t w);

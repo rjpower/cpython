@@ -489,5 +489,106 @@ class TestMethodJitExecution(unittest.TestCase):
         self.assertEqual(out, "OK")
 
 
+@unittest.skipUnless(AVAILABLE, "the JIT is not available")
+class TestMethodJitObservability(unittest.TestCase):
+
+    def _run_dump(self, code, *, extra_args=(), env_extra=None):
+        env = {"PYTHON_JIT": "always", "PYTHON_JIT_TIER": "method",
+               "PYTHON_TRACE": "off", "__isolated": False}
+        if env_extra:
+            env.update(env_extra)
+        return script_helper.assert_python_ok(
+            *extra_args, "-c", textwrap.dedent(code), **env
+        )
+
+    def test_method_dump_summary_and_filter(self):
+        script = """
+            def m8_obs_target(n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += i
+                    i += 1
+                return s
+
+            def m8_obs_other(x):
+                return x + 1
+
+            assert m8_obs_target(10) == 45
+            assert m8_obs_other(5) == 6
+        """
+        for args, env_extra in [
+            (["-X", "method_dump=summary"], {"PYTHON_METHOD_FILTER": "m8_obs_target"}),
+            ([], {"PYTHON_METHOD_DUMP": "summary", "PYTHON_METHOD_FILTER": "m8_obs_target"}),
+            (["-X", "method_dump=summary", "-X", "method_filter=m8_obs_target"], {}),
+        ]:
+            res = self._run_dump(script, extra_args=args, env_extra=env_extra)
+            err = res.err.decode()
+            self.assertIn("[m8] m8_obs_target ", err)
+            self.assertIn("words=", err)
+            self.assertIn("lowered=", err)
+            self.assertIn("blocks=", err)
+            self.assertIn("hot=", err)
+            self.assertIn("cold=", err)
+            self.assertIn("miss_copies=", err)
+            self.assertIn("sites=1", err)
+            self.assertNotIn("[m8] m8_obs_other ", err)
+            self.assertNotIn("  B0 ", err)
+
+    def test_method_dump_cfg_ir_all(self):
+        script = """
+            def m8_dump_loop(n):
+                s = 0
+                i = 0
+                while i < n:
+                    s += i
+                    i += 1
+                return s
+
+            assert m8_dump_loop(10) == 45
+        """
+        res_cfg = self._run_dump(
+            script, extra_args=["-X", "method_dump=cfg"],
+            env_extra={"PYTHON_METHOD_FILTER": "m8_dump_loop"},
+        )
+        err_cfg = res_cfg.err.decode()
+        self.assertIn("[m8] m8_dump_loop ", err_cfg)
+        self.assertIn("  B0 [hot]", err_cfg)
+        self.assertIn("jump_warm(", err_cfg)
+        self.assertNotIn("    %0 = ", err_cfg)
+        self.assertNotIn("code=[", err_cfg)
+
+        res_ir = self._run_dump(
+            script, extra_args=["-X", "method_dump=ir"],
+            env_extra={"PYTHON_METHOD_FILTER": "m8_dump_loop"},
+        )
+        err_ir = res_ir.err.decode()
+        self.assertIn("  B0 [hot]", err_ir)
+        self.assertIn("    %0 = ", err_ir)
+        self.assertNotIn("code=[", err_ir)
+
+        res_all = self._run_dump(
+            script, extra_args=["-X", "method_dump=all"],
+            env_extra={"PYTHON_METHOD_FILTER": "m8_dump_loop"},
+        )
+        err_all = res_all.err.decode()
+        self.assertIn("  code=[", err_all)
+        self.assertIn("frame_size=", err_all)
+        self.assertIn("max_tpl_slots=", err_all)
+        self.assertIn("  B0 [hot]", err_all)
+        self.assertIn("    %0 = ", err_all)
+
+    def test_invalid_method_dump_rejected(self):
+        proc = subprocess.run(
+            [sys.executable, "-X", "method_dump=bogus", "-c", "pass"],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        res = script_helper.assert_python_failure(
+            "-c", "pass", PYTHON_METHOD_DUMP="bogus", __isolated=False,
+        )
+        self.assertIn(b"PYTHON_METHOD_DUMP", res.err)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -339,6 +339,8 @@ dead_push(_PyTraceManager *mgr, _PyTrace *trace)
 
 /* The copy's backedge jump */
 
+static const uint8_t GATE_NOP5[5] = {0x0F, 0x1F, 0x44, 0x00, 0x00};
+
 static void
 write_jump(uint8_t *jump, int32_t rel)
 {
@@ -358,6 +360,21 @@ link_trace(_PyTraceEntry *entry)
         Py_FatalError("trace manager: a trace is out of reach of its backedge copy");
     }
     write_jump(jump, (int32_t)rel);
+    if (entry->site.gate != NULL) {
+        assert(entry->site.trampoline != NULL);
+        uint8_t *gate = entry->site.gate;
+        int64_t grel = (int64_t)((uintptr_t)entry->site.trampoline - (uintptr_t)(gate + 5));
+        if (grel != (int32_t)grel) {
+            Py_FatalError("trace manager: M8 OSR trampoline out of reach");
+        }
+        uint8_t jmp[5];
+        int32_t grel32 = (int32_t)grel;
+        jmp[0] = 0xE9;
+        memcpy(jmp + 1, &grel32, sizeof(grel32));
+        if (_PyJitMemory_Patch(gate, jmp, sizeof(jmp)) < 0) {
+            Py_FatalError("trace manager: M8 OSR gate cannot be patched");
+        }
+    }
     entry->linked = 1;
 }
 
@@ -365,6 +382,11 @@ static void
 unlink_jump(_PyTraceEntry *entry)
 {
     if (entry->linked) {
+        if (entry->site.gate != NULL) {
+            if (_PyJitMemory_Patch(entry->site.gate, GATE_NOP5, sizeof(GATE_NOP5)) < 0) {
+                Py_FatalError("trace manager: M8 OSR gate cannot be restored");
+            }
+        }
         write_jump(entry->site.jump, entry->plain_rel);
         entry->linked = 0;
     }
@@ -636,6 +658,8 @@ _PyTrace_UnitSuperseded(PyInterpreterState *interp, _PyCodeExec *exec)
         assert(e->exec == exec);
         e->site.slot = NULL;
         e->site.jump = NULL;
+        e->site.gate = NULL;
+        e->site.trampoline = NULL;
         e->linked = 0;
     }
 }

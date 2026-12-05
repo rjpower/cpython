@@ -122,6 +122,10 @@ struct _ceval_state {
        under a mode other than off holds the JIT's forms of RESUME and
        JUMP_BACKWARD (Python/ir_assemble.c). */
     int jit;
+    /* -X jit_tier, PYTHON_JIT_TIER: baseline tier (_PyJIT_TIER_BASELINE for
+       copy-and-patch, _PyJIT_TIER_METHOD for the M8 direct-lowering method
+       JIT; Include/internal/pycore_ir.h). */
+    int jit_tier;
     /* Warm-up events before a code object compiles: 1 under always,
        _PyJIT_WARMUP under on; _testinternalcapi.set_jit_warmup() sets it
        for measurement.  Once the copies' bytes (jit_hot_bytes and

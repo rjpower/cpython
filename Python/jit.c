@@ -14,6 +14,7 @@
 #include "pycore_ir.h"
 #include "pycore_jit.h"
 #include "pycore_jit_unwind.h"
+#include "pycore_method_jit.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Resume_Warm
 #include "pycore_trace.h"           // _PyTrace_UnitPublished()
@@ -35,6 +36,18 @@ mode_named(const char *value)
     }
     if (strcmp(value, "always") == 0) {
         return _PyJIT_ALWAYS;
+    }
+    return -1;
+}
+
+static int
+tier_named(const char *value)
+{
+    if (strcmp(value, "cnp") == 0) {
+        return _PyJIT_TIER_BASELINE;
+    }
+    if (strcmp(value, "method") == 0) {
+        return _PyJIT_TIER_METHOD;
     }
     return -1;
 }
@@ -92,6 +105,31 @@ _PyJit_InitInterpreter(PyInterpreterState *interp)
         mode = _PyJIT_OFF;
     }
     interp->ceval.jit = mode;
+    int tier = _PyJIT_TIER_BASELINE;
+    const wchar_t *tier_opt = _Py_get_xoption(&config->xoptions, L"jit_tier");
+    if (tier_opt != NULL) {
+        const wchar_t *sep = wcschr(tier_opt, L'=');
+        char tval[16] = "";
+        if (sep != NULL && wcslen(sep + 1) < sizeof(tval)) {
+            for (size_t i = 0; sep[1 + i] != L'\0'; i++) {
+                tval[i] = sep[1 + i] < 128 ? (char)sep[1 + i] : '?';
+            }
+        }
+        tier = tier_named(tval);
+        if (tier < 0) {
+            return _PyStatus_ERR("-X jit_tier: expected cnp or method");
+        }
+    }
+    else {
+        const char *tenv = _Py_GetEnv(config->use_environment, "PYTHON_JIT_TIER");
+        if (tenv != NULL) {
+            tier = tier_named(tenv);
+            if (tier < 0) {
+                return _PyStatus_ERR("PYTHON_JIT_TIER: expected cnp or method");
+            }
+        }
+    }
+    interp->ceval.jit_tier = tier;
     interp->ceval.jit_warmup = mode == _PyJIT_ALWAYS ? 1 : _PyJIT_WARMUP;
     interp->ceval.jit_max_deopts = mode == _PyJIT_ALWAYS
         ? _PyJIT_MAX_COMPILES : _PyJIT_MAX_DEOPTS_ON;
@@ -390,10 +428,10 @@ static inline void
 assert_compiled_sync(const _PyCodeExec *exec)
 {
     if (exec->jit_entries != NULL && exec->jit_unit != NULL && exec->jit_unit->nwords > 0) {
-        assert(exec->compiled_tier == _PyJIT_TIER_BASELINE);
+        assert(exec->compiled_tier == exec->jit_unit->tier);
         assert(_PyCodeExec_CompiledEntry(exec) == exec->jit_entries[0]);
     }
-    else if (exec->compiled_tier != _PyJIT_TIER_METHOD) {
+    else {
         assert(exec->compiled_tier == _PyJIT_TIER_NONE);
         assert(_PyCodeExec_CompiledEntry(exec) == NULL);
     }
@@ -415,7 +453,7 @@ publish(_PyCodeExec *exec, _PyJitUnit *unit)
     }
     exec->jit_entries = unit->entries;
     if (unit->nwords > 0) {
-        _PyCodeExec_SetCompiled(exec, _PyJIT_TIER_BASELINE, unit->entries[0]);
+        _PyCodeExec_SetCompiled(exec, (_PyJitTier)unit->tier, unit->entries[0]);
     }
     else {
         _PyCodeExec_ClearCompiled(exec);
@@ -486,6 +524,10 @@ jumps_to(const void *start, const void *target)
 static void
 divert_copy(_PyJitUnit *unit, uint32_t i)
 {
+    if (unit->tier == _PyJIT_TIER_METHOD) {
+        _PyMethodJit_DivertWord(unit, i);
+        return;
+    }
     uint8_t *start = (uint8_t *)unit->entries[i];
     assert(start >= unit->code.start && start < unit->code.start + unit->code.size);
     assert(memcmp(start, ENDBR64, sizeof(ENDBR64)) == 0);
@@ -937,6 +979,9 @@ free_unit(PyInterpreterState *interp, _PyJitUnit *unit)
         /* The slab goes with the interpreter's manager */
         PyMem_RawFree(unit->sites);
     }
+    if (unit->tier == _PyJIT_TIER_METHOD) {
+        _PyMethodJit_FreeUnit(unit);
+    }
     PyMem_RawFree(unit->arms);
     PyMem_RawFree(unit);
 }
@@ -964,23 +1009,29 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     if (interp->ceval.jit_dead != NULL) {
         reclaim(interp, evaluating);
     }
-    if (_PyJitSupport_Init() < 0) {
+    int use_method = interp->ceval.jit_tier == _PyJIT_TIER_METHOD;
+    if (!use_method && _PyJitSupport_Init() < 0) {
         /* No code memory, or the support image does not reach: no unit
          * will compile */
+        never_again(exec);
+        return NULL;
+    }
+    if (use_method && _PyJitMemory_Init() < 0) {
         never_again(exec);
         return NULL;
     }
     const _PyIRWord *words = exec->words;
     uint32_t nwords = exec->nwords;
     _PyJitUnit *unit = PyMem_RawCalloc(1, sizeof(_PyJitUnit));
-    word_copy *copies = PyMem_RawCalloc(nwords, sizeof(word_copy));
+    word_copy *copies = use_method ? NULL : PyMem_RawCalloc(nwords, sizeof(word_copy));
     uint16_t *arms = PyMem_RawCalloc(nwords, sizeof(uint16_t));
-    if (unit == NULL || copies == NULL || arms == NULL) {
+    if (unit == NULL || (!use_method && copies == NULL) || arms == NULL) {
         PyMem_RawFree(unit);
         PyMem_RawFree(copies);
         PyMem_RawFree(arms);
         return NULL;
     }
+    unit->tier = (uint8_t)(use_method ? _PyJIT_TIER_METHOD : _PyJIT_TIER_BASELINE);
     unit->arms = arms;
     unit->nwords = nwords;
     unit->words = words;
@@ -992,11 +1043,19 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     unit->warm_heads = rewrite_heads(exec, ROP_HANDLER_Resume_Warm,
                                      ROP_HANDLER_Resume_Poll) > 0;
     /* always, a test mode, compiles every word */
-    _PyJitCompiler c = {.code = code, .exec = exec,
-                        .stubs = interp->ceval.jit == _PyJIT_ON,
-                        .words = words, .nwords = nwords, .copies = copies};
-    size_t frame_offset = emit_unit(&c, unit);
-    PyMem_RawFree(copies);
+    size_t frame_offset = 0;
+    uint64_t via_plt = 0;
+    if (use_method) {
+        frame_offset = _PyMethodJit_Compile(code, exec, unit);
+    }
+    else {
+        _PyJitCompiler c = {.code = code, .exec = exec,
+                            .stubs = interp->ceval.jit == _PyJIT_ON,
+                            .words = words, .nwords = nwords, .copies = copies};
+        frame_offset = emit_unit(&c, unit);
+        via_plt = c.via_plt;
+        PyMem_RawFree(copies);
+    }
     exec->jit_compiles++;
     interp->ceval.jit_compiled_codes += exec->jit_compiles == 1;
     interp->ceval.jit_compiles++;
@@ -1012,6 +1071,9 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
             publish(exec, live);
         }
         release_sites(interp, unit);
+        if (unit->tier == _PyJIT_TIER_METHOD) {
+            _PyMethodJit_FreeUnit(unit);
+        }
         PyMem_RawFree(unit->arms);
         PyMem_RawFree(unit);
         return NULL;
@@ -1026,7 +1088,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
         interp->ceval.jit_warmup = Py_MAX(interp->ceval.jit_warmup,
                                           interp->ceval.jit_warmup_over);
     }
-    interp->ceval.jit_plt_holes += c.via_plt;
+    interp->ceval.jit_plt_holes += via_plt;
     _PyJitUnit *old = exec->jit_unit;
     exec->jit_unit = unit;
     publish(exec, unit);
@@ -1040,12 +1102,14 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
         _PyTrace_UnitBound(interp, exec);
     }
     /* The unit's name for gdb and for the perf map */
-    char name[512] = "py::jit";
+    const char *prefix = use_method ? "py::m8" : "py::jit";
+    char name[512];
+    PyOS_snprintf(name, sizeof(name), "%s", prefix);
     PyObject *exc = PyErr_GetRaisedException();
     const char *qualname = PyUnicode_AsUTF8(code->co_qualname);
     const char *filename = PyUnicode_AsUTF8(code->co_filename);
     if (qualname != NULL && filename != NULL) {
-        PyOS_snprintf(name, sizeof(name), "py::jit:%s:%s", qualname, filename);
+        PyOS_snprintf(name, sizeof(name), "%s:%s:%s", prefix, qualname, filename);
     }
     PyErr_Clear();
     PyErr_SetRaisedException(exc);
@@ -1147,6 +1211,7 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
      * a stale unit is retired, so that the code runs in the evaluator
      * rather than through its diverted copies */
     if (tstate->interp->ceval.jit == _PyJIT_ON &&
+        tstate->interp->ceval.jit_tier != _PyJIT_TIER_METHOD &&
         loop_run_bytes(code, exec) > _PyJIT_MAX_RUN_BYTES) {
         if (unit != NULL) {
             _PyJit_Retire(exec);
@@ -1258,6 +1323,10 @@ may_run(PyInterpreterState *interp, const _PyJitUnit *unit,
 static void
 divert_all(_PyJitUnit *unit)
 {
+    if (unit->tier == _PyJIT_TIER_METHOD) {
+        _PyMethodJit_DivertAll(unit);
+        return;
+    }
     if (_PyJitMemory_Unseal(&unit->code) < 0) {
         Py_FatalError("baseline JIT: a superseded unit cannot be diverted");
     }

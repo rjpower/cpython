@@ -9,6 +9,7 @@
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK
 #include "pycore_interpframe.h"
 #include "pycore_jit_memory.h"
+#include "pycore_method_jit.h"
 #include "pycore_pythonrun.h"       // _PyOS_STACK_MARGIN_BYTES
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_trace.h"
@@ -27,11 +28,15 @@
 /* The signatures of the count helpers the lowerings call (pycore_trace.h) */
 /* int _PyTrace_Dealloc(PyObject *op) */
 static const _PyTraceCSig DEALLOC_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR}};
+/* void _PyMethodJit_DeallocAndDrain(PyThreadState *tstate, PyObject *op) */
+static const _PyTraceCSig M8_DEALLOC_SIG = {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}};
 #ifdef Py_REF_DEBUG
 /* uint64_t _PyTrace_RefDup(uint64_t word) */
 static const _PyTraceCSig REF_DUP_SIG = {1, 1, {_PyTRACE_CS_INT(8, 0)}, {_PyTRACE_CS_INT(8, 0)}};
 /* int _PyTrace_RefClose(uint64_t word) */
 static const _PyTraceCSig REF_CLOSE_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_INT(8, 0)}};
+/* void _PyMethodJit_RefCloseAndDrain(PyThreadState *tstate, uint64_t word) */
+static const _PyTraceCSig M8_REF_CLOSE_SIG = {2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}};
 #endif
 
 /* ---- Shared lowering helpers ------------------------------------------- */
@@ -399,6 +404,30 @@ lower_close(_PyTraceCodegen *c, const _PyTraceIns *ins, _PyTraceRef v)
     if (uncounted(c, v)) {
         return;
     }
+    if (c->method_jit) {
+#ifdef Py_REF_DEBUG
+        _PyTraceCallArg args[2] = {
+            {_PyTRACE_SRC_STACK, {0}, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE)},
+            value_arg(c->loc[v]),
+        };
+        _PyTraceCallLayout layout;
+        (void)_PyTraceCodegen_Call(c, (const void *)_PyMethodJit_RefCloseAndDrain,
+                                   &M8_REF_CLOSE_SIG, args, NULL, &layout);
+#else
+        int r = use_gpr(c, v, R10);
+        int done = _PyTraceCodegen_NewLabel(c);
+        int cold = _PyTraceCodegen_NewLabel(c);
+        skip_uncounted(c, count_test_of(c, v), r, done);
+        count_op(c, 1, r);
+        jcc(c, CC_E, cold);
+        _PyTraceCodegen_Bind(c, done);
+        if (_PyTraceCodegen_Grow(c, (void **)&c->colds, &c->colds_cap, c->ncolds,
+                                 sizeof(_PyTraceColdClose)) == 0) {
+            c->colds[c->ncolds++] = (_PyTraceColdClose){cold, done, (uint8_t)r, -1};
+        }
+#endif
+        return;
+    }
     int e = _PyTraceCodegen_NewExit(c, ins->snap);
     if (c->failed) {
         return;
@@ -433,6 +462,20 @@ _PyTraceTarget_ColdClose(_PyTraceCodegen *c, const _PyTraceColdClose *cc)
 {
     _PyTraceCodegen_Bind(c, cc->label);
     save_caller_saved(c, 0);
+    if (cc->exit < 0) {
+        _PyTraceCallArg args[2] = {
+            {_PyTRACE_SRC_STACK, {0}, _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE)},
+            value_arg(gpr_loc(cc->reg)),
+        };
+        _PyTraceCallLayout layout;
+        if (_PyTraceCodegen_Call(c, (const void *)_PyMethodJit_DeallocAndDrain,
+                                 &M8_DEALLOC_SIG, args, NULL, &layout) < 0) {
+            return;
+        }
+        save_caller_saved(c, 1);
+        jmp(c, cc->back);
+        return;
+    }
     /* The object is in its register, or in r10 when it is spilled */
     _PyTraceCallArg arg = value_arg(gpr_loc(cc->reg));
     _PyTraceCallLayout layout;
@@ -528,6 +571,14 @@ static void
 lower_slot(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 {
     int64_t size = _PyTraceV_trace_Slot_in(c->ir, ins).size;
+    if (c->method_jit && size == 0) {
+        int dst = def_reg(c, k);
+        int32_t base = (int32_t)c->tpl_off -
+            (int32_t)_PyTrace_Fields[_PyTRACE_FIELD_InlineValues_values].offset;
+        lea(c, dst, RSP, NO_INDEX, 1, base);
+        def_done(c, k, dst);
+        return;
+    }
     int32_t at = (int32_t)(c->slots_off + c->slot_next);
     c->slot_next += (uint32_t)_Py_SIZE_ROUND_UP(size, 16);
     assert(c->slot_next <= c->slots_size);
@@ -1290,8 +1341,18 @@ lower_trace(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
         case _PyTRACE_OP_trace_Phi:
             return;
         case _PyTRACE_OP_frame_MarkDeparture:
-            /* IR_MARK_DEPARTURE() marks a baseline stencil's departure; a
-             * trace leaves only by its exits, so it is nothing here */
+            /* IR_MARK_DEPARTURE() marks a baseline/method unit's departure; a
+             * trace leaves only by its exits, so it is nothing there */
+            if (c->method_jit) {
+                load(c, R11, RSP, NO_INDEX, 1,
+                     _PyTraceCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8, 0);
+                /* mov byte [r11 + offsetof(_PyThreadStateImpl, jit_departing)], 1 */
+                rex(c, 0, 0, 0, R11, 0);
+                _PyTraceCodegen_Byte(c, 0xC6);
+                mem(c, 0, R11, NO_INDEX, 1,
+                    (int32_t)offsetof(_PyThreadStateImpl, jit_departing));
+                _PyTraceCodegen_Byte(c, 1);
+            }
             return;
         case _PyTRACE_OP_trace_Guard: {
             int e = _PyTraceCodegen_NewExit(c, ins->snap);

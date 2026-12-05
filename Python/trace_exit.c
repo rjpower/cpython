@@ -439,6 +439,8 @@ static struct {
     _PyCompiledTrace *trace;
     uint8_t *at;                    // the patched bytes of the copy
     uint8_t saved[JMP_SIZE];
+    uint8_t *gate;                  // M8 OSR gate (NULL for copy-and-patch)
+    uint8_t saved_gate[JMP_SIZE];
     int entered;
 } armed;
 
@@ -447,6 +449,10 @@ Py_IR_TAIL_CC PyValue _PyTrace_TestEnter(Py_IR_TAIL_PARAMS);
 Py_IR_TAIL_CC PyValue
 _PyTrace_TestEnter(Py_IR_TAIL_PARAMS)
 {
+    if (armed.gate != NULL &&
+        _PyJitMemory_Patch(armed.gate, armed.saved_gate, JMP_SIZE) < 0) {
+        Py_FatalError("trace test entry: the M8 gate cannot be restored");
+    }
     if (_PyJitMemory_Patch(armed.at, armed.saved, JMP_SIZE) < 0) {
         Py_FatalError("trace test entry: the copy cannot be restored");
     }
@@ -466,6 +472,22 @@ _PyTrace_TestArm(_PyCompiledTrace *trace, _PyJitUnit *unit, uint32_t jump)
         return -1;
     }
     uint8_t *at = (uint8_t *)unit->entries[jump] + ENDBR64_SIZE;
+    uint8_t *gate = NULL;
+    uint8_t *tramp = NULL;
+    if (unit->tier == _PyJIT_TIER_METHOD) {
+        for (uint32_t k = 0; k < unit->nsites; k++) {
+            if (unit->sites[k].slot != NULL &&
+                unit->sites[k].slot->word == jump &&
+                unit->sites[k].gate != NULL &&
+                unit->sites[k].trampoline != NULL &&
+                unit->sites[k].jump != NULL) {
+                at = unit->sites[k].jump - 1;
+                gate = unit->sites[k].gate;
+                tramp = unit->sites[k].trampoline;
+                break;
+            }
+        }
+    }
     int64_t rel = (int64_t)((uintptr_t)_PyTrace_TestEnter - (uintptr_t)(at + JMP_SIZE));
     if (rel != (int32_t)rel) {
         return -1;
@@ -477,8 +499,24 @@ _PyTrace_TestArm(_PyCompiledTrace *trace, _PyJitUnit *unit, uint32_t jump)
     if (_PyJitMemory_Patch(at, jmp, JMP_SIZE) < 0) {
         return -1;
     }
+    if (gate != NULL) {
+        int64_t grel = (int64_t)((uintptr_t)tramp - (uintptr_t)(gate + JMP_SIZE));
+        if (grel != (int32_t)grel) {
+            (void)_PyJitMemory_Patch(at, armed.saved, JMP_SIZE);
+            return -1;
+        }
+        uint8_t gjmp[JMP_SIZE] = {0xE9};
+        int32_t grel32 = (int32_t)grel;
+        memcpy(gjmp + 1, &grel32, sizeof(grel32));
+        memcpy(armed.saved_gate, gate, JMP_SIZE);
+        if (_PyJitMemory_Patch(gate, gjmp, JMP_SIZE) < 0) {
+            (void)_PyJitMemory_Patch(at, armed.saved, JMP_SIZE);
+            return -1;
+        }
+    }
     armed.trace = trace;
     armed.at = at;
+    armed.gate = gate;
     armed.entered = 0;
     return 0;
 }
@@ -488,9 +526,13 @@ _PyTrace_TestDisarm(void)
 {
     int entered = armed.entered;
     if (armed.at != NULL && !entered) {
+        if (armed.gate != NULL) {
+            (void)_PyJitMemory_Patch(armed.gate, armed.saved_gate, JMP_SIZE);
+        }
         (void)_PyJitMemory_Patch(armed.at, armed.saved, JMP_SIZE);
     }
     armed.at = NULL;
+    armed.gate = NULL;
     armed.trace = NULL;
     armed.entered = 0;
     return entered;

@@ -154,10 +154,15 @@ typedef struct {
 } _PyTraceSlot;
 
 /* A backedge copy of a unit: its slot and the rel32 field of the copy's
- * final jump to the target's copy */
+ * final jump to the target's copy.  For an M8 method-JIT unit, gate is the
+ * 5-byte NOP in the hot backedge patched to jmp trampoline when a trace is
+ * linked (trampoline pops M8's native frame and ends with the jmp at jump);
+ * both are NULL for copy-and-patch units. */
 typedef struct {
     _PyTraceSlot *slot;
     uint8_t *jump;
+    uint8_t *gate;
+    uint8_t *trampoline;
 } _PyTraceSite;
 
 /* The header of a compiled trace, which the backend embeds.  entry is a

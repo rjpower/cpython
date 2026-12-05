@@ -4964,10 +4964,15 @@ _PyMethodJit_ExpandMethod(M8Method *m)
                 }
             }
             /* Straight-line EBB merging: append consecutive non-leader,
-             * non-generic, non-call words directly into ebb_bid. */
+             * non-generic, non-call words directly into ebb_bid.  Never merge
+             * past a word with a cold generic miss fallback (miss_block >= 0)
+             * because that fallback jumps directly to next_w's entry_block. */
             uint32_t cur_w = w;
             int ebb_words = 1;
             while (ebb_words < 64) {
+                if (m->winfo[cur_w].miss_block >= 0) {
+                    break;
+                }
                 const _PyTraceTpl *ctpl = template_of(m->winfo[cur_w].handler);
                 uint32_t cwlen = (ctpl != NULL && ctpl->size)
                     ? ctpl->size : (uint32_t)_PyIR_WordLength(m->words[cur_w]);

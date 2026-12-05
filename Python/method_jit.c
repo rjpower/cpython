@@ -398,6 +398,13 @@ build_cfg_skeleton(M8Method *m)
                 m->winfo[w + len].is_leader = 1;
             }
         }
+        /* Any word that can push a frame (including an inlined Call.Exact /
+         * Call.BoundExact whose fallback pushes a frame) writes w + len as the
+         * return instr_ptr, so w + len must keep its own entry block. */
+        if ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0 &&
+            w + len < nwords) {
+            m->winfo[w + len].is_leader = 1;
+        }
         int can = _PyMethodJit_CanLowerWord(m, w);
         m->winfo[w].lowered = (uint8_t)can;
         if (can) {

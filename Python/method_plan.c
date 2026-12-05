@@ -246,14 +246,6 @@ _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w)
     Py_UNREACHABLE();
 }
 
-/* Whether feedback header h shows misses since specialization. */
-static inline int
-mj_fb_has_missed(const _PyFbHeader *h)
-{
-    return h->state == FB_POLY || h->state == FB_MEGA || h->jit_missed ||
-           h->counter.value_and_backoff != adaptive_counter_cooldown().value_and_backoff;
-}
-
 /* Returns the family's generic handler if word w is a specialized arm whose
  * feedback shows misses since specialization (and whose generic template is
  * lowerable), else 0. */
@@ -269,7 +261,7 @@ plan_word_miss_generic(const MJMethod *m, uint32_t w)
     if (h == NULL || h == _PyIR_FbEntry(m->words, IR_FB_SHARED)) {
         return 0;
     }
-    if (!mj_fb_has_missed(h)) {
+    if (!_PySpec_FbHasMissed(h)) {
         return 0;
     }
     return _PyMethodPlan_CanLowerTemplate(m, w, generic) ? (uint16_t)generic : 0;
@@ -304,7 +296,7 @@ static int
 word_can_change_arm(int handler)
 {
     const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
-    if (fmt->fb != _PyIR_LOC_NONE) {
+    if (fmt->fb != _PyIR_LOC_NONE || fmt->fb_size != 0) {
         return 1;
     }
     int fam = _PyIR_HandlerFamily[handler];

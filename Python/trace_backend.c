@@ -40,10 +40,9 @@
 
 #include <stdarg.h>
 
-/* The reservation is one subtraction: a trace whose frame, saved registers
- * included, is over a page is refused (the guard page of the stack is not
- * probed) */
-#define MAX_FRAME 4096
+/* Maximum trace stack frame (saved registers included).  Frames above a
+ * 4 KiB page are probed page-by-page in _PyTraceTarget_Prologue(). */
+#define MAX_FRAME 65536
 
 /* ---- The buffer, its labels and unwind rows ------------------------------ */
 
@@ -493,8 +492,8 @@ check_writes(_PyTraceCodegen *c, _PyTraceRef k, const _PyTraceIns *ins)
 }
 #endif
 
-static void
-lower(_PyTraceCodegen *c, _PyTraceRef k)
+void
+_PyTraceCodegen_Lower(_PyTraceCodegen *c, _PyTraceRef k)
 {
     const _PyTraceIns *ins = &c->ir->ins[k];
     const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
@@ -573,6 +572,10 @@ write_frame(_PyTraceCodegen *c, uint8_t *buffer, size_t code_size)
             case _PyTRACE_CFI_RESTORE:
                 _PyJitUnwind_RestoreState(&u);
                 break;
+            case _PyTRACE_CFI_DEF_CFA:
+                _PyJitUnwind_DefCfa(&u, _PyTraceTarget_Regs[row->cls].dwarf[row->reg],
+                                    row->value);
+                break;
         }
     }
     _PyJitUnwind_End(&u);
@@ -596,35 +599,305 @@ take(_PyTraceCodegen *c, size_t n, size_t size, size_t align)
 }
 #define TAKE(c, n, T) ((T *)take((c), (n), sizeof(T), _Alignof(T)))
 
-/* What the exits of ir need beyond the trace's header, in bytes, and how
- * many exits there can be: one per instruction with a snapshot, each with
- * its own copy of the snapshot's frames, homes, releases and continuation */
-static size_t
-exits_size(const _PyTraceIR *ir, int *max_exits)
+/* The kind of the word an exit at instruction at writes for v (home_word()
+ * in trace_exit.c): what a side trace from the exit knows of the home at its
+ * start.  A double's word is an inline float where it is not NaN; a NaN's is
+ * an immortal float, so a double that may be NaN gives no kind.  An immortal
+ * kind includes NULL. */
+static uint8_t
+written_kind(const _PyTraceCodegen *c, _PyTraceRef v, uint32_t at)
 {
+    switch (c->ir->ins[v].rep) {
+        case _PyTRACE_REP_SCALED:
+            return _PyTRACE_KIND_INT;
+        case _PyTRACE_REP_F64:
+            return (c->has_facts &&
+                    _PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN), at))
+                   ? _PyTRACE_KIND_FLOAT : _PyTRACE_KIND_ANY;
+        case _PyTRACE_REP_SIZE:
+            return _PyTRACE_KIND_INDEX;
+        case _PyTRACE_REP_BOOL:
+            return _PyTRACE_KIND_OBJECT;
+        case _PyTRACE_REP_WORD: {
+            uint8_t kind = c->has_facts ? (uint8_t)_PyTraceFacts_Kind(&c->facts, v, at)
+                                        : _PyTRACE_KIND_ANY;
+            return kind == _PyTRACE_KIND_IMMORTAL ? _PyTRACE_KIND_ANY : kind;
+        }
+    }
+    return _PyTRACE_KIND_ANY;
+}
+
+/* Whether lowering instruction k can emit an exit site */
+static int
+emits_exit(const _PyTraceCodegen *c, uint32_t k)
+{
+    const _PyTraceIns *ins = &c->ir->ins[k];
+    if (ins->snap == _PyTRACE_NO_SNAP || ins->op == _PyTRACE_OP_trace_Flush) {
+        return 0;
+    }
+    if (ins->op == _PyTRACE_OP_own_Close) {
+        _PyTraceRef v = _PyTraceV_own_Close_of(c->ir, k).value;
+        int is_uncounted = c->has_facts ? _PyTraceFacts_Uncounted(&c->facts, v, k)
+                                        : (c->ir->ins[v].rep != _PyTRACE_REP_WORD);
+        if (is_uncounted) {
+            return 0;
+        }
+    }
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[ins->op];
+    if (info->lowering == _PyTRACE_LOWER_CALL && info->ncases <= 1) {
+        return 0;
+    }
+    return 1;
+}
+
+static uint32_t
+count_dirty_homes(const _PyTraceIR *ir, const _PyTraceSnap *s)
+{
+    uint32_t nh = 0;
+    for (uint32_t h = 0; h < s->nhomes; h++) {
+        if (ir->homes[s->homes + h].restore != _PyTRACE_RESTORE_KEEP) {
+            nh++;
+        }
+    }
+    return nh;
+}
+
+/* Fill dst[0..s->nframes-1] with zeroed padding so memcmp is exact */
+static void
+fill_exit_frames(const _PyTraceCodegen *c, const _PyTraceSnap *s, _PyTraceExitFrame *dst)
+{
+    const _PyTraceIR *ir = c->ir;
+    memset(dst, 0, (size_t)s->nframes * sizeof(_PyTraceExitFrame));
+    /* The root's pointer is the trace's frame, which the exit has; a
+     * virtual frame has none, and the exit builds it from its logical
+     * frame */
+    for (uint32_t i = 1; i < s->nframes; i++) {
+        const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
+        const _PyTraceLFrame *lf = &ir->lframes[f->lframe];
+        if (f->frame != _PyTRACE_NO_REF) {
+            dst[i].frame = c->loc[f->frame];
+            dst[i].complete = lf->complete;
+            continue;
+        }
+        PyCodeObject *code = (PyCodeObject *)ir->codes[lf->code];
+        dst[i].exec = code->_co_exec;
+        dst[i].call_word = lf->call_word;
+        dst[i].ret_word = lf->ret_word;
+        dst[i].return_slot = lf->return_slot;
+        dst[i].complete = lf->complete;
+    }
+}
+
+/* Fill dst with only the non-KEEP homes of s, zeroing padding bytes */
+static uint32_t
+fill_exit_homes(const _PyTraceCodegen *c, const _PyTraceSnap *s, uint32_t at,
+                _PyTraceExitHome *dst)
+{
+    const _PyTraceIR *ir = c->ir;
+    uint32_t nh = count_dirty_homes(ir, s);
+    if (nh == 0) {
+        return 0;
+    }
+    memset(dst, 0, (size_t)nh * sizeof(_PyTraceExitHome));
+    uint32_t out = 0;
+    for (uint32_t h = 0; h < s->nhomes; h++) {
+        const _PyTraceHome *home = &ir->homes[s->homes + h];
+        if (home->restore == _PyTRACE_RESTORE_KEEP) {
+            continue;
+        }
+        dst[out].slot = home->slot;
+        dst[out].frame = home->frame;
+        dst[out].restore = home->restore;
+        dst[out].kind = written_kind(c, home->value, at);
+        dst[out].loc = c->loc[home->value];
+        out++;
+    }
+    return out;
+}
+
+static void
+fill_exit_releases(const _PyTraceCodegen *c, const _PyTraceSnap *s, _PyTraceLoc *dst)
+{
+    static_assert(sizeof(_PyTraceLoc) == 4, "_PyTraceLoc must have no padding");
+    const _PyTraceIR *ir = c->ir;
+    for (uint32_t r = 0; r < s->nreleases; r++) {
+        dst[r] = c->loc[ir->releases[s->releases + r]];
+    }
+}
+
+typedef struct {
+    const void *data;
+    size_t bytes;
+    uint64_t hash;
+} exit_slice;
+
+typedef struct {
+    exit_slice *items;
+    int n, cap;
+} exit_slice_set;
+
+static uint64_t
+slice_hash(const void *data, size_t bytes)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < bytes; i++) {
+        h ^= p[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static const void *
+slice_set_find(const exit_slice_set *set, const void *data, size_t bytes, uint64_t hash)
+{
+    for (int i = 0; i < set->n; i++) {
+        if (set->items[i].hash == hash && set->items[i].bytes == bytes &&
+            memcmp(set->items[i].data, data, bytes) == 0) {
+            return set->items[i].data;
+        }
+    }
+    return NULL;
+}
+
+static int
+slice_set_add(_PyTraceCodegen *c, exit_slice_set *set, const void *data, size_t bytes,
+              uint64_t hash)
+{
+    if (_PyTraceCodegen_Grow(c, (void **)&set->items, &set->cap, set->n,
+                             sizeof(exit_slice)) < 0) {
+        return -1;
+    }
+    set->items[set->n++] = (exit_slice){data, bytes, hash};
+    return 0;
+}
+
+static int
+alloc_exit_scratch(_PyTraceCodegen *c, _PyTraceExitFrame **fbuf, _PyTraceExitHome **hbuf,
+                   _PyTraceLoc **rbuf)
+{
+    const _PyTraceIR *ir = c->ir;
+    uint32_t max_frames = 0, max_homes = 0, max_releases = 0;
+    for (uint32_t i = 0; i < ir->nsnaps; i++) {
+        const _PyTraceSnap *s = &ir->snaps[i];
+        if (s->nframes > max_frames) {
+            max_frames = s->nframes;
+        }
+        if (s->nhomes > max_homes) {
+            max_homes = s->nhomes;
+        }
+        if (s->nreleases > max_releases) {
+            max_releases = s->nreleases;
+        }
+    }
+    *fbuf = max_frames ? _PyTraceZone_Alloc(ir->zone, (size_t)max_frames * sizeof(_PyTraceExitFrame))
+                       : NULL;
+    *hbuf = max_homes ? _PyTraceZone_Alloc(ir->zone, (size_t)max_homes * sizeof(_PyTraceExitHome))
+                      : NULL;
+    *rbuf = max_releases ? _PyTraceZone_Alloc(ir->zone, (size_t)max_releases * sizeof(_PyTraceLoc))
+                         : NULL;
+    if ((max_frames && *fbuf == NULL) || (max_homes && *hbuf == NULL) ||
+        (max_releases && *rbuf == NULL)) {
+        _PyTraceCodegen_Error(c, "out of memory");
+        return -1;
+    }
+    return 0;
+}
+
+/* What the exits of c need in the trace's pool, in bytes, after filtering
+ * _PyTRACE_RESTORE_KEEP homes and deduplicating identical frames, homes and
+ * releases slices across exits.  Called after register allocation so all
+ * locations and c->nconsts are known. */
+static size_t
+exits_size(_PyTraceCodegen *c, int *max_exits)
+{
+    const _PyTraceIR *ir = c->ir;
     size_t bytes = 0;
     int n = 0;
+    _PyTraceExitFrame *fbuf = NULL;
+    _PyTraceExitHome *hbuf = NULL;
+    _PyTraceLoc *rbuf = NULL;
+    if (alloc_exit_scratch(c, &fbuf, &hbuf, &rbuf) < 0) {
+        *max_exits = 0;
+        return 0;
+    }
+    exit_slice_set frame_set = {0}, home_set = {0}, rel_set = {0};
 #define NEED(count, T) (bytes += (size_t)(count) * sizeof(T) + _Alignof(T) - 1)
+    if (c->nconsts != 0) {
+        NEED(c->nconsts, uint64_t);
+    }
     for (uint32_t k = 0; k < ir->nins; k++) {
-        if (ir->ins[k].op == _PyTRACE_OP_trace_Const) {
-            /* Its entry in the trace's constants */
-            bytes += sizeof(uint64_t);
-        }
-        if (ir->ins[k].snap == _PyTRACE_NO_SNAP) {
+        if (!emits_exit(c, k)) {
             continue;
         }
         const _PyTraceSnap *s = &ir->snaps[ir->ins[k].snap];
         n++;
-        NEED(s->nframes, _PyTraceExitFrame);
-        NEED(s->nhomes, _PyTraceExitHome);
-        NEED(s->nreleases, _PyTraceLoc);
+        if (s->nframes != 0) {
+            fill_exit_frames(c, s, fbuf);
+            size_t fb = (size_t)s->nframes * sizeof(_PyTraceExitFrame);
+            uint64_t fh = slice_hash(fbuf, fb);
+            if (slice_set_find(&frame_set, fbuf, fb, fh) == NULL) {
+                void *copy = _PyTraceZone_Alloc(ir->zone, fb);
+                if (copy == NULL) {
+                    _PyTraceCodegen_Error(c, "out of memory");
+                    *max_exits = 0;
+                    return 0;
+                }
+                memcpy(copy, fbuf, fb);
+                if (slice_set_add(c, &frame_set, copy, fb, fh) < 0) {
+                    *max_exits = 0;
+                    return 0;
+                }
+                NEED(s->nframes, _PyTraceExitFrame);
+            }
+        }
+        uint32_t nh = fill_exit_homes(c, s, k, hbuf);
+        if (nh != 0) {
+            size_t hb = (size_t)nh * sizeof(_PyTraceExitHome);
+            uint64_t hh = slice_hash(hbuf, hb);
+            if (slice_set_find(&home_set, hbuf, hb, hh) == NULL) {
+                void *copy = _PyTraceZone_Alloc(ir->zone, hb);
+                if (copy == NULL) {
+                    _PyTraceCodegen_Error(c, "out of memory");
+                    *max_exits = 0;
+                    return 0;
+                }
+                memcpy(copy, hbuf, hb);
+                if (slice_set_add(c, &home_set, copy, hb, hh) < 0) {
+                    *max_exits = 0;
+                    return 0;
+                }
+                NEED(nh, _PyTraceExitHome);
+            }
+        }
+        if (s->nreleases != 0) {
+            fill_exit_releases(c, s, rbuf);
+            size_t rb = (size_t)s->nreleases * sizeof(_PyTraceLoc);
+            uint64_t rh = slice_hash(rbuf, rb);
+            if (slice_set_find(&rel_set, rbuf, rb, rh) == NULL) {
+                void *copy = _PyTraceZone_Alloc(ir->zone, rb);
+                if (copy == NULL) {
+                    _PyTraceCodegen_Error(c, "out of memory");
+                    *max_exits = 0;
+                    return 0;
+                }
+                memcpy(copy, rbuf, rb);
+                if (slice_set_add(c, &rel_set, copy, rb, rh) < 0) {
+                    *max_exits = 0;
+                    return 0;
+                }
+                NEED(s->nreleases, _PyTraceLoc);
+            }
+        }
         if (s->kind == _PyTRACE_SNAP_CONT) {
             NEED(1, _PyTraceExitCont);
-            NEED(ir->conts[s->cont].nvalues, _PyTraceLoc);
-            NEED(ir->conts[s->cont].nvalues, uint16_t);
+            uint32_t nv = ir->conts[s->cont].nvalues;
+            if (nv != 0) {
+                NEED(nv, _PyTraceLoc);
+                NEED(nv, uint16_t);
+            }
         }
     }
-    NEED(0, uint64_t);
 #undef NEED
     *max_exits = n;
     return bytes;
@@ -661,47 +934,25 @@ exit_cont(_PyTraceCodegen *c, const _PyTraceExitSite *site, const _PyTraceSnap *
             xc->parts[_PyTRACE_PART_SLOT] = xc->out;
         }
     }
-    xc->values = TAKE(c, cont->nvalues, _PyTraceLoc);
-    xc->index = TAKE(c, cont->nvalues, uint16_t);
-    if ((xc->index == NULL || xc->values == NULL) && cont->nvalues != 0) {
-        return -1;
-    }
-    xc->nvalues = cont->nvalues;
-    for (uint32_t i = 0; i < cont->nvalues; i++) {
-        const _PyTraceContValue *v = &ir->cont_values[cont->values + i];
-        xc->index[i] = v->index;
-        xc->values[i] = c->loc[v->value];
+    if (cont->nvalues != 0) {
+        xc->values = TAKE(c, cont->nvalues, _PyTraceLoc);
+        xc->index = TAKE(c, cont->nvalues, uint16_t);
+        if (xc->index == NULL || xc->values == NULL) {
+            return -1;
+        }
+        xc->nvalues = cont->nvalues;
+        for (uint32_t i = 0; i < cont->nvalues; i++) {
+            const _PyTraceContValue *v = &ir->cont_values[cont->values + i];
+            xc->index[i] = v->index;
+            xc->values[i] = c->loc[v->value];
+        }
     }
     return 0;
 }
 
-/* The kind of the word an exit at instruction at writes for v (home_word()
- * in trace_exit.c): what a side trace from the exit knows of the home at its
- * start.  A double's word is an inline float where it is not NaN; a NaN's is
- * an immortal float, so a double that may be NaN gives no kind.  An immortal
- * kind includes NULL. */
-static uint8_t
-written_kind(_PyTraceCodegen *c, _PyTraceRef v, uint32_t at)
-{
-    switch (c->ir->ins[v].rep) {
-        case _PyTRACE_REP_SCALED:
-            return _PyTRACE_KIND_INT;
-        case _PyTRACE_REP_F64:
-            return _PyTraceFacts_Has(&c->facts, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN), at)
-                   ? _PyTRACE_KIND_FLOAT : _PyTRACE_KIND_ANY;
-        case _PyTRACE_REP_SIZE:
-            return _PyTRACE_KIND_INDEX;
-        case _PyTRACE_REP_BOOL:
-            return _PyTRACE_KIND_OBJECT;
-        case _PyTRACE_REP_WORD: {
-            uint8_t kind = (uint8_t)_PyTraceFacts_Kind(&c->facts, v, at);
-            return kind == _PyTRACE_KIND_IMMORTAL ? _PyTRACE_KIND_ANY : kind;
-        }
-    }
-    return _PyTRACE_KIND_ANY;
-}
-
-/* Fill the trace's exits (already in its block) from the exit sites */
+/* Fill the trace's exits (already in its block) from the exit sites,
+ * skipping KEEP homes and deduplicating identical frames, homes and releases
+ * arrays across exits in the same trace */
 static int
 exit_infos(_PyTraceCodegen *c)
 {
@@ -714,6 +965,13 @@ exit_infos(_PyTraceCodegen *c)
         }
         memcpy(c->trace->consts, c->consts, c->nconsts * sizeof(uint64_t));
     }
+    _PyTraceExitFrame *fbuf = NULL;
+    _PyTraceExitHome *hbuf = NULL;
+    _PyTraceLoc *rbuf = NULL;
+    if (alloc_exit_scratch(c, &fbuf, &hbuf, &rbuf) < 0) {
+        return -1;
+    }
+    exit_slice_set frame_set = {0}, home_set = {0}, rel_set = {0};
     for (int e = 0; e < c->nexits; e++) {
         const _PyTraceSnap *s = &ir->snaps[c->exits[e].snap];
         _PyTraceExitInfo *x = &exits[e];
@@ -724,48 +982,66 @@ exit_infos(_PyTraceCodegen *c)
         x->end = c->exits[e].end;
         x->peeled = (c->loop != UINT32_MAX && c->exits[e].at < c->loop) ? 1 : 0;
         x->nframes = s->nframes;
-        x->frames = TAKE(c, s->nframes, _PyTraceExitFrame);
-        x->homes = TAKE(c, s->nhomes, _PyTraceExitHome);
-        x->releases = TAKE(c, s->nreleases, _PyTraceLoc);
-        if ((x->frames == NULL && s->nframes != 0) ||
-            (x->homes == NULL && s->nhomes != 0) ||
-            (x->releases == NULL && s->nreleases != 0) ||
-            exit_cont(c, &c->exits[e], s, x) < 0) {
+        if (s->nframes != 0) {
+            fill_exit_frames(c, s, fbuf);
+            size_t fb = (size_t)s->nframes * sizeof(_PyTraceExitFrame);
+            uint64_t fh = slice_hash(fbuf, fb);
+            const void *existing = slice_set_find(&frame_set, fbuf, fb, fh);
+            if (existing != NULL) {
+                x->frames = (_PyTraceExitFrame *)existing;
+            }
+            else {
+                x->frames = TAKE(c, s->nframes, _PyTraceExitFrame);
+                if (x->frames == NULL) {
+                    return -1;
+                }
+                memcpy(x->frames, fbuf, fb);
+                if (slice_set_add(c, &frame_set, x->frames, fb, fh) < 0) {
+                    return -1;
+                }
+            }
+        }
+        uint32_t nh = fill_exit_homes(c, s, c->exits[e].at, hbuf);
+        x->nhomes = nh;
+        if (nh != 0) {
+            size_t hb = (size_t)nh * sizeof(_PyTraceExitHome);
+            uint64_t hh = slice_hash(hbuf, hb);
+            const void *existing = slice_set_find(&home_set, hbuf, hb, hh);
+            if (existing != NULL) {
+                x->homes = (_PyTraceExitHome *)existing;
+            }
+            else {
+                x->homes = TAKE(c, nh, _PyTraceExitHome);
+                if (x->homes == NULL) {
+                    return -1;
+                }
+                memcpy(x->homes, hbuf, hb);
+                if (slice_set_add(c, &home_set, x->homes, hb, hh) < 0) {
+                    return -1;
+                }
+            }
+        }
+        if (s->nreleases != 0) {
+            fill_exit_releases(c, s, rbuf);
+            size_t rb = (size_t)s->nreleases * sizeof(_PyTraceLoc);
+            uint64_t rh = slice_hash(rbuf, rb);
+            const void *existing = slice_set_find(&rel_set, rbuf, rb, rh);
+            if (existing != NULL) {
+                x->releases = (_PyTraceLoc *)existing;
+            }
+            else {
+                x->releases = TAKE(c, s->nreleases, _PyTraceLoc);
+                if (x->releases == NULL) {
+                    return -1;
+                }
+                memcpy(x->releases, rbuf, rb);
+                if (slice_set_add(c, &rel_set, x->releases, rb, rh) < 0) {
+                    return -1;
+                }
+            }
+        }
+        if (exit_cont(c, &c->exits[e], s, x) < 0) {
             return -1;
-        }
-        /* The root's pointer is the trace's frame, which the exit has; a
-         * virtual frame has none, and the exit builds it from its logical
-         * frame */
-        for (uint32_t i = 1; i < s->nframes; i++) {
-            const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
-            const _PyTraceLFrame *lf = &ir->lframes[f->lframe];
-            if (f->frame != _PyTRACE_NO_REF) {
-                x->frames[i] = (_PyTraceExitFrame){
-                    .frame = c->loc[f->frame],
-                    .complete = lf->complete,
-                };
-                continue;
-            }
-            PyCodeObject *code = (PyCodeObject *)ir->codes[lf->code];
-            x->frames[i] = (_PyTraceExitFrame){
-                .exec = code->_co_exec,
-                .call_word = lf->call_word,
-                .ret_word = lf->ret_word,
-                .return_slot = lf->return_slot,
-                .complete = lf->complete,
-            };
-        }
-        for (uint32_t h = 0; h < s->nhomes; h++) {
-            const _PyTraceHome *home = &ir->homes[s->homes + h];
-            if (home->restore == _PyTRACE_RESTORE_KEEP) {
-                continue;
-            }
-            x->homes[x->nhomes++] = (_PyTraceExitHome){
-                home->slot, home->frame, home->restore,
-                written_kind(c, home->value, c->exits[e].at), c->loc[home->value]};
-        }
-        for (uint32_t r = 0; r < s->nreleases; r++) {
-            x->releases[r] = c->loc[ir->releases[s->releases + r]];
         }
     }
     if (c->loop != UINT32_MAX) {
@@ -939,12 +1215,93 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     size_t name_size = strlen(name) + 1;
     uint32_t n = ir->nins;
     uint8_t stress = ir->kernel ? _PyTRACE_OFF : (uint8_t)_PyTrace_RequestedMode();
+    _PyTraceCodegen c = {.ir = ir, .kernel = ir->kernel, .stress = stress, .msg = msg,
+                         .msg_size = sizeof(msg), .loop = UINT32_MAX,
+                         .fused_value = _PyTRACE_NO_REF, .fuse_want = _PyTRACE_NO_REF,
+                         .linear_fuse = 1};
+    c.loc = _PyTraceZone_Alloc(ir->zone, n * sizeof(_PyTraceLoc));
+    c.end = _PyTraceZone_Alloc(ir->zone, n * sizeof(uint32_t));
+    c.uses = _PyTraceZone_Alloc(ir->zone, n * sizeof(uint16_t));
+    if (c.loc == NULL || c.end == NULL || c.uses == NULL ||
+        _PyTraceFacts_Build(&c.facts, ir) < 0) {
+        _PyTraceCodegen_Error(&c, "out of memory");
+    }
+    else {
+        c.has_facts = 1;
+    }
+    if (!c.failed) {
+        _PyTraceAlloc_Intervals(&c);
+        _PyTraceAlloc_Allocate(&c);
+    }
+    if (!c.failed) {
+        c.out_bytes = outgoing_area(&c);
+        uint32_t fixed = (uint32_t)_PyTraceCodegen_SpillDisp(&c, c.nspills);
+        c.area_off = _Py_SIZE_ROUND_UP(fixed, 16);
+        for (uint32_t k = 0; k < n; k++) {
+            const _PyTraceOpInfo *info = &_PyTrace_Ops[ir->ins[k].op];
+            if (info->lowering != _PyTRACE_LOWER_CALL) {
+                continue;
+            }
+            /* A row that writes its out slot may keep the slot's address in
+             * the area's first word (lower_call) */
+            uint32_t need = info->out == _PyTRACE_OUT_SLOT ? 8 : info->area;
+#ifdef Py_HONESTY_SCOPES
+            if (info->scope & _PyTRACE_SCOPED) {
+                need = 8 * (SCOPE_WORD + 2);
+            }
+#endif
+            if (need > c.area_size) {
+                c.area_size = need;
+            }
+        }
+        c.area_size = _Py_SIZE_ROUND_UP(c.area_size, 16);
+        c.slots_off = c.area_off + c.area_size;
+        for (uint32_t k = 0; k < n; k++) {
+            if (ir->ins[k].op == _PyTRACE_OP_trace_Slot) {
+                c.slots_size += (uint32_t)_Py_SIZE_ROUND_UP(
+                    _PyTraceV_trace_Slot_of(ir, k).size, 16);
+            }
+        }
+        c.state_off = c.slots_off + c.slots_size;
+        uint32_t fsize = c.state_off + (uint32_t)sizeof(_PyTraceExitState);
+        /* The registers the entry's convention preserves, which the
+         * prologue saves */
+        c.npushes = _Py_popcount32(_PyTraceCodegen_EntryAbi(&c)->preserved[_PyTRACE_GPR] &
+                                   _PyTraceTarget_Regs[_PyTRACE_GPR].allocatable);
+        uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)c.npushes;
+        /* The stack pointer is aligned for a call after the reservation */
+        uint32_t align = _PyTraceTarget_CAbi.stack_align;
+        fsize = _Py_SIZE_ROUND_UP(above + fsize, align) - above;
+        c.frame_size = fsize;
+        if (above + fsize > MAX_FRAME) {
+            c.frame_too_large = 1;
+            _PyTraceCodegen_Error(&c, "the frame is %u bytes, over %d", above + fsize,
+                                  MAX_FRAME);
+        }
+        c.loop_label = _PyTraceCodegen_NewLabel(&c);
+    }
+    int max_exits = 0;
+    size_t exits_bytes = 0;
+    if (!c.failed) {
+        exits_bytes = exits_size(&c, &max_exits);
+    }
+    if (c.failed) {
+        if (mgr != NULL) {
+            PyTime_t compile_t1 = 0;
+            if (PyTime_MonotonicRaw(&compile_t1) == 0 && compile_t1 > compile_t0) {
+                mgr->compile_ns += (uint64_t)(compile_t1 - compile_t0);
+            }
+        }
+        /* The one refusal the recorder counts apart (_PyTrace_ABORT_FRAME) */
+        PyErr_Format(c.frame_too_large ? PyExc_OverflowError : PyExc_ValueError,
+                     "trace does not compile: %s", msg);
+        return NULL;
+    }
     /* One block: the header and its name, its codes' words and inlined
-     * codes, the exits, the stress state, then the exits' arrays
-     * (exits_size()) */
-    int max_exits;
-    size_t exits_bytes = exits_size(ir, &max_exits);
-    size_t stress_bytes = _PyTrace_IsStress(stress) ? sizeof(_PyTraceStress) + n + 1 : 0;
+     * codes, the exits, the stress state, then the compact, deduplicated
+     * exits' arrays (exits_size()) */
+    size_t stress_bytes = _PyTrace_IsStress(stress)
+                          ? sizeof(_PyTraceStress) + (size_t)max_exits + 1 : 0;
     size_t size = _Py_SIZE_ROUND_UP(sizeof(_PyCompiledTrace) + name_size, 8);
     /* The words of every code its frames run, the root's first, and the
      * codes it inlines (ir->codes past the root), which it holds */
@@ -986,23 +1343,17 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
             t->inlined[t->ninlined++] = (PyCodeObject *)Py_NewRef(code);
         }
     }
-    _PyTraceCodegen c = {.ir = ir, .kernel = ir->kernel, .stress = t->stress, .msg = msg,
-                  .msg_size = sizeof(msg), .loop = UINT32_MAX,
-                  .fused_value = _PyTRACE_NO_REF, .trace = t,
-                  .pool = (char *)t + pool_at, .pool_end = (char *)t + size,
-                  .max_exits = max_exits};
-    c.loc = _PyTraceZone_Alloc(ir->zone, n * sizeof(_PyTraceLoc));
-    c.end = _PyTraceZone_Alloc(ir->zone, n * sizeof(uint32_t));
-    c.uses = _PyTraceZone_Alloc(ir->zone, n * sizeof(uint16_t));
-    if (c.loc == NULL || c.end == NULL || c.uses == NULL ||
-        _PyTraceFacts_Build(&c.facts, ir) < 0) {
-        _PyTraceCodegen_Error(&c, "out of memory");
+    if (_PyTrace_IsStress(t->stress)) {
+        t->stress_state = (void *)((char *)t + stress_at);
+        t->stress_state->taken = (uint8_t *)(t->stress_state + 1);
+        t->stress_state->seed = 0x9E3779B9u;
+        t->stress_state->countdown = 1 + (anchor % 7);
     }
-    if (!c.failed) {
-        _PyTraceAlloc_Intervals(&c);
-        _PyTraceAlloc_Allocate(&c);
-    }
-    if (!c.failed && c.loop != UINT32_MAX && !ir->kernel) {
+    c.trace = t;
+    c.pool = (char *)t + pool_at;
+    c.pool_end = (char *)t + size;
+    c.max_exits = max_exits;
+    if (c.loop != UINT32_MAX && !ir->kernel) {
         t->iterations = _PyTrace_SlotAlloc(_PyInterpreterState_GET());
         if (t->iterations == NULL) {
             _PyTraceCodegen_Error(&c, "no counter slot for the trace");
@@ -1012,66 +1363,11 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
         }
     }
     if (!c.failed) {
-        /* Exits are counted as they are emitted; the stress state's bytes
-         * are one per guard, which bounds them */
-        if (_PyTrace_IsStress(t->stress)) {
-            t->stress_state = (void *)((char *)t + stress_at);
-            t->stress_state->taken = (uint8_t *)(t->stress_state + 1);
-            t->stress_state->seed = 0x9E3779B9u;
-            t->stress_state->countdown = 1 + (anchor % 7);
-        }
-        c.out_bytes = outgoing_area(&c);
-        uint32_t fixed = (uint32_t)_PyTraceCodegen_SpillDisp(&c, c.nspills);
-        c.area_off = _Py_SIZE_ROUND_UP(fixed, 16);
-        for (uint32_t k = 0; k < n; k++) {
-            const _PyTraceOpInfo *info = &_PyTrace_Ops[ir->ins[k].op];
-            if (info->lowering != _PyTRACE_LOWER_CALL) {
-                continue;
-            }
-            /* A row that writes its out slot may keep the slot's address in
-             * the area's first word (lower_call) */
-            uint32_t need = info->out == _PyTRACE_OUT_SLOT ? 8 : info->area;
-#ifdef Py_HONESTY_SCOPES
-            if (info->scope & _PyTRACE_SCOPED) {
-                need = 8 * (SCOPE_WORD + 2);
-            }
-#endif
-            if (need > c.area_size) {
-                c.area_size = need;
-            }
-        }
-        c.area_size = _Py_SIZE_ROUND_UP(c.area_size, 16);
-        c.slots_off = c.area_off + c.area_size;
-        for (uint32_t k = 0; k < n; k++) {
-            if (ir->ins[k].op == _PyTRACE_OP_trace_Slot) {
-                c.slots_size += (uint32_t)_Py_SIZE_ROUND_UP(
-                    _PyTraceV_trace_Slot_of(ir, k).size, 16);
-            }
-        }
-        c.state_off = c.slots_off + c.slots_size;
-        uint32_t size = c.state_off + (uint32_t)sizeof(_PyTraceExitState);
-        /* The registers the entry's convention preserves, which the
-         * prologue saves */
-        c.npushes = _Py_popcount32(_PyTraceCodegen_EntryAbi(&c)->preserved[_PyTRACE_GPR] &
-                                   _PyTraceTarget_Regs[_PyTRACE_GPR].allocatable);
-        uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)c.npushes;
-        /* The stack pointer is aligned for a call after the reservation */
-        uint32_t align = _PyTraceTarget_CAbi.stack_align;
-        size = _Py_SIZE_ROUND_UP(above + size, align) - above;
-        c.frame_size = size;
-        if (above + size > MAX_FRAME) {
-            c.frame_too_large = 1;
-            _PyTraceCodegen_Error(&c, "the frame is %u bytes, over %d", above + size,
-                                  MAX_FRAME);
-        }
-        c.loop_label = _PyTraceCodegen_NewLabel(&c);
-    }
-    if (!c.failed) {
         _PyTraceTarget_Prologue(&c);
         for (uint32_t k = 0; k < n && !c.failed; k++) {
             c.at = k;
             _PyTraceAlloc_Enter(&c, k);
-            lower(&c, (_PyTraceRef)k);
+            _PyTraceCodegen_Lower(&c, (_PyTraceRef)k);
         }
         c.at = n;
         if (!c.failed && c.loop != UINT32_MAX) {

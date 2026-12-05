@@ -394,11 +394,60 @@ class AllocationTests(unittest.TestCase):
         t = kernel(ins)
         self.assertEqual(run_kernel(t, 4)[1][0], 40 * 30 * 5)
 
-    def test_spill_frame_is_bounded_by_a_page(self):
+    def test_spill_frame_is_bounded_by_max_frame(self):
         t = kernel(self.live_sum(100))
         self.assertEqual(run_kernel(t, 4)[1][0], 100 * 5)
+        # > 4 KiB frame: exercises stack-probe prologue without OverflowError
+        t_large = kernel(self.live_sum(700))
+        self.assertGreater(capi.trace_code_info(t_large)["frame_size"], 4096)
+        self.assertEqual(run_kernel(t_large, 4)[1][0], 700 * 5)
         with self.assertRaisesRegex(OverflowError, "the frame is .* bytes"):
-            kernel(self.live_sum(700))
+            kernel(self.live_sum(8500))
+
+    def test_large_slot_frame_stack_probe(self):
+        """Kernel traces with trace.Slot allocations above 4 KiB (both
+        unrolled <= 16 KiB and looped > 16 KiB stack probes) compile, run,
+        return and exit cleanly; frames above 64 KiB raise OverflowError."""
+        for nslots, slot_size in ((6, 1024), (24, 1024)):
+            with self.subTest(nslots=nslots, slot_size=slot_size):
+                ins = [
+                    I("trace.Arg", imm=0, rep="i64"),           # 0 flag
+                    I("trace.Arg", imm=1, rep="size"),          # 1 x
+                    I("trace.Const", imm=0, rep="i64"),         # 2
+                ]
+                slot_refs = []
+                for _ in range(nslots):
+                    slot_refs.append(len(ins))
+                    ins.append(I("trace.Slot", imm=slot_size, rep="ptr"))
+                # Verify first and last slots are zeroed and live on stack
+                first_load = len(ins)
+                ins.append(I("obj.LoadField", slot_refs[0], field="List.size"))
+                last_load = len(ins)
+                ins.append(I("obj.LoadField", slot_refs[-1], field="List.size"))
+                sum0 = len(ins)
+                ins.append(I("arith.Add", 1, first_load))
+                sum1 = len(ins)
+                ins.append(I("arith.Add", sum0, last_load))
+                ins.append(I("trace.Result", sum1, imm=0))
+                cmp_ref = len(ins)
+                ins.append(I("arith.Ne", 0, 2))
+                ins.append(I("trace.Guard", cmp_ref, snap=0))
+                ins.append(I("trace.Return"))
+                t = kernel(ins, [dict(word=0)])
+                info = capi.trace_code_info(t)
+                self.assertGreater(info["frame_size"], nslots * slot_size)
+                # Returning path (flag != 0)
+                status, out, exc = run_kernel(t, 1, 42)
+                self.assertEqual((status, out[0], exc), (0, 42, None))
+                # Exiting path (flag == 0)
+                status, out, exc = run_kernel(t, 0, 99)
+                self.assertEqual((status, out[0], exc), (1, 99, None))
+
+        # Exceeding 64 KiB frame limit still raises OverflowError
+        too_big = [I("trace.Slot", imm=1024, rep="ptr") for _ in range(65)]
+        too_big.append(I("trace.Return"))
+        with self.assertRaisesRegex(OverflowError, "the frame is .* bytes"):
+            kernel(too_big)
 
     def test_shift_of_spilled_operands(self):
         """Both operands of a shift by a variable count are spilled: 30
@@ -2047,6 +2096,173 @@ class UnwindTests(unittest.TestCase):
         self.assertTrue(trace, err)
         self.assertTrue(any("Py_BytesMain" in line for line in lines[trace[0] + 1:]),
                         err)
+
+    def test_fault_unwinds_through_large_probed_frames(self):
+        """faulthandler unwinds cleanly through both unrolled (>4 KiB) and
+        looped (>16 KiB) stack-probed trace frames."""
+        for nslots in (6, 24):
+            with self.subTest(nslots=nslots):
+                code = textwrap.dedent(f"""
+                    import faulthandler, _testinternalcapi as c
+                    faulthandler.enable()
+                    def I(op, *args, **kw):
+                        return dict(op=op, args=args, **kw)
+                    ins = [I("trace.Arg", imm=0, rep="ptr")]
+                    ins += [I("trace.Slot", imm=1024, rep="ptr") for _ in range({nslots})]
+                    ins += [I("obj.LoadField", 0, field="Object.type"),
+                            I("trace.Result", len(ins), imm=0),
+                            I("trace.Return")]
+                    t = c.trace_compile(ins, [])
+                    c.trace_kernel_run(t, [8])
+                """)
+                with support.SuppressCrashReport():
+                    _, _, err = script_helper.assert_python_failure("-c", code)
+                lines = err.decode().splitlines()
+                trace = [k for k, line in enumerate(lines) if "'<unknown>'" in line]
+                self.assertTrue(trace, err)
+                self.assertTrue(any("Py_BytesMain" in line for line in lines[trace[0] + 1:]),
+                                err)
+
+
+class ExitMetadataTests(unittest.TestCase):
+    """Exit metadata skips KEEP homes and deduplicates identical frames,
+    homes and releases slices across exits in a compiled trace."""
+
+    def test_dedup_and_keep_homes_correctness_and_savings(self):
+        import tracemalloc
+
+        def target_fn(flag):
+            a = 1
+            b = 2
+            c = 3
+            d = 4
+            e = 5
+            if flag:
+                return a + b + c + d + e
+            return a + b + c + d + e
+
+        code = target_fn.__code__
+        slots = {name: code.co_varnames.index(name)
+                 for name in ("flag", "a", "b", "c", "d", "e")}
+        ret = word_named(code, "Return.")
+
+        def build_multi_exit(unique_homes):
+            ins = [
+                I("trace.Frame"),                                       # 0
+                I("trace.Const", imm=1, rep="bool"),                    # 1
+            ]
+            words = []
+            for k in range(5):
+                ci = len(ins)
+                ins.append(I("trace.Const", imm=(10 + k) << SHIFT, rep="scaled"))
+                wi = len(ins)
+                ins.append(I("val.FromIntScaled", ci, own="uncounted"))
+                words.append(wi)
+            # Flush a, b, c so subsequent snapshots mark them KEEP
+            snaps = [dict(word=ret, homes=[
+                (slots["a"], words[0]),
+                (slots["b"], words[1]),
+                (slots["c"], words[2]),
+            ])]
+            ins.append(I("trace.Flush", snap=0))
+            keep_part = [
+                (slots["a"], words[0], 0, "keep"),
+                (slots["b"], words[1], 0, "keep"),
+                (slots["c"], words[2], 0, "keep"),
+            ]
+            for i in range(40):
+                if unique_homes:
+                    ci = len(ins)
+                    ins.append(I("trace.Const", imm=(100 + i) << SHIFT, rep="scaled"))
+                    homes = keep_part + [(slots["d"], ci), (slots["e"], words[4])]
+                else:
+                    homes = keep_part + [(slots["d"], words[3]), (slots["e"], words[4])]
+                snaps.append(dict(word=ret, homes=homes))
+                ins.append(I("trace.Guard", 1, snap=len(snaps) - 1))
+            ins.append(I("trace.Exit", snap=1))
+            return ins, snaps
+
+        ins_shared, snaps_shared = build_multi_exit(False)
+        ins_unique, snaps_unique = build_multi_exit(True)
+
+        # Functional check: execute a multi-exit trace with shared homes + KEEP homes
+        # through a real frame exit and verify restored slots match expected values.
+        def sum_loop(n, trigger):
+            a = 1
+            b = 2
+            c = 3
+            total = 0
+            i = 0
+            while i < n:
+                total += a + b + c
+                i += 1
+            return total, a, b, c
+
+        sl_code = sum_loop.__code__
+        sl_slots = {name: sl_code.co_varnames.index(name)
+                    for name in ("n", "trigger", "a", "b", "c", "total", "i")}
+        head = word_named(sl_code, "TestBranch.")
+        jump = word_named(sl_code, "Jump.")
+        w10 = 10 << SHIFT
+        w20 = 20 << SHIFT
+        w30 = 30 << SHIFT
+        run_ins = [
+            I("trace.Frame"),                                           # 0
+            I("trace.Const", imm=w10, rep="scaled"),                    # 1
+            I("val.FromIntScaled", 1, own="uncounted"),                 # 2 a_word=10
+            I("trace.Const", imm=w20, rep="scaled"),                    # 3 b=20
+            I("trace.Const", imm=w30, rep="scaled"),                    # 4 c=30
+            I("obj.LoadField", 0, field="Frame.slots", imm=sl_slots["trigger"],
+              own="borrowed", keeper=0),                                # 5 trigger
+            I("trace.Flush", snap=0),                                   # 6 commits a=10
+            I("val.NotNone", 5),                                        # 7
+            I("trace.Guard", 7, snap=1),                                # 8 exits if trigger is None
+            I("trace.Exit", snap=2),                                    # 9 exits if trigger is not None
+        ]
+        shared_homes = [
+            (sl_slots["a"], 2, 0, "keep"),
+            (sl_slots["b"], 3),
+            (sl_slots["c"], 4),
+        ]
+        run_snaps = [
+            dict(word=head, homes=[(sl_slots["a"], 2)]),
+            dict(word=head, homes=shared_homes),
+            dict(word=head, homes=shared_homes),
+        ]
+        t_run = capi.trace_compile(run_ins, run_snaps, sl_code, head)
+        # Iteration 0 runs in interpreter (total += 1+2+3 = 6); trace enters at backedge
+        # and restores a=10 (via Flush KEEP), b=20, c=30 (via shared exit homes),
+        # then remaining 2 iterations add 2 * (10+20+30) = 120 -> total = 126.
+        for trig in (None, 1):
+            res, entered = capi.trace_run(t_run, sum_loop, jump, (3, trig))
+            self.assertEqual(entered, 1)
+            self.assertEqual(res, (126, 10, 20, 30))
+        self.assertEqual(capi.trace_code_info(t_run)["exits"], [1, 1])
+
+        # Memory savings check: shared-homes 40-exit trace allocates significantly
+        # fewer heap bytes than the unique-homes 40-exit trace.
+        _ = capi.trace_compile(ins_shared, snaps_shared, code, 0)
+        _ = capi.trace_compile(ins_unique, snaps_unique, code, 0)
+        kept = [None, None]
+        tracemalloc.start()
+        try:
+            b0, _ = tracemalloc.get_traced_memory()
+            t_shared = capi.trace_compile(ins_shared, snaps_shared, code, 0)
+            a0, _ = tracemalloc.get_traced_memory()
+            kept[0] = t_shared
+
+            b1, _ = tracemalloc.get_traced_memory()
+            t_unique = capi.trace_compile(ins_unique, snaps_unique, code, 0)
+            a1, _ = tracemalloc.get_traced_memory()
+            kept[1] = t_unique
+        finally:
+            tracemalloc.stop()
+        shared_bytes = a0 - b0
+        unique_bytes = a1 - b1
+        # 40 exits * 2 dirty homes (20 bytes each) saved by home deduplication
+        # alone is >= 700 bytes, plus frame deduplication and KEEP filtering.
+        self.assertLess(shared_bytes + 500, unique_bytes,
+                        f"shared={shared_bytes}, unique={unique_bytes}")
 
 
 class GlobalReadTests(unittest.TestCase):

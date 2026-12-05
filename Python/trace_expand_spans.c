@@ -5,32 +5,17 @@
  * a span's ops once per element, with the homes the word names. */
 
 #include "Python.h"
-#include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
 #include "pycore_trace.h"        // _Py_TRACE_RECORDING
 
 #if _Py_TRACE_RECORDING
 
 #include "trace_build.h"
 
-/* The index of span operand i's first element among the word's spans */
-static int
-span_first(compiler *c, int i)
-{
-    int first = 0;
-    for (int p = TPL_OPERAND(c->w.tpl, i)->prior; p != _PyTRACE_TPL_NO_OPERAND;
-         p = TPL_OPERAND(c->w.tpl, p)->prior) {
-        first += (int)c->w.opd[p];
-    }
-    return first;
-}
-
 /* The slot of element j of span operand i (_PyRopSpan_Slot) */
-static int
+static inline int
 span_slot(compiler *c, int i, int j)
 {
-    const _PyTraceTplOperand *o = TPL_OPERAND(c->w.tpl, i);
-    return _PyIR_SpanElementAt(&c->act.words[c->w.entry->word], o->nhead, o->fixed,
-                               span_first(c, i) + j);
+    return tpl_span_slot(c->w.tpl, c->w.opd, &c->act.words[c->w.entry->word], i, j);
 }
 
 /* A constant operand of a span op */
@@ -361,7 +346,7 @@ _PyTraceExpand_SpendArgs(compiler *c, const _PyTraceTplOp *op)
     return 0;
 }
 
-/* ---- Value-span gathering & residual helpers (P8A) -------------------- */
+/* ---- Value-span gathering & residual helpers -------------------------- */
 
 /* Maximum number of elements gathered into a trace.Slot buffer */
 #define MAX_GATHER_SPAN 64
@@ -419,22 +404,7 @@ after_python_publish_cont(compiler *c, int cont_handler, _PyTraceRef z)
     if (_PyTraceIR_Continue(c->ir, snap, &cont, &cap, 1) < 0) {
         return refuse(c, "no memory");
     }
-    /* _PyFinalizerQueue_Pending() == 0 */
-    _PyTraceRef breaker = emit_node(
-        c, _PyTraceB_obj_LoadField(c->thread, _PyTRACE_NO_REF,
-                                   _PyTRACE_FIELD_Thread_eval_breaker, -1),
-        _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    if (failed(c)) {
-        return -1;
-    }
-    uint8_t rep = c->ir->ins[breaker].rep;
-    _PyTraceRef bit = konst(c, rep, _PY_FINALIZERS_PENDING_BIT);
-    _PyTraceRef pending = emit_node(c, _PyTraceB_arith_And(breaker, bit), _PyTRACE_REP_NONE,
-                                    0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    _PyTraceRef empty = emit_node(c, _PyTraceB_arith_Eq(pending, konst(c, rep, 0)),
-                                  _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    emit_guard(c, empty, snap);
-    if (failed(c)) {
+    if (_PyTraceExpand_GuardFinalizersEmpty(c, snap) < 0) {
         return -1;
     }
     c->w.python = 1;
@@ -445,32 +415,15 @@ after_python_publish_cont(compiler *c, int cont_handler, _PyTraceRef z)
 static int
 guard_no_pending_finalizers_at_next(compiler *c)
 {
-    _PyTraceRef breaker = emit_node(
-        c, _PyTraceB_obj_LoadField(c->thread, _PyTRACE_NO_REF,
-                                   _PyTRACE_FIELD_Thread_eval_breaker, -1),
-        _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    if (failed(c)) {
-        return -1;
-    }
-    uint8_t rep = c->ir->ins[breaker].rep;
-    _PyTraceRef bit = konst(c, rep, _PY_FINALIZERS_PENDING_BIT);
-    _PyTraceRef pending = emit_node(c, _PyTraceB_arith_And(breaker, bit), _PyTRACE_REP_NONE,
-                                    0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-    _PyTraceRef empty = emit_node(c, _PyTraceB_arith_Eq(pending, konst(c, rep, 0)),
-                                  _PyTRACE_REP_NONE, 0, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
     uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_AT, c->w.next);
     if (failed(c)) {
         return -1;
     }
-    emit_guard(c, empty, snap);
-    return failed(c) ? -1 : 0;
+    return _PyTraceExpand_GuardFinalizersEmpty(c, snap);
 }
 
 /* Obtain an owned (or uncounted) reference to home `dst`'s current value so
- * the caller can overwrite `dst` and close the previous owner.  In an inlined
- * callee whose bound parameter or free-variable slot was read by borrow
- * (HOME_UNTOUCHED), promote it via an owned load of Frame.slots[dst] right
- * before publishing the replacement value. */
+ * the caller can overwrite `dst` and close the previous owner. */
 static _PyTraceRef
 take_old_home(compiler *c, int dst)
 {
@@ -478,23 +431,13 @@ take_old_home(compiler *c, int dst)
     if (failed(c)) {
         return _PyTRACE_NO_REF;
     }
-    if (uncounted(c, old_dst) || c->ir->ins[old_dst].own == _PyTRACE_OWN_OWNED) {
-        return old_dst;
+    _PyTraceRef owned = _PyTraceExpand_PromoteHomeOwner(c, dst, old_dst);
+    if (owned != _PyTRACE_NO_REF) {
+        return owned;
     }
-    if (c->act.depth > 0 && !is_vframe(c->act.frame) &&
-        c->ir->ins[old_dst].own == _PyTRACE_OWN_BORROWED &&
-        c->ir->ins[old_dst].op == _PyTRACE_OP_obj_LoadField &&
-        c->ir->ins[old_dst].field == _PyTRACE_FIELD_Frame_slots &&
-        c->ir->ins[old_dst].nargs == 1 &&
-        _PyTraceV_obj_LoadField_of(c->ir, old_dst).obj == c->act.frame &&
-        _PyTraceV_obj_LoadField_of(c->ir, old_dst).at == dst) {
-        _PyTraceRef owned = emit_node(
-            c, _PyTraceB_obj_LoadField(c->act.frame, _PyTRACE_NO_REF,
-                                       _PyTRACE_FIELD_Frame_slots, dst),
-            _PyTRACE_REP_WORD, _PyTRACE_OWN_OWNED, _PyTRACE_NO_REF, _PyTRACE_NO_SNAP);
-        return failed(c) ? _PyTRACE_NO_REF : owned;
+    if (!failed(c)) {
+        (void)refuse(c, "a write of a home the trace does not own");
     }
-    (void)refuse(c, "a write of a home the trace does not own");
     return _PyTRACE_NO_REF;
 }
 

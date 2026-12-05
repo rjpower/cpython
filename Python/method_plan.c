@@ -1,0 +1,591 @@
+/* Single-owner compilation planner for the direct-lowering flat-CFG SSA
+ * method JIT (Python/method_plan.c).
+ *
+ * Computes one immutable per-word MJWordInfo plan before any IR expansion
+ * runs: CFG leaders (using _PyIR_ExceptionNext()), lowerability, the single
+ * MJSpecialHandler table, body-gate ownership, miss-fallback eligibility,
+ * OSR Jump.Warm site numbering, and straight-line EBB grouping. */
+
+#include "Python.h"
+#include "pycore_attr_recipe.h"
+#include "pycore_backoff.h"
+#include "pycore_ceval.h"
+#include "pycore_code.h"
+#include "pycore_feedback.h"
+#include "pycore_ir.h"
+#include "pycore_ir_exception.h"
+#include "pycore_jit.h"
+#include "pycore_method_jit.h"
+#include "pycore_rop_metadata.h"
+#include "pycore_trace_ir.h"
+
+#ifdef _PY_JIT_SUPPORTED
+
+#include "trace_template.h"
+#include "method_jit_internal.h"
+
+#define MJ_MAX_EBB_WORDS 64
+
+/* Single authoritative classification of hand-lowered special handlers. */
+MJSpecialHandler
+_PyMethodPlan_SpecialHandler(uint16_t handler)
+{
+    switch (handler) {
+        case ROP_HANDLER_Jump_Warm:
+            return MJ_SPECIAL_JUMP_WARM;
+        case ROP_HANDLER_Start_Frame:
+            return MJ_SPECIAL_START_FRAME;
+        case ROP_HANDLER_Resume_Poll:
+        case ROP_HANDLER_Resume_Warm:
+            return MJ_SPECIAL_RESUME_POLL;
+        case ROP_HANDLER_Call_PolyExact:
+            return MJ_SPECIAL_CALL_POLY_EXACT;
+        case ROP_HANDLER_Unpack_Tuple:
+            return MJ_SPECIAL_UNPACK_TUPLE;
+        case ROP_HANDLER_Unpack_List:
+            return MJ_SPECIAL_UNPACK_LIST;
+        default:
+            return MJ_SPECIAL_NONE;
+    }
+}
+
+int
+_PyMethodPlan_NeedsDrainAfter(int op)
+{
+    if (op == _PyTRACE_OP_frame_DrainFinalizers ||
+        op == _PyTRACE_OP_own_RetireFrame ||
+        op == _PyTRACE_OP_own_RetireFixed) {
+        return 0;
+    }
+    uint8_t re = _PyTrace_Ops[op].reentry;
+    return re == _PyTRACE_REENTRY_DRAINS || re == _PyTRACE_REENTRY_PYTHON;
+}
+
+static int
+tpl_arg_in_bounds(const MJMethod *m, const _PyTraceTplArg *a,
+                  const uint64_t *opd)
+{
+    if (a->kind == _PyTRACE_TPLARG_NAME) {
+        if (m->code->co_names == NULL || !PyTuple_Check(m->code->co_names) ||
+            opd[a->index] >= (uint64_t)PyTuple_GET_SIZE(m->code->co_names)) {
+            return 0;
+        }
+    }
+    else if (a->kind == _PyTRACE_TPLARG_TARGET) {
+        if (opd[a->index] >= m->nwords) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int
+_PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler)
+{
+    const _PyTraceTpl *t = template_of(handler);
+    if (t == NULL || t->backedge ||
+        t->nblocks == 0 || t->nblocks > MJ_MAX_TPL_BLOCKS ||
+        t->nvalues > _PyTRACE_TPL_MAX_VALUES) {
+        return 0;
+    }
+    uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
+    if (wlen == 0 || w + wlen > m->nwords) {
+        return 0;
+    }
+    if (t->size != 0 && t->size > wlen) {
+        return 0;
+    }
+    uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS] = {0};
+    const _PyIRWord *wp = &m->words[w];
+    for (int i = 0; i < t->noperands; i++) {
+        const _PyTraceTplOperand *o = TPL_OPERAND(t, i);
+        if (o->kind == _PyTRACE_TPLOPD_CALL_HOME) {
+            continue;
+        }
+        if ((uint32_t)(o->offset + o->bits) > wlen * 64u) {
+            return 0;
+        }
+        uint64_t v = field_bits(wp, o->offset, o->bits);
+        if (o->kind == _PyTRACE_TPLOPD_TARGET) {
+            int64_t d = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(v << (64 - o->bits)),
+                                                  64 - o->bits);
+            int64_t tgt = (int64_t)w + 1 + d;
+            if (tgt < 0 || (uint64_t)tgt >= m->nwords) {
+                return 0;
+            }
+            opd[i] = (uint64_t)tgt;
+        }
+        else {
+            opd[i] = v;
+        }
+    }
+    for (int bi = 0; bi < t->nblocks; bi++) {
+        const _PyTraceTplBlock *b = TPL_BLOCK(t, bi);
+        for (int i = 0; i < b->nops; i++) {
+            const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+            for (int j = 0; j < op->nargs; j++) {
+                if (!tpl_arg_in_bounds(m, TPL_ARG(t, op, j), opd)) {
+                    return 0;
+                }
+            }
+            switch (op->code) {
+                case _PyTRACE_TPL_UNSUPPORTED:
+                    return 0;
+                case _PyTRACE_TPL_OP: {
+                    const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
+                    if (info->lowering == _PyTRACE_LOWER_NONE || info->held != 0) {
+                        return 0;
+                    }
+                    if (!is_field_op(op->op) && info->ncases > 1) {
+                        return 0;
+                    }
+                    break;
+                }
+                case _PyTRACE_TPL_CASES: {
+                    const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
+                    if (info->lowering == _PyTRACE_LOWER_NONE || info->held != 0) {
+                        return 0;
+                    }
+                    if (info->lowering == _PyTRACE_LOWER_CALL) {
+                        if (info->ncases == 0 || info->ncases > MJ_MAX_CASES ||
+                            op->flags > info->ncases || info->outcomes == NULL) {
+                            return 0;
+                        }
+                    }
+                    else if (info->lowering == _PyTRACE_LOWER_MACHINE) {
+                        if (info->ncases < 2 || info->ncases > MJ_MAX_CASES) {
+                            return 0;
+                        }
+                    }
+                    else {
+                        return 0;
+                    }
+                    for (int ei = 0; ei < op->flags; ei++) {
+                        const _PyTraceTplEdge *e = TPL_EDGE(t, op->aux + ei);
+                        for (int j = 0; j < e->nargs; j++) {
+                            if (!tpl_arg_in_bounds(m, TPL_EDGE_ARG(t, e, j), opd)) {
+                                return 0;
+                            }
+                        }
+                    }
+                    break;
+                }
+                case _PyTRACE_TPL_BRANCH:
+                case _PyTRACE_TPL_GOTO: {
+                    int nedges = op->code == _PyTRACE_TPL_BRANCH ? 2 : 1;
+                    for (int ei = 0; ei < nedges; ei++) {
+                        const _PyTraceTplEdge *e = TPL_EDGE(t, op->aux + ei);
+                        for (int j = 0; j < e->nargs; j++) {
+                            if (!tpl_arg_in_bounds(m, TPL_EDGE_ARG(t, e, j), opd)) {
+                                return 0;
+                            }
+                        }
+                    }
+                    break;
+                }
+                case _PyTRACE_TPL_EXIT:
+                    if (op->aux != 0 && op->aux != 1 &&
+                        op->aux != _PyTRACE_TPL_EXIT_RAISE &&
+                        op->aux != _PyTRACE_TPL_EXIT_REDIRECT &&
+                        op->aux != _PyTRACE_TPL_EXIT_ENTER &&
+                        op->aux != _PyTRACE_TPL_EXIT_RETURN) {
+                        return 0;
+                    }
+                    if (op->aux == 1 && opd[TPL_ARG(t, op, 0)->index] >= m->nwords) {
+                        return 0;
+                    }
+                    break;
+                case _PyTRACE_TPL_TAKE_RANGE:
+                    if (op->flags != _PyTRACE_TPL_NO_OPERAND) {
+                        const _PyTraceTplArg *af = TPL_ARG(t, op, 2);
+                        const _PyTraceTplArg *an = TPL_ARG(t, op, 3);
+                        if ((af->kind != _PyTRACE_TPLARG_CONST &&
+                             af->kind != _PyTRACE_TPLARG_IMM) ||
+                            (an->kind != _PyTRACE_TPLARG_CONST &&
+                             an->kind != _PyTRACE_TPLARG_IMM)) {
+                            return 0;
+                        }
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+    return 1;
+}
+
+int
+_PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w)
+{
+    uint16_t handler = (uint16_t)IR_HANDLER(m->words[w]);
+    switch (_PyMethodPlan_SpecialHandler(handler)) {
+        case MJ_SPECIAL_JUMP_WARM: {
+            int tgt = _PyMethodJit_StaticTarget(m->words, w);
+            return tgt >= 0 && (uint32_t)tgt < m->nwords;
+        }
+        case MJ_SPECIAL_START_FRAME: {
+            int tgt = _PyMethodJit_StaticTarget(m->words, w);
+            return tgt >= 0 && (uint32_t)tgt < m->nwords && w + 1 < m->nwords;
+        }
+        case MJ_SPECIAL_RESUME_POLL:
+            return w + 1 < m->nwords;
+        case MJ_SPECIAL_CALL_POLY_EXACT: {
+            uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
+            return wlen > 0 && w + wlen <= m->nwords;
+        }
+        case MJ_SPECIAL_UNPACK_TUPLE:
+        case MJ_SPECIAL_UNPACK_LIST: {
+            uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
+            uint32_t count = IR_A(m->words[w]);
+            return wlen > 0 && w + wlen <= m->nwords && count <= _PY_ROP_PARK;
+        }
+        case MJ_SPECIAL_NONE:
+            return _PyMethodPlan_CanLowerTemplate(m, w, handler);
+    }
+    Py_UNREACHABLE();
+}
+
+/* Whether feedback header h shows misses since specialization. */
+static inline int
+mj_fb_has_missed(const _PyFbHeader *h)
+{
+    return h->state == FB_POLY || h->state == FB_MEGA || h->jit_missed ||
+           h->counter.value_and_backoff != adaptive_counter_cooldown().value_and_backoff;
+}
+
+/* Returns the family's generic handler if word w is a specialized arm whose
+ * feedback shows misses since specialization (and whose generic template is
+ * lowerable), else 0. */
+static uint16_t
+plan_word_miss_generic(const MJMethod *m, uint32_t w)
+{
+    int handler = m->winfo[w].handler;
+    int generic = _PyJit_GenericOf(handler);
+    if (generic == handler) {
+        return 0;
+    }
+    _PyFbHeader *h = _PyIR_InstrFeedback(m->code, m->exec, &m->words[w]);
+    if (h == NULL || h == _PyIR_FbEntry(m->words, IR_FB_SHARED)) {
+        return 0;
+    }
+    if (!mj_fb_has_missed(h)) {
+        return 0;
+    }
+    return _PyMethodPlan_CanLowerTemplate(m, w, generic) ? (uint16_t)generic : 0;
+}
+
+/* Decode the IR exception table via _PyIR_ExceptionNext() to mark every
+ * exception handler target word as a CFG leader. */
+static void
+mark_exception_handlers(MJMethod *m)
+{
+    if (m->code->_co_ir == NULL) {
+        return;
+    }
+    _PyIRSemanticMap semantic = _PyIRSemantic_Stored(m->code);
+    const unsigned char *scan = semantic.exceptions;
+    const unsigned char *end = scan + semantic.exceptions_size;
+    while (scan < end) {
+        _PyIRExceptionEntry entry;
+        if (_PyIR_ExceptionNext(&scan, end, &entry) < 0) {
+            break;
+        }
+        if (entry.target >= 0 && (uint32_t)entry.target < m->nwords) {
+            m->winfo[entry.target].is_leader = 1;
+        }
+    }
+}
+
+/* Whether word w's arm can be rewritten in place by specialization, PEP 523
+ * despecialization, or Start/Resume updates (so it needs a body gate for
+ * internal diversion). */
+static int
+word_can_change_arm(int handler)
+{
+    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+    if (fmt->fb != _PyIR_LOC_NONE) {
+        return 1;
+    }
+    int fam = _PyIR_HandlerFamily[handler];
+    if (fam == IR_FAMILY_Start || fam == IR_FAMILY_Resume ||
+        (fmt->effects & _PyIR_PUSHES_FRAME) != 0) {
+        return 1;
+    }
+    if (handler >= ROP_FIRST_HANDLER &&
+        handler < ROP_FIRST_HANDLER + ROP_NUM_ARMS &&
+        _PyRop_Arms[handler - ROP_FIRST_HANDLER].in_place) {
+        return 1;
+    }
+    return 0;
+}
+
+/* Whether template t's hot path from block 0 executes in a single MJBlock and
+ * falls straight through to EXIT(0) (next word), so a consecutive non-leader
+ * word can be merged directly into the same EBB block without splitting. */
+static int
+tpl_can_fallthrough_ebb(const _PyTraceTpl *t)
+{
+    if (t == NULL || t->ncands > 0 || t->nblocks == 0 ||
+        t->nblocks > MJ_MAX_TPL_BLOCKS) {
+        return 0;
+    }
+    int64_t consts[_PyTRACE_TPL_NCONSTS];
+    tpl_init_consts(consts);
+    uint8_t pure_miss[MJ_MAX_TPL_BLOCKS];
+    _PyMethodJit_ComputePureMiss(t, consts, pure_miss, 0);
+
+    /* Walk the unique hot fallthrough chain starting at block 0. */
+    uint8_t visited[MJ_MAX_TPL_BLOCKS] = {0};
+    int cur = 0;
+    while (cur >= 0 && cur < t->nblocks) {
+        if (visited[cur]) {
+            return 0;
+        }
+        visited[cur] = 1;
+        const _PyTraceTplBlock *b = TPL_BLOCK(t, cur);
+        int next = -1;
+        for (int i = 0; i < b->nops; i++) {
+            const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+            switch (op->code) {
+                case _PyTRACE_TPL_OP:
+                    if (_PyTrace_Ops[op->op].lowering == _PyTRACE_LOWER_CALL &&
+                        _PyMethodPlan_NeedsDrainAfter(op->op)) {
+                        return 0;
+                    }
+                    break;
+                case _PyTRACE_TPL_ARGS_SPEND:
+                case _PyTRACE_TPL_TAKE_RANGE:
+                    if (op->code == _PyTRACE_TPL_ARGS_SPEND ||
+                        op->flags == _PyTRACE_TPL_NO_OPERAND) {
+                        return 0;
+                    }
+                    break;
+                case _PyTRACE_TPL_CASES: {
+                    const _PyTraceOpInfo *info = &_PyTrace_Ops[op->op];
+                    int inlined_case0 = 0;
+                    if (info->lowering == _PyTRACE_LOWER_MACHINE) {
+                        inlined_case0 = 1;
+                    }
+                    else if ((op->op == _PyTRACE_OP_frame_Unobserved ||
+                              op->op == _PyTRACE_OP_fb_PolyMethod ||
+                              mj_is_poly_shape_op(op->op)) && op->flags == 2) {
+                        const _PyTraceTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
+                        const _PyTraceTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
+                        inlined_case0 = (e0->nargs == 0 && e1->nargs == 0);
+                    }
+                    if (!inlined_case0) {
+                        return 0;
+                    }
+                    const _PyTraceTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
+                    if (e0->block == _PyTRACE_TPL_NO_BLOCK || pure_miss[e0->block]) {
+                        return 0;
+                    }
+                    next = e0->block;
+                    break;
+                }
+                case _PyTRACE_TPL_BRANCH: {
+                    const _PyTraceTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
+                    const _PyTraceTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
+                    int e0_miss = (e0->block == _PyTRACE_TPL_NO_BLOCK || pure_miss[e0->block]);
+                    int e1_miss = (e1->block == _PyTRACE_TPL_NO_BLOCK || pure_miss[e1->block]);
+                    if (!e0_miss && e1_miss) {
+                        next = e0->block;
+                    }
+                    else if (!e1_miss && e0_miss) {
+                        next = e1->block;
+                    }
+                    else if (!e1_miss && !e0_miss && e0->freq == 2 && e0->nargs == 0) {
+                        next = e1->block;
+                    }
+                    else {
+                        return 0;
+                    }
+                    break;
+                }
+                case _PyTRACE_TPL_GOTO: {
+                    const _PyTraceTplEdge *ge = TPL_EDGE(t, op->aux);
+                    if (ge->block == _PyTRACE_TPL_NO_BLOCK || pure_miss[ge->block]) {
+                        return 0;
+                    }
+                    next = ge->block;
+                    break;
+                }
+                case _PyTRACE_TPL_EXIT:
+                    return op->aux == 0;
+                case _PyTRACE_TPL_MISS:
+                    return 0;
+                default:
+                    break;
+            }
+        }
+        cur = next;
+    }
+    return 0;
+}
+
+static uint32_t
+word_plan_length(const MJMethod *m, uint32_t w)
+{
+    const _PyTraceTpl *tpl = template_of(m->winfo[w].handler);
+    return (tpl != NULL && tpl->size)
+        ? tpl->size : (uint32_t)_PyIR_WordLength(m->words[w]);
+}
+
+/* Whether word next_w can legally join the EBB after cur_w. */
+static int
+can_join_ebb(const MJMethod *m, uint32_t cur_w, uint32_t next_w)
+{
+    if (next_w >= m->nwords || !m->winfo[next_w].is_head ||
+        !m->winfo[next_w].lowered || m->winfo[next_w].is_leader ||
+        m->winfo[next_w].ebb_head != next_w) {
+        return 0;
+    }
+    if (m->winfo[cur_w].miss_generic != 0) {
+        return 0;
+    }
+    uint16_t nh = m->winfo[next_w].handler;
+    if (_PyMethodPlan_SpecialHandler(nh) != MJ_SPECIAL_NONE) {
+        return 0;
+    }
+    const _PyTraceTpl *ntpl = template_of(nh);
+    if (ntpl == NULL || ntpl->ncands > 0) {
+        return 0;
+    }
+    if ((_PyIR_FormatOf(nh)->effects & _PyIR_PUSHES_FRAME) != 0 &&
+        nh != ROP_HANDLER_Return_Empty) {
+        return 0;
+    }
+    return 1;
+}
+
+/* Compute straight-line EBB grouping and up-front body-gate ownership before
+ * allocating any MJBlocks. */
+static void
+plan_ebb_groups(MJMethod *m)
+{
+    uint32_t nwords = m->nwords;
+    for (uint32_t w = 0; w < nwords; w++) {
+        if (!m->winfo[w].is_head || !m->winfo[w].lowered ||
+            m->winfo[w].ebb_head != w) {
+            continue;
+        }
+        uint16_t h = m->winfo[w].handler;
+        if (_PyMethodPlan_SpecialHandler(h) != MJ_SPECIAL_NONE) {
+            continue;
+        }
+        if (h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact) {
+            continue;
+        }
+        if (!tpl_can_fallthrough_ebb(template_of(h))) {
+            continue;
+        }
+        uint32_t cur_w = w;
+        int ebb_words = 1;
+        while (ebb_words < MJ_MAX_EBB_WORDS) {
+            uint32_t next_w = cur_w + word_plan_length(m, cur_w);
+            if (!can_join_ebb(m, cur_w, next_w)) {
+                break;
+            }
+            m->winfo[cur_w].ebb_next = next_w;
+            m->winfo[next_w].ebb_head = w;
+            if (m->winfo[next_w].needs_gate) {
+                m->winfo[w].has_body_gate = 1;
+                m->winfo[next_w].gate_word = w;
+            }
+            cur_w = next_w;
+            ebb_words++;
+            if (!tpl_can_fallthrough_ebb(template_of(m->winfo[cur_w].handler))) {
+                break;
+            }
+        }
+    }
+}
+
+int
+_PyMethodPlan_Build(MJMethod *m)
+{
+    uint32_t nwords = m->nwords;
+    const _PyIRWord *words = m->words;
+    m->winfo = _PyTraceZone_Alloc(&m->zone, (size_t)nwords * sizeof(MJWordInfo));
+    if (m->winfo == NULL) {
+        return -1;
+    }
+    memset(m->winfo, 0, (size_t)nwords * sizeof(MJWordInfo));
+    for (uint32_t i = 0; i < nwords; i++) {
+        m->winfo[i].ebb_head = i;
+        m->winfo[i].ebb_next = UINT32_MAX;
+        m->winfo[i].entry_block = -1;
+        m->winfo[i].miss_block = -1;
+        m->winfo[i].interpret_block = -1;
+        m->winfo[i].gate_word = UINT32_MAX;
+        m->winfo[i].site_idx = UINT32_MAX;
+    }
+    if (nwords > 0) {
+        m->winfo[0].is_leader = 1;
+    }
+    mark_exception_handlers(m);
+
+    uint32_t nlowered = 0;
+    for (uint32_t w = 0; w < nwords; ) {
+        uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+        int h = IR_HANDLER(words[w]);
+        m->winfo[w].is_head = 1;
+        m->winfo[w].handler = (uint16_t)h;
+        int tgt = _PyMethodJit_StaticTarget(words, w);
+        if (tgt >= 0 && (uint32_t)tgt < nwords) {
+            m->winfo[tgt].is_leader = 1;
+            if (w + len < nwords) {
+                m->winfo[w + len].is_leader = 1;
+            }
+        }
+        /* Any word that can push a frame (including an inlined Call.Exact /
+         * Call.BoundExact whose fallback pushes a frame) writes w + len as the
+         * return instr_ptr, so w + len must keep its own entry block. */
+        if ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0 &&
+            w + len < nwords) {
+            m->winfo[w + len].is_leader = 1;
+        }
+        int can = _PyMethodPlan_CanLowerWord(m, w);
+        m->winfo[w].lowered = (uint8_t)can;
+        if (can) {
+            nlowered++;
+            uint8_t gate = (uint8_t)word_can_change_arm(h);
+            m->winfo[w].needs_gate = gate;
+            m->winfo[w].has_body_gate = gate;
+            m->winfo[w].gate_word = w;
+            m->winfo[w].miss_generic = plan_word_miss_generic(m, w);
+            if (_PyMethodPlan_SpecialHandler((uint16_t)h) == MJ_SPECIAL_JUMP_WARM) {
+                m->winfo[w].site_idx = m->nsites++;
+            }
+        }
+        else if (w + len < nwords) {
+            m->winfo[w + len].is_leader = 1;
+        }
+        w += len;
+    }
+
+    if (nlowered == 0) {
+        return -1;
+    }
+
+    plan_ebb_groups(m);
+
+    /* Allocate entry blocks ONLY for lowered EBB heads (never for interior
+     * merged words, so no pre-allocated block is ever clobbered). */
+    for (uint32_t w = 0; w < nwords; w++) {
+        if (!m->winfo[w].is_head || !m->winfo[w].lowered ||
+            m->winfo[w].ebb_head != w) {
+            continue;
+        }
+        int32_t bid = _PyMethodJit_NewBlock(m, (int32_t)w, 0);
+        if (bid < 0) {
+            return -1;
+        }
+        m->blocks[bid].has_body_gate = m->winfo[w].has_body_gate;
+        m->winfo[w].entry_block = bid;
+    }
+    return 0;
+}
+
+#endif  /* _PY_JIT_SUPPORTED */

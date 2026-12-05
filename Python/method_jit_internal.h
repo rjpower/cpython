@@ -1,6 +1,7 @@
 /* Private internal definitions for the direct-lowering flat-CFG SSA
- * method JIT (Python/method_jit.c, Python/method_expand.c,
- * Python/method_inline.c, Python/method_codegen.c, Python/method_x64.c). */
+ * method JIT (Python/method_jit.c, Python/method_plan.c,
+ * Python/method_expand.c, Python/method_inline.c, Python/method_codegen.c,
+ * Python/method_x64.c). */
 
 #ifndef Py_METHOD_JIT_INTERNAL_H
 #define Py_METHOD_JIT_INTERNAL_H
@@ -20,6 +21,26 @@
 #define MJ_MAX_BLOCK_GUARDS 128
 /* Maximum cases on a multi-way CASES terminator (all .rop ops have <= 3) */
 #define MJ_MAX_CASES 3
+/* Maximum template blocks supported by the method-JIT template expander */
+#define MJ_MAX_TPL_BLOCKS 128
+
+/* Special hand-lowered handlers (single table in Python/method_plan.c). */
+typedef enum {
+    MJ_SPECIAL_NONE = 0,
+    MJ_SPECIAL_JUMP_WARM,
+    MJ_SPECIAL_START_FRAME,
+    MJ_SPECIAL_RESUME_POLL,
+    MJ_SPECIAL_CALL_POLY_EXACT,
+    MJ_SPECIAL_UNPACK_TUPLE,
+    MJ_SPECIAL_UNPACK_LIST,
+} MJSpecialHandler;
+
+/* Frame lifecycle phase inside an MJBlockEmit. */
+typedef enum {
+    MJ_FRAME_LIVE = 0,          // frame is live; instr_ptr may be stale
+    MJ_FRAME_IP_PUBLISHED,      // frame->instr_ptr == &words[py_word]
+    MJ_FRAME_RETIRED,           // frame popped/retired; must not write instr_ptr
+} MJFramePhase;
 
 static inline int
 mj_is_poly_shape_op(uint16_t op)
@@ -113,14 +134,18 @@ typedef struct {
     uint32_t *divert_stub_off;  // UINT32_MAX if none
 } MJUnitMeta;
 
-/* Per-word compilation info */
+/* Per-word compilation plan (populated once by Python/method_plan.c) */
 typedef struct {
     uint8_t is_head;
     uint8_t is_leader;
     uint8_t lowered;            // 1 if natively lowered by method JIT, 0 if fallback
     uint8_t needs_gate;         // 1 if arm can change via specialization/start/resume
+    uint8_t has_body_gate;      // 1 if this EBB head emits a body gate
     uint16_t handler;
-    int32_t entry_block;        // block id for word start (or fallback interpret block)
+    uint16_t miss_generic;      // generic handler for cold miss fallback, or 0
+    uint32_t ebb_head;          // owning EBB head word (== w for heads/standalone)
+    uint32_t ebb_next;          // next word merged into same EBB, or UINT32_MAX
+    int32_t entry_block;        // block id for EBB head start, or -1 if merged/unlowered
     int32_t miss_block;         // cached cold MISS block id for this word, or -1
     int32_t interpret_block;    // cached cold INTERPRET block id for this word, or -1
     uint32_t gate_word;         // owning EBB head word whose body_gate covers this word
@@ -217,8 +242,7 @@ typedef struct {
     _PyTraceRef thread;
     _PyTraceRef frame;
     _PyTraceRef tpl_base;
-    uint8_t ip_published;
-    uint8_t frame_retired;
+    MJFramePhase frame_phase;
     uint32_t py_word;
     MJEbbState *ebb;
 } MJBlockEmit;
@@ -235,18 +259,29 @@ extern void _PyMethodJit_Verify(const MJMethod *m);
 static inline void _PyMethodJit_Verify(const MJMethod *Py_UNUSED(m)) {}
 #endif
 
-/* Stage 1 (method_expand.c): inspect lowerability, emit helpers & expand CFG */
-extern int _PyMethodJit_CanLowerWord(const MJMethod *m, uint32_t w);
+/* Stage 0 (method_plan.c): single-owner method compilation planner */
+extern MJSpecialHandler _PyMethodPlan_SpecialHandler(uint16_t handler);
+extern int _PyMethodPlan_NeedsDrainAfter(int op);
+extern int _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler);
+extern int _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w);
+extern int _PyMethodPlan_Build(MJMethod *m);
+
+/* Stage 1 (method_expand.c): expand CFG & EBBs */
 extern int _PyMethodJit_ExpandMethod(MJMethod *m);
 
 /* Shared block-emission & EBB helpers (defined in method_expand.c, used by method_inline.c) */
 extern void _PyMethodJit_EbbInitRef(MJEbbState *ebb, _PyTraceRef r);
 extern uint8_t _PyMethodJit_EbbFlags(const MJEbbState *ebb, _PyTraceRef r);
 extern void _PyMethodJit_BeInit(MJBlockEmit *be, MJMethod *m, int32_t bid,
-                                uint32_t py_word, uint8_t frame_retired,
+                                uint32_t py_word, MJFramePhase initial_phase,
                                 MJEbbState *ebb);
 extern _PyTraceRef _PyMethodJit_BeEmit(MJBlockEmit *be, const _PyTraceIns *proto,
                                        const _PyTraceRef *args);
+extern _PyTraceRef _PyMethodJit_BeEmitOp(MJBlockEmit *be, uint16_t op, uint8_t rep,
+                                         uint16_t field, int64_t imm,
+                                         const _PyTraceRef *args, int nargs);
+extern _PyTraceRef _PyMethodJit_BeEmitUnary(MJBlockEmit *be, uint16_t op, uint8_t rep,
+                                            _PyTraceRef a);
 extern _PyTraceRef _PyMethodJit_BeConst(MJBlockEmit *be, uint8_t rep, int64_t val);
 extern _PyTraceRef _PyMethodJit_BeThread(MJBlockEmit *be);
 extern _PyTraceRef _PyMethodJit_BeFrame(MJBlockEmit *be);
@@ -273,9 +308,16 @@ extern void _PyMethodJit_BeInitField(MJBlockEmit *be, _PyTraceRef obj, uint16_t 
 extern _PyTraceRef _PyMethodJit_BeLoadAtOff(MJBlockEmit *be, _PyTraceRef base_ptr,
                                             int64_t byte_off, uint8_t rep);
 extern int32_t _PyMethodJit_TargetWordBlock(MJMethod *m, uint32_t target_w);
+#ifdef Py_TRACE_TEMPLATE_H
+extern void _PyMethodJit_ComputePureMiss(const _PyTraceTpl *t,
+                                         const int64_t *consts,
+                                         uint8_t *tb_pure_miss,
+                                         int treat_raise_as_miss);
+#endif
 extern int _PyMethodJit_ExpandTemplateWord(MJMethod *m, uint32_t w, int handler,
                                            int32_t entry_bid, uint8_t force_cold,
-                                           int32_t raw_miss_bid, MJBlockEmit *ebb_be);
+                                           int32_t raw_miss_bid, MJBlockEmit *ebb_be,
+                                           uint32_t ebb_next_w, int *out_ebb_continued);
 
 /* Small-callee inliner (method_inline.c) */
 extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
@@ -308,11 +350,6 @@ typedef struct {
 } MJTrampolines;
 
 typedef struct {
-    uint8_t *nodrain;
-    int cap;
-} MJColdFlags;
-
-typedef struct {
     int poll_lbl;
     int hot_lbl;
     uint32_t gate_off;
@@ -334,8 +371,7 @@ extern void _PyMethodTarget_EmitTerminator(_PyTraceCodegen *c, const MJMethod *m
                                            const MJBlock *b, MJTrampolines *tramps,
                                            int32_t next_bid, int inline_hot_dispatch,
                                            MJSiteEmit *site_emits);
-extern void _PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c,
-                                           const MJColdFlags *cf);
+extern void _PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c);
 extern uint32_t _PyMethodTarget_EmitDivertStub(_PyTraceCodegen *c, uint32_t word,
                                                MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitOsrSiteStubs(_PyTraceCodegen *c, const MJMethod *m,
@@ -350,17 +386,6 @@ extern void _PyMethodTarget_EmitExternalEntries(_PyTraceCodegen *c,
                                                 int inline_rest_prologues,
                                                 uint32_t above,
                                                 uint32_t *entry_off);
-
-#ifdef Py_REF_DEBUG
-extern int _PyMethodTarget_TryEmitRefCloseNoDrain(_PyTraceCodegen *c, uint32_t k);
-#else
-static inline int
-_PyMethodTarget_TryEmitRefCloseNoDrain(_PyTraceCodegen *Py_UNUSED(c),
-                                       uint32_t Py_UNUSED(k))
-{
-    return 0;
-}
-#endif
 
 #endif  /* _PY_JIT_SUPPORTED */
 #endif  /* !Py_METHOD_JIT_INTERNAL_H */

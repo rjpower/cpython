@@ -179,6 +179,7 @@ typedef struct {
     int back;               // where it goes back to
     uint8_t reg;            // the object
     int exit;               // the exit taken when the finalizer queue has entries
+    uint8_t nodrain;        // own.Close with _PyTRACE_CLOSE_NODRAIN (method JIT)
 } _PyTraceColdClose;
 
 /* An exit: one per guard, fused guard, close and trace.Exit, with the

@@ -166,10 +166,35 @@ static inline int _PyThreadState_FrameDepth(PyThreadState *tstate) {
     return tstate->current_frame == NULL ? 0 : tstate->current_frame->depth;
 }
 
+/* Frame flags accessors (_PyFRAME_F_COLD, _PyFRAME_F_OWNS_CODE). */
+static inline bool
+_PyFrame_IsCold(const _PyInterpreterFrame *f)
+{
+    return (f->flags & _PyFRAME_F_COLD) != 0;
+}
+
+static inline void
+_PyFrame_SetCold(_PyInterpreterFrame *f)
+{
+    f->flags |= _PyFRAME_F_COLD;
+}
+
+static inline bool
+_PyFrame_OwnsCode(const _PyInterpreterFrame *f)
+{
+    return (f->flags & _PyFRAME_F_OWNS_CODE) != 0;
+}
+
+static inline void
+_PyFrame_SetOwnsCode(_PyInterpreterFrame *f)
+{
+    f->flags |= _PyFRAME_F_OWNS_CODE | _PyFRAME_F_COLD;
+}
+
 /* A thread frame's code, at its retirement: closed if the frame owns it */
 static inline void _PyFrame_ReleaseThreadCode(_PyInterpreterFrame *f) {
-    if (f->owns_code) {
-        f->owns_code = 0;
+    if (_PyFrame_OwnsCode(f)) {
+        f->flags &= (uint8_t)~_PyFRAME_F_OWNS_CODE;
         Py_DECREF(f->f_executable);
     }
 }
@@ -424,8 +449,7 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
     /* Copy/takeover has a different lifecycle until a supported producer
      * publishes its exact site/phase. */
     // dest's owner counts its code
-    dest->cold = 0;
-    dest->owns_code = 0;
+    dest->flags = 0;
     dest->disturbed = src->disturbed;
 #ifdef Py_DEBUG
     dest->lltrace = src->lltrace;
@@ -545,8 +569,7 @@ _PyFrame_InitPushHead(_PyInterpreterFrame *frame, PyFunctionObject *func,
     frame->owner = FRAME_OWNED_BY_THREAD;
     _PyFrame_InitIRInstrPtrExec(frame, exec);
     frame->pending_kwargs = IR_NO_DST;
-    frame->cold = 0;
-    frame->owns_code = 0;
+    frame->flags = 0;
 #ifdef Py_DEBUG
     frame->lltrace = 0;
 #endif
@@ -1011,7 +1034,7 @@ _PyRop_frame_InitImage(_PyInterpreterFrame *frame)
     const _PyCodeExec *exec = (const _PyCodeExec *)frame->ir_words - 1;
     PyCodeObject *code = exec->code;
     // A __code__ assignment since the push left the frame owning its code
-    assert(frame->owns_code ||
+    assert(_PyFrame_OwnsCode(frame) ||
            code == (PyCodeObject *)_PyFrame_GetFunction(frame)->func_code);
     _PyFrame_InitImage(frame, code, exec);
     _PyFrame_CopyFreeVars(frame, code);

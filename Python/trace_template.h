@@ -45,6 +45,28 @@ is_field_op(int op)
            op == _PyTRACE_OP_obj_InitField;
 }
 
+/* Index of span operand i's first element among the word's spans */
+static inline int
+tpl_span_first(const _PyTraceTpl *t, const uint64_t *opd, int i)
+{
+    int first = 0;
+    for (int p = TPL_OPERAND(t, i)->prior; p != _PyTRACE_TPL_NO_OPERAND;
+         p = TPL_OPERAND(t, p)->prior) {
+        first += (int)opd[p];
+    }
+    return first;
+}
+
+/* Frame slot of element j of span operand i of word */
+static inline int
+tpl_span_slot(const _PyTraceTpl *t, const uint64_t *opd,
+              const _PyIRWord *word, int i, int j)
+{
+    const _PyTraceTplOperand *o = TPL_OPERAND(t, i);
+    return _PyIR_SpanElementAt(word, o->nhead, o->fixed,
+                               tpl_span_first(t, opd, i) + j);
+}
+
 /* The name object of code at index i of its names (a template's NAME
  * argument, as _PyRop_NameAt() reads it) */
 static inline PyObject *

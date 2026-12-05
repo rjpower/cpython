@@ -38,7 +38,7 @@ _PyFrame_Traverse(_PyInterpreterFrame *frame, visitproc visit, void *arg)
     Py_VISIT(frame->f_locals);
     Py_VISIT(frame->f_funcobj);
     // A thread frame borrows its code unless it owns it
-    if (frame->owner != FRAME_OWNED_BY_THREAD || frame->owns_code) {
+    if (frame->owner != FRAME_OWNED_BY_THREAD || _PyFrame_OwnsCode(frame)) {
         Py_VISIT(frame->f_executable);
     }
     return _PyGC_VisitFrameStack(frame, visit, arg);
@@ -80,7 +80,7 @@ _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame)
     frame->frame_obj = f;
 #endif
     // The frame's return takes the general retire
-    frame->cold = 1;
+    _PyFrame_SetCold(frame);
     return f;
 }
 
@@ -299,11 +299,10 @@ _PyFrame_OwnCodeOfFunction(PyInterpreterState *interp, PyFunctionObject *func)
     _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
         for (_PyInterpreterFrame *f = ts->current_frame; f != NULL; f = f->previous) {
             if (f->owner == FRAME_OWNED_BY_THREAD && f->f_funcobj == func &&
-                !f->owns_code)
+                !_PyFrame_OwnsCode(f))
             {
                 Py_INCREF(f->f_executable);
-                f->owns_code = 1;
-                f->cold = 1;
+                _PyFrame_SetOwnsCode(f);
             }
         }
     }

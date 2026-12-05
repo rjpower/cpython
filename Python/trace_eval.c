@@ -255,18 +255,11 @@ eval_home(evaluator *e, int operand)
     return &e->frame->slots[e->opd[operand]];
 }
 
-/* Home j of span operand i, as span_slot() finds it */
+/* Home j of span operand i, as tpl_span_slot() finds it */
 static PyValue *
 eval_span_home(evaluator *e, int i, int j)
 {
-    int first = 0;
-    for (int p = TPL_OPERAND(e->tpl, i)->prior; p != _PyTRACE_TPL_NO_OPERAND;
-         p = TPL_OPERAND(e->tpl, p)->prior) {
-        first += (int)e->opd[p];
-    }
-    const _PyTraceTplOperand *o = TPL_OPERAND(e->tpl, i);
-    return &e->frame->slots[_PyIR_SpanElementAt(&e->words[e->word], o->nhead, o->fixed,
-                                               first + j)];
+    return &e->frame->slots[tpl_span_slot(e->tpl, e->opd, &e->words[e->word], i, j)];
 }
 
 static int

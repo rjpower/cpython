@@ -41,11 +41,6 @@ static const _PyTraceCSig DRAIN_SIG = {
 static const _PyTraceCSig MJ_DEALLOC_SIG = {
     2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
 };
-#ifdef Py_REF_DEBUG
-static const _PyTraceCSig MJ_REF_CLOSE_SIG = {
-    2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0)}
-};
-#endif
 static const _PyTraceCSig TAKE_ARGS_SIG = {
     6, 0, {{0}},
     {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
@@ -119,21 +114,10 @@ static inline void
 emit_dispatch_lltrace_guard(_PyTraceCodegen *c, uint32_t *slow_jumps, int *nslow)
 {
 #ifdef Py_DEBUG
-    _PyInterpreterFrame probe = {0};
-    probe.lltrace = 0x1F;
-    const uint8_t *probe_bytes = (const uint8_t *)&probe;
-    int32_t lltrace_off = -1;
-    uint8_t lltrace_mask = 0;
-    for (int32_t bi = (int32_t)offsetof(_PyInterpreterFrame, disturbed) + 1;
-         bi < (int32_t)offsetof(_PyInterpreterFrame, slots); bi++) {
-        if (probe_bytes[bi] != 0) {
-            lltrace_off = bi;
-            lltrace_mask = probe_bytes[bi];
-            break;
-        }
-    }
-    assert(lltrace_off >= 0 && lltrace_mask != 0);
-    test_mem8_imm(c, TAIL_ARG(1), lltrace_off, lltrace_mask);
+    static_assert(sizeof(((_PyInterpreterFrame *)0)->lltrace) == 1,
+                  "method-JIT lltrace guard assumes 1-byte lltrace field");
+    test_mem8_imm(c, TAIL_ARG(1),
+                  (int32_t)offsetof(_PyInterpreterFrame, lltrace), 0xFF);
     slow_jumps[(*nslow)++] = jcc_short_fwd(c, CC_NE);
 #else
     (void)c;
@@ -141,26 +125,6 @@ emit_dispatch_lltrace_guard(_PyTraceCodegen *c, uint32_t *slow_jumps, int *nslow
     (void)nslow;
 #endif
 }
-
-#ifdef Py_REF_DEBUG
-int
-_PyMethodTarget_TryEmitRefCloseNoDrain(_PyTraceCodegen *c, uint32_t k)
-{
-    const _PyTraceIR *ir = c->ir;
-    if (ir->ins[k].op != _PyTRACE_OP_own_Close || ir->ins[k].imm == 0) {
-        return 0;
-    }
-    _PyTraceRef v = _PyTraceV_own_Close_of(ir, k).value;
-    _PyTraceCallArg args[2] = {
-        value_arg(gpr_loc(MJ_PIN_TSTATE)),
-        value_arg(c->loc[v]),
-    };
-    _PyTraceCallLayout layout;
-    (void)_PyTraceCodegen_Call(c, (const void *)_PyMethodJit_RefCloseNoDrain,
-                               &MJ_REF_CLOSE_SIG, args, NULL, &layout);
-    return 1;
-}
-#endif
 
 static void
 mov_word_idx(_PyTraceCodegen *c, int dst, uint32_t w)
@@ -339,7 +303,7 @@ emit_mj_cold_trampoline(_PyTraceCodegen *c, int label, uint32_t above,
 }
 
 void
-_PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c, const MJColdFlags *cf)
+_PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c)
 {
     if (c->ncolds == 0) {
         return;
@@ -360,8 +324,7 @@ _PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c, const MJColdFlags *cf)
 
     if (single) {
         const _PyTraceColdClose *cc = &c->colds[0];
-        int nodrain = (cf->nodrain != NULL && 0 < cf->cap) ? cf->nodrain[0] : 0;
-        const void *helper = nodrain
+        const void *helper = cc->nodrain
             ? (const void *)_PyMethodJit_DeallocNoDrain
             : (const void *)_PyMethodJit_DeallocAndDrain;
         assert(cc->exit < 0);
@@ -389,8 +352,7 @@ _PyMethodTarget_EmitColdCloses(_PyTraceCodegen *c, const MJColdFlags *cf)
     int shared_nodrain = -1;
     for (int i = 0; i < c->ncolds && !c->failed; i++) {
         const _PyTraceColdClose *cc = &c->colds[i];
-        int nodrain = (cf->nodrain != NULL && i < cf->cap) ? cf->nodrain[i] : 0;
-        int *target_lbl = nodrain ? &shared_nodrain : &shared_drain;
+        int *target_lbl = cc->nodrain ? &shared_nodrain : &shared_drain;
         if (*target_lbl < 0) {
             *target_lbl = _PyTraceCodegen_NewLabel(c);
         }
@@ -925,6 +887,15 @@ _PyMethodTarget_EmitExternalEntries(_PyTraceCodegen *c, const MJMethod *m,
                 jmp_abs(c, (const void *)_PyEval_JitInterpret);
             }
             entry_off[w] = interpret_stub_off;
+            continue;
+        }
+        if (m->winfo[w].entry_block < 0) {
+            /* Merged EBB interior word: dedicated divertable stub directly
+             * to _PyEval_JitInterpret (never shares interpret_stub_off since
+             * _PyMethodJit_DivertWord patches entries[w] in place). */
+            entry_off[w] = c->len;
+            endbr64(c);
+            jmp_abs(c, (const void *)_PyEval_JitInterpret);
             continue;
         }
         entry_off[w] = c->len;

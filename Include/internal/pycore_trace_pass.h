@@ -342,6 +342,19 @@ typedef struct {
 /* Whether the allocation at alloc is virtual: 1 with *v filled, else 0 */
 PyAPI_FUNC(int) _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v);
 
+/* Shared stopping rule for elided-guard load walks (Python/trace_verify.c
+ * and Python/trace_sink.c): elided guards walk operands through pure ops,
+ * obj.LoadField, and own.Dup, stopping at phis and impure/effectful ops
+ * whose results are already fixed SSA values. */
+static inline int
+_PyTraceIR_ElidedWalkStop(const _PyTraceIns *ins)
+{
+    return ins->op == _PyTRACE_OP_trace_Phi ||
+           (ins->op != _PyTRACE_OP_obj_LoadField &&
+            ins->op != _PyTRACE_OP_own_Dup &&
+            !_PyTrace_Ops[ins->op].pure);
+}
+
 /* The passes compilation runs: _PyTRACE_PASS_ALL, or what a test set */
 PyAPI_FUNC(unsigned) _PyTraceOpt_Passes(void);
 PyAPI_FUNC(void) _PyTraceOpt_SetPasses(unsigned passes);
